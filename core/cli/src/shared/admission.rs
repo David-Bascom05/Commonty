@@ -158,6 +158,9 @@ mod tests {
             let bytes = serde_json::to_vec(&r).unwrap();
             let file = self.path(&format!("release-{counter}-{who}.json"));
             fs::write(&file, &bytes).unwrap();
+            // signing over a signature asks first, on stdin: a test run with
+            // one left open would wait for ever
+            let _ = fs::remove_file(self.path(&format!("release-{counter}-{who}.json.sig")));
             assert!(Command::new("ssh-keygen")
                 .args(["-Y", "sign", "-n", release::NAMESPACE, "-f"])
                 .arg(self.path(who))

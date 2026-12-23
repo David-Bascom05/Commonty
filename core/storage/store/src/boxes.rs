@@ -33,6 +33,28 @@ pub fn says_absent(e: &io::Error) -> bool {
         && (e.raw_os_error().is_some() || e.get_ref().is_some_and(|i| i.is::<Absent>()))
 }
 
+/// This device's or box's own word that it did not ask: its allowance for the
+/// relay is spent (relay_budget.rs in core/storage/net). It says nothing of the
+/// store it was for, which is neither silent nor gone nor full by it
+#[derive(Debug)]
+pub struct NotAsked(pub String);
+impl std::fmt::Display for NotAsked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NotAsked {}
+
+/// WouldBlock, as before the marker; other errors of that kind (a busy box, an
+/// index being rebuilt) are answers and carry none
+pub fn unasked(why: String) -> io::Error {
+    io::Error::new(io::ErrorKind::WouldBlock, NotAsked(why))
+}
+
+pub fn not_asked(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|i| i.is::<NotAsked>())
+}
+
 /// The answers of a store that keeps no retention: every question about
 /// commits, pins, grants and receipts is "no". For stores that really are
 /// none (a directory of join mail, a test's memory); a store that wraps
@@ -187,8 +209,49 @@ pub trait PieceStore: Send + Sync {
 }
 
 impl DirStore {
+    // protection off: the value itself and nothing beside it, flushed as
+    // strictly as the retained one is
+    fn put_plain(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if crate::retention::commit_namespace(name).is_some() || crate::retention::certificate_namespace(name).is_some() {
+            return Err(crate::protection::refuse());
+        }
+        let dest = self.root.join(name);
+        // the same bytes again: only flushed, as an earlier try may have
+        // stopped before it was
+        let same = at("unchanged", match read_blob(&dest, bytes.len() as u64) {
+            Ok(held) => Ok(held == bytes),
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => Ok(false),
+            Err(e) => Err(e),
+        })?;
+        if same {
+            at("flush", crate::nofollow::open(&dest).and_then(|f| f.sync_all()))?;
+        } else {
+            at("write", atomic_write(&self.root, name, bytes, self.faults.as_deref()))?;
+        }
+        at("flush", crate::retention::sync_parents(&self.root, dest.parent().unwrap_or(&self.root)))
+    }
+
+    fn delete_plain(&self, name: &str) -> io::Result<()> {
+        self.remove_flushed(name)
+    }
+
+    // a name gone, and gone after a power cut: also one found gone, as the
+    // delete before may have failed after it was removed
+    fn remove_flushed(&self, name: &str) -> io::Result<()> {
+        let path = self.root.join(name);
+        match crate::nofollow::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        match sync_dir(path.parent().unwrap_or(&self.root)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            r => at("flush", r),
+        }
+    }
+
     // the authority's own admission; the pin list is the ledger's from here
     fn commit_local(&self, name: &str, bytes: &[u8], dependencies: crate::retention::Dependencies<'_>) -> io::Result<()> {
+        if !crate::protection::ON { return Err(crate::protection::refuse()); }
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
         {
             let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
@@ -354,13 +417,28 @@ fn write_whole(
         .map(u64::from_le_bytes)
         .map_err(|_| io::Error::other("no randomness"))?;
     let tmp = tmp_dir.join(format!("{nonce:016x}"));
+    let done = write_and_rename(&tmp, &dest, bytes, faults, flushed);
+    // (a crash, played by `faults`, takes nothing away)
+    if done.is_err() && !faults.is_some_and(|f| f.crashed()) {
+        let _ = fs::remove_file(&tmp);
+    }
+    done?;
+    step(faults)?;
+    if flushed {
+        sync_dir(&dir)?;
+    }
+    Ok(())
+}
+
+fn write_and_rename(tmp: &Path, dest: &Path, bytes: &[u8], faults: Option<&Faults>, flushed: bool) -> io::Result<()> {
+    let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
     step(faults)?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     // readable by this user alone from the first moment: keys go through here
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut f = options.open(&tmp)?;
+    let mut f = options.open(tmp)?;
     let half = bytes.len() / 2;
     step(faults)?;
     f.write_all(&bytes[..half])?;
@@ -372,13 +450,9 @@ fn write_whole(
     }
     drop(f);
     step(faults)?;
-    fs::rename(&tmp, &dest)?;
-    crate::note_change(&dest);
-    crate::note_change(&tmp);
-    step(faults)?;
-    if flushed {
-        sync_dir(&dir)?;
-    }
+    fs::rename(tmp, dest)?;
+    crate::note_change(dest);
+    crate::note_change(tmp);
     Ok(())
 }
 
@@ -488,7 +562,9 @@ impl DirStore {
             faults: None,
             offline: AtomicBool::new(false),
         };
-        store.bootstrap_retention()?;
+        if crate::protection::ON {
+            store.bootstrap_retention()?;
+        }
         Ok(store)
     }
 
@@ -564,6 +640,7 @@ impl DirStore {
     }
     pub fn retention_status(&self) -> io::Result<serde_json::Value> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::LifecycleStatus, ""); }
+        if !crate::protection::ON { return Ok(serde_json::json!({"pending": 0, "reclaimed": 0, "warnings": []})); }
         match crate::nofollow::read(&crate::retention::checked(&self.root, ".retained-v1/lifecycle-status")?) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(serde_json::json!({"pending": 0, "reclaimed": 0, "warnings": ["retention cleanup has not yet been checked"]})),
@@ -579,6 +656,7 @@ impl DirStore {
     /// delete or other locking mutations recursively. Network work belongs
     /// outside this boundary; callbacks recheck state before authorizing it.
     pub fn compact_reference_index(&self)->io::Result<()>{self.with_authority_lock(|store|crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(store.root()),true)?.compact())}
+    pub fn finish_purges(&self)->io::Result<usize>{self.with_authority_lock(|store|crate::purge::resume(store.root()))}
     pub fn reconcile_reference_index(&self)->io::Result<bool>{self.with_authority_lock(|store|crate::retention::reconcile_pin_index(store.root()))}
     pub fn with_authority_lock<T>(&self, operation: impl FnOnce(&DirStore) -> io::Result<T>) -> io::Result<T> {
         if !self.writable || self.remote.is_some() {
@@ -725,6 +803,12 @@ impl PieceStore for DirStore {
         if let Some(space) = name.strip_prefix("o/").and_then(|r| r.strip_suffix(crate::purge::NAME)).and_then(|s| s.strip_suffix('/')) {
             return crate::purge::apply(&self.root, Some(space), bytes);
         }
+        if !crate::protection::ON {
+            // the check of the account's chain stays: it refuses a forged or
+            // older account, and keeps no file's bytes
+            at("account check", crate::retention::check_account_put(&self.root, name, bytes))?;
+            return self.put_plain(name, bytes);
+        }
         at("commit check", crate::retention::check_commit_put(&self.root, name, bytes))?;
         at("account check", crate::retention::check_account_put(&self.root, name, bytes))?;
         let pins = at("pins", crate::retention::pins_for_name(&self.root, name))?;
@@ -732,6 +816,9 @@ impl PieceStore for DirStore {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a recovery commitment pins this value"));
         }
         if at("unchanged", crate::retention::captured_unchanged(&self.root,name,bytes))? {
+            // the put before may have failed after its rename, its name not
+            // flushed: Ok is said only of what a power cut leaves
+            at("flush", crate::retention::sync_parents(&self.root, self.root.join(name).parent().unwrap_or(&self.root)))?;
             at("observe", crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(bytes).to_hex().as_str()))?;
             return Ok(());
         }
@@ -789,6 +876,9 @@ impl PieceStore for DirStore {
         self.checked_name(name)?;
         self.up()?;
         if name == MARKER || name == ".retention-isolated-v1" || name.starts_with("tmp/") { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "storage marker is reserved")); }
+        if !crate::protection::ON {
+            return self.delete_plain(name);
+        }
         if crate::retention::commit_namespace(name).is_some() || crate::retention::certificate_namespace(name).is_some() { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recovery commitments and certificates are immutable")); }
         crate::retention::capture_existing(&self.root, name, self.faults.as_deref())?;
         crate::retention_lifecycle::observe_delete(&self.root, name, &self.retention_policy)?;
@@ -813,10 +903,7 @@ impl PieceStore for DirStore {
         }
         // Only remove the live alias. Capture occurred on write (or during
         // bootstrap); no deletion callback is needed to preserve recovery.
-        match crate::nofollow::remove_file(self.root.join(name)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            r => r,
-        }
+        self.remove_flushed(name)
     }
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::List, prefix); }
@@ -873,9 +960,11 @@ impl PieceStore for DirStore {
     }
     fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Protected, namespace); }
+        if !crate::protection::ON { return Ok(false); }
         crate::retention::protected(&self.root, namespace)
     }
     fn latch_protection(&self, namespace: &str) -> io::Result<()> {
+        if !crate::protection::ON { return Err(crate::protection::refuse()); }
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
         if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Latch, namespace), &[]).map(|_| ()); }
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
@@ -945,6 +1034,7 @@ impl PieceStore for DirStore {
         crate::retention::receipt(self, name, epoch)
     }
     fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if !crate::protection::ON { return Err(crate::protection::refuse()); }
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
         if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Certificate, name), bytes).map(|_| ()); }
         {
@@ -1005,6 +1095,14 @@ pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)> {
     Ok((free, total))
 }
 
+// A stored file's name as the store answers it: its parts under the root
+// joined with '/', on every system. A path's own text has '\\' on Windows,
+// which check_name refuses, so a name a listing gave could not be read or
+// deleted there (repair, missing pieces, a folder or USB backup)
+fn blob_name(rel:&Path)->String {
+    rel.components().map(|c|c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
 fn walk_visit(root:&Path,dir:&Path,visitor:&mut dyn FnMut(String)->io::Result<()>)->io::Result<()> {
     let entries = match crate::nofollow::read_dir(dir) {
         Ok(e) => e,
@@ -1018,7 +1116,7 @@ fn walk_visit(root:&Path,dir:&Path,visitor:&mut dyn FnMut(String)->io::Result<()
         if e.file_type()?.is_dir() {
             walk_visit(root, &p, visitor)?;
         } else if let Ok(rel) = p.strip_prefix(root) {
-            visitor(rel.to_string_lossy().into_owned())?;
+            visitor(blob_name(rel))?;
         }
     }
     Ok(())
@@ -1045,7 +1143,7 @@ fn walk_sorted(root:&Path,dir:&Path,resume:Option<&str>,visitor:&mut dyn FnMut(S
         let p = dir.join(&name);
         if p == root.join(crate::retention::DIRECTORY) { continue; }
         let Ok(rel) = p.strip_prefix(root) else { continue };
-        let rel = rel.to_string_lossy().into_owned();
+        let rel = blob_name(rel);
         let parts: Vec<&str> = rel.split('/').collect();
         let file_type = fs::symlink_metadata(&p)?.file_type();
         if let Some(after) = &after {
@@ -1069,7 +1167,7 @@ fn walk_page(root:&Path,dir:&Path,after:&str,limit:usize,out:&mut std::collectio
     for entry in entries {
         let entry=entry?;let path=entry.path();
         if path==root.join(crate::retention::DIRECTORY){continue;}
-        let relative=path.strip_prefix(root).map_err(io::Error::other)?.to_string_lossy().into_owned();
+        let relative=blob_name(path.strip_prefix(root).map_err(io::Error::other)?);
         if entry.file_type()?.is_dir(){
             let prefix=format!("{relative}/");
             if prefix.as_str()>after || after.starts_with(&prefix){walk_page(root,&path,after,limit,out)?;}
@@ -1127,7 +1225,7 @@ impl MemStore {
     /// In-memory model of the retention authority for integration tests.
     pub fn retaining(capacity: u64) -> MemStore {
         let s = Self::new(capacity);
-        s.retention.lock().unwrap_or_else(|e| e.into_inner()).enabled = true;
+        s.retention.lock().unwrap_or_else(|e| e.into_inner()).enabled = crate::protection::ON;
         s
     }
     fn up(&self) -> io::Result<()> {
@@ -1583,6 +1681,7 @@ impl PieceStore for Scoped {
 mod bootstrap_tests {
     use super::*;
     // audit-retention-hardware P2: the one-time capture of an old store restarted from the beginning
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn interrupted_legacy_capture_resumes_after_its_last_checkpoint() {
         let dir = tempfile::tempdir().unwrap();
@@ -1603,5 +1702,30 @@ mod bootstrap_tests {
         BOOTSTRAP_VISITS.with(|v| v.set(0));
         DirStore::open(dir.path()).unwrap();
         assert_eq!(BOOTSTRAP_VISITS.with(|v| v.get()), 0, "a finished capture never walks again");
+    }
+}
+
+#[cfg(test)]
+mod listed_names_tests {
+    use super::*;
+
+    // a listing's names are '/'-joined on every system, and each can be
+    // read and deleted by that name (on Windows the path's own '\\' did not)
+    #[test]
+    fn what_a_listing_names_can_be_read_and_deleted_by_that_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = DirStore::create_local(tmp.path()).unwrap();
+        for n in ["pieces/ab/one", "pieces/cd/ef/two", "top"] {
+            store.put(n, n.as_bytes()).unwrap();
+        }
+        let listed = store.list("pieces/").unwrap();
+        assert_eq!(listed, ["pieces/ab/one", "pieces/cd/ef/two"]);
+        assert_eq!(store.list_page("pieces/", "", 10).unwrap(), listed);
+        for n in &listed {
+            assert_eq!(store.get(n).unwrap(), n.as_bytes());
+            store.delete(n).unwrap();
+        }
+        assert!(store.list("pieces/").unwrap().is_empty());
+        assert_eq!(blob_name(&Path::new("a").join("b").join("c")), "a/b/c");
     }
 }

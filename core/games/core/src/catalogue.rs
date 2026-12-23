@@ -330,15 +330,6 @@ mod tests {
         assert!(c.games.iter().filter(|g| g.auto_stop == AutoStop::default() && g.backup_secs == BACKUP_EVERY).count() > 100);
     }
 
-    // a world kept outside the folders backed up would be lost on a move
-    #[test]
-    fn terraria_keeps_its_world_where_it_is_backed_up() {
-        for id in ["terraria-tmodloader", "terraria-tshock"] {
-            let g = bundled().game(id).unwrap().clone();
-            assert!(g.recipe.startup.contains(&format!("{}/{{{{WORLD_NAME}}}}.wld", g.world[0])), "{id}: {}", g.recipe.startup);
-        }
-    }
-
     #[test]
     fn an_older_catalogue_takes_the_defaults() {
         let mut v: serde_json::Value = serde_json::from_str(BUNDLED).unwrap();

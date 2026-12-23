@@ -7,6 +7,7 @@
 pub mod allowance;
 pub mod arbiter;
 pub mod backoff;
+pub mod book_asks;
 pub mod closed;
 pub mod compute_now;
 pub mod game;
@@ -31,6 +32,7 @@ pub mod reach;
 pub mod replica;
 pub mod front;
 pub mod removed;
+pub mod roots;
 pub mod remote;
 pub mod resource;
 pub mod server;

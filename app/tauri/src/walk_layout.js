@@ -32,9 +32,7 @@ window.__layoutCheck = () => {
     if (!e || e === document.body) return true;
     if (seen.has(e)) return seen.get(e);
     const s = css(e);
-    // a closed disclosure draws its summary alone, though the rest keeps boxes
-    const shut = e.parentElement?.localName === "details" && !e.parentElement.open && e.localName !== "summary";
-    const ok = !shut && s.display !== "none" && s.visibility !== "hidden" && s.opacity !== "0" && shown(e.parentElement);
+    const ok = s.display !== "none" && s.visibility !== "hidden" && s.opacity !== "0" && shown(e.parentElement);
     seen.set(e, ok);
     return ok;
   };
@@ -254,14 +252,62 @@ window.__layoutCheck = () => {
   return [...out];
 };
 
+// The page's short timers still to run: a screen that redraws after a resize
+// does it from one (Photos' grid, 80 ms after)
+{
+  const due = new Set();
+  const set = window.setTimeout.bind(window), clear = window.clearTimeout.bind(window);
+  window.setTimeout = (f, ms, ...args) => {
+    if (typeof f !== "function" || !(ms <= 150)) return set(f, ms, ...args);
+    const id = set((...a) => { due.delete(id); f(...a); }, ms, ...args);
+    due.add(id);
+    return id;
+  };
+  window.clearTimeout = (id) => { due.delete(id); clear(id); };
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  const moving = () => document.getAnimations().some((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime !== Infinity);
+  // once a new size is laid out: two frames drawn, no short timer due and
+  // nothing still moving; 150 ms at the most. Without a new size (the phone's
+  // walk) the 150 ms in full: what arrives in it is looked at too
+  window.__laidOut = (resized) => new Promise((done) => {
+    set(done, 150);
+    if (resized) (async () => {
+      do { await frame(); await frame(); } while (due.size || moving());
+      done();
+    })();
+  });
+}
+
+// where everything is, for WALK_SETTLE_CHECK
+const boxes = () => [...document.body.getElementsByTagName("*")].map((e) => {
+  const r = e.getBoundingClientRect();
+  return `${e.localName}.${e.classList[0] ?? ""} ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`;
+});
+
 // Asked by the walk after it set the window to `width`: says "wait" until
-// the page has that width, else looks (when asked to) and says "done". What
-// it finds is kept by size, with the steps it was found on, for the report.
-window.__layoutAt = (step, size, width, look) => {
+// the page has that width, else looks (when asked to, once laid out) and says
+// "done". What it finds is kept by size, with the steps it was found on, for
+// the report. With `check`, it looks again 150 ms later and says in the walk's
+// notes what had still moved
+window.__layoutAt = async (step, size, width, look, check) => {
   let said = "wait";
   if (window.innerWidth === width) {
     said = "done";
     if (look) {
+      // whether this look is at another size than the last one (the walk asks
+      // without looking first, which is not a look)
+      const resized = window.__size !== size;
+      window.__size = size;
+      await window.__laidOut(resized);
+      if (check) {
+        const h0 = `${innerWidth}x${innerHeight}`, before = boxes();
+        await new Promise((done) => setTimeout(done, 200));
+        const after = boxes();
+        const moved = after.filter((b, i) => b !== before[i]);
+        if (moved.length || after.length !== before.length) {
+          window.__TAURI__.core.invoke("set_setting", { name: "walk-note", value: `unsettled ${step}@${size}: ${before.length}->${after.length} in ${h0}->${innerWidth}x${innerHeight}, ${moved.slice(0, 2).map((m) => `${before[after.indexOf(m)]} => ${m}`).join("; ")}` });
+        }
+      }
       let found;
       try {
         found = window.__layoutCheck();

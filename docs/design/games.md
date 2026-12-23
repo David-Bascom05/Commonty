@@ -203,9 +203,6 @@ Decided 2026-12-08 (David).
   sign-in) are never made up and start empty. All of them show as
   passwords, to the owner only. Settings change from the server page; a running
   server restarts for them, its world kept.
-- The owner changes a server's size there too: cores, memory and disk. The
-  disk only grows, and a running server restarts at the new size. The
-  choices start at what the game needs.
 - The catalogue is bundled in the app, so the library never waits on the
   network (The Games screen). A new catalogue arrives with an app update.
   Covers are not bundled (decided 2026-12-19, David): the app fetches them
@@ -240,14 +237,7 @@ its config like any other setting.
   on the Worlds section; any kept world starts a new server, or replaces a
   server's current one.
 - Download a world, or upload one (a world from another host), on the same
-  section. The owner picks a zip of at most 2 GB (what a box takes back);
-  the app lays the world's files where the server reads them, keeps it as a
-  version once the server has it, and puts it on as a roll back does, so
-  the world it replaces stays. Only games whose world it can place for sure
-  take one: Minecraft Java (the folder with `level.dat`, and Paper's
-  `_nether` and `_the_end` beside it), Valheim and Terraria (the files named
-  as the server's world; a world of another name is refused, saying which
-  setting to change). A name that climbs out refuses the whole zip.
+  section.
 - Worlds show on the server page, not in Files.
 - A server's VM can be rebuilt or moved to another box at any time: its
   world comes from storage.
@@ -525,34 +515,6 @@ Built:
   downloads as its zip. The walk drives all of it on a stand-in source with
   no network (`walk_games.rs`), David's targets held.
 
-- Games is listed in the app once the controller offers it (a box has the
-  games image and KVM, or the member has a server): Home, search (the
-  member's servers and the library by name) and Settings, Apps, which lists
-  the running servers to stop. A game no box has room for says so on its
-  ribbon, with Start off, before anything is made.
-- A stop, delete, resize or rebuild order stops the game in the VM first
-  (the runner backs the world up, stops it the egg's way, and backs up what
-  it left) and copies the newest backup out before the VM goes off; the
-  runner does the same on SIGTERM, so a VM shut down never kills a game.
-  After a Stop from the app, it takes that copy into storage as soon as the
-  box is down.
-- Moving a server: a stopped one whose box cannot run it is moved on its
-  page to one that can. The app first takes its latest world into storage,
-  then asks the controller (`move`), gives the new box its settings and,
-  once the game is installed there, puts the world back. Passwords are made
-  anew, and mods stay on the old box (the page says both). The move is kept
-  on the device and finished by the next pass if the app was closed.
-  It is kept beside the server's worlds in storage too, so another of the
-  owner's devices finishes it and none takes the new box's empty world as
-  the newest meanwhile. A box's copy goes once its server starts again, so
-  an older one is never carried as current; with none, the offer says what
-  stays behind. A left box that refuses to trash or purge its disks is
-  asked again an hour later until it does.
-  The `games-fleet` test (tests/games) takes one server through all of it:
-  the app's commands, the controller, two boxes' compute code and the runner,
-  with a small game in the catalogue's place and QEMU stood in for; a second
-  person joins and changes the world, and it is there on the other box.
-
 - The controller places game servers (`core/control/worker`, games.rs;
   the requests in compute.md, Interfaces for other services): a member's
   device asks `game-create` with the catalogue's figures, and the
@@ -668,12 +630,8 @@ Not yet:
 - The warning to players before a server stops for a chip-in taken back,
   and an invite list carried with a chip-in held to the request's size
   (about 200 accounts).
-- A custom server from an egg or a
+- Uploading a world from another host, a custom server from an egg or a
   Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6
   MB a file from the app), dropped or linked mod files, the players'
-  modpack code, scheduled restarts, logs kept in
+  modpack code, resizing from the page, scheduled restarts, logs kept in
   storage, and everything else.
-- A move carries the world only: mods, the server's passwords and anything
-  else on the game's disk stay on the box it left.
-- Inviting a member from the server's page (only guests are invited there;
-  chip-in waits on an invite list).

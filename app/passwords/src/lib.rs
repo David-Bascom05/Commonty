@@ -13,21 +13,17 @@ pub mod prelude {
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
+use commonty_app_device::sitting::Sitting;
 use commonty_storage::client::Client;
-use std::path::Path;
 
 struct Passwords;
 
 impl Service for Passwords {
     // unlocked: the server answers its apps with the member's storage
-    fn keep_keys(&self, dir: &Path, _client: &Client, _epoch: u64) {
-        passwords::unlocked(dir);
+    fn keep_keys(&self, sitting: &Sitting, _client: &Client) {
+        passwords::unlocked(&sitting.device().dir);
     }
-    // an idle lock, and a lock: Passwords closes, forgetting its keys
-    fn forget_keys(&self, dir: &Path) {
-        passwords::locked(dir);
-    }
-    fn forget(&self, device: &Device) {
+    fn forget(&self, device: &Device, _: u64) {
         passwords::locked(&device.dir);
     }
     // a sync or a change of the member's own space: the open index reads its records again

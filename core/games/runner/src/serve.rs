@@ -47,14 +47,6 @@ impl Runner {
         }
     }
 
-    /// The VM going off (systemd's SIGTERM): the game is stopped with its
-    /// world backed up, not killed
-    pub fn shut_down(&self) {
-        if let Some(c) = self.control() {
-            c.back_up_and_stop();
-        }
-    }
-
     pub fn control(&self) -> Option<&Arc<Control>> {
         self.control.get()
     }
@@ -161,7 +153,10 @@ mod tests {
     fn spec() -> Spec {
         let mut game = bundled().game("minecraft").unwrap().clone();
         game.recipe.install = "mkdir -p world".into();
-        game.recipe.startup = "echo Done; while read l; do [ \"$l\" = stop ] && exit 0; done".into();
+        // says it saved when told to, as the game does: a stop waits for that
+        let saved = game.commands.saved.clone().unwrap();
+        let save = game.commands.save.clone().unwrap();
+        game.recipe.startup = format!("echo Done; while read l; do [ \"$l\" = stop ] && exit 0; [ \"$l\" = '{save}' ] && echo '{saved}'; done");
         game.recipe.ready = Some("Done".into());
         game.recipe.files = json!({});
         game.rcon = None;

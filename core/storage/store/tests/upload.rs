@@ -530,3 +530,218 @@ fn boxes_not_reached_are_away_not_full() {
     assert!(!e.contains("no room"), "{e}");
     assert!(e.contains("none of the 3 boxes answered"), "{e}");
 }
+
+type Arrived = Arc<std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
+// Three boxes that let the test do something each time a piece has arrived
+struct Told(Arc<MemStore>, Arrived);
+impl PieceStore for Told {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.put(name, bytes)?;
+        if name.starts_with("pieces/") {
+            // (one at a time, and never while one is at it already)
+            if let Some(f) = self.1.try_lock().ok().as_deref().and_then(|f| f.as_ref()) {
+                f();
+            }
+        }
+        Ok(())
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.0.get(name) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(name, offset, len) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.0.exists(name) }
+    fn delete(&self, name: &str) -> std::io::Result<()> { self.0.delete(name) }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.0.list(prefix) }
+    fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
+}
+
+struct Fleet3 {
+    dir: TempDir,
+    root: Keys,
+    boxes: Vec<Arc<MemStore>>,
+    arrived: Arrived,
+}
+
+impl Fleet3 {
+    fn new() -> (Fleet3, Client) {
+        let dir = TempDir::new().unwrap();
+        let (mut c, recovery) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+        let f = Fleet3 {
+            dir,
+            root: Keys::from_recovery(&recovery).unwrap(),
+            boxes: (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect(),
+            arrived: Default::default(),
+        };
+        f.attach(&mut c);
+        // the account on the boxes, as before any upload
+        c.sync().unwrap();
+        (f, c)
+    }
+
+    fn attach(&self, c: &mut Client) {
+        c.clock = Some(1_000_000);
+        for (i, b) in self.boxes.iter().enumerate() {
+            c.attach(100 + i as u64, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), Arc::new(Told(b.clone(), self.arrived.clone())));
+        }
+        c.upload_elsewhere = true;
+    }
+
+    fn pieces(&self) -> usize {
+        self.boxes.iter().map(|b| b.list("pieces/").unwrap().len()).sum()
+    }
+
+    // what another device reads, from the boxes alone
+    fn read(&self, name: &str) -> Result<Vec<u8>, String> {
+        let t = TempDir::new().unwrap();
+        let mut r = Client::create(&t.path().join("dev"), "reader", Keys::from_master(*self.root.master())).unwrap();
+        self.attach(&mut r);
+        r.sync().unwrap();
+        r.get(name).map_err(|e| e.to_string())
+    }
+}
+
+// The uploader sends with the client free, and a signal or the clock syncs
+// whenever it likes. A sync between `start_upload` and `finish_upload` took
+// the pieces on their way for strays of a failed attempt, deleted them, and
+// the bundle was recorded as stored: the save was lost, a file sent straight
+// from its source for the device that sent it too (2026-12-23, #534)
+#[test]
+fn a_sync_at_any_point_of_an_upload_loses_nothing() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Mutex;
+    let bytes = data(300_000, 5);
+    for direct in [false, true] {
+        for point in ["taken", "prepared", "started", "each piece arrived", "sent", "locked and unlocked", "finished"] {
+            let what = format!("direct {direct}, a sync once {point}");
+            let (f, mut c) = Fleet3::new();
+            let sync = |c: &mut Client| {
+                c.sync().unwrap();
+                c.clean_strays();
+            };
+            let mut save = None;
+            let job = if direct {
+                let mut d = c.direct_begin().unwrap();
+                c.direct_file(&mut d, "film", bytes.len() as u64).unwrap();
+                assert!(c.direct_add(&mut d, &bytes).unwrap().is_none());
+                let job = c.direct_last(&mut d).unwrap();
+                save = Some(d);
+                job
+            } else {
+                c.put("film", &bytes).unwrap();
+                c.sync().unwrap();
+                c.take_upload().unwrap()
+            };
+            if point == "taken" { sync(&mut c) }
+            let p = job.prepare().unwrap();
+            if point == "prepared" { sync(&mut c) }
+            assert!(c.start_upload(&p).unwrap());
+            if point == "started" { sync(&mut c) }
+            let c = Arc::new(Mutex::new(c));
+            let synced = Arc::new(AtomicUsize::new(0));
+            if point == "each piece arrived" {
+                let (c, n) = (c.clone(), synced.clone());
+                *f.arrived.lock().unwrap() = Some(Box::new(move || {
+                    if let Ok(mut c) = c.try_lock() {
+                        c.sync().unwrap();
+                        c.clean_strays();
+                        n.fetch_add(1, SeqCst);
+                    }
+                }));
+            }
+            p.send().unwrap();
+            f.arrived.lock().unwrap().take();
+            assert!(point != "each piece arrived" || synced.load(SeqCst) > 0, "{what}: no sync ran");
+            let mut c = Arc::try_unwrap(c).ok().unwrap().into_inner().unwrap();
+            if point == "sent" { sync(&mut c) }
+            if point == "locked and unlocked" {
+                drop(c);
+                c = Client::open(&f.dir.path().join("dev")).unwrap();
+                f.attach(&mut c);
+                sync(&mut c);
+            }
+            assert_eq!(f.pieces(), 3, "{what}: pieces on their way were deleted");
+            c.finish_upload(p).unwrap();
+            if point == "finished" { sync(&mut c) }
+            if let Some(d) = save {
+                c.direct_commit(d).unwrap();
+            }
+            sync(&mut c);
+            c.sync().unwrap();
+            assert_eq!(c.waiting_uploads(), 0, "{what}");
+            assert!(c.cat.strays.is_empty(), "{what}: notes left");
+            assert_eq!(f.read("film").as_ref(), Ok(&bytes), "{what}");
+        }
+    }
+}
+
+// An attempt that failed half way: its pieces stay while the bundle waits to
+// go up again (the next attempt writes the same names, and a box may carry
+// out a deletion late), and go once it is stored elsewhere. Those of a file
+// sent straight from its source, which nothing sends again, go at once
+#[test]
+fn a_failed_attempt_is_cleaned_up_only_once_it_cannot_hit_the_next() {
+    let bytes = data(300_000, 6);
+    let (f, mut c) = Fleet3::new();
+    c.put("notes", &bytes).unwrap();
+    c.sync().unwrap();
+    let p = c.take_upload().unwrap().prepare().unwrap();
+    assert!(c.start_upload(&p).unwrap());
+    p.send().unwrap();
+    // the app is killed here: nothing says the pieces arrived
+    drop((p, c));
+    let mut c = Client::open(&f.dir.path().join("dev")).unwrap();
+    f.attach(&mut c);
+    c.sync().unwrap();
+    assert_eq!(c.clean_strays(), 0);
+    assert_eq!((f.pieces(), c.cat.strays.len()), (3, 3));
+    let job = c.take_upload().unwrap();
+    send(&mut c, job);
+    c.sync().unwrap();
+    assert_eq!((f.pieces(), c.cat.strays.len()), (3, 0), "stored, and nothing left of the first attempt");
+    assert_eq!(f.read("notes").as_ref(), Ok(&bytes));
+
+    let mut d = c.direct_begin().unwrap();
+    c.direct_file(&mut d, "film", 300_000).unwrap();
+    assert!(c.direct_add(&mut d, &data(300_000, 8)).unwrap().is_none());
+    let p = c.direct_last(&mut d).unwrap().prepare().unwrap();
+    assert!(c.start_upload(&p).unwrap());
+    p.send().unwrap();
+    assert_eq!(f.pieces(), 6);
+    drop(p);
+    c.direct_abort(d);
+    c.sync().unwrap();
+    assert_eq!((f.pieces(), c.cat.strays.len()), (3, 0), "nothing sends them again");
+}
+
+// Should anything clean up the pieces of an upload under way all the same,
+// the bundle is not recorded as stored: it goes up again
+#[test]
+fn an_upload_whose_pieces_were_cleaned_up_is_not_stored() {
+    let bytes = data(300_000, 9);
+    let (f, mut c) = Fleet3::new();
+    c.put("notes", &bytes).unwrap();
+    c.sync().unwrap();
+    let p = c.take_upload().unwrap().prepare().unwrap();
+    assert!(c.start_upload(&p).unwrap());
+    p.send().unwrap();
+    let x = c.cat.strays.pop().unwrap();
+    let place = &f.boxes[x.place as usize - 100];
+    for name in place.list("pieces/").unwrap() {
+        place.delete(&name).unwrap();
+    }
+    assert!(c.finish_upload(p).is_err());
+    assert_eq!(c.waiting_uploads(), 1, "still waiting to go up");
+    let job = c.take_upload().unwrap();
+    send(&mut c, job);
+    c.sync().unwrap();
+    assert_eq!(f.read("notes").as_ref(), Ok(&bytes));
+}

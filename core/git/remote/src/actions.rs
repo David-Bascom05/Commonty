@@ -208,7 +208,7 @@ impl Device<'_> {
         let url = format!("{}/{owner}/{name}.git", self.local.github);
         // the copy is public: only what GitHub shows anyone goes into it
         github_public(&self.local.github_api, owner, name)?;
-        let fresh = Fresh::sync(self.c, Settings::seen(&self.local.dir, &copy));
+        let fresh = Fresh::sync(self.c, Settings::seen(&self.local.dir, &copy)?);
         match locate(self.c, &copy).0 {
             Some((_, m)) if !m.description.starts_with(COPY) => {
                 return Err(format!("{copy} is a repository of yours, not a copy of {owner}/{name}"));
@@ -304,7 +304,7 @@ impl Device<'_> {
         if updates.is_empty() {
             return Ok(());
         }
-        let fresh = Fresh::sync(self.c, Settings::seen(&self.local.dir, copy));
+        let fresh = Fresh::sync(self.c, Settings::seen(&self.local.dir, copy)?);
         // nothing is forced or deleted: a ref GitHub moved backwards stays
         let (answers, _) = repo::push(self.c, git, copy, &self.local.username, &updates, &listed, &fresh, &kept, &|_, _: Option<u64>| false);
         for (dst, a) in answers {
@@ -362,7 +362,7 @@ pub fn for_workflows(c: &mut dyn Storage, local: &Local, repo: &str, files: &[(S
         }
     }
     if next.seq != old.seq {
-        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+        let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
         save(c, repo, &next, &fresh)?;
     }
     Ok((next, failed))
@@ -434,7 +434,7 @@ pub fn take(c: &mut dyn Storage, local: &Local, repo: &str, uses: &str, to: &str
         return Err(format!("{uses} names {} now, not the commit shown: look again", now.as_deref().unwrap_or("nothing")));
     }
     let next = l.moved(uses, to)?;
-    let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo));
+    let fresh = Fresh::sync(c, Settings::seen(&local.dir, repo)?);
     save(c, repo, &next, &fresh)?;
     Ok(pinned(uses, &next.pins[uses]))
 }

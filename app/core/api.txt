@@ -94,7 +94,11 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub joining: Option<Joining>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub pending: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub recovery: Option<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct UnreadSaves
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct UnreadSaves :: pub count: usize
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct UnreadSaves :: pub oldest: u64
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub damaged: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub error: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub unstored: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub waiting: usize
@@ -263,6 +267,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub can_scan: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub crash_waiting: usize
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub developer: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub ended_for: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub git_read_only: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub guest: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub holding: Option<Holding>
@@ -273,20 +278,24 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub lock_previews: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub mail_domain: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub needs_pin: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes: Vec<String>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes_unknown: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub offline: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub organisations: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub protects: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub set_up: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub settings: Settings
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub shared_protection: Option<SharedProtection>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub sign_in: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub unlocked: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub unread_saves: Option<UnreadSaves>
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub unread_saves_unknown: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub update_ready: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub uploads: Uploads
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub username: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub users_forked: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub version: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing
-crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub conflict: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub namespace: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Thing :: pub size: u64
@@ -572,6 +581,45 @@ crate::pages: pub fn unhex(s: &str) -> Option<DocId>
 crate::pages: pub struct Pages
 crate::pages: pub struct Pages :: pub prefs: Prefs
 crate::pages: pub use sync_::
+crate::pages::comments: impl Pages
+crate::pages::comments: pub const MAX_COMMENT: usize
+crate::pages::comments: pub fn comments_id(page: &DocId) -> DocId
+crate::pages::db: impl Pages
+crate::pages::db: pub const MAX_CELL: usize
+crate::pages::db: pub const MAX_COLUMNS: usize
+crate::pages::db: pub const MAX_ROWS: usize
+crate::pages::db: pub fn from_cell(c: &Cell) -> Value
+crate::pages::db: pub fn to_cell(v: &Value) -> Result<Cell, String>
+crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain
+crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub links: Vec<Vec<DeviceKey>>
+crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub start: u64
+crate::pages::sync_: #[derive(Default)] pub struct Syncing
+crate::pages::sync_: impl Chain
+crate::pages::sync_: impl Chain :: pub fn listed_at(&self, d: &DeviceKey, at: u64) -> bool
+crate::pages::sync_: impl Chain :: pub fn position(&self) -> u64
+crate::pages::sync_: impl Chain :: pub fn revoked_at(&self, d: &DeviceKey) -> Option<u64>
+crate::pages::sync_: impl Pages
+crate::pages::sync_: impl Pages :: pub fn after_edit(&mut self, o: &mut dyn Objects, now_ms: u64) -> Result<(), String>
+crate::pages::sync_: impl Pages :: pub fn flush_if_due(&mut self, o: &mut dyn Objects, now_ms: u64, force: bool) -> Result<usize, String>
+crate::pages::sync_: impl Pages :: pub fn problems(&self) -> &[String]
+crate::pages::sync_: impl Pages :: pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String>
+crate::pages::sync_: impl Pages :: pub fn push(&mut self, o: &mut dyn Objects) -> Result<usize, String>
+crate::pages::sync_: impl Pages :: pub fn refused(&self) -> usize
+crate::pages::sync_: impl Pages :: pub fn restore(&mut self, o: &dyn Objects) -> Result<bool, String>
+crate::pages::sync_: impl Pages :: pub fn save(&mut self, o: &mut dyn Objects, full: bool) -> Result<(), String>
+crate::pages::sync_: impl Record for Chain
+crate::pages::sync_: pub const ROOT: &str
+crate::pages::sync_: pub trait Objects
+crate::pages::sync_: pub trait Objects :: fn age_secs(&self, _path: &str) -> Option<u64>
+crate::pages::sync_: pub trait Objects :: fn chain(&self) -> Chain
+crate::pages::sync_: pub trait Objects :: fn delete(&mut self, _path: &str) -> Result<(), String>
+crate::pages::sync_: pub trait Objects :: fn device(&self) -> DeviceKey
+crate::pages::sync_: pub trait Objects :: fn get(&self, path: &str) -> Result<Vec<u8>, String>
+crate::pages::sync_: pub trait Objects :: fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::pages::sync_: pub trait Objects :: fn kept(&self, name: &str) -> Option<Vec<u8>>
+crate::pages::sync_: pub trait Objects :: fn list(&self, prefix: &str) -> Vec<String>
+crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String>
+crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
 crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String>
@@ -639,11 +687,11 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub apps: crate::apps::Choices
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub autostart: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub background: bool
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub cache_mb: u64
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_always: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_reports: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub crash_seen: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub developer: bool
-crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub drive: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub home_order: crate::apps::Order
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub idle_minutes: u64
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords: bool
@@ -651,20 +699,20 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords_icons: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords_minutes: u32
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub previews: std::collections::BTreeMap<String, bool>
-crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub recent_mb: Option<u64>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub services: Option<Vec<String>>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub space: Option<String>
 crate::settings: impl Default for Settings
 crate::settings: impl Settings
 crate::settings: impl Settings :: pub fn parse(bytes: &[u8]) -> Settings
 crate::settings: impl Settings :: pub fn preview_on(&self, service: &str) -> bool
+crate::settings: impl Settings :: pub fn read(bytes: &[u8]) -> Option<Settings>
 crate::settings: impl Settings :: pub fn service_on(&self, service: &str) -> bool
 crate::settings: impl Settings :: pub fn set(&mut self, name: &str, value: &serde_json::Value) -> Result<(), String>
 crate::settings: pub const AGENT_SERVICES: &[&str]
+crate::settings: pub const DEFAULT_CACHE_MB: u64
 crate::settings: pub const DEFAULT_PASSWORDS_MINUTES: u32
 crate::settings: pub const MOST_CACHE_MB: u64
 crate::settings: pub const MOST_IDLE_MINUTES: u64
-crate::settings: pub const OLD_DEFAULT_CACHE_MB: u64
 crate::settings: pub const PASSWORDS_MINUTES: &[u32]
 crate::settings: pub const PREVIEW_SERVICES: &[&str]
 crate::spam: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Filter

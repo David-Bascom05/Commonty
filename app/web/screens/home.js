@@ -85,13 +85,15 @@ export const home = {
     // reached): said once it has lasted
     const unstored = el("div", { className: "home-check", hidden: !status.uploads?.unstored },
       el("c-notice", { tone: "warn", text: "Not stored on your boxes yet: your files are only on this device. Commonty keeps trying." }));
+    const damaged = el("div", { className: "home-check", hidden: !status.uploads?.damaged },
+      el("c-notice", { tone: "warn", text: `Some recent changes on this ${status.canScan ? "phone" : "computer"} may be damaged. Check what you edited last.` }));
     const look = () => setTimeout(() => {
       if (!unstored.isConnected) return;
       invoke("status").then((st) => { unstored.hidden = !st.uploads?.unstored; if (st.uploads?.waiting) look(); }, () => {});
     }, 5000);
     if (status.uploads?.waiting) look();
     return el("div", { className: "home-page" },
-      unstored, warn, askNote, check,
+      unstored, damaged, warn, askNote, check,
       el("h1", { text: `${greeting()}, ${status.username ?? ""}` }),
       status.guest ? null : el("label", { className: "big-search" }, icon("search", 20), query),
       apps);
@@ -140,15 +142,6 @@ export const search = {
           m.sent ? `To ${m.to}` : m.from || m.fromAddress, when(m.received), async () => {
             await pickSpace(null); go("mail", { open: m.id, query: q });
           })));
-      }));
-    }
-    // Games is the person's own, listed once the fleet offers it
-    if (selected.some((s) => !s.id) && (status.apps ?? []).includes("games") && appOn("games", null)) {
-      list("Games");
-      jobs.push(import("./games/games.js").then((g) => g.find(q)).then((found) => {
-        show("Games", [...found.servers, ...found.games].map((r) => hit(own ?? selected[0], "game", r.title, r.sub, "", async () => {
-          await pickSpace(null); go(...r.to);
-        })));
       }));
     }
     for (const space of selected) {

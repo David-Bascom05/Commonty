@@ -777,10 +777,12 @@ export async function accountCheck(acc, owner, trusted = 0) {
       if (prev.protected && !l.protected) return null;
       const byRoot = signer === root;
       if (!byRoot && !prev.devices.includes(signer)) return null;
-      // the last HEADROOM links below MOST_LINKS are the root's alone, and a
-      // device's link changes the generation or the devices (account.rs, room_ok)
-      if (!byRoot && i >= MOST_LINKS - HEADROOM) return null;
-      run = byRoot ? 0 : run + 1;
+      // the last HEADROOM links below MOST_LINKS are the root's alone, or a
+      // hand-over's, and a device's other link changes the generation or the
+      // devices (account.rs, room_ok)
+      const handOver = l.newRoot !== null;
+      if (!byRoot && !handOver && i >= MOST_LINKS - HEADROOM) return null;
+      run = byRoot || handOver ? 0 : run + 1;
       if (run > DEVICE_RUN) return null;
       const pairs = (x) => x.devices.map((d, j) => `${d}:${x.deviceSeals[j]}`).sort().join(',');
       // unless its one change is the protection mark (account.rs, mark_protected)
@@ -791,12 +793,16 @@ export async function accountCheck(acc, owner, trusted = 0) {
       // only a link that moves the generation seals the one before
       if (!(up || (!removed && l.gen === prev.gen && !l.sealsPrev))) return null;
       if (l.newRoot !== null) {
-        // by the root in force, witnessed by a vouched device of the link
-        // before (any of its devices when none is vouched), a new generation
-        // sealing the one before, to a key never a root nor ever a device
+        // by the root in force, or by a vouched device that witnesses it
+        // itself (account.rs, device_hands_over; taken only where the users
+        // log holds the new root, takeAccount), witnessed by a vouched device
+        // of the link before (any of its devices when none is vouched), a new
+        // generation sealing the one before, to a key never a root nor ever a
+        // device
         const v = vouched;
         const witnessOk = v.length ? v.includes(l.witness) : prev.devices.includes(l.witness);
-        if (!byRoot || !(l.gen > prev.gen) || !l.sealsPrev || !witnessOk
+        const byDevice = signer === l.witness && v.includes(signer);
+        if (!(byRoot || byDevice) || !(l.gen > prev.gen) || !l.sealsPrev || !witnessOk
           || roots.has(l.newRoot) || pastDevices.has(l.newRoot)) return null;
       } else if (l.recovery !== prev.recovery) return null;
     }

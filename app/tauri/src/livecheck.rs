@@ -295,8 +295,8 @@ impl T {
         let bin = commonty_agent::install::bin_dir().unwrap_or_default();
         if !self.device().settings().developer {
             self.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-            self.until("document.querySelector('.settings c-sidebar')", 20);
-            self.click("c-sidebar button", "Developer settings");
+            self.until("document.querySelector('c-sidenav')", 20);
+            self.click("c-sidenav button", "Developer settings");
             self.until("document.querySelector('.tab.developer c-toggle button')", 20);
             self.click(".tab.developer c-toggle button", "");
             self.until("document.querySelector('#again input')", 20);
@@ -475,7 +475,7 @@ fn seed_film(t: &T) -> Result<(), String> {
         t.say("film seeded", true, "Sintel is in Movies already");
         return Ok(());
     }
-    commonty_app_movies::movies::dropped(vec![film]);
+    commonty_app_movies::movies::dropped(&t.app.state::<Device>(), vec![film]);
     t.eval("window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))");
     if !t.until("[...document.querySelectorAll('.mv-pop-foot button')].some((b) => b.textContent.startsWith('Add'))", 120) {
         return Err("Movies did not offer to add the dropped film".into());
@@ -590,7 +590,7 @@ fn check(t: &T) {
     check_movies(t);
     check_photos(t);
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    let settings = t.until("document.querySelector('.settings c-sidebar [aria-selected=true] .label')?.textContent === 'Account'", 30);
+    let settings = t.until("document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account'", 30);
     let test = t.until("document.querySelector('.settings')", 5);
     t.say("settings", settings && test, "Settings opens on Account");
     t.developer_on();

@@ -1,6 +1,7 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
 crate: pub mod cache
+crate: pub mod joined
 crate: pub mod library
 crate: pub mod pmtiles
 crate: pub use library::
@@ -51,6 +52,8 @@ crate::album::hex32: pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Resu
 crate::cache: impl Disk
 crate::cache: impl Disk :: pub fn get(&self, name: &str) -> Option<Vec<u8>>
 crate::cache: impl Disk :: pub fn has(&self, name: &str) -> bool
+crate::cache: impl Disk :: pub fn keep(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::cache: impl Disk :: pub fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::cache: impl Disk :: pub fn new(dir: &Path, key: [u8; 32]) -> Result<Disk, String>
 crate::cache: impl Disk :: pub fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::cache: impl Disk :: pub fn remove(&self, name: &str)
@@ -87,6 +90,8 @@ crate::cache: pub struct Held
 crate::cache: pub struct Memory
 crate::cache: pub struct Recent
 crate::cache: pub type Safe = Arc<dyn Fn(&str) -> bool + Send + Sync>
+crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub caption: Option<String>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub favourite: bool
@@ -128,7 +133,7 @@ crate::library: impl Photos :: pub fn held(&self, size: Size, id: &[u8; 32]) -> 
 crate::library: impl Photos :: pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::library: impl Photos :: pub fn is_empty(&self) -> bool
 crate::library: impl Photos :: pub fn library(&self) -> &Library
-crate::library: impl Photos :: pub fn local(&self, name: &str) -> Option<Vec<u8>>
+crate::library: impl Photos :: pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::library: impl Photos :: pub fn month(&self, view: View, month: u32, open: bool) -> Vec<Entry>
 crate::library: impl Photos :: pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String>
 crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String>
