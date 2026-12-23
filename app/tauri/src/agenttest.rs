@@ -308,7 +308,7 @@ fn steps(t: &T) {
         fail("a command answered before Developer settings was on".into());
     }
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidenav button", "Developer settings");
+    t.click("c-sidebar button", "Developer settings");
     t.click(".tab.developer c-toggle button", "");
     t.typed("#again input", PIN);
     t.click(".flow c-button button", "Turn on");
@@ -514,7 +514,7 @@ fn steps(t: &T) {
         t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true && p["last"].as_u64().is_some_and(|l| l >= since))
     });
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidenav button", "Developer settings");
+    t.click("c-sidebar button", "Developer settings");
     t.click(&format!(".tab.developer c-row.program[data-key='{key}'] .act"), "Stop");
     t.wait("Stop in Developer settings", 60, || {
         !t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
@@ -584,7 +584,7 @@ fn steps(t: &T) {
 
     // turned off: the commands are gone, and nothing answers
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidenav button", "Developer settings");
+    t.click("c-sidebar button", "Developer settings");
     t.click(".tab.developer c-toggle button", "");
     t.wait("turned off; the commands taken away", 60, || !t.device().settings().developer && !bin.join("commonty").exists());
     if commonty_agent::ipc::connect(&commonty_agent::ipc::default_address().unwrap_or_default()).is_ok() {

@@ -818,6 +818,19 @@ fn a_shared_file_range_reads_only_its_chunks() {
         fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
         fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
         fn free(&self) -> std::io::Result<u64> { self.0.free() }
+        fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+            commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+        }
+        fn space(&self) -> std::io::Result<(u64, u64)> {
+            self.free().map(|f| (f, 0))
+        }
+        fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+            Ok(vec![])
+        }
+        fn takes_checkpoints(&self) -> std::io::Result<bool> {
+            Ok(true)
+        }
+        commonty_storage::no_retention!();
     }
     let mut w = world(3);
     let body = data(9_000_000, 15);
@@ -1406,11 +1419,13 @@ fn observed_homes_give_an_app_only_owner_protected_admission() {
     c.sync().unwrap();
     c.commit_recovery().unwrap();
     assert!(!c.account().protected());
+    assert_eq!(c.homes_short(), Some(2), "said, where a member can act");
     // three: protected, from the observed homes alone
     c.set_observed_homes(homes(["obs:aa", "obs:bb", "obs:cc"])).unwrap();
     assert_eq!(c.pinned_recovery_locations().unwrap().len(), 3);
     let s = c.commit_recovery().unwrap();
     assert!(c.account().protected(), "three observed homes protect");
+    assert_eq!(c.homes_short(), None);
     assert!(s.established && s.current_protected, "{s:?}");
     // the homes fold into one: still protected, never best effort again
     c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:aa"])).unwrap();
@@ -1440,6 +1455,30 @@ fn a_save_past_the_allowance_is_refused_and_writes_nothing() {
     w.c.put("b.bin", &data(3_000_000, 8)).unwrap();
 }
 
+// an account already above its allowance (a smaller one since, a box taken
+// away) loses nothing but new saves: it reads, moves, deletes and syncs, and
+// a new device of it reads everything
+#[test]
+fn an_account_above_its_allowance_still_reads_deletes_and_syncs() {
+    let mut w = world(3);
+    let (one, two) = (data(2_000_000, 31), data(1_000_000, 32));
+    w.c.put("one.bin", &one).unwrap();
+    w.c.put("two.bin", &two).unwrap();
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    w.c.limit = Some(w.c.kept_bytes() / 4);
+    assert!(w.c.put("three.bin", &data(200_000, 33)).is_err());
+    assert_eq!(w.c.get("one.bin").unwrap(), one);
+    // what is kept already may be saved again
+    w.c.put("one again.bin", &one).unwrap();
+    w.c.delete("one.bin").unwrap();
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    assert!(w.c.get("one.bin").is_err());
+    assert_eq!(w.c.get("one again.bin").unwrap(), one);
+    assert_eq!(w.c.get("two.bin").unwrap(), two);
+}
+
 // with retention, a deleted file's bytes are kept for their 90 days and still
 // count against a declared allowance: deleting does not make room to save past it
 #[test]
@@ -1455,4 +1494,111 @@ fn deleted_files_still_count_against_the_allowance_while_retained() {
     w.c.sync().unwrap();
     assert_eq!(w.c.kept_bytes(), kept, "a deleted file's retained bytes left the count");
     assert!(w.c.put("b.bin", &data(2_000_000, 22)).is_err(), "deleting made room past the allowance");
+}
+
+// A file another device has listed but not finished sending must not stop
+// everything else from being protected: it is on its way, said as such, and
+// covered by itself once it arrives (found on a first device that never
+// reached "protected": "recovery chunk missing").
+#[test]
+fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::locate::box_place;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let keys: Vec<[u8; 32]> = (1..=3u8).map(|i| [i; 32]).collect();
+    let boxes: Vec<Arc<MemStore>> = keys.iter().map(|_| Arc::new(MemStore::retaining(8 << 20))).collect();
+    let homes: BTreeMap<[u8; 32], String> = keys.iter().copied().zip(["obs:aa", "obs:bb", "obs:cc"].map(String::from)).collect();
+    let attach = |c: &mut Client| {
+        for (i, k) in keys.iter().enumerate() {
+            c.attach(box_place(k), "unknown", "unknown", &format!("box{i}"), boxes[i].clone());
+        }
+        c.set_worker_key([5; 32]).unwrap();
+        c.set_observed_homes(homes.clone()).unwrap();
+    };
+    let (mut phone, key) = Client::init(&t.path().join("phone"), "phone").unwrap();
+    attach(&mut phone);
+    phone.put("notes/a", b"one").unwrap();
+    phone.sync().unwrap();
+    assert!(phone.commit_recovery().unwrap().current_protected);
+    let mut laptop = Client::recover(&t.path().join("laptop"), "laptop", &key).unwrap();
+    attach(&mut laptop);
+    laptop.sync().unwrap();
+    // a file too big for the boxes: listed, its pieces never there
+    let mut noise = vec![0u8; 48 << 20];
+    blake3::Hasher::new().update(b"noise").finalize_xof().fill(&mut noise);
+    laptop.put("films/big", &noise).unwrap();
+    let report = laptop.sync().unwrap();
+    assert!(laptop.waiting_uploads() > 0, "{report:?}");
+    phone.sync().unwrap();
+    assert!(!phone.list().iter().any(|e| e.name == "films/big"), "not shown until it can be read");
+    phone.put("notes/b", b"two").unwrap();
+    phone.sync().unwrap();
+    let status = phone.commit_recovery().unwrap();
+    assert_eq!(status.on_their_way, 1, "{status:?}");
+    assert!(status.current_protected && status.pending, "the rest is protected, not all of it: {status:?}");
+    // the rest is committed: another device restores it
+    let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+    attach(&mut tablet);
+    tablet.sync().unwrap();
+    assert_eq!(tablet.get("notes/b").unwrap(), b"two");
+    // there is room now: it arrives, and is covered with no one asking
+    for b in &boxes {
+        b.capacity.store(1 << 30, std::sync::atomic::Ordering::SeqCst);
+    }
+    while laptop.waiting_uploads() > 0 {
+        laptop.sync().unwrap();
+    }
+    laptop.sync().unwrap();
+    phone.sync().unwrap();
+    let status = phone.commit_recovery().unwrap();
+    assert!(status.on_their_way == 0 && status.current_protected && !status.pending, "{status:?}");
+}
+
+// Data stored while every box counted as one home is moved once the boxes'
+// homes are known: by the owner's own device, a part with each sync (never
+// all at once), each sync going on by itself until it is protected.
+#[test]
+fn data_stored_under_one_home_is_spread_a_part_at_a_time() {
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::locate::box_place;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let keys: Vec<[u8; 32]> = (1..=5u8).map(|i| [i; 32]).collect();
+    let boxes: Vec<Arc<MemStore>> = keys.iter().map(|_| Arc::new(MemStore::retaining(1 << 30))).collect();
+    let (mut c, _) = Client::init(&t.path().join("phone"), "phone").unwrap();
+    let attach = |c: &mut Client, i: usize| c.attach(box_place(&keys[i]), "unknown", "unknown", &format!("box{i}"), boxes[i].clone());
+    for i in 0..3 {
+        attach(&mut c, i);
+    }
+    c.set_worker_key([5; 32]).unwrap();
+    let homes = |ids: [&str; 5]| -> BTreeMap<[u8; 32], String> { keys.iter().copied().zip(ids.map(String::from)).collect() };
+    c.set_observed_homes(homes(["obs:aa"; 5])).unwrap();
+    for n in 0..4 {
+        c.put(&format!("notes/{n}"), format!("note {n}").as_bytes()).unwrap();
+        c.sync().unwrap();
+    }
+    c.flush().unwrap();
+    assert!(!c.account().protected());
+    // two more boxes appear, in houses of their own; nothing of the phone's
+    // own changes
+    attach(&mut c, 3);
+    attach(&mut c, 4);
+    c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:aa", "obs:bb", "obs:cc"])).unwrap();
+    c.flush_budget = Some(std::time::Duration::ZERO);
+    let mut moving = 0;
+    for sync in 0.. {
+        let report = c.flush().unwrap();
+        if c.protection_status().current_protected {
+            break;
+        }
+        assert!(report.more && sync < 100, "{sync}: {report:?}");
+        moving += usize::from(report.warnings.iter().any(|w| w.starts_with("MOVING:")));
+    }
+    assert!(moving >= 3, "a part at a time: {moving}");
+    for n in 0..4 {
+        assert_eq!(c.get(&format!("notes/{n}")).unwrap(), format!("note {n}").as_bytes());
+    }
 }

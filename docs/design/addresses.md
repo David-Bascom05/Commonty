@@ -103,18 +103,31 @@ about homes reaches Cloudflare.
   - `commonty home with v1`: box A reached the observer from the
     observer's own house network (a private address). It only makes the
     observer itself less independent.
-  - `commonty home owner v1`: the fleet's owner's device puts a box in a
-    home of its own naming, by an opaque id; the name stays on its devices.
+  - `commonty home saw v1`: the observer saw box A connect.
+  - The owner's own name for a box's home (`commonty storage home v1`,
+    signed by one of its devices) goes to the boxes (Op::Home), never the
+    Worker, and travels in the reach book; it overrides the observed home.
+    The storage Worker signs regions only, every home as unknown.
 - No statement ever says two boxes are apart. Homes are the linked groups of
-  statements of the last 14 days (`core/storage/core`, homes); a box
-  observed with no housemate is a home of its own, a box nobody observed is
-  in the shared unknown home. So a lying observer can only merge homes,
-  which spreads pieces less, never further than is true; a box cannot place
-  itself; a box that moves leaves its old home after 14 days. The owner's
+  statements of the last 14 days (`core/storage/store/src/homes.rs`). A
+  group is a home of its own only when a trusted observer outside it saw
+  one of its boxes: on the boxes, the boxes of the Worker's signed list
+  (each bound by a TPM key the fleet's admin named); on a device, the
+  owner's own boxes. A group seen only by untrusted boxes, boxes that vouch
+  for each other included, is in the shared unknown home, as is a box
+  nobody saw. So a lying observer can only merge homes, which spreads pieces
+  less, never further than is true; boxes saying they saw each other cannot
+  pass for separate homes; a box cannot place itself; a box that moves
+  leaves its old home after 14 days. The owner's
   signed order can set an observer aside.
 - Statements travel in the reach book, box to box and box to device, and
   are sealed whenever they pass through Cloudflare. Every box and device
   computes the same homes from the same statements, offline too.
+- Homes are fully automatic (David, 2026-12-19): these observed homes are
+  what placement, repair and storage's protection use; an owner's pin only
+  overrides them. A home's id is a hash of the smallest box key in it, so it
+  stays while the group does; a merge or a split renames a side, which
+  protection takes as a migration.
 - Regions stay the storage Worker's word: the country, or the US Census
   region, read from what Cloudflare says of a box's connection. Regions say
   nothing about which boxes share a home.
@@ -130,9 +143,23 @@ stripe. So it never sees a stripe:
   fingerprint)`): the Worker cannot tell which pieces belong together, and
   only boxes holding a sibling can make it.
 - Leases, receipts and spot checks name that id and a disk place. The
-  Worker's rules stay: one lease a piece, never to the claimant's own
-  place, a receipt per rebuild. Checks that need the sibling list are the
+  Worker's rules stay: one lease a piece, never to any disk of the
+  claimant, a receipt per rebuild (`commonty storage receipt v3`: owner,
+  id, place, generation). Checks that need the sibling list are the
   boxes'.
+- The committing box tells the Worker the rebuilt piece's Merkle root and
+  length, kept with the lease: the Worker's spot checks ask the target
+  disk to prove a block of `ids/<id>`, which the box finds by the receipt
+  beside the copy. A box that says it no longer keeps it is not counted
+  either way (only its keep record, which names the stripe, could say why).
+  The Worker no longer lists or reads stripe records.
+- Each box's repair round reads a random block of its siblings' copies
+  against the owner-signed fingerprints (one round in eight on average),
+  as well as their headers.
+- The Worker's generations start again at one under the new ids (never a
+  number a claimant chose). Receipts v2 are not read; the holder lists'
+  generations carry over, and a box's claim names the newest it knows of
+  either, so a claim is never refused for the restart.
 
 ## Copies across homes
 
@@ -161,6 +188,53 @@ anything else here, and the controller must not learn where copies are:
   homes), the registry and admin orders. It has no home for a box.
   "Reduced redundancy: every copy in one home" is the boxes' and the app's.
 
+### How it is built
+
+`core/storage/net/src/copies.rs`, `replica.rs`, `front.rs`.
+
+- Room: each box signs `commonty storage room v1` (cores and memory free
+  after its reserve and what its copies take, whether it hosts for others,
+  the fleet services it can run) every round into its own reach record. A
+  room older than an hour is not placed on; boxes that hold copies pull the
+  book from two others every five minutes, so a box that is gone is placed
+  around within the hour.
+- Placement is `homes::place` over the book: homes first, then any box.
+  Fleet services (public Git, the mail fetchers; `commonty.storage.copies`)
+  are worked out by every box from the book alone; a box that is named runs
+  the service (storage writes `fleet-copies.json`, the control agent starts
+  and stops the unit) or, short of room, signs `commonty copies decline v1`
+  into the book and is placed around. A member's device signs `commonty
+  copies place v1` and hands it to each box named (`Op::Place`), never
+  through the Cloudflare relay (the box refuses it there); a box that is not
+  the member's asks for allowance tokens first; the 60% rule and opt-outs
+  are the box's own. A newer placement reaches a box left out, which lets
+  go.
+- Copies beat to each other on `commonty/copies/1`, a connection per pair:
+  liveness, the first live copy in placement order as primary, the
+  primary's state (at most 32 KiB a beat) on to the standbys, and a newer
+  placement passed on. A path through a relay named by a host (a relay
+  behind a tunnel) is closed before anything is said on it.
+- Front doors: every box's tunnel carries every public site to
+  `127.0.0.1:7495`; a box that runs the site's service passes the bytes to
+  it, any other forwards the connection on `commonty/front/1` to a copy. The
+  controller routes `git.<domain>` to every healthy box with an origin, not
+  to where copies are, and no longer places replicated services: what it
+  placed before is let go.
+- Allowance tokens (`core/accounts/worker/src/allowance.rs`,
+  `core/storage/net/src/allowance.rs`, `core/accounts/client/src/tokens.rs`):
+  a token is one unit (250 millicores and 512 MiB) for a month. A box that
+  asks for tokens names the month's key as it read it; the device takes its
+  month's batch only under that key (checked by the DLEQ proof), so the
+  users Worker cannot give one account a key of its own. The users Worker
+  keeps a per-account "issued for month M" and the spent tokens' hashes,
+  never which account a token was issued to. Boxes send 64-entry batches
+  hourly, padded with dummies, signed and named by their entry in the
+  storage Worker's current list; a token not checked within three hours
+  refuses its copy, and a box whose checks keep failing takes no new copy.
+- The box's status says "reduced redundancy: every copy in one home" (or
+  short of copies) for what it runs; the device's `commonty-storage fleet
+  place` says it for what it placed.
+
 ## Migration
 
 - Unlock: boxes send their place first (an old Worker ignores it); then the
@@ -184,13 +258,76 @@ anything else here, and the controller must not learn where copies are:
   ones through the capped Cloudflare relay, slower, never a flood, and all
   boxes are rolled out together. The Worker that stops listing addresses
   deploys only after every box runs a release that answers Op::Reach.
-- Controller: nodes lose their `home` on load; join codes keep their
-  per-network counts in memory only.
+- Controller: nodes lose their `home` on load; join codes and challenges
+  keep their per-network counts in memory only. Replicated services move to
+  the boxes one box at a time (Mixed releases, below).
 - The Durable Objects are SQLite with 30 days of point-in-time recovery, so
   a deleted row is gone for good 30 days after the sweep.
 
+## Mixed releases
+
+The Workers deploy as soon as main passes, hours before a box takes the
+release, and boxes take it one at a time and may go back. So every order
+works, with boxes of 0.46 beside boxes of this release under either kind of
+Worker, for as long as any of them is about:
+
+- Repair leases. The storage Worker takes a piece by its id and, from a box
+  of 0.46, by its stripe's name (`<bundle>.<k>-<m>.<piece>`), and answers
+  each with the receipt it reads (v3, v2). A box of this release under a
+  storage Worker of 0.46 is refused an id as no lease at all, and only then
+  names the stripe. The two kinds count generations apart: a box writes a
+  generation above any the list says, and a claim that names less than the
+  last rebuild is refused for an hour after it, not for ever. If both kinds
+  rebuild one piece at once there is a copy too many, which the owner's keep
+  record lets go of; never one too few. The Worker's own checks cover
+  rebuilds named by id only, and count nothing a box of 0.46 cannot answer.
+- Git and mail. A box says that it starts them on its own by a capability in
+  its signed release (`copies:boxes`), which a controller of any release
+  takes. The controller lets go of a box's placement only on that word, and
+  keeps placing two on the boxes that have not said it; a release without it
+  (a rollback) puts the box back among them. A box that boots back into 0.46
+  by itself hears no plan until its next update: the last placement stays in
+  its journal, which that agent reads, and starts them.
+- Public sites are routed to a box of 0.46 where the controller placed them,
+  and to a box of this release at its front door once it answers. A joined
+  box's tunnel is pointed at the front door (7495) or at Git (7490) as its
+  release says; a pinned box's by hand, when it suits: a front door whose
+  tunnel still goes to 7490 is used while that box holds a copy.
+- Without `ALLOWANCE_SEED` the users Worker gives and checks no tokens, so
+  no box takes a copy it must be paid for; the release train says so and
+  goes on.
+- Going back. The controller can be put back to 0.46, or to any version
+  since, as long as nothing newer than that version is in its state: it opens
+  what this one saved (`control-way-back` builds the released one and runs it
+  on such a state). For that alone each box is written with `home`, empty, and
+  the train empties the name in the pinned boxes' settings instead of taking
+  it out. The older controller then takes all boxes for one home: what stands
+  stays where it is, a lost copy goes to the first box with room, never to one
+  that has a copy, but possibly into the same home as the other, and it says
+  "reduced redundancy: every instance in one home" throughout, whether it is
+  so or not. The storage Worker cannot go back once boxes took its dated list
+  (docs/internal/releases.md, Workers).
+- Older devices read every home as unknown from the storage Worker and
+  spread pieces over boxes, as they do for boxes of no known home.
+
+What goes in a later pull request, once every box runs this release: the
+storage Worker's stripe leases and v2 receipts, the fallback to them
+(`arbiter.rs`, `stripe_lease_name`), `Receipt::stripe`, and the uncounted
+"bad" answer; the controller's own placement of replicated services, its
+probes and `copies:boxes`; the empty `home` it writes for each box
+(`Node::legacy_home`, `no_home`), the emptied one in the pins (`workers.py`)
+and `control-way-back`; 7490 in `tunnel_port`; the agent's `remembered`
+and `read_by_0_46`; `arbiter::legacy_reach`; the `released` flake input and
+`storage-mixed`.
+
 ## Tests
 
+- Mixed releases: `storage-mixed` runs the released 0.46 boxes, device and
+  Worker beside this tree's: every box lost in turn under the old Worker,
+  under the new one, and after each old box is updated in place, with the
+  relay's budget held throughout. `control-vm` runs the released agent on a
+  journal this one wrote and back. The controller's tests take every order
+  of six updates and rollbacks over three boxes.
 - A canary in every Worker's tests: requests come from distinctive
   addresses and carry them in records; after each suite no KV value,
   Durable Object row or request a Worker makes holds them in any spelling

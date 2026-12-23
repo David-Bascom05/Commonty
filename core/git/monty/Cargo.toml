@@ -1,0 +1,10 @@
+[package]
+name = "commonty-git-monty"
+description = "What Git publishes to Monty: places, controls, actions over git's agent requests, routines, the screen's state and the index of repositories (docs/design/monty-w7.md). No model, no network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+
+[dependencies]
+commonty-monty-api = { path = "../../monty/api" }

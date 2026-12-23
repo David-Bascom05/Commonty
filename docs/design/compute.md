@@ -376,6 +376,58 @@ says plainly what each protects.
     app's own network stack, for its own connections and port forwarding.
 - Outbound: Isolation and abuse.
 
+## VM engines
+
+Decided by David, 2026-12-22 (ci.md, VM engines, for the engine type, the
+per-box choice, the launch rules and the measurements): remote computers,
+game servers and sites run on Cloud Hypervisor by default, QEMU kept. A
+computer's engine is recorded with it when it is made and kept across
+restarts (its disks are made for that engine); new computers take the
+box's choice. How each part maps:
+
+- The launch: `commonty_vmm::ch`, as a CI job's, with the computer's own
+  user, unit and memory cap (`unit`, unchanged). Seccomp and Landlock on, no
+  console, no display. The rescue console is the serial port as a socket
+  in the computer's `vm` directory (`--serial socket=`), never a file.
+  Nested virtualisation only where offered (`--cpus nested=on|off`).
+- Control: QMP becomes Cloud Hypervisor's REST API on a Unix socket in the
+  same `vm` directory, reached by the same pipe running as the computer's
+  user, through our own small HTTP/1.1 client in `core/vmm` (requests
+  `vm.power-button`, `vm.resize-disk`, `vm.add-net`, `vm.info`; bounded
+  answers, a deadline each). No new library.
+- Disks: Cloud Hypervisor reads no LUKS-encrypted qcow2. Each computer's
+  disks move onto a ZFS dataset of its own, its own encryption root under
+  the computer's key (root's, `keys/<id>`, as now), loaded while it runs and
+  unloaded when it stops; root.qcow2 stays an overlay on the box's copy of
+  the OS image, home.qcow2 a plain qcow2. Purge destroys the dataset and
+  the key. A running computer's disks grow through `vm.resize-disk`.
+- Save now: QEMU's dirty bitmaps have no Cloud Hypervisor counterpart. The
+  freeze and thaw through the guest agent stay; between them the box takes
+  a ZFS snapshot of the computer's dataset, and what changed since the last
+  save is the raw incremental stream between the two (`zfs send -w -i`),
+  already encrypted under the computer's key, chunked to storage. The copy
+  out was not built on QEMU either (only the mark), so this changes the
+  save's format before any save exists; **open** until that work starts.
+- Internet NIC: passt as a CI job's, run as the computer's user, so the
+  egress firewall by socket owner (its range of users) holds unchanged.
+- Private networks: Cloud Hypervisor has no QEMU socket netdev, only tap
+  and vhost-user NICs. Each NIC is a tap device made by the box (root) in a
+  network namespace of the computer's own, with no address and IPv6 off, so
+  nothing on that link reaches any network stack; its descriptor goes to
+  Cloud Hypervisor by `vm.add-net` (SCM_RIGHTS), and the router reads and
+  writes the other side through a packet socket bound to it in that
+  namespace, one frame each (the router's link speaks frames, not QEMU's
+  length-prefixed stream). The router's attach socket hands over the
+  packet socket instead of a socket pair.
+- Guest agent and game channel: virtio-serial does not exist there. Both
+  move to vsock, the VM's own Unix-socket vsock (not the host-wide
+  vhost-vsock): the box connects to the agent on a port and the runner to
+  the game channel on another. This changes "a VM has no vsock device"
+  (decided 2026-12-10 for SSH): **David to decide** before computers move.
+  The other way, keeping the decision, is the agent on the serial port and
+  no rescue console.
+- Balloon with free page reporting, and the entropy device, as on QEMU.
+
 ## Logs and monitoring
 
 Every feature here is on by default, and each can be turned off.
@@ -829,8 +881,14 @@ stable, and changes are noted here.
     "sshKeys": the creating device's}`, answered with the server as
     `games` lists it.
   - `game-change`: `{"id", "do": "start" | "stop" | "restart" | "delete" |
-    "restore" | "purge" | "resize"}`, a resize with `"cpuMillis",
-    "memory", "disk"`; answered with the server.
+    "restore" | "purge" | "resize" | "move"}`, a resize with `"cpuMillis",
+    "memory", "disk"`; answered with the server. A `start` the server's own
+    box cannot run is refused in the words `its box has no room for it now`
+    or `its box is not running servers now`, which the app reads to offer
+    `move`: a stopped server placed again on another box with room (same id,
+    name and address), created there and started, the box it left putting
+    its disks in Trash (taken out again if it comes back; purged when the
+    server is deleted for good).
   - `game-chip-in`: `{"server": "game:<owner hex>:<name>", "cpuMillis",
     "memory", "invites": {"body", "by", "sig"}}`, the amount the asker
     gives it from now (0 and 0 takes it all back). Giving more needs the
@@ -845,7 +903,10 @@ stable, and changes are noted here.
     "boxKey", "ours", "unmade", "purging", "failed", "pending", "address":
     "<name>.<member>.internal", "thing", "chipIns": [{"account",
     "cpuMillis", "memory"}], "chipped"}], "chippedIn": [{"server", "name",
-    "owner", "running", "mine", "chipped"}], "room": {"any", "mine"},
+    "owner", "running", "mine", "chipped"}], "offered": a box can run a
+    game or the member has one (the app lists Games only then),
+    "room": {"any", "mine"}, "fits": {"any": [{"cpuMillis", "memory"}],
+    "mine"}: what each box that may run one has free,
     "elsewhere": {"running", "most", "free"}}`.
   Computers' requests never list or change a game server, nor Games' a
   computer. The box's order for one is a computer's, with OS `games`, the

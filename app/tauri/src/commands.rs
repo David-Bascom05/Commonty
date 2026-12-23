@@ -3,6 +3,7 @@
 #[allow(unused_imports)]
 use crate::ai::AiDevice;
 use crate::services::prelude::*;
+use crate::drive::DriveExt;
 use commonty_app_device::device::Device;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
@@ -157,8 +158,9 @@ pub fn set_setting(
     if name.starts_with("crash") {
         crate::crash::set(&settings);
     }
-    // one budget for Photos' and Movies' recent pictures, the map's tiles, Git's copies and Games' covers
-    if name == "cacheMb" { commonty_app_photos::photos::recap(&device); commonty_app_movies::movies::recap(&device); commonty_app_photos::map::recap(&device); commonty_app_git::git::trim(&device); commonty_app_games::games_covers::recap(&device); }
+    // one budget for recent things: the drive's files, Photos' and Movies' pictures, the map's tiles, Git's copies and Games' covers
+    if name == "recentMb" { crate::drive::recap(&device); commonty_app_photos::photos::recap(&device); commonty_app_movies::movies::recap(&device); commonty_app_photos::map::recap(&device); commonty_app_git::git::trim(&device); commonty_app_games::games_covers::recap(&device); }
+    if name == "drive" { crate::drive::switched(&device); }
     Ok(settings)
 }
 
@@ -167,6 +169,15 @@ pub fn set_setting(
 #[tauri::command(async)]
 pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     crate::crash::command(&device, &action)
+}
+
+/// Monty, the assistant in the corner: words and button ids in, typed
+/// records out (docs/design/monty.md). Nothing while locked.
+#[tauri::command(async)]
+pub fn monty(device: State<'_, Device>, monty: State<'_, crate::monty::Monty>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.account_key()?;
+    device.activity();
+    crate::monty::command(&monty, &crate::monty::DeviceStore(&device), &action)
 }
 
 /// The inbox: listing (after taking in what the boxes hold), opening,
@@ -341,12 +352,25 @@ pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
     device.activity();
     #[cfg(target_os = "android")]
     {
-        let text = commonty_app_device::android::scan("The code on the new device")?;
-        commonty_app_core::commands::scanned_code(&text).ok_or_else(|| "that is not a device's code".to_string())
+        let text = commonty_app_device::android::scan("Point the camera at the code")?;
+        commonty_app_core::commands::scanned_code(&text).ok_or_else(|| "That is not a Commonty code.".to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
         Err("no camera to read the code with here".into())
+    }
+}
+
+/// The code of a `commonty.org/add` link the app was opened with, once
+#[tauri::command(async)]
+pub fn opened_code() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        commonty_app_device::android::opened_link().and_then(|l| commonty_app_core::commands::scanned_code(&l))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
     }
 }
 
@@ -380,6 +404,18 @@ pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_jso
         let id = action["id"].as_str().unwrap_or_default();
         return crate::games::live().download(&crate::games::Live(app.clone()), id, &action, &path);
     }
+    // a world from another host, the zip the person picks
+    #[cfg(not(target_os = "android"))]
+    if action["do"] == "upload" {
+        use tauri_plugin_dialog::DialogExt;
+        let Some(picked) = app.dialog().file().set_title("Upload a world").add_filter("Zip", &["zip"]).blocking_pick_file() else {
+            return Ok(serde_json::json!({ "rolling": false }));
+        };
+        let path = picked.into_path().map_err(|e| format!("picking a file is not built on this system: {e}"))?;
+        let id = action["id"].as_str().unwrap_or_default();
+        let src: std::sync::Arc<dyn commonty_app_games::games::Source> = std::sync::Arc::new(crate::games::Live(app.clone()));
+        return crate::games::live().upload(&src, id, &path);
+    }
     crate::games::live().handle(std::sync::Arc::new(crate::games::Live(app)), &action)
 }
 
@@ -405,6 +441,14 @@ pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result
 pub fn ai(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
     device.ai(&app, &action)
+}
+
+/// The Files drive (docs/design/files-drive.md): what is kept on this
+/// device, and "Keep on this device" on a file or folder
+#[tauri::command(async)]
+pub fn drive(app: tauri::AppHandle, device: State<'_, Device>, action: crate::drive::Action) -> Result<serde_json::Value, String> {
+    device.activity();
+    device.drive(&app, action)
 }
 
 /// Developer settings (docs/design/agent.md): on or off, the programs that
@@ -634,6 +678,42 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
     }
 }
 
+/// Pages (docs/design/pages.md): the page tree, a page's blocks and edits.
+/// A change is kept on this device before this returns and leaves it, with a
+/// sync, within seconds (not only at the next timer, and not only while Pages is open)
+#[tauri::command(async)]
+pub fn pages(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    let out = device.pages(&action)?;
+    if commonty_app_pages::writes(&action) {
+        sync_soon(&app);
+    }
+    Ok(out)
+}
+
+/// A sync in a couple of seconds, one at a time however many saves come
+/// before it: what was just saved leaves the device behind the window's call
+fn sync_soon(app: &tauri::AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static PENDING: AtomicBool = AtomicBool::new(false);
+    if PENDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        PENDING.store(false, Ordering::SeqCst);
+        // a sync already under way has the client: asked again shortly, a few times
+        for _ in 0..6 {
+            match tauri::Manager::state::<Device>(&app).sync_now() {
+                Some(Err(e)) => { eprintln!("sync after a save: {e}"); return; }
+                Some(Ok(())) => return,
+                None => std::thread::sleep(std::time::Duration::from_secs(2)),
+            }
+        }
+    });
+}
+
 /// Movies (docs/design/movies.md): the library, a title, progress and
 /// Import; pictures and video bytes come by the `photo:` scheme
 #[tauri::command(async)]
@@ -692,6 +772,63 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
 pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
     device.apps(&action)
+}
+
+/// Settings, Passwords (docs/design/passwords.md): the loopback server
+/// for this device's Bitwarden apps
+#[tauri::command(async)]
+pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    // an item's website, opened in the system's browser: web addresses only
+    if action["do"].as_str() == Some("openSite") {
+        use tauri_plugin_opener::OpenerExt;
+        let url = action["url"].as_str().ok_or("which site")?;
+        if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
+            return Err("not a web address".into());
+        }
+        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({ "ok": true }));
+    }
+    device.passwords(&action)
+}
+
+#[cfg(test)]
+mod registered {
+    // a command in COMMANDS the handler list in lib.rs lacks fails in the window only
+    // ("Command pages not found"); and a window script that invokes a name no command
+    // has fails the same way. Both are held here, for every app
+    #[test]
+    fn every_command_is_registered_and_every_name_the_screens_invoke_is_a_command() {
+        let lib = include_str!("lib.rs");
+        let commands = commonty_app_core::commands::COMMANDS;
+        for c in commands {
+            assert!(lib.contains(&format!("commands::{c},")), "{c} is a command but lib.rs's handler list lacks commands::{c}");
+        }
+        fn scripts(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    if p.file_name().is_some_and(|n| n == "vendor") { continue; }
+                    scripts(&p, out);
+                } else if p.extension().is_some_and(|x| x == "js") {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = vec![];
+        scripts(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web"), &mut files);
+        assert!(files.len() > 10, "the window's scripts were not found");
+        let mut seen = 0;
+        for f in files {
+            let text = std::fs::read_to_string(&f).unwrap();
+            for part in text.split("invoke(\"").skip(1) {
+                let name = part.split('"').next().unwrap();
+                seen += 1;
+                assert!(commands.contains(&name), "{} invokes {name:?}, which is not a command", f.display());
+            }
+        }
+        assert!(seen > 20, "only {seen} invokes found: the scan reads nothing");
+    }
 }
 
 #[cfg(test)]

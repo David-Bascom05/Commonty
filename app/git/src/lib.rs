@@ -4,6 +4,10 @@
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e_git;
+#[cfg(all(test, unix))]
+mod e2e_queue;
+#[cfg(all(test, unix))]
+mod e2e_restore;
 pub mod git;
 pub mod gitworld;
 

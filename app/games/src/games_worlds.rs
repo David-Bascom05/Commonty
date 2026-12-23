@@ -8,7 +8,8 @@
 //! folder, so its worlds stay and can be put on another server of the game.
 //! The taking runs behind the screen, a pass at a time, whenever the app
 //! runs; rolling back puts a version on the box and rolls the server to it.
-use crate::games::{Games, Known, Source};
+use crate::games::{Games, Known, Move, Source};
+use commonty_games_core::catalogue::bundled as catalogue;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -29,6 +30,8 @@ pub const PASS_EVERY: u64 = 300;
 const INDEX_MOST: usize = 2000;
 const PIECE_WAIT: Duration = Duration::from_secs(200);
 const LOOK_WAIT: Duration = Duration::from_secs(8);
+/// how long a move waits for the game to be installed and running
+const INSTALLED_WITHIN: u64 = 1800;
 /// how long a roll back waits for a server's VM to come up
 const UP_WITHIN: u64 = 600;
 
@@ -47,6 +50,25 @@ pub struct Index {
     pub game: String,
     pub worlds: Vec<World>,
 }
+
+/// A move not finished, beside the server's worlds, so no device of the
+/// owner's takes the new box's empty world meanwhile and any can finish it.
+/// Its own file: a backup taken meanwhile writes only the index
+pub fn move_path(id: &str) -> String {
+    format!("{FOLDER}{id}/moving.json")
+}
+
+/// The note, `null` once done; one that does not read is an error, never
+/// taken as none
+pub(crate) fn read_move(src: &dyn Source, id: &str) -> Result<Option<Move>, String> {
+    match src.store_read(&move_path(id))? {
+        None => Ok(None),
+        Some(b) => serde_json::from_slice(&b).map_err(|e| format!("the note of its move does not read: {e}")),
+    }
+}
+
+/// a move asked this lately may still be on its way to the controller
+const ASKED_WITHIN: u64 = 600;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct World {
@@ -76,6 +98,19 @@ fn box_ask(node: &str, verb: Value) -> Value {
     json!({ "node": node, "box": verb })
 }
 
+/// The box's `settings` answer as the ask that configures another box: its
+/// values, and its auto-stop, backup interval and update on start
+pub fn asked_again(game: &str, shown: &Value) -> Value {
+    json!({
+        "game": { "catalogue": game },
+        "settings": if shown["settings"].is_object() { shown["settings"].clone() } else { json!({}) },
+        "update_on_start": shown["update_on_start"] == true,
+        "auto_stop": shown["auto_stop"]["enabled"].as_bool(),
+        "auto_stop_after_secs": shown["auto_stop"]["after_secs"].as_u64(),
+        "backup_every_secs": shown["backup_every_secs"].as_u64(),
+    })
+}
+
 fn read_index(src: &dyn Source, id: &str) -> Result<Option<Index>, String> {
     Ok(src.store_read(&index_path(id))?.and_then(|b| serde_json::from_slice(&b).ok()))
 }
@@ -93,12 +128,30 @@ impl Games {
         if only.is_none() && stale {
             let r = src.controller("games", &Value::Null);
             self.list_heard(src.now(), r);
+            self.save(&**src);
+        }
+        // a move the app did not finish (it was closed) is finished first
+        let mut moving = self.moving();
+        for id in self.owned().into_iter().take(PASS_MOST) {
+            if !moving.contains(&id) && !matches!(read_move(&**src, &id), Ok(None)) {
+                moving.push(id);
+            }
+        }
+        for id in &moving {
+            if self.roll_start(id) {
+                let r = self.finish_move(&**src, id);
+                self.roll_end(id, r.err());
+            }
         }
         let ids: Vec<String> = match only {
             Some(id) => vec![id.to_string()],
             None => self.owned().into_iter().take(PASS_MOST).collect(),
         };
         for id in ids {
+            // a moving server's new box holds no world of its own yet
+            if moving.contains(&id) || self.move_of(&id).is_some() {
+                continue;
+            }
             let r = self.known(&**src, &id).and_then(|k| self.take(&**src, &k));
             if let Err(e) = &r {
                 eprintln!("games: the backup of {id} not taken: {e}");
@@ -111,6 +164,10 @@ impl Games {
     fn take(&self, src: &dyn Source, k: &Known) -> Result<(), String> {
         let carrier = k.carrier.ok_or("its box is not known yet")?;
         let list = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT)?;
+        // while a move's world is not yet put, the box's is not the server's
+        if read_move(src, &k.id)?.is_some_and(|m| !self.move_put(&k.id, m.at)) {
+            return Ok(());
+        }
         let mut index = read_index(src, &k.id)?.unwrap_or_default();
         let Some((save, at, _)) = to_take(&list, &index) else { return Ok(()) };
         let part = src.scratch()?.join(format!("{}.zip.part", k.id));
@@ -192,6 +249,24 @@ impl Games {
         Ok(r)
     }
 
+    /// A server just stopped: once its box has copied the stop's world, it
+    /// is taken into storage, so it is safe there before the next pass
+    pub(crate) fn take_after_stop(&'static self, src: &Arc<dyn Source>, id: &str) {
+        let (s, id) = (src.clone(), id.to_string());
+        src.later(Box::new(move || {
+            let since = s.now();
+            while s.now() <= since + UP_WITHIN {
+                s.sleep(Duration::from_secs(5));
+                let Ok(k) = self.known(&*s, &id) else { return };
+                let Some(carrier) = k.carrier else { return };
+                let down = s.ask(&carrier, &node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT).is_ok_and(|v| v["vm"] == false && v["busy"] != true);
+                if down {
+                    return self.worlds_pass(&s, Some(&id));
+                }
+            }
+        }));
+    }
+
     /// Roll back to a world: one the box holds (`save`), or a version kept in
     /// storage (`version`, of server `from`, this one's by default), put on
     /// the box first. The server's VM is started for it if it is off; the
@@ -209,7 +284,9 @@ impl Games {
         }
         let (s, id) = (src.clone(), id.to_string());
         src.later(Box::new(move || {
-            let r = self.rolled(&*s, &k, what);
+            // a world the person picked stands for the one a move would
+            // put back, once it is there
+            let r = self.rolled(&*s, &k, what).and_then(|()| self.set_move(&*s, &id, None));
             self.roll_end(&id, r.err());
         }));
         Ok(json!({ "rolling": true }))
@@ -262,6 +339,168 @@ impl Games {
         Ok(())
     }
 
+    /// The newest version of server `id`'s world in storage, and when its
+    /// game left it so
+    fn newest_kept(&self, src: &dyn Source, id: &str) -> Result<Option<(String, u64)>, String> {
+        let Some(index) = read_index(src, id)? else { return Ok(None) };
+        let live = src.store_versions(&world_path(id))?;
+        Ok(index.worlds.iter().filter(|w| live.contains(&w.version)).max_by_key(|w| (w.at, w.save)).map(|w| (w.version.clone(), w.at)))
+    }
+
+    /// What the page asks before a server whose box cannot run it is moved:
+    /// why, the age of the world it would start with, and its mods, which
+    /// stay on the old box
+    pub fn move_offer(&self, src: &dyn Source, id: &str, why: &str) -> Value {
+        // the newest the move would take: storage's, or the box's own, which
+        // it copies first
+        let kept = self.newest_kept(src, id).ok().flatten().map(|(_, at)| at);
+        let boxed = self.known(src, id).ok().and_then(|k| {
+            let list = src.ask(&k.carrier?, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT).ok()?;
+            list["backups"].as_array()?.iter().filter_map(|b| b["at"].as_u64()).max()
+        });
+        let at = kept.max(boxed);
+        // no copy on the box: play after the newest kept one is not carried
+        json!({ "move": true, "why": why, "at": at, "unsure": boxed.is_none(), "mods": self.mods_heard(id) })
+    }
+
+    /// Move a stopped server to a box with room: its latest world taken into
+    /// storage, the server placed again, given its settings and that world.
+    /// Behind the screen; the page shows how it goes
+    pub fn move_server(&'static self, src: &Arc<dyn Source>, id: &str) -> Result<Value, String> {
+        let k = self.known(&**src, id)?;
+        if k.entry.is_none() {
+            return Err("only the server's owner may".into());
+        }
+        if !self.roll_start(id) {
+            return Err("a roll back or move of it is under way".into());
+        }
+        let (s, id) = (src.clone(), id.to_string());
+        src.later(Box::new(move || {
+            let r = self.moved(&*s, &k).and_then(|()| self.finish_move(&*s, &id));
+            self.roll_end(&id, r.err());
+        }));
+        Ok(json!({ "moving": true }))
+    }
+
+    // up to the controller's move: nothing is changed unless the world to
+    // carry is safe in storage
+    fn moved(&self, src: &dyn Source, k: &Known) -> Result<(), String> {
+        let carrier = k.carrier.ok_or("its box is not known yet")?;
+        let from = k.entry.as_ref().and_then(|c| c["boxKey"].as_str()).unwrap_or_default().to_string();
+        let pending = read_move(src, &k.id)?.filter(|m| !self.move_put(&k.id, m.at));
+        if pending.as_ref().is_some_and(|m| m.from == from && src.now() < m.at + ASKED_WITHIN) {
+            return Err("a move of it is under way".into());
+        }
+        // a note of a move from this box that never happened would have the
+        // copy below skipped
+        if pending.as_ref().is_some_and(|m| m.from == from) {
+            if self.fresh_box(src, &k.id)? != from {
+                return Err("it has moved already".into());
+            }
+            self.set_move(src, &k.id, None)?;
+        }
+        // moved before and its world not yet put there: this box holds none
+        // of it, so what was to be put is what moves on
+        let carried = pending.clone().filter(|m| m.from != from);
+        let (version, settings) = match carried {
+            Some(m) => (m.version, m.settings),
+            None => {
+                let answers = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT).is_ok();
+                let shown = if answers {
+                    self.take(src, k).map_err(|e| format!("its latest world could not be copied, so it stays where it is: {e}"))?;
+                    src.ask(&carrier, &box_ask(&k.node, json!({ "do": "settings" })), LOOK_WAIT).unwrap_or(Value::Null)
+                } else {
+                    self.settings_heard(&k.id)
+                };
+                let version = self.newest_kept(src, &k.id)?.map(|(v, _)| v);
+                if !answers && version.is_none() {
+                    return Err("no copy of its world has been made yet: it can move once its box is back".into());
+                }
+                (version, asked_again(&k.game, &shown))
+            }
+        };
+        // a note left of a move never made stays none; one still owed stays
+        let before = pending.filter(|m| m.from != from);
+        self.set_move(src, &k.id, Some(Move { from: from.clone(), version, settings, at: src.now() }))?;
+        match src.controller("game-change", &json!({ "id": k.id, "do": "move" })) {
+            // what it answered is the server's box now, asked again or not
+            Ok(moved) => self.heard_change(src, &moved),
+            // refused, or the answer lost on its way: the list says which
+            Err(e) => {
+                if self.fresh_box(src, &k.id)? == from {
+                    self.set_move(src, &k.id, before)?;
+                    return Err(crate::games::plain(e));
+                }
+            }
+        }
+        self.refresh_list(src);
+        Ok(())
+    }
+
+    // the box the controller has it on, asked now; an error when it cannot
+    // be asked, so nothing is decided on an old list
+    fn fresh_box(&self, src: &dyn Source, id: &str) -> Result<String, String> {
+        let list = src.controller("games", &Value::Null).map_err(crate::games::plain)?;
+        self.list_heard(src.now(), Ok(list));
+        self.save(src);
+        let k = self.known(src, id)?;
+        Ok(k.entry.as_ref().and_then(|c| c["boxKey"].as_str()).unwrap_or_default().to_string())
+    }
+
+    // the new box given the settings, then, once the game runs there, the world
+    pub(crate) fn finish_move(&self, src: &dyn Source, id: &str) -> Result<(), String> {
+        // storage's word on it: another device may have finished it
+        let Some(m) = read_move(src, id)? else {
+            return self.set_move(src, id, None);
+        };
+        // its world is there already, only the note was not cleared
+        if self.move_put(id, m.at) {
+            return self.set_move(src, id, None);
+        }
+        let mut k = self.known(src, id)?;
+        // never onto the box it was to leave
+        if k.entry.as_ref().and_then(|c| c["boxKey"].as_str()) == Some(m.from.as_str()) {
+            if self.fresh_box(src, id)? == m.from {
+                // asked a moment ago: it may still be on its way
+                if src.now() < m.at + ASKED_WITHIN {
+                    return Ok(());
+                }
+                return self.set_move(src, id, None);
+            }
+            k = self.known(src, id)?;
+        }
+        let carrier = k.carrier.ok_or("its box is not known yet")?;
+        let since = src.now();
+        while let Err(e) = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "configure", "settings": m.settings })), LOOK_WAIT) {
+            if src.now() > since + UP_WITHIN {
+                return Err(format!("its new box has not taken it yet: {e}"));
+            }
+            src.sleep(Duration::from_secs(5));
+        }
+        if let Some(version) = m.version.clone() {
+            // installed and running first, so the install never writes over it
+            let since = src.now();
+            loop {
+                let st = src.ask(&carrier, &node_ask(&k.node, json!({ "do": "status" })), LOOK_WAIT).unwrap_or(Value::Null);
+                if st["status"]["status"] == "running" {
+                    break;
+                }
+                if src.now() > since + INSTALLED_WITHIN {
+                    return Err("the game has not started on its new box; its world is put there once it has".into());
+                }
+                src.sleep(Duration::from_secs(5));
+            }
+            // the waits above are long: another device may have finished or
+            // the owner picked a world meanwhile
+            if read_move(src, id)?.as_ref() != Some(&m) {
+                return Ok(());
+            }
+            self.rolled(src, &k, Ok((id.to_string(), version)))?;
+            self.note_put(src, id, m.at);
+        }
+        self.set_move(src, id, None)
+    }
+
     /// A kept world written to `to` on this device (desktop: Android has no
     /// save dialog to pick `to` with, commands.rs)
     #[cfg(not(target_os = "android"))]
@@ -283,12 +522,290 @@ impl Games {
     }
 }
 
+/// The games whose worlds can be laid out from another host's zip for sure:
+/// the rest take none, so no upload leaves a server with an empty world
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uploads {
+    /// Minecraft's Java worlds: a folder with level.dat, and its dimensions
+    Java,
+    /// two files named after the world (Valheim)
+    Valheim,
+    /// one file named after the world (Terraria)
+    Terraria,
+    /// Terraria's, and the mods' file beside it (tModLoader)
+    Modded,
+}
+
+impl Uploads {
+    pub fn of(game: &str) -> Option<Uploads> {
+        match game {
+            "minecraft" | "minecraft-modpack" | "minecraft-fabric" | "minecraft-forge" | "minecraft-neoforge" | "minecraft-paper" => Some(Uploads::Java),
+            "valheim" | "valheim-bepinex" | "valheim-plus-mod" => Some(Uploads::Valheim),
+            "terraria" | "terraria-tshock" => Some(Uploads::Terraria),
+            "terraria-tmodloader" => Some(Uploads::Modded),
+            _ => None,
+        }
+    }
+
+    /// The setting that names the world the server plays
+    pub fn name_setting(self) -> Option<&'static str> {
+        match self {
+            Uploads::Java => None,
+            Uploads::Valheim => Some("WORLD"),
+            Uploads::Terraria | Uploads::Modded => Some("WORLD_NAME"),
+        }
+    }
+
+    fn folder(self) -> &'static str {
+        match self {
+            Uploads::Java => "world",
+            Uploads::Valheim => ".config/unity3d/IronGate/Valheim/worlds_local",
+            Uploads::Terraria | Uploads::Modded => "saves/Worlds",
+        }
+    }
+
+    fn files(self) -> &'static [&'static str] {
+        match self {
+            Uploads::Java => &[],
+            Uploads::Valheim => &["db", "fwl"],
+            Uploads::Terraria | Uploads::Modded => &["wld"],
+        }
+    }
+
+    // carried when the zip has them
+    fn beside(self) -> &'static [&'static str] {
+        if self == Uploads::Modded { &["twld"] } else { &[] }
+    }
+}
+
+// what the box takes back in (the runner's ARCHIVE_MAX), packed or not
+const UPLOAD_MOST: u64 = 2 << 30;
+const UPLOAD_FILES: usize = 100_000;
+
+/// A world from another host, laid out as this game's server keeps it: into
+/// `out`, the zip its box unpacks. `world` is the name the server plays,
+/// where its game goes by one. What is not the world is left behind
+pub fn repack<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(kind: Uploads, world: &str, picked: R, out: W) -> Result<W, String> {
+    let odd = |e: zip::result::ZipError| format!("that zip does not read: {e}");
+    let mut from = zip::ZipArchive::new(picked).map_err(odd)?;
+    if from.len() > UPLOAD_FILES {
+        return Err("that zip holds too many files".into());
+    }
+    let mut names = Vec::new();
+    for i in 0..from.len() {
+        let e = from.by_index(i).map_err(odd)?;
+        if e.is_dir() || e.is_symlink() {
+            continue;
+        }
+        let name = e.name().map_err(odd)?.replace('\\', "/");
+        if name.starts_with("__MACOSX/") {
+            continue;
+        }
+        if !commonty_games_core::catalogue::is_inside(&name) {
+            return Err("that zip holds a file outside its own folder".into());
+        }
+        names.push((i, name));
+    }
+    let put = match kind {
+        Uploads::Java => java_world(&names)?,
+        _ => named_world(kind, world, &names)?,
+    };
+    let mut to = zip::ZipWriter::new(out);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(true);
+    let mut total = 0u64;
+    for (i, name) in put {
+        to.start_file(name, opts).map_err(odd)?;
+        let e = from.by_index(i).map_err(odd)?;
+        total += std::io::copy(&mut std::io::Read::take(e, UPLOAD_MOST - total + 1), &mut to).map_err(|e| format!("that zip does not read: {e}"))?;
+        if total > UPLOAD_MOST {
+            return Err("that world is larger than 2 GB, the most a server takes".into());
+        }
+    }
+    let mut out = to.finish().map_err(odd)?;
+    if out.seek(std::io::SeekFrom::End(0)).map_err(|e| e.to_string())? > UPLOAD_MOST {
+        return Err("that world is larger than 2 GB, the most a server takes".into());
+    }
+    Ok(out)
+}
+
+// the one folder with level.dat (vanilla), or it and its _nether and
+// _the_end beside it (Paper), as world, world_nether and world_the_end
+fn java_world(names: &[(usize, String)]) -> Result<Vec<(usize, String)>, String> {
+    let mut dirs: Vec<&str> = names.iter().filter_map(|(_, n)| n.strip_suffix("level.dat").filter(|d| d.is_empty() || d.ends_with('/'))).collect();
+    dirs.sort_by_key(|d| d.len());
+    let mut worlds: Vec<&str> = Vec::new();
+    for d in dirs {
+        // a backup inside a world is part of it, not another
+        if !worlds.iter().any(|w| d.starts_with(w)) {
+            worlds.push(d);
+        }
+    }
+    let dimension = |d: &str| d.ends_with("_nether/") || d.ends_with("_the_end/");
+    let mains: Vec<&str> = worlds.iter().copied().filter(|d| !dimension(d)).collect();
+    let main = match mains[..] {
+        [] => return Err("no Minecraft world in that zip: it holds no level.dat".into()),
+        [one] => one,
+        _ => return Err("that zip holds more than one world: zip the one you want".into()),
+    };
+    let base = main.trim_end_matches('/');
+    let mut into = vec![(main.to_string(), "world/")];
+    if !base.is_empty() {
+        into.push((format!("{base}_nether/"), "world_nether/"));
+        into.push((format!("{base}_the_end/"), "world_the_end/"));
+    }
+    Ok(names.iter().filter_map(|(i, n)| into.iter().find_map(|(from, to)| n.strip_prefix(from.as_str()).map(|rest| (*i, format!("{to}{rest}"))))).collect())
+}
+
+// the files named after the world the server plays, from the folder that
+// holds them all (the one nearest the top)
+fn named_world(kind: Uploads, world: &str, names: &[(usize, String)]) -> Result<Vec<(usize, String)>, String> {
+    let split = |n: &str| n.rsplit_once('/').map_or((String::new(), n.to_string()), |(d, f)| (format!("{d}/"), f.to_string()));
+    let has = |dir: &str, file: &str| names.iter().find(|(_, n)| *n == format!("{dir}{file}"));
+    let first = kind.files()[0];
+    let mut found: Vec<(String, String)> = names
+        .iter()
+        .map(|(_, n)| split(n))
+        .filter_map(|(dir, file)| file.strip_suffix(&format!(".{first}")).map(|stem| (dir.clone(), stem.to_string())))
+        .filter(|(dir, stem)| kind.files().iter().all(|ext| has(dir, &format!("{stem}.{ext}")).is_some()))
+        .collect();
+    found.sort_by_key(|(dir, _)| dir.len());
+    let Some((dir, _)) = found.iter().find(|(_, stem)| stem == world) else {
+        let others: Vec<&str> = found.iter().map(|(_, s)| s.as_str()).filter(|s| !s.contains("_backup")).collect();
+        return Err(match others.first() {
+            Some(other) => format!("that world is called {other}, and this server plays {world}: set its world name to {other} under Settings, then upload it again"),
+            None => format!("no world in that zip: it holds no {}", kind.files().iter().map(|e| format!("{world}.{e}")).collect::<Vec<_>>().join(" and ")),
+        });
+    };
+    Ok(kind.files().iter().chain(kind.beside()).filter_map(|ext| has(dir, &format!("{world}.{ext}")).map(|(i, _)| (*i, format!("{}/{world}.{ext}", kind.folder())))).collect())
+}
+
+impl Games {
+    /// A world from another host, from the zip the person picked: kept in
+    /// the server's storage and put on the server as a roll back is (the
+    /// world it had stays as a save). It counts among the server's worlds
+    /// once it is on
+    pub fn upload(&'static self, src: &Arc<dyn Source>, id: &str, picked: &std::path::Path) -> Result<Value, String> {
+        let k = self.known(&**src, id)?;
+        k.entry.as_ref().ok_or("only the server's owner may")?;
+        let games = catalogue();
+        let game = games.game(&k.game);
+        let kind = Uploads::of(&k.game).ok_or("this game takes no uploaded world")?;
+        let world = match kind.name_setting() {
+            None => String::new(),
+            Some(var) => {
+                let heard = self.settings_heard(id);
+                if heard.is_null() {
+                    return Err("the server has not said its settings yet: try again in a moment".into());
+                }
+                let default = game.and_then(|g| g.settings.iter().find(|s| s.var == var)).map(|s| s.default.clone()).unwrap_or_default();
+                heard["settings"][var].as_str().filter(|w| !w.is_empty()).map_or(default, str::to_string)
+            }
+        };
+        if !self.roll_start(id) {
+            return Err("a roll back of it is under way".into());
+        }
+        let kept = (|| {
+            let part = src.scratch()?.join(format!("{}.upload.part", k.id));
+            let read = std::fs::File::open(picked).map_err(|e| e.to_string())?;
+            let made = std::fs::File::create(&part).map_err(|e| e.to_string()).and_then(|out| repack(kind, &world, read, out));
+            let kept = made.and_then(|f| {
+                let bytes = f.metadata().map_err(|e| e.to_string())?.len();
+                f.sync_all().map_err(|e| e.to_string())?;
+                drop(f);
+                Ok((src.store_put(&world_path(&k.id), &part)?, bytes))
+            });
+            let _ = std::fs::remove_file(&part);
+            kept
+        })();
+        let (version, bytes): (String, u64) = match kept {
+            Ok(x) => x,
+            Err(e) => {
+                self.roll_end(id, None);
+                return Err(e);
+            }
+        };
+        let (s, id) = (src.clone(), id.to_string());
+        src.later(Box::new(move || {
+            let r = self
+                .rolled(&*s, &k, Ok((id.clone(), version.clone())))
+                .and_then(|()| self.set_move(&*s, &id, None))
+                .and_then(|()| {
+                    let mut index = read_index(&*s, &id)?.unwrap_or_default();
+                    index.name = k.name.clone();
+                    index.game = k.game.clone();
+                    // no box's backup: save 0
+                    index.worlds.push(World { version, save: 0, at: s.now(), bytes });
+                    s.store_write(&index_path(&id), &serde_json::to_vec(&index).map_err(|e| e.to_string())?)
+                });
+            self.roll_end(&id, r.err());
+        }));
+        Ok(json!({ "rolling": true }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn index(worlds: &[(u64, u64)]) -> Index {
         Index { worlds: worlds.iter().map(|(save, at)| World { version: format!("1:{save}"), save: *save, at: *at, bytes: 1 }).collect(), ..Index::default() }
+    }
+
+    fn zip_of(names: &[&str]) -> std::io::Cursor<Vec<u8>> {
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for n in names {
+            z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b"x").unwrap();
+        }
+        let mut c = z.finish().unwrap();
+        c.set_position(0);
+        c
+    }
+
+    fn laid(kind: Uploads, names: &[&str]) -> Result<Vec<String>, String> {
+        let out = repack(kind, "Midgard", zip_of(names), std::io::Cursor::new(Vec::new()))?;
+        let mut got: Vec<String> = zip::ZipArchive::new(out).unwrap().file_names().map(|n| n.unwrap().to_string()).collect();
+        got.sort();
+        Ok(got)
+    }
+
+    // however another host wrapped it, a world lands where the server reads
+    // it, and a zip that holds none of it is refused
+    #[test]
+    fn an_uploaded_world_is_laid_out_for_the_game() {
+        let mc = |names: &[&str]| laid(Uploads::Java, names);
+        assert_eq!(mc(&["world/level.dat", "world_nether/a", "server.jar"]).unwrap(), ["world/level.dat", "world_nether/a"]);
+        assert_eq!(mc(&["level.dat", "region/r.0.0.mca"]).unwrap(), ["world/level.dat", "world/region/r.0.0.mca"]);
+        assert_eq!(mc(&["My World/level.dat", "My World/old/level.dat", "__MACOSX/x", "readme.txt"]).unwrap(), ["world/level.dat", "world/old/level.dat"]);
+        assert_eq!(
+            mc(&["b/survival/level.dat", "b/survival_nether/level.dat", "b/survival_the_end/r"]).unwrap(),
+            ["world/level.dat", "world_nether/level.dat", "world_the_end/r"]
+        );
+        assert!(mc(&["a/level.dat", "b/level.dat"]).unwrap_err().contains("more than one"));
+        assert!(mc(&["photos/a.png"]).unwrap_err().contains("level.dat"));
+        let at = |n: &str| format!(".config/unity3d/IronGate/Valheim/worlds_local/{n}");
+        let v = |names: &[&str]| laid(Uploads::Valheim, names);
+        assert_eq!(
+            v(&["x/worlds/Midgard.db", "x/worlds/Midgard.fwl", "x/worlds/Midgard_backup_auto-1.db", "x/adminlist.txt"]).unwrap(),
+            [at("Midgard.db"), at("Midgard.fwl")]
+        );
+        assert!(v(&["Asgard.db", "Asgard.fwl"]).unwrap_err().contains("called Asgard"));
+        assert!(v(&["Midgard.db"]).unwrap_err().contains("Midgard.fwl"));
+        assert_eq!(laid(Uploads::Terraria, &["Worlds/Midgard.wld", "Players/a.plr"]).unwrap(), ["saves/Worlds/Midgard.wld"]);
+        assert_eq!(laid(Uploads::Modded, &["Midgard.wld", "Midgard.twld"]).unwrap(), ["saves/Worlds/Midgard.twld", "saves/Worlds/Midgard.wld"]);
+    }
+
+    // a hostile zip writes nothing outside, and only games laid out for sure
+    // take one
+    #[test]
+    fn an_uploaded_zip_that_climbs_out_is_refused() {
+        for bad in ["../a", "world/../../a", "/etc/passwd"] {
+            assert!(laid(Uploads::Java, &["level.dat", bad]).is_err(), "{bad}");
+        }
+        for other in ["minecraft-bedrock", "factorio", "satisfactory", "rust"] {
+            assert_eq!(Uploads::of(other), None);
+        }
+        assert!(repack(Uploads::Java, "", std::io::Cursor::new(b"not a zip".to_vec()), std::io::Cursor::new(Vec::new())).is_err());
     }
 
     // the box's newest backup once, never one taken already, never one

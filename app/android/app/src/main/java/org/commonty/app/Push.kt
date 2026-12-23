@@ -68,7 +68,7 @@ object Push {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val note = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_logo)
             .setContentTitle("Commonty")
             .setContentText("New mail")
             .setContentIntent(open)

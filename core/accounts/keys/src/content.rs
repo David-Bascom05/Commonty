@@ -171,6 +171,7 @@ pub struct Content<'a> {
     recovery_checks: std::sync::Mutex<recovery::Checks>,
     recovery_work_budget: u64,
     recovery_scrub: bool,
+    store_first: bool,
     recovery_known:BTreeSet<String>,
     recovery_frontier:BTreeSet<String>,
     recovery_sources:BTreeMap<String,String>,
@@ -423,7 +424,7 @@ impl<'a> Content<'a> {
             }
         }
         Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest_bytes, manifest, keys, reader_keys, current, key,
-            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write,bootstrap:false,bootstrap_anchors:vec![],protection_witnesses:vec![],recovery_checks:Default::default(),recovery_work_budget:64*1024*1024,recovery_scrub:false,recovery_known:Default::default(),recovery_frontier:Default::default(),recovery_sources:Default::default() })
+            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write,bootstrap:false,bootstrap_anchors:vec![],protection_witnesses:vec![],recovery_checks:Default::default(),recovery_work_budget:64*1024*1024,recovery_scrub:false,store_first:false,recovery_known:Default::default(),recovery_frontier:Default::default(),recovery_sources:Default::default() })
     }
 
     pub fn authorize_creation(&mut self,creation:&Creation)->Result<(),String>{
@@ -431,6 +432,9 @@ impl<'a> Content<'a> {
         if creation.anchors.is_empty(){return Err("creation witness has no durable bootstrap authority".into());}
         self.bootstrap_anchors=creation.anchors.clone();self.bootstrap=true;Ok(())
     }
+    /// The app's: a write is stored as best it can be and protected after
+    /// (maintain_recovery), never refused for want of protection
+    pub fn set_store_first(&mut self){self.store_first=true;}
     pub fn recovery_protected(&self)->bool{!self.bootstrap || self.boxes.iter().any(|b|b.store.retention_protected(&prefix(&self.namespace)).unwrap_or(false))}
 
     /// Who wrote a file: its signed entry's account, once checked against
@@ -580,7 +584,7 @@ impl<'a> Content<'a> {
         let protected=self.recovery_protected();
         let independent:Vec<_>=distinct.iter().copied().filter(|b|b.home.is_some_and(|h|h!=0 && homes.insert(h)) && b.store.retention_capability().unwrap_or(false)).take(3).collect();
         if independent.len()==3{return Ok(independent);}
-        if protected{return Err("protected shared writes await capacity in three independent homes".into());}
+        if protected && !self.store_first{return Err("protected shared writes await capacity in three independent homes".into());}
         Ok(distinct.into_iter().cycle().take(3).collect())
     }
     // A file's signed entry under the current epoch: a fresh file key
@@ -734,11 +738,17 @@ impl<'a> Content<'a> {
         let name = format!("{}manifests/{}", prefix(&self.namespace), hex::encode(self.head.ciphertext));
         let accepted = self.distinct_boxes()?.iter().filter(|b| b.store.put(&name, &sealed).is_ok()).count();
         if accepted < 2 { return Err("not enough boxes accepted the encrypted shared manifest".into()); }
-        self.commit_recovery_manifest(&sealed)?;
+        let admitted = match self.commit_recovery_manifest(&sealed) {
+            Ok(()) => true,
+            // stored, and admitted later (maintain_recovery); until then the
+            // older manifests stay
+            Err(e) if self.store_first => { eprintln!("shared protection pending: {e}"); false }
+            Err(e) => return Err(e),
+        };
         let previous = self.receipt.as_ref().map(|r| r.request.version.parsed().map(|h| h.ciphertext).map_err(|e| e.message())).transpose()?.unwrap_or([0; 32]);
         let receipt = self.users.content_commit(&self.namespace, &self.account, self.way, &previous, &self.head, operation)?;
         self.receipt = Some(receipt.clone());
-        self.retire_legacy_manifests(&name);
+        if admitted { self.retire_legacy_manifests(&name); }
         self.manifest_bytes = sealed.len() as u64;
         self.head.sequence = self.head.sequence.saturating_add(1);
         self.sealed_under = Some(self.current.clone());
@@ -772,16 +782,40 @@ fn read_pieces_budgeted(boxes:&[BoxStore],prefix:&str,c:&Chunk,remaining:&mut u6
     }
     Ok(Some(pieces))
 }
-#[allow(clippy::too_many_arguments)]
-fn read_chunk_budgeted(boxes: &[BoxStore], prefix: &str, salt: &Key, id: &Key, key: &Key, c: &Chunk, remaining:&mut u64,requests:&mut usize) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+// a chunk as sealed, from the pieces the boxes hold (each held to its hash),
+// within a read's budget; None once the budget is spent
+fn sealed_budgeted(boxes: &[BoxStore], prefix: &str, c: &Chunk, remaining: &mut u64, requests: &mut usize) -> Result<Option<Vec<u8>>, String> {
     let Some(pieces)=read_pieces_budgeted(boxes,prefix,c,remaining,requests)?else{return Ok(None);};
     let data = erasure::restore_data(&pieces, 2, 1, c.piece_len).map_err(err)?;
-    let mut sealed = erasure::join(&data, 2, c.sealed);
+    Ok(Some(erasure::join(&data, 2, c.sealed)))
+}
+// a chunk as sealed, for the drive to keep as it is
+fn sealed_chunk(boxes: &[BoxStore], prefix: &str, c: &Chunk) -> Result<Vec<u8>, String> {
+    let mut budget=u64::MAX;let mut requests=0;
+    sealed_budgeted(boxes,prefix,c,&mut budget,&mut requests)?.ok_or("shared read budget exhausted".into())
+}
+#[allow(clippy::too_many_arguments)]
+fn read_chunk_budgeted(boxes: &[BoxStore], prefix: &str, salt: &Key, id: &Key, key: &Key, c: &Chunk, remaining:&mut u64,requests:&mut usize) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+    let Some(sealed)=sealed_budgeted(boxes,prefix,c,remaining,requests)?else{return Ok(None);};
+    open_sealed(salt, id, key, c, &sealed).map(Some)
+}
+// a sealed chunk opened and held to its key's commitment and its name
+fn open_sealed(salt: &Key, id: &Key, key: &Key, c: &Chunk, sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+    let mut sealed = sealed.to_vec();
     let mut plain = Zeroizing::new(vec![0; c.size]);
     if c.commit.is_some_and(|k| k != crypto::key_commit(key)) { return Err("the shared chunk key commitment does not match".into()); }
     crypto::open_chunk(key, salt, id, &mut sealed, &mut plain)
         .map_err(|_| "the shared chunk commitment does not match")?;
-    Ok(Some(plain))
+    Ok(plain)
+}
+// a file's version, as the drive carries it: its length and its chunks, so
+// another member's save is another version and the same bytes the same one
+fn file_version(size: u64, ids: &[Key]) -> Key {
+    let mut h = blake3::Hasher::new();
+    h.update(b"commonty shared file version v1");
+    h.update(&size.to_le_bytes());
+    for id in ids { h.update(id); }
+    *h.finalize().as_bytes()
 }
 
 /// A shared file's chunks, read by range (`Content::range_file`). Its keys
@@ -797,6 +831,26 @@ pub struct SharedFile {
 }
 impl SharedFile {
     pub fn size(&self) -> u64 { self.size }
+    /// The file's version: another member's save is another one
+    pub fn version(&self) -> Key {
+        file_version(self.size, &self.chunks.iter().map(|c| c.0).collect::<Vec<_>>())
+    }
+    /// Each chunk's name and length, in order
+    pub fn chunks(&self) -> Vec<(Key, u64)> {
+        self.chunks.iter().map(|(id, _, c, _)| (*id, c.size as u64)).collect()
+    }
+    /// Chunk `i` as sealed, from the boxes: nothing in it is trusted until
+    /// `open_chunk` holds it to its key and name
+    pub fn sealed_chunk(&self, i: usize) -> Result<Vec<u8>, String> {
+        let (_, _, c, _) = self.chunks.get(i).ok_or("no such shared chunk")?;
+        sealed_chunk(&self.boxes, &self.prefix, c)
+    }
+    /// Sealed chunk `i` opened (bytes kept on a device's disk too, so
+    /// changed ones are refused, never served)
+    pub fn open_chunk(&self, i: usize, sealed: &[u8]) -> Result<Vec<u8>, String> {
+        let (id, key, c, _) = self.chunks.get(i).ok_or("no such shared chunk")?;
+        open_sealed(&self.salt, id, key, c, sealed).map(|p| p.to_vec())
+    }
     /// `len` bytes from `at`, fewer only at the end.
     pub fn read_range(&self, at: u64, len: u64) -> Result<Vec<u8>, String> {
         let end = at.saturating_add(len).min(self.size);

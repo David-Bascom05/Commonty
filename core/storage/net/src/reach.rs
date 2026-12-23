@@ -9,6 +9,8 @@
 //! withhold it or pass an older one: the newest that checks out wins.
 use crate::arbiter::{addr_ok, addrs_message, relay_message, relay_ok, FleetBox, RelayRecord, RELAY_FRESH};
 use crate::wire::{hex, now, Key};
+use commonty_storage::homes::{self, Statement};
+use commonty_storage::locate::Named;
 use commonty_transport::RelaySpec;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde_json::{json, Value};
@@ -49,6 +51,8 @@ pub struct Record {
     // the relay it offers: spec, found reachable from outside, when, its
     // signature, and the Worker's voucher (when, signature)
     pub relay: Option<Relay>,
+    // the room it has for copies now, as it signed it (copies.rs)
+    pub room: Option<crate::copies::Room>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +101,9 @@ impl Record {
                 v["vouch_sig"] = json!(hex(&r.vouch_sig));
             }
         }
+        if let Some(room) = &self.room {
+            v["room"] = room.to_json();
+        }
         v
     }
 
@@ -113,7 +120,10 @@ impl Record {
         if r.relay.as_ref().is_some_and(|x| !timely(x.at, t, RELAY_FRESH) || (!x.spec.is_empty() && !timely(x.vouch_at, t, VOUCH_FOR))) {
             r.relay = None;
         }
-        (r.addrs_sig.is_some() || r.relay.is_some()).then_some(r)
+        if r.room.as_ref().is_some_and(|x| !timely(x.at, t, crate::copies::ROOM_FRESH)) {
+            r.room = None;
+        }
+        (r.addrs_sig.is_some() || r.relay.is_some() || r.room.is_some()).then_some(r)
     }
 
     // read and checked: the box's signatures over what it says, and the
@@ -151,14 +161,15 @@ impl Record {
                 && verify(worker, &vouch_message(&key, &spec, vouch_at), &vouch_sig))
             .then_some(Relay { spec, ok, at, sig, vouch_at, vouch_sig })
         })();
-        if direct.is_none() && relay.is_none() {
+        let room = crate::copies::Room::from_json(&v["room"]).filter(|r| r.valid(&key, t));
+        if direct.is_none() && relay.is_none() && room.is_none() {
             return None;
         }
         let (addrs, addrs_at, addrs_sig) = match direct {
             Some((a, at, sig)) => (a, at, Some(sig)),
             None => (Vec::new(), 0, None),
         };
-        Some(Record { key, addrs, addrs_at, addrs_sig, relay })
+        Some(Record { key, addrs, addrs_at, addrs_sig, relay, room })
     }
 
     // the relay as the boxes list used to carry it
@@ -173,6 +184,55 @@ impl Record {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Book {
     pub records: BTreeMap<Key, Record>,
+    // what boxes saw of each other, for homes (commonty_storage::homes),
+    // each signed by its observer
+    pub homes: Vec<Statement>,
+    // the owners' own names for boxes' homes, each signed by an owner's
+    // device; checked against the owner's account where it is used
+    pub named: Vec<Named>,
+    // boxes that will not run a copy the placement names them for, each
+    // signed by its box (copies.rs): they are placed around
+    pub declines: Vec<crate::copies::Decline>,
+}
+
+// the most observer statements, and owners' names, a book holds
+pub const MOST_STATEMENTS: usize = 16384;
+
+pub fn named_json(n: &Named) -> Value {
+    json!({ "box": hex(&n.box_key), "home": n.home, "at": n.at, "signer": hex(&n.signer), "sig": hex(&n.sig) })
+}
+
+pub fn named_from(v: &Value) -> Option<Named> {
+    let key = |x: &Value| -> Option<Key> { unhex(x.as_str()?)?.try_into().ok() };
+    let home = v["home"].as_str()?.to_string();
+    (home.len() <= 64 && home.bytes().all(|b| (0x20..0x7f).contains(&b))).then_some(())?;
+    Some(Named { box_key: key(&v["box"])?, home, at: v["at"].as_u64()?, signer: key(&v["signer"])?, sig: sig64(&v["sig"])? })
+}
+
+// a name as its signer signed it (home_message), not dated ahead of `t`
+// (names are dated in milliseconds), its home one opaque label
+pub fn named_ok(n: &Named, t: u64) -> bool {
+    // an empty home hands the box back to the home the boxes saw
+    n.home.len() <= 64
+        && n.home.bytes().all(|b| b.is_ascii_hexdigit())
+        && n.at <= t.saturating_add(AHEAD).saturating_mul(1000)
+        && verify(&n.signer, &commonty_storage::locate::home_message(&n.box_key, &n.home, n.at), &n.sig)
+}
+
+// the newest checked name of each box by each signer, at most MOST_STATEMENTS
+fn newest_named(all: impl IntoIterator<Item = Named>) -> Vec<Named> {
+    let t = now();
+    let mut by: BTreeMap<(Key, Key), Named> = BTreeMap::new();
+    for n in all.into_iter().filter(|n| named_ok(n, t)) {
+        if by.get(&(n.box_key, n.signer)).is_none_or(|o| n.at > o.at) {
+            by.insert((n.box_key, n.signer), n);
+        }
+    }
+    let mut out: Vec<Named> = by.into_values().collect();
+    out.sort_by_key(|x| std::cmp::Reverse(x.at));
+    out.truncate(MOST_STATEMENTS);
+    out.sort_by_key(|n| (n.box_key, n.signer));
+    out
 }
 
 impl Book {
@@ -185,7 +245,7 @@ impl Book {
             return false;
         }
         let held = self.records.entry(r.key).or_insert_with(|| Record {
-            key: r.key, addrs: Vec::new(), addrs_at: 0, addrs_sig: None, relay: None,
+            key: r.key, addrs: Vec::new(), addrs_at: 0, addrs_sig: None, relay: None, room: None,
         });
         let mut newer = false;
         if r.addrs_sig.is_some() && (held.addrs_sig.is_none() || r.addrs_at > held.addrs_at) {
@@ -200,6 +260,12 @@ impl Book {
                 newer = true;
             }
         }
+        if let Some(room) = r.room {
+            if held.room.as_ref().is_none_or(|h| room.at > h.at) {
+                held.room = Some(room);
+                newer = true;
+            }
+        }
         newer
     }
 
@@ -210,37 +276,86 @@ impl Book {
         }
     }
 
-    // only what still counts at `t` (Record::current)
-    pub fn current(&self, t: u64) -> Book {
-        Book { records: self.records.values().filter_map(|r| r.current(t)).map(|r| (r.key, r)).collect() }
+    // the ids of the fleet services the boxes' rooms say they can run
+    pub fn fleet_ids(&self) -> std::collections::BTreeSet<[u8; 32]> {
+        self.records.values().filter_map(|r| r.room.as_ref()).flat_map(|r| r.fleet.iter()).map(|n| crate::copies::fleet_service(n)).collect()
     }
 
-    // every record of `other` that is newer here; how many were
+    // only what still counts at `t` (Record::current)
+    pub fn current(&self, t: u64) -> Book {
+        Book {
+            records: self.records.values().filter_map(|r| r.current(t)).map(|r| (r.key, r)).collect(),
+            homes: self.homes.iter().filter(|s| s.valid(t)).cloned().collect(),
+            named: self.named.clone(),
+            declines: self.declines.iter().filter(|d| d.current(t)).cloned().collect(),
+        }
+    }
+
+    // every record, statement and name of `other` that is newer here; how
+    // many were
     pub fn merge(&mut self, other: Book) -> usize {
-        other.records.into_values().filter(|r| self.take(r.clone())).count()
+        let records = other.records.into_values().filter(|r| self.take(r.clone())).count();
+        let before: std::collections::BTreeSet<Statement> = self.homes.iter().cloned().collect();
+        self.homes = homes::newest(self.homes.drain(..).chain(other.homes), now(), MOST_STATEMENTS);
+        let statements = self.homes.iter().filter(|s| !before.contains(*s)).count();
+        let named_before: std::collections::BTreeSet<(Key, Key, u64)> = self.named.iter().map(|n| (n.box_key, n.signer, n.at)).collect();
+        self.named = newest_named(self.named.drain(..).chain(other.named));
+        let names = self.named.iter().filter(|n| !named_before.contains(&(n.box_key, n.signer, n.at))).count();
+        let declines_before: std::collections::BTreeSet<crate::copies::Decline> = self.declines.iter().cloned().collect();
+        let fleet = self.fleet_ids();
+        self.declines = crate::copies::newest_declines(self.declines.drain(..).chain(other.declines), now(), &fleet);
+        let declines = self.declines.iter().filter(|d| !declines_before.contains(*d)).count();
+        records + statements + names + declines
+    }
+
+    // a statement this box made of what it saw, or a name an owner's device
+    // gave it, into the book
+    pub fn take_statements(&mut self, statements: Vec<Statement>, named: Vec<Named>) -> usize {
+        self.merge(Book { records: BTreeMap::new(), homes: statements, named, declines: Vec::new() })
     }
 
     // only the boxes the signed boxes list names: a box gone from it is
-    // nobody's to reach
+    // nobody's to reach, and no statement of it counts
     pub fn keep_only(&mut self, keys: &[Key]) {
         self.records.retain(|k, _| keys.contains(k));
+        let set: std::collections::BTreeSet<Key> = keys.iter().copied().collect();
+        self.homes.retain(|s| s.names_only(&set));
+        self.named.retain(|n| set.contains(&n.box_key));
+        self.declines.retain(|d| set.contains(&d.box_key));
+    }
+
+    // each listed box's home (commonty_storage::homes::compute), a group
+    // a home of its own only when one of `trusted` outside it saw it
+    pub fn homes_of(&self, keys: &[Key], trusted: &[Key], t: u64) -> BTreeMap<Key, String> {
+        homes::compute(&self.homes, &keys.iter().copied().collect(), &trusted.iter().copied().collect(), t)
     }
 
     // what a guest is told: the relays alone, never a house address
     pub fn for_guest(&self) -> Book {
         let mut out = self.current(now());
+        // nor what boxes saw of each other, nor the owners' names
+        out.homes.clear();
+        out.named.clear();
+        out.declines.clear();
         out.records.retain(|_, r| r.relay.as_ref().is_some_and(|x| !x.spec.is_empty()));
         for r in out.records.values_mut() {
             r.addrs.clear();
             r.addrs_at = 0;
             r.addrs_sig = None;
+            r.room = None;
         }
         out
     }
 
     // what still counts, as it is written and handed out
     pub fn to_json(&self) -> Value {
-        json!({ "records": self.current(now()).records.values().map(Record::to_json).collect::<Vec<_>>() })
+        let now = self.current(now());
+        json!({
+            "records": now.records.values().map(Record::to_json).collect::<Vec<_>>(),
+            "homes": now.homes.iter().map(Statement::to_json).collect::<Vec<_>>(),
+            "named": now.named.iter().map(named_json).collect::<Vec<_>>(),
+            "declines": now.declines.iter().map(crate::copies::Decline::to_json).collect::<Vec<_>>(),
+        })
     }
 
     // what checks out of a book read from anywhere: a box, the disk
@@ -251,6 +366,15 @@ impl Book {
                 out.take(r);
             }
         }
+        let statements = v["homes"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(Statement::from_json);
+        out.homes = homes::newest(statements, t, MOST_STATEMENTS);
+        out.named = newest_named(v["named"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(named_from));
+        let fleet = out.fleet_ids();
+        out.declines = crate::copies::newest_declines(
+            v["declines"].as_array().into_iter().flatten().take(MOST_STATEMENTS).filter_map(crate::copies::Decline::from_json),
+            t,
+            &fleet,
+        );
         out
     }
 
@@ -420,7 +544,7 @@ mod tests {
         for i in 0..MOST_RECORDS {
             let mut k = [0u8; 32];
             k[..8].copy_from_slice(&(i as u64).to_le_bytes());
-            full.records.insert(k, Record { key: k, addrs: vec![], addrs_at: 0, addrs_sig: None, relay: None });
+            full.records.insert(k, Record { key: k, addrs: vec![], addrs_at: 0, addrs_sig: None, relay: None, room: None });
         }
         assert!(!full.take(Record::from_json(&record(&b, &worker, t, &["http://192.168.1.30:7480"], None), &wk, t).unwrap()));
         assert_eq!(Book::parse(&text, &[9; 32]).records.len(), 2, "addresses need no voucher");
@@ -478,6 +602,7 @@ mod expiry_tests {
                 vouch_at,
                 vouch_sig: worker.sign(vouch_message(&key, spec, vouch_at).as_bytes()).to_bytes(),
             }),
+            room: None,
         }
     }
 
@@ -550,5 +675,51 @@ mod expiry_tests {
         let own = rec(&boxk, &worker, t, t, 0, "");
         book.put(own.clone());
         assert_eq!(book.records[&own.key], own);
+    }
+}
+
+#[cfg(test)]
+mod named_tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    fn name(by: &SigningKey, box_key: Key, home: &str, at: u64) -> Named {
+        Named {
+            box_key,
+            home: home.into(),
+            at,
+            signer: by.verifying_key().to_bytes(),
+            sig: by.sign(commonty_storage::locate::home_message(&box_key, home, at).as_bytes()).to_bytes(),
+        }
+    }
+
+    // a name counts only as its signer signed it, not dated ahead, and only as
+    // an opaque label; a forged or relabelled one is dropped wherever it comes
+    // from (read, merged), so it can neither be invented nor override another
+    #[test]
+    fn names_are_checked_before_they_are_compared() {
+        let dev = SigningKey::from_bytes(&[3; 32]);
+        let t = now();
+        let label = commonty_storage::homes::label(&[7; 32], "garage");
+        assert!(!label.contains("garage") && label.len() == 32);
+        let good = name(&dev, [1; 32], &label, t * 1000);
+        assert!(named_ok(&good, t));
+        let mut forged = good.clone();
+        forged.home = commonty_storage::homes::label(&[7; 32], "attic");
+        let ahead = name(&dev, [1; 32], &label, (t + AHEAD + 60) * 1000);
+        let plain = name(&dev, [1; 32], "garage", t * 1000);
+        for bad in [&forged, &ahead, &plain] {
+            assert!(!named_ok(bad, t));
+        }
+        // a forged, newer name read from a book does not replace the good one
+        let mut later = good.clone();
+        later.at += 5;
+        let v = json!({ "records": [], "homes": [], "named": [named_json(&good), named_json(&later), named_json(&ahead)] });
+        let book = Book::from_json(&v, &[0; 32], t);
+        assert_eq!(book.named, vec![good.clone()]);
+        // nor merged in from another box
+        let mut held = book.clone();
+        held.merge(Book { records: BTreeMap::new(), homes: vec![], named: vec![later, ahead], declines: vec![] });
+        assert_eq!(held.named, vec![good]);
     }
 }

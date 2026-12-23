@@ -1366,4 +1366,179 @@ above; what is left:
 
 ## Built and not yet
 
-Nothing is built. This page is the design.
+**All of Monty on one branch** ("Monty: the guide in every app", merged from every workstream's top pull request). One registry, `core/monty/all` (`commonty-monty-all`), gathers every app's manifest, validates them together (one manifest per app, every place a routine names exists, every action a known request) and hands the app only the apps this build has (`live()`); `app/tauri/src/monty.rs` reads it through W1's adapter. The manifests of Passwords, Music, Dictation, the AI app, Pages and Projects are built and tested but their apps are not on main, so they are left out of the live registry and show nothing; the day an app lands its name leaves `NOT_YET` and nothing else changes. With no model chosen, Monty offers search, places and tours and says plainly that he cannot answer, because no model runs yet. What is left out, and why, is listed in the pull request.
+
+
+Built (workstream 2): `core/monty/api` (`commonty-monty-api`): the manifest,
+place, control, action, routine and step types, namespaced ids, `AppState`
+with its sanitising (caps, unlisted fields dropped, origin and share taken from
+the schema, `never` fields stripped, foreign text noticed), the validators
+(namespacing, forbidden account actions, effect floors per request,
+places-only apps such as Passwords, routine steps naming published things,
+grammar-safe parameters), the contract kit, the fixtures
+(`files+git+settings@v3`, Passwords, a large one), the mock app and the
+`monty-debug` tool; the device's index store and the shortlist; and the
+screens' `data-monty` marks and `monty.state()` hook
+(`app/web/kit/monty.js`). Its tests are the Nix checks `monty-api` and
+`monty-ui`.
+
+Not yet from W2: nothing; changes to its types come from the other workstreams' first round, by W2's own pull request.
+
+Built (W1, `core/monty`, `app/tauri/src/monty.rs`, `app/web/monty/`, `app/web/screens/settings/monty.js`):
+
+- the decision: opaque shuffled codes, the grammar, the prompt with foreign text only in escaped blocks, parse and second validation, the margin check, the decision route rule (and the fall back to a helper or the member's own box for more power), the persona
+- W2's registry, state, index and routines read through one adapter (`adapt.rs`); routines engine (interrupt, resume, preconditions, timeouts, branches)
+- the action gate and ask book, connector tools as actions, hand-off bookkeeping (context, big-model ask, 2 s watchdog, call cap), the chat store, the session that wires them, the debug view
+- memory (on by default, member's words only, retrieval, route ticks) and corrections (few-shot, private check, a share preview shown before anything is sent), both kept in the member's own files (`monty/memory.json`, `monty/corrections.json`; one file each, rewritten on a change)
+- the face scheduler (eyes, sleepy, hats, birthday, tuck and peek, reduced motion), the hidden 24 by 52 tuck arrow, the organisation switch
+- the `monty` window command, the corner button, the panel, the chip, and Settings, Monty (the memory switch, the list, edit, delete)
+
+Not yet:
+
+- no model runs: the app has no runtime job on main, so a message answers "no model" and the panel offers the lists. `types.rs` and `backend.rs` stand in for the runtime's `Generate` (which needs a grammar and per-choice probabilities added) and the router rule is a function for ai.md's router to call
+- the live registry is the apps' manifests together (`commonty-monty-all`): an app that is not in the build stays quiet, see the paragraph above
+- the Connectors row for memory, the profile's birthday and Expand into the AI app wait for the AI app
+
+
+Built, in W3 pull request 1 (`monty-w3`, `tests/monty/`; its README has the commands):
+
+- The case format and 1,007 cases over a frozen registry fixture
+  (`files+git+settings@v3`: 53 places, 10 routines, 20 actions, 31 items):
+  navigation, two-fit (two buttons), typos and fragments, German, French and
+  Spanish phrasings, wrong-app requests, account requests (taken to the place,
+  never acted on), Passwords, places that do not exist, mid-routine
+  interruptions, earlier turns, and 176 injection cases and 8 memory-poisoning
+  cases. Every place, routine and action has at least five phrasings; the
+  check fails otherwise.
+- The scorer (decision exact, the two-button form, wrong-action rate,
+  shortlist recall, hand-off recall, `say` precision, tokens read and
+  written), the gate (one point overall, three per tag, no rise in the
+  wrong-action rate, the token budgets, cases never removed) and the recorded
+  line, which can only be raised.
+- The benchmark tool `monty-bench` (accuracy, and the cold and warm latency
+  harness against a `llama-server` on the same machine) and its tests against
+  a fake server.
+- Stand-ins for W2's registry types, W1's prompt and grammar builder, and the
+  shortlist, each replaced behind the same shape (tests/monty/README.md), and
+  a small GBNF matcher so the grammar's alternatives are tested without a model.
+- The recorded line is the **floor**, a word-overlap decider with no model
+  (46.18%, wrong-action rate 9.43%): it is the lowest line, so the set is not a
+  bag of words; the oracle scores 100% (every expectation can be written in its
+  own grammar). The line is raised when a model's run is recorded.
+
+Also built, in W3 pull requests 2 and 3: `monty-score tune` (the margin
+thresholds from a saved run's log-probabilities: the chosen path is the product of its tokens, the
+runner-up the best path that leaves it, and the grid search keeps the
+wrong-action rate under a cap), `survey.md` (licences and GGUF availability, from public
+model cards, 2026-12-22) and `run-matrix.sh` (a folder of GGUFs through every
+run); `monty-gen` (registry-driven training data in the product's own prompt,
+never within 20% edit distance of an evaluation case, and a member's
+corrections as examples), `monty-score accept` (an adapter is taken only if no
+worse than its base on each set) and `tests/monty/tuning/` (LoRA training with
+loss on the target only, teacher labelling, merge and GGUF conversion; Python,
+development-time, not run in CI).
+
+Also built, against W2's real crate (W3 follow-up, stacked on #378): the bridge from
+`commonty-monty-api`'s registry for a space (`needs` takes a place out of the
+lists, the grammar and the digest, which is how an organisation's admin
+restricting Monty reaches the decision), 160 spoken phrasings (lower case, no
+punctuation, fillers) for voice, and size measurements on W2's large registry:
+16 places 748 tokens of registry digest, 96 places 3,131, 240 places 7,561
+(grammar text 1.5 to 4.7 KB). The digest is the cached prefix, but at a few
+hundred places it is long enough that W1's cut to the current app plus the
+global places is needed, not optional. The bridge found a bug in the grammar
+builder (an integer parameter used by two actions wrote its rule twice), fixed.
+
+First real run (2026-12-22, cloud session, CPU only, 4 cores, llama.cpp from source, a stock
+Qwen3.5-0.8B Q4_K_M, every 10th case = 124 cases, grammar on, stable prefix): decision exact 7.3%,
+wrong-action rate 3.2%, shortlist recall 100%, 104 tokens read and 21 written on average (about 5 s a
+case on this CPU with the prefix cached). The model answered `say` for 60 of 124 messages and chose
+`p1` for most of the rest, so a stock model this small does not do the task at all (the floor, a word
+overlap with no model, scores 47%); it is a pipeline check, not a candidate result. The margin tuner found
+nothing to tune: the model is confidently wrong. It shows what the bar (95%) needs: a larger model, or
+tuning on this set's data, which is what `tests/monty/tuning/` is for.
+
+The stock Qwen3.5-2B Q4_K_M, the same way (every 20th case = 62 cases): decision exact 3.2%, wrong-action
+rate 61% (it wrote `hand` with a code or a title as the task, or `go` with a second `alt`, for almost
+everything), about 15 s a case on 4 cores. The prompt is a raw completion with no examples and no chat
+template; whether either helps a stock model is not tested here. Both runs say the same thing: the
+candidates are not usable stock on this task, so the 600-case set, the data recipe and the tuning
+scripts are on the critical path, and the first real fine-tune (a GPU) is the next measurement.
+
+With seven worked examples in the cached prefix (`monty-bench --few-shot`: three places, a routine, a
+`say`, a `hand`, written from the registry's own titles with this message's codes) the same stock 2B
+model on the same 62 cases goes from 3.2% to 30.6% decision exact, wrong-action rate 61% to 42%. Examples
+help a great deal and cost nothing per message once cached, so the product's prompt (W1) should carry them
+and the tuned model should be trained with them present.
+
+The stock Qwen3.5-4B Q4_K_M with the same examples, same 62 cases: decision exact 74.2% (injection 12/12,
+navigation 19/24, routines 3/3, actions 4/10, voice 6/8), wrong-action rate 8.1% (5 of 62), shortlist
+recall 100%, about 25 s a case on 4 CPU cores. The wrong actions are small-model slips (a text argument
+copied with a typo or with JSON inside it, a `do` for a request that wanted a `hand`), and the model was
+confident in all of them: with the real post-grammar probabilities `monty-score tune` finds no thresholds
+under a 3% wrong-action cap (at 10%: p_hi 0.5, p_lo 0.02, nothing asked). The margin check does not catch
+this kind of error, so the wrong-action bar (0.3%) has to come from the model and its training, and from
+W1's re-validation and ask cards for text arguments. 62 cases is a smoke test: the decision-exact bar is
+95%, the full run (1,231 cases) is the laptop's.
+
+Not yet: any model's accuracy or speed (no GPU, no GGUF and no phone in the cloud
+session; the runs are listed in the pull request for the laptop), so the model
+choice per device class, the recorded margin thresholds and any tuned model's
+list entry are not made; the Python tuning scripts are syntax-checked only.
+
+Decisions of 2026-12-21 that W3 builds to: the shortlist is automatic and
+never shown; titles and descriptions go to Monty by default for Files, Git,
+Photos, Movies and Mail, and a model may write descriptions on any route the
+member allows; fine-tuning (LoRA on box GPUs, development-time tools outside
+the app) is approved, and so is a per-member LoRA besides few-shot memory;
+weak phones run a small decision model on the device and may fall back to a
+box on allowed routes, so the phone class is a model the benchmark must pick,
+not a "no model" case; voice uses the same decisions, so the set gets spoken
+phrasings (no punctuation, filler words) when W1's voice path lands.
+
+
+Mostly not built. This page is the design.
+
+### W4, Docs knowledge, pull request 1 (branch `monty-w4`)
+
+Built: `core/monty/docs` (`commonty-monty-docs`), no model and no network in it.
+
+- Help pages are Markdown files whose first lines are a header with `help: true` (and optionally `title`,
+  `id`, `routine`, the routine "Show me" starts). Pages without it, the design pages included, never enter the
+  bundle. A bad id fails the build instead of dropping the page.
+- `commonty-monty-docs-bundle <docs folder> <app version> <out>` makes the bundle: pages ordered by id,
+  chunks by heading (long sections split at paragraph, line, then character boundaries), one SHA-256 over the
+  whole, so the same input is the same bytes and an edited bundle is refused on reading.
+- `DocsIndex`: BM25 keywords and embeddings (the `Embedder` trait; the runtime's `Embed` job is the real one),
+  fused by rank. A passage must clear a floor on its own search (a share of the question's words, or a
+  cosine), so a question the docs do not cover returns nothing and Monty says he does not know. If the
+  embedder is down, keywords alone answer. The vectors save and load as bytes tied to the bundle hash and the
+  embedder id, and are rebuilt when either changes; the caller seals the bytes at rest.
+- `docs.search` returns passages labelled with page, heading path and version, each with its citation
+  (page, section, label, version, routine) and `data_block()`, the escaped form for a prompt.
+- Evaluation: `core/monty/docs/tests/eval/` holds fixture help pages and `cases.json` (retrieval, facts the
+  retrieved text must contain, questions that must find nothing, citation shape). CI scores them with a
+  deterministic stand-in embedder under a gate of 1.0; the `semantic` cases (paraphrases with no shared word)
+  need the catalogue's embedding model and are for the laptop run.
+
+Not yet: the Help manifest and Help places, "Show me", the answering path through W1's hand-off (PR 2);
+the coverage check and the real help pages (PR 3); the real embedder and the tuned `min_cosine` and
+`min_coverage` on it.
+
+
+
+
+### W9 (Settings, Backups, Network, Devices, Computers, Games, Home)
+
+Built: `core/monty/w9`, the seven manifests with their places, controls, the
+app-switch action, the connect-a-box, add-a-device, Apps-tour and status
+routines, five phrasings per id and the 145 evaluation cases written from them
+(`eval/w9.jsonl`), the What's new screen (the bundled `whatsnew.txt`, which a
+test holds to the app's version) and the Report a bug screen (text the person
+copies; nothing is sent). Settings and Home share two fields (the page and the apps
+that are off); the others share no state. In the window,
+`app/web/screens/monty-w9.js` holds where each place is, takes the panel's
+`monty-go` to those places, and registers the state hook. Not yet: the
+`settings.setApp` request (agent.md does not list it and a program-facing
+request is David's to add), the routines
+run against the live panel, and the case registry W3 reads.

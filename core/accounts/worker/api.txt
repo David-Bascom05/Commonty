@@ -1,5 +1,6 @@
 # commonty-accounts-worker: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(not(target_arch = "wasm32"))] pub mod local
+crate: pub mod allowance
 crate: pub mod answers
 crate: pub mod blobs
 crate: pub mod closing
@@ -22,6 +23,61 @@ crate: pub mod sshsig
 crate: pub mod visibility
 crate: pub mod wire
 crate: pub use ssh_key
+crate::allowance: #[cfg(not(target_arch = "wasm32"))] pub fn fetch_boxes(url: &str) -> Option<String>
+crate::allowance: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Token
+crate::allowance: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Token :: pub input: [u8; 32]
+crate::allowance: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Token :: pub month: u32
+crate::allowance: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Token :: pub output: [u8; 64]
+crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pending
+crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pending :: pub blinded: Vec<[u8; 32]>
+crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pending :: pub inputs: Vec<[u8; 32]>
+crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pending :: pub month: u32
+crate::allowance: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Pending :: pub states: Vec<Vec<u8>>
+crate::allowance: #[derive(Default, Debug)] pub struct Allowance
+crate::allowance: impl Allowance
+crate::allowance: impl Allowance :: pub fn supply(&mut self, key: &str, value: Option<String>)
+crate::allowance: impl Allowance :: pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) -> bool
+crate::allowance: impl Service
+crate::allowance: impl Service :: pub fn allowance_boxes_due(&self, path: &str, now: u64) -> Option<String>
+crate::allowance: impl Service :: pub fn allowance_check(&mut self, body: &[u8], now: u64) -> Reply
+crate::allowance: impl Service :: pub fn allowance_issue<R: RngCore + CryptoRng>(&mut self, body: &[u8], now: u64, rng: &mut R) -> Reply
+crate::allowance: impl Service :: pub fn allowance_key(&self, query: Option<&str>, now: u64) -> Reply
+crate::allowance: impl Service :: pub fn set_allowance(&mut self, seed: Option<[u8; 32]>, storage_key: Option<[u8; 32]>)
+crate::allowance: impl Service :: pub fn set_allowance_boxes(&mut self, text: &str, now: u64)
+crate::allowance: impl Service :: pub fn set_allowance_storage(&mut self, url: Option<String>)
+crate::allowance: impl Token
+crate::allowance: impl Token :: pub fn dummy<R: RngCore>(month: u32, rng: &mut R) -> Token
+crate::allowance: impl Token :: pub fn parse(s: &str) -> Option<Token>
+crate::allowance: impl Token :: pub fn spent_key(&self) -> String
+crate::allowance: impl std::fmt::Display for Token
+crate::allowance: pub const BATCH: usize
+crate::allowance: pub const BOXES_EVERY: u64
+crate::allowance: pub const CHECKS_AN_HOUR: u32
+crate::allowance: pub const CHECK_CONTEXT: &[u8]
+crate::allowance: pub const GRACE: u64
+crate::allowance: pub const ISSUED: &str
+crate::allowance: pub const ISSUE_CONTEXT: &[u8]
+crate::allowance: pub const MONTH_UNITS: u32
+crate::allowance: pub const SKEW: u64
+crate::allowance: pub const SPENT: &str
+crate::allowance: pub const UNIT_CPU: u64
+crate::allowance: pub const UNIT_MEMORY: u64
+crate::allowance: pub fn accepted(month: u32, now: u64) -> bool
+crate::allowance: pub fn blind<R: RngCore + CryptoRng>(month: u32, n: usize, rng: &mut R) -> Result<Pending, String>
+crate::allowance: pub fn box_message(name: &str, key: &[u8; 32], at: u64) -> String
+crate::allowance: pub fn check_bytes(box_key: &[u8; 32], time: u64, entries: &[String]) -> Vec<u8>
+crate::allowance: pub fn evaluate<R: RngCore + CryptoRng>(seed: &[u8; 32], month: u32, blinded: &[[u8; 32]], rng: &mut R) -> Result<(Vec<[u8; 32]>, Vec<u8>), String>
+crate::allowance: pub fn finish(p: &Pending, key: &[u8; 32], evaluated: &[[u8; 32]], proof: &[u8]) -> Result<Vec<Token>, String>
+crate::allowance: pub fn issue_bytes(account: &[u8; 32], by: &[u8; 32], time: u64, month: u32, blinded: &[[u8; 32]]) -> Vec<u8>
+crate::allowance: pub fn month_key(seed: &[u8; 32], month: u32) -> Option<[u8; 32]>
+crate::allowance: pub fn month_of(t: u64) -> u32
+crate::allowance: pub fn month_ok(month: u32) -> bool
+crate::allowance: pub fn month_start(month: u32) -> u64
+crate::allowance: pub fn parse_boxes(text: &str, storage_key: &[u8; 32]) -> Option<Listed>
+crate::allowance: pub fn prev_month(month: u32) -> u32
+crate::allowance: pub fn units(cpu_millis: u64, memory: u64) -> u32
+crate::allowance: pub fn valid(seed: &[u8; 32], t: &Token) -> bool
+crate::allowance: pub type Listed = BTreeSet<(String, [u8; 32], u64)>
 crate::answers: #[derive(Default)] pub struct Kept
 crate::answers: impl Kept
 crate::answers: impl Kept :: pub fn get(&self, key: &str, now: u64) -> Option<&str>

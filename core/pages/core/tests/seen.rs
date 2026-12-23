@@ -80,7 +80,7 @@ fn a_rewritten_snapshot_is_flagged_by_a_device_with_the_updates() {
 fn loading_a_snapshot_counts_what_it_covers() {
     let mut s = Seen::default();
     s.take(&A, 7);
-    s.take_snapshot(&BTreeMap::from([(A, 5), (B, 2)]));
+    s.take_snapshot(&BTreeMap::from([(A, 5), (B, 2)])).unwrap();
     assert!(s.has(&A, 5) && s.has(&A, 7) && !s.has(&A, 6) && s.has(&B, 2));
     assert_eq!(s.gaps(), vec![(A, 6, 6)]);
     assert_ne!(version_hash(&BTreeMap::from([(A, 5)])), version_hash(&BTreeMap::from([(A, 6)])));
@@ -100,4 +100,56 @@ proptest! {
         prop_assert_eq!(a.gaps(), b.gaps());
         for q in 1..40 { prop_assert_eq!(a.has(&A, q), b.has(&A, q)); }
     }
+}
+
+// A snapshot's claim is checked whole and never makes a real update look already seen
+
+#[test]
+fn a_claim_too_far_ahead_is_refused_as_a_unit() {
+    let mut s = Seen::default();
+    s.take(&A, 1);
+    let before = s.clone();
+    // one honest number and one a lifetime ahead: neither is taken
+    let r = s.take_snapshot(&BTreeMap::from([(A, 3), (B, MAX_AHEAD + 5)]));
+    assert!(matches!(r, Err(SnapshotRefused::TooFar { .. })), "{r:?}");
+    assert_eq!(s, before, "a refused claim changes nothing");
+    // the number that overflows the sum is refused too, not wrapped
+    assert!(s.take_snapshot(&BTreeMap::from([(A, u64::MAX)])).is_err());
+    assert_eq!(s, before);
+}
+
+#[test]
+fn a_claim_about_another_devices_future_never_drops_its_real_updates() {
+    // a writer of snapshots claims B is at 90,000 when B has made 3 updates: within the limit, so taken as claimed
+    let mut s = Seen::default();
+    s.take_snapshot(&BTreeMap::from([(B, 90_000)])).unwrap();
+    // B's real updates 1, 2, 3 arrive later: each is taken (the claim does not make them "seen")
+    assert_eq!(s.take(&B, 1), Take::New);
+    assert_eq!(s.take(&B, 2), Take::New);
+    assert_eq!(s.take(&B, 3), Take::New);
+    // and what the snapshot claims but this device never held is named, to be fetched
+    assert_eq!(s.to_fetch(), vec![(B, 4, 90_000)]);
+    // a second claim cannot reach further than the first plus the limit
+    assert!(s.take_snapshot(&BTreeMap::from([(B, 90_000 + MAX_AHEAD + 1)])).is_err());
+}
+
+#[test]
+fn the_honest_late_joiner_still_works() {
+    let mut s = Seen::default();
+    s.take_snapshot(&BTreeMap::from([(A, 50), (B, 7)])).unwrap();
+    assert!(s.has(&A, 50) && s.has(&B, 7) && !s.has(&A, 51));
+    assert_eq!(s.gaps(), vec![]);
+    // updates after the snapshot come in order, none missing, none refused
+    assert_eq!(s.take(&A, 51), Take::New);
+    assert_eq!(s.take(&A, 52), Take::New);
+    assert_eq!(s.take(&B, 8), Take::New);
+    assert_eq!(s.gaps(), vec![]);
+    // one that skips is a gap, as before
+    s.take(&A, 55);
+    assert_eq!(s.gaps(), vec![(A, 53, 54)]);
+    // an honest device far along (200,000 updates) is claimed and then continued
+    let mut late = Seen::default();
+    late.take_snapshot(&BTreeMap::from([(A, 100_000)])).unwrap();
+    late.take_snapshot(&BTreeMap::from([(A, 200_000)])).unwrap();
+    assert_eq!(late.take(&A, 200_001), Take::New);
 }
