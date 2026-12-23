@@ -569,6 +569,55 @@ fn an_old_invite_list_is_stale_when_its_server_is_placed_again() {
     assert_eq!(again.take(&[old], now()).1, vec![Refused::Stale]);
 }
 
+// The kept records damaged at any place, or the marks: what was held is held
+// (at most the last change is asked for again), and an older record is still
+// known for one. A file that cannot be read now is left as it is
+#[test]
+fn damage_to_what_is_kept_forgets_nothing() {
+    use commonty_storage::kept as files;
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("network-records.json");
+    let craft = commonty_accounts_guests::game_thing(&w.alice.id(), "craft");
+    let list = |v: u64| kept::sign_invites(w.alice.device(), &kept::Invites { thing: craft.clone(), version: v, managers: vec![], invited: vec![] }).encode();
+    {
+        let k = Keeper::new(w.signers.clone(), Some(path.clone()));
+        k.take(&w.all(), now());
+        k.take(&[game_place(&w, &w.alice.id(), "craft", BOX2), list(1)], now());
+        k.take(&[list(2)], now());
+        k.take(&[list(3)], now());
+    }
+    let marks = files::twins(&path.with_extension("marks"));
+    let last = dir.path().join("network-records.json.last");
+    let names = [&path, &last, &marks[0], &marks[1]];
+    let whole: Vec<Vec<u8>> = names.iter().map(|n| std::fs::read(n).unwrap()).collect();
+    let open = || Keeper::new(w.signers.clone(), Some(path.clone()));
+    let held = open().all().len();
+    for (n, name) in names.iter().enumerate() {
+        let step = (whole[n].len() / 12).max(1);
+        for bad in files::every_damage(&whole[n]).step_by(step) {
+            for (n, w) in names.iter().zip(&whole) {
+                std::fs::write(n, w).unwrap();
+            }
+            std::fs::write(name, bad).unwrap();
+            let k = open();
+            assert_eq!(k.all().len(), held);
+            assert_eq!(k.take(&[list(2)], now()).1, vec![Refused::Stale], "damage to {}", name.display());
+        }
+    }
+    // not to be read now: nothing is written there, and it is read once it can be
+    std::fs::rename(&path, dir.path().join("away")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let k = open();
+    k.take(&w.all(), now());
+    assert!(path.is_dir());
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::rename(dir.path().join("away"), &path).unwrap();
+    k.take(&[game_place(&w, &w.bob.id(), "other", BOX2)], now());
+    assert!(k.all().len() > held);
+    assert_eq!(open().take(&[list(2)], now()).1, vec![Refused::Stale]);
+}
+
 fn game_place(w: &World, owner: &Key, name: &str, on: u8) -> Vec<u8> {
     let t = now();
     let p = Placement {
