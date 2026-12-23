@@ -155,10 +155,16 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             }
             #[cfg(not(desktop))]
             let _ = api;
+            // the page saves what it has not (Mail's draft)
+            if let Some(page) = app.get_webview_window("main") {
+                let _ = page.eval("window.dispatchEvent(new Event('commonty-closing'))");
+            }
             let window = window.clone();
             // off the main thread: a program's request under way may
             // hold the state
             std::thread::spawn(move || {
+                // the save is on disk before anything is let go
+                std::thread::sleep(std::time::Duration::from_millis(200));
                 let d = app.state::<Device>();
                 d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
                 d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

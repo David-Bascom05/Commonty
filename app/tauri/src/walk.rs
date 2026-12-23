@@ -391,7 +391,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     match command {
         "status" | "unlock" | "lock" | "activity" | "set_setting" => true,
         "list_things" | "open_thing" => true,
-        "mail" => matches!(what, "list" | "read"),
+        "mail" => matches!(what, "list" | "read" | "drafts" | "draftLastOpen" | "draftKeepOpen" | "draftSave"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
         // Pages is answered from the device's own documents
@@ -665,9 +665,40 @@ fn mail(action: Value) -> Result<Value, String> {
         }
         "open" => opened(action["id"].as_str().unwrap_or_default()),
         "aliases" => Ok(json!([{ "name": "shopping.k7d2", "on": true }, { "name": "bank.p4x9", "on": true }, { "name": "newsletter.m2c8", "on": false }])),
-        "attach" | "unattach" => Ok(json!([])),
+        "attach" => Ok(json!([])),
+        "drafts" => Ok(json!(drafts().iter().map(|(id, text)| json!({ "id": id, "to": text["to"], "subject": text["subject"], "at": now(), "files": 0, "versions": 1 })).collect::<Vec<_>>())),
+        "draftOpen" => Ok(drafts().iter().find(|(id, _)| action["id"] == id.as_str()).map_or(Value::Null, |(id, text)| {
+            let mut v = text.clone();
+            v["id"] = json!(id);
+            v["stamp"] = json!({ "walk.0": 1 });
+            v["others"] = json!([]);
+            v
+        })),
+        "draftSave" => {
+            let id = action["id"].as_str().unwrap_or_default().to_string();
+            let mut all = drafts();
+            all.retain(|(i, _)| *i != id);
+            all.push((id, action["text"].clone()));
+            Ok(json!({ "stamp": { "walk.0": 1 } }))
+        }
+        "draftRemove" => {
+            drafts().retain(|(id, _)| action["draft"]["id"] != id.as_str());
+            Ok(json!({ "ok": true }))
+        }
+        "draftKeepOpen" => {
+            *OPEN_DRAFT.lock().unwrap_or_else(|e| e.into_inner()) = action["open"].clone();
+            Ok(json!({ "ok": true }))
+        }
+        "draftLastOpen" => Ok(OPEN_DRAFT.lock().unwrap_or_else(|e| e.into_inner()).clone()),
         _ => Ok(json!({ "ok": true })),
     }
+}
+
+// Mail's drafts, kept while the walk runs
+static DRAFTS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
+static OPEN_DRAFT: Mutex<Value> = Mutex::new(Value::Null);
+fn drafts() -> std::sync::MutexGuard<'static, Vec<(String, Value)>> {
+    DRAFTS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 // the fleet as the made-up admin sees it: members, and invites still open
@@ -1170,7 +1201,10 @@ fn desktop() -> Vec<Step> {
         s("MailHtml", "__w.click('.mail .msg', 'Your order has shipped')", ".html-body iframe#mail-html"),
         s("MailLink", "__w.click('.mail .msg', 'Box is plugged in'); setTimeout(() => __w.click('.text-body .link'), 600)", ".ask-open"),
         s("MailCompose", "__w.click('.cmd.new')", ".compose textarea"),
-        s("MailAddresses", "__w.click('.compose-bar .ghost', 'Discard'); setTimeout(() => __w.click('.folder.manage'), 600)", ".addresses .addr-row"),
+        // typed, left for Home, and Mail brings it back where it was
+        s("MailDraftKept", "const t = document.querySelector('.compose textarea'); t.value = 'half a sentence'; t.dispatchEvent(new Event('input')); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 500) }, 600)", "=document.querySelector('.compose textarea')?.value === 'half a sentence'"),
+        s("MailDrafts", "__w.click('.compose-bar .ghost', 'Close'); setTimeout(() => __w.click('.folder', 'Drafts'), 600)", ".mail .msg.draft"),
+        s("MailAddresses", "__w.click('.mail .msg.draft'); setTimeout(() => { __w.click('.compose-bar .ghost', 'Discard'); setTimeout(() => { __w.click('.folder', 'Inbox'); setTimeout(() => __w.click('.folder.manage'), 300) }, 600) }, 600)", ".addresses .addr-row"),
         // Photos (photos.md, Browsing): David's targets, as failing checks
         s("Photos", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 300)", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0"),
         s("PhotosFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked, read ahead at ${Math.round(window.__photos.ahead)}, longest frame gap ${Math.round(window.__photos.gap)})`) && window.__photos.first < 100"),

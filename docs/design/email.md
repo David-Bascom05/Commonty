@@ -106,6 +106,39 @@ appears. Replies to outside addresses are not built yet; the message says so.
   all). The sender keeps a copy, sealed to their own mail key, as sent, on
   all their devices.
 
+## Drafts
+
+A mail being written is saved by itself: after a pause, at least every second
+while the person types, and at once when the screen is left, the app hides,
+closes or locks. It is on this device's disk first (sealed to the device's key,
+written beside, synced, renamed, the folder synced), which works locked,
+offline and during a sync, and goes into the account's storage after. A draft
+is one name, `mail/drafts/<id>`: who it is to, the subject, the text and the
+list of attached files, each file kept once by the hash of its bytes (text is
+at most 1 MB a save; the files with it 25 MB as sent). Mail opens on the draft
+that was open when the app locked, quit or showed another screen, at the same
+place. Sending or discarding removes it on every device.
+
+Two devices that typed on one draft keep both texts: the newest is the draft,
+the other is shown beside it until the person deletes it or opens it as a
+draft of its own. Sending or discarding takes away only what was seen: text
+typed elsewhere since stays.
+
+The saving itself takes the shape of core's `saves` call (save, read, remove),
+in one module (`app/mail/src/saves.rs`) until that call replaces it.
+
+Threats, each with a test (`app/mail/src/saves/tests.rs`,
+`app/mail/src/e2e_mail.rs`):
+
+- the app locks while the person types: the last words are saved, and there
+  after the unlock;
+- the app is killed at any moment: the last save that returned is there, whole;
+- there is no network: saved here, sent when there is one;
+- two devices, or two windows, type on one draft: neither text is lost;
+- a device that missed the send brings the draft back: it does not;
+- the window names something outside the drafts: refused;
+- someone reads this device's disk: what is kept is sealed.
+
 ## The list and the filter on several devices
 
 The inbox list (`mail/index.json`) and the spam filter (`mail/filter.json`)

@@ -1,10 +1,11 @@
 // Mail: folders, the list and the message, opened and searched in the app;
-// writing; the member's addresses. HTML mail shows only in the page's one
+// writing, saved by itself as drafts; the member's addresses. HTML mail shows only in the page's one
 // frame, as the app cleaned it, and a link leaves for the browser only
 // after the person says yes to its real host
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { keeps } from "../../kit/keeps.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -34,7 +35,11 @@ function filter(text) {
 // an address as people write it: the member's own names carry the domain
 const full = (a) => (a.includes("@") ? a : `${a}@${status.mailDomain}`);
 
-const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? { inbox: "Inbox", sent: "Sent", spam: "Spam" }[view.folder];
+const folderName = () => (view.to ? full(view.to) : null) ?? view.label ?? { inbox: "Inbox", drafts: "Drafts", sent: "Sent", spam: "Spam" }[view.folder];
+
+const mailDo = (action) => invoke("mail", { action });
+// the window no longer has a draft open: Mail opens on its list
+const forgetOpen = () => mailDo({ do: "draftKeepOpen", open: null }).catch(() => {});
 
 function cmd(label, name, onclick, extra = {}) {
   return el("button", { type: "button", className: "cmd", onclick, ...extra }, icon(name), label ? el("span", { text: label }) : null);
@@ -52,7 +57,7 @@ export const mail = {
   frame: "app",
   service: "Mail",
   render(p) {
-    screen = { open: null, message: null, entries: [], query: p.query ?? "" };
+    screen = { open: null, message: null, entries: [], drafts: [], query: p.query ?? "" };
     const root = el("div", { className: "mail" });
     screen.root = root;
 
@@ -77,7 +82,7 @@ export const mail = {
     const show = el("select", { ariaLabel: "Show", onchange: () => { view.show = show.value; load(); } },
       el("option", { value: "all", text: "All" }), el("option", { value: "unread", text: "Unread" }), el("option", { value: "members", text: "From members" }));
     show.value = view.show;
-    screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.folder });
+    screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "drafts", label: "Drafts" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.folder });
     screen.tabs.addEventListener("change", (e) => pick({ folder: e.detail }));
     screen.protection = el("c-notice", { tone: "warn", hidden: true });
     screen.items = el("div", { className: "items" });
@@ -91,6 +96,7 @@ export const mail = {
     drawFolders();
     drawReader();
     load().then(() => { if (p.open) open(p.open); });
+    if (!p.open && !p.query) resume(screen);
     return root;
   },
   leave() {
@@ -105,6 +111,12 @@ export const mail = {
     return true;
   },
 };
+
+// a draft left open by a lock, a restart or another screen: back to it
+async function resume(mine) {
+  const at = await mailDo({ do: "draftLastOpen" }).catch(() => null);
+  if (at?.id && screen === mine) go("compose", { draft: at.id, at });
+}
 
 function pick(change) {
   Object.assign(view, { folder: "inbox", to: null, label: null }, change);
@@ -123,6 +135,7 @@ function drawFolders() {
   const plain = !view.to && !view.label;
   f.replaceChildren(
     item("Inbox", "inbox", plain && view.folder === "inbox", () => pick({ folder: "inbox" }), screen.unread),
+    item("Drafts", "file", plain && view.folder === "drafts", () => pick({ folder: "drafts" }), screen.drafts.length),
     item("Sent", "sent", plain && view.folder === "sent", () => pick({ folder: "sent" })),
     item("Spam", "spam", plain && view.folder === "spam", () => pick({ folder: "spam" })),
     ...(view.labels.size ? [el("div", { className: "rule" }), el("span", { className: "head", text: "Labels" }),
@@ -141,6 +154,9 @@ async function load() {
 
 async function read() {
   screen.title.textContent = screen.query ? `“${screen.query}”` : folderName();
+  // beside the list, never before it: a draft from another device may still
+  // be on its way
+  readDrafts(screen);
   let l;
   try { l = await invoke("mail", { action: { do: "list", filter: filter(screen.query) } }); }
   catch (e) { fail(e); return; }
@@ -153,6 +169,14 @@ async function read() {
   for (const e of l.entries) for (const x of e.labels) if (x !== "filtered") view.labels.add(x);
   drawFolders();
   drawList();
+}
+
+async function readDrafts(mine) {
+  const drafts = await mailDo({ do: "drafts" }).catch(() => []);
+  if (screen !== mine) return;
+  mine.drafts = Array.isArray(drafts) ? drafts : [];
+  drawFolders();
+  if (view.folder === "drafts") drawList();
 }
 
 // new mail taken in behind the list already drawn, one at a time; drawn
@@ -175,6 +199,7 @@ async function takeIn() {
 
 function drawList() {
   const items = screen.items;
+  if (view.folder === "drafts") { drawDrafts(); return; }
   if (!screen.entries.length) {
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
     items.replaceChildren(el("div", { className: "nothing" }, icon(view.folder === "sent" ? "sent" : "inbox", 40),
@@ -195,6 +220,21 @@ function drawList() {
     rows.push(row);
   }
   items.replaceChildren(...rows);
+}
+
+function drawDrafts() {
+  if (!screen.drafts.length) {
+    screen.items.replaceChildren(el("div", { className: "nothing" }, icon("file", 40), el("b", { text: "No drafts" })));
+    return;
+  }
+  screen.items.replaceChildren(...screen.drafts.map((d) => {
+    const row = el("button", { type: "button", className: "msg draft", onclick: () => go("compose", { draft: d.id }) },
+      el("span", { className: "top" }, el("span", { className: "who", text: d.to ? `To ${d.to}` : "To no one yet" }),
+        el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
+      el("span", { className: "subj", text: d.subject || "(no subject)", title: d.subject || "(no subject)" }),
+      d.versions > 1 ? el("span", { className: "versions", text: `${d.versions} versions` }) : null);
+    return row;
+  }));
 }
 
 async function open(id) {
@@ -373,75 +413,223 @@ function reply() {
   go("compose", { to: e.sent ? e.to : e.from, subject: e.subject.startsWith("Re: ") ? e.subject : `Re: ${e.subject}` });
 }
 
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
+
+// the draft the window has open
+let writing = null;
+// hidden, or closing: what was typed is saved at once
+const flush = () => writing?.keeper.now();
+document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+window.addEventListener("pagehide", flush);
+window.addEventListener("commonty-closing", flush);
+
 export const compose = {
   frame: "app",
   service: "Mail",
   sub: true,
   render(p) {
-    const to = el("input", { id: "compose-to", ariaLabel: "To (a member)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to });
+    const id = p.draft ?? newId();
+    const to = el("input", { id: "compose-to", ariaLabel: "To (a member)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to && !p.draft });
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
     const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autofocus: Boolean(p.to) });
     const attached = el("div", { className: "attached" });
+    const others = el("div", { className: "others" });
     const problem = el("c-notice", { tone: "warn", hidden: true });
     const confirm = el("div", { className: "confirm", hidden: true });
-    const drawAttached = (list) => {
-      if (!list) return;
-      attached.replaceChildren(...list.map((a) => el("span", { className: "chip" }, `${a.name} (${size(a.size)})`,
-        el("button", { type: "button", ariaLabel: `Remove ${a.name}`, onclick: async () => {
-          try { drawAttached(await invoke("mail", { action: { do: "unattach", index: a.index } })); } catch (e) { fail(e); }
+    const say = (text, tone = "warn") => { problem.tone = tone; problem.text = text; problem.hidden = false; };
+    // the draft's files, and what of the draft this window has
+    let files = [], stamp = null, pushing = 0;
+
+    const text = () => ({ to: to.value, subject: subject.value, body: body.value, files });
+    const blank = (t) => !t.to.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
+    // where the person is in it, to come back to
+    const place = () => {
+      const a = [to, subject, body].includes(document.activeElement) ? document.activeElement : body;
+      return { id, field: a.id, start: a.selectionStart, end: a.selectionEnd, top: body.scrollTop };
+    };
+    const push = () => {
+      clearTimeout(pushing);
+      pushing = setTimeout(() => mailDo({ do: "draftPush" }).catch(() => {}), 3000);
+    };
+    const write = async ({ draft, at }) => {
+      // nothing typed yet is no draft
+      if (!stamp && blank(draft)) return;
+      try {
+        let r = await mailDo({ do: "draftSave", id, text: draft, on: stamp });
+        if (r.changed) {
+          // another window saved it: keep this text beside that one
+          r = await mailDo({ do: "draftSave", id, text: draft, on: {} });
+          setTimeout(reload, 0);
+        }
+        stamp = r.stamp;
+        problem.hidden = true;
+        await mailDo({ do: "draftKeepOpen", open: at });
+        push();
+      } catch (e) {
+        say(String(e));
+      }
+    };
+    const keeper = keeps(() => ({ draft: text(), at: place() }), write);
+    const changed = () => keeper.changed();
+    for (const f of [to, subject, body]) f.addEventListener("input", changed);
+
+    const drawAttached = () => {
+      attached.replaceChildren(...files.map((f, i) => el("span", { className: "chip" }, `${f.name} (${size(f.size)})`,
+        el("button", { type: "button", ariaLabel: `Remove ${f.name}`, onclick: () => {
+          files = files.filter((_, n) => n !== i);
+          drawAttached();
+          changed();
+          keeper.now();
         } }, icon("x")))));
     };
+    // the other texts of this draft: shown until the person lets one go
+    const drawOthers = (list) => {
+      others.replaceChildren(...list.map((o) => {
+        const gone = () => mailDo({ do: "draftRemove", draft: { id, stamp: o.stamp } });
+        const act = (label, run) => el("c-button", { label, size: "tiny", variant: "secondary", onclick: async () => {
+          try { await run(); push(); await reload(); } catch (e) { fail(e); }
+        } });
+        return el("div", { className: "other" },
+          el("div", { className: "other-head" }, el("b", { text: `Another version, ${when(o.at)}` }),
+            act("Open as its own draft", async () => {
+              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null });
+              await gone();
+            }),
+            act("Delete", gone)),
+          el("div", { className: "other-text", text: [o.to && `To ${o.to}`, o.subject, o.body].filter(Boolean).join("\n") }));
+      }));
+    };
+    const show = (d) => {
+      for (const [field, value] of [[to, d.to], [subject, d.subject], [body, d.body]]) if (field.value !== value) field.value = value;
+      files = d.files;
+      stamp = d.stamp;
+      drawAttached();
+    };
+    // the draft as it is now: what another device did with it
+    const reload = async () => {
+      if (keeper.waiting || mine.closed) return;
+      const d = await mailDo({ do: "draftOpen", id }).catch(() => undefined);
+      if (d === undefined || keeper.waiting || mine.closed) return;
+      if (d === null) {
+        if (!stamp) return;
+        toast("Sent or discarded on another device");
+        await done();
+        return;
+      }
+      if (!same(d.stamp, stamp)) show(d);
+      drawOthers(d.others ?? []);
+    };
+
+    // leaving for good: nothing more is saved, and Mail opens on its list
+    const done = async () => {
+      mine.closed = true;
+      await keeper.stop();
+      await forgetOpen();
+      go("mail");
+    };
+    const close = async () => {
+      await keeper.now();
+      await done();
+    };
+
     const send = el("button", { type: "button", className: "send", text: "Send" });
     const sendAs = async (confirmed) => {
       problem.hidden = true;
       confirm.hidden = true;
       send.disabled = true;
-      const message = { do: "send", to: to.value.trim(), subject: subject.value, body: body.value, confirm: confirmed };
       try {
-        const sent = await invoke("mail", { action: message });
+        await keeper.now();
+        const message = { do: "send", to: to.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
+        const sent = await mailDo(message);
         // an alias: only the mail service says whose it is, so the sender confirms
         if (sent.ok === false && sent.aliasOf) {
-          problem.tone = "wait";
-          problem.text = `${message.to} is an alias. The mail service says it reaches ${sent.aliasOf}.`;
-          problem.hidden = false;
+          say(`${message.to} is an alias. The mail service says it reaches ${sent.aliasOf}.`, "wait");
           confirm.replaceChildren(el("c-button", { label: `Send to ${sent.aliasOf}`, size: "tiny", onclick: () => sendAs(sent.aliasOf) }));
           confirm.hidden = false;
           return;
         }
         if (sent.ok) {
           toast(sent.notKept ? `Sent. The copy in Sent was not kept: ${sent.notKept}` : "Sent", sent.notKept ? "error" : "");
-          go("mail");
+          push();
+          await done();
         }
       } catch (e) {
-        problem.tone = "warn";
-        problem.text = String(e);
-        problem.hidden = false;
+        say(String(e));
       } finally { send.disabled = false; }
     };
     send.addEventListener("click", () => {
-      if (!to.value.trim()) { problem.tone = "warn"; problem.text = "Who is it to? A member's username."; problem.hidden = false; to.focus(); return; }
+      if (!to.value.trim()) { say("Who is it to? A member's username."); to.focus(); return; }
       sendAs(null);
     });
     const attach = el("button", { type: "button", className: "ghost", onclick: async () => {
-      try { drawAttached(await invoke("mail", { action: { do: "attach" } })); } catch (e) { fail(e); }
+      try {
+        const all = await mailDo({ do: "attach", files });
+        if (!Array.isArray(all)) return;
+        files = all;
+        drawAttached();
+        changed();
+        keeper.now();
+      } catch (e) { fail(e); }
     } }, icon("clip"), el("span", { text: "Attach" }));
     const discard = el("button", { type: "button", className: "ghost", onclick: async () => {
-      // what was attached is let go
+      mine.closed = true;
+      await keeper.stop();
       try {
-        let left = await invoke("mail", { action: { do: "unattach", index: 0 } }).catch(() => []);
-        while (left?.length) left = await invoke("mail", { action: { do: "unattach", index: 0 } });
-      } catch { /* nothing attached */ }
-      go("mail");
+        if (stamp) { await mailDo({ do: "draftRemove", draft: { id, stamp } }); push(); }
+      } catch (e) { mine.closed = false; fail(e); return; }
+      await done();
     } }, el("span", { text: "Discard" }));
+    const closing = el("button", { type: "button", className: "ghost", onclick: close }, el("span", { text: "Close" }));
+
+    const mine = { id, keeper, closed: false, reload, close, place, push, stamped: () => stamp };
+    writing = mine;
+    if (p.draft) {
+      mailDo({ do: "draftOpen", id }).then(async (d) => {
+        if (mine.closed || writing !== mine) return;
+        // sent or discarded since: nothing to come back to
+        if (!d) { await done(); return; }
+        // typed before it was read: that is saved, and both are kept
+        if (keeper.waiting || stamp) return;
+        show(d);
+        drawOthers(d.others ?? []);
+        const at = p.at?.id === id ? p.at : null;
+        const field = { "compose-to": to, "compose-subject": subject }[at?.field] ?? body;
+        field.focus();
+        if (at) {
+          field.setSelectionRange(at.start, at.end);
+          body.scrollTop = at.top;
+        }
+        await mailDo({ do: "draftKeepOpen", open: place() });
+      }).catch((e) => say(String(e)));
+    }
     return el("div", { className: "compose" },
-      el("div", { className: "compose-bar" }, el("h1", { text: p.to ? "Reply" : "New email" }),
-        el("div", { className: "buttons" }, attach, discard, send)),
+      el("div", { className: "compose-bar" }, el("h1", { text: p.to ? "Reply" : p.draft ? "Draft" : "New email" }),
+        el("div", { className: "buttons" }, closing, attach, discard, send)),
       el("div", { className: "compose-form" },
         el("label", { className: "line" }, el("span", { text: "To" }), to),
         el("label", { className: "line" }, el("span", { text: "Subject" }), subject),
-        attached, problem, confirm, body));
+        attached, problem, confirm, others, body));
   },
-  back() { go("mail"); return true; },
+  // the screen goes (another one, or the lock): saved at once, and where the
+  // person was
+  leave() {
+    const mine = writing;
+    writing = null;
+    if (!mine || mine.closed) return;
+    const at = mine.place();
+    mine.keeper.now().then(async () => {
+      if (!mine.stamped()) return;
+      await mailDo({ do: "draftKeepOpen", open: at });
+      mine.push();
+    }).catch(() => {});
+  },
+  // the lock button: saved before the app locks
+  flush: () => writing?.keeper.now(),
+  changed(services) {
+    if (services.includes("mail")) writing?.reload();
+  },
+  back() { writing?.close(); return true; },
 };
 
 // the member's addresses: the username and its aliases, each on or off

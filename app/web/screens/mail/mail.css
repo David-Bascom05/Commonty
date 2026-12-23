@@ -112,6 +112,13 @@
 .chip button .icon { width: 10px; height: 10px; }
 .compose-form c-notice { margin-top: 12px; }
 .compose-form .confirm { display: flex; gap: 8px; margin-top: 8px; }
+.compose-form .others { display: flex; flex-direction: column; gap: 8px; max-height: 40%; overflow-y: auto; flex-shrink: 0; }
+.compose-form .others:not(:empty) { margin-top: 12px; }
+.other { padding: 12px 14px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--panel); }
+.other-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
+.other-head b { margin-right: auto; }
+.other-text { margin-top: 8px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
+.msg .versions { font-size: 13px; color: var(--ink-2); }
 
 /* addresses */
 .addresses { flex: 1; padding: 36px 56px; display: flex; flex-direction: column; gap: 20px; background: var(--ground); }
