@@ -1,6 +1,11 @@
 # commonty-app-mail: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl commonty_app_device::hooks::Service for Mail
+crate: pub fn register()
 crate: pub mod mail
 crate: pub mod prelude
+crate::fetchers: pub fn name(d: &Device, boxes: &[BoxSeen])
+crate::lists: impl Mergeable for List
+crate::lists: impl Mergeable for Training
 crate::mail: impl KeySigner for Signer
 crate::mail: impl MailExt for Device
 crate::mail: pub const FILTER: &str
@@ -14,7 +19,7 @@ crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn attach(&
 crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn attachment_name(&self, id: &str, index: usize) -> Result<String, String>
 crate::mail: pub trait MailExt :: #[cfg(not(target_os = "android"))] fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String>
 crate::mail: pub trait MailExt :: #[cfg(target_os = "android")] fn leave_push_address(&self, subscription: Option<Value>, notify: Option<String>) -> Result<(), String>
-crate::mail: pub trait MailExt :: fn addresses(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Vec<String>
+crate::mail: pub trait MailExt :: fn addresses(&self, account: &Key) -> Vec<String>
 crate::mail: pub trait MailExt :: fn alias_call(&self, key: Arc<dyn DeviceKey>, op: &str, fields: Value) -> Result<Value, String>
 crate::mail: pub trait MailExt :: fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>
 crate::mail: pub trait MailExt :: fn attach_files(&self, picked: Vec<(String, Vec<u8>)>) -> Result<Value, String>
