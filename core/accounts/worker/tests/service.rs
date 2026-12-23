@@ -233,7 +233,7 @@ impl World {
         let mut asked = 0;
         loop {
             let r = self.s.handle(method, path, None, body, self.now, &mut OsRng);
-            if r.need.is_empty() || asked >= 3 {
+            if r.need.is_empty() || asked >= commonty_accounts_worker::service::MOST_ASKS {
                 self.keep(&r.writes);
                 return (r, asked);
             }
@@ -1428,6 +1428,22 @@ fn the_roots_table_follows_rotations_and_drops_removed_members() {
     assert_eq!(table(&mut w)["roots"][&ann], json!(hex::encode(public(63))));
     w.one(signed(&names_act(OWNER, 3, Action::Remove(public(2))), 50)).unwrap();
     assert_eq!(table(&mut w)["roots"][&ann], json!(hex::encode([0u8; 32])), "a removed member's root is no key");
+}
+
+// A guest has no storage (games.md, Guests): the roots table is who boxes
+// and the storage Worker serve, so a guest's registered root is not in it
+#[test]
+fn a_guest_is_not_in_the_roots_table() {
+    use commonty_accounts_worker::removed::roots_by_storage;
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    w.one(signed(&names_act(2, 2, Action::InviteGuest(public(5))), 61)).unwrap();
+    w.one(signed(&names_act(5, 1, Action::Claim(name("sam"))), 5)).unwrap();
+    w.one(register(5, 1, 70, 71)).unwrap();
+    let table = |w: &World| roots_by_storage(&check_log(fleet(), &admins(), &w.records()).unwrap());
+    assert!(table(&w).contains_key(&public(60)), "a member is");
+    assert!(!table(&w).contains_key(&public(70)), "a guest is not");
 }
 
 fn cancel_removal(account: u8, by: u8, seq: u64, key: u8) -> Signed {
@@ -3112,4 +3128,284 @@ fn closing_notices_go_to_every_address_and_erasing_touches_no_one_elses() {
     // the current address ann@new.example: nobody else's, so forgotten
     assert_eq!(erased["email"], "ann@new.example");
     assert_eq!(erased["forget"], true);
+}
+
+// Shared content's rows in the object's memory and storage (content.rs)
+mod content_rows {
+    use super::*;
+    use commonty_accounts_worker::content::{GateQuery, Namespace, ReaderPost, Request, Version};
+
+    const NAMES: u8 = 77;
+
+    // org_world with acme's record, ann a member of it (Write)
+    pub fn shared() -> (World, Key) {
+        let (mut w, acme) = org_world();
+        let rec = org_rec(&acme);
+        w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+        w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "add", "key": hex::encode(public(1)), "role": "member"}))).unwrap();
+        w.s.access.attester = Some(signing(NAMES));
+        // as the object: rows are read when asked for, and only so many kept
+        w.s.content.lazy = true;
+        (w, rec)
+    }
+
+    pub fn thing(n: u32) -> String {
+        let mut t = [7u8; 32];
+        t[..4].copy_from_slice(&n.to_be_bytes());
+        hex::encode(t)
+    }
+
+    pub fn space(rec: &Key, n: u32) -> Namespace {
+        Namespace { record: hex::encode(rec), service: "files".into(), thing: thing(n) }
+    }
+
+    // a request as the object answers it; an answer still asking for rows
+    // after glue.rs's tries is what it says "busy" to
+    pub fn ask(w: &mut World, route: &str, body: Value) -> Reply {
+        let (r, _) = w.glue("POST", &format!("/v1/content/{route}"), body.to_string().as_bytes());
+        assert!(r.need.is_empty(), "{route} never got its rows, still asking for {:?}", r.need);
+        r
+    }
+
+    pub fn gate(w: &mut World, ns: &Namespace) -> Value {
+        let q = GateQuery { namespace: ns.clone(), challenge: hex::encode([1; 32]), object: None };
+        let r = ask(w, "gate", json!(q));
+        assert_eq!(r.status, 200, "{}", r.body);
+        serde_json::from_str(&r.body).unwrap()
+    }
+
+    fn keyset(w: &mut World, ns: &Namespace) -> (String, u64) {
+        let g = gate(w, ns);
+        (g["keyset"].as_str().unwrap().into(), g["epoch"].as_u64().unwrap())
+    }
+
+    pub fn reader_body(w: &mut World, ns: &Namespace, account: u8, by: u8) -> Value {
+        let (keyset, epoch) = keyset(w, ns);
+        let reader = signing(90);
+        let mut p = ReaderPost { namespace: ns.clone(), account: hex::encode(public(account)), by: hex::encode(public(by)), at: w.now,
+            keyset, epoch, generation: 0, reader: hex::encode(reader.verifying_key().to_bytes()), members: vec![hex::encode(public(by))],
+            proof: String::new(), signature: String::new() };
+        p.proof = hex::encode(reader.sign(&p.proof_bytes(&fleet())).to_bytes());
+        p.signature = hex::encode(signing(by).sign(&p.bytes(&fleet())).to_bytes());
+        json!(p)
+    }
+
+    pub fn name_reader(w: &mut World, ns: &Namespace, account: u8, by: u8) -> Reply {
+        let body = reader_body(w, ns, account, by);
+        ask(w, "reader", body)
+    }
+
+    // the first save of a thing: its head and its index entry
+    pub fn save(w: &mut World, ns: &Namespace, account: u8, by: u8) -> Reply {
+        let (keyset, epoch) = keyset(w, ns);
+        let version = Version { sequence: 0, ciphertext: hex::encode([2; 32]), blob_root: hex::encode([3; 32]), blob_bytes: 1, blob_count: 1,
+            logical: hex::encode([4; 32]), protected: hex::encode([0; 32]), keyset, epoch, generation: 0,
+            names: w.records().len() as u64, access: 2, deleted: false };
+        let mut r = Request { namespace: ns.clone(), account: hex::encode(public(account)), by: hex::encode(public(by)), at: w.now,
+            previous: hex::encode([0; 32]), operation: "edit".into(), version, signature: String::new() };
+        r.signature = hex::encode(signing(by).sign(&r.bytes(&fleet())).to_bytes());
+        ask(w, "commit", json!(r))
+    }
+
+    // Reader rows of things never saved, as a client that retried a failing
+    // save with a new thing each time left them, filled the object's memory;
+    // the rows a save needs sort before theirs, so reading one threw out the
+    // other, and every member's save answered "busy" until a restart.
+    #[test]
+    fn a_memory_full_of_reader_rows_blocks_no_ones_save() {
+        let (mut w, rec) = shared();
+        name_reader(&mut w, &space(&rec, 0), 1, 51);
+        let row = w.store.0[&space(&rec, 0).reader_key().unwrap()].clone();
+        for n in 1..600 {
+            w.store.0.insert(space(&rec, n).reader_key().unwrap(), row.clone());
+            gate(&mut w, &space(&rec, n));
+        }
+        let ns = space(&rec, 5000);
+        let r = name_reader(&mut w, &ns, OWNER, 50);
+        assert_eq!(r.status, 200, "{}", r.body);
+        let r = save(&mut w, &ns, OWNER, 50);
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(w.store.0.contains_key(&ns.storage_key().unwrap()));
+    }
+
+    use commonty_accounts_worker::content::{sweep, sweep_due, Due, RefsPost, Sweep, SWEEP_GRACE, MOST_UNSAVED, SWEPT, UNSAVED, UNSAVED_FOR, UNSAVED_HELD};
+
+    fn reader_row(w: &World, ns: &Namespace) -> bool {
+        w.store.0.contains_key(&ns.reader_key().unwrap())
+    }
+
+    fn refs(w: &mut World, ns: &Namespace, account: u8, by: u8, objects: usize) -> Reply {
+        let mut p = RefsPost { namespace: ns.clone(), account: hex::encode(public(account)), by: hex::encode(public(by)), at: w.now,
+            objects: (0..objects).map(|i| hex::encode([i as u8 + 1; 32])).collect(), signature: String::new() };
+        p.signature = hex::encode(signing(by).sign(&p.bytes(&fleet())).to_bytes());
+        ask(w, "refs", json!(p))
+    }
+
+    fn refs_rows(w: &World) -> usize {
+        w.store.0.keys().filter(|k| k.starts_with("~cf:")).count()
+    }
+
+    // the object evicted and loaded again, as glue.rs loads it: no row from "~" on
+    fn evicted(w: &mut World) {
+        let stored = w.store.0.iter().filter(|(k, _)| k.as_str() < "~").map(|(k, v)| (k.clone(), v.clone())).collect();
+        w.s = Service::restore(fleet(), admins(), stored).unwrap();
+        w.s.access.attester = Some(signing(NAMES));
+        w.s.content.lazy = true;
+    }
+
+    // glue.rs's sweep, as the upload `version`
+    fn swept_as(w: &mut World, version: &str) -> Option<Sweep> {
+        if !w.s.content.look(w.now) {
+            return None;
+        }
+        match sweep_due(w.store.0.get(SWEPT).map(String::as_str), version, w.now) {
+            Due::No => return None,
+            Due::Later(value) => {
+                w.store.0.insert(SWEPT.into(), value);
+                return None;
+            }
+            Due::Now => {}
+        }
+        let rows = w.store.0.iter().filter(|(k, _)| k.starts_with('~')).map(|(k, v)| (k.clone(), v.clone())).collect();
+        let (writes, done) = sweep(&rows, version, w.now);
+        w.s.content.swept(&writes);
+        w.keep(&writes);
+        Some(done)
+    }
+
+    fn swept(w: &mut World) -> Option<Sweep> {
+        swept_as(w, "one")
+    }
+
+    // One member, a new thing each time and nothing ever saved: at most
+    // MOST_UNSAVED rows, told how long to wait, and no one else held up
+    #[test]
+    fn one_member_holds_only_so_many_rows_of_things_never_saved() {
+        let (mut w, rec) = shared();
+        let saved = space(&rec, 1000);
+        assert_eq!(name_reader(&mut w, &saved, 1, 51).status, 200);
+        assert_eq!(save(&mut w, &saved, 1, 51).status, 200);
+        let n = MOST_UNSAVED as u32;
+        // the saved thing frees its place; reader and reference rows share one bound
+        for i in 0..n - 1 {
+            assert_eq!(name_reader(&mut w, &space(&rec, i), 1, 51).status, 200);
+            w.now += 1;
+        }
+        assert_eq!(refs(&mut w, &space(&rec, n - 1), 1, 51, 2).status, 200);
+        let rows = w.store.0.len();
+        for i in n..n + 20 {
+            let r = name_reader(&mut w, &space(&rec, i), 1, 51);
+            assert_eq!(r.status, 429, "{}", r.body);
+            let wait = r.retry_after.unwrap();
+            assert!(wait > 0 && wait <= UNSAVED_HELD);
+            assert_eq!(serde_json::from_str::<Value>(&r.body).unwrap()["retry_after"], wait);
+        }
+        assert_eq!(refs(&mut w, &space(&rec, n + 30), 1, 51, 1).status, 429);
+        assert_eq!(w.store.0.len(), rows, "a refusal stores nothing");
+        // naming the same thing again, another member, and a saved thing
+        assert_eq!(name_reader(&mut w, &space(&rec, 3), 1, 51).status, 200);
+        assert_eq!(name_reader(&mut w, &space(&rec, 2000), OWNER, 50).status, 200);
+        assert_eq!(refs(&mut w, &saved, 1, 51, 3).status, 200);
+        // an hour on, the oldest gives way: cold, so within the glue's asks
+        w.now += UNSAVED_HELD;
+        evicted(&mut w);
+        let r = name_reader(&mut w, &space(&rec, n), 1, 51);
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(!reader_row(&w, &space(&rec, 0)) && reader_row(&w, &space(&rec, 1)) && reader_row(&w, &space(&rec, n)));
+        assert!(reader_row(&w, &saved), "a saved thing's row never gives way");
+        evicted(&mut w);
+        assert_eq!(refs(&mut w, &space(&rec, n + 1), 1, 51, 1).status, 200);
+        assert!(!reader_row(&w, &space(&rec, 1)));
+        // no references is no row
+        let held = refs_rows(&w);
+        assert_eq!(refs(&mut w, &saved, 1, 51, 0).status, 200);
+        assert_eq!(refs_rows(&w), held - 1);
+    }
+
+    // A row the old Worker wrote a moment before the deploy, for a save still
+    // in flight, has no age: nobody's first save after the deploy loses it
+    #[test]
+    fn the_first_sweep_after_a_deploy_leaves_young_rows() {
+        let (mut w, rec) = shared();
+        let ns = space(&rec, 1);
+        assert_eq!(name_reader(&mut w, &ns, 1, 51).status, 200);
+        w.store.0.retain(|k, _| !k.starts_with(UNSAVED));
+        evicted(&mut w);
+        for _ in 0..3 {
+            assert_eq!(swept(&mut w), None);
+            assert!(reader_row(&w, &ns));
+            w.now += SWEEP_GRACE / 3 - 1;
+        }
+        assert_eq!(save(&mut w, &ns, 1, 51).status, 200);
+        assert!(!gate(&mut w, &ns)["reader"].is_null());
+        w.now += SWEEP_GRACE;
+        assert_eq!(swept(&mut w).unwrap().readers_removed, 0, "saved by now");
+        // rolled back and deployed again: the old code's rows are young again
+        let other = space(&rec, 2).reader_key().unwrap();
+        let row = w.store.0[&ns.reader_key().unwrap()].clone();
+        w.store.0.insert(other.clone(), row);
+        w.now += 2 * 86_400;
+        assert_eq!(swept_as(&mut w, "two"), None);
+        assert!(w.store.0.contains_key(&other));
+        w.now += SWEEP_GRACE;
+        assert_eq!(swept_as(&mut w, "two").unwrap().readers_removed, 1);
+    }
+
+    #[test]
+    fn rows_of_things_never_saved_run_out_and_saved_things_keep_theirs() {
+        let (mut w, rec) = shared();
+        let (saved, unsaved, later) = (space(&rec, 1), space(&rec, 2), space(&rec, 3));
+        for ns in [&saved, &unsaved] {
+            assert_eq!(name_reader(&mut w, ns, 1, 51).status, 200);
+            assert_eq!(refs(&mut w, ns, 1, 51, 1).status, 200);
+        }
+        assert_eq!(save(&mut w, &saved, 1, 51).status, 200);
+        // left by a Worker that kept no lists: gone at the first sweep
+        let old = space(&rec, 9).reader_key().unwrap();
+        let row = w.store.0[&saved.reader_key().unwrap()].clone();
+        w.store.0.insert(old.clone(), row);
+        // the first content request after a deploy takes nothing away
+        assert_eq!(swept(&mut w), None);
+        w.now += SWEEP_GRACE;
+        let done = swept(&mut w).unwrap();
+        assert_eq!(done, Sweep { saved: 1, readers_removed: 1, refs_removed: 0, unsaved_kept: 2 });
+        assert!(!w.store.0.contains_key(&old) && reader_row(&w, &unsaved));
+        // once a day, and a cold object reads when it last did
+        w.now += 3600;
+        assert_eq!(swept(&mut w), None);
+        w.now += UNSAVED_FOR - 3600 - SWEEP_GRACE;
+        evicted(&mut w);
+        assert_eq!(name_reader(&mut w, &later, 1, 51).status, 200);
+        let done = swept(&mut w).unwrap();
+        assert_eq!(done, Sweep { saved: 1, readers_removed: 1, refs_removed: 1, unsaved_kept: 1 });
+        assert!(!reader_row(&w, &unsaved) && reader_row(&w, &later) && reader_row(&w, &saved));
+        assert_eq!(refs_rows(&w), 1);
+        assert!(gate(&mut w, &unsaved)["reader"].is_null(), "memory forgot it too");
+        // its writer opens it again, and it is named again
+        assert_eq!(name_reader(&mut w, &unsaved, 1, 51).status, 200);
+        assert!(!gate(&mut w, &unsaved)["reader"].is_null());
+        // a list with nothing left goes
+        w.now += UNSAVED_FOR;
+        swept(&mut w).unwrap();
+        assert!(!w.store.0.keys().any(|k| k.starts_with(UNSAVED)));
+        assert!(reader_row(&w, &saved));
+        // the whole store, lists and sweep time and all, loads again natively
+        w.restarted();
+    }
+}
+
+// a full mailbox is a wait with a length, the oldest message's time left
+#[test]
+fn a_full_mailbox_says_how_long_to_wait() {
+    use commonty_accounts_worker::service::MAILBOX_MAX;
+    let mut w = World::new();
+    for i in 0..MAILBOX_MAX {
+        assert_eq!(w.call("PUT", &format!("/v1/mailbox/{i:032x}"), None, b"x").status, 200);
+    }
+    w.now += 100;
+    let r = w.call("PUT", &format!("/v1/mailbox/{}", "f".repeat(32)), None, b"x");
+    assert_eq!((r.status, r.retry_after), (503, Some(MAILBOX_SECS - 100)));
+    assert_eq!(serde_json::from_str::<Value>(&r.body).unwrap()["retry_after"], MAILBOX_SECS - 100);
+    w.now += MAILBOX_SECS - 100;
+    assert_eq!(w.call("PUT", &format!("/v1/mailbox/{}", "f".repeat(32)), None, b"x").status, 200);
 }

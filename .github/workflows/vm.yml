@@ -6,9 +6,9 @@ name: vm
 # checks (.github/queue.py); every other run keeps GitHub's own name
 run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
+# No run on main and none at night (David, 2026-12-22): the merge queue's run
+# and a run by hand are all there is
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       base:
@@ -19,8 +19,8 @@ on:
 permissions:
   contents: read
 
-# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main and
-# dispatches each keep their own run to the end
+# A merge queue branch built again (queue/<n>) replaces its older run. Every
+# other dispatch keeps its own run to the end
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # the artifacts and runs behind a proof (.github/proven.py)
+      # the runs and jobs behind a proof (.github/proven.py)
       actions: read
     outputs:
       vm: ${{ steps.changes.outputs.vm }}
@@ -59,9 +59,9 @@ jobs:
           HEAD: ${{ github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
       # Main does not run again what the merge queue just passed: a tree
-      # proven for the VM tests (a proven-vm-<tree>-vm artifact from vm.yml's
-      # own successful run on main or the queue's dispatch of that very
-      # tree, .github/proven.py) is not tested again on main. A merge the queue
+      # proven for the VM tests (GitHub's record that vm-required's "proven
+      # vm" step ran in vm.yml's own successful run of that very tree, one of
+      # main's own, .github/proven.py) is not tested again on main. A merge the queue
       # did not test has no proof, and main runs everything. A queue run
       # whose change no VM test reads proves its tree only when the main it
       # is built on was proven
@@ -85,31 +85,91 @@ jobs:
           echo "tree $tree: proven $proven, its base proven $base_proven"
           { echo "tree=$tree"; echo "proven=$proven"; echo "base_proven=$base_proven"; } >> "$GITHUB_OUTPUT"
 
-  list:
+  # What a queue run compares with: main's head. Empty, and every test runs,
+  # for any other run and for a change whose .github is not main's. And the
+  # tests' last times. The token reads only, and nothing of the change is
+  # evaluated here
+  baseline:
     needs: changes
     if: needs.changes.outputs.vm == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-      # the last runs' times, for the order (.github/vm-order.py)
       actions: read
     outputs:
-      checks: ${{ steps.list.outputs.checks }}
-      windows: ${{ steps.list.outputs.windows }}
+      base: ${{ steps.baseline.outputs.base }}
+      times: ${{ steps.baseline.outputs.times }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
+        run: |
+          set -euo pipefail
+          git fetch -q origin main
+          base=""
+          if [ "$QUEUE" = true ]; then
+            if git diff --quiet origin/main HEAD -- .github; then
+              base=$(git rev-parse origin/main)
+            else
+              echo "this change's .github is not main's: every test runs"
+            fi
+          fi
+          # only the order hangs on the times
+          git show origin/main:.github/vm-order.py > "$RUNNER_TEMP/vm-order.py"
+          times=$(python3 -I "$RUNNER_TEMP/vm-order.py" times) || times='{}'
+          { echo "base=$base"; echo "times=$times"; } >> "$GITHUB_OUTPUT"
+
+  # the VM tests' names, which of them start at once and which are
+  # evaluated first. This evaluates the change's flake: read only, no token
+  list:
+    needs: [changes, baseline]
+    if: needs.changes.outputs.vm == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      checks: ${{ steps.list.outputs.checks }}
+      windows: ${{ steps.list.outputs.windows }}
+      early: ${{ steps.list.outputs.early }}
+      candidates: ${{ steps.list.outputs.candidates }}
+      shard0: ${{ steps.list.outputs.shard0 }}
+      shard1: ${{ steps.list.outputs.shard1 }}
+      shard2: ${{ steps.list.outputs.shard2 }}
+      shard3: ${{ steps.list.outputs.shard3 }}
+      shard4: ${{ steps.list.outputs.shard4 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # the plan's rules again, with the flake reference tried on real nix
+      # and that the checks' list reads tests/default.nix as nix does
+      - name: The checks' list
+        run: python3 -B -m unittest discover -s .github/tests -p test_checks_run.py
+      - name: The plan
+        env:
+          VM_PLAN_NEEDS_NIX: "1"
+        run: python3 -B -m unittest discover -s .github/tests -p test_vm_plan.py
       - id: list
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.baseline.outputs.base }}
+          TIMES: ${{ needs.baseline.outputs.times }}
         run: |
           set -euo pipefail
+          git fetch -q origin main
+          ref="$(python3 .github/vm-plan.py flake)#checks.x86_64-linux"
           # a NixOS test has a driver; nothing else of a check is evaluated
           # (a name can fail to evaluate where the attribute set does not)
-          checks=$(nix eval --json .#checks.x86_64-linux --apply \
+          checks=$(nix eval --json --no-write-lock-file "$ref" --apply \
             'cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)')
           echo "$checks" | jq -r '.[]'
           [ "$(echo "$checks" | jq length)" -gt 0 ] || { echo "::error::no VM tests found"; exit 1; }
@@ -120,85 +180,154 @@ jobs:
           checks=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows") | not)]')
           [ "$(echo "$windows" | jq length)" -gt 0 ] || { echo "::error::no Windows VM tests found"; exit 1; }
           # the longest first, so the slowest never starts last
-          checks=$(GH_TOKEN="$GH_TOKEN" python3 .github/vm-order.py "$checks")
-          echo "checks=$checks" >> "$GITHUB_OUTPUT"
-          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          git show origin/main:.github/vm-order.py > "$RUNNER_TEMP/vm-order.py"
+          ordered=$(python3 -I "$RUNNER_TEMP/vm-order.py" "$checks" "$TIMES") || ordered=$checks
+          { echo "checks=$ordered"; echo "windows=$windows"; } >> "$GITHUB_OUTPUT"
+          if [ -n "$BASE" ]; then
+            git show origin/main:.github/vm-plan.py > "$RUNNER_TEMP/vm-plan.py"
+            python3 -I "$RUNNER_TEMP/vm-plan.py" split "$ordered" >> "$GITHUB_OUTPUT"
+          else
+            { echo "early=$ordered"; echo "candidates=[]"; } >> "$GITHUB_OUTPUT"
+          fi
 
-  vm:
+  # a run that leaves no test out: every test, at once
+  early:
+    name: vm (${{ matrix.check }})
     needs: [changes, list]
     # main does not test again what the merge queue proved on this very tree
-    if: needs.changes.outputs.proven != 'true'
+    if: ${{ !cancelled() && needs.list.result == 'success' && needs.changes.outputs.proven != 'true' && needs.list.outputs.early != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
       # ten at a time of the account's twenty jobs (the most seen at once in
-      # the run history, 2026-12-21/22): one queue run's app, os, proofs and
-      # storage jobs and main's beside it keep the other ten. Three was the
-      # cap when dozens of pull request runs competed; the whole matrix at
-      # once took every runner and the other workflows waited behind it
-      max-parallel: 10
+      # the run history, 2026-12-21/22), with the planned tests below: one
+      # queue run's app, os, proofs and storage jobs and main's beside it keep
+      # the other ten. Three was the cap when dozens of pull request runs
+      # competed; the whole matrix at once took every runner and the other
+      # workflows waited behind it
+      max-parallel: ${{ needs.list.outputs.candidates == '[]' && 10 || 4 }}
       matrix:
-        check: ${{ fromJSON(needs.list.outputs.checks) }}
+        check: ${{ fromJSON(needs.list.outputs.early) }}
     steps:
-      - name: The machine
-        run: |
-          grep -m1 '^model name' /proc/cpuinfo
-          nproc; free -g; df -h / /mnt
-          ls -l /dev/kvm
-          cat /sys/module/kvm_*/parameters/nested || true
-      - name: KVM for the build users
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/vm-test
+        with:
+          check: ${{ matrix.check }}
+
+  # each candidate's drv at main's head, then at the change, in a few jobs: one
+  # process takes about 13 s a test, and more than three tests a process runs
+  # out of memory. Read only, no token
+  eval:
+    needs: [changes, baseline, list]
+    if: ${{ !cancelled() && needs.list.result == 'success' && needs.changes.outputs.proven != 'true' && needs.list.outputs.candidates != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4]
+    outputs:
+      shard0: ${{ steps.eval.outputs.shard0 }}
+      shard1: ${{ steps.eval.outputs.shard1 }}
+      shard2: ${{ steps.eval.outputs.shard2 }}
+      shard3: ${{ steps.eval.outputs.shard3 }}
+      shard4: ${{ steps.eval.outputs.shard4 }}
+      base0: ${{ steps.base.outputs.base0 }}
+      base1: ${{ steps.base.outputs.base1 }}
+      base2: ${{ steps.base.outputs.base2 }}
+      base3: ${{ steps.base.outputs.base3 }}
+      base4: ${{ steps.base.outputs.base4 }}
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # main's head first, by main's own copy of the script, so that its
+      # answer is recorded before anything of the change is evaluated
+      - id: base
+        env:
+          BASE: ${{ needs.baseline.outputs.base }}
+          SHARD: ${{ matrix.shard }}
+          CHECKS: ${{ needs.list.outputs[format('shard{0}', matrix.shard)] }}
+        run: |
+          set -euo pipefail
+          git fetch -q --depth=1 origin "$BASE"
+          git show "$BASE:.github/vm-plan.py" > "$RUNNER_TEMP/vm-plan.py"
+          drvs=$(python3 -I "$RUNNER_TEMP/vm-plan.py" eval "$CHECKS" "$BASE")
+          echo "base$SHARD=$drvs" >> "$GITHUB_OUTPUT"
+      - id: eval
+        env:
+          SHARD: ${{ matrix.shard }}
+          CHECKS: ${{ needs.list.outputs[format('shard{0}', matrix.shard)] }}
+        run: |
+          set -euo pipefail
+          drvs=$(python3 .github/vm-plan.py eval "$CHECKS")
+          echo "shard$SHARD=$drvs" >> "$GITHUB_OUTPUT"
+
+  # which candidates run after all. An eval job that failed leaves its tests
+  # to run
+  plan:
+    needs: [changes, baseline, list, eval]
+    if: always() && !cancelled() && needs.list.result == 'success' && needs.changes.outputs.proven != 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      rest: ${{ steps.plan.outputs.rest }}
+      skipped: ${{ steps.plan.outputs.skipped }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          extra_nix_config: |
-            system-features = nixos-test benchmark big-parallel kvm
-            http-connections = 32
-      # a test whose box is a container (tests/lib/box-container.nix) runs
-      # its driver as root here, so the box's VMs are two levels deep; the
-      # driver keeps the machines' state (a container's root) under
-      # XDG_RUNTIME_DIR, the runner's small tmpfs unless set
-      - id: kind
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - id: plan
         env:
-          CHECK: ${{ matrix.check }}
+          BASE: ${{ needs.baseline.outputs.base }}
+          CANDIDATES: ${{ needs.list.outputs.candidates }}
+          SHARDS: ${{ toJSON(needs.eval.outputs) }}
         run: |
-          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
-      - name: The host of a box container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          sudo modprobe zfs
-          cat /sys/module/zfs/version
-          sudo mkdir -p /var/lib/commonty-test-zfs
-          sudo apt-get install -y -qq systemd-container
-      - name: The test's machines
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
-      - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
-        if: steps.kind.outputs.container != 'true'
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
-      - name: ${{ matrix.check }}, the box a container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
-          time sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
-            systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
-      - if: always()
-        run: df -h /
+          set -euo pipefail
+          if [ "$CANDIDATES" = '[]' ]; then
+            { echo 'rest=[]'; echo 'skipped={}'; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch -q origin main
+          git show origin/main:.github/vm-plan.py > "$RUNNER_TEMP/vm-plan.py"
+          python3 -I "$RUNNER_TEMP/vm-plan.py" combine "$CANDIDATES" "$SHARDS" "$BASE" >> "$GITHUB_OUTPUT"
+
+  vm:
+    name: vm (${{ matrix.check }})
+    needs: [changes, list, plan]
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.rest != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      # six beside the four above, and all ten when nothing started above
+      max-parallel: ${{ needs.list.outputs.early == '[]' && 10 || 6 }}
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.rest) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/vm-test
+        with:
+          check: ${{ matrix.check }}
+          drv: ${{ matrix.drv }}
 
   vm-windows:
     needs: list
     # not on the merge queue's runs: the queue waits for a whole run, and a
-    # hung Windows guest would hold it for hours
-    if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}
+    # hung Windows guest would hold it for hours. A run by hand runs them,
+    # and nothing ever leaves them out
+    if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') }}
     runs-on: ubuntu-24.04
     # its failure shows on the run's page but does not fail the run
     continue-on-error: true
@@ -210,62 +339,16 @@ jobs:
       matrix:
         check: ${{ fromJSON(needs.list.outputs.windows) }}
     steps:
-      - name: The machine
-        run: |
-          grep -m1 '^model name' /proc/cpuinfo
-          nproc; free -g; df -h / /mnt
-          ls -l /dev/kvm
-          cat /sys/module/kvm_*/parameters/nested || true
-      - name: KVM for the build users
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: ./.github/actions/vm-test
         with:
-          extra_nix_config: |
-            system-features = nixos-test benchmark big-parallel kvm
-            http-connections = 32
-      # a test whose box is a container (tests/lib/box-container.nix) runs
-      # its driver as root here, so the box's VMs are two levels deep; the
-      # driver keeps the machines' state (a container's root) under
-      # XDG_RUNTIME_DIR, the runner's small tmpfs unless set
-      - id: kind
-        env:
-          CHECK: ${{ matrix.check }}
-        run: |
-          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
-      - name: The host of a box container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          sudo modprobe zfs
-          cat /sys/module/zfs/version
-          sudo mkdir -p /var/lib/commonty-test-zfs
-          sudo apt-get install -y -qq systemd-container
-      - name: The test's machines
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
-      - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
-        if: steps.kind.outputs.container != 'true'
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
-      - name: ${{ matrix.check }}, the box a container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
-          time sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
-            systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
-      - if: always()
-        run: df -h /
+          check: ${{ matrix.check }}
 
   vm-required:
     if: always()
-    needs: [changes, list, vm]
+    needs: [changes, baseline, list, early, plan, vm]
     runs-on: ubuntu-24.04
     steps:
       - env:
@@ -273,15 +356,23 @@ jobs:
           NEEDED: ${{ needs.changes.outputs.vm }}
           PROVEN: ${{ needs.changes.outputs.proven }}
           BASE_PROVEN: ${{ needs.changes.outputs.base_proven }}
-          TREE: ${{ needs.changes.outputs.tree }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
+          BASE: ${{ needs.baseline.outputs.base }}
           LIST: ${{ needs.list.result }}
+          PLAN: ${{ needs.plan.result }}
+          EARLY: ${{ needs.early.result }}
           VM: ${{ needs.vm.result }}
+          # every test, those started at once, those planned, those left out
+          TOTAL: ${{ needs.list.outputs.checks }}
+          EARLY_RAN: ${{ needs.list.outputs.early }}
+          REST: ${{ needs.plan.outputs.rest }}
+          SKIPPED: ${{ needs.plan.outputs.skipped }}
         run: |
-          echo "changes: $CHANGES (VM tests needed: $NEEDED, tree proven: $PROVEN), list: $LIST, vm: $VM"
+          echo "changes: $CHANGES (VM tests needed: $NEEDED, tree proven: $PROVEN), list: $LIST, plan: $PLAN, early: $EARLY, vm: $VM"
           test "$CHANGES" = success
-          # what this run passed, for later runs of the same tree
-          proof() { echo "$TREE" > "$RUNNER_TEMP/tree"; echo "prove=true" >> "$GITHUB_OUTPUT"; }
+          # for later runs of the same tree (.github/proven.py reads that the
+          # "proven vm" step ran, from GitHub's record of this job)
+          proof() { echo "prove=true" >> "$GITHUB_OUTPUT"; }
           # a change no VM test reads passes the queue's gate; main runs
           # every VM test
           if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then
@@ -291,16 +382,22 @@ jobs:
           fi
           test "$LIST" = success
           # main, on a tree the merge queue's own run passed: nothing again
-          if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$VM" = skipped ]; then
+          if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$EARLY" = skipped ] && [ "$VM" = skipped ]; then
             echo "every VM test passed on this tree in the merge queue's run (.github/proven.py)"
             exit 0
           fi
-          test "$VM" = success
+          test "$PLAN" = success
+          # each test once: started at once, planned, or unchanged
+          jq -en --argjson total "$TOTAL" --argjson early "$EARLY_RAN" --argjson rest "$REST" --argjson skipped "$SKIPPED" \
+            '($early + [$rest[].check] + ($skipped | keys) | sort) == ($total | sort)'
+          jq -rn --argjson skipped "$SKIPPED" '$skipped | to_entries[] | "unchanged since main: \(.key) (\(.value))"'
+          if [ -z "$BASE" ]; then
+            test "$(jq -n --argjson s "$SKIPPED" '$s | length')" = 0
+          fi
+          if [ "$EARLY_RAN" = '[]' ]; then test "$EARLY" = skipped; else test "$EARLY" = success; fi
+          if [ "$REST" = '[]' ]; then test "$VM" = skipped; else test "$VM" = success; fi
           proof
         id: gate
-      - if: steps.gate.outputs.prove == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: proven-vm-${{ needs.changes.outputs.tree }}-vm
-          path: ${{ runner.temp }}/tree
-          retention-days: 90
+      - name: proven vm
+        if: steps.gate.outputs.prove == 'true'
+        run: echo "every VM test stands for this tree"

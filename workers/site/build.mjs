@@ -208,6 +208,9 @@ export function build(out, rel, { root = ROOT } = {}) {
   page("/privacy/", "privacy", { title: "Privacy · Commonty", description: "What nobody but you can read, and the few things that can be seen.", theme: "#070D18", width: "w1100" });
   page("/404", "404", { title: "Not found · Commonty", description: "This page doesn't exist.", theme: "#070D18" });
 
+  // where a signed-in device's QR code leads when the app did not open it
+  page("/add/", "add", { title: "Add a device · Commonty", description: "Add this device to your Commonty.", theme: "#070D18" });
+
   // the policy
   const policySrc = readFileSync(join(root, "docs", "policies", "privacy.md"), "utf8");
   const pol = frontMatter(policySrc);
@@ -257,6 +260,12 @@ export function build(out, rel, { root = ROOT } = {}) {
     writeFileSync(join(out, file), html);
   }
   writeFileSync(join(out, "docs", "search.json"), JSON.stringify(index));
+  // which Android app opens commonty.org/add links: the one the passkeys'
+  // host names, for links only
+  const links = JSON.parse(readFileSync(join(root, "app", "android", "assetlinks.json"), "utf8"))
+    .map((l) => ({ ...l, relation: ["delegate_permission/common.handle_all_urls"] }));
+  mkdirSync(join(out, ".well-known"), { recursive: true });
+  writeFileSync(join(out, ".well-known", "assetlinks.json"), JSON.stringify(links));
     writeFileSync(join(out, "_headers"), headersFile());
   writeFileSync(join(out, "_redirects"), `/docs/ /docs/${ordered[0].slug}/ 302\n/docs /docs/${ordered[0].slug}/ 302\n`);
   // what the next deploy reads as its floor: never an older release
