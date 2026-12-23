@@ -277,3 +277,29 @@ fn mail_is_sealed_only_to_a_key_the_members_own_device_published() {
     assert_eq!(seen, [(f.ravi, 2, 9), (f.david, 4, 5)]);
     assert!(f.u.verified_mail_key(&st, &public(99)).is_err());
 }
+
+#[test]
+fn a_months_tokens_are_taken_from_the_wallet_once_each() {
+    use commonty_accounts::tokens::Wallet;
+    let f = fleet_of_two();
+    let month = commonty_accounts_worker::allowance::month_of(machine_now());
+    f.t.w.service.lock().unwrap().set_allowance(Some([44; 32]), Some(public(93)));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tokens.json");
+    let w = Wallet::at(path.clone()).unwrap();
+    assert_eq!((w.left(), w.take_tokens(1)), (0, vec![]));
+    let witness = f.u.allowance_key(month).unwrap();
+    assert!(w.refill(&f.u, &f.ravi, &key(RAVI.1), &[1; 32]).is_err(), "a key the boxes did not see");
+    let n = w.refill(&f.u, &f.ravi, &key(RAVI.1), &witness).unwrap();
+    assert!(n > 2);
+    assert_eq!(w.left(), n);
+    let two = w.take_tokens(2);
+    assert_eq!(two.len(), 2);
+    assert!(two[0] != two[1] && two[0].len() > 20);
+    assert_eq!(Wallet::at(path.clone()).unwrap().left(), n - 2);
+    // a later month's none of these
+    assert!(w.take_tokens_at(1, machine_now() + 40 * 86_400).is_empty());
+    assert_eq!(Wallet::at(path).unwrap().left(), 0);
+    // a wallet that cannot be read now is an error, not an empty one
+    assert!(Wallet::at(dir.path().to_path_buf()).is_err());
+}
