@@ -8,6 +8,7 @@ mod relay_world;
 use commonty_storage::boxes::PieceStore;
 use commonty_storage_net::relay_budget::{Urgency, BOOK, BOX, CHECKS};
 use commonty_storage_net::wire::now;
+use commonty_storage_core::disks::disk_place;
 use relay_world::{world, CLOCK};
 use std::sync::atomic::Ordering;
 
@@ -41,4 +42,21 @@ fn a_box_lost_behind_the_relay_is_rebuilt_and_pieces_are_looked_after() {
         assert!((0..BOOK.day).all(|i| b.budget.take(Urgency::Urgent, now() + 60 * u64::from(i / 2)).is_ok()));
         assert!(b.disk.list("").unwrap().iter().all(|n| !n.contains("rebuild/")), "a piece read stays");
     }
+}
+
+// A box behind the relay is asked for its disks once a day. A disk pulled
+// before this box started is on none of its answers: missed after two of them,
+// and before that not, as it may be a new one
+#[test]
+fn a_disk_pulled_behind_the_relay_is_missed_after_a_day() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(3, 1);
+    let r = &w.boxes[0].repair;
+    let silent = || r.silence(disk_place(w.place(1), 1), now());
+    w.midnight();
+    w.rounds(48);
+    assert_eq!(silent(), 0, "half a day, one answer");
+    w.rounds(96);
+    assert!(silent() >= 86_400 - 900, "{}", silent());
+    assert_eq!(r.silence(w.place(1), now()), 0);
 }

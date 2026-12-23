@@ -1625,8 +1625,9 @@ pub fn deliver(
                             again.refused.insert(of, (wait, note));
                             let n = again.in_a_row.entry(place).or_default();
                             *n += 1;
-                            if (*n).is_multiple_of(IN_A_ROW) {
+                            if *n >= IN_A_ROW {
                                 again.boxes.insert(place, longer(was, now, FAULTY_MOST));
+                                again.in_a_row.remove(&place);
                                 again.tried = Some(owner.owner);
                             }
                         } else if !crate::round::is_over(&e) {

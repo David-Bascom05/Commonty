@@ -3726,20 +3726,21 @@ fn boxes_started_together_find_each_other_within_a_minute() {
 fn only_a_refusal_of_our_own_holds_a_clock_and_only_for_its_round() {
     use commonty_storage_core::disks::disk_place;
     use commonty_storage_core::repair::URGENT_AFTER;
-    use commonty_storage_net::relay_budget::{RelayBudget, BOX};
+    use commonty_storage_net::relay_budget::{Caps, RelayBudget};
     let (w, listed) = World::listed(3);
     let (cf, _) = counting_relay_for(&w);
     let b = &w.boxes[0];
-    // a second counts for longer than a piece with no spare waits
+    // a second counts for more than a day: every box is due to be asked for
+    // its room and its disks in every round
     let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
         "listen": "127.0.0.1:0", "data": b.disk.root(), "key_file": w.dir.path().join("box0.key"),
-        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": "box0", "relay": cf, "time_scale": 1000,
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())], "name": "box0", "relay": cf, "time_scale": 100_000,
     })).unwrap();
     let blind = Arc::new(Listed::new(listed.boxes().into_iter().map(|mut b| {
         b.addrs.clear();
         b
     }).collect()));
-    let budget = Arc::new(RelayBudget::new(BOX));
+    let budget = Arc::new(RelayBudget::new(Caps { minute: 100, day: 100 }));
     let mut r = Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(blind.clone()).with_relay_budget(budget.clone());
     let second = || std::thread::sleep(std::time::Duration::from_millis(1100));
     let key = |i: usize| w.boxes[i].key.verifying_key().to_bytes();
@@ -3758,16 +3759,16 @@ fn only_a_refusal_of_our_own_holds_a_clock_and_only_for_its_round() {
     r.peers = Arc::default();
     assert!(r.fleet().places.iter().all(|p| p.up));
     second();
-    r.fleet();
     let t = now();
+    r.fleet();
     assert_eq!(r.silence(there, t), 0);
     assert!(r.silence(pulled, t) >= URGENT_AFTER, "a disk its box no longer names is never missed");
     // one leaves the list, though it still answers
     blind.replace(blind.boxes().into_iter().filter(|b| b.key != key(2)).collect());
     r.fleet();
     second();
-    r.fleet();
     let t = now();
+    r.fleet();
     assert_eq!(r.silence(there, t), 0);
     assert!(r.silence(leaves, t) >= URGENT_AFTER, "a box off the list is never missed");
 }
@@ -3897,12 +3898,10 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     let rep = r.round();
     let sent = frames.load(Ordering::SeqCst);
     assert!(sent > 0 && sent <= caps.minute as usize, "{sent} relay frames in one round, the cap {}", caps.minute);
-    // the next round in the same minute sends nothing: refused here, no
-    // request, no tight loop
+    // the next round in the same minute sends nothing: nobody is due to be
+    // asked again, and what it may not ask it counts below as not asked
     let again = r.round();
     assert_eq!(frames.load(Ordering::SeqCst), sent, "a second round went through the relay again");
-    let (_, refused) = budget.counts();
-    assert!(refused > 0);
     // what the budget held back is a box not asked, never a piece lost:
     // nothing rebuilt, nothing removed, every piece where it was
     for x in [&rep, &again] {

@@ -11,7 +11,7 @@ use commonty_storage::keys::Signers;
 use commonty_storage::locate::{locate_with, UNKNOWN};
 use commonty_storage::repair::{deliver, missing, run_box_batch, run_box_names, Arbiter, Asked, Fleet, Frames, FullCheck, Helpers, LocalArbiter, Report, Throttle, WEEK};
 use commonty_storage_core::repair::URGENT_AFTER;
-use commonty_storage_core::disks::{box_of_place, disk_place, MAX_DISKS};
+use commonty_storage_core::disks::{box_of_place, disk_of, disk_place, MAX_DISKS};
 use commonty_storage_core::place::Place;
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
@@ -689,6 +689,16 @@ impl Repairer {
         for (i, said) in (1..members.stores.len()).zip(said) {
             let (pk, routes) = &members.ways[i - 1];
             let asked = said != Said::NotAsked;
+            // disks it does not name and never did, as one pulled before this
+            // box started: silent for the time between two such answers. The
+            // time before the first and after the last says nothing: a new
+            // disk is on no list until the box is asked again
+            if let Said::Is(v) = &said {
+                for d in (1..MAX_DISKS).filter(|d| v.iter().all(|x| x.0 != *d) && !known.contains_key(&(*pk, *d))) {
+                    note(disk_place(base[i].id, d), &Said::NotAsked);
+                    note(disk_place(base[i].id, d), &Said::Silent);
+                }
+            }
             // not asked now: its disks as it last said them, and no word
             // against one it never named
             let said = match said {
@@ -1048,7 +1058,10 @@ impl Repairer {
     fn rebuild_first(&self, fleet: &Fleet, owners: &[Key], silence: &dyn Fn(u64) -> u64, t: u64, frames: &Shared, asks: &commonty_storage::round::Round, r: &mut Report) {
         let me = fleet.places[0].id;
         let places: Vec<u64> = self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).places().collect();
-        let any = places.into_iter().any(|p| p != me && silence(p) >= URGENT_AFTER);
+        // a number no disk ever had is no loss; one that had is in the records,
+        // and the scan finds it there
+        let never = |p: u64| fleet.places.iter().all(|x| x.id != p) && fleet.places.iter().any(|x| disk_of(x.id, p).is_some_and(|d| d > 0));
+        let any = places.into_iter().any(|p| p != me && silence(p) >= URGENT_AFTER && !never(p));
         let mut behind = self.behind.lock().unwrap_or_else(|e| e.into_inner());
         if !any && behind.pieces == 0 {
             *behind = Behind::default();
