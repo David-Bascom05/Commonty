@@ -175,13 +175,24 @@ enum Kind {
     Done,
 }
 
+// Which rules a text goes by
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum How {
+    // the person's own: typed on, it outlives a removal on another device
+    Typed,
+    // never changed once sent (`Saves::grow`)
+    Grows,
+    // one every device changes (`Saves::update`): a change to one that was
+    // removed meanwhile brings nothing back
+    Record,
+}
+
 // A name's file: the head in the clear, so a locked device can go on saving
 // and says what waits, then the sealed name, base and text
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Kept {
     kind: Kind,
-    // never changed once sent (`Saves::grow`)
-    grows: bool,
+    how: How,
     app: String,
     at: u64,
     // the first save storage has nothing of
@@ -209,11 +220,12 @@ fn get_version(r: &mut Reader) -> Result<Option<VersionId>, Error> {
 }
 
 const GROWS: u8 = 0x10;
+const RECORD: u8 = 0x20;
 
 impl Kept {
     // nothing saved here yet
     fn none(app: &str) -> Kept {
-        Kept { kind: Kind::Done, grows: false, app: app.into(), at: 0, since: 0, size: 0, base: None, given: None, gone: vec![], gen: 0, sealed: vec![] }
+        Kept { kind: Kind::Done, how: How::Typed, app: app.into(), at: 0, since: 0, size: 0, base: None, given: None, gone: vec![], gen: 0, sealed: vec![] }
     }
 
     // without the text
@@ -229,7 +241,11 @@ impl Kept {
             Kind::Removed => 1,
             Kind::Sent => 2,
             Kind::Done => 3,
-        } | if self.grows { GROWS } else { 0 });
+        } | match self.how {
+            How::Typed => 0,
+            How::Grows => GROWS,
+            How::Record => RECORD,
+        });
         w.str(&self.app);
         w.u64(self.at);
         w.u64(self.since);
@@ -252,8 +268,13 @@ impl Kept {
             return Err(Error::Corrupt("save"));
         }
         let kind = r.u8()?;
-        let grows = kind & GROWS != 0;
-        let kind = match kind & !GROWS {
+        let how = match kind & (GROWS | RECORD) {
+            0 => How::Typed,
+            GROWS => How::Grows,
+            RECORD => How::Record,
+            _ => return Err(Error::Corrupt("save")),
+        };
+        let kind = match kind & !(GROWS | RECORD) {
             0 => Kind::Text,
             1 => Kind::Removed,
             2 => Kind::Sent,
@@ -269,7 +290,12 @@ impl Kept {
             gone.extend(get_version(&mut r)?);
         }
         let gen = r.u64()?;
-        Ok(Kept { kind, grows, app, at, since, size, base, given, gone, gen, sealed: r.rest().to_vec() })
+        Ok(Kept { kind, how, app, at, since, size, base, given, gone, gen, sealed: r.rest().to_vec() })
+    }
+
+    // whether it is a change to a record that storage has no more
+    fn removed_since(&self, c: &Client, name: &str) -> bool {
+        self.how == How::Record && self.base.is_some() && c.heads_of(name).is_empty()
     }
 
     // the name and the text; what the head says of them must be so
@@ -686,7 +712,7 @@ impl Folder {
                 base = k.given.filter(|(at, _)| *at == k.at).map(|g| g.1).or(k.base);
             }
         }
-        self.keep(file, &next.app, &next.name, &next.bytes, next.at, base, next.grows, old)
+        self.keep(file, &next.app, &next.name, &next.bytes, next.at, base, if next.grows { How::Grows } else { How::Typed }, old)
     }
 
     // whether `app` may have one more waiting, of `bytes`, beside what it has
@@ -703,13 +729,13 @@ impl Folder {
 
     // a text on the disk, in the place of `old`
     #[allow(clippy::too_many_arguments)]
-    fn keep(&self, file: &str, app: &str, name: &str, bytes: &[u8], at: u64, base: Option<VersionId>, grows: bool, old: Option<Kept>) -> Result<(), NotSaved> {
+    fn keep(&self, file: &str, app: &str, name: &str, bytes: &[u8], at: u64, base: Option<VersionId>, how: How, old: Option<Kept>) -> Result<(), NotSaved> {
         let size = bytes.len() as u64;
         self.room(app, file, size)?;
         let (gen, sealed) = self.seal(name, at, base, bytes)?;
         let since = old.as_ref().filter(|k| k.kind == Kind::Text).map_or(at, |k| k.since);
         let (given, gone) = old.map(|k| (k.given.filter(|g| g.0 < at), k.gone)).unwrap_or_default();
-        self.write(file, &Kept { kind: Kind::Text, grows, app: app.into(), at, since, size, base, given, gone, gen, sealed })
+        self.write(file, &Kept { kind: Kind::Text, how, app: app.into(), at, since, size, base, given, gone, gen, sealed })
     }
 
     /// The text `upto` let go: deleted by the person, or sent. A newer one,
@@ -744,7 +770,7 @@ impl Folder {
             Some(k) => k,
             // never on the disk, and typed on nothing storage has
             None if waited.as_ref().is_some_and(|n| n.on.is_none_or(|s| s.base.is_none())) => return Ok(()),
-            None if stored || waited.is_some() => Kept { kind: Kind::Removed, grows: false, app: app.into(), at: now_ms(), since: 0, size: 0, base: None, given: None, gone: vec![], gen, sealed: sealed.clone() },
+            None if stored || waited.is_some() => Kept { kind: Kind::Removed, how: How::Typed, app: app.into(), at: now_ms(), since: 0, size: 0, base: None, given: None, gone: vec![], gen, sealed: sealed.clone() },
             None => return Err(NotSaved::Changed),
         };
         if stored {
@@ -832,7 +858,7 @@ impl Folder {
         if !under(app, name) {
             return Err(format!("not a name of {app}'s"));
         }
-        let k = self.kept(&file_of(name)).map_err(|e| e.to_string())?;
+        let k = self.kept(&file_of(name)).map_err(|e| e.to_string())?.filter(|k| !k.removed_since(c, name));
         let here = k.as_ref().filter(|k| k.kind == Kind::Text);
         let mut all: Vec<Other> = c
             .heads_of(name)
@@ -861,9 +887,9 @@ impl Folder {
         k.open(c.ring()).map(|t| t.1).map_err(|e| e.to_string())
     }
 
-    // whether anything waits for storage
-    fn waits(&self) -> bool {
-        self.held(&mut guard(&self.state)).values().any(|k| k.kind != Kind::Sent)
+    // whether anything waits for storage, of one app or of any
+    fn waits(&self, app: Option<&str>) -> bool {
+        self.held(&mut guard(&self.state)).values().any(|k| k.kind != Kind::Sent && app.is_none_or(|a| k.app == a))
     }
 
     /// Gives storage what is due (all of it with `all`), and forgets what the
@@ -927,7 +953,7 @@ impl Folder {
         if !all && !c.on_boxes(&k.open(c.ring()).map_err(|e| e.to_string())?.0) {
             return Ok(());
         }
-        if k.grows {
+        if k.how == How::Grows {
             return self.unlink(file);
         }
         k.kind = Kind::Done;
@@ -940,6 +966,10 @@ impl Folder {
         let (name, bytes) = k.open(c.ring()).map_err(text)?;
         if file_of(&name) != file {
             return Err("a save under another's name".into());
+        }
+        if k.kind == Kind::Text && k.removed_since(c, &name) {
+            (k.kind, k.gone) = (Kind::Removed, vec![]);
+            return Ok((name, k));
         }
         let live: Vec<VersionId> = c.heads_of(&name).iter().map(|v| v.id).collect();
         // by version, never by a listed name: a copy's name passes to another
@@ -1002,7 +1032,7 @@ impl Folder {
         let mut names: BTreeSet<String> = c.list().into_iter().map(|l| l.path).filter(|n| n.starts_with(prefix)).collect();
         for (file, k) in here.iter().filter(|(_, k)| k.app == app && k.kind != Kind::Sent) {
             let Some(name) = self.name_in(c.ring(), file).filter(|n| n.starts_with(prefix)) else { continue };
-            match k.kind == Kind::Text || c.heads_of(&name).iter().any(|v| !k.gone.contains(&v.id)) {
+            match (k.kind == Kind::Text && !k.removed_since(c, &name)) || c.heads_of(&name).iter().any(|v| !k.gone.contains(&v.id)) {
                 true => names.insert(name),
                 false => names.remove(&name),
             };
@@ -1020,6 +1050,7 @@ impl Folder {
         let c = &*copy()?;
         let text = |e: Error| e.to_string();
         let old = self.kept(&file).map_err(text)?;
+        let old = old.filter(|k| !k.removed_since(c, name));
         let waits = old.as_ref().filter(|k| k.kind == Kind::Text);
         let mine = waits.map(|k| (rules.decode)(&k.open(c.ring()).map_err(text)?.1).ok_or_else(|| "not a record this version reads".to_string())).transpose()?;
         let (base, over, now) = match waits.zip(mine) {
@@ -1039,7 +1070,15 @@ impl Folder {
                 (base, over, now)
             }
         };
-        let Some(new) = change(now.as_ref())? else { return Ok(now) };
+        let new = match change(now.as_ref())? {
+            Some(new) => new,
+            // what two devices left apart is written joined, once
+            None if !over.is_empty() => match now {
+                Some(now) => now,
+                None => return Ok(None),
+            },
+            None => return Ok(now),
+        };
         let bytes = (rules.encode)(&new);
         // the client is free: into storage at once, which writes only what
         // changed of a long record. Refused if the record moved on since the
@@ -1053,14 +1092,14 @@ impl Folder {
         old.gone.retain(|v| Some(*v) != base);
         old.gone.sort();
         old.gone.dedup();
-        self.keep(&file, app, name, &bytes, at, base, false, Some(old)).map_err(|e| e.to_string())?;
+        self.keep(&file, app, name, &bytes, at, base, How::Record, Some(old)).map_err(|e| e.to_string())?;
         Ok(Some(new))
     }
 }
 
 // time for storage to have it
 fn due(k: &Kept) -> bool {
-    let (pause, most) = if k.grows { (GROWS_PAUSE_MS, GROWS_MOST_MS) } else { (PAUSE_MS, MOST_MS) };
+    let (pause, most) = if k.how == How::Grows { (GROWS_PAUSE_MS, GROWS_MOST_MS) } else { (PAUSE_MS, MOST_MS) };
     let now = now_ms();
     now >= k.at.saturating_add(pause) || now >= k.since.saturating_add(most)
 }
@@ -1098,7 +1137,7 @@ impl Device {
                 break;
             }
         }
-        f.waits()
+        f.waits(None)
     }
 }
 
@@ -1199,6 +1238,12 @@ impl Saves {
     /// Works while locked
     pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved> {
         self.folder().remove(self.app, name, upto)
+    }
+
+    /// Whether this device's storage lacks something of this app's: until
+    /// then its own list and files are all there is. Asks no disk
+    pub fn waits(&self) -> bool {
+        self.folder().waits(Some(self.app))
     }
 
     /// What of this app's the boxes do not have yet, oldest first
@@ -1660,6 +1705,28 @@ mod tests {
     }
 
     #[test]
+    fn a_change_to_a_record_removed_elsewhere_brings_nothing_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        let f = at(&a);
+        change(&a, "one", "");
+        sent(&mut a);
+        b.sync().unwrap();
+        change(&a, "two", "");
+        b.delete("photos/marks").unwrap();
+        b.sync().unwrap();
+        a.sync().unwrap();
+        assert_eq!(f.read(&a, "photos", "photos/marks").unwrap(), None);
+        assert!(f.names(&a, "photos", "photos/").unwrap().is_empty());
+        sent(&mut a);
+        assert!(a.heads_of("photos/marks").is_empty() && !f.waits(None));
+        // changed again after, it goes on from the last there was (merged.rs)
+        assert_eq!(change(&a, "three", ""), "one three");
+        sent(&mut a);
+        assert_eq!(a.heads_of("photos/marks").len(), 1);
+    }
+
+    #[test]
     fn a_thousand_names_are_given_in_rounds_and_all_arrive() {
         let tmp = tempfile::tempdir().unwrap();
         let (mut a, _b) = two_devices(tmp.path());
@@ -1674,7 +1741,7 @@ mod tests {
         f.given(round);
         f.give(&mut a, true);
         assert_eq!(a.list().iter().filter(|l| l.path.starts_with("mail/n/")).count(), 1000);
-        assert!(!f.waits());
+        assert!(!f.waits(None));
     }
 
     #[test]

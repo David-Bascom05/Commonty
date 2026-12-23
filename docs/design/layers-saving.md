@@ -17,7 +17,8 @@ tests: `cargo test -p commonty-app-device --doc`.
 - One file that several devices change (a list, marks, settings): `update`, and
   `record` to read it. The record's type says how two sides are joined
   (`Mergeable`); what another device changed meanwhile is joined in, nothing is
-  refused.
+  refused. A change still waiting when another device removed the record goes
+  with it.
 - A log whose entries another device reads once: `grow`. An entry may be saved
   again until it is sent; after that the answer is `Sent`, and the text goes
   under the next name.
