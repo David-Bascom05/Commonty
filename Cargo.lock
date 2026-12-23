@@ -2444,9 +2444,8 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "commonty-music-core",
- "commonty-photos-core",
- "commonty-photos-store",
  "commonty-storage",
+ "hex",
  "serde",
  "serde_json",
  "tempfile",

@@ -9238,16 +9238,12 @@ rec {
             packageId = "commonty-music-core";
           }
           {
-            name = "commonty-photos-core";
-            packageId = "commonty-photos-core";
-          }
-          {
-            name = "commonty-photos-store";
-            packageId = "commonty-photos-store";
-          }
-          {
             name = "commonty-storage";
             packageId = "commonty-storage";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
           }
           {
             name = "serde";

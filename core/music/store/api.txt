@@ -129,7 +129,16 @@ crate: pub struct Fetched
 crate: pub struct Mine<'a>(pub &'a dyn Blobs)
 crate: pub struct Music
 crate: pub struct OfflineFile
-crate: pub use commonty_photos_store::Blobs
+crate: pub use commonty_storage::blobs::Blobs
+crate::fingerprint: impl Hasher
+crate::fingerprint: impl Hasher :: pub fn finish(&self) -> [u8; 32]
+crate::fingerprint: impl Hasher :: pub fn new(key: &[u8; 32]) -> Self
+crate::fingerprint: impl Hasher :: pub fn update(&mut self, bytes: &[u8])
+crate::fingerprint: pub fn text(fp: &[u8; 32]) -> String
+crate::fingerprint: pub struct Hasher(blake3::Hasher)
+crate::kept: pub const HEAD: usize
+crate::kept: pub fn head(kept: &[u8]) -> Result<(u8, u64), String>
+crate::kept: pub fn stored_head(len: u64, hash: &[u8; 32]) -> Vec<u8>
 crate::mine: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Repeat
 crate::mine: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Repeat :: All
 crate::mine: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Repeat :: Off

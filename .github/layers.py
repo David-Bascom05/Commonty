@@ -66,6 +66,7 @@ LAYERS = {
     "core/mail": "mail",
     "core/monty": "monty",
     "core/movies": "movies",
+    "core/music": "music",
     "core/pages": "pages",
     "core/passwords": "passwords",
     "core/photos": "photos",

@@ -141,7 +141,6 @@ THREADS = {
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
     "core/movies/convert/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
     "core/movies/convert/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
-    "core/photos/store/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
