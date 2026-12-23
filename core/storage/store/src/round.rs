@@ -1,41 +1,90 @@
 //! One repair round's asks of the other boxes, so that a round has an end
-//! whatever they do (docs/design/storage.md, Repair). A box that stops
-//! answering while the round runs is not asked again in it: each ask of one
-//! that has gone waits out the connection's time limits, 23 s in a house, and
-//! up to 6 minutes for one that takes the connection and never answers. After
-//! `Round::MOST` nobody is asked. What is not asked says so (boxes::NotAsked):
-//! no clock starts or runs by it, and nothing is rebuilt or dropped for it;
-//! the next round asks again.
-use crate::boxes::{not_asked, says_absent, unasked, PieceStore};
+//! whatever they do (docs/design/storage.md, Repair). An ask of a box that has
+//! gone waits out the connection's time limits, 23 s in a house; one of a box
+//! that takes the connection and never answers, up to 6 minutes. So a box
+//! that stops answering while the round runs, or that cost it a minute in
+//! vain, is not asked again in it: it is silent (`Away`), for all its pieces.
+//! After `Round::MOST`, the time lost to such boxes aside, nobody is asked
+//! (`Over`), which says nothing of anyone: the next round goes on there.
+use crate::boxes::{says_absent, PieceStore};
 use crate::recovery_list::ListRef;
 use std::io::{self, ErrorKind};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy)]
+type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
+
+#[derive(Clone)]
 pub struct Round {
-    end: Instant,
+    most: Duration,
+    clock: Clock,
+    // spent waiting on boxes that did not answer
+    vain: Arc<Mutex<Duration>>,
 }
 
 impl Round {
     // longer than a round that rebuilds full bundles over a slow line needs
     pub const MOST: Duration = Duration::from_secs(600);
+    // what one box may cost a round in vain before it is given up on
+    pub const VAIN: Duration = Duration::from_secs(60);
 
     pub fn new(most: Duration) -> Round {
-        Round { end: Instant::now() + most }
+        let start = Instant::now();
+        Round::timed(most, Arc::new(move || start.elapsed()))
+    }
+
+    /// On another clock, a test's, which began at 0
+    pub fn timed(most: Duration, clock: Clock) -> Round {
+        Round { most, clock, vain: Arc::default() }
+    }
+
+    fn over(&self) -> bool {
+        (self.clock)().saturating_sub(*self.vain.lock().unwrap_or_else(|e| e.into_inner())) >= self.most
     }
 
     /// `store`, another box's, as this round asks it
     pub fn watch(&self, store: Arc<dyn PieceStore>) -> Arc<dyn PieceStore> {
-        Arc::new(Watched { inner: store, end: self.end, gone: AtomicBool::new(false) })
+        Arc::new(Watched { inner: store, round: self.clone(), state: Mutex::default() })
     }
+}
+
+/// Asked in this round, and silent
+#[derive(Debug)]
+struct Away;
+/// Not asked: the round is over
+#[derive(Debug)]
+struct Over;
+impl std::fmt::Display for Away {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the box does not answer in this round")
+    }
+}
+impl std::fmt::Display for Over {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the round is over")
+    }
+}
+impl std::error::Error for Away {}
+impl std::error::Error for Over {}
+
+pub fn is_away(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|i| i.is::<Away>())
+}
+
+pub fn is_over(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|i| i.is::<Over>())
+}
+
+#[derive(Default)]
+struct State {
+    away: bool,
+    vain: Duration,
 }
 
 struct Watched {
     inner: Arc<dyn PieceStore>,
-    end: Instant,
-    gone: AtomicBool,
+    round: Round,
+    state: Mutex<State>,
 }
 
 // the box's own signed answer, whatever it says
@@ -44,19 +93,33 @@ fn answered(e: &io::Error) -> bool {
 }
 
 impl Watched {
-    fn ask<T>(&self, ask: impl FnOnce(&dyn PieceStore) -> io::Result<T>) -> io::Result<T> {
-        if self.gone.load(Ordering::SeqCst) {
-            return Err(unasked("the box went away during this round".into()));
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn ask<T>(&self, ask: impl Fn(&dyn PieceStore) -> io::Result<T>) -> io::Result<T> {
+        if self.state().away {
+            return Err(io::Error::new(ErrorKind::NotConnected, Away));
         }
-        if Instant::now() >= self.end {
-            return Err(unasked("the round is over".into()));
+        if self.round.over() {
+            return Err(io::Error::new(ErrorKind::TimedOut, Over));
         }
+        let from = (self.round.clock)();
         let r = ask(self.inner.as_ref());
-        // no answer to this: is the box there at all? One that is, is asked on
-        let lost = r.as_ref().is_err_and(|e| !answered(e) && !not_asked(e));
-        if lost && self.inner.free().is_err_and(|e| !answered(&e)) {
-            self.gone.store(true, Ordering::SeqCst);
-            return Err(unasked("the box went away during this round".into()));
+        if r.as_ref().map_or_else(answered, |_| true) {
+            return r;
+        }
+        // no answer to this: is the box there at all? Not asked after an ask
+        // that cost all it may
+        let took = || (self.round.clock)().saturating_sub(from);
+        let there = took() < Round::VAIN && self.inner.free().map_or_else(|e| answered(&e), |_| true);
+        let took = took();
+        *self.round.vain.lock().unwrap_or_else(|e| e.into_inner()) += took;
+        let mut state = self.state();
+        state.vain += took;
+        state.away = !there || state.vain >= Round::VAIN;
+        if state.away {
+            return Err(io::Error::new(ErrorKind::NotConnected, Away));
         }
         r
     }

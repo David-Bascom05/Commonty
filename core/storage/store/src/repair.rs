@@ -9,7 +9,7 @@ use crate::Error;
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::place::Place;
-use commonty_storage_core::repair::{give_way_to, plan, tasks_for, threshold, Report as Seen, LOST};
+use commonty_storage_core::repair::{give_way_to, plan, tasks_for, threshold, Report as Seen, LOST, URGENT_AFTER};
 use commonty_storage_core::throttle::{take, Bucket};
 use ed25519_dalek::{Signer, SigningKey};
 use std::collections::{BTreeMap, BTreeSet};
@@ -441,11 +441,13 @@ enum Word {
     Holds,
     // other bytes, or the box's own word that it holds none
     Lost,
-    // no answer, or a forged or unreadable one, or the relay's budget: lost
-    // only once the silence is long enough
+    // no answer to this, or a forged or unreadable one, or the relay's budget:
+    // lost only once the silence is long enough
     Silent,
-    // this box did not ask (boxes::NotAsked): what was known stands
-    NotAsked,
+    // the box answered for no piece in this round (round.rs): silent for all
+    Away,
+    // not asked, the round is over: no word
+    Over,
 }
 
 // only the store's own word that it holds no such piece; a forged or
@@ -454,8 +456,10 @@ enum Word {
 fn no_answer(e: &std::io::Error) -> Word {
     if crate::boxes::says_absent(e) {
         Word::Lost
-    } else if crate::boxes::not_asked(e) {
-        Word::NotAsked
+    } else if crate::round::is_away(e) {
+        Word::Away
+    } else if crate::round::is_over(e) {
+        Word::Over
     } else {
         Word::Silent
     }
@@ -654,6 +658,7 @@ pub struct Quiet {
 // a holder not asked about for this long has gone (rebuilt elsewhere, or its
 // stripe deleted): its clock is dropped
 const QUIET_FORGOTTEN: u64 = 4 * WEEK;
+const HOUR: u64 = 3600;
 const QUIET_MAX_FILE: u64 = 16 << 20;
 
 impl Default for Quiet {
@@ -696,10 +701,21 @@ impl Quiet {
         now.saturating_sub(e.0).saturating_mul(self.scale)
     }
 
-    // not asked now: as long as it was when last asked
-    fn standing(&self, key: &str) -> u64 {
-        let m = self.since.lock().unwrap_or_else(|e| e.into_inner());
-        m.get(key).map_or(0, |(first, last)| last.saturating_sub(*first).saturating_mul(self.scale))
+    // the same for a box that served nothing in this round, of all it holds
+    // for this owner. It is asked every round, so a clock that stood for an
+    // hour is of another silence, and starts again
+    fn away(&self, key: String, now: u64) -> u64 {
+        {
+            let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+            if m.get(&key).is_some_and(|(_, last)| now.saturating_sub(*last).saturating_mul(self.scale) > HOUR) {
+                m.remove(&key);
+            }
+        }
+        self.unanswered(key, now)
+    }
+
+    fn box_key(owner: &[u8], place: u64) -> String {
+        format!("{}/{place}", hex(owner))
     }
 
     // the holder answered for its piece (it serves it, or said it is gone)
@@ -924,20 +940,26 @@ pub fn run_box_batch(
     if selected.is_empty() && !page.is_empty() {
         return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "scrub stripe exceeds remaining read budget"));
     }
-    let complete = done && selected.len() == page.len();
-    let next = selected.last().cloned().unwrap_or_else(|| after.to_owned());
-    Ok((run_box_names(fleet, me, owner, silence, h, &selected), next, complete, estimated, selected.len()))
+    let (mut report, looked) = run_box_names(fleet, me, owner, silence, h, &selected);
+    // the round was over before the rest: they wait for the next, which goes
+    // on there
+    report.waiting += selected.len() - looked;
+    let complete = done && looked == page.len();
+    let next = looked.checked_sub(1).and_then(|i| selected.get(i)).cloned().unwrap_or_else(|| after.to_owned());
+    Ok((report, next, complete, estimated, looked))
 }
 
 fn run_box_names(
     fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
     h: &Helpers, names: &[String],
-) -> Report {
+) -> (Report, usize) {
     let (arbiter, now, quiet) = (h.arbiter, h.now, h.quiet);
     let mut report = Report::default();
     let Some(mine) = fleet.stores[me].clone() else {
-        return report;
+        return (report, names.len());
     };
+    // the places, without the boxes that do not answer in this round
+    let mut places = fleet.places.clone();
     let my_place = fleet.places[me].id;
     // the owner's account goes with every record sent, so a sibling that has
     // not seen it yet can check the record's signer
@@ -950,7 +972,7 @@ fn run_box_names(
             }
         }
     };
-    for listed in names {
+    for (at, listed) in names.iter().enumerate() {
         let Some(named) = parse_stripe_name(listed) else {
             continue;
         };
@@ -1042,10 +1064,8 @@ fn run_box_names(
             continue;
         }
         let mut seen: Vec<Seen> = Vec::new();
-        // the holders that answered for their piece now; `seen` has those not
-        // asked as alive too, so that nothing is planned against them
-        let mut heard: Vec<Holder> = Vec::new();
-        let mut not_asked = false;
+        let mut skipped = false;
+        let mut over = false;
         let spots = h.spots;
         for h in &st.holders {
             let report_for = match fleet.store(h.place) {
@@ -1063,16 +1083,25 @@ fn run_box_names(
                     // silent for this piece: its own clock, which the box
                     // being up does not stop
                     let key = Quiet::key(&owner.owner, h.place, &st, h.piece as u32);
+                    let whole = Quiet::box_key(&owner.owner, h.place);
+                    if matches!(present, Word::Holds | Word::Lost) && h.place != my_place {
+                        quiet.answered(&whole);
+                    }
                     let silent_for = match present {
-                        Word::Holds => { quiet.answered(&key); heard.push(*h); 0 }
+                        Word::Holds => { quiet.answered(&key); 0 }
                         Word::Lost => { quiet.answered(&key); LOST }
                         Word::Silent => silence(h.place).max(quiet.unanswered(key, now)),
-                        Word::NotAsked => quiet.standing(&key),
+                        Word::Away => {
+                            places.iter_mut().filter(|p| p.id == h.place).for_each(|p| p.up = false);
+                            let s = silence(h.place).max(quiet.away(whole, now));
+                            skipped |= s < URGENT_AFTER;
+                            s
+                        }
+                        Word::Over => { over = true; 0 }
                     };
-                    not_asked |= present == Word::NotAsked;
                     Seen {
                         holder: *h,
-                        alive: present == Word::Holds || (present == Word::NotAsked && silent_for == 0),
+                        alive: present == Word::Holds,
                         silent_for,
                     }
                 }
@@ -1084,6 +1113,13 @@ fn run_box_names(
             };
             seen.push(report_for);
         }
+        // nothing is known of this stripe now; one that alone takes a round's
+        // time is passed, so it does not hold up the rest for good
+        if over {
+            report.stripes -= 1;
+            report.waiting += (at == 0) as usize;
+            return (report, at.max(1));
+        }
         let alive = (0..st.n() as u64)
             .filter(|i| seen.iter().any(|x| x.alive && x.holder.piece == *i))
             .count();
@@ -1091,7 +1127,7 @@ fn run_box_names(
         report.missing_pieces += lack;
         report.short_stripes += (lack > 0) as usize;
         let size = (piece::header_size_for(st.piece_len) as u64).saturating_add(st.piece_len);
-        let Some(p) = plan(st.k as u64, st.m as u64, &seen, &fleet.places, size, &[]) else {
+        let Some(p) = plan(st.k as u64, st.m as u64, &seen, &places, size, &[]) else {
             continue;
         };
         // A box that came back still holds what was rebuilt elsewhere while it
@@ -1103,21 +1139,19 @@ fn run_box_names(
         // copy but the newest one): a box with nothing else of the stripe may
         // take the piece. The double itself is not touched: should the newest
         // copy die, it is the piece
-        let crowded = !not_asked && p.no_room > 0 && !p.remove.is_empty();
+        let crowded = p.no_room > 0 && !p.remove.is_empty();
         let p = if crowded {
             let single: Vec<Seen> = seen.iter().copied().filter(|r| !p.remove.contains(&r.holder)).collect();
-            plan(st.k as u64, st.m as u64, &single, &fleet.places, size, &[]).unwrap_or(p)
+            plan(st.k as u64, st.m as u64, &single, &places, size, &[]).unwrap_or(p)
         } else {
             p
         };
         report.waiting += p.waiting.len();
-        report.no_room += if not_asked { 0 } else { p.no_room as usize };
+        report.no_room += p.no_room as usize;
         if p.stuck {
             report.stuck += 1;
         }
-        // with a holder not asked this round whose turn it is may look
-        // different here than to the others: left to the next round
-        let mut tasks = if not_asked { Vec::new() } else { tasks_for(&p, my_place) };
+        let mut tasks = tasks_for(&p, my_place);
         if crowded {
             // the box whose turn it is may be of 0.46, which finds no room and
             // does nothing: after twice the wait any other holder does it, one
@@ -1125,6 +1159,11 @@ fn run_box_names(
             let since = |piece: u64| seen.iter().filter(|r| r.holder.piece == piece).map(|r| r.silent_for).min().unwrap_or(LOST);
             let late = threshold(p.spare).saturating_mul(2);
             tasks.extend(p.tasks.iter().filter(|t| t.repairer != my_place && t.target != my_place && since(t.piece) >= late));
+        }
+        // a holder that went just now may still answer the others, for whom
+        // the turns are other ones: left to the round that finds it gone
+        if skipped {
+            tasks.clear();
         }
         if !tasks.is_empty() {
             // Admission precedes all full-piece reads and decode work. Keep
@@ -1239,7 +1278,11 @@ fn run_box_names(
             .filter(|s| !s.alive && s.silent_for == LOST && fleet.store(s.holder.place).is_some())
             .map(|s| s.holder)
             .collect();
-        let alive_pieces: BTreeSet<u64> = heard.iter().map(|h| h.piece).collect();
+        let alive_pieces: BTreeSet<u64> = seen
+            .iter()
+            .filter(|s| s.alive)
+            .map(|s| s.holder.piece)
+            .collect();
         let all = st.holders.clone();
         st.holders.retain(|h| {
             let replaced = alive_pieces.contains(&h.piece)
@@ -1276,7 +1319,7 @@ fn run_box_names(
             }
         }
     }
-    report
+    (report, names.len())
 }
 
 // every piece of a stripe, rebuilt from any k good ones the siblings hold
@@ -1427,7 +1470,6 @@ mod tests {
         }
         assert_eq!(block_state(&Answers(|| absent("p")), "p", size, &h, 0), Word::Lost);
         assert_eq!(block_state(&Answers(|| std::io::ErrorKind::WouldBlock.into()), "p", size, &h, 0), Word::Silent, "the relay's budget");
-        assert_eq!(block_state(&Answers(|| crate::boxes::unasked("the round is over".into())), "p", size, &h, 0), Word::NotAsked);
     }
 
     // a holder that stays silent is rebuilt once its silence passes the

@@ -6,39 +6,63 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::round::Round;
-use commonty_storage::repair::{run_box, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle};
+use commonty_storage::repair::{run_box, run_box_batch, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle, WEEK};
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::repair::{RELAXED_AFTER, URGENT_AFTER};
 use std::io;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
 
-// a box as another reaches it: gone after `answers` more answers, and how
-// often it was asked since. One that hangs takes `hang` to not answer, and
-// may still say how much room it has
+#[derive(Clone, Default)]
+struct Clock(Arc<Mutex<Duration>>);
+impl Clock {
+    fn pass(&self, d: Duration) { *self.0.lock().unwrap() += d; }
+    fn at(&self) -> Duration { *self.0.lock().unwrap() }
+    fn round(&self) -> Round {
+        let (c, start) = (self.clone(), self.at());
+        Round::timed(Round::MOST, Arc::new(move || c.at() - start))
+    }
+}
+
+// what an ask takes of a box that has gone, and at most of one that takes
+// the connection and never answers (link.rs, noise.rs, the relay)
+const GONE: Duration = Duration::from_secs(23);
+const HANG: Duration = Duration::from_secs(360);
+
+// a box as another reaches it: each answer takes `takes`, and after `answers`
+// of them each ask takes `hang` and has none. It may still say how much room
+// it has. `asked` counts the asks in vain, `heard` the pieces it answered for
 struct Way {
     to: Arc<MemStore>,
-    answers: AtomicUsize,
-    in_vain: AtomicUsize,
+    clock: Clock,
+    takes: Duration,
     hang: Duration,
     says_free: bool,
+    answers: AtomicUsize,
+    in_vain: AtomicUsize,
+    heard: Mutex<BTreeSet<String>>,
 }
 
 impl Way {
-    fn to(b: &Arc<MemStore>, answers: usize) -> Way {
-        Way { to: b.clone(), answers: answers.into(), in_vain: 0.into(), hang: Duration::ZERO, says_free: false }
+    fn to(w: &World, b: usize, answers: usize, hang: Duration) -> Way {
+        Way {
+            to: w.boxes[b].clone(), clock: w.clock.clone(), takes: Duration::ZERO, hang, says_free: false,
+            answers: answers.into(), in_vain: 0.into(), heard: Mutex::default(),
+        }
     }
 
     fn asked(&self) -> io::Result<&MemStore> {
         if self.answers.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)).is_err() {
             self.in_vain.fetch_add(1, SeqCst);
-            std::thread::sleep(self.hang);
+            self.clock.pass(self.hang);
             return Err(io::Error::new(io::ErrorKind::TimedOut, "no connection"));
         }
+        self.clock.pass(self.takes);
         Ok(&self.to)
     }
 }
@@ -46,7 +70,11 @@ impl Way {
 impl PieceStore for Way {
     fn put(&self, n: &str, b: &[u8]) -> io::Result<()> { self.asked()?.put(n, b) }
     fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.asked()?.get(n) }
-    fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> { self.asked()?.get_range(n, o, l) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> {
+        let to = self.asked()?;
+        self.heard.lock().unwrap().insert(n.to_string());
+        to.get_range(n, o, l)
+    }
     fn exists(&self, n: &str) -> io::Result<bool> { self.asked()?.exists(n) }
     fn delete(&self, n: &str) -> io::Result<()> { self.asked()?.delete(n) }
     fn list(&self, p: &str) -> io::Result<Vec<String>> { self.asked()?.list(p) }
@@ -61,6 +89,7 @@ impl PieceStore for Way {
 const STRIPES: u32 = 20;
 
 struct World {
+    clock: Clock,
     _dir: TempDir,
     c: Client,
     boxes: Vec<Arc<MemStore>>,
@@ -71,13 +100,17 @@ struct World {
 
 // four boxes, 2+1: every stripe on boxes 1, 2 and 3
 fn world() -> World {
+    world_of(STRIPES)
+}
+
+fn world_of(stripes: u32) -> World {
     let dir = TempDir::new().unwrap();
     let (mut c, _) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
     let boxes: Vec<_> = (0..4).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
     for (i, s) in boxes.iter().enumerate() {
         c.attach(i as u64 + 1, &format!("r{i}"), &format!("h{i}"), &format!("b{i}"), s.clone());
     }
-    for x in 0..STRIPES {
+    for x in 0..stripes {
         let data: Vec<u8> = x.to_le_bytes().repeat(100);
         let bundle = *blake3::hash(&data).as_bytes();
         let (len, pieces) = erasure::split(&data, 2, 1).unwrap();
@@ -97,15 +130,18 @@ fn world() -> World {
             s.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
         }
     }
-    World { _dir: dir, c, boxes, arbiter: LocalArbiter::from_seed([5; 32]), throttle: Throttle::new(1 << 30), quiet: Quiet::default() }
+    World { clock: Clock::default(), _dir: dir, c, boxes, arbiter: LocalArbiter::from_seed([5; 32]), throttle: Throttle::new(1 << 30), quiet: Quiet::default() }
 }
 
+type Ways<'a> = &'a [(u64, &'a Arc<Way>)];
+
 impl World {
-    // a round of the box at `me`, with these ways to others in place of
-    // theirs, for `most`; `silent` for how long box 1 has been
-    fn round(&self, me: u64, now: u64, ways: &[(u64, &Arc<Way>)], silent: u64, most: Duration) -> Report {
+    // the round of the box at `me` from `after`, as the service runs it, with
+    // these ways to others in place of theirs; `silent` for how long box 1
+    // was at its start. Its report, and how many stripes it looked at
+    fn page(&self, me: u64, now: u64, ways: Ways, silent: u64, after: &mut String, limit: usize) -> (Report, usize) {
         let mut fleet: Fleet = self.c.fleet();
-        let asks = Round::new(most);
+        let asks = self.clock.round();
         for (p, s) in fleet.places.iter_mut().zip(&mut fleet.stores).filter(|(p, _)| p.id != me) {
             if let Some((_, w)) = ways.iter().find(|(id, _)| *id == p.id) {
                 *s = Some((*w).clone());
@@ -114,43 +150,56 @@ impl World {
             *s = s.take().map(|s| asks.watch(s));
         }
         let h = Helpers {
-            spots: 0, arbiter: &self.arbiter, throttle: &self.throttle, now, full: FullCheck::ALWAYS, quiet: &self.quiet,
+            spots: 0, arbiter: &self.arbiter, throttle: &self.throttle, now, full: FullCheck { since: now, every: WEEK }, quiet: &self.quiet,
         };
         let me = fleet.places.iter().position(|p| p.id == me).unwrap();
-        run_box(&fleet, me, &self.c.signers(), &|p| if p == 1 { silent } else { 0 }, &h)
+        let silence = |p| if p == 1 { silent } else { 0 };
+        let (r, next, done, _, looked) = run_box_batch(&fleet, me, &self.c.signers(), &silence, &h, after, limit, u64::MAX).unwrap();
+        *after = if done { String::new() } else { next };
+        (r, looked)
+    }
+
+    fn round(&self, me: u64, now: u64, ways: Ways, silent: u64) -> Report {
+        self.page(me, now, ways, silent, &mut String::new(), 32).0
+    }
+
+    fn copies(&self, b: usize) -> usize {
+        self.boxes[b].list("pieces/").unwrap().len()
     }
 }
 
-const LONG: Duration = Duration::from_secs(60);
+const T: u64 = 1_000_000;
 
 #[test]
 fn a_box_that_goes_during_a_round_is_not_asked_for_every_stripe() {
     // at once, and after some stripes
     for answers in [0, 17] {
         let w = world();
-        let way = Arc::new(Way::to(&w.boxes[0], answers));
-        let r = w.round(2, 1_000_000, &[(1, &way)], 0, LONG);
-        assert_eq!((r.stripes, r.rebuilt, r.stuck, r.no_room, r.missing_pieces), (STRIPES as usize, 0, 0, 0, 0), "{r:?}");
+        let way = Arc::new(Way::to(&w, 0, answers, GONE));
+        let r = w.round(2, T, &[(1, &way)], 0);
+        assert_eq!((r.stripes, r.rebuilt, r.stuck, r.no_room), (STRIPES as usize, 0, 0, 0), "{r:?}");
         // the ask that failed, and whether it is there at all
         assert_eq!(way.in_vain.load(SeqCst), 2);
         // its pieces are due when they were due before, and no sooner
-        assert_eq!(w.round(2, 1_000_010, &[], URGENT_AFTER - 1, LONG).rebuilt, 0);
-        assert!(w.round(2, 1_000_020, &[], URGENT_AFTER, LONG).rebuilt > 0);
+        assert_eq!(w.round(2, T + 10, &[], URGENT_AFTER - 1).rebuilt, 0);
+        assert!(w.round(2, T + 20, &[], URGENT_AFTER).rebuilt > 0);
     }
 }
 
-// Back in the same round: nothing but that round is lost by it. However
-// long until its stripes are looked at again, one more answer missed then is
-// the first
+// Back in the same round: nothing but that round is lost by it, however long
+// until the box misses an answer again
 #[test]
 fn a_box_that_restarts_during_a_round_loses_only_the_round() {
-    let w = world();
-    w.round(2, 1_000_000, &[(1, &Arc::new(Way::to(&w.boxes[0], 17)))], 0, LONG);
-    let flaky = Way { says_free: true, ..Way::to(&w.boxes[0], 0) };
-    let r = w.round(2, 1_000_000 + 10 * RELAXED_AFTER, &[(1, &Arc::new(flaky))], 0, LONG);
-    assert_eq!(r.rebuilt, 0, "{r:?}");
-    let r = w.round(2, 1_000_300 + 10 * RELAXED_AFTER, &[], 0, LONG);
-    assert_eq!((r.rebuilt, r.missing_pieces, r.waiting), (0, 0, 0), "{r:?}");
+    for answers in [0, 17] {
+        for later in [URGENT_AFTER, 10 * RELAXED_AFTER] {
+            let w = world();
+            w.round(2, T, &[(1, &Arc::new(Way::to(&w, 0, answers, GONE)))], 0);
+            let r = w.round(2, T + 300, &[], 0);
+            assert_eq!((r.rebuilt, r.missing_pieces, r.waiting), (0, 0, 0), "{r:?}");
+            let r = w.round(2, T + later, &[(1, &Arc::new(Way::to(&w, 0, answers, GONE)))], 0);
+            assert_eq!(r.rebuilt, 0, "{r:?}");
+        }
+    }
 }
 
 // Box 1 is lost and its pieces are due, turns shared by boxes 2 and 3. Box 3
@@ -158,36 +207,96 @@ fn a_box_that_restarts_during_a_round_loses_only_the_round() {
 #[test]
 fn a_box_away_for_one_round_keeps_its_turns() {
     let w = world();
-    let r = w.round(2, 1_000_000, &[(3, &Arc::new(Way::to(&w.boxes[2], 0)))], URGENT_AFTER, LONG);
+    let r = w.round(2, T, &[(3, &Arc::new(Way::to(&w, 2, 0, GONE)))], URGENT_AFTER);
     assert_eq!(r.rebuilt, 0, "{r:?}");
     let mut by = [0, 0];
-    for now in [1_000_001, 1_000_002] {
+    for now in [T + 1, T + 2] {
         for me in [2, 3] {
-            let r = w.round(me, now, &[], URGENT_AFTER, LONG);
+            let r = w.round(me, now, &[], URGENT_AFTER);
             assert_eq!(r.lease_refused, 0, "{r:?}");
             by[me as usize - 2] += r.rebuilt;
         }
     }
     assert_eq!(by[0] + by[1], STRIPES as usize, "{by:?}: once each");
-    assert_eq!(w.boxes[3].list("pieces/").unwrap().len(), STRIPES as usize);
+    assert_eq!(w.copies(3), STRIPES as usize);
 }
 
-// The others take every connection and answer nothing: the round ends all
-// the same, after its time and the ask it is in, and the next one works
+// The others take every connection and answer nothing, or answer everything
+// so late that it is as good as nothing: the round ends in time, and the
+// next one works
 #[test]
 fn a_round_ends_whatever_the_others_do() {
-    let hang = Duration::from_millis(100);
-    for says_free in [false, true] {
+    for (says_free, answers) in [(false, 0), (true, 0), (false, 5), (false, usize::MAX)] {
         let w = world();
-        let ways: Vec<Arc<Way>> = [0, 2, 3].iter().map(|i| Arc::new(Way { hang, says_free, ..Way::to(&w.boxes[*i], 5) })).collect();
-        let r = w.round(2, 1_000_000, &[(1, &ways[0]), (3, &ways[1]), (4, &ways[2])], 0, 5 * hang);
-        assert_eq!((r.stripes, r.rebuilt), (STRIPES as usize, 0), "{r:?}");
-        // each vain ask took `hang` of its time, one after the other
-        let vain: usize = ways.iter().map(|w| w.in_vain.load(SeqCst)).sum();
-        assert!(vain <= if says_free { 5 + 1 } else { 2 * 3 }, "{vain} asks in vain");
-        let r = w.round(2, 1_000_300, &[], 0, LONG);
+        let ways = [0, 2, 3].map(|i| Arc::new(Way { says_free, takes: HANG, ..Way::to(&w, i, answers, HANG) }));
+        let r = w.round(2, T, &[(1, &ways[0]), (3, &ways[1]), (4, &ways[2])], 0);
+        assert_eq!(r.rebuilt, 0, "{r:?}");
+        // the round, 10 minutes; 7 for each other box, and one last answer
+        let most = Round::MOST + 3 * (Round::VAIN + HANG) + HANG;
+        assert!(w.clock.at() <= most, "{:?}, at most {most:?}", w.clock.at());
+        let r = w.round(2, T + 300, &[], 0);
         assert_eq!((r.rebuilt, r.missing_pieces, r.waiting), (0, 0, 0), "{r:?}");
     }
+}
+
+// A dying disk: the box says how much room it has at every start and hangs
+// on every piece. Served nothing for that long, it counts as gone; its pieces
+// come back, and none is given to it
+#[test]
+fn a_box_that_answers_but_serves_no_piece_is_gone_in_time() {
+    // more than a round looks at
+    let w = world_of(80);
+    let mut after = [String::new(), String::new()];
+    let mut now = T;
+    while w.copies(3) < 80 {
+        assert!(now < T + 2 * RELAXED_AFTER, "{} of 80 rebuilt", w.copies(3));
+        for (i, me) in [2, 3].into_iter().enumerate() {
+            let way = Arc::new(Way { says_free: true, ..Way::to(&w, 0, 0, HANG) });
+            let (r, looked) = w.page(me, now, &[(1, &way)], 0, &mut after[i], 32);
+            assert!(r.rebuilt == 0 || now >= T + URGENT_AFTER, "rebuilt after {} s", now - T);
+            assert!(looked > 0 && way.in_vain.load(SeqCst) == 1);
+        }
+        now += 300;
+    }
+    assert_eq!((w.copies(0), w.copies(3)), (80, 80));
+}
+
+// More stripes than a round gets to, beside a box that hangs: the next goes
+// on where it stopped, each is looked at in its turn, and those it did not
+// get to are waiting
+#[test]
+fn a_round_cut_short_goes_on_where_it_stopped() {
+    let w = world_of(70);
+    // 3 asks a stripe, a minute each: a few stripes in ten minutes
+    let well = Arc::new(Way { takes: Duration::from_secs(60), ..Way::to(&w, 2, usize::MAX, HANG) });
+    let mut after = String::new();
+    let (mut looked, mut rounds) = (0, 0);
+    while looked < 70 {
+        rounds += 1;
+        let hangs = Arc::new(Way { says_free: true, ..Way::to(&w, 0, 0, HANG) });
+        let (r, n) = w.page(2, T, &[(1, &hangs), (3, &well)], 0, &mut after, 32);
+        assert!((2..32).contains(&n), "{n} stripes");
+        assert_eq!(r.stripes, n);
+        // those left, and in each looked at the piece of the box that hangs
+        assert_eq!(r.waiting, 32.min(70 - looked), "{r:?}");
+        looked += n;
+        assert_eq!(after.is_empty(), looked == 70);
+        assert!(well.heard.lock().unwrap().len() >= looked, "passed one over");
+    }
+    assert_eq!((looked, well.heard.lock().unwrap().len()), (70, 70));
+    assert!(rounds > 3, "{rounds}");
+}
+
+// Two that hang cost the round one ask each, and none of its own time: every
+// stripe is looked at with the box that is well
+#[test]
+fn boxes_that_hang_do_not_use_up_the_time_of_the_others() {
+    let w = world_of(32);
+    let hangs = [0, 3].map(|b| Arc::new(Way { says_free: true, ..Way::to(&w, b, 0, HANG) }));
+    let well = Arc::new(Way { takes: Duration::from_secs(5), ..Way::to(&w, 2, usize::MAX, HANG) });
+    let (_, n) = w.page(2, T, &[(1, &hangs[0]), (3, &well), (4, &hangs[1])], 0, &mut String::new(), 32);
+    assert_eq!((n, well.heard.lock().unwrap().len()), (32, 32));
+    assert!(hangs.iter().all(|w| w.in_vain.load(SeqCst) <= 1), "asked on and on");
 }
 
 // One answer that does not come says nothing of the box while it answers
@@ -216,7 +325,7 @@ fn a_box_that_misses_one_answer_is_asked_on() {
     let once = Arc::new(Once(w.boxes[0].clone(), 0.into()));
     let mut fleet = w.c.fleet();
     let at = fleet.places.iter().position(|p| p.id == 1).unwrap();
-    fleet.stores[at] = Some(Round::new(LONG).watch(once.clone()));
+    fleet.stores[at] = Some(Round::new(Round::MOST).watch(once.clone()));
     let me = fleet.places.iter().position(|p| p.id == 2).unwrap();
     let h = Helpers { spots: 0, arbiter: &w.arbiter, throttle: &w.throttle, now: 1_000_000, full: FullCheck::ALWAYS, quiet: &w.quiet };
     let r = run_box(&fleet, me, &w.c.signers(), &|_| 0, &h);
