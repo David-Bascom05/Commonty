@@ -26,6 +26,7 @@ pub mod plans;
 pub mod played;
 pub mod privnet;
 pub mod reads;
+pub mod send;
 pub mod shared;
 pub mod signin;
 
@@ -38,8 +39,12 @@ pub mod thread_cpu;
 #[cfg(all(test, unix))]
 mod e2e;
 #[cfg(all(test, unix))]
+mod e2e_adding;
+#[cfg(all(test, unix))]
 mod e2e_recovery;
 #[cfg(all(test, unix))]
 mod e2e_close;
 #[cfg(all(test, unix))]
 mod e2e_homes;
+#[cfg(all(test, unix))]
+mod e2e_unlock;

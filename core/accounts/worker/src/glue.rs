@@ -154,6 +154,53 @@ impl Users {
         }).await
     }
 
+    // once a day: the rows of things never saved go (content.rs, sweep)
+    async fn sweep(&self, now: u64) -> Result<()> {
+        use crate::content::{READERS, REFS, STORED, SWEPT, UNSAVED};
+        if !self.service.borrow_mut().as_mut().is_some_and(|s| s.content.look(now)) {
+            return Ok(());
+        }
+        let version = self.env.var("VERSION").map(|v| v.to_string()).unwrap_or_default();
+        let stored = self.state.storage().get::<String>(SWEPT).await?;
+        match crate::content::sweep_due(stored.as_deref(), &version, now) {
+            crate::content::Due::No => return Ok(()),
+            crate::content::Due::Later(value) => return self.state.storage().put(SWEPT, value).await,
+            crate::content::Due::Now => {}
+        }
+        // every key, a page at a time: of the values only the lists' are kept
+        let mut rows = std::collections::BTreeMap::new();
+        for prefix in [STORED, READERS, REFS, UNSAVED] {
+            let mut end = prefix.to_string();
+            end.push('\u{10ffff}');
+            let mut start = prefix.to_string();
+            loop {
+                let map = self.state.storage().list_with_options(ListOptions::new().start(&start).end(&end).limit(256)).await?;
+                let mut got = 0;
+                for key in map.keys() {
+                    let key = key?;
+                    let k = key.as_string().ok_or_else(|| Error::RustError("a key is not text".into()))?;
+                    let v = if prefix == UNSAVED { map.get(&key).as_string().unwrap_or_default() } else { String::new() };
+                    start = format!("{k}\0");
+                    rows.insert(k, v);
+                    got += 1;
+                }
+                if got < 256 {
+                    break;
+                }
+            }
+        }
+        let (writes, done) = crate::content::sweep(&rows, &version, now);
+        console_log!("content sweep: {done:?}");
+        if let Some(s) = self.service.borrow_mut().as_mut() {
+            s.content.swept(&writes);
+        }
+        if let Err(e) = self.store(writes).await {
+            *self.service.borrow_mut() = None;
+            return Err(e);
+        }
+        Ok(())
+    }
+
     // what is due for the mail Worker, sent now; the alarm for what waits
     async fn send_mail(&self) -> Result<()> {
         let Ok(mail) = self.env.service("MAIL") else {
@@ -324,8 +371,8 @@ impl DurableObject for Users {
             if reply.need.is_empty() && reply.list.is_none() {
                 break;
             }
-            if tries >= 3 {
-                reply = crate::service::Reply::error(503, "busy: try again");
+            if tries >= crate::service::MOST_ASKS {
+                reply = crate::service::Reply::asked_too_much();
                 break;
             }
             tries += 1;
@@ -374,6 +421,12 @@ impl DurableObject for Users {
         if let Err(e) = self.send_mail().await {
             console_error!("the mail Worker: {e}");
         }
+        // after the answer's own writes, which the sweep then sees
+        if url.path().starts_with("/v1/content/") {
+            if let Err(e) = self.sweep(now).await {
+                console_error!("the content sweep: {e}");
+            }
+        }
         let body = match &reply.page {
             Some(p) => self.page(p).await?,
             None => reply.body,
@@ -385,6 +438,9 @@ impl DurableObject for Users {
             }
         } else {
             headers.set("content-type", "application/json")?;
+        }
+        if let Some(wait) = reply.retry_after {
+            headers.set("Retry-After", &wait.to_string())?;
         }
         Ok(Response::ok(body)?
             .with_status(reply.status)

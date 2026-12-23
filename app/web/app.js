@@ -29,6 +29,7 @@ import * as imageScreens from "./screens/images/images.js";
 import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
+import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
 import { screenOn, onApps, settingsChanged } from "./apps.js";
 import { askCrash } from "./crash.js";
@@ -47,7 +48,7 @@ export let status = null;
 // placeholder, sub (or sub(params)), render(params) -> element, leave(),
 // back(), onSearch(text) for a search of its own }
 const screens = {
-  login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
+  welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
   locked: signin.locked,
   home: home.home, search: home.search,
@@ -64,6 +65,7 @@ const screens = {
   ...org.screens,
   ...photosScreens.screens,
   ...moviesScreens.screens,
+  ...passwordsScreens.screens,
 };
 
 let current = null;
@@ -135,7 +137,7 @@ function settle() {
     if (at === "gate") return;
     if (s.joining) go("approve");
     else if (s.holding) go("pickName", { name: s.holding.name });
-    else go("login");
+    else go(s.canScan ? "welcome" : "login");
   } else if (!s.unlocked) {
     // signing in another way to set this device up again
     if (at === "gate" && current.params?.again) return;
@@ -180,17 +182,31 @@ async function readStatus() {
 
 export async function refresh() {
   const read = await readStatus();
-  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder };
+  const before = { apps: status?.settings?.apps, order: status?.settings?.homeOrder, passwords: status?.settings?.passwords };
+  const account = status?.unlocked ? JSON.stringify(status.account ?? null) : null;
   status = read;
-  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder });
+  settingsChanged(before, { apps: status.settings?.apps, order: status.settings?.homeOrder, passwords: status.settings?.passwords });
   if (status.unlocked) loadSpaces();
   settle();
   renderBanner();
   offline = Boolean(status.offline);
   renderOffline();
+  if (account !== null && status.unlocked) accountRead(account);
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   return status;
 }
+
+// the account read otherwise than before (learnt behind an unlock, or changed
+// on another device): Home draws it, and Settings when its tabs come with it,
+// never over a form being filled
+function accountRead(was) {
+  if (JSON.stringify(status.account ?? null) === was) return;
+  const came = (was === "null") !== !status.account;
+  if (current?.name === "home" || (came && current?.name === "settings")) go(current.name, current.params);
+}
+
+// the users service answered after an unlock it had not
+window.addEventListener("commonty-account", () => { refresh().catch(fail); });
 
 // a service does not answer: the app says when, and when it is back
 let offline = false;
@@ -401,8 +417,21 @@ setInterval(async () => {
   const was = status?.unlocked;
   const now = await readStatus();
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
+    || Boolean(now.account) !== Boolean(status?.account)
     || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();
 }, 15000);
 
-refresh().then(agentChanged).catch(fail);
+// the app opened by a signed-in device's code (a camera app read it): a new
+// device goes straight on with it
+async function openedByCode() {
+  let code = null;
+  try { code = await invoke("opened_code"); } catch { return; }
+  if (!code || !status) return;
+  if (status.setUp) { toast("This device is already signed in. Use that code on a new device.", "long"); return; }
+  try { await signin.addThis(code, null, false); }
+  catch (e) { go("typeCode"); fail(e); }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByCode(); });
+
+refresh().then(agentChanged).then(openedByCode).catch(fail);

@@ -31,10 +31,11 @@ dependency, (t) target-specific.
 | Dependency | Used by | For | Verdict |
 |---|---|---|---|
 | ab_glyph | photos-render | filling glyph outlines for text drawn into pictures | **Keep**, at 0.2.33 (0.2.32 brought the yanked owned_ttf_parser 0.25.1) |
+| aes 0.9, cbc 0.2 | passwords | AES-256-CBC, the cipher of Bitwarden's EncString type 2, which the Bitwarden apps require | **Keep**: crypto; approved by David 2026-12-20 (docs/design/passwords.md); the 0.9 generation rsa 0.10 is on |
 | aes-gcm 0.10 | feed, mail | AES-GCM sealing | **Keep**: crypto |
 | ammonia | app-core | sanitising mail HTML before it is shown | **Keep**: untrusted-input parser, XSS |
 | anyhow | cli (24 files) | error context in the admin's command | **Keep** |
-| argon2 | accounts-worker, app-keystore | password hashing | **Keep**: crypto |
+| argon2 | accounts-worker, app-keystore, passwords | password hashing; Bitwarden's Argon2id for password-protected exports | **Keep**: crypto |
 | axum | git-box | the box's HTTP git service | **Keep**: parses untrusted HTTP; hyper underneath is the audited part |
 | base64 0.22 | 17 crates | standard and URL-safe base64 | **Keep** (0.21 and 0.23 come in through other crates) |
 | blake3 | 14 crates | content hashing, storage addressing | **Keep**: crypto, data integrity |
@@ -54,11 +55,11 @@ dependency, (t) target-specific.
 | flate2 | git, photos-store | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | futures-util | app, control-worker, network*, storage-net, transport*, feed | `BoxFuture`, `select`, `join_all`, `StreamExt`/`SinkExt` on websockets | **Keep** for now: in the tree through iroh and tokio-tungstenite anyway, and the sink/stream combinators on websockets are not worth rewriting; **Remove** from feed (unused) |
-| getrandom 0.2 / 0.3 | 16 crates | OS randomness | **Keep**; one version where the crates around it allow (movies-convert alone uses 0.3) |
+| getrandom 0.2 / 0.3 / 0.4 | 16 crates; 0.4 in passwords | OS randomness; 0.4's `SysRng` is what rsa 0.10's key generation takes | **Keep**; one version where the crates around it allow (movies-convert alone uses 0.3) |
 | gix, gix-pack | git, git-view, git-box | reading and writing git objects and packs | **Keep**: untrusted parser, data loss |
 | hex | 26 crates | hex encode/decode | **Keep** |
-| hkdf 0.12 | accounts, feed | key derivation | **Keep**: crypto |
-| hmac 0.12 | app-authn, cli | HMAC | **Keep**: crypto |
+| hkdf 0.12 / 0.13 | accounts, feed; 0.13 in passwords | key derivation; Bitwarden's key stretching (HKDF-Expand) | **Keep**: crypto |
+| hmac 0.12 / 0.13 | app-authn, cli; 0.13 in passwords | HMAC; EncString MACs, PBKDF2, access tokens | **Keep**: crypto |
 | hpke 0.14 | mail | HPKE sealing of mail | **Keep**: crypto (a second HPKE, hpke-rs, comes in through openmls) |
 | image | photos-render, (d) app, photos-store | decoding JPEG, PNG, WebP, GIF | **Keep**: decoders of untrusted images |
 | iroh, iroh-relay, noq, portmapper | transport, network-testing, transport-testing, storage-net (d) | QUIC transport, relays, port mapping | **Keep**: QUIC/TLS |
@@ -86,7 +87,7 @@ dependency, (t) target-specific.
 | regex | movies-core | parsing film and episode file names | **Keep** |
 | reqwest | app (t desktop) | the release list over the updater's TLS | **Keep**: tauri-plugin-updater brings it anyway (unavoidable with Tauri's updater) |
 | ring | app, control-worker, cli | Chromecast device auth, rustls provider; in cli, the ECDSA P-256 and P-384 checks of build provenance (shared/provenance.rs) | **Keep**: crypto |
-| rsa 0.10 | control-worker, app (d) | RS256 OIDC tokens in the control Worker; a test Chromecast key in the app | **Keep**, 0.10 in both (0.9 had Marvin, RUSTSEC-2023-0071). ring would need its C cross-compiled for the Worker's wasm; ring cannot make RSA keys for the app's test |
+| rsa 0.10 | control-worker, passwords, app (d) | RS256 OIDC tokens in the control Worker; RSA-OAEP organisation keys for the Bitwarden apps; a test Chromecast key in the app | **Keep**, 0.10 in both (0.9 had Marvin, RUSTSEC-2023-0071). ring would need its C cross-compiled for the Worker's wasm; ring cannot make RSA keys for the app's test |
 | rustix | storage | `statvfs` | **Keep**: syscalls (storage-retention adds the `net` feature) |
 | rustls, rustls-webpki | app, git-testing, network-testing, loopback (rustls-webpki d), storage-net, transport* | TLS, certificate chains | **Keep**: TLS |
 | rustls-pki-types | transport | — | **Remove**: unused (rustls re-exports it) |
@@ -96,8 +97,8 @@ dependency, (t) target-specific.
 | serde | 32 crates | (de)serialisation | **Keep**: data; **Remove** from accounts client and network-testing (unused) |
 | serde_json | 37 crates | JSON | **Keep**: untrusted parser; at 1.0.157 (RUSTSEC-2026-0649, -0650, -0659 fixed) |
 | serde_yaml | ci-executor, ci-workflow | reading workflow YAML | **Replaced** by yaml_serde (the YAML organisation's continuation of serde_yaml: same parser, emitter and refusals); serde_yaml was deprecated and the input is untrusted |
-| sha1 0.10 | git, loopback | git object ids; the SHA-1 NSS keeps beside a trusted certificate | **Keep**: crypto |
-| sha2 0.10 | 19 crates | SHA-256/512 | **Keep**: crypto |
+| sha1 0.10 / 0.11 | git, loopback; 0.11 in passwords | git object ids; the SHA-1 NSS keeps beside a trusted certificate; OAEP's SHA-1 for Bitwarden's organisation keys | **Keep**: crypto |
+| sha2 0.10 / 0.11 | 19 crates; 0.11 in passwords | SHA-256/512 (0.11 is the generation hmac 0.13, hkdf 0.13 and rsa 0.10 take) | **Keep**: crypto |
 | smoltcp | network | userspace TCP/IP | **Keep**: network stack; at 0.14 (heapless 0.9) |
 | snow | storage-net | Noise handshake | **Keep**: crypto |
 | ssh-key | 12 crates | parsing and signing SSH keys, SSHSIG | **Keep**: key parser, signatures; at 0.7 (crypto-bigint 0.7, curve25519-dalek 5.1) |
@@ -105,7 +106,7 @@ dependency, (t) target-specific.
 | tauri, tauri-build (b), tauri-plugin-autostart, -dialog, -opener, -updater | app | the app | **Keep**: unavoidable |
 | tempfile | 24 crates (d), transport-testing | temporary directories in tests | **Keep** |
 | tokio | 12 crates | async runtime | **Keep**: unavoidable for iroh, axum |
-| tokio-tungstenite, tungstenite | app, storage-net, transport-testing, control-agent, mail-box | websockets | **Keep**: untrusted frame parser; one stack (tokio-tungstenite wraps the same tungstenite) |
+| tokio-tungstenite, tungstenite | app, storage-net, transport-testing, control-agent, mail-box, passwords | websockets | **Keep**: untrusted frame parser; one stack (tokio-tungstenite wraps the same tungstenite) |
 | tokio-util | git-box | `ReaderStream` for a download body | **Keep**: in the tree through hyper's h2 and iroh anyway; one line here |
 | toml | git | reading a pushed package's Cargo.toml | **Keep**: untrusted parser |
 | tracing-subscriber | network-testing, transport-testing | log output of two test programs | **Keep** |

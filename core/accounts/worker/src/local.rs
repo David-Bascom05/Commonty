@@ -67,7 +67,7 @@ fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64, stored: &
         }
         let mut reply = s.handle_from(source.as_deref(), &method, &path, query.as_deref(), &body, at, &mut rand_core::OsRng);
         // as the glue does: what was not loaded is handed back, then asked again
-        for _ in 0..3 {
+        for _ in 0..crate::service::MOST_ASKS {
             if reply.need.is_empty() && reply.list.is_none() {
                 break;
             }
@@ -84,6 +84,9 @@ fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64, stored: &
             }
             reply = s.handle(&method, &path, query.as_deref(), &body, at, &mut rand_core::OsRng);
         }
+        if !reply.need.is_empty() || reply.list.is_some() {
+            reply = crate::service::Reply::asked_too_much();
+        }
         for k in &reply.writes.delete {
             stored.remove(k);
         }
@@ -91,11 +94,14 @@ fn one(stream: TcpStream, service: &Mutex<Service>, ahead: &AtomicU64, stored: &
         reply
     };
     let mut out = stream;
-    let headers: String = if path == crate::held::PAGE_PATH {
+    let mut headers: String = if path == crate::held::PAGE_PATH {
         crate::held::PAGE_HEADERS.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect()
     } else {
         "content-type: application/json\r\n".into()
     };
+    if let Some(wait) = reply.retry_after {
+        headers.push_str(&format!("retry-after: {wait}\r\n"));
+    }
     write!(
         out,
         "HTTP/1.1 {} X\r\n{}content-length: {}\r\nconnection: close\r\n\r\n",

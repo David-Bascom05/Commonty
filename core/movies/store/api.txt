@@ -45,7 +45,7 @@ crate: impl Movies :: pub fn place_here(&mut self, video: &str, p: Place) -> Res
 crate: impl Movies :: pub fn prefs(&self) -> &Prefs
 crate: impl Movies :: pub fn prefs_here(&mut self, p: Prefs) -> Result<(), String>
 crate: impl Movies :: pub fn probe_unread(&self, b: &dyn Blobs, most: usize) -> Vec<(String, commonty_movies_core::probe::Probe)>
-crate: impl Movies :: pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64) -> Result<usize, String>
+crate: impl Movies :: pub fn purge(&mut self, b: &dyn Blobs, now: i64) -> Result<usize, String>
 crate: impl Movies :: pub fn put_art(&self, b: &dyn Blobs, what: &str, jpeg: &[u8]) -> Result<String, String>
 crate: impl Movies :: pub fn rate(&mut self, mine: &Mine, title: &str, stars: Option<u8>, now: i64) -> Result<(), String>
 crate: impl Movies :: pub fn recent_bytes(&self) -> u64
@@ -68,6 +68,7 @@ crate: impl Movies :: pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usiz
 crate: impl Movies :: pub fn title_for(&mut self, b: &dyn Blobs, kind: Kind, name: &str, year: Option<u32>, now: i64) -> Result<String, String>
 crate: impl Movies :: pub fn trash(&mut self, b: &dyn Blobs, title: &str, now: i64) -> Result<(), String>
 crate: impl Movies :: pub fn trash_days(&self) -> u32
+crate: impl Movies :: pub fn unread(&self) -> usize
 crate: impl Movies :: pub fn video_plan(&self, video: &str, start: u64, len: u64) -> Result<Range, String>
 crate: impl Movies :: pub fn video_range(&self, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
 crate: impl Movies :: pub fn warm(&self, b: &dyn Blobs, video: &str, from: u64) -> Result<Arc<Vec<u8>>, String>
@@ -102,3 +103,11 @@ crate: pub struct Opening :: pub at: u64
 crate: pub struct Opening :: pub len: u64
 crate: pub struct Opening :: pub object: String
 crate: pub use commonty_photos_store::Blobs
+crate::record: impl Fresh for commonty_movies_core::library::Title
+crate::record: impl Fresh for commonty_movies_core::library::Video
+crate::record: impl Fresh for std::collections::BTreeMap<String, i64>
+crate::record: pub fn change<T: Serialize + DeserializeOwned + Fresh>(b: &dyn Blobs, name: &str, mut change: impl FnMut(&mut T)) -> Result<T, String>
+crate::record: pub fn join(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::record: pub fn join_progress(_base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::record: pub trait Fresh: Sized
+crate::record: pub trait Fresh: Sized :: fn fresh() -> Option<Self>

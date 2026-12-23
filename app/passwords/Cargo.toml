@@ -1,0 +1,22 @@
+[package]
+name = "commonty-app-passwords"
+description = "The app's Passwords: the Bitwarden server's host on the device, its unlock and its settings (docs/design/passwords.md)"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-app-core = { path = "../core" }
+commonty-app-device = { path = "../device" }
+commonty-app-keystore = { path = "../keystore" }
+# the Bitwarden server, and the device's certificate every loopback server shares
+commonty-passwords = { path = "../../core/passwords" }
+commonty-loopback = { path = "../../core/loopback" }
+commonty-storage = { path = "../../core/storage/store" }
+serde_json = "1"
+# the website icons, over the device's own connection (icons.rs)
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tempfile = "3"

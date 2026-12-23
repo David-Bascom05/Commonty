@@ -4,6 +4,8 @@
 //! or a password's is made from what that way gives back, only while it is
 //! used. Each speaks for the account at the users service and opens its
 //! files at the boxes; revoking one cuts it off at both.
+mod add;
+pub use add::Offering;
 use crate::device::{now, Device};
 use crate::devkey::HeldKey;
 use crate::signin::{self, owner_key, read_bound, write_bound, Bound, Mailbox, Speak, Users};
@@ -23,13 +25,15 @@ use commonty_app_core::commands::{
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{
-    finish_join_in, join_mailbox_name, join_mailbox_name_for, join_with_way_at, request_join_in,
+    join_with_way_at,
     Access, Client,
 };
 use commonty_storage::keys::{DeviceKey, FileDeviceKey, KeySigner, Keys};
 use commonty_storage_net::remote::{parse_spec, RemoteStore};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
+use commonty_app_core::lock::Why;
 use zeroize::Zeroizing;
 
 /// a replaced recovery key's users-service step, kept until the service takes it
@@ -68,10 +72,8 @@ pub enum Pending {
         // a guest's link, not a member's invite: its key is the link's
         guest: bool,
     },
-    Joining {
-        name: String,
-        code: String,
-    },
+    Joining(Box<add::Waiting>),
+
 }
 
 /// the users log as this device checked it, kept so a restart never takes
@@ -79,6 +81,11 @@ pub enum Pending {
 pub const USERS_LOG_FILE: &str = "users-log.jsonl";
 
 const USERS_PENDING: &str = "users-pending.json";
+
+// asking the users service again after an unlock it did not answer: soon, then
+// half as often each time (each try is a request: cloudflare-budget.md)
+const ASK_AGAIN_FIRST: Duration = Duration::from_secs(2);
+const ASK_AGAIN_MOST: Duration = Duration::from_secs(5 * 60);
 
 fn read_pending_steps(dir: &Path) -> Vec<commonty_accounts_worker::wire::Signed> {
     std::fs::read(dir.join(USERS_PENDING)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
@@ -241,14 +248,7 @@ impl Device {
                 }),
                 None,
             ),
-            Pending::Joining { name, code } => (
-                None,
-                Some(Joining {
-                    name: name.clone(),
-                    code: code.clone(),
-                    qr: signin::qr(code),
-                }),
-            ),
+            Pending::Joining(w) => (None, Some(w.view())),
             _ => (None, None),
         }
     }
@@ -258,7 +258,7 @@ impl Device {
     /// no more than its declared storage
     pub(crate) fn declared(&self) -> Option<commonty_accounts_worker::declared::Declared> {
         let account = self.bound()?.key()?;
-        let st = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let st = self.last_known()?;
         if st.declared.declared_ever(&account) && st.declared.of(&account).is_none() {
             // ended: nothing more, as a removed account
             return None;
@@ -266,11 +266,20 @@ impl Device {
         st.declared.of(&account).cloned()
     }
 
+    /// The users log as last checked: this run's, else the one kept on this
+    /// device (offline is a normal state: a question that failed or has not
+    /// been answered yet never reads as \"there is none\"). For showing;
+    /// what decides something asks `fresh_state`
+    fn last_known(&self) -> Option<State> {
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        seen.or_else(|| self.users().ok().map(|u| u.display_state().0))
+    }
+
     /// The account as the checked log last showed it, for the window
     pub fn account_view(&self) -> Option<AccountView> {
         let b = self.bound().filter(|b| !b.joining)?;
         let account = b.key()?;
-        let st = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let st = self.last_known()?;
         let i = rules::find(&st.signin, &account)?;
         let me = self
             .with_client(|c| Ok(c.device_key().public()))
@@ -734,6 +743,48 @@ impl Device {
         Ok(())
     }
 
+    /// How many reads the users service has answered: taken before an
+    /// unlock, for `confirm_standing`
+    pub fn users_answered(&self) -> u64 {
+        self.users().map(|u| u.answered()).unwrap_or(0)
+    }
+
+    /// Behind an unlock: the users service asked again, after a wait that
+    /// doubles, until it has answered since `before` or this sitting ends. A
+    /// device it then says was removed locks. True once it answered, when the
+    /// window is to read the account again
+    pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool {
+        if self.bound().is_none_or(|b| b.joining) {
+            return false;
+        }
+        let Some(sitting) = self.session() else {
+            return false;
+        };
+        let mut wait = ASK_AGAIN_FIRST;
+        loop {
+            pause(wait);
+            if self.session() != Some(sitting) {
+                return false;
+            }
+            // the unlock's own question, or a sync's, answered meanwhile
+            if self.users_answered() > before {
+                return true;
+            }
+            if let Ok(key) = self.with_client(|c| Ok(c.device_key())) {
+                if let Err(e) = self.check_standing(key.as_ref()) {
+                    eprintln!("{e}");
+                    self.lock(Why::Asked);
+                    return false;
+                }
+                if self.users_answered() > before {
+                    self.content_allowed_again();
+                    return true;
+                }
+            }
+            wait = (wait * 2).min(ASK_AGAIN_MOST);
+        }
+    }
+
     /// A removal of a vouched way asked by the recovery key or an unvouched
     /// way: this device, vouched, cancels it (at every unlock and sync; the
     /// wait is `rules::WAIT`, accounts.md, Losing things)
@@ -803,7 +854,7 @@ impl Device {
             | SignIn::SecurityKey { name, .. }
             | SignIn::NativePasskey { name, .. }
             | SignIn::Password { name, .. } => Some(name),
-            SignIn::Poll { .. } => None,
+            SignIn::Poll { .. } | SignIn::Add { .. } | SignIn::Stop => None,
             _ => return Err("this device is already signed in".into()),
         };
         if self.inner().lock.is_unlocked() {
@@ -820,7 +871,9 @@ impl Device {
             | SignIn::SecurityKey { pin, .. }
             | SignIn::NativePasskey { pin, .. }
             | SignIn::Password { pin, .. } => (pin.clone(), false),
+            SignIn::Add { pin, .. } => (pin.clone(), false),
             SignIn::Poll { pin } => (pin.clone(), true),
+            SignIn::Stop => (None, true),
             _ => (None, false),
         };
         if poll {
@@ -838,7 +891,9 @@ impl Device {
         }
         let step = match way {
             SignIn::Join { name, pin } => self.join(name, pin),
+            SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
+            SignIn::Stop => self.stop_joining(),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
@@ -1105,7 +1160,9 @@ impl Device {
             SignIn::Create { pin, check } => self.create(pin, check),
             SignIn::Guest { display, pin } => self.guest_create(display, pin),
             SignIn::Join { name, pin } => self.join(name, pin),
+            SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
+            SignIn::Stop => self.stop_joining(),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
@@ -1334,87 +1391,6 @@ impl Device {
         Ok(Step { done: true, ..Step::default() })
     }
 
-    // a new device of an account: its request in the mailbox, a code to show
-    fn join(&self, name: &str, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
-        let users = self.users()?;
-        let device = Arc::new(self.device_key(p)?);
-        let st = self.state_for_sign_in(device.clone())?;
-        let account = st
-            .member_named(name)
-            .ok_or("there is no account by that name")?;
-        let mailbox = self.mailbox(users.clone(), device.clone());
-        let dir = self.signin_dir();
-        let code = request_join_in(&dir, &signin::device_name(), device.as_ref(), &mailbox)
-            .map_err(|e| e.to_string())?;
-        // this device's co-signature, for the approving device to send
-        let w = Way {
-            key: device.public(),
-            kind: DEVICE,
-        };
-        let jname = join_mailbox_name(&dir).map_err(|e| e.to_string())?;
-        let proof = device.sign(&way_bytes(&users.owner(), &account, &w));
-        mailbox
-            .put(&format!("{jname}.way"), &proof)
-            .map_err(|e| e.to_string())?;
-        self.keep_bound(
-            &Bound {
-                username: name.to_string(),
-                account: hex::encode(account),
-                joining: true,
-                guest: false,
-            },
-        )?;
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Joining {
-            name: name.to_string(),
-            code: code.clone(),
-        };
-        Ok(Step {
-            joining: Some(Joining {
-                name: name.to_string(),
-                qr: signin::qr(&code),
-                code,
-            }),
-            ..Step::default()
-        })
-    }
-
-    // whether a device already in approved it: if so, signed in
-    fn poll(&self, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
-        let again = self.again.load(std::sync::atomic::Ordering::SeqCst);
-        let b = self.bound().filter(|b| b.joining || again).ok_or("this device is not joining")?;
-        let users = self.users()?;
-        let device = Arc::new(self.device_key(p)?);
-        let transport = device.transport_secret();
-        let mailbox = self.mailbox(users, device.clone());
-        let connect = |r: &BoxRec, a: Access| reach(r, &a);
-        match finish_join_in(&self.signin_dir(), device, &mailbox, &connect) {
-            Ok((client, fingerprint)) => {
-                self.signed_in(
-                    client,
-                    Bound {
-                        joining: false,
-                        ..b
-                    },
-                    transport,
-                )?;
-                *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
-                Ok(Step {
-                    done: true,
-                    fingerprint: Some(fingerprint),
-                    ..Step::default()
-                })
-            }
-            Err(commonty_storage::Error::Refused(_)) => {
-                let (_, joining) = self.pending_view();
-                Ok(Step {
-                    joining,
-                    ..Step::default()
-                })
-            }
-            Err(e) => Err(e.to_string()),
-        }
-    }
-
     // everything lost but the recovery key
     fn recover(&self, name: &str, key: &str, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
         let root = Keys::from_recovery(key).map_err(|e| e.to_string())?;
@@ -1629,31 +1605,12 @@ impl Device {
         let users = self.users()?;
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
         let step = match m {
-            Manage::Approve { code } => {
-                let mailbox: Arc<dyn PieceStore> = Arc::new(self.mailbox(users.clone(), me.clone()));
-                let jname = join_mailbox_name_for(code).map_err(|e| e.to_string())?;
-                let proof = mailbox
-                    .get(&format!("{jname}.way"))
-                    .map_err(|_| "no device is waiting with that code")?;
-                let approved = self.with_client_mut(|c| {
-                    c.approve_in(code, Some(mailbox.clone())).map_err(|e| e.to_string())
-                })?;
-                // the users Worker's step: sent now, or with it out of reach
-                // kept here and sent once it is back
-                let w = Way { key: approved.sign, kind: DEVICE };
-                let st = self.fresh_state()?;
-                let step = users.add_way_proven_signed(&st, &account, &Speak(me.as_ref()), w, hex::encode(proof));
-                match users.send_signed(&step) {
-                    Ok(()) => {}
-                    Err(e) if Users::unreachable(&e) => self.queue_users_step(step)?,
-                    Err(e) => return Err(format!("{} can open the files, but the users service did not take it: {e}", approved.name)),
-                }
-                Step {
-                    fingerprint: Some(approved.fingerprint),
-                    done: true,
-                    ..Step::default()
-                }
-            }
+            Manage::Approve { code } => self.let_in(&users, &account, &me, code, None)?,
+            Manage::Offer => self.offer(&users, &account, &b.username, &me)?,
+            Manage::Read { code } => self.read_code(&users, &b.username, &me, code)?,
+            Manage::Watch => self.watch(&users, &me)?,
+            Manage::Allow => self.allow(&users, &account, &me)?,
+            Manage::Deny => self.deny(&users, &me),
             Manage::Revoke { key, pin } => {
                 self.ask_again(pin)?;
                 let key = hex_key(key)?;
@@ -2071,18 +2028,11 @@ impl Device {
 
     /// what a box does for this account: its hold's mail kept in the
     /// account's space on the box at `dir`
-    pub fn test_box_fetch(&self, dir: &Path) -> usize {
+    /// A box of the test's own key takes this member's mail into `dir`, as
+    /// the device's own key does in `test_box_fetch`
+    pub fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String> {
         let account = self.bound().and_then(|b| b.key()).unwrap();
-        let (owner, key) = self.with_client(|c| Ok((c.owner(), c.device_key()))).unwrap();
-        struct K(Arc<dyn DeviceKey>);
-        impl KeySigner for K {
-            fn public(&self) -> Key {
-                self.0.public()
-            }
-            fn sign(&self, m: &[u8]) -> [u8; 64] {
-                self.0.sign(m)
-            }
-        }
+        let owner = self.with_client(|c| Ok(c.owner())).unwrap();
         // a box keeps each owner's blobs under o/<owner>/; this test's boxes
         // are folders the devices use as that owner's space directly
         struct Space(DirStore, String);
@@ -2123,11 +2073,23 @@ impl Device {
             }
             commonty_storage::no_retention!();
         }
-        let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), Box::new(K(key)));
+        let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), box_key);
         let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));
-        commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None)
-            .unwrap()
-            .stored
+        commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None).map(|r| r.stored)
+    }
+
+    pub fn test_box_fetch(&self, dir: &Path) -> usize {
+        let key = self.with_client(|c| Ok(c.device_key())).unwrap();
+        struct K(Arc<dyn DeviceKey>);
+        impl KeySigner for K {
+            fn public(&self) -> Key {
+                self.0.public()
+            }
+            fn sign(&self, m: &[u8]) -> [u8; 64] {
+                self.0.sign(m)
+            }
+        }
+        self.test_box_fetch_as(dir, Box::new(K(key))).unwrap()
     }
 }
 

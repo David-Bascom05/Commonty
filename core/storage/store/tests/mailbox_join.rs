@@ -55,6 +55,43 @@ fn a_device_that_knows_no_box_joins_through_the_mailbox() {
     assert_eq!(laptop.get("from-phone.txt").unwrap(), b"hi");
 }
 
+// A box that has not got the account naming the new device yet (an older
+// one, none, or a refusal) is waited for, never called tampering; a record
+// that does not check out still is
+#[test]
+fn a_box_that_is_behind_is_waited_for_and_a_bad_record_is_not() {
+    use commonty_storage::account::ACCOUNT;
+    use commonty_storage::Error;
+    let tmp = TempDir::new().unwrap();
+    let b = Arc::new(MemStore::new(1 << 30));
+    let mut laptop = owner_with_box(&tmp, &b);
+    let older = b.get(ACCOUNT).unwrap();
+    let mailbox: Arc<dyn PieceStore> = Arc::new(MemStore::new(1 << 20));
+    let dir = tmp.path().join("phone");
+    let key = held(9);
+    let code = request_join_in(&dir, "phone", key.as_ref(), mailbox.as_ref()).unwrap();
+    laptop.approve_in(&code, Some(mailbox.clone())).unwrap();
+    let newer = b.get(ACCOUNT).unwrap();
+    let box_has = |account: Option<&[u8]>| {
+        let store = Arc::new(MemStore::new(1 << 20));
+        if let Some(a) = account {
+            store.put(ACCOUNT, a).unwrap();
+        }
+        store as Arc<dyn PieceStore>
+    };
+    let try_with = |store: Option<Arc<dyn PieceStore>>| {
+        let connect = |_: &commonty_storage::catalog::BoxRec, _| store.clone();
+        finish_join_in(&dir, key.clone(), mailbox.as_ref(), &connect).map(|_| ())
+    };
+    for behind in [None, Some(box_has(None)), Some(box_has(Some(&older)))] {
+        let got = try_with(behind);
+        assert!(matches!(got, Err(Error::Refused(_))), "{got:?}");
+    }
+    let got = try_with(Some(box_has(Some(b"not an account"))));
+    assert!(matches!(got, Err(Error::Tampered(_))), "{got:?}");
+    try_with(Some(box_has(Some(&newer)))).unwrap();
+}
+
 #[test]
 fn a_changed_box_list_is_refused() {
     let tmp = TempDir::new().unwrap();

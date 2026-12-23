@@ -6,6 +6,10 @@
 //! deletes the box's copy. Member mail is believed by the sender's device
 //! signature, outside mail by the mail Worker's; anything else is unverified.
 //! The spam filter (`mail/filter.json`) learns only from the member's marks.
+//! Both files are written by every device: each read takes every version of
+//! them merged (`commonty_storage::merged`), and one that cannot be read is
+//! left as it is, never taken as empty: the screen then shows this device's
+//! last good copy of the list (`lists`).
 //! Search runs here, on the summaries and on the messages' decoded text.
 //! Messages are read here too (`commonty_app_core::message`): the window
 //! gets text, HTML cleaned for its sandboxed frame, the links and the
@@ -20,6 +24,7 @@ use commonty_accounts_core::signin::{self as rules, DEVICE};
 use commonty_app_core::commands::{Alias, Mail, MailEntry, MailFilter, MailList, MailMessage};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
+use crate::lists::{self, filter_of, BEHIND};
 use commonty_accounts_worker::service::State;
 use commonty_mail::index::{Entry, Filter, Index};
 use commonty_mail::keys::{mail_public, secret_for};
@@ -48,7 +53,7 @@ pub enum Sent {
 
 // where a message is kept: named by its id and the hash of what was opened,
 // so nothing reusing an id ever stands in for a message already taken in
-fn message_file(e: &Entry) -> String {
+pub(crate) fn message_file(e: &Entry) -> String {
     format!("mail/{}.{}.eml", e.id, e.hash)
 }
 
@@ -64,19 +69,8 @@ impl KeySigner for Signer {
     }
 }
 
-fn index_of(c: &Client) -> Index {
-    c.get(INDEX)
-        .ok()
-        .and_then(|b| Index::decode(&b))
-        .unwrap_or_default()
-}
-
-fn filter_of(c: &Client) -> spam::Filter {
-    c.get(FILTER).map(|b| spam::Filter::decode(&b)).unwrap_or_default()
-}
-
 // what the spam filter reads of a message
-fn spam_text(e: &Entry, raw: &[u8]) -> String {
+pub(crate) fn spam_text(e: &Entry, raw: &[u8]) -> String {
     format!("{} {} {}", e.from, message::decode_header(&e.subject), message::text_of(raw))
 }
 
@@ -108,11 +102,61 @@ fn keep(c: &mut Client, index: &mut Index, filter: &spam::Filter, opened: &Opene
 
 // a message as taken in, checked against the hash its entry holds
 fn raw_of(c: &Client, e: &Entry) -> Result<Vec<u8>, String> {
-    let raw = c.get(&message_file(e)).map_err(|e| e.to_string())?;
+    let raw = c.get(&message_file(e)).map_err(|err| {
+        eprintln!("mail: a message cannot be read: {err}");
+        BEHIND.to_string()
+    })?;
     if blake3::hash(&raw).to_hex().as_str() != e.hash {
         return Err("that message was changed since it was taken in".to_string());
     }
     Ok(raw)
+}
+
+const PENDING: &str = "Mail protection is pending. Incoming queue copies are being kept until the saved mail is recoverable.";
+
+fn aliases_file(d: &Device, account: &Key) -> std::path::PathBuf {
+    d.dir.join(format!("mail-aliases-{}.json", hex::encode(account)))
+}
+
+// this device's own copy of the account's list (lists.rs)
+fn last_list(d: &Device, account: &Key) -> std::path::PathBuf {
+    d.dir.join(format!("mail-list-{}.sealed", hex::encode(account)))
+}
+
+// the list a filter shows, and whether it is this device's last copy
+fn listed(d: &Device, f: &MailFilter) -> Result<((Vec<MailEntry>, usize), bool), String> {
+    let account = d.account_key()?;
+    let last = last_list(d, &account);
+    d.with_client(|c| {
+        let (index, behind) = lists::shown(c, &last);
+        let filter = Filter {
+            unread: f.unread,
+            members_only: f.members_only,
+            label: f.label.clone(),
+            to: f.to.clone(),
+            spam: f.spam,
+            sent: f.sent,
+            text: None,
+        };
+        let text = f.text.as_ref().map(|t| t.to_lowercase()).filter(|t| !t.is_empty());
+        let entries = index
+            .list(&filter)
+            .into_iter()
+            .filter(|e| match &text {
+                None => true,
+                Some(t) => {
+                    message::decode_header(&e.subject).to_lowercase().contains(t)
+                        || e.from.to_lowercase().contains(t)
+                        || e.from_address.to_lowercase().contains(t)
+                        || c.get(&message_file(e))
+                            .map(|raw| message::text_of(&raw).to_lowercase().contains(t))
+                            .unwrap_or(false)
+                }
+            })
+            .map(view)
+            .collect();
+        Ok(((entries, index.unread()), behind))
+    })
 }
 
 fn view(e: &Entry) -> MailEntry {
@@ -158,7 +202,7 @@ pub trait MailExt {
     fn mail_hold(&self, key: Arc<dyn DeviceKey>) -> Result<HttpHold, String>;
     #[cfg(target_os = "android")]
     fn leave_push_address(&self, subscription: Option<Value>, notify: Option<String>) -> Result<(), String>;
-    fn addresses(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Vec<String>;
+    fn addresses(&self, account: &Key) -> Vec<String>;
     fn aliases(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Result<Vec<Alias>, String>;
     fn take_in_mail(&self) -> Result<usize, String>;
     fn mail(&self, op: &Mail) -> Result<Value, String>;
@@ -227,7 +271,7 @@ impl MailExt for Device {
         std::fs::write(&file, serde_json::to_vec(&want).unwrap_or_default()).map_err(|e| e.to_string())
     }
 
-    fn addresses(&self, account: &Key, key: &Arc<dyn DeviceKey>) -> Vec<String> {
+    fn addresses(&self, account: &Key) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(st) = self.seen.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             if let Some(i) = commonty_accounts_core::log::account_of(&st.names.accounts, account) {
@@ -236,9 +280,12 @@ impl MailExt for Device {
                 out.extend(a.old.iter().map(|n| String::from_utf8_lossy(n.bytes()).into_owned()));
             }
         }
-        if let Ok(aliases) = self.aliases(account, key) {
-            out.extend(aliases.into_iter().map(|a| a.name));
-        }
+        // the aliases as last read (`TakeIn`): no list waits for the service
+        let aliases: Vec<String> = std::fs::read(aliases_file(self, account))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        out.extend(aliases);
         out
     }
 
@@ -259,13 +306,42 @@ impl MailExt for Device {
         let account = self.account_key()?;
         let st = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let key = self.with_client(|c| Ok(c.device_key()))?;
-        let addresses = self.addresses(&account, &key);
+        // the aliases as they are now, kept for the lists (which wait for nothing)
+        match self.aliases(&account, &key) {
+            Ok(aliases) => {
+                let names: Vec<&str> = aliases.iter().map(|a| a.name.as_str()).collect();
+                let kept = serde_json::to_vec(&names).map_err(|e| e.to_string())?;
+                if let Err(e) = std::fs::write(aliases_file(self, &account), kept) {
+                    eprintln!("mail: the addresses not kept: {e}");
+                }
+            }
+            Err(e) => eprintln!("mail: the addresses not read: {e}"),
+        }
+        let addresses = self.addresses(&account);
         let hold_keys = self.cfg.mail_keys.clone();
         let devices_of = |a: &Key| devices_in(st.as_ref(), a);
         let username_of = |a: &Key| st.as_ref().and_then(|st| st.username(a));
+        let marker = self.dir.join(format!("mail-repaired-1-{}", hex::encode(account)));
+        let me = self.bound().map(|b| b.username).unwrap_or_default();
+        let domain = self.cfg.domain.clone();
+        let last = last_list(self, &account);
         self.with_client_mut(|c| {
-            let mut index = index_of(c);
-            let filter = filter_of(c);
+            // a list not readable yet is left alone: what comes in meanwhile
+            // is held on this device and its box copy kept
+            let written = lists::settle(c).and_then(|()| {
+                let (index, read) = lists::caught_up(c, &last)?;
+                if lists::repair_when_due(c, &marker, &format!("{me}@{domain}"), index.entries.len()) {
+                    return lists::read_index(c);
+                }
+                Ok((index, read))
+            });
+            let (mut index, read) = match written {
+                Ok((index, read)) => (index, Some(read)),
+                Err(_) => (lists::shown(c, &last).0, None),
+            };
+            let had: std::collections::BTreeSet<String> = index.entries.iter().map(|e| e.id.clone()).collect();
+            // an unreadable filter is left alone; mail comes in unfiltered
+            let filter = filter_of(c).unwrap_or_default();
             let mut taken = Vec::new();
             let mut new = 0;
             for b in c.cat.boxes.clone() {
@@ -310,10 +386,15 @@ impl MailExt for Device {
             if taken.is_empty() {
                 return Ok(0);
             }
-            if new > 0 {
-                c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+            let Some(read) = read else {
+                let new: Vec<Entry> = index.entries.iter().filter(|e| !had.contains(&e.id)).cloned().collect();
+                let count = new.len();
                 c.save().map_err(|e| e.to_string())?;
-            }
+                lists::hold(c, &last, new);
+                return Ok(count);
+            };
+            lists::write_index(c, &read, &index)?;
+            c.save().map_err(|e| e.to_string())?;
             // The message is kept and shown from here on. What happens to the
             // copies waiting for it (the mail service's and the boxes' queue)
             // is another matter: acknowledging lets the service drop its own,
@@ -349,17 +430,20 @@ impl MailExt for Device {
         let account = self.account_key()?;
         let key = self.with_client(|c| Ok(c.device_key()))?;
         let v = match op {
+            // nothing here waits for the network or the recovery step
             Mail::List { filter } => {
-                let handoff=self.take_in_mail();
-                if let Err(e)=&handoff {eprintln!("mail protection pending: {e}");}
-                let protection=self.with_client(|c|Ok(c.protection_status()))?;
-                let protection_warning=if handoff.is_err() || (protection.established && !protection.current_protected) {
-                    Some("Mail protection is pending. Incoming queue copies are being kept until the saved mail is recoverable.".into())
+                let protection = self.with_client(|c| Ok(c.protection_status()))?;
+                let (list, behind) = listed(self, filter)?;
+                let protection_warning = if behind {
+                    Some("Showing your mail as this device last had it.".into())
+                } else if protection.established && !protection.current_protected {
+                    Some(PENDING.into())
                 } else if !protection.established {
                     Some("Best effort: mail does not yet have protection against losing an entire home.".into())
-                } else {None};
-                let list = self.list_mail(filter)?;
-                let addresses = self.addresses(&account, &key);
+                } else {
+                    None
+                };
+                let addresses = self.addresses(&account);
                 json!(MailList {
                     protection_warning,
                     unread: list.1,
@@ -367,16 +451,30 @@ impl MailExt for Device {
                     addresses,
                 })
             }
+            Mail::TakeIn => {
+                let before = self.addresses(&account);
+                let taken = self.take_in_mail();
+                if let Err(e) = &taken {
+                    eprintln!("mail protection pending: {e}");
+                }
+                let changed = *taken.as_ref().unwrap_or(&0) > 0 || before != self.addresses(&account);
+                json!({ "changed": changed, "warning": taken.is_err().then_some(PENDING) })
+            }
             Mail::Open { id } => {
                 let m = self.with_client_mut(|c| {
-                    let mut index = index_of(c);
+                    // a message opens from this device's copy when the list
+                    // cannot be written; it is marked read once it can
+                    let (mut index, read) = match lists::read_index(c) {
+                        Ok((index, read)) => (index, Some(read)),
+                        Err(_) => (lists::shown(c, &last_list(self, &account)).0, None),
+                    };
                     let e = index.get_mut(id).ok_or("no such message")?;
                     let raw = raw_of(c, e)?;
                     let first = !e.read;
                     e.read = true;
                     let entry = view(e);
-                    if first {
-                        c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+                    if let Some(read) = read.filter(|_| first) {
+                        lists::write_index(c, &read, &index)?;
                         c.save().map_err(|e| e.to_string())?;
                     }
                     let shown = message::show(&raw);
@@ -396,8 +494,14 @@ impl MailExt for Device {
             }
             Mail::Mark { id, read, spam } => {
                 self.with_client_mut(|c| {
-                    let mut index = index_of(c);
-                    let mut filter = filter_of(c);
+                    let (mut index, read_from) = lists::read_index(c)?;
+                    let (mut filter, filter_from) = match lists::read_filter(c) {
+                        Ok((f, from)) => (f, Some(from)),
+                        Err(e) => {
+                            eprintln!("mail: the spam filter is left as it is: {e}");
+                            (spam::Filter::default(), None)
+                        }
+                    };
                     let file = index.entries.iter().find(|e| &e.id == id).map(message_file);
                     let raw = file.and_then(|f| c.get(&f).ok()).unwrap_or_default();
                     let e = index.get_mut(id).ok_or("no such message")?;
@@ -416,9 +520,11 @@ impl MailExt for Device {
                         }
                         e.spam = Some(*s);
                         e.labels.retain(|l| l != "filtered");
-                        c.put(FILTER, &filter.encode()).map_err(|e| e.to_string())?;
+                        if let Some(from) = &filter_from {
+                            lists::write_filter(c, from, &filter)?;
+                        }
                     }
-                    c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+                    lists::write_index(c, &read_from, &index)?;
                     c.save().map_err(|e| e.to_string())
                 })?;
                 json!({ "ok": true })
@@ -429,13 +535,13 @@ impl MailExt for Device {
                     return Err("a label is 1 to 40 characters".into());
                 }
                 self.with_client_mut(|c| {
-                    let mut index = index_of(c);
+                    let (mut index, read) = lists::read_index(c)?;
                     let e = index.get_mut(id).ok_or("no such message")?;
                     e.labels.retain(|l| l != label);
                     if *on {
                         e.labels.push(label.to_string());
                     }
-                    c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+                    lists::write_index(c, &read, &index)?;
                     c.save().map_err(|e| e.to_string())
                 })?;
                 json!({ "ok": true })
@@ -498,36 +604,7 @@ impl MailExt for Device {
     }
 
     fn list_mail(&self, f: &MailFilter) -> Result<(Vec<MailEntry>, usize), String> {
-        self.with_client(|c| {
-            let index = index_of(c);
-            let filter = Filter {
-                unread: f.unread,
-                members_only: f.members_only,
-                label: f.label.clone(),
-                to: f.to.clone(),
-                spam: f.spam,
-                sent: f.sent,
-                text: None,
-            };
-            let text = f.text.as_ref().map(|t| t.to_lowercase()).filter(|t| !t.is_empty());
-            let entries = index
-                .list(&filter)
-                .into_iter()
-                .filter(|e| match &text {
-                    None => true,
-                    Some(t) => {
-                        message::decode_header(&e.subject).to_lowercase().contains(t)
-                            || e.from.to_lowercase().contains(t)
-                            || e.from_address.to_lowercase().contains(t)
-                            || c.get(&message_file(e))
-                                .map(|raw| message::text_of(&raw).to_lowercase().contains(t))
-                                .unwrap_or(false)
-                    }
-                })
-                .map(view)
-                .collect();
-            Ok((entries, index.unread()))
-        })
+        listed(self, f).map(|(list, _)| list)
     }
 
     // Mail to a member: their mail key looked up, the message sealed to it
@@ -662,9 +739,16 @@ impl MailExt for Device {
             if opened.origin != Origin::Member(*account) {
                 return Err("the copy did not open as this account's own".into());
             }
-            let mut index = index_of(c);
+            let last = last_list(self, account);
+            let (mut index, read) = match lists::caught_up(c, &last) {
+                Ok((index, read)) => (index, Some(read)),
+                Err(_) => (Index::default(), None),
+            };
             keep(c, &mut index, &spam::Filter::default(), &opened, Some(me), account)?;
-            c.put(INDEX, &index.encode()).map_err(|e| e.to_string())?;
+            match read {
+                Some(read) => lists::write_index(c, &read, &index)?,
+                None => lists::hold(c, &last, index.entries),
+            }
             c.save().map_err(|e| e.to_string())
         })
     }
@@ -705,9 +789,9 @@ impl MailExt for Device {
     }
 
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String> {
-        self.account_key()?;
+        let account = self.account_key()?;
         self.with_client(|c| {
-            let index = index_of(c);
+            let index = lists::shown(c, &last_list(self, &account)).0;
             let e = index.entries.iter().find(|e| e.id == id).ok_or("no such message")?;
             f(&raw_of(c, e)?)
         })

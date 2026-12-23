@@ -484,7 +484,12 @@ pub struct Reply {
     // cold start does not load (orgs.rs, Book::ensure)
     pub need: Vec<String>,
     pub list: Option<String>,
+    // seconds to wait before asking again, on a refusal that passes by itself
+    pub retry_after: Option<u64>,
 }
+
+/// How often one request is asked again for the rows it names (glue.rs).
+pub const MOST_ASKS: usize = 4;
 
 // changes `start`..`end` of a record, read from storage and sent as
 // { record, count, changes }
@@ -506,7 +511,8 @@ impl Reply {
             page: None,
             need: Vec::new(),
             list: None,
-}
+            retry_after: None,
+        }
     }
 
     pub(crate) fn error(status: u16, message: &str) -> Reply {
@@ -518,7 +524,23 @@ impl Reply {
             page: None,
             need: Vec::new(),
             list: None,
-}
+            retry_after: None,
+        }
+    }
+
+    // a refusal that passes: the wait in the body, where older clients do
+    // not look, and in Retry-After
+    pub(crate) fn wait(status: u16, message: &str, secs: u64) -> Reply {
+        let mut r = Reply::error(status, message);
+        r.body = json!({ "error": message, "retry_after": secs }).to_string();
+        r.retry_after = Some(secs);
+        r
+    }
+
+    /// What a request still naming rows after MOST_ASKS is told: asking
+    /// again as it is would end the same way, so not "busy".
+    pub fn asked_too_much() -> Reply {
+        Reply::error(500, "this request needs more stored rows than the service reads for one request")
     }
 
     fn failure(f: Failure) -> Reply {
@@ -874,7 +896,10 @@ impl Service {
         let mut records = Vec::new();
         let mut access = Vec::new();
         for (k, v) in stored {
-            if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) || k.starts_with(crate::content::READERS) || k.starts_with(crate::content::REFS) {
+            if k == crate::content::SWEPT {
+                continue;
+            }
+            if k.starts_with(crate::content::STORED) || k.starts_with(crate::content::INDEX) || k.starts_with(crate::content::READERS) || k.starts_with(crate::content::REFS) || k.starts_with(crate::content::UNSAVED) {
                 s.content.supply(&k, Some(v));
                 continue;
             }
@@ -1635,7 +1660,8 @@ impl Service {
             page: None,
             need: Vec::new(),
             list: None,
-})
+            retry_after: None,
+        })
     }
 
     // POST /v1/hold {invite, name, signature}: 30 minutes, never in the log
@@ -1699,10 +1725,12 @@ impl Service {
 };
         }
         if self.mailbox.len() >= MAILBOX_MAX {
+            // room comes when the oldest message's time is up
+            let oldest = self.mailbox.values().map(|m| m.at).min().unwrap_or(now);
             return Reply {
                 writes: w,
-                ..Reply::error(503, "the mailbox is full: try again in a few minutes")
-};
+                ..Reply::wait(503, "the mailbox is full: try again in a few minutes", oldest.saturating_add(MAILBOX_SECS).saturating_sub(now))
+            };
         }
         let m = Mail {
             at: now,
@@ -2106,6 +2134,7 @@ impl Service {
                 page: None,
                 need: Vec::new(),
                 list: None,
+                retry_after: None,
 },
             _ => Reply::error(404, "nothing there"),
         }
