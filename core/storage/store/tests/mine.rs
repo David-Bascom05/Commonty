@@ -893,7 +893,7 @@ fn a_box_that_may_hold_a_piece_of_the_stripe_never_takes_another() {
 // moved off a removed box like an only copy, or waits there for a box with room
 #[test]
 fn removing_a_box_never_leaves_two_pieces_on_one() {
-    use commonty_storage::stripe::{piece_name, stripe_name};
+    use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
     use commonty_storage_core::durable::Holder;
     let mut w = world(4);
     w.c.set_ratio("/", 2, 1).unwrap();
@@ -923,6 +923,59 @@ fn removing_a_box_never_leaves_two_pieces_on_one() {
     let d = w.c.drain(gone.place).unwrap();
     assert_eq!((d.moved, d.no_room), (1, 0), "{d:?}");
     assert_eq!((pieces(&more), pieces(&w.boxes[(gone.place - 100) as usize])), (1, 0));
+    assert_eq!(w.c.held_at(gone.place), 0);
+
+    // the removed box is wiped and gone, then the one that was off is back
+    // with its old record: all end on the new one, each piece on its own box
+    let name = stripe_name(&st.bundle, st.k, st.m);
+    let (left, back) = (w.boxes[(gone.place - 100) as usize].clone(), w.boxes[(lost.place - 100) as usize].clone());
+    for n in left.list("").unwrap() {
+        left.delete(&n).unwrap();
+    }
+    left.offline.store(true, Ordering::SeqCst);
+    let new = w.boxes.iter().chain([&more]).filter(|b| !Arc::ptr_eq(b, &left)).cloned().collect::<Vec<_>>();
+    back.offline.store(false, Ordering::SeqCst);
+    let read = |b: &Arc<MemStore>| Stripe::decode(&b.get(&name).unwrap()).unwrap();
+    assert!(read(&back).rev < read(&more).rev && read(&back).holders.iter().any(|h| h.place == gone.place));
+    w.c.repair(false).unwrap();
+    w.c.sync().unwrap();
+    w.c.drain(gone.place).unwrap();
+    let last = read(&more);
+    assert!(!last.holders.iter().any(|h| h.place == gone.place), "{:?}", last.holders);
+    for b in &new {
+        assert_eq!((read(b).rev, read(b).holders), (last.rev, last.holders.clone()));
+    }
+    let on = |i: u64| new.iter().enumerate().filter(|(_, b)| b.exists(&piece_name(&st.bundle, st.k, st.m, i as u32)).unwrap()).map(|(at, _)| at).collect::<Vec<_>>();
+    let (a, b, c) = (on(0), on(1), on(2));
+    assert!(a.iter().any(|x| b.iter().any(|y| c.iter().any(|z| x != y && y != z && x != z))), "{a:?} {b:?} {c:?}");
+    assert_eq!(w.c.get("f").unwrap(), data(600_000, 61));
+}
+
+// With every other box off nothing goes from the one being removed
+#[test]
+fn a_removed_box_keeps_its_piece_until_enough_others_know() {
+    use commonty_storage::stripe::piece_name;
+    let mut w = world(4);
+    w.c.set_ratio("/", 2, 1).unwrap();
+    w.c.put("f", &data(600_000, 61)).unwrap();
+    w.c.flush().unwrap();
+    let st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let gone = st.holders[0];
+    for h in &st.holders[1..] {
+        w.boxes[(h.place - 100) as usize].offline.store(true, Ordering::SeqCst);
+    }
+    w.c.set_drained(BTreeMap::from([(gone.place, 0)])).unwrap();
+    let d = w.c.drain(gone.place).unwrap();
+    assert_eq!(d.waiting, 1, "{d:?}");
+    let name = piece_name(&st.bundle, st.k, st.m, gone.piece as u32);
+    assert!(w.boxes[(gone.place - 100) as usize].exists(&name).unwrap());
+    assert!(w.c.held_at(gone.place) > 0);
+    // they are back: it moves
+    for b in &w.boxes {
+        b.offline.store(false, Ordering::SeqCst);
+    }
+    w.c.drain(gone.place).unwrap();
+    assert!(!w.boxes[(gone.place - 100) as usize].exists(&name).unwrap());
     assert_eq!(w.c.held_at(gone.place), 0);
 }
 

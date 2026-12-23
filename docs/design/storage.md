@@ -972,7 +972,10 @@ Existing history behavior (subject to the retention requirement above):
   rebuilds it as before, and the next sync tries again. What the member
   uses does not change: the same pieces, elsewhere. Nor is a copy deleted
   whose going would leave two pieces of a stripe on one box alone: it moves
-  too. While a removed box keeps pieces, the Hardware tab says to leave it on.
+  too. A box that does not answer is asked once in a pass and left out of it; it
+  hears of the new record from the others when it is back. The copy goes only
+  once boxes with enough pieces for the file hold that record. While a removed
+  box keeps pieces, the Hardware tab says to leave it on.
 - It stops storing that member's pieces only. Other members' pieces stay:
   only their owners decide where their copies go, and their devices are not
   told the box was removed, which would say whose it was. If the box then
