@@ -1527,6 +1527,77 @@ fn on_the_worst_day_the_person_gets_back_in_and_nobody_else_does() {
     assert!(days.iter().all(|d| *d >= 20), "a kind of day that hardly happens is hardly tested: {days:?}");
 }
 
+// ---- rules that wait for someone to ask ----
+
+const DAY: u64 = 24 * 60 * 60;
+
+// a world, its clock early enough for `days` to pass, with three more people:
+// each person's (account, a device, the recovery key)
+fn four_people(days: u64) -> (World, Vec<(Key, u32, u32)>) {
+    let mut w = World::starting(days * DAY);
+    assert!((0..3).all(|_| w.run(&Op::Join)), "three more people");
+    let who = w.people.iter().map(|p| (p.account, p.devices[0], p.root)).collect();
+    (w, who)
+}
+
+fn days_pass(w: &World, days: u64) {
+    w.object.lock().unwrap().now += days * DAY;
+}
+
+// Ownership passes on when an organisation's only owner closes the account and
+// its 90 days pass (docs/design/accounts.md, Organisations). The rule is the
+// Worker's, and it moves only when somebody who belongs sends `succeed`
+#[test]
+fn a_closed_owners_organisation_passes_on_when_somebody_asks() {
+    use commonty_accounts_core::org::Role;
+    let (w, who) = four_people(120);
+    let [_, (founder, f, f_root), (admin, a, _), (member, m, _)] = who[..] else { panic!("four people") };
+    let org = w.users.found(&founder, &key(f), "acme").unwrap();
+    let record = w.users.access_create(&founder, &key(f), &org, Record_::Work).unwrap();
+    let change = |account: &Key, by: u32, op: Value| {
+        let (_, next) = w.users.access_state(&record, account, &key(by))?;
+        w.users.access_change(&record, next, account, &key(by), &op)
+    };
+    let role = |of: Key| {
+        let (state, _) = w.users.access_state(&record, &admin, &key(a)).unwrap();
+        state.org.members.iter().find(|x| x.key == of).map(|x| x.role)
+    };
+    for (person, as_) in [(admin, "admin"), (member, "member")] {
+        change(&founder, f, json!({ "do": "add", "key": hex::encode(person), "role": as_ })).unwrap();
+    }
+    w.users.close_account(&founder, &key(f_root)).unwrap();
+    assert!(change(&member, m, json!({ "do": "succeed" })).is_err(), "passed on while the owner can come back");
+
+    days_pass(&w, 91);
+    assert!(commonty_accounts_core::log::is_removed(&w.users.state().unwrap().names, &founder), "not expired");
+    assert_eq!((role(founder), role(admin)), (Some(Role::Owner), Some(Role::Admin)), "the record moved by itself");
+    let make_owner = json!({ "do": "setRole", "key": hex::encode(admin), "role": "owner" });
+    assert!(change(&admin, a, make_owner).is_err(), "an admin made an owner");
+    assert!(change(&admin, a, json!({ "do": "close" })).is_err(), "an admin closed the organisation");
+
+    change(&member, m, json!({ "do": "succeed" })).unwrap();
+    assert_eq!((role(founder), role(admin), role(member)), (Some(Role::Member), Some(Role::Owner), Some(Role::Member)));
+    assert!(change(&member, m, json!({ "do": "succeed" })).is_err(), "passed on again");
+}
+
+// A ban's download time is 30 days; what may then be erased is erased only once
+// an admin's purge is in the log
+#[test]
+fn a_bans_end_waits_for_an_admins_purge() {
+    use commonty_accounts_core::policy::{current, Status};
+    let (w, who) = four_people(60);
+    let [(david, d, _), (banned, ..), ..] = who[..] else { panic!("four people") };
+    let status = || current(&w.users.state().unwrap().policies, &banned).status;
+    w.users.ban_member(&david, &key(d), &banned).unwrap();
+    assert!(w.users.purge_member(&david, &key(d), &banned).is_err(), "purged within the download time");
+
+    days_pass(&w, 31);
+    assert!(matches!(status(), Status::Export { .. }), "the ban's end moved by itself: {:?}", status());
+    w.users.purge_member(&david, &key(d), &banned).unwrap();
+    assert!(matches!(status(), Status::Purged { .. }));
+    assert!(w.users.extend_export(&david, &key(d), &banned, machine_now() + 30 * DAY).is_err(), "extended after the purge");
+}
+
 // ---- a log written once, read by every later version ----
 
 // Every kind of step the world takes, in one fixed order
