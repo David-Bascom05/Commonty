@@ -14,14 +14,9 @@
 mod powercut;
 
 use commonty_storage::boxes::{says_absent, DirStore, PieceStore};
-use powercut::{parse, strace, Call, Disk, Event, Image, Replay, Trace};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
-use tempfile::TempDir;
+use powercut::{broken_by, cut, drive, every_call, fault, faults, kill, scratch, Bench, Disk, Image, Promises};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 const A: &str = "pieces/aa/one.0";
 const B: &str = "pieces/bb/two.1";
@@ -29,6 +24,7 @@ const OWNED: &str = "o/111111111111111111111111111111111111111111111111111111111
 
 /// What a box's disk holds, and what is then asked of it
 struct Work {
+    name: &'static str,
     /// Files already there, laid out as release 0.46 leaves them: plain files
     /// beside the marker, nothing retained
     old: &'static [(&'static str, &'static str)],
@@ -38,6 +34,7 @@ struct Work {
 /// The writes a box takes: a new name, an overwrite, contents it already
 /// holds, the same write twice, deletions and a value put back
 const WRITES: Work = Work {
+    name: "writes",
     old: &[],
     steps: &[
         (A, Some("alpha")),
@@ -54,6 +51,7 @@ const WRITES: Work = Work {
 /// A box updated from a release that retained nothing: the first open takes
 /// every file into retention, and only then are some replaced and deleted
 const UPDATE: Work = Work {
+    name: "update",
     old: &[(A, "alpha"), (B, "bravo"), (OWNED, "owned")],
     steps: &[(A, Some("beta")), (B, None)],
 };
@@ -66,115 +64,15 @@ fn work(name: &str) -> &'static Work {
     }
 }
 
-/// The child: the store as it ships, one step at a time, saying how far it got.
-/// A step that fails is made once more, as the device that sent it would
+/// The child: the store as it ships, one step at a time
 #[test]
 fn driver() {
-    let Ok(store) = std::env::var("POWERCUT_STORE") else { return };
-    let marks = PathBuf::from(std::env::var("POWERCUT_MARKS").unwrap());
-    let from: usize = std::env::var("POWERCUT_FROM").unwrap().parse().unwrap();
-    let work = work(&std::env::var("POWERCUT_WORK").unwrap());
-    let mark = |m: String| std::fs::write(marks.join(m), "").unwrap();
-    pad(&marks);
-    let mut store = DirStore::open(Path::new(&store));
-    for (k, (name, value)) in work.steps.iter().enumerate().skip(from) {
-        for _ in 0..2 {
-            if store.is_err() {
-                store = DirStore::open(Path::new(&std::env::var("POWERCUT_STORE").unwrap()));
-            }
-            let Ok(store) = &store else { continue };
-            mark(format!("{k}.start"));
-            let done = match value {
-                Some(v) => store.put(name, v.as_bytes()),
-                None => store.delete(name),
-            };
-            match done {
-                Ok(()) => {
-                    mark(format!("{k}.ok"));
-                    break;
-                }
-                Err(e) => eprintln!("step {k}: {e}"),
-            }
-        }
-    }
-}
-
-/// `strace` counts the calls to break in each thread by itself. This thread
-/// makes more of each kind first than the test runner's own thread ever does,
-/// so a fault lands in the store and nowhere else
-fn pad(marks: &Path) {
-    use std::io::Write;
-    let dir = marks.parent().unwrap().join("pad");
-    std::fs::create_dir_all(&dir).unwrap();
-    for i in 0..PAD {
-        let (a, b, d) = (dir.join("a"), dir.join("b"), dir.join("d"));
-        let mut f = std::fs::File::create(&a).unwrap();
-        f.write_all(b"pad").unwrap();
-        f.sync_all().unwrap();
-        f.set_len(i as u64 % 2).unwrap();
-        std::fs::hard_link(&a, &b).unwrap();
-        std::fs::rename(&b, &d).unwrap();
-        std::fs::remove_file(&d).unwrap();
-        std::fs::create_dir(&d).unwrap();
-        std::fs::remove_dir(&d).unwrap();
-        std::fs::remove_file(&a).unwrap();
-    }
-}
-
-const PAD: usize = 100;
-
-struct Bench {
-    work: &'static str,
-    dir: TempDir,
-    store: PathBuf,
-    marks: PathBuf,
-    before: Image,
-}
-
-impl Bench {
-    fn new(work_name: &'static str) -> Bench {
-        let dir = scratch();
-        let store = dir.path().join("box");
-        let marks = dir.path().join("marks");
-        std::fs::create_dir(&marks).unwrap();
-        let old = work(work_name).old;
-        if old.is_empty() {
-            DirStore::create(&store).unwrap();
-            DirStore::open(&store).unwrap();
-        } else {
-            std::fs::create_dir(&store).unwrap();
-            std::fs::write(store.join("commonty-box"), "commonty storage box\n").unwrap();
-            for (name, value) in old {
-                std::fs::create_dir_all(store.join(name).parent().unwrap()).unwrap();
-                std::fs::write(store.join(name), value).unwrap();
-            }
-        }
-        let before = Image::of(&store);
-        Bench { work: work_name, dir, store, marks, before }
-    }
-
-    fn run(&self, from: usize, faults: &[String]) -> String {
-        let mut child = Command::new(std::env::current_exe().unwrap());
-        child.args(["--exact", "driver", "--test-threads=1", "--nocapture"]);
-        child.env("POWERCUT_STORE", &self.store).env("POWERCUT_MARKS", &self.marks).env("POWERCUT_FROM", from.to_string()).env("POWERCUT_WORK", self.work);
-        strace(&child, faults, &self.dir.path().join("strace"))
-    }
-
-    /// The history of those logs, checked to have left the disk the store has:
-    /// a call the model does not know would show here
-    fn history(&self, logs: &str) -> Trace {
-        let traced = parse(logs, &self.store, &self.marks, &self.before);
-        let mut replay = Replay::new(Disk::Ordered, &self.before);
-        traced.events.iter().for_each(|e| replay.apply(e));
-        assert_eq!(replay.whole().contents(), Image::of(&self.store).contents(), "the model's disk is not the disk");
-        traced
-    }
-}
-
-/// A file system in memory where there is one: flushes cost nothing
-fn scratch() -> TempDir {
-    let shm = Path::new("/dev/shm");
-    if shm.is_dir() { TempDir::new_in(shm) } else { TempDir::new() }.unwrap()
+    let Ok(name) = std::env::var("POWERCUT_WORK") else { return };
+    let work = work(&name);
+    drive(work.steps.len(), DirStore::open, |store, k| match work.steps[k] {
+        (name, Some(value)) => store.put(name, value.as_bytes()),
+        (name, None) => store.delete(name),
+    });
 }
 
 /// What is not held, and so allowed until it is fixed
@@ -244,206 +142,124 @@ impl Allowed {
     }
 }
 
-/// The disk opened as a box, and every promise it broke
-fn broken(image: &Image, allowed: &Allowed) -> Vec<String> {
-    let dir = scratch();
-    let root = dir.path().join("box");
-    image.materialize(&root);
-    let store = match DirStore::open(&root) {
-        Ok(store) => store,
-        Err(e) => return vec![format!("the box does not open: {e}")],
-    };
-    let mut out = Vec::new();
-    for (name, values) in &allowed.live {
-        let held = match store.get(name) {
-            Ok(bytes) => Some(bytes),
-            Err(e) if says_absent(&e) => None,
-            Err(e) => {
-                out.push(format!("{name}: unreadable: {e}"));
-                continue;
+impl Promises for Work {
+    type Allowed = Allowed;
+
+    fn prepare(&self, _: &Path, store: &Path) -> Vec<(&'static str, String)> {
+        if self.old.is_empty() {
+            DirStore::create(store).unwrap();
+            DirStore::open(store).unwrap();
+        } else {
+            std::fs::create_dir(store).unwrap();
+            std::fs::write(store.join("commonty-box"), "commonty storage box\n").unwrap();
+            for (name, value) in self.old {
+                std::fs::create_dir_all(store.join(name).parent().unwrap()).unwrap();
+                std::fs::write(store.join(name), value).unwrap();
             }
+        }
+        vec![("POWERCUT_WORK", self.name.into())]
+    }
+
+    fn take(&self, allowed: &mut Allowed, mark: &str) {
+        allowed.take(mark);
+    }
+
+    fn broken(&self, image: &Image, allowed: &Allowed) -> Vec<String> {
+        let dir = scratch();
+        let root = dir.path().join("box");
+        image.materialize(&root);
+        let store = match DirStore::open(&root) {
+            Ok(store) => store,
+            Err(e) => return vec![format!("the box does not open: {e}")],
         };
-        if !values.iter().any(|v| v.map(str::as_bytes) == held.as_deref()) {
-            let held = held.map(|b| String::from_utf8_lossy(&b).into_owned());
-            out.push(format!("{name}: holds {held:?}, allowed {values:?}"));
-        }
-    }
-    for (name, value) in &allowed.retained {
-        let digest = blake3::hash(value.as_bytes()).to_hex();
-        match store.read_retained(name, &digest) {
-            Ok(bytes) if bytes == value.as_bytes() => {}
-            other => out.push(format!("{name}: retained {value:?} is gone: {:?}", other.map(|b| b.len()))),
-        }
-    }
-    for name in allowed.live.keys() {
-        if let Err(e) = store.put(name, b"later") {
-            out.push(format!("{name}: the next write is refused: {e}"));
-        } else if store.get(name).map_or(true, |b| b != b"later") {
-            out.push(format!("{name}: the next write does not read back"));
-        }
-    }
-    out
-}
-
-/// The disks seen already, under the same promises
-#[derive(Default)]
-struct Seen(HashSet<u64>);
-
-impl Seen {
-    fn first(&mut self, image: &Image, allowed: &Allowed) -> bool {
-        let mut h = DefaultHasher::new();
-        image.tree.hash(&mut h);
-        image.files.hash(&mut h);
-        allowed.hash(&mut h);
-        self.0.insert(h.finish())
-    }
-}
-
-/// Cuts the power after every event of the trace (`every`) or after its last,
-/// and says what broke, and after how many writes
-fn cut(bench: &Bench, disk: Disk, known: Known, events: &[Event], every: bool) -> (Vec<String>, usize, Allowed) {
-    let mut replay = Replay::new(disk, &bench.before);
-    let mut allowed = Allowed::new(known, work(bench.work));
-    let mut seen = Seen::default();
-    let mut out = BTreeSet::new();
-    let mut disks = 0;
-    for (i, event) in events.iter().enumerate() {
-        replay.apply(event);
-        if let Event::Mark(m) = event {
-            allowed.take(m);
-        }
-        if !every && i + 1 != events.len() {
-            continue;
-        }
-        for image in replay.cuts() {
-            if seen.first(&image, &allowed) {
-                disks += 1;
-                for said in broken(&image, &allowed) {
-                    out.insert(format!("after {} writes answered, {} started: {said}", allowed.done.len(), allowed.started.len()));
+        let mut out = Vec::new();
+        for (name, values) in &allowed.live {
+            let held = match store.get(name) {
+                Ok(bytes) => Some(bytes),
+                Err(e) if says_absent(&e) => None,
+                Err(e) => {
+                    out.push(format!("{name}: unreadable: {e}"));
+                    continue;
                 }
+            };
+            if !values.iter().any(|v| v.map(str::as_bytes) == held.as_deref()) {
+                let held = held.map(|b| String::from_utf8_lossy(&b).into_owned());
+                out.push(format!("{name}: holds {held:?}, allowed {values:?}"));
             }
         }
+        for (name, value) in &allowed.retained {
+            let digest = blake3::hash(value.as_bytes()).to_hex();
+            match store.read_retained(name, &digest) {
+                Ok(bytes) if bytes == value.as_bytes() => {}
+                other => out.push(format!("{name}: retained {value:?} is gone: {:?}", other.map(|b| b.len()))),
+            }
+        }
+        for name in allowed.live.keys() {
+            if let Err(e) = store.put(name, b"later") {
+                out.push(format!("{name}: the next write is refused: {e}"));
+            } else if store.get(name).map_or(true, |b| b != b"later") {
+                out.push(format!("{name}: the next write does not read back"));
+            }
+        }
+        out
     }
-    (out.into_iter().collect(), disks, allowed)
 }
 
-fn power_cut(on: &'static str, disk: Disk) {
-    let bench = Bench::new(on);
+fn power_cut(work: &'static Work, disk: Disk) {
+    let bench = Bench::new(work);
     let traced = bench.history(&bench.run(0, &[]));
-    let (broke, disks, allowed) = cut(&bench, disk, known(disk), &traced.events, true);
-    assert_eq!(allowed.done.len(), work(on).steps.len(), "not every write was answered");
-    println!("{on}, {disk:?}: {disks} disks after a power cut");
+    let (broke, disks, allowed) = cut(work, &bench, disk, Allowed::new(known(disk), work), &traced.events, true);
+    assert_eq!(allowed.done.len(), work.steps.len(), "not every write was answered");
+    println!("{}, {disk:?}: {disks} disks after a power cut", work.name);
     assert!(broke.is_empty(), "{disk:?}: {} broken promises:\n{}", broke.len(), broke.join("\n"));
     assert!(disks > 40, "only {disks} disks: the trace is not being cut");
 }
 
+/// Each disk with what it is held to today
+fn disks(work: &'static Work) -> [(Disk, Allowed); 2] {
+    [Disk::Ordered, Disk::Strict].map(|d| (d, Allowed::new(known(d), work)))
+}
+
 #[test]
 fn a_power_cut_at_any_moment_loses_nothing_on_a_journalling_disk() {
-    power_cut("writes", Disk::Ordered);
+    power_cut(&WRITES, Disk::Ordered);
 }
 
 #[test]
 fn a_power_cut_at_any_moment_loses_nothing_on_a_strict_disk() {
-    power_cut("writes", Disk::Strict);
-}
-
-/// What `strace` puts into one call: a full disk, a disk that fails, or the
-/// process gone at that moment
-fn fault(call: &Call) -> Option<String> {
-    let error = match call.name.as_str() {
-        "openat" | "write" | "pwrite64" | "mkdir" | "mkdirat" | "link" | "linkat" | "rename" | "renameat2" => "error=ENOSPC",
-        "fsync" | "fdatasync" | "unlink" | "unlinkat" | "ftruncate" => "error=EIO",
-        _ => return None,
-    };
-    Some(format!("{}:{error}:when={}", call.name, call.nth))
-}
-
-fn kill(call: &Call) -> Option<String> {
-    Some(format!("{}:signal=KILL:when={}", call.name, call.nth))
-}
-
-/// One run for each of `faults`, then the power cut once the writes are
-/// answered, on each of `disks`. What broke, each with how many faults broke it
-/// and the first; and how many faults reached the store
-fn broken_by(on: &'static str, faults: &[String], restart: bool, disks: &[(Disk, Known)]) -> (Vec<String>, usize) {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let broke = Mutex::new(BTreeMap::<String, (usize, String)>::new());
-    let landed = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for part in faults.chunks(faults.len().div_ceil(threads)) {
-            let (broke, landed) = (&broke, &landed);
-            scope.spawn(move || {
-                for fault in part {
-                    let bench = Bench::new(on);
-                    let mut logs = bench.run(0, std::slice::from_ref(fault));
-                    let mut traced = bench.history(&logs);
-                    landed.fetch_add(traced.injected as usize, Ordering::Relaxed);
-                    if restart {
-                        // the box comes back, and the device sends again what
-                        // was not answered
-                        let answered = traced.events.iter().filter(|e| matches!(e, Event::Mark(m) if m.ends_with(".ok"))).count();
-                        logs += &bench.run(answered, &[]);
-                        traced = bench.history(&logs);
-                    }
-                    for &(disk, known) in disks {
-                        for line in cut(&bench, disk, known, &traced.events, false).0 {
-                            broke.lock().unwrap().entry(format!("{disk:?}: {line}")).or_insert((0, fault.clone())).0 += 1;
-                        }
-                    }
-                }
-            });
-        }
-    });
-    let said = broke.into_inner().unwrap().into_iter().map(|(what, (n, fault))| format!("{what}\n    ({n} faults; first {fault})")).collect();
-    (said, landed.into_inner())
-}
-
-/// Every call a whole run of the store makes, broken as `how` says
-fn faults(on: &'static str, how: fn(&Call) -> Option<String>) -> Vec<String> {
-    let bench = Bench::new(on);
-    bench.history(&bench.run(0, &[])).calls.iter().filter_map(how).collect()
-}
-
-fn every_call(on: &'static str, how: fn(&Call) -> Option<String>, restart: bool) {
-    let faults = faults(on, how);
-    assert!(faults.len() > 50, "only {} calls to break", faults.len());
-    let disks = [Disk::Ordered, Disk::Strict].map(|d| (d, known(d)));
-    let (said, landed) = broken_by(on, &faults, restart, &disks);
-    println!("{on}: {} faults, {landed} seen in the store", faults.len());
-    assert!(said.is_empty(), "{} broken promises:\n{}", said.len(), said.join("\n"));
-    assert!(landed * 10 >= faults.len() * 9, "only {landed} of {} faults reached the store", faults.len());
+    power_cut(&WRITES, Disk::Strict);
 }
 
 #[test]
 fn a_full_or_failing_disk_loses_nothing_answered() {
-    every_call("writes", fault, false);
+    every_call(&WRITES, fault, false, &disks(&WRITES));
 }
 
 #[test]
 fn a_box_killed_at_any_call_loses_nothing_answered() {
-    every_call("writes", kill, true);
+    every_call(&WRITES, kill, true, &disks(&WRITES));
 }
 
 #[test]
 fn a_power_cut_while_an_updated_box_first_opens_loses_nothing() {
-    power_cut("update", Disk::Ordered);
-    power_cut("update", Disk::Strict);
+    power_cut(&UPDATE, Disk::Ordered);
+    power_cut(&UPDATE, Disk::Strict);
 }
 
 #[test]
 fn a_fault_while_an_updated_box_first_opens_loses_nothing() {
-    every_call("update", fault, false);
-    every_call("update", kill, true);
+    every_call(&UPDATE, fault, false, &disks(&UPDATE));
+    every_call(&UPDATE, kill, true, &disks(&UPDATE));
 }
 
 /// Found by this file. `DirStore::delete` removes the name and flushes no
 /// directory. Fixed: take `unflushed_delete` and this test out
 #[test]
 fn known_a_delete_answered_ok_can_come_back_after_a_power_cut() {
-    let bench = Bench::new("writes");
+    let bench = Bench::new(&WRITES);
     let traced = bench.history(&bench.run(0, &[]));
     for disk in [Disk::Ordered, Disk::Strict] {
-        let (broke, _, _) = cut(&bench, disk, NONE, &traced.events, true);
+        let (broke, _, _) = cut(&WRITES, &bench, disk, Allowed::new(NONE, &WRITES), &traced.events, true);
         assert!(broke.iter().any(|b| b.contains("holds Some") && b.contains("allowed {None}")), "{disk:?}: fixed? {broke:?}");
     }
 }
@@ -455,8 +271,8 @@ fn known_a_delete_answered_ok_can_come_back_after_a_power_cut() {
 /// Fixed: take `unflushed_retry` and this test out
 #[test]
 fn known_a_put_sent_again_is_answered_without_a_flush() {
-    let unlinks = faults("writes", |c| c.name.starts_with("unlink").then(|| fault(c)).flatten());
+    let unlinks = faults(&WRITES, |c| c.name.starts_with("unlink").then(|| fault(c)).flatten());
     let held = Known { unflushed_retry: false, ..known(Disk::Strict) };
-    let (broke, _) = broken_by("writes", &unlinks, false, &[(Disk::Strict, held)]);
+    let (broke, _) = broken_by(&WRITES, &unlinks, false, &[(Disk::Strict, Allowed::new(held, &WRITES))]);
     assert!(broke.iter().any(|b| b.contains("pieces/aa/one.0")), "fixed? {broke:?}");
 }

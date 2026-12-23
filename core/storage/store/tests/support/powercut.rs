@@ -13,11 +13,15 @@
 //! ext4): names change in order, so the ones that survive are a prefix, and any
 //! `fsync` commits all of them; unsynced bytes may still be lost.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use tempfile::TempDir;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Disk {
@@ -340,6 +344,9 @@ pub struct Replay {
     durable: Vec<Vec<u8>>,
     /// Changes of names, in order, each with whether a flush has committed it
     names: Vec<(Event, bool)>,
+    /// Directories made under this path count as flushed: a known fault put
+    /// aside so the rest is still checked
+    assumed: Option<&'static str>,
 }
 
 impl Replay {
@@ -350,6 +357,7 @@ impl Replay {
             live: before.files.clone(),
             durable: before.files.clone(),
             names: Vec::new(),
+            assumed: None,
         }
     }
 
@@ -362,7 +370,11 @@ impl Replay {
 
     pub fn apply(&mut self, event: &Event) {
         match event {
-            Event::Mkdir(_) | Event::Remove(_) | Event::Move(..) => self.names.push((event.clone(), false)),
+            Event::Mkdir(p) => {
+                let durable = self.assumed.is_some_and(|under| p.starts_with(under));
+                self.names.push((event.clone(), durable));
+            }
+            Event::Remove(_) | Event::Move(..) => self.names.push((event.clone(), false)),
             Event::Add(_, ino) => {
                 self.file(*ino);
                 self.names.push((event.clone(), false));
@@ -447,7 +459,15 @@ impl Replay {
                 _ => live[..durable.len() + live.len().saturating_sub(durable.len()) / 2].to_vec(),
             })
             .collect();
-        Image { tree, files }
+        // a directory that did not survive takes what was in it, whatever
+        // became of those names (a parent sorts before its children)
+        let mut reached = BTreeMap::new();
+        for (path, node) in tree {
+            if path.parent().is_none_or(|p| reached.get(p) == Some(&None)) {
+                reached.insert(path, node);
+            }
+        }
+        Image { tree: reached, files }
     }
 
     /// The disk if nothing is lost
@@ -480,4 +500,214 @@ impl Replay {
         }
         out
     }
+}
+
+/// A file system in memory where there is one: flushes cost nothing
+pub fn scratch() -> TempDir {
+    let shm = Path::new("/dev/shm");
+    if shm.is_dir() { TempDir::new_in(shm) } else { TempDir::new() }.unwrap()
+}
+
+/// The child's side: each step from `POWERCUT_FROM` on, marked before and
+/// after. A step that fails is made once more, as whoever sent it would
+pub fn drive<S>(steps: usize, open: impl Fn(&Path) -> std::io::Result<S>, step: impl Fn(&S, usize) -> std::io::Result<()>) {
+    let Ok(root) = std::env::var("POWERCUT_STORE") else { return };
+    let marks = PathBuf::from(std::env::var("POWERCUT_MARKS").unwrap());
+    let from: usize = std::env::var("POWERCUT_FROM").unwrap().parse().unwrap();
+    let mark = |m: String| fs::write(marks.join(m), "").unwrap();
+    pad(&marks);
+    let mut store = open(Path::new(&root));
+    for k in from..steps {
+        for _ in 0..2 {
+            if store.is_err() {
+                store = open(Path::new(&root));
+            }
+            let Ok(store) = &store else { continue };
+            mark(format!("{k}.start"));
+            match step(store, k) {
+                Ok(()) => {
+                    mark(format!("{k}.ok"));
+                    break;
+                }
+                Err(e) => eprintln!("step {k}: {e}"),
+            }
+        }
+    }
+}
+
+/// `strace` counts the calls to break in each thread by itself. The store's
+/// thread makes more of each kind first than the test runner's own thread ever
+/// does, so a fault lands in the store and nowhere else
+fn pad(marks: &Path) {
+    use std::io::Write;
+    let dir = marks.parent().unwrap().join("pad");
+    fs::create_dir_all(&dir).unwrap();
+    for i in 0..60u64 {
+        let (a, b, d) = (dir.join("a"), dir.join("b"), dir.join("d"));
+        let mut f = fs::File::create(&a).unwrap();
+        f.write_all(b"pad").unwrap();
+        f.sync_all().unwrap();
+        f.sync_data().unwrap();
+        f.set_len(i % 2).unwrap();
+        fs::hard_link(&a, &b).unwrap();
+        fs::rename(&b, &d).unwrap();
+        fs::remove_file(&d).unwrap();
+        fs::create_dir(&d).unwrap();
+        fs::remove_dir(&d).unwrap();
+        fs::remove_file(&a).unwrap();
+    }
+}
+
+/// What one test file holds a store to
+pub trait Promises: Sync {
+    /// What the promises allow of a disk, by how far the writes had got
+    type Allowed: Clone + Hash + Send + Sync;
+    /// The disk before the child begins, laid out at `store`, and what else
+    /// the child is told. `dir` is beside the store, for the child to read
+    fn prepare(&self, dir: &Path, store: &Path) -> Vec<(&'static str, String)>;
+    fn take(&self, allowed: &mut Self::Allowed, mark: &str);
+    /// The disk opened as a box, and every promise it broke
+    fn broken(&self, image: &Image, allowed: &Self::Allowed) -> Vec<String>;
+    /// `Replay`'s directories to count as flushed
+    fn assumed(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+pub struct Bench {
+    env: Vec<(&'static str, String)>,
+    dir: TempDir,
+    store: PathBuf,
+    marks: PathBuf,
+    before: Image,
+}
+
+impl Bench {
+    pub fn new(on: &impl Promises) -> Bench {
+        let dir = scratch();
+        let store = dir.path().join("box");
+        let marks = dir.path().join("marks");
+        fs::create_dir(&marks).unwrap();
+        let env = on.prepare(dir.path(), &store);
+        let before = Image::of(&store);
+        Bench { env, dir, store, marks, before }
+    }
+
+    /// Runs this test binary's `driver` test under `strace`
+    pub fn run(&self, from: usize, faults: &[String]) -> String {
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", "driver", "--test-threads=1", "--nocapture"]);
+        child.env("POWERCUT_STORE", &self.store).env("POWERCUT_MARKS", &self.marks).env("POWERCUT_FROM", from.to_string());
+        child.envs(self.env.iter().map(|(k, v)| (*k, v.as_str())));
+        strace(&child, faults, &self.dir.path().join("strace"))
+    }
+
+    /// The history of those logs, checked to have left the disk the store has:
+    /// a call the model does not know would show here
+    pub fn history(&self, logs: &str) -> Trace {
+        let traced = parse(logs, &self.store, &self.marks, &self.before);
+        let mut replay = Replay::new(Disk::Ordered, &self.before);
+        traced.events.iter().for_each(|e| replay.apply(e));
+        assert_eq!(replay.whole().contents(), Image::of(&self.store).contents(), "the model's disk is not the disk");
+        traced
+    }
+}
+
+/// Cuts the power after every event of the trace (`every`) or after its last:
+/// what broke, how many disks were opened and how far the writes got
+pub fn cut<P: Promises>(on: &P, bench: &Bench, disk: Disk, mut allowed: P::Allowed, events: &[Event], every: bool) -> (Vec<String>, usize, P::Allowed) {
+    let mut replay = Replay::new(disk, &bench.before);
+    replay.assumed = on.assumed();
+    let mut seen = HashSet::new();
+    let mut out = BTreeSet::new();
+    let (mut disks, mut answered, mut started) = (0, BTreeSet::new(), BTreeSet::new());
+    for (i, event) in events.iter().enumerate() {
+        replay.apply(event);
+        if let Event::Mark(m) = event {
+            on.take(&mut allowed, m);
+            let (k, what) = m.split_once('.').unwrap();
+            if what == "ok" { &mut answered } else { &mut started }.insert(k.to_string());
+        }
+        if !every && i + 1 != events.len() {
+            continue;
+        }
+        for image in replay.cuts() {
+            let mut h = DefaultHasher::new();
+            (&image.tree, &image.files, &allowed).hash(&mut h);
+            if seen.insert(h.finish()) {
+                disks += 1;
+                for said in on.broken(&image, &allowed) {
+                    out.insert(format!("after {} writes answered, {} started: {said}", answered.len(), started.len()));
+                }
+            }
+        }
+    }
+    (out.into_iter().collect(), disks, allowed)
+}
+
+/// What `strace` puts into one call: a full disk, a disk that fails, or the
+/// process gone at that moment
+pub fn fault(call: &Call) -> Option<String> {
+    let error = match call.name.as_str() {
+        "openat" | "write" | "pwrite64" | "mkdir" | "mkdirat" | "link" | "linkat" | "rename" | "renameat2" => "error=ENOSPC",
+        "fsync" | "fdatasync" | "unlink" | "unlinkat" | "ftruncate" => "error=EIO",
+        _ => return None,
+    };
+    Some(format!("{}:{error}:when={}", call.name, call.nth))
+}
+
+pub fn kill(call: &Call) -> Option<String> {
+    Some(format!("{}:signal=KILL:when={}", call.name, call.nth))
+}
+
+/// Every call a whole run of the store makes, broken as `how` says
+pub fn faults(on: &impl Promises, how: fn(&Call) -> Option<String>) -> Vec<String> {
+    let bench = Bench::new(on);
+    bench.history(&bench.run(0, &[])).calls.iter().filter_map(how).collect()
+}
+
+/// One run for each of `faults`, then the power cut once the writes are
+/// answered, on each of `disks`. What broke, each with how many faults broke it
+/// and the first; and how many faults reached the store
+pub fn broken_by<P: Promises>(on: &P, faults: &[String], restart: bool, disks: &[(Disk, P::Allowed)]) -> (Vec<String>, usize) {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let broke = Mutex::new(BTreeMap::<String, (usize, String)>::new());
+    let landed = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for part in faults.chunks(faults.len().div_ceil(threads)) {
+            let (broke, landed) = (&broke, &landed);
+            scope.spawn(move || {
+                for fault in part {
+                    let bench = Bench::new(on);
+                    let mut logs = bench.run(0, std::slice::from_ref(fault));
+                    let mut traced = bench.history(&logs);
+                    landed.fetch_add(traced.injected as usize, Ordering::Relaxed);
+                    if restart {
+                        // the box comes back, and what was not answered is
+                        // sent again
+                        let answered = traced.events.iter().filter(|e| matches!(e, Event::Mark(m) if m.ends_with(".ok"))).count();
+                        logs += &bench.run(answered, &[]);
+                        traced = bench.history(&logs);
+                    }
+                    for (disk, allowed) in disks {
+                        for line in cut(on, &bench, *disk, allowed.clone(), &traced.events, false).0 {
+                            broke.lock().unwrap().entry(format!("{disk:?}: {line}")).or_insert((0, fault.clone())).0 += 1;
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let said = broke.into_inner().unwrap().into_iter().map(|(what, (n, fault))| format!("{what}\n    ({n} faults; first {fault})")).collect();
+    (said, landed.into_inner())
+}
+
+/// Every call broken in turn, and nothing may break
+pub fn every_call<P: Promises>(on: &P, how: fn(&Call) -> Option<String>, restart: bool, disks: &[(Disk, P::Allowed)]) {
+    let faults = faults(on, how);
+    assert!(faults.len() > 50, "only {} calls to break", faults.len());
+    let (said, landed) = broken_by(on, &faults, restart, disks);
+    println!("{} faults, {landed} seen in the store", faults.len());
+    assert!(said.is_empty(), "{} broken promises:\n{}", said.len(), said.join("\n"));
+    assert!(landed * 10 >= faults.len() * 9, "only {landed} of {} faults reached the store", faults.len());
 }
