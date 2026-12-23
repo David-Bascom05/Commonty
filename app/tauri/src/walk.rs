@@ -1975,7 +1975,11 @@ fn shot(name: &str) {
 // (a relative import there resolves against about:blank): a step's imports
 // go through __w.import, which makes the address whole from the page's
 fn on_page(act: &str) -> std::borrow::Cow<'_, str> {
-    if cfg!(target_os = "android") { act.replace("import('", "__w.import('").into() } else { act.into() }
+    rewritten(act, cfg!(target_os = "android"))
+}
+
+fn rewritten(act: &str, phone: bool) -> std::borrow::Cow<'_, str> {
+    if phone { act.replace("import('", "__w.import('").into() } else { act.into() }
 }
 
 /// After the window is set up: the steps, then the page's report
@@ -2544,5 +2548,24 @@ mod sections {
         assert!(std::env::var("WALK_SECTIONS").is_err());
         assert_eq!(desktop_all().len(), desktop.len());
         assert_eq!(phone_all().len(), phone.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_the_phone_every_import_of_a_step_goes_through_the_page() {
+        let act = "(async () => { const m = await import('./screens/home.js'); await import('/kit/x.js'); })()";
+        assert_eq!(
+            rewritten(act, true),
+            "(async () => { const m = await __w.import('./screens/home.js'); await __w.import('/kit/x.js'); })()"
+        );
+        // elsewhere the step is left as it is, and a step with no import too
+        assert_eq!(rewritten(act, false), act);
+        assert_eq!(rewritten("window.__w.click('x')", true), "window.__w.click('x')");
+        // the helper the rewrite calls is on the page
+        assert!(HELPERS.contains("import(path) { return import(new URL(path, location.href).href); }"), "window.__w has no import");
     }
 }
