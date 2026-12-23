@@ -320,7 +320,7 @@ impl Device {
                 r => r.map(Some).map_err(|e| e.to_string()),
             }
         });
-        match told.map(Result::transpose).flatten() {
+        match told.and_then(Result::transpose) {
             None => Ok(false),
             Some(Ok(true)) => Ok(true),
             // flush closed what was written meanwhile: the next round's
