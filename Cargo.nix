@@ -7060,6 +7060,19 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+          }
+          {
             name = "minisign";
             packageId = "minisign";
           }

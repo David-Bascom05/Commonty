@@ -169,6 +169,8 @@ Decided 2026-12-08 (David): most people will not want every app.
 - Mac and Windows warn once at the first install, because the app is not paid
   for with Apple or Microsoft: "Open Anyway" in System Settings on Mac, "More
   info" then "Run anyway" on Windows.
+- An AppImage is replaced whole: the new one is written beside it and renamed
+  over it, so a cut leaves the old app or the new one.
 
 ## Programs on this computer
 

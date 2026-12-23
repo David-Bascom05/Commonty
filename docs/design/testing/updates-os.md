@@ -119,7 +119,7 @@ Ranked by faults caught for the work and the seconds. Times are from a
 | 4 | The boot settings real hardware needed, asserted by evaluation | The AMD boot failures coming back | queue, seconds | built |
 | 5 | Old agent, then new, a power cut at every step (`sim.py --from`) | Versions side by side over one state | on demand, 12 s after building the old agent | built |
 | 6 | Data folders the last three releases wrote at sign-up, opened by the new app, the users service away and answering: signed in, unlocks, the account is there | The 2026-12-11 class | queue, under 2 s once built | built |
-| 7 | An installed app updates itself to the new build and starts, per system | An update that does not install or start | the app's bundle jobs, minutes | not built: needs macOS and Windows runners |
+| 7 | An installed AppImage updates itself from a stand-in, stopped while downloading and while writing, then starts and opens an older release's account (`app/updater`, `self_update.rs`) | An update that does not install or start; a cut that leaves no app | queue, about 10 s once built | built for the AppImage; macOS and Windows need their runners |
 
 The first two run in `os.yml`, not as a Nix check: they need mounts of their
 own, which a Nix build may not make.
