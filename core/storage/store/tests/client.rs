@@ -1553,3 +1553,50 @@ fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
     let status = phone.commit_recovery().unwrap();
     assert!(status.on_their_way == 0 && status.current_protected && !status.pending, "{status:?}");
 }
+
+// Data stored while every box counted as one home is moved once the boxes'
+// homes are known: by the owner's own device, a part with each sync (never
+// all at once), each sync going on by itself until it is protected.
+#[test]
+fn data_stored_under_one_home_is_spread_a_part_at_a_time() {
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::locate::box_place;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let keys: Vec<[u8; 32]> = (1..=5u8).map(|i| [i; 32]).collect();
+    let boxes: Vec<Arc<MemStore>> = keys.iter().map(|_| Arc::new(MemStore::retaining(1 << 30))).collect();
+    let (mut c, _) = Client::init(&t.path().join("phone"), "phone").unwrap();
+    let attach = |c: &mut Client, i: usize| c.attach(box_place(&keys[i]), "unknown", "unknown", &format!("box{i}"), boxes[i].clone());
+    for i in 0..3 {
+        attach(&mut c, i);
+    }
+    c.set_worker_key([5; 32]).unwrap();
+    let homes = |ids: [&str; 5]| -> BTreeMap<[u8; 32], String> { keys.iter().copied().zip(ids.map(String::from)).collect() };
+    c.set_observed_homes(homes(["obs:aa"; 5])).unwrap();
+    for n in 0..4 {
+        c.put(&format!("notes/{n}"), format!("note {n}").as_bytes()).unwrap();
+        c.sync().unwrap();
+    }
+    c.flush().unwrap();
+    assert!(!c.account().protected());
+    // two more boxes appear, in houses of their own; nothing of the phone's
+    // own changes
+    attach(&mut c, 3);
+    attach(&mut c, 4);
+    c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:aa", "obs:bb", "obs:cc"])).unwrap();
+    c.flush_budget = Some(std::time::Duration::ZERO);
+    let mut moving = 0;
+    for sync in 0.. {
+        let report = c.flush().unwrap();
+        if c.protection_status().current_protected {
+            break;
+        }
+        assert!(report.more && sync < 100, "{sync}: {report:?}");
+        moving += usize::from(report.warnings.iter().any(|w| w.starts_with("MOVING:")));
+    }
+    assert!(moving >= 3, "a part at a time: {moving}");
+    for n in 0..4 {
+        assert_eq!(c.get(&format!("notes/{n}")).unwrap(), format!("note {n}").as_bytes());
+    }
+}

@@ -345,6 +345,10 @@ pub struct Client {
     // rest; it is sealed to the device key in `local-key`
     local: Option<Key>,
     recovery_revalidation_failed: bool,
+    // the commit under way moving stored pieces to other homes: when it
+    // began, and whether it left some for the next one
+    respread_began: Option<std::time::Instant>,
+    respread_left: bool,
     recovery_facts: Mutex<recovery_client::RecoveryFacts>,
     recovery_metadata_gc:Mutex<Option<std::fs::ReadDir>>,
     recovery_admission: Option<(String, Topology)>,
@@ -857,6 +861,8 @@ impl Client {
     fn bare(dir: &Path, device: Arc<dyn DeviceKey>, owner: Key, cat: Catalog) -> Client {
         Client {
             recovery_revalidation_failed: false,
+            respread_began: None,
+            respread_left: false,
             recovery_admission: None,
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc:Mutex::new(None),
@@ -2386,6 +2392,8 @@ impl Client {
             reading_only: true,
             // a read copy commits no recovery and keeps no admission of its own
             recovery_revalidation_failed: self.recovery_revalidation_failed,
+            respread_began: None,
+            respread_left: false,
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc: Mutex::new(None),
             recovery_admission: None,
@@ -2704,6 +2712,12 @@ impl Client {
         if homes != self.observed {
             atomic_write(&self.dir, "homes", &encode_homes(&homes), None)?;
             self.observed = homes;
+            // what the last commit found no longer holds: the next flush
+            // commits again, though nothing of this device's own changed
+            match fs::remove_file(self.dir.join(FLUSH_COMMITTED)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -4384,6 +4398,10 @@ impl Client {
         }
         let commit = self.commit_recovery();
         let mark = match &commit {
+            Err(_) if self.respread_left => {
+                report.more = true;
+                format!("{} moving", self.cat.seq)
+            }
             // what arrives changes nothing of this device's own: every flush
             // tries again until it has
             Ok(p) if p.on_their_way > 0 => format!("{} waiting", self.cat.seq),
@@ -4395,6 +4413,7 @@ impl Client {
             report.warnings.push(format!("the recovery commit's outcome was not noted ({e}): the next flush commits again"));
         }
         match commit {
+            Err(_) if self.respread_left => report.warnings.push("MOVING: stored data is being spread across the boxes' homes; it is protected once that is done".into()),
             Ok(protection) if protection.on_their_way > 0 => {}
             Ok(protection) if protection.current_protected => {},
             Ok(_) => report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into()),
