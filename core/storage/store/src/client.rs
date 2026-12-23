@@ -5010,7 +5010,10 @@ impl Client {
             // The record it sent decides, checked as the owner's and of this
             // very stripe; one that is not says nothing
             let known = self.cat.bundles.get(&x.bundle).and_then(|b| [&b.stripe, &b.old].into_iter().flatten().find(|st| (st.k, st.m) == (x.k, x.m)).cloned());
-            let lets_go = match store.get(&stripe_name(&x.bundle, x.k, x.m)) {
+            // A bundle this catalog does not hold was never stored (ids are
+            // random): its record on a box is the given-up attempt's own,
+            // lists these pieces for ever, and nothing will read them
+            let lets_go = !self.cat.bundles.contains_key(&x.bundle) || match store.get(&stripe_name(&x.bundle, x.k, x.m)) {
                 Err(e) => crate::boxes::says_absent(&e),
                 Ok(bytes) => Stripe::decode(&bytes).is_ok_and(|st| {
                     st.valid(&self.signers())
