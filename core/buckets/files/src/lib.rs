@@ -100,6 +100,7 @@ fn name_ok(name: &str) -> bool {
 
 pub struct Files<S>(pub S);
 
+pub mod boxserve;
 pub mod publish;
 pub mod serving;
 

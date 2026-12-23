@@ -205,9 +205,11 @@ Built:
 - Publishing and withdrawing (`publish`, `withdraw`) through the Worker's
   order, and a box's asking (`Asked`).
 - What a box keeps to serve them (`serving.rs`): its sites, each one's signed
-  list from a directory, taken up again after a restart. No program on the box
-  runs it yet, nothing brings the lists to the box, and the app does not
-  publish.
+  list from a directory, taken up again after a restart.
+- The box's program (`commonty-bucket-box <settings.json>`), tested against real
+  piece servers. It speaks plain HTTP: the sites domain's TLS stands in front.
+  No box's configuration starts it yet, nothing brings the lists to the box,
+  and the app does not publish.
 
 Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
 the device making the public list; a box running any

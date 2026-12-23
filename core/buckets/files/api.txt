@@ -3,12 +3,31 @@ crate: impl View
 crate: impl<S: Spaces> Files<S>
 crate: impl<S: Spaces> Store for Files<S>
 crate: pub const OWN: &str
+crate: pub mod boxserve
 crate: pub mod publish
 crate: pub mod serving
 crate: pub struct Files<S>(pub S)
 crate: pub trait Spaces: Send + Sync
 crate: pub trait Spaces: Send + Sync :: fn buckets(&self) -> Vec<Bucket>
 crate: pub trait Spaces: Send + Sync :: fn open(&self, bucket: &Bucket, writing: bool, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed>
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub admins: Vec<String>
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub boxes: Vec<String>
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub fleet: String
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub listen: SocketAddr
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub lists: PathBuf
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub names_key: String
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub sites: Vec<SiteConfig>
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub takedown_keys: Vec<String>
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct Config :: pub users_url: String
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig :: pub account: String
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig :: pub cap: u64
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig :: pub host: String
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig :: pub id: String
+crate::boxserve: #[derive(Clone, Debug, Deserialize)] pub struct SiteConfig :: pub member: String
+crate::boxserve: pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net::TcpListener) -> Result<(), String>
+crate::boxserve: pub fn reading(specs: &[String]) -> Result<Box<AsReader>, String>
 crate::publish: impl Asked
 crate::publish: impl Asked :: pub fn new(users: Arc<Users>, account: [u8; 32], id: [u8; 32]) -> Asked
 crate::publish: impl Asked :: pub fn order(&self) -> Option<Order>

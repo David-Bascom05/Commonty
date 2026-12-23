@@ -18,10 +18,12 @@ use commonty_accounts_worker::{
 use commonty_buckets::store::{Bucket, Expect, Failed, Object, Store};
 use commonty_buckets_files::{Files, Spaces};
 use commonty_storage::{
-    boxes::{MemStore, PieceStore},
+    boxes::{DirStore, MemStore, PieceStore},
     keys::{FileDeviceKey, KeySigner},
 };
 use commonty_storage_net::{
+    server::PieceServer,
+    service::direct,
     shared::SharedGate,
     wire::{Op, Request, Status},
 };
@@ -529,4 +531,104 @@ fn a_box_serves_its_sites_from_the_lists_it_was_given() {
 fn made_by(signed: &commonty_buckets::public::Signed, other: &SigningKey) -> commonty_buckets::public::Signed {
     let list: commonty_buckets::public::List = serde_json::from_slice(&signed.bytes).unwrap();
     list.sign(other)
+}
+
+/// Real piece servers over HTTP, each letting in only a current reader key,
+/// holding what the world's boxes hold.
+fn real_boxes(world: &World, dir: &std::path::Path, rt: &tokio::runtime::Runtime) -> Vec<String> {
+    let prefix = format!("s/{}/files/{}/pieces/", world.namespace.record, world.namespace.thing);
+    world
+        .boxes
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let disk = Arc::new(DirStore::create(&dir.join(i.to_string())).unwrap());
+            for name in b.store.list(&prefix).unwrap() {
+                disk.put(&name, &b.store.get(&name).unwrap()).unwrap();
+            }
+            let key = key(100 + i as u8);
+            let public = Speaker::public(&key);
+            let gate = SharedGate::new(public, Speaker::public(&key_200()), Speaker::public(&crate::key(77)), Arc::new(world.transport.clone()));
+            let server = PieceServer::new(disk, key.clone(), &[], &[], &[], 1 << 20).with_shared(Arc::new(gate));
+            let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+            let at = listener.local_addr().unwrap();
+            rt.spawn(direct(listener, Arc::new(server), key));
+            format!("net:{}?direct=http://{at}", hex::encode(public))
+        })
+        .collect()
+}
+
+fn key_200() -> SigningKey {
+    key(200)
+}
+
+#[test]
+fn the_box_program_serves_from_other_boxes_over_the_network() {
+    use commonty_buckets_files::boxserve::{run, Config, SiteConfig};
+    use commonty_buckets_files::publish::{list, publish, withdraw};
+    use commonty_buckets_files::serving::put_list;
+    use std::io::{Read, Write};
+
+    let world = Arc::new(World::new());
+    let store = Files(Held(world.clone()));
+    let big: Vec<u8> = (0..1_500_000u32).map(|i| (i % 251) as u8).collect();
+    assert_eq!(store.put(&DOCS, "film", object(&big, "e1", "k"), &Expect::Absent), Ok(true));
+    let (member, id) = (key(9), [3; 32]);
+    let made = world.content(|c| list(c, &DOCS, 0, false, false, None)).unwrap();
+    let signed = publish(&world.users, &world.owner, &world.way, &id, &member, made).unwrap();
+
+    let dir = std::env::temp_dir().join(format!("commonty-boxserve-{}", std::process::id()));
+    let lists = dir.join("lists");
+    std::fs::create_dir_all(&lists).unwrap();
+    put_list(&lists, "docs.example", &signed).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().unwrap();
+    let admin = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
+    let config = Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        users_url: String::new(),
+        fleet: hex::encode(Speaker::public(&key(200))),
+        names_key: hex::encode(Speaker::public(&key(77))),
+        admins: vec![admin.public_key().to_openssh().unwrap()],
+        takedown_keys: vec![],
+        lists,
+        boxes: real_boxes(&world, &dir, &rt),
+        sites: vec![SiteConfig {
+            host: "docs.example".into(),
+            member: hex::encode(member.verifying_key().to_bytes()),
+            account: hex::encode(world.owner),
+            id: hex::encode(id),
+            cap: 0,
+        }],
+    };
+    let listener = rt.block_on(tokio::net::TcpListener::bind(config.listen)).unwrap();
+    let at = listener.local_addr().unwrap();
+    rt.spawn(run(config, Box::new(world.transport.clone()), listener));
+
+    let get = || {
+        let mut s = std::net::TcpStream::connect(at).unwrap();
+        write!(s, "GET /film HTTP/1.1\r\nHost: docs.example\r\nConnection: close\r\n\r\n").unwrap();
+        let mut answer = Vec::new();
+        s.read_to_end(&mut answer).unwrap();
+        let body = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        (String::from_utf8_lossy(&answer[..12]).into_owned(), answer.split_off(body))
+    };
+    // the lists are taken up as it starts
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let (mut status, mut body) = get();
+    while status != "HTTP/1.1 200" && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        (status, body) = get();
+    }
+    assert_eq!(status, "HTTP/1.1 200");
+    assert_eq!(body.len(), big.len());
+    assert!(body == big);
+    withdraw(&world.users, &world.owner, &world.way, &id).unwrap();
+    // at once or within the box's next asking of the Worker
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    while get().0 != "HTTP/1.1 404" {
+        assert!(std::time::Instant::now() < until, "still served");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    rt.shutdown_background();
+    std::fs::remove_dir_all(dir).unwrap();
 }
