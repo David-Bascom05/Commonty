@@ -34,7 +34,7 @@ fn rig() -> (String, Kill, Kill, mpsc::Receiver<String>) {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let mut xev = Command::new("xev").args(["-display", &name, "-geometry", "300x300+0+0", "-event", "keyboard"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("xev on the path");
+    let mut xev = Command::new("xev").args(["-display", &name, "-geometry", "300x300+0+0", "-event", "keyboard", "-event", "mouse"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("xev on the path");
     let out = xev.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -42,16 +42,35 @@ fn rig() -> (String, Kill, Kill, mpsc::Receiver<String>) {
             let _ = tx.send(line);
         }
     });
-    std::thread::sleep(Duration::from_millis(500));
     (name, server, Kill(xev), rx)
+}
+
+/// Puts the pointer into xev's window and waits until xev says the pointer came in:
+/// from then on the window has the keyboard, and not a moment before.
+fn pointer_in(t: &mut Typer, rx: &mpsc::Receiver<String>) {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let mut x = 100;
+    while std::time::Instant::now() < end {
+        // the window may not be mapped yet: move again until it answers
+        t.pointer_to(x, 100);
+        x = if x == 100 { 120 } else { 100 };
+        let until = std::time::Instant::now() + Duration::from_millis(300);
+        while let Some(left) = until.checked_duration_since(std::time::Instant::now()) {
+            match rx.recv_timeout(left) {
+                Ok(line) if line.starts_with("EnterNotify") || line.starts_with("FocusIn") => return,
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    }
+    panic!("the pointer never entered xev's window");
 }
 
 #[test]
 fn ascii_text_and_a_return_arrive_in_the_window_under_the_pointer() {
     let (name, _server, _xev, rx) = rig();
     let mut t = Typer::open(Some(&name)).expect("the display opens");
-    t.pointer_to(100, 100);
-    std::thread::sleep(Duration::from_millis(200));
+    pointer_in(&mut t, &rx);
     let p = plan("Hello, World 42!\nok", Mode::Clean);
     t.type_plan(&p).unwrap();
     // KeyPress lines carry the keysym; releases are separate lines and are not counted
@@ -85,7 +104,7 @@ fn ascii_text_and_a_return_arrive_in_the_window_under_the_pointer() {
 fn what_has_no_key_is_refused_before_anything_is_typed() {
     let (name, _server, _xev, rx) = rig();
     let mut t = Typer::open(Some(&name)).unwrap();
-    t.pointer_to(100, 100);
+    pointer_in(&mut t, &rx);
     let p = vec![Action::Text("ab".into()), Action::Text("你好".into())];
     assert_eq!(t.type_plan(&p), Err(Error::NoKey('你')));
     assert!(rx.recv_timeout(Duration::from_millis(700)).map_or(true, |l| !l.starts_with("KeyPress")), "not even the first part was typed");
@@ -94,4 +113,34 @@ fn what_has_no_key_is_refused_before_anything_is_typed() {
 #[test]
 fn no_display_is_told_so() {
     assert_eq!(Typer::open(Some(":59999")).err(), Some(Error::NoDisplay));
+}
+
+#[test]
+fn the_chord_is_grabbed_press_and_release_come_and_other_keys_do_not() {
+    use commonty_voice_typex::hotkey::{Edge, Error as HkError, Hotkey};
+    let name = format!(":{}", display_number());
+    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let mut typer = None;
+    for _ in 0..100 {
+        if let Ok(t) = Typer::open(Some(&name)) {
+            typer = Some(t);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut typer = typer.expect("the display opens");
+    assert_eq!(Hotkey::grab(Some(&name), "Space").err(), Some(HkError::NotAChord));
+    let mut hk = Hotkey::grab(Some(&name), "Ctrl+Alt+Space").expect("grabbed");
+    // Ctrl_L, Alt_L, then Space held 150 ms: a press, then the release
+    typer.chord(&[0xffe3, 0xffe9], 0x20, Duration::from_millis(150)).unwrap();
+    assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Down));
+    assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Up));
+    // the same key without the modifiers is not the chord, nor is another chord
+    typer.chord(&[], 0x20, Duration::from_millis(50)).unwrap();
+    typer.chord(&[0xffe3], 0x20, Duration::from_millis(50)).unwrap();
+    assert_eq!(hk.next(Duration::from_millis(600)), None);
+    // again after: it keeps working
+    typer.chord(&[0xffe3, 0xffe9], 0x20, Duration::from_millis(50)).unwrap();
+    assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Down));
+    assert_eq!(hk.next(Duration::from_secs(3)), Some(Edge::Up));
 }

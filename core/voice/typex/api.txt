@@ -6,10 +6,30 @@ crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoLibraries
 crate: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoXTest
 crate: impl Drop for Typer
 crate: impl Typer
+crate: impl Typer :: pub fn chord(&mut self, mods: &[c_ulong], keysym: c_ulong, held: std::time::Duration) -> Result<(), Error>
 crate: impl Typer :: pub fn open(display: Option<&str>) -> Result<Typer, Error>
 crate: impl Typer :: pub fn pointer_to(&mut self, x: i32, y: i32)
 crate: impl Typer :: pub fn type_plan(&mut self, plan: &[Action]) -> Result<(), Error>
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
+crate: pub mod hotkey
 crate: pub struct Typer
 crate: unsafe impl Send for Typer
+crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error
+crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoDisplay
+crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NoLibraries
+crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error :: NotAChord
+crate::hotkey: #[derive(Debug, PartialEq, Eq)] pub enum Error :: Taken
+crate::hotkey: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge
+crate::hotkey: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Down
+crate::hotkey: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub enum Edge :: Up
+crate::hotkey: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub struct Chord
+crate::hotkey: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub struct Chord :: pub keysym: c_ulong
+crate::hotkey: #[derive(Debug, PartialEq, Eq, Clone, Copy)] pub struct Chord :: pub mods: c_uint
+crate::hotkey: impl Drop for Hotkey
+crate::hotkey: impl Hotkey
+crate::hotkey: impl Hotkey :: pub fn grab(display: Option<&str>, chord: &str) -> Result<Hotkey, Error>
+crate::hotkey: impl Hotkey :: pub fn next(&mut self, wait: Duration) -> Option<Edge>
+crate::hotkey: pub fn parse(s: &str) -> Option<Chord>
+crate::hotkey: pub struct Hotkey
+crate::hotkey: unsafe impl Send for Hotkey
