@@ -7,14 +7,16 @@ against stores in memory; this page is about what it cannot show.
 ## The three biggest holes
 
 1. **No test ever lost an unflushed byte.** Removing any of three flushes from
-   the box's write path left every crash test green.
-2. **Old and new side by side.** Boxes update one at a time, and nothing runs a
-   released box against this tree's box, over the wire or over one disk.
+   the box's write path left every crash test green. Now held (item 1).
+2. **Old and new side by side.** Boxes update one at a time, and nothing ran a
+   released box against this tree's box, over the wire or over one disk. Now
+   held (item 4).
 3. **Promises about time are not held.** Repair "in 10 minutes" became about
    26 hours with every test green.
 
-Build first: a power cut and a failing disk under the real box store (built,
-`core/storage/store/tests/powercut.rs`).
+Built first: a power cut and a failing disk under the real box store
+(`core/storage/store/tests/powercut.rs`, `powercut_commits.rs`), then released
+boxes beside this tree's (`tests/storage/released.py`).
 
 ## 1. Promises
 
@@ -31,16 +33,16 @@ Build first: a power cut and a failing disk under the real box store (built,
 | T1 | leaves a file with no spare piece unrepaired past 10 minutes of silence (others: about a day) | storage.md, Repair |
 | C1 | sends more over the relay than 10 frames a minute and 200 a day a box (device: 10 and 100) | docs/internal/cloudflare-budget.md |
 | C2 | holds more than a quarter of RAM; a box under 2 GiB says so and does not crash-loop | storage.md, Bounded hardware work |
-| V1 | does harm because a neighbour runs the release before | nowhere |
+| V1 | does harm because a neighbour, or its own disk a moment ago, ran the release before | here |
 | O1 | stays quiet: missing pieces, failed checks and repair behind raise an alert | storage.md, Placement and Repair |
 
-V1 should be written down.
+V1 was written nowhere before this page.
 
 ## 2. Today
 
 | Promise | What really tests it | What tests nothing |
 |---|---|---|
-| D1 | `crash.rs` stops the writer at declared steps; `retention.rs` `every_write_interruption_…`; `powercut.rs` (new) | recovery commits, certificates, the pin ledger and `purge` under a power cut; ZFS itself; a disk that rots while writing |
+| D1 | `crash.rs` stops the writer at declared steps; `retention.rs` `every_write_interruption_…`; `powercut.rs`, `powercut_commits.rs` (new) | certificates and `purge` under a power cut; ZFS itself; a disk that rots while writing |
 | D2 | `placement.rs` `durability_any_m_places`; `home_loss.rs`; `recovery.rs` `synthetic_round_trip_excludes_each_home_…`; Lean `Durability` | |
 | D3 | core `retention.rs` `every_reclamation_condition_…`; `store/tests/retention.rs`; VM `tests/storage/expiry.nix` | a box whose clock jumps during the wait (signed time should make it harmless) |
 | D4 | core `repair.rs` `repair_never_lowers_spare`; `findings.rs`; Lean `Repair` | |
@@ -49,7 +51,7 @@ V1 should be written down.
 | T1 | core `repair.rs` `urgency_follows_the_spare_count` (order only) | the time itself. `sim-fleet` adds it (`fleetsim/tests/fleet.rs`) |
 | C1 | `worker.test.mjs` budgets; `net.rs` `over_the_transport_cloudflare_carries_no_frame`; `workers/budget` | |
 | C2 | `repair_memory.rs`, `scale_pins.rs`; VM `storage.py` | |
-| V1 | nothing on main (#478 adds a VM test, `storage-mixed`) | all of it |
+| V1 | `released.py` (new): released boxes and client beside this tree's (#478 adds a VM test, `storage-mixed`) | the Worker, the relay, the transport, a busy box |
 | O1 | `worker.test.mjs` `repair falling behind…`; `status.rs` | that a full disk reaches the owner |
 | Worker limits | the local stand-in enforces the relay's budget | Cloudflare's own limits (memory, message and row sizes) |
 
@@ -68,13 +70,20 @@ V1 should be written down.
 | A rebuilding read deadlocked (`fe5c712`) | `net.rs` | it did, as a hang now and then in CI |
 | CI ran no test for most flake checks and three crates (`ce5be7b`, `bcba0cb`) | `test_checks_run.py` | it did not exist |
 
-Found by `powercut.rs`, both open:
+Found by the power cut tests, all open, for storage's owner:
 
 1. `DirStore::delete` flushes no directory. A delete answered Ok can be undone
    by a power cut. Little harm: an extra copy comes back.
 2. A `put` that fails after its rename, sent again, is answered Ok as
    unchanged with nothing flushed. A journalling disk (ZFS, ext4) commits the
    name within seconds, so the window is small there; POSIX promises nothing.
+3. The pin ledger's page directory is not flushed (`PageDir::seal` flushes it
+   and its parent, not `pin-pages/`). On a strict disk a power cut after a
+   recovery commit can leave the box unable to open at all.
+4. A recovery commit that fails after its ledger rename, sent again, is answered
+   Ok with nothing flushed. Strict disks only.
+
+On journalling disks (ZFS, as the boxes have) every commit promise held.
 
 ## 3. How others test this
 
@@ -118,13 +127,15 @@ Found by `powercut.rs`, both open:
 
 | # | What | Would have caught | Cost | Runs |
 |---|---|---|---|---|
-| 1 | Power cut, full disk, failed flush and kill under the real box store (built) | the two faults above; any dropped flush on the put path | done | every queue run, about 55 s on 4 cores |
-| 2 | The same over the first open after an update from 0.46 (built) | nothing yet: the migration holds | done | within the 55 s |
-| 3 | The same over recovery commits, certificates and `purge` | unknown: retention's pins are the dearest data and have no such test | 1 day | every queue run, under 30 s |
-| 4 | A released box beside this tree's: repair between them over the wire, and the old one opening the new one's disk | busy-as-lost, the relay flood | 2 days; needs the release built once and kept | every queue run if cached, else on demand |
+| 1 | Power cut, full disk, failed flush and kill under the real box store (built) | faults 1 and 2 above; any dropped flush on the put path | done | every queue run |
+| 2 | The same over the first open after an update from 0.46 (built) | nothing yet: the migration holds | done | every queue run |
+| 3 | The same over recovery commits (built; certificates and `purge` are not) | faults 3 and 4 | done | every queue run |
+| 4 | Released boxes and client beside this tree's, on the same disks (built) | a record or request the release cannot read (both put in and caught) | done | every queue run, about 35 s after the build |
 | 5 | The repair promise on the daemon's `round()` | 26 hours | in `sim-fleet` already: do not build twice | |
 | 6 | Cloudflare's limits in the local stand-in (message, row and memory sizes) | none this week | half a day | every queue run, seconds |
 | 7 | Mutation testing of `core/storage/core` (a tool: section 5) | where tests pass with wrong code | 1 day, then slow | on demand |
+
+Items 1 to 3 together take about 110 s on 4 cores, close to the two-minute limit.
 
 Not worth it:
 
@@ -164,6 +175,22 @@ killed), one run each. Proof that it bites: with `f.sync_all()` gone from
 (`write_whole`'s `sync_dir`, `capture`'s `sync_parents`): later flushes cover
 the same names for these writes. It does not model reordered writes within one
 file, bit rot or ZFS's own behaviour.
+
+### How `released.py` works
+
+The storage package of the latest release comes from that release's own binary
+cache, pinned by hash (`tests/storage/released.nix`; bump it with each
+release). Three boxes on localhost change program over the same disks and keys:
+one at a time to this tree, as an update goes, then one back, as a failed boot
+rolls back. At every step each file reads back with each box stopped in turn,
+each box's repair moves and removes nothing, and new writes are stored. In the
+mixed fleet a new box's disk is lost, then a released box's, and repair puts
+both back (it does not check which version's box rebuilt). All of it runs
+once with the released client and once with this tree's. A software key stands
+in for the TPM's. Proof that it bites: a new stripe record version, or a new
+request header, each read by this tree and not by the release, fails it. It
+found no fault in today's tree. It does not cover the Worker, the relay, the
+transport, or a box that answers busy (#478's fault).
 
 ## 5. New tools and libraries
 
