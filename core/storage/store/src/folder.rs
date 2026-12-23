@@ -1,7 +1,8 @@
 //! One program at a time works on a folder. Whoever opens it to write holds the
 //! system's lock on the file `lock` in it until it closes the folder: the lock
 //! goes with the process however it ends, so nothing is left to clear away.
-//! One program may open its own folder more than once.
+//! One program may open its own folder more than once. On a disk that takes no
+//! locks the folder opens all the same, and a line says so.
 
 use crate::Error;
 use std::collections::HashMap;
@@ -37,7 +38,7 @@ pub fn hold(dir: &Path) -> Result<Folder, Error> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let file = options.open(dir.join(LOCK))?;
-    if !try_lock(&file)? {
+    if held_elsewhere(&dir, try_lock(&file)) {
         let who = fs::read_to_string(dir.join(WHO)).unwrap_or_else(|_| "another program".into());
         return Err(Error::Refused(format!("{} is in use by {who}: close it and try again", dir.display())));
     }
@@ -46,6 +47,23 @@ pub fn hold(dir: &Path) -> Result<Folder, Error> {
     let _ = fs::write(dir.join(WHO), format!("{} (process {})", program.unwrap_or_else(|| "a program".into()), std::process::id()));
     held.insert(dir.clone(), (file, 1));
     Ok(Folder(dir))
+}
+
+// only another process's lock refuses a folder: a disk that takes none (some
+// network and user-space file systems) would otherwise never open at all
+fn held_elsewhere(dir: &Path, locked: io::Result<bool>) -> bool {
+    match locked {
+        Ok(ours) => !ours,
+        Err(e) => {
+            eprintln!("{}: this disk takes no file locks, so nothing keeps a second program off it: {e}", dir.display());
+            false
+        }
+    }
+}
+
+/// The process the folder's note names as having it.
+pub fn holder(dir: &Path) -> Option<u32> {
+    fs::read_to_string(dir.join(WHO)).ok()?.rsplit_once("(process ")?.1.strip_suffix(')')?.parse().ok()
 }
 
 impl Drop for Folder {
@@ -85,5 +103,18 @@ fn try_lock(file: &File) -> io::Result<bool> {
         Ok(false)
     } else {
         Err(e)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_another_programs_lock_refuses_a_folder() {
+        let dir = Path::new("a folder");
+        assert!(!held_elsewhere(dir, Ok(true)));
+        assert!(held_elsewhere(dir, Ok(false)));
+        assert!(!held_elsewhere(dir, Err(io::ErrorKind::Unsupported.into())), "a disk without locks must open");
     }
 }

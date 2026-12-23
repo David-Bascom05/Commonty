@@ -80,7 +80,9 @@ people's homes, so private things open only in code installed on the device.
   upload: new files are encrypted to the account's public key, which needs no
   secret, and nothing is read until it is unlocked.
 - On a computer one copy of the app runs: a second start brings the first
-  one's window up and ends (`app/device`'s `instance.rs`).
+  one's window up and ends (`app/device`'s `instance.rs`). When the first
+  does not answer within 2 s, the second says so in a window and offers to
+  end it, only for a process of this same program.
 
 ## Spaces
 

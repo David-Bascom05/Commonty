@@ -768,6 +768,7 @@ crate::erasure: pub fn restore_data(pieces: &[Option<Vec<u8>>], k: usize, m: usi
 crate::erasure: pub fn split(bundle: &[u8], k: usize, m: usize) -> Result<(usize, Vec<Vec<u8>>), Error>
 crate::folder: impl Drop for Folder
 crate::folder: pub fn hold(dir: &Path) -> Result<Folder, Error>
+crate::folder: pub fn holder(dir: &Path) -> Option<u32>
 crate::folder: pub struct Folder(PathBuf)
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health :: pub at: u64

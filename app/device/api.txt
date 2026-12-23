@@ -352,8 +352,26 @@ crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device
 crate::hooks: pub trait Service: Sync + Send :: fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub trait Service: Sync + Send :: fn update_ready(&self) -> Option<String>
 crate::hooks: pub trait Service: Sync + Send :: fn users_ready(&self, _device: &Device)
-crate::instance: pub fn first(dir: &Path, quiet: bool, show: impl Fn() + Send + 'static) -> bool
+crate::instance: impl Running
+crate::instance: impl Running :: pub fn end(self) -> bool
+crate::instance: pub enum Start
+crate::instance: pub enum Start :: First
+crate::instance: pub enum Start :: Shown
+crate::instance: pub enum Start :: Silent(Option<Running>)
+crate::instance: pub fn first(dir: &Path, quiet: bool, show: impl Fn() -> bool + Send + Sync + 'static) -> Start
 crate::instance: pub fn release()
+crate::instance: pub struct Running(process::Handle)
+crate::instance::process: impl Drop for Handle
+crate::instance::process: impl Handle
+crate::instance::process: impl Handle :: #[cfg(not(target_os = "macos"))] pub fn program(&self) -> Option<PathBuf>
+crate::instance::process: impl Handle :: #[cfg(target_os = "macos")] pub fn program(&self) -> Option<PathBuf>
+crate::instance::process: impl Handle :: pub fn end(self) -> bool
+crate::instance::process: impl Handle :: pub fn open(id: u32) -> Option<Handle>
+crate::instance::process: impl Handle :: pub fn program(&self) -> Option<PathBuf>
+crate::instance::process: pub struct Handle(*mut c_void)
+crate::instance::process: pub struct Handle(libc::pid_t)
+crate::instance::process: unsafe impl Send for Handle
+crate::instance::process: unsafe impl Sync for Handle
 crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
 crate::net: impl Net
