@@ -172,6 +172,8 @@ fn what_another_box_has_is_the_same_version_not_a_second_one() {
     let texts = |c: &Client, n: &str| c.heads_of(n).iter().map(|v| c.read_version(v).unwrap()).collect::<Vec<_>>();
     let mut later = w.client("later");
     at_far(&mut later);
+    // the later one laid the files out on both boxes: where, a sync tells
+    new.sync().unwrap();
     for c in [&new, &later] {
         assert_eq!(texts(c, "deleted there"), Vec::<Vec<u8>>::new());
         assert_eq!(texts(c, "replaced there"), [b"y".to_vec()]);
