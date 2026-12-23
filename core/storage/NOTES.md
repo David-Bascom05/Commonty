@@ -275,6 +275,12 @@
   generation, `core::inbox::seal_gen`) into `inbox/`; `take_inbox` opens and
   saves each item at the next unlock. Items never leave the device sealed
   this way.
+- `missing.rs`: app 0.13 and before could record an upload as stored while a
+  sync deleted its pieces. Each box is asked once which pieces it holds, by
+  name; what this device's cache or the pieces left can still make goes up
+  again under the same signed record. A file is named in Settings only after
+  two whole looks a day apart found it short; a box away ends a look with
+  nothing said.
 - The catalog at rest, with a held key: `catalog` and each `log` record are
   sealed under a random key in `local-key`, sealed to the device key. A plain
   catalog is sealed at the first `open_with`. The storage command's own
