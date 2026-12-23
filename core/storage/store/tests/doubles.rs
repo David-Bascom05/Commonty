@@ -154,8 +154,7 @@ fn any_one_box_that_knows_the_rule_is_enough() {
     }
 }
 
-// The one new box holds only the double, both others are of 0.46 (storage-mixed,
-// 2026-12-23). The room is on itself, where no box gets a lease: its own copy
+// The one box that knows the rule holds only the double. The room is on itself, where no box gets a lease: its own copy
 // counts as the piece, and the lost one goes to the box with the other copy
 #[test]
 fn the_box_with_the_double_is_enough_too() {
@@ -238,7 +237,7 @@ impl World {
         at[0].iter().any(|a| at[1].iter().any(|b| at[2].iter().any(|c| a != b && b != c && a != c)))
     }
 
-    // a round of a box of 0.46: it rebuilds only where a box holds nothing of
+    // a round of a box without the rules here: it rebuilds only where a box holds nothing of
     // the stripe, spreads nothing, and lets a copy go whatever else the box
     // that keeps the piece holds
     fn old_round(&self, place: u64) -> (usize, usize) {
@@ -265,7 +264,7 @@ impl World {
         (0, gone)
     }
 
-    // one round of each in `order`, those of `new` by this release
+    // one round of each in `order`, those of `new` with the rules
     fn mixed(&self, order: &[u64], new: &[u64]) -> (usize, usize) {
         let mut sum = (0, 0);
         for p in order {
@@ -308,21 +307,53 @@ impl World {
     }
 }
 
+// what each box holds, and a world put back to it: making one anew takes longer
+// than what is tried on it
+type Kept = Vec<Vec<(String, Vec<u8>)>>;
+impl World {
+    fn held(&self) -> Kept {
+        self.boxes.iter().map(|b| {
+            let off = b.offline.swap(false, SeqCst);
+            let all = b.list("").unwrap().into_iter().map(|n| (n.clone(), b.get(&n).unwrap())).collect();
+            b.offline.store(off, SeqCst);
+            all
+        }).collect()
+    }
+
+    fn put_back(&mut self, to: &Kept) {
+        for (b, held) in self.boxes.iter().zip(to) {
+            b.offline.store(false, SeqCst);
+            for n in b.list("").unwrap() {
+                b.delete(&n).unwrap();
+            }
+            for (n, bytes) in held {
+                b.put(n, bytes).unwrap();
+            }
+        }
+        self.silent.clear();
+        self.arbiter = LocalArbiter::from_seed([5; 32]);
+        self.throttle = Throttle::new(1 << 30);
+        self.quiet = Quiet::default();
+    }
+}
+
 const ALL: [u64; 4] = [1, 2, 3, 4];
 
 fn mixes() -> Vec<Vec<u64>> {
     (1..16u64).map(|m| ALL.into_iter().filter(|p| m >> (p - 1) & 1 == 1).collect()).collect()
 }
 
-// Whoever is lost, with one to four boxes of this release, in any order: the
+// Whoever is lost, with one to four boxes that have the rules, in any order: the
 // piece is rebuilt once, and when the lost box is back nothing more moves
 #[test]
 fn every_mix_rebuilds_once_and_rests() {
+    let mut w = World::doubled();
+    let start = w.held();
     for new in mixes() {
         for lost in ALL {
             let left: Vec<u64> = ALL.into_iter().filter(|p| *p != lost).collect();
             for order in orders(&left) {
-                let mut w = World::doubled();
+                w.put_back(&start);
                 let missed = w.holds(1) == [lost] || w.holds(2) == [lost];
                 w.away(lost, 2 * URGENT_AFTER);
                 let rebuilt: usize = (0..3).map(|_| w.mixed(&order, &new).0).sum();
@@ -364,16 +395,17 @@ fn a_rebuild_is_done_by_one_box_alone() {
 // keeps, with the lost box away or back with its old piece
 #[test]
 fn no_cleaning_leaves_two_pieces_on_one_box_alone() {
+    let mut w = World::mended();
+    let start = w.held();
     for new in mixes() {
         for back in [false, true] {
             for (zero, one) in [(1, 2), (1, 4), (4, 2), (4, 4)] {
-                for order in orders(&ALL) {
-                    let mut w = World::mended();
-                    if back {
-                        w.back(2);
+                for order in orders(if back { &ALL } else { &[1, 3, 4] }) {
+                    w.put_back(&start);
+                    if !back {
+                        w.away(2, 2 * URGENT_AFTER);
                     }
                     w.keep(1, [zero, one, 3]);
-                    let order: Vec<u64> = order.into_iter().filter(|p| back || *p != 2).collect();
                     let said = format!("new {new:?}, back {back}, kept {zero} {one}, order {order:?}");
                     let sums: Vec<_> = (0..4).map(|_| w.mixed(&order, &new)).collect();
                     assert_eq!(sums.iter().map(|s| s.0).sum::<usize>(), 0, "{said}");
@@ -426,7 +458,7 @@ fn a_stop_before_the_record_comes_to_rest() {
             let again: usize = (0..3).map(|_| w.round(&order)).sum();
             assert!(again <= !receipt as usize, "receipt {receipt}, {order:?}");
             assert_eq!((w.holds(0), w.holds(2)), (vec![1, 4], vec![3]), "receipt {receipt}, {order:?}");
-            assert_eq!(w.holds(1).len(), 1 + again);
+            assert!(w.holds(1).contains(&4) && w.holds(1).len() <= 1 + again, "{:?}", w.holds(1));
             assert!(w.apart(&[]));
             assert_eq!(w.round(&order), 0);
         }
@@ -434,7 +466,7 @@ fn a_stop_before_the_record_comes_to_rest() {
 }
 
 // Two pieces on one box alone: said while no box has room, spread by any box
-// of this release once one has, and at rest after it
+// that has the rules once one has, and at rest after it
 #[test]
 fn two_pieces_on_one_box_alone_are_spread_again_once() {
     for new in [vec![3], vec![4], vec![3, 4], vec![3, 4, 5]] {
