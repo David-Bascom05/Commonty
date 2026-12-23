@@ -58,6 +58,9 @@ GATES = {"app.yml": "app-required", "os.yml": "os-required",
 # job's name is "<id> (<values>)"). .github/tests/test_workflows.py holds
 # this to every job-level continue-on-error in .github/workflows
 ADVISORY = {"vm.yml": ["vm-windows"]}
+# the workflows whose run on main builds the caches queue runs read, and
+# runs no test (main runs no CI, docs/design/ci.md)
+CACHES = ("app.yml", "storage.yml", "proofs.yml")
 ACTIONS_APP = "github-actions"
 SERVER = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
 
@@ -734,10 +737,10 @@ class Queue:
             push(f":refs/heads/queue/{p.number}")
             landed.append(p)
             cur = new
-        # merges by GitHub's own token start no push runs: main's runs are
-        # asked for here, and find the trees proven
+        # merges by GitHub's own token start no push runs: main's cache
+        # builds are asked for here (no test runs on main)
         if landed and not WRITER:
-            self.dispatch(cur, BASE, start)
+            self.dispatch(cur, BASE, start, CACHES)
 
     # the combination's app run, or the pull request when there is none
     def status(self, p, state, why, url=None):

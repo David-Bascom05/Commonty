@@ -317,3 +317,14 @@ fn boxes_hold_neither_file_names_nor_bytes_and_the_recovery_key_reads_them_back(
     r.sync().unwrap();
     assert_eq!(r.get(name).unwrap(), body);
 }
+
+#[test]
+fn a_write_over_read_copies_lands_whole_or_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    let first = c.put("f", b"one").unwrap();
+    let second = c.put_over("f", b"two", Some(first), &[]).unwrap();
+    assert_eq!(c.heads_of("f").iter().map(|v| v.id).collect::<Vec<_>>(), [second]);
+    assert!(c.put_over("f", b"stale", Some(first), &[]).is_err(), "made from a version since replaced");
+    assert_eq!(c.get("f").unwrap(), b"two");
+}

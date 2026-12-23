@@ -33,6 +33,13 @@ pub trait Service: Sync + Send {
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
         None
     }
+    /// Files of these services (by name) came from another device: what the
+    /// service keeps of its own beside the storage is read again, before the
+    /// window is told
+    fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>) {}
+    /// A sync pass ended, or the member's own space changed (a feed signal):
+    /// what the service holds open reads its records again (Passwords)
+    fn records_changed(&self, _device: &Device) {}
     /// The account's boxes changed (one added, removed or settled)
     fn boxes_changed(&self) {}
     /// Whether the fleet offers the service's app yet: one it does not is
@@ -49,10 +56,22 @@ pub trait Service: Sync + Send {
     fn stop(&self, _device: &Device, _ids: &[String]) -> Result<(), String> {
         Err("nothing of it is running".into())
     }
+    /// The account's boxes as this device has them, after a sync and after
+    /// a removal: each one's key, when it was last added or removed, and
+    /// whether it is removed
+    fn boxes_known(&self, _device: &Device, _boxes: &[BoxSeen]) {}
     /// A newer version of the app ready to install, by its number
     fn update_ready(&self) -> Option<String> {
         None
     }
+}
+
+/// One of the account's boxes, as `Service::boxes_known` hears of it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxSeen {
+    pub key: [u8; 32],
+    pub at: u64,
+    pub removed: bool,
 }
 
 static SERVICES: RwLock<Vec<(&'static str, &'static dyn Service)>> = RwLock::new(Vec::new());
@@ -114,8 +133,20 @@ pub fn stop_running(device: &Device, name: &str, ids: &[String]) -> Result<(), S
     services().into_iter().find(|(n, _)| *n == name).map_or_else(|| Err(format!("nothing of {name} is running")), |(_, s)| s.stop(device, ids))
 }
 
+pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {
+    services().into_iter().for_each(|(_, s)| s.synced(device, changed));
+}
+
+pub fn records_changed(device: &Device) {
+    services().into_iter().for_each(|(_, s)| s.records_changed(device));
+}
+
 pub fn boxes_changed() {
     services().into_iter().for_each(|(_, s)| s.boxes_changed());
+}
+
+pub fn boxes_known(device: &Device, boxes: &[BoxSeen]) {
+    services().into_iter().for_each(|(_, s)| s.boxes_known(device, boxes));
 }
 
 pub fn update_ready() -> Option<String> {

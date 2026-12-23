@@ -79,9 +79,17 @@ struct World {
     unlocked: bool,
     needs_pin: bool,
     joining: bool,
+    /// this device's camera reads codes (a phone)
+    camera: bool,
+    /// a new device took the other's code rather than showing its own
+    took: bool,
+    /// the digits are there to compare, on both sides
+    compared: bool,
     holding: Option<String>,
     update_ready: bool,
     empty: bool,
+    // no account known (the users service never heard from)
+    no_account: bool,
     password: bool,
     offline: bool,
     space: Option<String>,
@@ -103,9 +111,13 @@ static WORLD: Mutex<World> = Mutex::new(World {
     unlocked: false,
     needs_pin: true,
     joining: false,
+    camera: cfg!(target_os = "android"),
+    took: false,
+    compared: false,
     holding: None,
     update_ready: false,
     empty: false,
+    no_account: false,
     password: true,
     offline: false,
     git_slow_ms: 0,
@@ -127,6 +139,31 @@ fn now() -> u64 {
 }
 
 const CODE: &str = "K7D2P-4X9M2-C8QRT-VW3YZ-A6BNF-H";
+/// a signed-in device's short code, and the digits both screens show
+const SHORT: &str = "K7D2-P4X9-M2C8-QRTV";
+const CHECK: &str = "482 913";
+
+// a new device's wait, as the app tells it
+fn joining(w: &World) -> Value {
+    let code = if w.took { "" } else { CODE };
+    let name = if w.took || w.compared { "david" } else { "" };
+    json!({ "name": name, "code": code, "qr": if code.is_empty() { Vec::new() } else { commonty_app_device::signin::qr(code) }, "check": w.compared.then_some(CHECK) })
+}
+
+// the approving side, as the app tells it
+fn adding(state: &str) -> Value {
+    let shows = state == "waiting";
+    let asks = !shows && state != "expired";
+    json!({ "adding": {
+        "state": state,
+        "code": if shows { SHORT } else { "" },
+        "qr": if shows { commonty_app_device::signin::qr(&format!("{}{SHORT}", commonty_app_core::commands::ADD_LINK)) } else { Vec::new() },
+        "name": if asks { "Pixel 9" } else { "" },
+        "kind": if asks { "phone" } else { "" },
+        "check": (state == "ready" || state == "added").then_some(CHECK),
+        "older": false,
+    }, "done": state == "added" })
+}
 
 fn status_now() -> Value {
     let w = world();
@@ -149,22 +186,22 @@ fn status_now() -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
         "settings": { "background": true, "autostart": true, "idleMinutes": 15, "cacheMb": 200, "space": w.space, "apps": with_apps(|a| a.0.clone()), "homeOrder": home_order(),
-            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1 },
+            "crashReports": crate::walk_crash::settings().0, "crashAlways": crate::walk_crash::settings().1, "passwords": crate::walk_passwords::on() },
         "crashWaiting": crate::walk_crash::waiting(),
-        "account": (w.set_up && w.unlocked).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
+        "account": (w.set_up && w.unlocked && !w.no_account).then(|| json!({ "username": "david", "ways": ways(&w), "reminder": false, "admin": true, "removals": [], "vouched": true, "deviceChangesLeft": 10 })),
         "holding": w.holding.as_ref().map(|n| json!({ "name": n, "until": now() + 1800 })),
-        "joining": w.joining.then(|| json!({ "name": "david", "code": CODE, "qr": commonty_app_device::signin::qr(CODE) })),
+        "joining": w.joining.then(|| joining(&w)),
         "username": w.set_up.then_some("david"),
         "mailDomain": "commonty.org",
         "updateReady": w.update_ready.then_some("0.2"),
         "offline": w.offline && w.unlocked,
-        "canScan": true,
+        "canScan": w.camera,
         "gitReadOnly": cfg!(target_os = "android"),
         // the walk shows organisations, which the app keeps hidden for now
         "organisations": true,
         "developer": cfg!(desktop),
         // the walk's account has Games too, with a server running
-        "apps": ["mail", "files", "photos", "movies", "git", "games"],
+        "apps": ["mail", "files", "photos", "movies", "git", "games", "passwords"],
         "uploads": { "waiting": w.uploads.0, "error": w.uploads.1 },
     })
 }
@@ -415,8 +452,11 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "games" => crate::walk_games::games(&args["action"]),
         "guests" => crate::walk_games::guests(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
+        "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "crash" => crate::walk_crash::crash(&args["action"]),
-        "scan_code" => Ok(json!(CODE)),
+        // a new phone reads a computer's code; a signed-in one, a new device's
+        "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
+        "opened_code" => Ok(Value::Null),
         "agent" => {
             let began = std::time::Instant::now();
             while AGENT_HANGS.load(Ordering::SeqCst) && began.elapsed().as_secs() < 60 {
@@ -524,11 +564,17 @@ fn lock() {
 fn sign_in(way: Value) -> Result<Value, String> {
     let mut w = world();
     match way["way"].as_str().unwrap_or_default() {
-        "join" => {
+        "join" | "add" => {
             w.joining = true;
-            Ok(json!({ "joining": { "name": "david", "code": CODE, "qr": commonty_app_device::signin::qr(CODE) }, "done": false }))
+            w.took = way["code"].is_string();
+            w.compared = false;
+            Ok(json!({ "joining": joining(&w), "done": false }))
         }
-        "poll" => Ok(json!({ "done": false })),
+        "poll" => Ok(json!({ "joining": w.joining.then(|| joining(&w)), "done": false })),
+        "stop" => {
+            (w.joining, w.compared) = (false, false);
+            Ok(json!({ "done": false }))
+        }
         "hold" => {
             w.holding = Some(way["name"].as_str().unwrap_or_default().to_string());
             Ok(json!({ "done": false }))
@@ -558,6 +604,24 @@ fn sign_in(way: Value) -> Result<Value, String> {
 fn manage(action: Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or_default() {
         "approve" => Ok(json!({ "fingerprint": "maple river ninety", "done": true })),
+        "offer" => {
+            let mut w = world();
+            (w.compared, w.took) = (false, false);
+            Ok(adding("waiting"))
+        }
+        "watch" => {
+            let w = world();
+            Ok(adding(if w.compared { "ready" } else if w.took { "asking" } else { "waiting" }))
+        }
+        "read" => {
+            world().took = true;
+            Ok(adding("asking"))
+        }
+        "allow" => Ok(adding("added")),
+        "deny" => {
+            world().compared = false;
+            Ok(json!({ "done": false }))
+        }
         // a made-up key in the shape sign-up shows
         "newRecovery" => Ok(json!({ "recovery": "CRK1-QW3RT-Y7UPA-SDF2G-HJK9L-ZXC4V-BNM8Q-W2E5R-T6YU7-IOP0A-SDF3G-HJ", "check": [1, 4], "done": false })),
         "replaceRecovery" if action["check"].as_str() != Some("QW3RT HJK9L") => Err("those groups are not the new recovery key's: check the key you saved".into()),
@@ -567,6 +631,13 @@ fn manage(action: Value) -> Result<Value, String> {
 
 fn mail(action: Value) -> Result<Value, String> {
     match action["do"].as_str().unwrap_or_default() {
+        // slowed like anything from the network; dead when the walk says so
+        "takeIn" => {
+            if world().offline {
+                return Err("the mail service did not answer".into());
+            }
+            Ok(json!({ "changed": false, "warning": null }))
+        }
         "list" => {
             let f = &action["filter"];
             let text = f["text"].as_str().unwrap_or_default().to_lowercase();
@@ -854,8 +925,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk-world" {
         let mut w = world();
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
+        w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
+        w.camera = value["camera"].as_bool().unwrap_or(w.camera);
+        w.compared = value["compared"].as_bool().unwrap_or(w.compared);
         if let Some(on) = value["photosImport"].as_bool() {
             walk_import(on);
         }
@@ -1052,8 +1126,19 @@ fn desktop() -> Vec<Step> {
         s("Login", "", "c-field#name"),
         s("SecurityKey", "__w.click('.gate .out .link', 'Use a security key')", "c-field#key-pin"),
         s("Recovery", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => __w.click('.gate .out .link', 'Use your recovery key'), 300)", "c-field#recovery"),
-        s("Approve", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => { __w.type('#name input', 'david'); __w.type('#signin-pin input', '123456'); __w.click('.gate .out .link', 'Approve from another device'); }, 300)", ".approve-card canvas"),
-        s("Join", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => __w.click('.gate .out .link', 'Join with an invite'), 300)", "c-field#invite"),
+        // a new computer shows its code, no username typed
+        s("Approve", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => { __w.type('#signin-pin input', '123456'); __w.click('.gate .out .link', 'Show a code for a signed-in device'); }, 300)", ".approve-card canvas"),
+        // the other device has an older app: the username typed
+        s("ApproveOlder", "__w.click('.gate .approve-card .link', 'no device is waiting')", "c-field#older-name"),
+        s("ApproveCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
+        // or a signed-in device's code is typed here
+        s("TypeCode", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .out .link', 'Type a code from a signed-in device'), 300)", "c-field#device-code"),
+        s("TypedCode", "__w.type('#device-code input', 'K7D2-P4X9-M2C8-QRTV'); __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
+        // a phone starts at scanning, and the camera opens at once
+        s("Welcome", "__w.click('.gate .out .link', 'Cancel'); __w.world({ camera: true }).then(() => import('./app.js')).then((a) => a.refresh().then(() => a.go('welcome')))", "=document.querySelector('.gate .card-in c-button button')?.textContent === 'Scan a code from your computer' && !document.querySelector('c-field#name')"),
+        s("Scanned", "__w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Scan a code from your computer')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'"),
+        s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
+        s("Join", "__w.click('.gate .out .link', 'Cancel'); __w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('login'); setTimeout(() => __w.click('.gate .out .link', 'Join with an invite'), 300); }))", "c-field#invite"),
         s("PickName", "__w.type('#invite input', 'K7D2P-4X9M2-C8QRT'); __w.click('.gate c-button button')", "c-field#new-name"),
         s("RecoveryShow", "__w.type('#new-name input', 'david'); __w.click('.gate c-button button')", "c-codebox code"),
         s("RecoveryCheck", "__w.click('.gate c-button button', \"I've saved it\")", "c-field#group-5"),
@@ -1119,6 +1204,10 @@ fn desktop() -> Vec<Step> {
         s("MoviesOpenFails", "__w.world({ moviesOpenMs: 0, moviesOpenFails: true, moviesEmpty: true }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); __w.click('c-header .home'); setTimeout(() => import('./app.js').then((a) => a.go('movies')), 300); })", "=[...document.querySelectorAll('.mv-head .mv-btn')].some((b) => b.textContent === 'Import') && document.querySelector('.mv-status span')?.textContent === 'The library did not open: locked' && [...document.querySelectorAll('.mv-status button')].some((b) => b.textContent === 'Try again') && !document.querySelector('.mv-empty')"),
         s("MoviesEmpty", "__w.world({ moviesOpenFails: false }).then(() => __w.click('.mv-status button', 'Try again'))", "=document.querySelector('.mv-empty')?.textContent === 'Nothing here yet. Import films and shows.' && [...document.querySelectorAll('.mv-head .mv-btn')].some((b) => b.textContent === 'Import') && !document.querySelector('.mv-status') && !document.querySelector('.mv-card')"),
         s("MoviesFull", "__w.world({ moviesEmpty: false }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); return import('./app.js'); }).then((a) => a.go('movies'))", "=document.querySelectorAll('.mv-card').length > 8"),
+        // an entry that did not come: said, the rest shown, and asked for
+        // again by itself until it comes
+        s("MoviesUnread", "__w.world({ moviesUnread: 1 }).then(() => import('./screens/movies/movies.js')).then((m) => { m.forgetSession(); __w.click('c-header .home'); setTimeout(() => import('./app.js').then((a) => a.go('movies')), 300); })", "=document.querySelector('.mv-status')?.textContent.startsWith('One entry could not be read yet. The rest of the library is up to date.') && document.querySelectorAll('.mv-card').length > 8"),
+        s("MoviesUnreadCame", "__w.world({ moviesUnread: 0 })", "=!document.querySelector('.mv-status') && document.querySelectorAll('.mv-card').length > 8"),
         // Add to Movies (David 2026-12-14): a popup over the library, the
         // library drawn behind it, the header above the veil and working;
         // Esc closes it
@@ -1484,8 +1573,12 @@ fn desktop() -> Vec<Step> {
         s("CrashNotSent", "__w.click('.crash-ask .c-popup-foot button', \"Don't send\")", "=!document.querySelector('.crash-ask')"),
         s("ChangePin", "__w.click('c-row .act', 'Change')", "c-pin#pin-new"),
         s("PinChanged", "__w.type('#pin-now input', '123456'); __w.type('#pin-new input', '654321'); __w.click('.flow c-button button', 'Save PIN')", "=!document.querySelector('#toast').hidden && document.querySelector('c-toggle')"),
-        s("AddDevice", "__w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "c-field#approve-code"),
-        s("ScanCode", "__w.click('c-button button', 'Scan the code')", "=document.querySelector('#approve-code input').value === 'K7D2P-4X9M2-C8QRT-VW3YZ-A6BNF-H'"),
+        // the code shows at once; a device asks; No is the default
+        s("AddDevice", "__w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300)", "=document.querySelector('.adding canvas') && document.querySelector('.adding code')?.textContent === 'K7D2-P4X9-M2C8-QRTV' && document.querySelector('c-field#approve-code')"),
+        s("AddDeviceAsks", "__w.world({ compared: true })", "=document.querySelector('.adding .check-number')?.textContent === '482 913' && document.activeElement?.textContent === 'No' && document.querySelector('.adding .who')?.textContent.includes('Pixel 9')"),
+        s("AddDeviceAdded", "setTimeout(() => __w.click('.adding c-button button', 'Approve'), 1100)", "=document.querySelector('.adding c-notice')?.textContent.includes('Added')"),
+        // the other direction: a phone reads the code a new device shows
+        s("ScanCode", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => { a.go('addDevice'); setTimeout(() => __w.click('.flow c-button button', 'Scan its code'), 600); }))", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"),
         s("AddKey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a security key'), 300)", "c-field#manage-key-pin"),
         s("AddPasskey", "__w.click('.back-link'); setTimeout(() => __w.click('c-button button', 'Add a passkey'), 300)", "c-pin#again"),
         s("ChangePassword", "__w.click('.back-link'); setTimeout(() => __w.click('c-row .act', 'Change'), 300)", "c-field#new-password"),
@@ -1497,7 +1590,7 @@ fn desktop() -> Vec<Step> {
         // network is gone from Home within 100 ms, from search and from its
         // own screen; a game server still running is asked about; all on
         // again after
-        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 6 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In Family,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
+        s("AppsTab", "__w.click('c-sidenav button', 'Apps')", "=document.querySelectorAll('.apps-tab .sect:first-child c-row').length === 6 && [...document.querySelectorAll('.apps-tab .sect h2')].map((h) => h.textContent).join() === 'Your apps,In ourfamily,In acme' && [...document.querySelectorAll('.apps-tab c-toggle button')].every((b) => b.ariaChecked === 'true')"),
         s("AppsGitAsk", "__w.world({ netSlow: 800 }).then(() => document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').click())", "=document.querySelector('.apps-tab .app-ask:not([hidden]) .words')?.textContent === 'Git leaves Home and search on all your devices.' && document.querySelector('.apps-tab .app-ask:not([hidden]) .kept').textContent === 'Nothing is deleted: data, servers and sites are kept. Turning it back on restores it as it was.' && document.querySelector('.apps-tab .sect:first-child c-row[data-app=git] c-toggle button').ariaChecked === 'true'"),
         s("AppsGitOffHome", "(() => { window.__apps = -1; __w.click('.apps-tab .app-ask:not([hidden]) c-button.off button'); const t = performance.now(); __w.click('c-header .home'); setTimeout(() => { window.__apps = [...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Movies,Games' ? performance.now() - t : -1; }, 0); })()", "=window.__apps >= 0 && window.__apps < 100"),
         s("AppsGitScreen", "import('./app.js').then((m) => m.go('git'))", "=document.querySelector('.home-page') && !document.querySelector('.git-home') && document.querySelector('c-header .home span:last-child')?.textContent === 'Commonty'"),
@@ -1592,6 +1685,18 @@ fn desktop() -> Vec<Step> {
         s("ComputerStart", "__w.click('.cp-acts button', 'Start'); window.__cp.starting = document.querySelector('.cp-one .cp-pill')?.textContent", "=window.__cp.starting === 'Starting…' && document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running') && [...document.querySelectorAll('.cp-acts > button')].some((b) => b.textContent === 'Stop' && !b.disabled)"),
         s("ComputerTrash", "__w.click('.cp-more'); setTimeout(() => { __w.click('.cp-menu button', 'Delete'); setTimeout(() => __w.click('.c-popup-foot button.danger', 'Delete'), 200); }, 200)", "=document.querySelectorAll('.cp-trash c-row').length === 2 && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("ComputerPurge", "document.querySelector('.cp-trash').open = true; __w.click('.cp-trash c-row .act', 'Purge'); setTimeout(() => __w.click('.cp-trash c-row .act.danger', 'Purge'), 200)", "=document.querySelectorAll('.cp-trash c-row').length === 1"),
+        // Passwords (docs/design/passwords.md): off, the tile is not on Home; turned on in Settings it
+        // is there at once (no lock and unlock between); opening it needs no Bitwarden app set up:
+        // the device's own check, then the item, and its one-time code read on the page
+        s("PasswordsOff", "import('./app.js').then((m) => m.go('home'))", "=document.querySelectorAll('.apps .app').length > 0 && !document.querySelector('.apps .app[data-key=passwords]')"),
+        s("PasswordsSettings", "import('./app.js').then((m) => m.go('settings', { tab: 'passwords' }))", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'false' && [...document.querySelectorAll('.passwords-tab c-row .title')].length === 1"),
+        s("PasswordsTurnOn", "__w.click('.passwords-tab c-toggle button')", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'true' && [...document.querySelectorAll('.passwords-tab c-row .title')].some((t) => t.textContent === 'Stay open after unlock') && [...document.querySelectorAll('.passwords-tab c-row .title')].some((t) => t.textContent === 'Bitwarden apps')"),
+        s("PasswordsTile", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
+        s("PasswordsOpen", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over form c-button')"),
+        s("PasswordsCode", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('.pw-rn')?.textContent === 'Bank'"),
+        s("PasswordsSettingsAgain", "import('./app.js').then((m) => m.go('settings', { tab: 'passwords' }))", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'true'"),
+        s("PasswordsTurnOff", "__w.click('.passwords-tab c-toggle button')", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'false' && [...document.querySelectorAll('.passwords-tab c-row .title')].length === 1"),
+        s("PasswordsTileGone", "import('./app.js').then((m) => m.go('home'))", "=document.querySelectorAll('.apps .app').length > 0 && !document.querySelector('.apps .app[data-key=passwords]')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)
@@ -1604,10 +1709,18 @@ fn desktop() -> Vec<Step> {
         s("DrawsFromDeviceSlow", "__w.world({ netSlow: 3000 })", ".home-page .apps"),
         s("DrawsFromDeviceFiles", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('files'); const look = () => { if (document.querySelector('.files-page .fhead, .files-page .no-files')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceMail", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        // and with the mail service dead: the same list, within the same time
+        s("DrawsFromDeviceMailDead", "(async () => { const m = await import('./app.js'); await __w.world({ offline: true }); m.go('home'); window.__fp = -1; const t = performance.now(); m.go('mail'); const look = () => { if (document.querySelector('.mail .items .msg, .mail .items .nothing')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
+        s("DrawsFromDeviceMailBack", "__w.world({ offline: false })", ".mail .items"),
         s("DrawsFromDevicePhotos", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('photos'); const look = () => { if (document.querySelector('.ph-sizer .ph-row .ph-tile, .ph-sizer .empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceMovies", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('movies'); const look = () => { if (document.querySelector('.mv-main .mv-hero, .mv-main .mv-shelf, .mv-main .mv-empty')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceGit", "(async () => { const m = await import('./app.js'); window.__fp = -1; const t = performance.now(); m.go('git'); const look = () => { if (document.querySelector('.git-home .main-col') && !document.querySelector('.git-home .main-col').textContent.includes('Loading')) window.__fp = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(look); }; look(); })()", "=window.__fp >= 0 && window.__fp < 300"),
         s("DrawsFromDeviceFast", "__w.world({ netSlow: 0 })", ".git-home"),
+        // an account learnt behind an unlock is drawn with no lock and unlock
+        s("AccountUnknown", "__w.world({ noAccount: true }).then(() => import('./app.js')).then((m) => m.refresh()).then(() => __w.click('c-header .home'))",
+          "=document.querySelector('.home-page .apps') && ![...document.querySelectorAll('.home-page .app > span:last-child')].some((a) => a.textContent === 'Mail')"),
+        s("AccountLearnt", "__w.world({ noAccount: false }).then(() => window.dispatchEvent(new CustomEvent('commonty-account')))",
+          "=[...document.querySelectorAll('.home-page .app > span:last-child')].some((a) => a.textContent === 'Mail')"),
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
@@ -1639,9 +1752,14 @@ fn phone() -> Vec<Step> {
 /// device's code with the camera
 #[cfg(target_os = "android")]
 fn android() -> Vec<Step> {
-    let mut steps: Vec<Step> = desktop().into_iter().take_while(|st| st.name != "Mail").collect();
+    // a new phone: scanning first; then the same steps as a computer's
+    let mut steps = vec![
+        s("PhoneWelcome", "", "=document.querySelector('.gate .card-in c-button button')?.textContent === 'Scan a code from your computer'"),
+        s("Login", "__w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => a.go('login')))", "c-field#name"),
+    ];
+    steps.extend(desktop().into_iter().skip(1).take_while(|st| st.name != "Mail"));
     steps.extend(phone());
-    steps.push(s("PhoneAddDevice", "__w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600)", "c-field#approve-code"));
+    steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
     steps.extend(desktop().into_iter().filter(|st| st.name == "ScanCode"));
     steps
 }
@@ -1670,7 +1788,7 @@ fn phone_all() -> Vec<Step> {
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "passwords", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -1685,6 +1803,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("SettingsAccount", "settings"),
     ("GamesLibrary", "games"),
     ("Computers", "computers"),
+    ("PasswordsOff", "passwords"),
     ("Locked", "shell"),
 ];
 
@@ -2157,7 +2276,7 @@ fn shared_album(action: &Value) -> Result<Value, String> {
         entries: (0..60).map(|i| (photo_id(202507, 900 + i), if i % 3 == 0 { "You" } else { "lingyun" })).collect(),
         ravi: None,
     });
-    let view = |w: &SharedWalk| json!({ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Bascom family",
+    let view = |w: &SharedWalk| json!({ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Our family",
         "canAdd": true, "canManage": true,
         "entries": w.entries.iter().enumerate().map(|(i, (id, by))| json!({ "id": id, "tile": &id[48..], "taken": 1_752_000_000 - i as i64 * 3600,
             // the second a phone's video (WALK_VIDEO), as a shared one plays
@@ -2173,7 +2292,7 @@ fn shared_album(action: &Value) -> Result<Value, String> {
         json!({ "members": m, "others": others, "canManage": true })
     };
     match action["do"].as_str().unwrap_or_default() {
-        "sharedList" | "sharedRefresh" => Ok(json!([{ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Bascom family",
+        "sharedList" | "sharedRefresh" => Ok(json!([{ "album": WALK_ALBUM, "name": "Lake house 2025", "org": "f0".repeat(32), "orgName": "Our family",
             "count": w.entries.len(), "cover": w.entries.first().map(|e| e.0.clone()), "coverTile": w.entries.first().map(|e| e.0[48..].to_string()) }])),
         "sharedOpen" | "sharedSync" | "sharedNew" => Ok(view(w)),
         "sharedAdd" => {

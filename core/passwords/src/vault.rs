@@ -1,0 +1,761 @@
+//! The member's passwords as records in Commonty storage (passwords.md,
+//! Records in storage): one small file per item and per folder, the plain
+//! values sealed by storage's own keys. While Passwords is open an index of
+//! them is held in memory; it is dropped when Passwords closes
+
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// One Passwords file as storage lists it
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stored {
+    /// under the Passwords folder: `items/<id>.json`, `folders/<id>.json`
+    pub name: String,
+    pub bytes: Vec<u8>,
+    /// a second version kept by storage beside the first (two devices
+    /// changed it at once): the device that wrote it
+    pub conflict: Option<String>,
+}
+
+/// Where the records live: the app's storage client, or memory in tests
+pub trait Store: Send + Sync {
+    fn load(&self) -> Result<Vec<Stored>, String>;
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
+    fn delete(&self, name: &str) -> Result<(), String>;
+    /// One file's bytes (an attachment: `load` leaves `files/` out)
+    fn get(&self, name: &str) -> Result<Vec<u8>, String>;
+    /// Several writes and deletes (`None` deletes) as one: a store whose every
+    /// write is a round trip (the member's storage saves once) takes them together
+    fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
+        for (name, bytes) in changes {
+            match bytes {
+                Some(b) => self.put(name, b)?,
+                None => self.delete(name)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A store that holds writes until `flush`, so a big import is one save and
+/// not one for each of its items. Reads see what was written
+pub struct Buffered<'a> {
+    inner: &'a dyn Store,
+    pending: std::sync::Mutex<Vec<(String, Option<Vec<u8>>)>>,
+}
+
+impl<'a> Buffered<'a> {
+    pub fn new(inner: &'a dyn Store) -> Buffered<'a> {
+        Buffered { inner, pending: Default::default() }
+    }
+
+    /// Everything held, written together
+    pub fn flush(&self) -> Result<(), String> {
+        let all = std::mem::take(&mut *self.pending.lock().unwrap_or_else(|e| e.into_inner()));
+        if all.is_empty() { Ok(()) } else { self.inner.apply(&all) }
+    }
+}
+
+impl Store for Buffered<'_> {
+    fn load(&self) -> Result<Vec<Stored>, String> {
+        self.inner.load()
+    }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), Some(bytes.to_vec())));
+        Ok(())
+    }
+    fn delete(&self, name: &str) -> Result<(), String> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), None));
+        Ok(())
+    }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        let p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        match p.iter().rev().find(|(n, _)| n == name) {
+            Some((_, Some(b))) => Ok(b.clone()),
+            Some((_, None)) => Err("no such file".into()),
+            None => {
+                drop(p);
+                self.inner.get(name)
+            }
+        }
+    }
+    fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner()).extend(changes.iter().cloned());
+        Ok(())
+    }
+}
+
+/// The most an attachment may be, in bytes. Bitwarden's own is 500 MB; a
+/// file is held whole in memory here (the request, the file, its storage
+/// copy), so this stays lower until it can be streamed
+pub const MOST_ATTACHMENT: u64 = 50 * 1024 * 1024;
+
+/// Milliseconds since 1970
+pub fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+// days since 1970-01-01 to (year, month, day), and back (Howard Hinnant's)
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// `2026-12-20T17:35:12.123Z`, as the apps write dates
+pub fn iso(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let (y, mo, d) = civil(secs.div_euclid(86_400));
+    let s = secs.rem_euclid(86_400);
+    format!("{y:04}-{mo:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z", s / 3600, s / 60 % 60, s % 60, ms.rem_euclid(1000))
+}
+
+/// The milliseconds of a date the apps sent (fractions of any length, `Z`
+/// or no zone meaning UTC); None for anything else
+pub fn parse_iso(s: &str) -> Option<i64> {
+    let s = s.strip_suffix('Z').unwrap_or(s);
+    let (date, time) = s.split_once('T')?;
+    let mut d = date.split('-');
+    let (y, mo, da): (i64, u32, u32) = (d.next()?.parse().ok()?, d.next()?.parse().ok()?, d.next()?.parse().ok()?);
+    let (hms, frac) = time.split_once('.').unwrap_or((time, ""));
+    let mut t = hms.split(':');
+    let (h, mi, se): (i64, i64, i64) = (t.next()?.parse().ok()?, t.next()?.parse().ok()?, t.next()?.parse().ok()?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&da) || h > 23 || mi > 59 || se > 60 || !frac.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let ms: i64 = format!("{frac:0<3}")[..3].parse().ok()?;
+    Some(((days_from_civil(y, mo, da) * 24 + h) * 60 + mi) * 60_000 + se * 1000 + ms)
+}
+
+/// Passkeys' signature counters only go up (passwords.md, Passkeys): a change
+/// that brings a passkey's counter below what the record has (an app that
+/// was behind) keeps the record's
+fn keep_highest_counters(old: &Value, new: &mut Value) {
+    let seen: std::collections::HashMap<String, u64> = old
+        .pointer("/login/fido2Credentials")
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(|c| Some((c["credentialId"].as_str()?.to_string(), c["counter"].as_str()?.parse().ok()?))).collect())
+        .unwrap_or_default();
+    let Some(list) = new.pointer_mut("/login/fido2Credentials").and_then(Value::as_array_mut) else { return };
+    for c in list {
+        let (Some(id), Some(now)) = (c["credentialId"].as_str().map(str::to_string), c["counter"].as_str().and_then(|n| n.parse::<u64>().ok())) else { continue };
+        if let Some(&had) = seen.get(&id) {
+            if had > now {
+                c["counter"] = had.to_string().into();
+            }
+        }
+    }
+}
+
+/// An item's attachments as its record lists them
+pub fn attachments(r: &Value) -> Vec<Value> {
+    r.get(crate::cipher::ATTACHMENTS).and_then(Value::as_array).cloned().unwrap_or_default()
+}
+
+fn file_name(item: &str, att: &str) -> String {
+    format!("files/{item}/{att}")
+}
+
+/// 32 lowercase hex characters, as this server makes them
+pub fn valid_attachment_id(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+fn valid_id(s: &str) -> bool {
+    s.len() == 36 && s.bytes().enumerate().all(|(i, c)| if [8, 13, 18, 23].contains(&i) { c == b'-' } else { c.is_ascii_hexdigit() })
+}
+
+/// A conflict copy's id: stable for the same copy, never a real item's
+fn conflict_id(name: &str, device: &str) -> String {
+    use sha2::Digest;
+    let h = sha2::Sha256::digest(format!("conflict\0{name}\0{device}").as_bytes());
+    let mut b: [u8; 16] = h[..16].try_into().expect("16");
+    b[6] = (b[6] & 0x0f) | 0x80;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let x: String = b.iter().map(|v| format!("{v:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &x[..8], &x[8..12], &x[12..16], &x[16..20], &x[20..])
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum VaultError {
+    NotFound,
+    /// the app's copy is older than the record (Bitwarden's own refusal)
+    Stale,
+    /// a conflict copy is chosen between in the Passwords screen, not edited
+    Conflict,
+    Bad(String),
+    Storage(String),
+}
+
+impl std::fmt::Display for VaultError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VaultError::NotFound => f.write_str("Resource not found."),
+            VaultError::Stale => f.write_str("The client copy of this cipher is out of date. Resync the client and try again."),
+            VaultError::Conflict => f.write_str("This is a conflict copy: choose between the versions in the Commonty app."),
+            VaultError::Bad(e) => f.write_str(e),
+            VaultError::Storage(e) => write!(f, "Not saved: {e}"),
+        }
+    }
+}
+
+/// A conflict copy shown as an item of its own
+#[derive(Debug, Clone)]
+pub struct Copy {
+    pub record: Value,
+    /// the file it is a copy of, and the device that wrote it
+    pub of: String,
+    pub device: String,
+}
+
+/// The index of the member's records while Passwords is open
+#[derive(Debug, Default)]
+pub struct Vault {
+    pub items: BTreeMap<String, Value>,
+    pub folders: BTreeMap<String, Value>,
+    pub copies: BTreeMap<String, Copy>,
+    /// Sends made here or in an app (`sends/<id>.json`, plain)
+    pub sends: BTreeMap<String, Value>,
+    /// Emergency access grants made by this member (`emergency/<id>.json`)
+    pub grants: BTreeMap<String, Value>,
+    /// the account's revision date: moved on every change, local or synced
+    pub revision: i64,
+    /// files that were not records (reported, never shown)
+    pub skipped: Vec<String>,
+}
+
+fn parse_record(s: &Stored, kind: &str) -> Option<Value> {
+    let v: Value = serde_json::from_slice(&s.bytes).ok()?;
+    let id = v.get("id")?.as_str()?;
+    // a record never carries key material: one that does is refused, so no
+    // box or device can hand the server a key (keys_never_from_storage)
+    if Vault::key_fields(v.as_object()?) {
+        return None;
+    }
+    (valid_id(id) && s.name == format!("{kind}/{id}.json")).then_some(v)
+}
+
+impl Vault {
+    /// The index from what storage holds
+    pub fn load(store: &dyn Store) -> Result<Vault, String> {
+        let mut v = Vault { revision: now_ms(), ..Default::default() };
+        for s in store.load()? {
+            let kind = s.name.split('/').next().unwrap_or("");
+            match (kind, &s.conflict) {
+                ("items", None) => match parse_record(&s, "items") {
+                    Some(r) => {
+                        v.items.insert(r["id"].as_str().unwrap_or_default().to_string(), r);
+                    }
+                    None => v.skipped.push(s.name.clone()),
+                },
+                ("items", Some(device)) => match parse_record(&s, "items") {
+                    Some(mut r) => {
+                        let id = conflict_id(&s.name, device);
+                        let date = r.get("revisionDate").and_then(Value::as_str).unwrap_or("").get(..10).unwrap_or("").to_string();
+                        let name = r.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                        r["id"] = id.clone().into();
+                        r["name"] = format!("{name} (conflict, {device}, {date})").into();
+                        v.copies.insert(id, Copy { record: r, of: s.name.clone(), device: device.clone() });
+                    }
+                    None => v.skipped.push(s.name.clone()),
+                },
+                ("folders", None) => match parse_record(&s, "folders") {
+                    Some(r) => {
+                        v.folders.insert(r["id"].as_str().unwrap_or_default().to_string(), r);
+                    }
+                    None => v.skipped.push(s.name.clone()),
+                },
+                // a folder conflict keeps the newer name; the other stays in storage's history
+                ("folders", Some(_)) => {}
+                ("sends", None) => match parse_record(&s, "sends") {
+                    Some(r) => {
+                        v.sends.insert(r["id"].as_str().unwrap_or_default().to_string(), r);
+                    }
+                    None => v.skipped.push(s.name.clone()),
+                },
+                ("sends", Some(_)) => {}
+                ("emergency", None) => match parse_record(&s, "emergency") {
+                    Some(r) => {
+                        v.grants.insert(r["id"].as_str().unwrap_or_default().to_string(), r);
+                    }
+                    None => v.skipped.push(s.name.clone()),
+                },
+                ("emergency", Some(_)) => {}
+                // attachments are read when asked for, never indexed
+                ("files", _) => {}
+                _ => v.skipped.push(s.name.clone()),
+            }
+        }
+        Ok(v)
+    }
+
+    fn touch(&mut self) -> i64 {
+        // strictly later than before, so an app that missed a change sees it
+        self.revision = now_ms().max(self.revision + 1);
+        self.revision
+    }
+
+    fn save_item(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError> {
+        let id = record["id"].as_str().unwrap_or_default().to_string();
+        let now = self.touch();
+        record["revisionDate"] = iso(now).into();
+        let bytes = serde_json::to_vec(&record).map_err(|e| VaultError::Bad(e.to_string()))?;
+        store.put(&format!("items/{id}.json"), &bytes).map_err(VaultError::Storage)?;
+        self.items.insert(id, record.clone());
+        Ok(record)
+    }
+
+    fn check_record(r: &Value) -> Result<(), VaultError> {
+        let t = r.get("type").and_then(Value::as_i64).ok_or_else(|| VaultError::Bad("an item has a type".into()))?;
+        if !crate::cipher::type_ok(t) {
+            return Err(VaultError::Bad(format!("no item type {t}")));
+        }
+        if !r.get("name").is_some_and(Value::is_string) {
+            return Err(VaultError::Bad("an item has a name".into()));
+        }
+        Ok(())
+    }
+
+    fn folder_ok(&self, r: &Value) -> Result<(), VaultError> {
+        match r.get("folderId") {
+            None | Some(Value::Null) => Ok(()),
+            Some(Value::String(f)) if self.folders.contains_key(f) => Ok(()),
+            _ => Err(VaultError::Bad("no such folder".into())),
+        }
+    }
+
+    /// A new item from an opened record; `id` given by an import keeps it
+    pub fn create(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError> {
+        Self::check_record(&record)?;
+        self.folder_ok(&record)?;
+        let id = crate::keys::uuid();
+        record["id"] = id.into();
+        let now = iso(now_ms());
+        record["creationDate"] = now.into();
+        record["deletedDate"] = Value::Null;
+        self.save_item(store, record)
+    }
+
+    /// An app's change to an item: refused when the app's copy is older than
+    /// the record (`lastKnownRevisionDate`, to the second, as the apps send it)
+    pub fn update(&mut self, store: &dyn Store, id: &str, mut record: Value, last_known: Option<&str>) -> Result<Value, VaultError> {
+        if self.copies.contains_key(id) {
+            return Err(VaultError::Conflict);
+        }
+        let old = self.items.get(id).ok_or(VaultError::NotFound)?.clone();
+        Self::check_record(&record)?;
+        self.folder_ok(&record)?;
+        if let Some(known) = last_known {
+            let known = parse_iso(known).ok_or_else(|| VaultError::Bad("a bad date".into()))?;
+            let current = old.get("revisionDate").and_then(Value::as_str).and_then(parse_iso).unwrap_or(0);
+            if known.div_euclid(1000) < current.div_euclid(1000) {
+                return Err(VaultError::Stale);
+            }
+        }
+        record["id"] = id.into();
+        keep_highest_counters(&old, &mut record);
+        for keep in ["creationDate", "deletedDate", crate::cipher::ATTACHMENTS] {
+            record[keep] = old.get(keep).cloned().unwrap_or(Value::Null);
+        }
+        self.save_item(store, record)
+    }
+
+    /// Only the folder and favourite (`/partial`)
+    pub fn partial(&mut self, store: &dyn Store, id: &str, folder: Option<String>, favorite: bool) -> Result<Value, VaultError> {
+        let mut r = self.items.get(id).ok_or(VaultError::NotFound)?.clone();
+        r["folderId"] = folder.map(Value::from).unwrap_or(Value::Null);
+        r["favorite"] = favorite.into();
+        self.folder_ok(&r)?;
+        self.save_item(store, r)
+    }
+
+    /// Into the trash, or back out of it
+    pub fn trash(&mut self, store: &dyn Store, id: &str, trashed: bool) -> Result<Value, VaultError> {
+        let mut r = self.items.get(id).ok_or(VaultError::NotFound)?.clone();
+        r["deletedDate"] = if trashed { iso(now_ms()).into() } else { Value::Null };
+        self.save_item(store, r)
+    }
+
+    /// Gone: the file is deleted (storage keeps its history under its retention)
+    pub fn purge(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError> {
+        if let Some(c) = self.copies.get(id) {
+            // a conflict copy deleted from an app: the copy goes, the item stays
+            let of = c.of.clone();
+            store.delete(&format!("{of}#conflict:{}", c.device)).map_err(VaultError::Storage)?;
+            self.copies.remove(id);
+            self.touch();
+            return Ok(());
+        }
+        let Some(gone) = self.items.get(id).cloned() else { return Err(VaultError::NotFound) };
+        store.delete(&format!("items/{id}.json")).map_err(VaultError::Storage)?;
+        self.items.remove(id);
+        // its files with it (storage keeps its history under its retention)
+        for a in attachments(&gone) {
+            if let Some(att) = a["id"].as_str() {
+                let _ = store.delete(&file_name(id, att));
+            }
+        }
+        self.touch();
+        Ok(())
+    }
+
+    /// An attachment added: the plain file first, then the record that lists
+    /// it, so a record never lists a file that is not there
+    pub fn add_attachment(&mut self, store: &dyn Store, item: &str, att: &str, name: &str, plain: &[u8]) -> Result<Value, VaultError> {
+        if self.copies.contains_key(item) {
+            return Err(VaultError::Conflict);
+        }
+        let mut r = self.items.get(item).ok_or(VaultError::NotFound)?.clone();
+        if !valid_attachment_id(att) {
+            return Err(VaultError::Bad("a bad attachment id".into()));
+        }
+        if plain.len() as u64 > MOST_ATTACHMENT {
+            return Err(VaultError::Bad(format!("an attachment is at most {} MB", MOST_ATTACHMENT / 1_048_576)));
+        }
+        if name.is_empty() || name.len() > 1000 {
+            return Err(VaultError::Bad("an attachment has a name".into()));
+        }
+        let mut list = attachments(&r);
+        if list.len() >= 100 || list.iter().any(|a| a["id"] == att) {
+            return Err(VaultError::Bad("too many attachments, or this one is there".into()));
+        }
+        store.put(&file_name(item, att), plain).map_err(VaultError::Storage)?;
+        list.push(json!({ "id": att, "fileName": name, "size": plain.len() }));
+        r[crate::cipher::ATTACHMENTS] = Value::Array(list);
+        self.save_item(store, r).inspect_err(|_| {
+            let _ = store.delete(&file_name(item, att));
+        })
+    }
+
+    /// An attachment taken off: the record first, then the file
+    pub fn remove_attachment(&mut self, store: &dyn Store, item: &str, att: &str) -> Result<Value, VaultError> {
+        if self.copies.contains_key(item) {
+            return Err(VaultError::Conflict);
+        }
+        let mut r = self.items.get(item).ok_or(VaultError::NotFound)?.clone();
+        let list = attachments(&r);
+        if !list.iter().any(|a| a["id"] == att) {
+            return Err(VaultError::NotFound);
+        }
+        let rest: Vec<Value> = list.into_iter().filter(|a| a["id"] != att).collect();
+        r[crate::cipher::ATTACHMENTS] = if rest.is_empty() { Value::Null } else { Value::Array(rest) };
+        let saved = self.save_item(store, r)?;
+        let _ = store.delete(&file_name(item, att));
+        Ok(saved)
+    }
+
+    /// An attachment's name and its plain bytes
+    pub fn attachment(&self, store: &dyn Store, item: &str, att: &str) -> Result<(String, Vec<u8>), VaultError> {
+        let (r, _) = self.item(item).ok_or(VaultError::NotFound)?;
+        let a = attachments(&r).into_iter().find(|a| a["id"] == att).ok_or(VaultError::NotFound)?;
+        let bytes = store.get(&file_name(item, att)).map_err(VaultError::Storage)?;
+        Ok((a["fileName"].as_str().unwrap_or("attachment").to_string(), bytes))
+    }
+
+    /// Items in the trash for longer than 30 days are purged
+    pub fn purge_old(&mut self, store: &dyn Store) -> usize {
+        let cutoff = now_ms() - 30 * 86_400_000;
+        let old: Vec<String> = self
+            .items
+            .iter()
+            .filter(|(_, r)| r.get("deletedDate").and_then(Value::as_str).and_then(parse_iso).is_some_and(|t| t < cutoff))
+            .map(|(id, _)| id.clone())
+            .collect();
+        old.iter().filter(|id| self.purge(store, id).is_ok()).count()
+    }
+
+    pub fn save_folder(&mut self, store: &dyn Store, id: Option<&str>, name: &str) -> Result<Value, VaultError> {
+        let id = match id {
+            Some(i) if self.folders.contains_key(i) => i.to_string(),
+            Some(_) => return Err(VaultError::NotFound),
+            None => crate::keys::uuid(),
+        };
+        if name.is_empty() || name.len() > 1000 {
+            return Err(VaultError::Bad("a folder has a name".into()));
+        }
+        let now = self.touch();
+        let r = json!({ "id": id, "name": name, "revisionDate": iso(now) });
+        store.put(&format!("folders/{id}.json"), r.to_string().as_bytes()).map_err(VaultError::Storage)?;
+        self.folders.insert(id, r.clone());
+        Ok(r)
+    }
+
+    /// A folder deleted: its items move to no folder
+    pub fn delete_folder(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError> {
+        if !self.folders.contains_key(id) {
+            return Err(VaultError::NotFound);
+        }
+        let inside: Vec<String> = self.items.iter().filter(|(_, r)| r.get("folderId").and_then(Value::as_str) == Some(id)).map(|(i, _)| i.clone()).collect();
+        for i in inside {
+            let mut r = self.items[&i].clone();
+            r["folderId"] = Value::Null;
+            self.save_item(store, r)?;
+        }
+        store.delete(&format!("folders/{id}.json")).map_err(VaultError::Storage)?;
+        self.folders.remove(id);
+        self.touch();
+        Ok(())
+    }
+
+    /// A Send kept (new or changed); its revision date moves
+    pub fn save_send(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError> {
+        let id = record["id"].as_str().filter(|i| valid_id(i)).ok_or_else(|| VaultError::Bad("a Send has an id".into()))?.to_string();
+        let now = self.touch();
+        record["revisionDate"] = iso(now).into();
+        store.put(&format!("sends/{id}.json"), &serde_json::to_vec(&record).map_err(|e| VaultError::Bad(e.to_string()))?).map_err(VaultError::Storage)?;
+        self.sends.insert(id, record.clone());
+        Ok(record)
+    }
+
+    /// A grant kept (new, or its wait changed)
+    pub fn save_grant(&mut self, store: &dyn Store, record: Value) -> Result<Value, VaultError> {
+        let id = record["id"].as_str().filter(|i| valid_id(i)).ok_or_else(|| VaultError::Bad("a grant has an id".into()))?.to_string();
+        store.put(&format!("emergency/{id}.json"), &serde_json::to_vec(&record).map_err(|e| VaultError::Bad(e.to_string()))?).map_err(VaultError::Storage)?;
+        self.grants.insert(id, record.clone());
+        self.touch();
+        Ok(record)
+    }
+
+    pub fn delete_grant(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError> {
+        if !self.grants.contains_key(id) {
+            return Err(VaultError::NotFound);
+        }
+        store.delete(&format!("emergency/{id}.json")).map_err(VaultError::Storage)?;
+        self.grants.remove(id);
+        self.touch();
+        Ok(())
+    }
+
+    /// A Send gone, with its sealed file
+    pub fn delete_send(&mut self, store: &dyn Store, id: &str) -> Result<Value, VaultError> {
+        let gone = self.sends.get(id).cloned().ok_or(VaultError::NotFound)?;
+        store.delete(&format!("sends/{id}.json")).map_err(VaultError::Storage)?;
+        let _ = store.delete(&format!("files/sends/{id}"));
+        let _ = store.delete(&format!("files/sends/{id}.pub"));
+        self.sends.remove(id);
+        self.touch();
+        Ok(gone)
+    }
+
+    /// Every item, conflict copies included (marked not editable)
+    pub fn all_items(&self) -> Vec<(Value, bool)> {
+        self.items.values().map(|r| (r.clone(), true)).chain(self.copies.values().map(|c| (c.record.clone(), false))).collect()
+    }
+
+    pub fn item(&self, id: &str) -> Option<(Value, bool)> {
+        self.items.get(id).map(|r| (r.clone(), true)).or_else(|| self.copies.get(id).map(|c| (c.record.clone(), false)))
+    }
+
+    /// Records whose plain fields named a key: refused at load
+    /// (`keys_never_from_storage`)
+    pub fn key_fields(v: &Map<String, Value>) -> bool {
+        ["key", "privateKey", "masterKey", "kdf", "kdfIterations", "encryptedFor"].iter().any(|k| v.contains_key(*k))
+    }
+}
+
+/// Memory as a store, for tests and for the window's previews
+#[derive(Default)]
+pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>);
+
+impl Store for MemoryStore {
+    fn load(&self) -> Result<Vec<Stored>, String> {
+        let mut v: Vec<Stored> = self.0.lock().unwrap().iter().filter(|(n, _)| !n.starts_with("files/")).map(|(n, b)| Stored { name: n.clone(), bytes: b.clone(), conflict: None }).collect();
+        v.extend(self.1.lock().unwrap().iter().cloned());
+        Ok(v)
+    }
+    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0.lock().unwrap().insert(name.to_string(), bytes.to_vec());
+        Ok(())
+    }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        self.0.lock().unwrap().get(name).cloned().ok_or_else(|| "no such file".to_string())
+    }
+    fn delete(&self, name: &str) -> Result<(), String> {
+        if let Some((of, device)) = name.split_once("#conflict:") {
+            self.1.lock().unwrap().retain(|s| !(s.name == of && s.conflict.as_deref() == Some(device)));
+            return Ok(());
+        }
+        self.0.lock().unwrap().remove(name);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn login(name: &str) -> Value {
+        json!({ "type": 1, "name": name, "login": { "username": "ana", "password": "p" } })
+    }
+
+    #[test]
+    fn passkey_counters_only_go_up() {
+        let store = MemoryStore::default();
+        let mut v = Vault::load(&store).unwrap();
+        let pk = |id: &str, n: &str| json!({ "credentialId": id, "rpId": "x.example", "counter": n, "keyValue": "k" });
+        let mut r = login("Site");
+        r["login"]["fido2Credentials"] = json!([pk("a", "5"), pk("b", "1")]);
+        let made = v.create(&store, r).unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        // an app that was behind (a: 3), one that is ahead (b: 9), one that adds another
+        let mut r2 = login("Site");
+        r2["login"]["fido2Credentials"] = json!([pk("a", "3"), pk("b", "9"), pk("c", "0")]);
+        let saved = v.update(&store, &id, r2, None).unwrap();
+        let counters: Vec<(String, String)> = saved["login"]["fido2Credentials"].as_array().unwrap().iter().map(|c| (c["credentialId"].as_str().unwrap().into(), c["counter"].as_str().unwrap().into())).collect();
+        assert_eq!(counters, [("a".into(), "5".into()), ("b".into(), "9".into()), ("c".into(), "0".into())]);
+        // a passkey taken off stays off, and its counter does not come back
+        let mut r3 = login("Site");
+        r3["login"]["fido2Credentials"] = json!([pk("b", "9")]);
+        let saved = v.update(&store, &id, r3, None).unwrap();
+        assert_eq!(saved["login"]["fido2Credentials"].as_array().unwrap().len(), 1);
+        // the stored record is what an app that loads again sees
+        let again = Vault::load(&store).unwrap();
+        assert_eq!(again.item(&id).unwrap().0["login"]["fido2Credentials"][0]["counter"], "9");
+    }
+
+    #[test]
+    fn a_buffered_store_writes_once_and_reads_what_it_holds() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct Counting(MemoryStore, AtomicUsize);
+        impl Store for Counting {
+            fn load(&self) -> Result<Vec<Stored>, String> { self.0.load() }
+            fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+            fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+            fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+            fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
+                self.1.fetch_add(1, Ordering::SeqCst);
+                for (n, b) in changes {
+                    match b { Some(b) => self.0.put(n, b)?, None => self.0.delete(n)? }
+                }
+                Ok(())
+            }
+        }
+        let c = Counting(MemoryStore::default(), AtomicUsize::new(0));
+        let b = Buffered::new(&c);
+        let mut v = Vault::load(&b).unwrap();
+        for i in 0..50 {
+            v.create(&b, login(&format!("Site {i}"))).unwrap();
+        }
+        assert_eq!(c.0.load().unwrap().len(), 0, "nothing written yet");
+        assert_eq!(c.1.load(Ordering::SeqCst), 0);
+        b.flush().unwrap();
+        assert_eq!((c.0.load().unwrap().len(), c.1.load(Ordering::SeqCst)), (50, 1), "50 items, one write");
+        // a file written and deleted before the flush is never written
+        b.put("items/zz.json", b"x").unwrap();
+        assert_eq!(b.get("items/zz.json").unwrap(), b"x");
+        b.delete("items/zz.json").unwrap();
+        assert!(b.get("items/zz.json").is_err());
+        b.flush().unwrap();
+        assert!(c.0.get("items/zz.json").is_err());
+        b.flush().unwrap();
+        assert_eq!(c.1.load(Ordering::SeqCst), 2, "an empty flush writes nothing");
+    }
+
+    #[test]
+    fn dates() {
+        assert_eq!(iso(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso(1_798_219_712_123), "2026-12-25T17:28:32.123Z");
+        for ms in [0, 1, 951_782_400_000, 1_798_219_712_123, 4_102_444_799_999] {
+            assert_eq!(parse_iso(&iso(ms)), Some(ms));
+        }
+        assert_eq!(parse_iso("2026-12-25T17:28:32Z"), Some(1_798_219_712_000));
+        assert_eq!(parse_iso("2026-12-25T17:28:32.1234567Z"), Some(1_798_219_712_123));
+        for bad in ["", "2026-13-01T00:00:00Z", "2026-12-25 17:28:32", "2026-12-25T17:28:32.x1Z"] {
+            assert!(parse_iso(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn items_and_folders() {
+        let store = MemoryStore::default();
+        let mut v = Vault::load(&store).unwrap();
+        let f = v.save_folder(&store, None, "Banks").unwrap();
+        let fid = f["id"].as_str().unwrap().to_string();
+        let mut r = login("Bank");
+        r["folderId"] = fid.clone().into();
+        let made = v.create(&store, r).unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        assert!(valid_id(&id));
+        // what was stored is the plain record, read back the same
+        let again = Vault::load(&store).unwrap();
+        assert_eq!(again.items[&id], made);
+        assert_eq!(again.folders[&fid]["name"], "Banks");
+        // a change from an app whose copy is older is refused
+        let before = v.revision;
+        let stale = iso(parse_iso(made["revisionDate"].as_str().unwrap()).unwrap() - 5000);
+        assert_eq!(v.update(&store, &id, login("Bank 2"), Some(&stale)), Err(VaultError::Stale));
+        let changed = v.update(&store, &id, login("Bank 2"), made["revisionDate"].as_str()).unwrap();
+        assert_eq!(changed["name"], "Bank 2");
+        assert_eq!(changed["creationDate"], made["creationDate"], "made once");
+        assert!(v.revision > before, "the account's revision moves on every change");
+        v.trash(&store, &id, true).unwrap();
+        assert!(v.items[&id]["deletedDate"].is_string());
+        v.trash(&store, &id, false).unwrap();
+        assert!(v.items[&id]["deletedDate"].is_null());
+        // a folder deleted keeps its items, in no folder
+        v.partial(&store, &id, Some(fid.clone()), true).unwrap();
+        v.delete_folder(&store, &fid).unwrap();
+        assert!(v.items[&id]["folderId"].is_null() && v.items[&id]["favorite"] == true);
+        assert!(v.create(&store, json!({ "type": 9, "name": "x" })).is_err());
+        assert!(v.create(&store, json!({ "type": 1, "name": "x", "folderId": "nope" })).is_err());
+        v.purge(&store, &id).unwrap();
+        assert!(Vault::load(&store).unwrap().items.is_empty());
+        assert_eq!(v.purge(&store, &id), Err(VaultError::NotFound));
+    }
+
+    // passwords.md, Threats: lost edits (`concurrent_edits`, the server's
+    // part): the version storage kept beside the first shows as an item of
+    // its own, so autofill still offers both, and nothing is merged or dropped
+    #[test]
+    fn concurrent_edits() {
+        let store = MemoryStore::default();
+        let mut v = Vault::load(&store).unwrap();
+        let made = v.create(&store, login("Bank")).unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        let mut theirs = made.clone();
+        theirs["login"]["password"] = "from the phone".into();
+        store.1.lock().unwrap().push(Stored { name: format!("items/{id}.json"), bytes: theirs.to_string().into_bytes(), conflict: Some("phone".into()) });
+        let v = Vault::load(&store).unwrap();
+        let all = v.all_items();
+        assert_eq!(all.len(), 2);
+        let (copy, editable) = all.iter().find(|(r, _)| r["id"] != id.as_str()).unwrap();
+        assert!(!editable);
+        assert!(copy["name"].as_str().unwrap().starts_with("Bank (conflict, phone, "));
+        assert_eq!(copy["login"]["password"], "from the phone");
+        let mut v = v;
+        let cid = copy["id"].as_str().unwrap().to_string();
+        assert_eq!(v.update(&store, &cid, login("x"), None), Err(VaultError::Conflict));
+        v.purge(&store, &cid).unwrap();
+        assert_eq!(Vault::load(&store).unwrap().all_items().len(), 1, "the copy deleted, the item kept");
+    }
+
+    // a file that is not a record, or names another id, is skipped and reported
+    #[test]
+    fn damaged_files_skipped() {
+        let store = MemoryStore::default();
+        store.put("items/not-json.json", b"{").unwrap();
+        let id = crate::keys::uuid();
+        store.put(&format!("items/{id}.json"), json!({ "id": crate::keys::uuid(), "type": 1, "name": "x" }).to_string().as_bytes()).unwrap();
+        store.put("other/x", b"1").unwrap();
+        let v = Vault::load(&store).unwrap();
+        assert!(v.items.is_empty());
+        assert_eq!(v.skipped.len(), 3);
+    }
+}
