@@ -764,7 +764,7 @@ impl Device {
         use commonty_ci_client::{Architecture, Input, Os, Target};
         let control = Control::from_fleet()?;
         let a = self.added()?.into_iter().find(|a| a.box_key == box_key).ok_or("not a box this device added")?;
-        let offer = self.offer(&control, &a)?;
+        let offer = self.job_offer(&control, &a)?;
 
         // the repository at the branch's tip, from this device's mirror
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
@@ -823,7 +823,7 @@ impl Device {
 
     /// The box's CI key, the images it has ready and the most it gives a
     /// job, as it published them for its owner
-    fn offer(&self, control: &Control, a: &Added) -> Result<Offer, String> {
+    fn job_offer(&self, control: &Control, a: &Added) -> Result<Offer, String> {
         let status: serde_json::Value = serde_json::from_str(&self.owner_call(control, a, "job-status",
             serde_json::to_string(&a.box_key).map_err(|e| e.to_string())?)?).map_err(|e| e.to_string())?;
         let transport: serde_json::Value = serde_json::from_str(status["transport"].as_str().ok_or("the box has not published its CI key")?)
@@ -927,7 +927,7 @@ impl Device {
         }
         let mut free = Vec::new();
         for a in self.added()? {
-            match self.offer(control, &a) {
+            match self.job_offer(control, &a) {
                 Ok(offer) => free.push((a, offer)),
                 Err(e) => eprintln!("CI on a box: {e}"),
             }
