@@ -712,12 +712,13 @@ runner for nothing.
   pull request that changes the packaging does. Tags and dispatches run
   everything too.
 - Proven trees are per job: each passing job of a run on main or on a queue
-  branch leaves a `proven-app-<tree>-<job>` artifact (`linux`, `walk`,
-  `platforms`, `android`; `.github/proven.py` checks the run behind it).
+  branch runs a step `proven <job>` in `app-required` (`linux`, `walk`,
+  `platforms`, `android`; `.github/proven.py` reads it from GitHub).
   Main's run of a tree proven for a job builds that job's tests without
-  running them (cache mode); other runs off main skip it. A queue run that
-  ran Linux alone proves Linux alone: main runs Windows and the Macs in
-  full.
+  running them (cache mode), except the Macs, which main skips on a tree
+  proven for `platforms` (Macs are the scarce machines, below); other runs
+  off main skip it. A queue run that ran Linux alone proves Linux alone:
+  main runs Windows and the Macs in full.
 - `app-required` is the run's result. A job counts when it passed, or when
   it was skipped and the changes job's plan (`run_<job>=false`) said it was
   not needed. A needed job that was skipped, a failed or cancelled one, or a
@@ -946,6 +947,65 @@ How it works:
   the ones behind are built again without it. A failure behind a
   combination still running waits: the one in front may be the cause.
   Nothing is retried: a flaky test is a bug, fixed before anything else.
+- A combination fails the moment one of its jobs that got a machine fails
+  or times out, whether its run is over or not (2026-12-22: #350's Linux
+  job failed and its other runs went on using ten machines). The driver
+  reads the jobs of each run going, one call a run a pass: about 360 calls
+  an hour, at most 600 while stopping runs, under GITHUB_TOKEN's 1,000. It
+  cancels every run of the combination (a cancel reaches queued matrix jobs
+  too; one still going five minutes on is force-cancelled), takes the pull
+  request out with the job, its failed step and its link, the other jobs
+  failed by then and the runs it stopped, and starts the next combination
+  only once the stopped runs are over. A job GitHub gave no machine is no
+  failure (its retry comes when the run is over), the gate job only
+  reports, and a job the queue cancelled is no result. Main's own push runs
+  always finish: the release needs them.
+- A job GitHub never gave a machine is no result (#363, 2026-12-22: its
+  `platforms (macos-latest)` job was cancelled after 15 minutes with no
+  runner and no step run, "not acquired by Runner ... capacity
+  constraints", and the queue took it out with every test that ran green).
+  When the only failed jobs of a run's latest attempt are such jobs (no
+  runner name, no step started, cancelled or failed) and the gate job that
+  reports them, the queue asks GitHub to run that run's failed jobs again
+  (`rerun-failed-jobs`): the same run, the other workflows' runs and
+  results kept. Each try is logged and comes at once, on the next pass:
+  GitHub already waits 15 minutes before it gives up on a job, and a gap
+  only loses our place in line. After six attempts in all the pull request
+  goes out with a comment that it was GitHub's capacity, not a failure. A job
+  that got a machine and failed, was cancelled or timed out is a result and
+  is never run again. The run still counts only as `genuine` says: an
+  attempt someone else asked for has their name as its triggering actor
+  and counts for nothing, and the gate check read is the newest one in the
+  run's check suite, the latest attempt's. In #363's window main's run and
+  the queue's asked for four Macs between them, under the account's five:
+  both `macos-latest` jobs went without a machine while both
+  `macos-15-intel` jobs started at once, so it was GitHub's arm capacity,
+  not the two runs crowding each other (`tests/ci/queue.sh`, 17 to 20).
+- Macs are the scarce machines (decided 2026-12-22, from the last ten days'
+  1,332 Mac jobs: arm64 20% given no machine, Intel 8%; with five or more
+  of our own Mac jobs waiting or running, arm64 24% and a median wait of 9
+  minutes, with four or fewer 10 to 16% and under 2 minutes). So:
+  - main asks for no Mac on a tree the queue proved: its Mac tests and
+    bundles there would only refresh the caches. A merge the queue did not
+    test runs them on main as before. The skip rests on `.github/proven.py`
+    and is exactly as strong as it: its trust in a `proven-app-<tree>-<job>`
+    artifact found by name is what #440 replaces with GitHub's own record of
+    the run and its gate job's steps.
+  - the caches and the Mac bundles are refreshed once a day instead, by
+    app.yml's schedule (01:30 UTC, outside the 04:15 to 07:15 release
+    window): every system's tests in cache mode and every bundle, after
+    waiting until no queue run wants a Mac. It is then the only place Mac
+    bundles are built between releases, so a failure opens (or comments on)
+    an issue at once rather than waiting for release night.
+- A Mac's cargo caches name its image (`cargo-macOS26-ARM64-...`): a build
+  against one Xcode's SDK is never restored into another when a label moves
+  to a newer image (`macos-latest` is `macos-26-arm64` since before 0.12,
+  whose binaries were linked against SDK 26.5). The oldest macOS the app
+  runs on is said, not left to the SDK: Tauri's `minimumSystemVersion` 10.13
+  in Info.plist, `MACOSX_DEPLOYMENT_TARGET` 11.0 for the arm64 build
+  (arm64's own floor), as the released 0.12 has; the bundle job checks the
+  built app (`.github/macos/minimum.py`): Info.plist 10.13 and no binary
+  asking for a newer macOS than 11.0 (arm64) or 10.13 (Intel).
 - A queued pull request is finished: nothing is pushed to it while it waits
   or runs (David, 2026-12-22). A push takes it out (`queue-failed`, a
   comment naming the head it was labelled with and the one pushed), its
@@ -960,13 +1020,19 @@ How it works:
   caught.
 - Main moved by anything but the queue: every combination is built again on
   it.
-- A tree already proven is not tested again (`.github/proven.py`): a
-  `proven-app-<tree>-<job>` artifact counts only from a successful run of
-  `app.yml` on main, or on a queue branch dispatched by the queue (GitHub
-  Actions' own token), whose commit is that very tree. An artifact of that
-  name from any other workflow, branch, dispatcher, failed run or tree
-  proves nothing. A pull request's own runs prove nothing either: they test
-  a merge GitHub made, not a commit, and can change `app.yml`.
+- A tree already proven is not tested again (`.github/proven.py`), on
+  GitHub's own record alone, never an artifact (any job can upload one of
+  any name): the tree is one main had (first-parent history), a successful
+  run of that workflow of that tree was main's own (head on the same history)
+  or the queue's dispatch, and its gate job ran the step `proven <job>`. A
+  pull request's own runs prove nothing: they test a merge GitHub made.
+- The VM tests the same way (`proven vm`, written by `vm-required`). Main's
+  push run of a tree the queue proved runs the list and the Windows tests but
+  no VM test, and its `vm-required` passes on the proof, which is what the
+  release gate reads. A queue run whose change no VM test reads proves its
+  tree only when the main it was built on was proven. Storage is not proven
+  this way yet: its one job takes about 20 minutes and keeps main's Rust
+  cache current.
 - After merging, main's runs: merges by GitHub's own token start no push
   runs, so the driver dispatches the gated workflows on main once, measured
   from the main before. Their trees are proven, so app only builds its tests
@@ -1062,9 +1128,13 @@ What the queue checks, so that nothing but its own runs passes a tree:
   repository) before it counts, and the gate check bound to that run's
   suite. Forged `queue-runs` records, runs dispatched by hand or by another
   workflow with another base, and runs found on the branch are ignored.
-- Proofs (`.github/proven.py`): only from a successful `app.yml` run on main
-  or on a queue branch dispatched by GitHub Actions' own token, whose commit
-  is that tree. An artifact of the name from any other run proves nothing.
+- A failed gate run of a combination decides, named in `queue-runs` or not,
+  and so does a failed job of an earlier attempt. Otherwise another pull
+  request's workflow (same repository, write permissions) could start the
+  gates again on the combination in front, rewrite the record and have a
+  later pass hide the failure.
+- Proofs (`.github/proven.py`): as above; a run of a commit main never was,
+  by a tag named `main` or in a merged branch, proves nothing.
 - The merge: main with the head, and then main itself, must be the tested
   tree; otherwise nothing merges, or the queue stops at `queue/stop`.
 
@@ -1101,6 +1171,15 @@ runners, one job a test, and pass or fail like any check
 a job VM inside the test box slow on GitHub's AMD runners). Nothing is
 advisory or inconclusive.
 
+A queue run leaves a test out only when main's nightly run (22:23 UTC, every
+test, list signed) passed that very derivation in the last 36 hours, box
+containers too: the runner's kernel, KVM and ZFS are GitHub's, printed, and
+the next nightly's to test (`.github/vm-plan.py`). Any doubt or error runs.
+Who could have a test left out, and what stops each: another branch, event or
+workflow (GitHub's run data, the signature's signer, ref and trigger); a
+merged branch's commit (first parents); a forged list (signed where no code of
+ours runs); a re-run until green (attempt 1); a change to `.github` (all run);
+a change faking its `drvPath` (as editing its test: review).
 ## Units and their promises
 
 Decided by David 2026-12-20: "Things get split properly and only evaluated
@@ -1139,8 +1218,8 @@ when PRs merge to main so that they always build against most recent."
     `Cargo.lock`, or CI's own rules.
 - Main runs everything on every push, and the release gate keeps requiring
   every system green on the released commit. A pull request that ran less
-  than everything proves nothing for the merge: only a full run leaves a
-  `proven-app-<tree>-<job>` artifact.
+  than everything proves nothing for the merge: only a full run's
+  `proven <job>` step runs (`.github/proven.py`).
 - An internal change that breaks a dependent anyway is a promise that was
   never written down: main catches it, and the fix is a contract test.
 

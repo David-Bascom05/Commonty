@@ -32,28 +32,37 @@ class Workflows(unittest.TestCase):
             self.assertNotIn("kvm\"]", text, path.name)
 
     def test_every_vm_test_runs_once_on_its_own_runner(self):
-        vm = jobs((WORKFLOWS / "vm.yml").read_text())["vm"]
-        self.assertIn("runs-on: ubuntu-24.04", vm)
-        self.assertIn("fail-fast: false", vm)
-        # a bounded share of the account's runners, so other runs are not starved
-        self.assertIn("max-parallel: 3", vm)
-        self.assertIn("max-parallel: 1", jobs((WORKFLOWS / "vm.yml").read_text())["vm-windows"])
-        self.assertRegex(vm, r"\n    timeout-minutes: (\d+|\$\{\{ .* \d+ \|\| \d+ \}\})\n")
-        self.assertIn("check: ${{ fromJSON(needs.list.outputs.checks) }}", vm)
+        js = jobs((WORKFLOWS / "vm.yml").read_text())
+        for name in ("early", "vm"):
+            job = js[name]
+            self.assertIn("name: vm (${{ matrix.check }})", job)
+            self.assertIn("runs-on: ubuntu-24.04", job)
+            self.assertIn("fail-fast: false", job)
+            self.assertIn("timeout-minutes: 150", job)
+        # a bounded share of the account's twenty jobs, so the queue's other
+        # workflows and main's are not starved: ten between the two
+        self.assertIn("max-parallel: ${{ needs.list.outputs.candidates == '[]' && 10 || 4 }}", js["early"])
+        self.assertIn("max-parallel: ${{ github.event_name == 'schedule' && 8 || needs.list.outputs.early == '[]' "
+                      "&& 10 || 6 }}", js["vm"])
+        self.assertIn("max-parallel: 1", js["vm-windows"])
+        self.assertIn("check: ${{ fromJSON(needs.list.outputs.early) }}", js["early"])
+        self.assertIn("include: ${{ fromJSON(needs.plan.outputs.rest) }}", js["vm"])
         # KVM opened to the Nix build users, and Nix told it is there
-        self.assertIn('KERNEL=="kvm"', vm)
-        self.assertRegex(vm, r"system-features = .*\bkvm\b")
-        self.assertRegex(vm, r"system-features = .*\bnixos-test\b")
+        action = (GITHUB / "actions/vm-test/action.yml").read_text()
+        self.assertIn('KERNEL=="kvm"', action)
+        self.assertRegex(action, r"system-features = .*\bkvm\b")
+        self.assertRegex(action, r"system-features = .*\bnixos-test\b")
 
     def test_vm_required_fails_for_anything_but_success(self):
         required = jobs((WORKFLOWS / "vm.yml").read_text())["vm-required"]
         self.assertIn("if: always()", required)
-        self.assertIn("needs: [changes, list, vm]", required)
+        self.assertIn("needs: [changes, baseline, list, early, plan, vm]", required)
         self.assertIn('test "$CHANGES" = success', required)
         # only a change no VM test reads passes without them, and never on main
         self.assertIn('if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then', required)
         self.assertIn("MAIN: ${{ github.ref == 'refs/heads/main' }}", required)
-        self.assertIn('test "$VM" = success', required)
+        self.assertIn('else test "$VM" = success; fi', required)
+        self.assertIn('else test "$EARLY" = success; fi', required)
         self.assertIn('test "$LIST" = success', required)
 
     # The Windows guest tests run in a job of their own that vm-required does
@@ -66,11 +75,13 @@ class Workflows(unittest.TestCase):
         self.assertIn('select(startswith("ci-vm-windows"))', js["list"])
         self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
         self.assertNotIn("vm-windows", js["vm-required"])
-        # the same machine, KVM and steps as the gating job
-        strip = lambda j: re.sub(r"\n    timeout-minutes: .*|\n    # .*|\n    continue-on-error: true|\n    if: .*|\n      # .*|\n      max-parallel: .*|\n        check: .*", "", j.split("\n", 1)[1])
-        # never on the queue's runs, which wait for the whole run
-        self.assertIn("if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}", js["vm-windows"])
-        self.assertEqual(strip(js["vm"]), strip(js["vm-windows"]))
+        # not on the nightly run either, which ends before the release window
+        self.assertIn("if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}",
+                      js["vm-windows"])
+        # the same machine, KVM and steps as the gating jobs: one action
+        for name in ("early", "vm", "vm-windows"):
+            self.assertEqual(js[name].count("uses: ./.github/actions/vm-test"), 1, name)
+            self.assertNotIn("run:", js[name].split("steps:")[1], name)
 
     # A merge queue means one pull request gets runs (David, 2026-12-22):
     # pushing to a pull request, draft or ready, starts no test. The heavy
@@ -110,16 +121,77 @@ class Workflows(unittest.TestCase):
                 if re.match(r"\s*(- )?if:.*workflow_dispatch", line):
                     self.assertIn("inputs.base", line, f"{name}.yml: {line.strip()}")
 
-    def test_a_vm_test_is_never_advisory_retried_or_skipped(self):
-        for name in ["check.yml", "vm.yml"]:
-            text = (WORKFLOWS / name).read_text()
+    def test_a_vm_test_is_never_advisory_or_retried(self):
+        action = (GITHUB / "actions/vm-test/action.yml").read_text()
+        for name, text in [("check.yml", (WORKFLOWS / "check.yml").read_text()), ("action.yml", action),
+                           ("vm.yml", (WORKFLOWS / "vm.yml").read_text())]:
             # the Windows guest tests alone may fail without failing the run
             if name == "vm.yml":
                 self.assertIn("continue-on-error: true", jobs(text)["vm-windows"])
                 text = text.replace(jobs(text)["vm-windows"], "")
             text = text.lower()
-            for word in ["advisory", "inconclusive", "retry", "continue-on-error", "--keep-going", "skip"]:
+            for word in ["advisory", "inconclusive", "retry", "continue-on-error", "--keep-going"]:
                 self.assertNotIn(word, text, name)
+        for text in (action, (WORKFLOWS / "check.yml").read_text()):
+            self.assertNotIn("skip", text.lower())
+
+    # A VM test does not run on two grounds only (.github/vm-plan.py,
+    # test_vm_plan.py; .github/proven.py): main's last nightly run passed that
+    # very derivation, or main's own run of a tree the queue passed
+    def test_what_may_leave_a_vm_test_out(self):
+        js = jobs((WORKFLOWS / "vm.yml").read_text())
+        for name in ("early", "eval", "plan"):
+            self.assertIn("needs.changes.outputs.proven != 'true'", js[name], name)
+        self.assertIn('if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$EARLY" = skipped ] && '
+                      '[ "$VM" = skipped ]; then', js["vm-required"])
+        self.assertIn('if [ "$MAIN" = true ]; then\n            proven=$(python3 .github/proven.py "$tree" vm vm)',
+                      js["changes"])
+        # only a queue run with main's own .github asks for a baseline
+        self.assertIn('elif [ "$QUEUE" = true ]; then\n            if git diff --quiet origin/main HEAD -- .github; then',
+                      js["baseline"])
+        self.assertIn("startsWith(github.ref, 'refs/heads/queue/')", js["baseline"])
+
+    def test_the_plan_is_mains_and_the_changes_code_holds_no_token(self):
+        js = jobs((WORKFLOWS / "vm.yml").read_text())
+        for name in ("baseline", "list", "plan"):
+            run = js[name]
+            for script in re.findall(r"python3 (?:-I )?(\S+vm-(?:plan|order)\.py\S*) (?!flake)", run):
+                self.assertIn("RUNNER_TEMP", script, f"{name} runs the change's own {script}")
+        # the token reads, and evaluates nothing
+        self.assertNotIn("nix ", js["baseline"].split("steps:")[1])
+        for name in ("list", "eval", "early", "vm", "vm-windows", "plan"):
+            self.assertNotIn("GH_TOKEN", js[name], name)
+            self.assertNotIn("github.token", js[name], name)
+            self.assertNotRegex(js[name], r": write\b", name)
+        for name in ("list", "eval", "plan"):
+            self.assertIn("permissions:\n      contents: read\n    ", js[name], name)
+        for name, job in js.items():
+            self.assertNotRegex(job, r"persist-credentials: true", name)
+
+    def test_only_the_nightly_run_on_main_signs_and_it_runs_no_code_of_ours(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            if path.name == "release.yml":
+                continue
+            for name, job in jobs(path.read_text()).items():
+                self.assertEqual("id-token: write" in job, (path.name, name) == ("vm.yml", "sign"), (path.name, name))
+        sign = jobs((WORKFLOWS / "vm.yml").read_text())["sign"]
+        self.assertIn("github.event_name == 'schedule' && github.ref == 'refs/heads/main'", sign)
+        self.assertNotIn("actions/checkout", sign)
+        self.assertNotIn("python", sign)
+        self.assertNotIn("nix", sign.split("steps:")[1])
+        self.assertIn("DRVS: ${{ needs.plan.outputs.drvs }}", sign)
+
+    # over, even started an hour late and two hours long, before app.yml's
+    # daily run (01:30 UTC), and so before the release train (04:15): the two
+    # nightly runs never share the account's jobs
+    def test_the_nightly_run_stays_out_of_the_other_nightly_and_the_release_window(self):
+        text = (WORKFLOWS / "vm.yml").read_text()
+        minute, hour = re.search(r'schedule:\n    - cron: "(\d+) (\d+) \* \* \*"', text).groups()
+        before = (1 * 60 + 30 - int(hour) * 60 - int(minute)) % (24 * 60)
+        self.assertGreaterEqual(before, 60 + 120)
+        self.assertLessEqual(before, 6 * 60)
+        self.assertIn("nightly-failed", jobs(text))
+        self.assertIn("gh issue create", jobs(text)["nightly-failed"])
 
     def test_only_main_saves_a_cache(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -127,6 +199,149 @@ class Workflows(unittest.TestCase):
             for match in re.finditer(r"\n( *)- (?:if: (.*)\n\1  )?uses: actions/cache/save@", text):
                 self.assertIn("github.ref == 'refs/heads/main'", match.group(2) or "", path.name)
             self.assertNotRegex(text, r"uses: actions/cache@", f"{path.name}: restore and save apart")
+
+
+class Advisory(unittest.TestCase):
+    """Jobs with continue-on-error fail without failing their run; GitHub's
+    job data does not say which, so queue.py lists them (ADVISORY) and the
+    merge queue never takes a pull request out for one"""
+
+    def constant(self, path, name):
+        import ast
+        for node in ast.parse((GITHUB / path).read_text()).body:
+            if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == name:
+                return ast.literal_eval(node.value)
+        raise AssertionError(f"{path} has no {name}")
+
+    def test_the_queue_knows_every_job_level_continue_on_error(self):
+        found = {}
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            for job, lines in jobs(path.read_text()).items():
+                if re.search(r"^    continue-on-error:\s*(true|\$\{\{)", lines, re.M):
+                    found.setdefault(path.name, []).append(job)
+        listed = self.constant("queue.py", "ADVISORY")
+        self.assertEqual({k: sorted(v) for k, v in found.items()}, {k: sorted(v) for k, v in listed.items()})
+
+    def test_no_advisory_job_is_in_a_release_floor_workflow(self):
+        floor = {p.rsplit("/", 1)[-1] for p in self.constant("release/gate.py", "FLOOR")}
+        self.assertFalse(floor & set(self.constant("queue.py", "ADVISORY")),
+                         "the release gates count every failed job of the floor's runs")
+
+
+class Skipped(unittest.TestCase):
+    """GitHub skips a job whose condition names no status function when any job
+    before it was skipped, however far back. linux-clean (needs bundle, needs
+    platforms, needs the skipped mac-window) never ran that way, and the gate
+    was red with every test passed (#350, 2026-12-23)."""
+
+    def jobs(self, text):
+        body = text[text.index("\njobs:\n") + 7:]
+        parts = re.split(r"(?m)^  ([\w-]+):\n", body)[1:]
+        out = {}
+        for name, job in zip(parts[::2], parts[1::2]):
+            needs = re.search(r"(?m)^    needs: *(.+)$", job)
+            cond = re.search(r"(?m)^    if: *((?:.|\n)*?)(?=\n    [\w-]+:|\n      -|\Z)", job)
+            out[name] = (re.findall(r"[\w-]+", needs.group(1)) if needs else [], cond.group(1) if cond else None)
+        return out
+
+    def silent(self, jobs):
+        def before(name, seen):
+            for n in jobs[name][0]:
+                if n not in seen:
+                    seen.add(n)
+                    before(n, seen)
+            return seen
+        for name, (needs, cond) in jobs.items():
+            if needs and not re.search(r"(always|cancelled|failure|success)\(\)", cond or ""):
+                yield from ((name, far) for far in sorted(before(name, set()) - set(needs)) if jobs[far][1])
+
+    def test_no_job_is_skipped_for_one_further_back_than_it_names(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            self.assertEqual(list(self.silent(self.jobs(path.read_text()))), [], path.name)
+
+    def test_the_rule_sees_the_case_it_is_for(self):
+        text = """
+jobs:
+  window:
+    if: false
+    steps: []
+  platforms:
+    needs: [window]
+    if: ${{ !cancelled() }}
+    steps: []
+  clean:
+    needs: [platforms]
+    steps: []
+"""
+        self.assertEqual(list(self.silent(self.jobs(text))), [("clean", "window")])
+
+
+class Macs(unittest.TestCase):
+    """The Macs are scarce (docs/design/ci.md): main asks for none on a tree
+    the queue proved, and the daily run refreshes them"""
+
+    def setUp(self):
+        self.text = (WORKFLOWS / "app.yml").read_text()
+        self.jobs = jobs(self.text)
+
+    def systems(self, **env):
+        import os
+        import subprocess
+        import tempfile
+        step = self.jobs["changes"]
+        body = step[step.index("      - id: bundles"):]
+        body = body[body.index("        run: |\n") + len("        run: |\n"):]
+        body = body[:body.index("\n      #")]
+        script = "\n".join(line[10:] for line in body.splitlines())
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "output")
+            open(out, "w").close()
+            subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "GITHUB_OUTPUT": out, **env},
+                           check=True, capture_output=True)
+            with open(out) as f:
+                return dict(line.split("=", 1) for line in f.read().split())
+
+    def test_a_proven_tree_on_main_asks_for_no_mac(self):
+        got = self.systems(ALL="true", MAIN_PROVEN="true")
+        self.assertNotIn("macos", got["bundles"] + got["platform_os"])
+        self.assertIn("windows-latest", got["platform_os"])
+        self.assertIn("linux-x86_64", got["bundles"])
+
+    def test_a_push_to_main_of_an_unproven_tree_keeps_both_macs(self):
+        # a merge the queue did not test (by hand, past it) runs its Macs on main
+        got = self.systems(ALL="true", MAIN_PROVEN="false")
+        self.assertIn('"os":"macos-latest","platform":"darwin-aarch64"', got["bundles"])
+        self.assertIn('"os":"macos-15-intel","platform":"darwin-x86_64"', got["bundles"])
+        self.assertEqual(got["platform_os"], '["windows-latest","macos-latest","macos-15-intel"]')
+
+    def test_everything_else_keeps_every_mac(self):
+        got = self.systems(ALL="true", MAIN_PROVEN="false")
+        for mac in ("macos-latest", "macos-15-intel"):
+            self.assertIn(mac, got["bundles"])
+            self.assertIn(mac, got["platform_os"])
+        got = self.systems(ALL="false", MAIN_PROVEN="false")
+        self.assertEqual(got["bundles"], '[{"os":"ubuntu-24.04","platform":"linux-x86_64"}]')
+        self.assertIn("macos-latest", got["platform_os"])
+
+    def test_only_a_push_to_main_of_a_proven_tree_skips_them(self):
+        self.assertIn("MAIN_PROVEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && "
+                      "steps.proven.outputs.platforms_proven == 'true' }}", self.text)
+
+    def test_the_daily_refresh_is_outside_the_release_window_and_waits_for_the_queue(self):
+        cron = re.search(r'schedule:\n\s+- cron: "(\d+) (\d+) \* \* \*"', self.text)
+        minute = int(cron.group(2)) * 60 + int(cron.group(1))
+        self.assertFalse(4 * 60 + 15 <= minute <= 7 * 60 + 15, "inside the 04:15 to 07:15 release window")
+        for job in ("platforms", "bundle"):
+            self.assertRegex(self.jobs[job], r"needs: \[[^\]]*mac-window")
+            self.assertIn("needs.mac-window.result != 'failure'", self.jobs[job])
+        self.assertIn('startswith("queue/")', self.jobs["mac-window"])
+
+    def test_a_failed_daily_refresh_says_so_at_once(self):
+        job = self.jobs["refresh-failed"]
+        self.assertIn("github.event_name == 'schedule'", job)
+        self.assertIn("needs.app-required.result != 'success'", job)
+        self.assertIn("issues: write", job)
+        self.assertIn("gh issue create", job)
 
 
 if __name__ == "__main__":
