@@ -328,6 +328,14 @@ pub fn room_of<'a>(capabilities: impl IntoIterator<Item = &'a String> + Clone) -
     let num = |p: &str| capabilities.clone().into_iter().find_map(|c| c.strip_prefix(p).and_then(|n| n.parse::<u64>().ok()));
     Some(Res { cpu_millis: num("compute-cpu:")?, memory: num("compute-memory:")?.checked_mul(1 << 20)? })
 }
+/// The size of a box as its signed release says it: the whole machine, or
+/// for a release that does not, what it gives computers
+pub fn size_of(capabilities: &[String]) -> Option<Res> {
+    let num = |p: &str| capabilities.iter().find_map(|c| c.strip_prefix(p).and_then(|n| n.parse::<u64>().ok()));
+    let res = |cpu: &str, memory: &str| Some(Res { cpu_millis: num(cpu)?, memory: num(memory)?.checked_mul(1 << 20)? });
+    res("box-cpu:", "box-memory:").or_else(|| room_of(capabilities))
+}
+
 impl Candidate {
     /// What its release gives computers, if it hosts them
     pub fn capacity(&self) -> Option<Res> {

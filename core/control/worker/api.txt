@@ -221,6 +221,7 @@ crate::compute: pub fn label(s: &str) -> String
 crate::compute: pub fn member_network(account: &[u8; 32]) -> String
 crate::compute: pub fn room_of<'a>(capabilities: impl IntoIterator<Item = &'a String> + Clone) -> Option<Res>
 crate::compute: pub fn shares_room<'a>(capabilities: impl IntoIterator<Item = &'a String>) -> bool
+crate::compute: pub fn size_of(capabilities: &[String]) -> Option<Res>
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: Ci
 crate::contracts: #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Adapter :: PublicGit
