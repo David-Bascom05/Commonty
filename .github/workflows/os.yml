@@ -200,6 +200,7 @@ jobs:
               .#checks.x86_64-linux.network
               .#checks.x86_64-linux.pages
               .#checks.x86_64-linux.provenance
+              .#checks.x86_64-linux.storage-released
               .#checks.x86_64-linux.updates
           - name: app and command
             checks: >-
