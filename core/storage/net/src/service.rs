@@ -19,7 +19,8 @@ use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
 
 // one disk as a box tells of it: its number, free and total bytes, and whether it is up
-type DiskSaid = (u64, u64, u64, bool);
+use crate::resource::{DiskSaid, Said};
+use commonty_storage::repair::{Asked, Silences};
 
 pub const RELAY_CONTEXT: &str = "commonty relay connect v1\n";
 
@@ -200,7 +201,8 @@ pub struct Repairer {
     pub worker: Option<Worker>,
     // repair's share of the home connection (cfg.repair_rate)
     pub throttle: Arc<Throttle>,
-    started: u64,
+    // how long a round asks the others: Round::MOST, or a test's
+    pub round_most: Duration,
     // the TPM's signature over this box's key, given to the Worker until taken
     pub binding: Option<(u64, String)>,
     bound: std::sync::atomic::AtomicBool,
@@ -209,7 +211,10 @@ pub struct Repairer {
     told: Mutex<Option<Told>>,
     // the relay this box offers, when it runs one (relay_check)
     pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>,
-    seen: Mutex<HashMap<u64, u64>>,
+    // how long each place has been silent, and what each peer last said of
+    // its free space and disks: what stands while the relay budget is spent
+    silences: Mutex<Silences>,
+    last_said: Mutex<HashMap<Key, (u64, Vec<DiskSaid>)>>,
     // how long each holder has not served its piece (repair::Quiet)
     quiet: commonty_storage::repair::Quiet,
     // each place's box name, and where the Worker last said each box is
@@ -348,11 +353,12 @@ impl Repairer {
             worker: worker_for(key),
             // its own allowance; a daemon gives all its disks one (commonty-storage-box)
             throttle: Arc::new(Throttle::new(cfg.repair_rate)),
-            started: now(),
+            round_most: commonty_storage::round::Round::MOST,
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
             told: Mutex::new(None),
-            seen: Mutex::new(HashMap::new()),
+            silences: Mutex::new(Silences::new(now())),
+            last_said: Mutex::new(HashMap::new()),
             quiet: commonty_storage::repair::Quiet::open(cfg.state(), "repair-quiet.json", cfg.time_scale),
             names,
             located: Mutex::new(HashMap::new()),
@@ -492,7 +498,7 @@ impl Repairer {
     // ordered log as extensions cannot be followed by an accepted extension.
     // Closed accounts (closed.rs): noted when first seen, erased from this
     // disk once the log holds the expiry and signed time says 90 days passed
-    pub fn erase_closed(&self) -> u64 {
+    pub fn erase_closed(&self) -> usize {
         let (Some(users), Some(c)) = (&self.users, &self.closures) else { return 0 };
         let closed = match users.closures() {
             Ok(v) => v,
@@ -501,10 +507,10 @@ impl Repairer {
                 return 0;
             }
         };
-        match c.pass(&self.cfg.data, &closed) {
+        match c.pass(self.stores[0].as_ref(), &closed) {
             Ok(n) => {
                 if n > 0 {
-                    eprintln!("closed: a closed account's space erased, {n} bytes");
+                    eprintln!("closed: a closed account's space erased, {n} files");
                 }
                 n
             }
@@ -515,23 +521,23 @@ impl Repairer {
         }
     }
 
-    pub fn erase_removed(&self) -> u64 {
+    pub fn erase_removed(&self) -> usize {
         let Some(users) = &self.users else { return 0 };
         let decisions = match users.purges() {
             Ok(v) => v,
             Err(e) => { eprintln!("purge deferred: {e}"); return 0; }
         };
-        let mut freed = 0;
+        let mut gone = 0;
         for decision in decisions {
-            match self.removed.erase_decision(&self.cfg.data, &decision) {
+            match self.removed.erase_decision(self.stores[0].as_ref(), &decision) {
                 Ok(n) => {
-                    freed += n;
-                    eprintln!("removed: a removed owner's space erased, {n} bytes");
+                    gone += n;
+                    eprintln!("removed: a removed owner's space erased, {n} files");
                 }
                 Err(e) => eprintln!("removed: not erased: {e}"),
             }
         }
-        freed
+        gone
     }
 
     // the repair of one of the box's disks: its place is that disk's
@@ -551,24 +557,45 @@ impl Repairer {
         self.places[0].id
     }
 
+    // how long a place has been silent at `t`, as of the last `fleet`
+    pub fn silence(&self, place: u64, t: u64) -> u64 {
+        self.silences.lock().unwrap_or_else(|e| e.into_inner()).of(place, t).saturating_mul(self.cfg.time_scale.max(1))
+    }
+
     // which boxes answer, and with how much room, asked all at once
     pub fn fleet(&self) -> Fleet {
         let members = self.members();
         let indices: Vec<_> = (0..members.stores.len()).collect();
+        let hold = crate::resource::PeerCache::HOLD.div_f64(self.cfg.time_scale.max(1) as f64);
         let observed = crate::resource::poll(&indices, |i| {
             let st = &members.stores[*i];
-            if *i == 0 { return (st.free().ok(), None); }
+            if *i == 0 { return (Said::of(st.free()), Said::Silent); }
             let (key, routes) = &members.ways[*i - 1];
             let route_id = *blake3::hash(format!("{routes:?}").as_bytes()).as_bytes();
-            self.peers.observe((*key, route_id), || {
-                let free = st.free().ok();
-                let disks = if free.is_some() { st.disks().ok() } else { None };
+            self.peers.observe((*key, route_id), hold, || {
+                let free = Said::of(st.free());
+                let disks = match free {
+                    Said::Is(_) => Said::of(st.disks()),
+                    Said::Silent => Said::Silent,
+                    Said::NotAsked => Said::NotAsked,
+                };
                 (free, disks)
             })
         });
         let free: Vec<_> = observed.iter().map(|(free, _)| *free).collect();
         let t = now();
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut silences = self.silences.lock().unwrap_or_else(|e| e.into_inner());
+        silences.begin();
+        let mut last_said = self.last_said.lock().unwrap_or_else(|e| e.into_inner());
+        let mut note = |place: u64, said: &Said<u64>| {
+            let asked = match said {
+                Said::Is(_) => Asked::Answered,
+                Said::Silent => Asked::Silent,
+                Said::NotAsked => Asked::NotAsked,
+            };
+            silences.note(place, asked, t);
+            silences.of(place, t) == 0
+        };
         let mut places = members.places.clone();
         // with a Worker, a box is where it saw it, or in the unknown region
         // and home: never where the config says
@@ -581,12 +608,20 @@ impl Repairer {
                 (p.region, p.home, p.box_id) = (at.region, at.home, at.box_id);
             }
         }
-        for (p, f) in places.iter_mut().zip(&free) {
-            p.up = f.is_some();
-            p.free = f.unwrap_or(0);
-            if p.up {
-                seen.insert(p.id, t);
-            }
+        for (i, (p, f)) in places.iter_mut().zip(&free).enumerate() {
+            let quiet = !note(p.id, f);
+            let peer = i.checked_sub(1).map(|i| members.ways[i].0);
+            (p.up, p.free) = match f {
+                Said::Is(n) => {
+                    if let Some(k) = peer { last_said.entry(k).or_default().0 = *n; }
+                    (true, *n)
+                }
+                Said::Silent => (false, 0),
+                Said::NotAsked if quiet => (false, 0),
+                // as it last said; one that never did may have room: the
+                // write itself says
+                Said::NotAsked => (true, peer.and_then(|k| last_said.get(&k)).map_or(u64::MAX, |l| l.0)),
+            };
         }
         let mut stores: Vec<Option<Arc<dyn PieceStore>>> = members.stores.iter().cloned().map(Some).collect();
         // every other disk is a place too, in its box: this box's own, and
@@ -595,15 +630,33 @@ impl Repairer {
         let base = places.clone();
         for (id, st) in &self.own_disks {
             let f = st.as_ref().and_then(|st| st.free().ok());
+            note(*id, &f.map_or(Said::Silent, Said::Is));
             places.push(Place { id: *id, up: f.is_some(), free: f.unwrap_or(0), ..base[0] });
             stores.push(st.clone());
         }
         // what each peer box says of its disks, or nothing from one that is down
-        let said: Vec<Option<Vec<DiskSaid>>> = observed.into_iter().skip(1).map(|(_, disks)| disks).collect();
+        let said: Vec<Said<Vec<DiskSaid>>> = observed.into_iter().skip(1).map(|(_, disks)| disks).collect();
         let mut known = self.peer_disks.lock().unwrap_or_else(|e| e.into_inner());
         known.retain(|(pk, _), _| members.ways.iter().any(|(key, _)| key == pk));
         for (i, said) in (1..members.stores.len()).zip(said) {
             let (pk, routes) = &members.ways[i - 1];
+            let asked = said != Said::NotAsked;
+            // not asked now: its disks as it last said them, and no word
+            // against one it never named
+            let said = match said {
+                Said::Is(v) => {
+                    last_said.entry(*pk).or_default().1 = v.clone();
+                    Some(v)
+                }
+                Said::Silent => None,
+                Said::NotAsked => last_said.get(pk).map(|l| l.1.clone()),
+            };
+            if !asked {
+                let named: Vec<u64> = said.iter().flatten().map(|x| x.0).collect();
+                for d in (1..MAX_DISKS).filter(|d| !named.contains(d)) {
+                    note(disk_place(base[i].id, d), &Said::NotAsked);
+                }
+            }
             if let Some(disks) = &said {
                 for (d, ..) in disks.iter().filter(|x| x.0 > 0 && x.0 < MAX_DISKS) {
                     known.entry((*pk, *d)).or_insert_with(|| {
@@ -630,10 +683,9 @@ impl Repairer {
                     Some((_, f, _, up)) => (*up, if *up { *f } else { 0 }),
                     None => (false, 0),
                 };
-                if up {
-                    seen.insert(id, t);
-                }
-                places.push(Place { id, up, free, ..base[i] });
+                let word = if up { Said::Is(free) } else { Said::Silent };
+                let here = note(id, if asked { &word } else { &Said::NotAsked });
+                places.push(Place { id, up: up && here, free, ..base[i] });
                 stores.push(Some(st));
             }
         }
@@ -646,19 +698,30 @@ impl Repairer {
     // already says how, else through the Cloudflare relay, sealed. Returns
     // how many records were newer.
     pub fn pull_book(&self) -> usize {
+        self.pull_book_at(now(), true)
+    }
+
+    // An hour's round of it at `t`, or between two only from the boxes whose
+    // time to be asked again has come (book_asks.rs)
+    pub fn pull_book_at(&self, t: u64, round: bool) -> usize {
         let (Some(listed), Ok(Some(worker))) = (&self.listed, self.cfg.worker_key()) else {
             return 0;
         };
         let me = self.own_key.verifying_key().to_bytes();
-        let mut others: Vec<_> = listed.boxes().into_iter().filter(|b| b.key != me).collect();
-        let mut taken = 0;
-        for _ in 0..2 {
-            if others.is_empty() {
-                break;
+        let boxes: Vec<_> = listed.boxes().into_iter().filter(|b| b.key != me).collect();
+        let keys: Vec<Key> = boxes.iter().map(|b| b.key).collect();
+        let ask = {
+            let mut asks = listed.asks();
+            if round {
+                asks.round(&keys)
+            } else {
+                asks.know(&keys, &listed.missing(&me), t);
+                asks.due(t)
             }
-            let mut r = [0u8; 8];
-            let _ = getrandom::getrandom(&mut r);
-            let b = others.swap_remove((u64::from_le_bytes(r) % others.len() as u64) as usize);
+        };
+        let mut taken = 0;
+        for key in ask {
+            let Some(b) = boxes.iter().find(|b| b.key == key) else { continue };
             let routes = routes_to(&self.cfg, self.link.is_some(), &b.key, &b.addrs);
             // first contact may go through the Cloudflare relay: urgent, as
             // the book is what takes this box's traffic off it
@@ -667,11 +730,30 @@ impl Repairer {
                 store = store.with_link(l.clone());
             }
             match crate::reach::ask(&store, &worker) {
-                Ok(book) => taken += listed.take_book(book),
-                Err(e) => eprintln!("reach book: not from {}: {e}", b.name),
+                Ok(book) => {
+                    taken += listed.take_book(book);
+                    // one whose own record does not count (its clock is days
+                    // off) is not asked every few seconds for it
+                    if listed.missing(&me).contains(&key) {
+                        listed.asks().failed(key, t);
+                    } else {
+                        listed.asks().answered(&key);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => listed.asks().held_back(key, t),
+                Err(e) => {
+                    eprintln!("reach book: not from {}: {e}", b.name);
+                    listed.asks().failed(key, t);
+                }
             }
         }
+        listed.asks().know(&keys, &listed.missing(&me), t);
         taken
+    }
+
+    // when the next box is to be asked again, if any is
+    pub fn book_next(&self) -> Option<u64> {
+        self.listed.as_ref()?.asks().next()
     }
 
     // tells the Worker which network key is this box's, once it takes it,
@@ -757,7 +839,16 @@ impl Repairer {
         self.bind();
         self.learn_removals();
         self.relocate();
-        let fleet = self.fleet();
+        let mut fleet = self.fleet();
+        // the other boxes, asked for as long as a round may take and while
+        // they answer (round.rs)
+        let asks = commonty_storage::round::Round::new(self.round_most);
+        let own: Vec<u64> = self.own_disks.iter().map(|(id, _)| *id).chain([self.my_place()]).collect();
+        for (p, s) in fleet.places.iter().zip(&mut fleet.stores) {
+            if !own.contains(&p.id) {
+                *s = s.take().map(|s| asks.watch(s));
+            }
+        }
         let t = now();
         // Persist only completed batches. Restarting resumes its lexical
         // cursor; two startup cycle boundaries cover a partially resumed cycle
@@ -781,13 +872,7 @@ impl Repairer {
             since: if self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0 { 0 } else { scan.completed_since },
             every: WEEK,
         };
-        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let scale = self.cfg.time_scale.max(1);
-        let started = self.started;
-        let silence = |place: u64| -> u64 {
-            let last = seen.get(&place).copied().unwrap_or(started);
-            t.saturating_sub(last).saturating_mul(scale)
-        };
+        let silence = |place: u64| self.silence(place, t);
         // each owner's space on its own: its records, its pieces, its signers, its leases
         let mut r = Report::default();
         // a removed owner's space is left as it is until it is erased
@@ -803,7 +888,7 @@ impl Repairer {
             let owner_name = hex(owner);
             if owner_name < scan.owner { continue; }
             if owner_name != scan.owner { scan.owner = owner_name; scan.after.clear(); }
-            if left == 0 { complete_cycle = false; break; }
+            if left == 0 || asks.over() { complete_cycle = false; break; }
             let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
                 arbiter: self.arbiter.as_ref(),
                 throttle: &self.throttle,
@@ -972,23 +1057,31 @@ pub fn lan_addrs(listen: &str) -> Vec<String> {
         s.connect(to).ok()?;
         Some(s.local_addr().ok()?.ip())
     };
-    let mut out = Vec::new();
-    if let Some(IpAddr::V4(ip)) = source("0.0.0.0:0", "192.0.2.1:9") {
-        if !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() {
-            out.push(format!("http://{ip}:{port}"));
-        }
-    }
-    if let Some(IpAddr::V6(ip)) = source("[::]:0", "[2001:db8::1]:9") {
-        let link_local = (ip.segments()[0] & 0xffc0) == 0xfe80;
-        if !ip.is_loopback() && !ip.is_unspecified() && !link_local {
-            out.push(format!("http://[{ip}]:{port}"));
-        }
-    }
-    out
+    let found = [source("0.0.0.0:0", "192.0.2.1:9"), source("[::]:0", "[2001:db8::1]:9")];
+    found.into_iter().flatten().filter(|ip| others_take(*ip)).map(|ip| format!("http://{}", std::net::SocketAddr::new(ip, port))).collect()
+}
+
+// An address the others refuse is not signed: a box or app of 0.46 refuses
+// the whole list for one, the good ones too, and all it asks this box then
+// goes through the Cloudflare relay
+fn others_take(ip: std::net::IpAddr) -> bool {
+    crate::arbiter::addr_ok(&format!("http://{}", std::net::SocketAddr::new(ip, crate::arbiter::PIECE_PORT)))
 }
 
 #[cfg(test)]
 mod lan_tests {
+    // a NixOS test network's IPv6 (storage-mixed-direct, 2026-12-23)
+    #[test]
+    fn a_box_signs_no_address_the_others_refuse() {
+        let takes = |ip: &str| super::others_take(ip.parse().unwrap());
+        for good in ["192.168.1.20", "10.1.0.11", "100.64.0.9", "2a00:1450:4001:80b::1", "fd00::20"] {
+            assert!(takes(good), "{good}");
+        }
+        for bad in ["2001:db8:1::1", "192.0.2.7", "127.0.0.1", "169.254.1.1", "::1", "fe80::1", "0.0.0.0"] {
+            assert!(!takes(bad), "{bad}");
+        }
+    }
+
     #[test]
     fn a_box_names_only_addresses_on_its_port() {
         let http = vec!["http://192.168.1.20:7480".to_string()];

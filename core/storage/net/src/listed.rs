@@ -16,10 +16,12 @@
 //! only; the book fills in the rest, and is kept on disk too, so the boxes
 //! find each other while Cloudflare is down.
 use crate::arbiter::{parse_boxes, FleetBox};
+use crate::book_asks::Asks;
 use crate::reach::Book;
 use crate::wire::{now, Key};
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{Condvar, Mutex, RwLock};
+use std::time::Duration;
 
 pub const FRESH_FOR: u64 = 24 * 60 * 60;
 
@@ -41,13 +43,16 @@ pub struct Listed {
     // which owners' names for homes count: those a device of the fleet's
     // owner signed (server.rs, PieceServer::fleet_named_ok); none without it
     names_ok: RwLock<Option<NameCheck>>,
+    // which boxes to ask for the book again and when, and who waits for that
+    asks: Mutex<Asks>,
+    wake: Condvar,
 }
 
 pub type NameCheck = std::sync::Arc<dyn Fn(&commonty_storage::locate::Named) -> bool + Send + Sync>;
 
 impl Listed {
     pub fn new(boxes: Vec<FleetBox>) -> Listed {
-        Listed { heard: RwLock::new((boxes, now())), kept: None, book: RwLock::default(), own: RwLock::default(), peers: RwLock::default(), names_ok: RwLock::default() }
+        Listed { heard: RwLock::new((boxes, now())), ..Listed::default() }
     }
 
     // the list kept at `path`, when it is there and still checks out against
@@ -57,7 +62,7 @@ impl Listed {
         let book = std::fs::read(path.with_file_name(crate::reach::FILE))
             .map(|b| Book::parse(&b, worker_key))
             .unwrap_or_default();
-        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), own: RwLock::default(), peers: RwLock::default(), names_ok: RwLock::default() }
+        Listed { heard: RwLock::new(heard), kept: Some(path), book: RwLock::new(book), ..Listed::default() }
     }
 
     // which names for homes the book keeps (NameCheck)
@@ -190,6 +195,29 @@ impl Listed {
         // names checked again: an owner removed or a device revoked since
         self.names_allowed(&mut book.named);
         book
+    }
+
+    // the boxes of the list, but this one, whose own word of where they
+    // answer the book lacks (never had, or too old to count)
+    pub fn missing(&self, me: &Key) -> Vec<Key> {
+        let book = self.book();
+        self.known().into_iter().filter(|k| k != me && book.records.get(k).is_none_or(|r| r.addrs_sig.is_none())).collect()
+    }
+
+    pub fn asks(&self) -> std::sync::MutexGuard<'_, Asks> {
+        self.asks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // a box asked this one something, its signature checked: it is up
+    pub fn heard_from(&self, key: &Key) {
+        if self.asks().heard_from(key) {
+            self.wake.notify_all();
+        }
+    }
+
+    // sleeps `most`, or until a box waited for is heard from
+    pub fn wait(&self, most: Duration) {
+        drop(self.wake.wait_timeout(self.asks(), most));
     }
 
     pub fn replace(&self, boxes: Vec<FleetBox>) {

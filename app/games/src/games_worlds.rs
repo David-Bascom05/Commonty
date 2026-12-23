@@ -29,6 +29,8 @@ pub const PASS_EVERY: u64 = 300;
 /// versions an index names, at most
 const INDEX_MOST: usize = 2000;
 const PIECE_WAIT: Duration = Duration::from_secs(200);
+/// no pass writes to its file for longer without a word from it
+const PART_MOST: Duration = Duration::from_secs(86_400);
 const LOOK_WAIT: Duration = Duration::from_secs(8);
 /// how long a move waits for the game to be installed and running
 const INSTALLED_WITHIN: u64 = 1800;
@@ -90,6 +92,31 @@ pub fn to_take(backups: &Value, index: &Index) -> Option<(u64, u64, u64)> {
     (!taken && newest.2 <= TAKE_MOST).then_some(newest)
 }
 
+// a backup on its way through this device
+struct Part(std::path::PathBuf);
+
+impl Part {
+    fn new(dir: &std::path::Path, id: &str) -> Result<Part, String> {
+        // what a pass cut short by a quit left of this server
+        for old in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let old = old.map_err(|e| e.to_string())?;
+            let old_enough = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > PART_MOST);
+            if old_enough && old.file_name().to_string_lossy().ends_with(".zip.part") {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+        let mut n = [0u8; 8];
+        getrandom::getrandom(&mut n).map_err(|e| e.to_string())?;
+        Ok(Part(dir.join(format!("{id}.{}.zip.part", hex::encode(n)))))
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn node_ask(node: &str, req: Value) -> Value {
     json!({ "node": node, "req": req })
 }
@@ -111,130 +138,78 @@ pub fn asked_again(game: &str, shown: &Value) -> Value {
     })
 }
 
-/// The list as stored: none yet, or one that reads, or one that does not,
-/// with its bytes. Never taken for each other
-enum Stored {
-    Missing,
-    Read(Index),
-    Unreadable(Vec<u8>),
-}
-
-fn stored_index(src: &dyn Source, id: &str) -> Result<Stored, String> {
-    Ok(match src.store_read(&index_path(id))? {
-        None => Stored::Missing,
-        Some(b) => serde_json::from_slice(&b).map_or(Stored::Unreadable(b), Stored::Read),
-    })
-}
-
-/// The list, or none yet. One that does not read is made again from the
-/// versions of the world storage holds, with the name and game it still says
 fn read_index(src: &dyn Source, id: &str) -> Result<Option<Index>, String> {
-    let odd = match stored_index(src, id)? {
-        Stored::Missing => return Ok(None),
-        Stored::Read(i) => return Ok(Some(i)),
-        Stored::Unreadable(b) => serde_json::from_slice::<Value>(&b).unwrap_or_default(),
-    };
-    let word = |k: &str| odd[k].as_str().unwrap_or_default().to_string();
-    let mut versions = src.store_history(&world_path(id))?;
-    versions.reverse();
-    versions.sort_by_key(|(_, at, _)| *at);
-    let mut index = Index { name: word("name"), game: word("game"), worlds: vec![] };
-    for (version, at, bytes) in versions {
-        // no box's backup is known for it: save 0
-        add_world(&mut index, World { version, save: 0, at, bytes });
-    }
-    Ok(Some(index))
-}
-
-/// `world` last in the list, once, and the oldest let go past the most
-fn add_world(index: &mut Index, world: World) {
-    index.worlds.retain(|w| w.version != world.version);
-    index.worlds.push(world);
-    let extra = index.worlds.len().saturating_sub(INDEX_MOST);
-    index.worlds.drain(..extra);
-}
-
-/// The list written. One that does not read is first kept beside it, under a
-/// name not used yet, as it was
-fn write_index(src: &dyn Source, id: &str, index: &Index) -> Result<(), String> {
-    if let Stored::Unreadable(odd) = stored_index(src, id)? {
-        let mut n = 1;
-        loop {
-            let aside = format!("{FOLDER}{id}/worlds.unread-{n}.json");
-            match src.store_read(&aside)? {
-                None => break src.store_write(&aside, &odd)?,
-                Some(b) if b == odd => break,
-                Some(_) => n += 1,
-            }
-        }
-    }
-    src.store_write(&index_path(id), &serde_json::to_vec(index).map_err(|e| e.to_string())?)
+    Ok(src.store_read(&index_path(id))?.and_then(|b| serde_json::from_slice(&b).ok()))
 }
 
 impl Games {
     /// Every owned server's newest backup taken into storage, if it is new;
     /// at most one pass at a time
     pub fn worlds_pass(&'static self, src: &Arc<dyn Source>, only: Option<&str>) {
-        if !self.take_start() {
+        if !self.take_start(&**src) {
             return;
         }
         // the list as the controller says it, at most hourly from here: the
         // screen asks it more often while it is open
-        let stale = self.list_asked().is_none_or(|at| src.now() > at.saturating_add(3600));
+        let stale = self.list_asked(&**src).is_none_or(|at| src.now() > at.saturating_add(3600));
         if only.is_none() && stale {
             let r = src.controller("games", &Value::Null);
-            self.list_heard(src.now(), r);
+            self.list_heard(&**src, r);
             self.save(&**src);
         }
         // a move the app did not finish (it was closed) is finished first
-        let mut moving = self.moving();
-        for id in self.owned().into_iter().take(PASS_MOST) {
+        let mut moving = self.moving(&**src);
+        for id in self.owned(&**src).into_iter().take(PASS_MOST) {
             if !moving.contains(&id) && !matches!(read_move(&**src, &id), Ok(None)) {
                 moving.push(id);
             }
         }
         for id in &moving {
-            if self.roll_start(id) {
+            if self.roll_start(&**src, id) {
                 let r = self.finish_move(&**src, id);
-                self.roll_end(id, r.err());
+                self.roll_end(&**src, id, r.err());
             }
         }
         let ids: Vec<String> = match only {
             Some(id) => vec![id.to_string()],
-            None => self.owned().into_iter().take(PASS_MOST).collect(),
+            None => self.owned(&**src).into_iter().take(PASS_MOST).collect(),
         };
         for id in ids {
+            // locked: the pass is over, and what it had is dropped with it
+            if src.here().is_none() {
+                return;
+            }
             // a moving server's new box holds no world of its own yet
-            if moving.contains(&id) || self.move_of(&id).is_some() {
+            if moving.contains(&id) || self.move_of(&**src, &id).is_some() {
                 continue;
             }
             let r = self.known(&**src, &id).and_then(|k| self.take(&**src, &k));
             if let Err(e) = &r {
                 eprintln!("games: the backup of {id} not taken: {e}");
             }
-            self.took(&id, r.err());
+            self.took(&**src, &id, r.err());
         }
-        self.take_end(src.now());
+        self.take_end(&**src);
     }
 
     fn take(&self, src: &dyn Source, k: &Known) -> Result<(), String> {
         let carrier = k.carrier.ok_or("its box is not known yet")?;
         let list = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT)?;
         // while a move's world is not yet put, the box's is not the server's
-        if read_move(src, &k.id)?.is_some_and(|m| !self.move_put(&k.id, m.at)) {
+        if read_move(src, &k.id)?.is_some_and(|m| !self.move_put(src, &k.id, m.at)) {
             return Ok(());
         }
         let mut index = read_index(src, &k.id)?.unwrap_or_default();
         let Some((save, at, _)) = to_take(&list, &index) else { return Ok(()) };
-        let part = src.scratch()?.join(format!("{}.zip.part", k.id));
-        let mut f = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        // a file of this pass alone, gone with it whatever becomes of it
+        let part = Part::new(&src.scratch()?, &k.id)?;
+        let mut f = std::fs::File::create(&part.0).map_err(|e| e.to_string())?;
         let mut offset = 0u64;
         loop {
             let p = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backup-get", "save": save, "offset": offset })), PIECE_WAIT)?;
             let bytes = base64::engine::general_purpose::STANDARD.decode(p["bytes_b64"].as_str().unwrap_or_default()).map_err(|_| "an odd piece of the backup")?;
             let total = p["total"].as_u64().unwrap_or(0);
             if p["offset"].as_u64() != Some(offset) || bytes.len() as u64 > PIECE || total > TAKE_MOST || offset + bytes.len() as u64 > total {
-                let _ = std::fs::remove_file(&part);
                 return Err("an odd piece of the backup".into());
             }
             f.write_all(&bytes).map_err(|e| e.to_string())?;
@@ -243,19 +218,19 @@ impl Games {
                 break;
             }
             if bytes.is_empty() {
-                let _ = std::fs::remove_file(&part);
                 return Err("the backup ended early".into());
             }
         }
         f.sync_all().map_err(|e| e.to_string())?;
         drop(f);
-        let put = src.store_put(&world_path(&k.id), &part);
-        let _ = std::fs::remove_file(&part);
-        let version = put?;
+        let version = src.store_put(&world_path(&k.id), &part.0)?;
+        drop(part);
         index.name = k.name.clone();
         index.game = k.game.clone();
-        add_world(&mut index, World { version, save, at, bytes: offset });
-        write_index(src, &k.id, &index)
+        index.worlds.push(World { version, save, at, bytes: offset });
+        let extra = index.worlds.len().saturating_sub(INDEX_MOST);
+        index.worlds.drain(..extra);
+        src.store_write(&index_path(&k.id), &serde_json::to_vec(&index).map_err(|e| e.to_string())?)
     }
 
     /// The Worlds section: the backups kept in storage, newest first, those
@@ -271,7 +246,7 @@ impl Games {
             Some(i) => shown(&i, &src.store_versions(&world_path(id))?, id),
             None => vec![],
         };
-        let mine: Vec<String> = self.owned();
+        let mine: Vec<String> = self.owned(src);
         let mut others = vec![];
         for name in src.store_list(FOLDER) {
             let Some(other) = name.strip_prefix(FOLDER).and_then(|r| r.strip_suffix("/worlds.json")) else { continue };
@@ -333,7 +308,7 @@ impl Games {
             (None, Some(v)) => Ok((a["from"].as_str().unwrap_or(id).to_string(), v.to_string())),
             _ => return Err("which world".into()),
         };
-        if !self.roll_start(id) {
+        if !self.roll_start(&**src, id) {
             return Err("a roll back of it is under way".into());
         }
         let (s, id) = (src.clone(), id.to_string());
@@ -341,7 +316,7 @@ impl Games {
             // a world the person picked stands for the one a move would
             // put back, once it is there
             let r = self.rolled(&*s, &k, what).and_then(|()| self.set_move(&*s, &id, None));
-            self.roll_end(&id, r.err());
+            self.roll_end(&*s, &id, r.err());
         }));
         Ok(json!({ "rolling": true }))
     }
@@ -362,6 +337,9 @@ impl Games {
             }
             let since = src.now();
             while !up(&st) {
+                if src.here().is_none() {
+                    return Err("locked".into());
+                }
                 if src.now() > since + UP_WITHIN {
                     return Err("the server did not come up".into());
                 }
@@ -414,7 +392,7 @@ impl Games {
         });
         let at = kept.max(boxed);
         // no copy on the box: play after the newest kept one is not carried
-        json!({ "move": true, "why": why, "at": at, "unsure": boxed.is_none(), "mods": self.mods_heard(id) })
+        json!({ "move": true, "why": why, "at": at, "unsure": boxed.is_none(), "mods": self.mods_heard(src, id) })
     }
 
     /// Move a stopped server to a box with room: its latest world taken into
@@ -425,13 +403,13 @@ impl Games {
         if k.entry.is_none() {
             return Err("only the server's owner may".into());
         }
-        if !self.roll_start(id) {
+        if !self.roll_start(&**src, id) {
             return Err("a roll back or move of it is under way".into());
         }
         let (s, id) = (src.clone(), id.to_string());
         src.later(Box::new(move || {
             let r = self.moved(&*s, &k).and_then(|()| self.finish_move(&*s, &id));
-            self.roll_end(&id, r.err());
+            self.roll_end(&*s, &id, r.err());
         }));
         Ok(json!({ "moving": true }))
     }
@@ -441,7 +419,7 @@ impl Games {
     fn moved(&self, src: &dyn Source, k: &Known) -> Result<(), String> {
         let carrier = k.carrier.ok_or("its box is not known yet")?;
         let from = k.entry.as_ref().and_then(|c| c["boxKey"].as_str()).unwrap_or_default().to_string();
-        let pending = read_move(src, &k.id)?.filter(|m| !self.move_put(&k.id, m.at));
+        let pending = read_move(src, &k.id)?.filter(|m| !self.move_put(src, &k.id, m.at));
         if pending.as_ref().is_some_and(|m| m.from == from && src.now() < m.at + ASKED_WITHIN) {
             return Err("a move of it is under way".into());
         }
@@ -464,7 +442,7 @@ impl Games {
                     self.take(src, k).map_err(|e| format!("its latest world could not be copied, so it stays where it is: {e}"))?;
                     src.ask(&carrier, &box_ask(&k.node, json!({ "do": "settings" })), LOOK_WAIT).unwrap_or(Value::Null)
                 } else {
-                    self.settings_heard(&k.id)
+                    self.settings_heard(src, &k.id)
                 };
                 let version = self.newest_kept(src, &k.id)?.map(|(v, _)| v);
                 if !answers && version.is_none() {
@@ -495,7 +473,7 @@ impl Games {
     // be asked, so nothing is decided on an old list
     fn fresh_box(&self, src: &dyn Source, id: &str) -> Result<String, String> {
         let list = src.controller("games", &Value::Null).map_err(crate::games::plain)?;
-        self.list_heard(src.now(), Ok(list));
+        self.list_heard(src, Ok(list));
         self.save(src);
         let k = self.known(src, id)?;
         Ok(k.entry.as_ref().and_then(|c| c["boxKey"].as_str()).unwrap_or_default().to_string())
@@ -508,7 +486,7 @@ impl Games {
             return self.set_move(src, id, None);
         };
         // its world is there already, only the note was not cleared
-        if self.move_put(id, m.at) {
+        if self.move_put(src, id, m.at) {
             return self.set_move(src, id, None);
         }
         let mut k = self.known(src, id)?;
@@ -747,7 +725,7 @@ impl Games {
         let world = match kind.name_setting() {
             None => String::new(),
             Some(var) => {
-                let heard = self.settings_heard(id);
+                let heard = self.settings_heard(&**src, id);
                 if heard.is_null() {
                     return Err("the server has not said its settings yet: try again in a moment".into());
                 }
@@ -755,7 +733,7 @@ impl Games {
                 heard["settings"][var].as_str().filter(|w| !w.is_empty()).map_or(default, str::to_string)
             }
         };
-        if !self.roll_start(id) {
+        if !self.roll_start(&**src, id) {
             return Err("a roll back of it is under way".into());
         }
         let kept = (|| {
@@ -774,7 +752,7 @@ impl Games {
         let (version, bytes): (String, u64) = match kept {
             Ok(x) => x,
             Err(e) => {
-                self.roll_end(id, None);
+                self.roll_end(&**src, id, None);
                 return Err(e);
             }
         };
@@ -788,10 +766,10 @@ impl Games {
                     index.name = k.name.clone();
                     index.game = k.game.clone();
                     // no box's backup: save 0
-                    add_world(&mut index, World { version, save: 0, at: s.now(), bytes });
-                    write_index(&*s, &id, &index)
+                    index.worlds.push(World { version, save: 0, at: s.now(), bytes });
+                    s.store_write(&index_path(&id), &serde_json::to_vec(&index).map_err(|e| e.to_string())?)
                 });
-            self.roll_end(&id, r.err());
+            self.roll_end(&*s, &id, r.err());
         }));
         Ok(json!({ "rolling": true }))
     }
@@ -800,9 +778,6 @@ impl Games {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commonty_games_core::access::Place;
-    use std::collections::BTreeMap;
-    use std::path::{Path, PathBuf};
 
     fn index(worlds: &[(u64, u64)]) -> Index {
         Index { worlds: worlds.iter().map(|(save, at)| World { version: format!("1:{save}"), save: *save, at: *at, bytes: 1 }).collect(), ..Index::default() }
@@ -880,130 +855,6 @@ mod tests {
         assert_eq!(to_take(&json!({ "error": "x" }), &index(&[])), None);
         // an asleep server's: the copy its box took out
         assert_eq!(to_take(&json!({ "backups": [{ "save": 7, "at": 400, "bytes": 3, "files": 2, "copy": true }] }), &index(&[(4, 200)])), Some((7, 400, 3)));
-    }
-
-    // storage with every version of every file, and one box with a backup
-    #[derive(Default)]
-    struct Store {
-        files: std::sync::Mutex<BTreeMap<String, Vec<Vec<u8>>>>,
-        dir: PathBuf,
-    }
-
-    impl Store {
-        fn put(&self, path: &str, bytes: &[u8]) -> String {
-            let mut files = self.files.lock().unwrap();
-            let list = files.entry(path.into()).or_default();
-            list.push(bytes.to_vec());
-            format!("1:{}", list.len())
-        }
-    }
-
-    impl Source for Store {
-        fn me(&self) -> Result<(String, [u8; 32]), String> {
-            Err("no".into())
-        }
-        fn controller(&self, _: &str, _: &Value) -> Result<Value, String> {
-            Err("no".into())
-        }
-        fn ask(&self, _: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
-            Ok(match ask["box"]["do"].as_str() {
-                Some("backups") => json!({ "backups": [{ "save": 9, "at": 900, "bytes": 3 }] }),
-                _ => json!({ "bytes_b64": "bmV3", "offset": 0, "total": 3, "end": true }),
-            })
-        }
-        fn invited(&self) -> Vec<crate::games::Invited> {
-            vec![]
-        }
-        fn players_of(&self, _: &str) -> Vec<(String, String, bool)> {
-            vec![]
-        }
-        fn names(&self) -> BTreeMap<String, String> {
-            BTreeMap::new()
-        }
-        fn invites(&self, _: &str) -> Option<Value> {
-            None
-        }
-        fn sign_invites(&self, _: &str, _: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
-            Err("no".into())
-        }
-        fn poke(&self, _: &str, _: u16) -> Result<(), String> {
-            Err("no".into())
-        }
-        fn ssh_key(&self) -> Result<String, String> {
-            Err("no".into())
-        }
-        fn mods_get(&self, _: &str) -> Result<Vec<u8>, String> {
-            Err("no".into())
-        }
-        fn dir(&self) -> Option<PathBuf> {
-            None
-        }
-        fn store_read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
-            Ok(self.files.lock().unwrap().get(path).and_then(|l| l.last().cloned()))
-        }
-        fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-            self.put(path, bytes);
-            Ok(())
-        }
-        fn store_put(&self, path: &str, file: &Path) -> Result<String, String> {
-            Ok(self.put(path, &std::fs::read(file).map_err(|e| e.to_string())?))
-        }
-        fn store_versions(&self, path: &str) -> Result<Vec<String>, String> {
-            let n = self.files.lock().unwrap().get(path).map_or(0, Vec::len);
-            Ok((1..=n).rev().map(|i| format!("1:{i}")).collect())
-        }
-        fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
-            let files = self.files.lock().unwrap();
-            let list = files.get(path).map(Vec::as_slice).unwrap_or_default();
-            Ok(list.iter().enumerate().rev().map(|(i, b)| (format!("1:{}", i + 1), 10 * (i as u64 + 1), b.len() as u64)).collect())
-        }
-        fn store_piece(&self, _: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> {
-            Err("no".into())
-        }
-        fn store_list(&self, prefix: &str) -> Vec<String> {
-            self.files.lock().unwrap().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
-        }
-        fn scratch(&self) -> Result<PathBuf, String> {
-            Ok(self.dir.clone())
-        }
-        fn now(&self) -> u64 {
-            1000
-        }
-        fn later(&self, f: Box<dyn FnOnce() + Send>) {
-            f()
-        }
-        fn sleep(&self, _: Duration) {}
-    }
-
-    // a list that does not read is not an empty one: it is kept aside as it
-    // was, and the list is made again from the versions storage holds
-    #[test]
-    fn an_unreadable_world_list_is_kept_and_built_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store { dir: dir.path().into(), ..Store::default() };
-        let id = "00000000000000a1";
-        for world in [b"one", b"two"] {
-            store.put(&world_path(id), world);
-        }
-        let odd = br#"{"name":"Ours","game":"terraria","worlds":17}"#;
-        store.put(&index_path(id), odd);
-        let games = Games::default();
-        let listed = |games: &Games| games.newest_kept(&store, id).unwrap().map(|(v, _)| v);
-        assert_eq!(listed(&games).as_deref(), Some("1:2"), "what storage has is listed");
-        assert_eq!(store.store_read(&index_path(id)).unwrap().unwrap(), odd, "looking writes nothing");
-
-        let k = Known {
-            id: id.into(), name: "Ours".into(), game: "terraria".into(), owner: None, node: "n".into(),
-            carrier: Some([1; 32]), place: Place::Owner, thing: "terraria".into(), entry: None,
-        };
-        games.take(&store, &k).unwrap();
-        let aside: Vec<String> = store.store_list(FOLDER).into_iter().filter(|n| n.contains("unread")).collect();
-        assert_eq!(aside.len(), 1, "{aside:?}");
-        assert_eq!(store.store_read(&aside[0]).unwrap().unwrap(), odd);
-        let now: Index = serde_json::from_slice(&store.store_read(&index_path(id)).unwrap().unwrap()).unwrap();
-        let versions: Vec<&str> = now.worlds.iter().map(|w| w.version.as_str()).collect();
-        assert_eq!(versions, ["1:1", "1:2", "1:3"]);
-        assert_eq!((now.name.as_str(), now.game.as_str()), ("Ours", "terraria"));
     }
 
     #[test]

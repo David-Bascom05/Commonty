@@ -89,6 +89,7 @@ struct T {
     app: tauri::AppHandle,
     work: PathBuf,
     path: std::ffi::OsString,
+    ordered: std::sync::Arc<commonty_app_git::gitworld::MemoryOrder>,
 }
 
 impl T {
@@ -243,6 +244,9 @@ impl T {
         self.typed(".locked c-pin#pin input", PIN);
         self.click(".locked c-button button", "");
         self.wait("unlocked with the PIN in the window", 60, || self.device().session().is_some());
+        // each lock takes it away
+        let owner = self.device().with_client(|c| Ok(c.owner())).unwrap_or_else(|e| fail(e));
+        commonty_git::order::set(&owner, Some(self.ordered.clone()));
     }
 
     // straight to the agent, as any program could: a hello, then one raw
@@ -290,7 +294,7 @@ pub fn run(app: tauri::AppHandle) {
         let mut paths = vec![bin.clone()];
         paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         let path = std::env::join_paths(paths).unwrap_or_else(|e| fail(e.to_string()));
-        let t = T { app, work, path };
+        let t = T { app, work, path, ordered: Default::default() };
         t.wait("the page loaded", 60, || LOADED.load(Ordering::SeqCst));
         std::thread::sleep(Duration::from_secs(1));
         steps(&t);
@@ -308,7 +312,7 @@ fn steps(t: &T) {
         fail("a command answered before Developer settings was on".into());
     }
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidebar button", "Developer settings");
+    t.click("c-sidenav button", "Developer settings");
     t.click(".tab.developer c-toggle button", "");
     t.typed("#again input", PIN);
     t.click(".flow c-button button", "Turn on");
@@ -514,7 +518,7 @@ fn steps(t: &T) {
         t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true && p["last"].as_u64().is_some_and(|l| l >= since))
     });
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidebar button", "Developer settings");
+    t.click("c-sidenav button", "Developer settings");
     t.click(&format!(".tab.developer c-row.program[data-key='{key}'] .act"), "Stop");
     t.wait("Stop in Developer settings", 60, || {
         !t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
@@ -584,7 +588,7 @@ fn steps(t: &T) {
 
     // turned off: the commands are gone, and nothing answers
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidebar button", "Developer settings");
+    t.click("c-sidenav button", "Developer settings");
     t.click(".tab.developer c-toggle button", "");
     t.wait("turned off; the commands taken away", 60, || !t.device().settings().developer && !bin.join("commonty").exists());
     if commonty_agent::ipc::connect(&commonty_agent::ipc::default_address().unwrap_or_default()).is_ok() {

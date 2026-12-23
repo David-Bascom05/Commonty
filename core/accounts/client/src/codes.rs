@@ -158,6 +158,19 @@ mod tests {
     use proptest::prelude::*;
 
     proptest! {
+        // whatever is pasted: an answer, never a panic; and only a code's
+        // own letters make one
+        #[test]
+        fn whatever_is_pasted_is_answered(text in ".{0,200}", code in "[0-9a-zA-Z \\-#/:.]{0,60}") {
+            for t in [text.clone(), code.clone(), format!("https://commonty.org{GUEST_PATH}{code}"), format!("{text}{GUEST_PATH}{text}")] {
+                if let Ok(s) = parse_invite_code(&t) {
+                    let plain = |c: &str| unbase32(&c.chars().filter(char::is_ascii_alphanumeric).collect::<String>());
+                    prop_assert_eq!(plain(&t), plain(&invite_code(&s)));
+                }
+                let _ = (parse_guest_link(&t), is_guest_link(&t), unbase32(&t));
+            }
+        }
+
         // the users Worker reads a code the same way (it checks an invite
         // email's code is that invite's)
         #[test]

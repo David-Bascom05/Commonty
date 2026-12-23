@@ -1,12 +1,11 @@
 //! Games' covers (games.md, The Games screen): each game's Steam library
 //! cover, fetched here when the page first shows it, never by the page, and
-//! kept on this device within the space for recent things (recent.rs)
-//! with the drive's, Photos', Movies', the map's and Git's, least recently used first.
+//! kept on this device within the recently viewed budget (Settings, cacheMb)
+//! with Photos', Movies', the map's and Git's, least recently used first.
 //! Served to the page through `photo:` as `games/gc/<store id>`.
 use commonty_app_device::device::Device;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 /// The one host covers come from (core/games/catalogue/resolve.py checks it has each).
@@ -25,19 +24,22 @@ pub fn held(device: &Device) -> u64 {
     std::fs::read_dir(dir(device)).map_or(0, |d| d.filter_map(|e| e.ok()?.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum())
 }
 
-// one budget for recent things (recent.rs): what the others hold is the covers' less
+// the budget less what the others hold
 fn cap(device: &Device) -> u64 {
-    commonty_app_device::recent::share(device, "games")
+    device.settings().cache_mb.saturating_mul(1 << 20)
+        .saturating_sub(commonty_app_device::hooks::held_except(device, &["games"]))
 }
 
-/// "Space for recent things" changed: the covers kept follow.
+/// "Keep recently viewed" changed: the covers kept follow.
 pub fn recap(device: &Device) {
     commonty_storage::public::trim(&dir(device), cap(device));
 }
 
-fn missing() -> &'static Mutex<HashMap<u32, Instant>> {
-    static M: OnceLock<Mutex<HashMap<u32, Instant>>> = OnceLock::new();
-    M.get_or_init(Default::default)
+// games Steam has no cover for, and when it said so
+#[derive(Default)]
+struct Missing(HashMap<u32, Instant>);
+impl commonty_app_device::sitting::OfSitting for Missing {
+    const APP: &'static str = "games";
 }
 
 /// The store id in "/games/gc/<id>".
@@ -53,11 +55,12 @@ pub fn cover(device: &Device, path: &str) -> Result<(Vec<u8>, &'static str, bool
     if let Some(b) = kept(&folder, id) {
         return Ok((b, "image/jpeg", true));
     }
-    if missing().lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|at| at.elapsed() < MISSING_AGAIN) {
+    let s = device.this_sitting().ok_or("locked")?;
+    if s.memory(|m: &mut Missing| m.0.get(&id).is_some_and(|at| at.elapsed() < MISSING_AGAIN)).ok_or("locked")? {
         return Err("Steam has no cover for it".into());
     }
     let b = fetch(id).inspect_err(|e| {
-        if e == "404" { missing().lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now()); }
+        if e == "404" { s.memory(|m: &mut Missing| m.0.insert(id, Instant::now())); }
     })?;
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
     commonty_storage::boxes::atomic_write(&folder, &format!("{id}.jpg"), &b, None).map_err(|e| e.to_string())?;

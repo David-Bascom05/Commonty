@@ -393,16 +393,6 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
-    "commonty-drive" = rec {
-      packageId = "commonty-drive";
-      build = internal.buildRustCrateWithFeatures {
-        packageId = "commonty-drive";
-      };
-
-      # Debug support which might change between releases.
-      # File a bug if you depend on any for non-debug work!
-      debug = internal.debugCrate { inherit packageId; };
-    };
     "commonty-feed" = rec {
       packageId = "commonty-feed";
       build = internal.buildRustCrateWithFeatures {
@@ -497,6 +487,16 @@ rec {
       packageId = "commonty-git-view";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-git-view";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-held" = rec {
+      packageId = "commonty-held";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-held";
       };
 
       # Debug support which might change between releases.
@@ -1340,9 +1340,9 @@ rec {
       };
       "ammonia" = rec {
         crateName = "ammonia";
-        version = "4.2.5";
+        version = "4.2.7";
         edition = "2021";
-        sha256 = "06ck466fz1jx98b9sdp9lk19rpzmiyzdxi7hafndl1kw82ga8k5k";
+        sha256 = "0mi1acjafckv2h8p5klz771jimmcwpcqbyk1vwx2ywslamnfis26";
         authors = [
           "Michael Howell <michael@notriddle.com>"
         ];
@@ -4978,10 +4978,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-drive";
-            packageId = "commonty-drive";
-          }
-          {
             name = "commonty-feed";
             packageId = "commonty-feed";
           }
@@ -5021,7 +5017,10 @@ rec {
             features = [ "rt-multi-thread" ];
           }
         ];
-
+        features = {
+          "home-loss-protection" = [ "commonty-storage/home-loss-protection" ];
+        };
+        resolvedDefaultFeatures = [ "home-loss-protection" ];
       };
       "commonty-accounts-mail-test" = rec {
         crateName = "commonty-accounts-mail-test";
@@ -5369,10 +5368,6 @@ rec {
             features = [ "library" ];
           }
           {
-            name = "commonty-drive";
-            packageId = "commonty-drive";
-          }
-          {
             name = "commonty-feed";
             packageId = "commonty-feed";
           }
@@ -5452,12 +5447,6 @@ rec {
           {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
-          }
-          {
-            name = "fuser";
-            packageId = "fuser";
-            usesDefaultFeatures = false;
-            target = { target, features }: ("linux" == target."os" or null);
           }
           {
             name = "futures-util";
@@ -5966,16 +5955,16 @@ rec {
             features = [ "library" ];
           }
           {
-            name = "commonty-drive";
-            packageId = "commonty-drive";
-          }
-          {
             name = "commonty-feed";
             packageId = "commonty-feed";
           }
           {
             name = "commonty-git";
             packageId = "commonty-git";
+          }
+          {
+            name = "commonty-held";
+            packageId = "commonty-held";
           }
           {
             name = "commonty-mail";
@@ -6116,9 +6105,10 @@ rec {
           }
         ];
         features = {
+          "home-loss-protection" = [ "commonty-storage/home-loss-protection" "commonty-accounts-keys/home-loss-protection" "commonty-storage-net/home-loss-protection" ];
           "testing" = [ "dep:tempfile" "dep:commonty-mail-box" ];
         };
-        resolvedDefaultFeatures = [ "testing" ];
+        resolvedDefaultFeatures = [ "home-loss-protection" "testing" ];
       };
       "commonty-app-games" = rec {
         crateName = "commonty-app-games";
@@ -6204,11 +6194,6 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
-          }
-          {
-            name = "tauri";
-            packageId = "tauri";
-            features = [ "isolation" "custom-protocol" "tray-icon" ];
           }
           {
             name = "tokio";
@@ -7819,59 +7804,6 @@ rec {
         ];
 
       };
-      "commonty-drive" = rec {
-        crateName = "commonty-drive";
-        version = "0.1.0";
-        edition = "2021";
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/drive; };
-        libName = "commonty_drive";
-        dependencies = [
-          {
-            name = "blake3";
-            packageId = "blake3";
-          }
-          {
-            name = "commonty-accounts-core";
-            packageId = "commonty-accounts-core";
-          }
-          {
-            name = "commonty-photos-core";
-            packageId = "commonty-photos-core";
-          }
-          {
-            name = "commonty-storage";
-            packageId = "commonty-storage";
-          }
-          {
-            name = "commonty-storage-core";
-            packageId = "commonty-storage-core";
-          }
-          {
-            name = "hex";
-            packageId = "hex";
-          }
-          {
-            name = "serde";
-            packageId = "serde";
-            features = [ "derive" ];
-          }
-          {
-            name = "serde_json";
-            packageId = "serde_json";
-          }
-        ];
-        devDependencies = [
-          {
-            name = "proptest";
-            packageId = "proptest";
-          }
-          {
-            name = "tempfile";
-            packageId = "tempfile";
-          }
-        ];
-
-      };
       "commonty-feed" = rec {
         crateName = "commonty-feed";
         version = "0.1.0";
@@ -8111,6 +8043,10 @@ rec {
           {
             name = "commonty-git-view";
             packageId = "commonty-git-view";
+          }
+          {
+            name = "commonty-held";
+            packageId = "commonty-held";
           }
           {
             name = "commonty-storage";
@@ -8443,6 +8379,14 @@ rec {
             packageId = "tempfile";
           }
         ];
+
+      };
+      "commonty-held" = rec {
+        crateName = "commonty-held";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/held; };
+        libName = "commonty_held";
 
       };
       "commonty-loopback" = rec {
@@ -9091,7 +9035,7 @@ rec {
           {
             name = "tokio";
             packageId = "tokio";
-            features = [ "rt-multi-thread" "macros" "net" "sync" "time" "io-util" ];
+            features = [ "rt-multi-thread" "macros" "net" "sync" "time" "io-util" "test-util" ];
           }
         ];
 
@@ -9815,7 +9759,9 @@ rec {
             packageId = "tempfile";
           }
         ];
-
+        features = {
+        };
+        resolvedDefaultFeatures = [ "home-loss-protection" ];
       };
       "commonty-storage-core" = rec {
         crateName = "commonty-storage-core";
@@ -10023,7 +9969,10 @@ rec {
             features = [ "test-util" ];
           }
         ];
-
+        features = {
+          "home-loss-protection" = [ "commonty-storage/home-loss-protection" ];
+        };
+        resolvedDefaultFeatures = [ "home-loss-protection" ];
       };
       "commonty-transport" = rec {
         crateName = "commonty-transport";
@@ -14692,59 +14641,6 @@ rec {
           }
         ];
 
-      };
-      "fuser" = rec {
-        crateName = "fuser";
-        version = "0.23.0";
-        edition = "2024";
-        sha256 = "1a678y5d05mq68ls8smq6zbw77smxfci6p699h0nhvvffmlbnaii";
-        authors = [
-          "Christopher Berner <me@cberner.com>"
-        ];
-        dependencies = [
-          {
-            name = "bitflags";
-            packageId = "bitflags 2.13.2";
-          }
-          {
-            name = "libc";
-            packageId = "libc";
-          }
-          {
-            name = "log";
-            packageId = "log";
-          }
-          {
-            name = "nix";
-            packageId = "nix 0.32.0";
-            features = [ "feature" "fs" "user" "poll" "socket" "uio" "mount" "process" "ioctl" "resource" "signal" ];
-          }
-          {
-            name = "parking_lot";
-            packageId = "parking_lot 0.12.5";
-          }
-          {
-            name = "smallvec";
-            packageId = "smallvec";
-          }
-          {
-            name = "zerocopy";
-            packageId = "zerocopy";
-            features = [ "derive" ];
-          }
-        ];
-        devDependencies = [
-          {
-            name = "nix";
-            packageId = "nix 0.32.0";
-            features = [ "pthread" "signal" ];
-          }
-        ];
-        features = {
-          "serde" = [ "dep:serde" ];
-          "serializable" = [ "serde" ];
-          "tokio" = [ "dep:tokio" ];
-        };
       };
       "futures" = rec {
         crateName = "futures";
@@ -27138,7 +27034,7 @@ rec {
         ];
 
       };
-      "nix 0.31.4" = rec {
+      "nix" = rec {
         crateName = "nix";
         version = "0.31.4";
         edition = "2021";
@@ -27182,56 +27078,6 @@ rec {
           "zerocopy" = [ "fs" "uio" ];
         };
         resolvedDefaultFeatures = [ "default" "feature" "fs" ];
-      };
-      "nix 0.32.0" = rec {
-        crateName = "nix";
-        version = "0.32.0";
-        edition = "2021";
-        sha256 = "1p0vb0zv2aam7kw6qfd6p7xcdszc2p3zwrzan869kx019z9hwwvp";
-        dependencies = [
-          {
-            name = "bitflags";
-            packageId = "bitflags 2.13.2";
-          }
-          {
-            name = "cfg-if";
-            packageId = "cfg-if";
-          }
-          {
-            name = "libc";
-            packageId = "libc";
-            features = [ "extra_traits" ];
-          }
-          {
-            name = "memoffset";
-            packageId = "memoffset";
-            optional = true;
-          }
-        ];
-        buildDependencies = [
-          {
-            name = "cfg_aliases";
-            packageId = "cfg_aliases";
-          }
-        ];
-        features = {
-          "aio" = [ "pin-project-lite" ];
-          "dir" = [ "fs" ];
-          "event" = [ "poll" ];
-          "memoffset" = [ "dep:memoffset" ];
-          "mount" = [ "uio" ];
-          "mqueue" = [ "fs" ];
-          "net" = [ "socket" ];
-          "pin-project-lite" = [ "dep:pin-project-lite" ];
-          "ptrace" = [ "process" ];
-          "sched" = [ "process" ];
-          "signal" = [ "process" ];
-          "socket" = [ "memoffset" ];
-          "ucontext" = [ "signal" ];
-          "user" = [ "feature" ];
-          "zerocopy" = [ "fs" "uio" ];
-        };
-        resolvedDefaultFeatures = [ "default" "feature" "fs" "ioctl" "memoffset" "mount" "poll" "process" "resource" "signal" "socket" "uio" "user" ];
       };
       "nom" = rec {
         crateName = "nom";
@@ -30947,7 +30793,7 @@ rec {
           }
           {
             name = "nix";
-            packageId = "nix 0.31.4";
+            packageId = "nix";
             target = { target, features }: (("aix" == target."os" or null) || ("dragonfly" == target."os" or null) || ("freebsd" == target."os" or null) || ("illumos" == target."os" or null) || ("linux" == target."os" or null) || ("macos" == target."os" or null) || ("netbsd" == target."os" or null) || ("openbsd" == target."os" or null) || ("cygwin" == target."os" or null) || ("hurd" == target."os" or null));
             features = [ "feature" ];
           }
@@ -49375,7 +49221,7 @@ rec {
           }
           {
             name = "nix";
-            packageId = "nix 0.31.4";
+            packageId = "nix";
             usesDefaultFeatures = false;
             target = { target, features }: (("macos" == target."os" or null) || ("freebsd" == target."os" or null) || ("openbsd" == target."os" or null) || ("netbsd" == target."os" or null) || ("dragonfly" == target."os" or null));
             features = [ "fs" ];

@@ -94,9 +94,13 @@ fn a_device_is_added_both_ways_and_a_bad_code_says_what_to_do() {
 
     // a mistyped code, a code nobody shows, and a new device's long one
     let (phone, down) = cuttable(&w, "phone");
-    let mut typo: Vec<char> = shown.code.chars().collect();
-    typo[0] = if typo[0] == '7' { '8' } else { '7' };
-    let err = add(&phone, &typo.iter().collect::<String>()).unwrap_err();
+    // (the check is one byte: of any 256 mistypes one passes it, and reads as a
+    // code nobody shows; so take one it catches)
+    let typo = ('2'..='9')
+        .map(|c| format!("{c}{}", &shown.code[1..]))
+        .find(|t| *t != shown.code && commonty_storage::client::parse_join_code(t).is_err())
+        .expect("a mistype the check catches");
+    let err = add(&phone, &typo).unwrap_err();
     assert!(err.contains("typo"), "{err}");
     let err = add(&phone, &commonty_storage::adding::new_short_code().unwrap()).unwrap_err();
     assert!(err.contains("No device is showing that code"), "{err}");
@@ -123,7 +127,8 @@ fn a_device_is_added_both_ways_and_a_bad_code_says_what_to_do() {
     let check = poll(&phone).unwrap().joining.unwrap().check.expect("the number");
     let asking = watch(&laptop);
     assert_eq!((asking.state.as_str(), asking.check.as_deref()), ("ready", Some(check.as_str())), "the same on both screens");
-    assert!(!asking.name.is_empty() && asking.kind == "Linux computer" && !asking.older, "{asking:?}");
+    let this = if cfg!(target_os = "macos") { "Mac" } else if cfg!(windows) { "Windows computer" } else { "Linux computer" };
+    assert!(!asking.name.is_empty() && asking.kind == this && !asking.older, "{asking:?}");
     assert!(!poll(&phone).unwrap().done, "nothing without the press");
     let allowed = laptop.manage(&Manage::Allow).unwrap();
     assert_eq!(adding(allowed).state, "added");

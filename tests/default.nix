@@ -50,6 +50,15 @@ let
     "movies/convert-vm" = "a conversion reaches no other";
   };
   testPkgs = pkgs.extend (import ../core/test-build);
+  # home-loss protection is off in what ships (core/storage/store/src/
+  # protection.rs): the tests of the protection itself run machines built with
+  # it, and prove nothing of a release until it is turned on
+  protected = [
+    "storage/retention"
+    "storage/protected"
+    "storage/expiry"
+  ];
+  withProtection = p: p.extend (_: _: { commontyHomeLossProtection = true; });
   # whether a test script holds something to a time
   timed = text: builtins.length (builtins.split "assert (took|worst) <" text) > 1;
   # the flake's packages a test's machines take, as flake.nix makes them, from
@@ -85,10 +94,13 @@ let
     let
       asShipped = build == "shipped" || (build == null && shipped ? "${area}/${name}");
       text = builtins.concatStringsSep "" (map builtins.readFile (helpers ++ [ ./${area}/${script}.py ]));
+      protects = builtins.elem "${area}/${name}" protected;
+      from = if asShipped then pkgs else testPkgs;
+      machines = if protects then withProtection from else from;
     in
     # a time budget is measured against what ships
     assert asShipped || build == "test" || !(timed text) || throw "${area}/${name} asserts a time: list it in `shipped`";
-    (if asShipped then pkgs else testPkgs).testers.runNixOSTest (
+    machines.testers.runNixOSTest (
       { config, ... }:
       {
         inherit name;
@@ -97,7 +109,13 @@ let
         imports = [
           (import ./${area}/${name}.nix {
             inherit inputs;
-            self = if asShipped then self else testSelf;
+            self =
+              if protects then
+                self // { packages = self.packages // { ${system} = packagesFrom machines; }; }
+              else if asShipped then
+                self
+              else
+                testSelf;
           })
         ];
         # a test's VMs have no hardware for firmware or microcode, and no one
@@ -334,24 +352,25 @@ in
     else
       pkgs.writeText "fleet-keys" (builtins.concatStringsSep "\n" releases);
 
-  # the box report's "only box storing": the storage Worker's signed list
-  # decides (commonty-storage-box peers checks each entry); anything that
-  # cannot be checked keeps the alert
-  storage-alone = pkgs.runCommand "storage-alone" { nativeBuildInputs = [ pkgs.gnugrep ]; } ''
-    sed -n '/^alone() {/,/^}/p' ${../os/base/alerts/report.sh} > alone.sh
-    printf '#!/bin/sh\n[ "$1" = peers ] || exit 2\n[ -e "$ANSWER" ] || exit 1\ncat "$ANSWER"\n' > peers
-    chmod +x peers
-    export BOX=home1 STORAGE_ALONE=1 STORAGE_PEERS=$PWD/peers ANSWER=$PWD/answer
-    . ./alone.sh
-    printf 'home1\n' > answer; alone
-    printf 'home1\nhome2\n' > answer; if alone; then exit 1; fi
-    printf 'home2\n' > answer; if alone; then exit 1; fi
-    : > answer; alone
-    ANSWER=$PWD/none alone
-    STORAGE_PEERS= alone
-    if STORAGE_ALONE= alone; then exit 1; fi
+  # what the box report says of the boxes storing with it: "ONE COPY ONLY"
+  # only for a list that was read (commonty-storage-box peers checks each
+  # entry), and a list that cannot be fetched as its own matter
+  storage-alone = pkgs.runCommand "storage-alone" { nativeBuildInputs = [ pkgs.jq pkgs.gawk ]; } ''
+    bash ${./alerts/boxes-list.sh} ${../os/base/alerts/report.sh}
     touch $out
   '';
+
+  # what a box needs before its disks open: a machine whose early boot lacked
+  # a GPU's driver and firmware did not boot (docs/design/os.md, Unlock). The
+  # VM tests turn firmware off, having no hardware, so none of them can see it
+  early-boot =
+    let
+      box = storageOf { } { initrdModules = [ "amdgpu" ]; } null;
+    in
+    assert builtins.elem "amdgpu" box.boot.initrd.kernelModules;
+    assert box.hardware.enableRedistributableFirmware;
+    assert box.hardware.cpu.amd.updateMicrocode;
+    pkgs.runCommand "early-boot" { } "touch $out";
 
   # every relative link in the docs and READMEs resolves
   docs-links = pkgs.runCommand "docs-links" { nativeBuildInputs = [ pkgs.python3 ]; } ''
@@ -438,6 +457,10 @@ in
     shellcheck --shell=bash ${./test-account/live.sh} ${./fixtures/test-library/make.sh}
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/enrol.sh} > unlock-enrol.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-enrol.sh
+    cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/pool-key.sh} > unlock-pool-key.sh
+    shellcheck --shell=bash -e SC2154,SC2153 unlock-pool-key.sh
+    shellcheck --shell=bash ${../os/base/disks/back.sh}
+    ${pkgs.python3}/bin/python3 ${./disks/back.py} ${../os/base/disks/back.sh}
     shellcheck --shell=bash ${../workers/site/deploy.sh}
     shellcheck --shell=bash ${../app/sign-sums.sh}
     shellcheck --shell=bash ${./ci/queue.sh}
@@ -704,6 +727,7 @@ in
         cp ${../workers/storage/worker.test.mjs} storage/worker.test.mjs
         cp ${../workers/storage/socket.mjs} storage/socket.mjs
         cp ${../workers/storage/socket.test.mjs} storage/socket.test.mjs
+        cp ${../core/storage/store/tests/chains.json} storage/chains.json
         cp ${../workers/unlock/worker.js} unlock/worker.js
         cp ${../workers/unlock/worker.test.mjs} unlock/worker.test.mjs
         cp ${../workers/alerts/worker.js} alerts/worker.js
@@ -777,6 +801,12 @@ in
 
   # the storage layer's unit, property, crash and simulation tests
   storage = pkgs.callPackage ../core/storage/package.nix { runTests = true; };
+  # the same with home-loss protection, which a release does not have yet
+  storage-with-protection = (withProtection pkgs).callPackage ../core/storage/package.nix {
+    runTests = true;
+  };
+  # released 0.46's boxes and client beside this tree's, on the same disks
+  storage-released = import ./storage/released.nix { inherit pkgs; };
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
@@ -873,8 +903,6 @@ in
   transport = pkgs.callPackage ../core/transport/package.nix { runTests = true; };
   # the live change feed: signals, following, between boxes, wakes, revocation
   feed = pkgs.callPackage ../core/feed/package.nix { runTests = true; };
-  # the Files drive's core: the tree, names, pins, staged changes, Photos edits
-  drive = pkgs.callPackage ../core/drive/package.nix { runTests = true; };
   # what an app publishes to Monty: manifest, state, index, validators, the contract kit
   monty-api = pkgs.callPackage ../core/monty/api/package.nix { runTests = true; };
   # Monty's one registry: every app's manifest together, the absent apps quiet
@@ -1107,6 +1135,8 @@ in
 
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
+  # the box's git service sees only what it serves
+  git-reach = vm "git" "git-reach" { };
   control-vm = vm "control" "control-vm" { };
   # the released controller opens the state this one writes, and carries on:
   # the way back when this one is broken (docs/design/addresses.md, Mixed
@@ -1129,15 +1159,15 @@ in
     ).test;
   # a job on each engine a box runs Linux jobs on (docs/design/ci.md, VM
   # engines): Cloud Hypervisor, the default, and QEMU
-  ci-vm = vm "ci" "ci-vm" { timeout = 900; };
-  ci-vm-qemu = vm "ci" "ci-vm-qemu" { timeout = 900; script = "ci-vm"; };
+  ci-vm = vm "ci" "ci-vm" { helpers = [ ./ci/attempt.py ]; timeout = 900; };
+  ci-vm-qemu = vm "ci" "ci-vm-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 900; script = "ci-vm"; };
   # a thin overlay per job: a 256 GiB image on a box giving 64 GiB, and a job
   # writing past its scratch stopped
-  ci-vm-thin = vm "ci" "ci-vm-thin" { timeout = 1200; };
-  ci-vm-thin-qemu = vm "ci" "ci-vm-thin-qemu" { timeout = 1200; script = "ci-vm-thin"; };
+  ci-vm-thin = vm "ci" "ci-vm-thin" { helpers = [ ./ci/attempt.py ]; timeout = 1200; };
+  ci-vm-thin-qemu = vm "ci" "ci-vm-thin-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 1200; script = "ci-vm-thin"; };
   # an outbound job reaches the internet and nothing of the box or its LAN
-  ci-egress = vm "ci" "ci-egress" { timeout = 900; };
-  ci-egress-qemu = vm "ci" "ci-egress-qemu" { timeout = 900; script = "ci-egress"; };
+  ci-egress = vm "ci" "ci-egress" { helpers = [ ./ci/attempt.py ]; timeout = 900; };
+  ci-egress-qemu = vm "ci" "ci-egress-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 900; script = "ci-egress"; };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside
@@ -1147,13 +1177,13 @@ in
   # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)
   movies-convert-vm = vm "movies" "convert-vm" { };
   # the same job in the Commonty image
-  ci-vm-commonty = vm "ci" "ci-vm-commonty" { timeout = 1800; script = "ci-vm"; };
+  ci-vm-commonty = vm "ci" "ci-vm-commonty" { helpers = [ ./ci/attempt.py ]; timeout = 1800; script = "ci-vm"; };
   # the Ubuntu image's root and engine wrapper, on a plain machine
   ci-ubuntu-root = vm "ci" "ci-ubuntu-root" { timeout = 1200; };
   # the same job in the Ubuntu image
-  ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" { timeout = 1800; script = "ci-vm"; };
+  ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" { helpers = [ ./ci/attempt.py ]; timeout = 1800; script = "ci-vm"; };
   # the same job in the full Ubuntu image (laptop: the image builds on the data disk)
-  ci-vm-ubuntu-full = vm "ci" "ci-vm-ubuntu-full" { timeout = 2400; script = "ci-vm"; };
+  ci-vm-ubuntu-full = vm "ci" "ci-vm-ubuntu-full" { helpers = [ ./ci/attempt.py ]; timeout = 2400; script = "ci-vm"; };
   # the runner images, built
   # the self-test guest (the ci-vm test's), as a box builds it
   ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { };
@@ -1201,11 +1231,11 @@ in
   # a private job through storage, from the app's side to the box's agent,
   # run by the installed executor (docs/design/ci.md, Carrying a private job)
   # a Windows job (an evaluation image added to the store by hand)
-  ci-vm-windows = vm "ci" "ci-vm-windows" { timeout = 3600; };
+  ci-vm-windows = vm "ci" "ci-vm-windows" { helpers = [ ./ci/attempt.py ]; timeout = 3600; };
   # the same job's disks, kept for a run one level down (inside the test VM
   # QEMU's AHCI crashes once nested Windows resets its port): the fixture's
   # read-output then checks what the guest wrote (tests/ci/windows-one-level.sh)
-  ci-vm-windows-disks = vm "ci" "ci-vm-windows" { timeout = 1200; env = { keepDisks = 1; }; };
+  ci-vm-windows-disks = vm "ci" "ci-vm-windows" { helpers = [ ./ci/attempt.py ]; timeout = 1200; env = { keepDisks = 1; }; };
   ci-windows-one-level =
     let
       firmware = (pkgs.callPackage ../core/ci/images/windows { }).firmware;
@@ -1231,6 +1261,8 @@ in
   };
   # a data disk dying under a running box never holds up its shutdown
   dead-disk = vm "disks" "dead-disk" { };
+  # a data disk unplugged and plugged in again is taken back without a restart
+  disk-back = vm "disks" "disk-back" { };
   data-disks-3 = vm "disks" "data-disks-3" {
     helpers = [ ./lib/installed.py ];
     script = "data-disks";

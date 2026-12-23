@@ -56,5 +56,3 @@
   .gate .card-in { padding: 24px 20px; }
 }
 .locked form { display: contents; }
-.locked .opening { align-self: stretch; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); font-weight: 700; overflow-wrap: anywhere; }
-.locked .opening .icon { color: var(--ink-3); }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, sign as sign_, verify as edVerify } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { local } from './local.mjs';
 import { feedChallenge, feedConnecting, feedSocketMessage } from './worker.js';
@@ -12,6 +12,11 @@ import worker, {
 
 // bytes the Rust side made (storage/net/examples/fixture.rs)
 const fixture = JSON.parse(readFileSync(new URL('./fixture.json', import.meta.url)));
+// account chains and verdicts made by the Rust side from fixed seeds
+// (storage/store/tests/chains.rs), which checks them too; CI puts the file
+// beside this one
+const chains = JSON.parse(readFileSync([ './chains.json', '../../core/storage/store/tests/chains.json' ]
+  .map((p) => new URL(p, import.meta.url)).find(existsSync)));
 
 let clock = Date.now();
 Date.now = () => clock;
@@ -991,6 +996,44 @@ test('the old root is refused once the hand-over is taken', async () => {
   later(11);
   assert.equal(await take2(fixture.account.handed), 200, 'the owner wins');
   assert.equal(await take2(fixture.account.race), 409);
+});
+
+test('every chain is judged as the Rust side judges it', async () => {
+  const accounts = [];
+  for (const [i, { chain, checked }] of chains.chains.entries()) {
+    accounts.push(decodeAccount(unhex(chain)));
+    const got = await accountCheck(accounts[i], chains.owner);
+    assert.deepEqual(got && { root: got.root, devices: got.devices }, checked, `chain ${i}`);
+  }
+  for (const [offered, held, taken] of chains.replaces) {
+    const got = chains.chains[offered].checked !== null && replacesAccount(accounts[offered], accounts[held]);
+    assert.equal(got, taken, `chain ${offered} over ${held}`);
+  }
+});
+
+// a lost recovery key replaced from a device: taken at the root the users log
+// holds and no sooner, over the chain kept from before
+test('a device\'s hand-over is taken once the users log holds its root', async () => {
+  const named = (n) => chains.chains[chains.named[n]];
+  const { env } = await service({ OWNER: chains.owner });
+  const roots = {};
+  await anchored(env, roots);
+  const take = async (n) => (await worker.fetch(new Request('https://storage/storage/account',
+    { method: 'POST', body: JSON.stringify({ account: named(n).chain }) }), env)).status;
+  roots[chains.owner] = chains.owner;
+  assert.equal(await take('before'), 200);
+  assert.equal(await take('device-hand-over'), 409, 'the users log still holds the old root');
+  const reachable = env.USERS;
+  env.USERS = { fetch: async () => { throw new Error('down'); } };
+  later(11);
+  assert.equal(await take('device-hand-over'), 503, 'the users log unreadable');
+  env.USERS = reachable;
+  roots[chains.owner] = named('device-hand-over').checked.root;
+  later(11);
+  assert.equal(await take('unvouched-hand-over'), 403);
+  assert.equal(await take('device-hand-over'), 200);
+  assert.equal(await take('after-device-hand-over'), 200, 'a device added since');
+  assert.equal(await take('before'), 409);
 });
 
 // Another owner the boxes serve uses the relay with its own account; an
