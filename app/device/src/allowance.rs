@@ -17,7 +17,7 @@ impl commonty_accounts::Speaker for Way {
 }
 
 impl Device {
-    fn wallet(&self) -> Wallet {
+    fn wallet(&self) -> Result<Wallet, String> {
         Wallet::at(self.dir.join("allowance-tokens.json"))
     }
 
@@ -26,7 +26,7 @@ impl Device {
     /// `witness`: the month's key as a box of the fleet read it (a box's
     /// answer), which the users Worker's key must be
     pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String> {
-        let wallet = self.wallet();
+        let wallet = self.wallet()?;
         if wallet.left() < n {
             let users = self.users()?;
             let account = self.account_key()?;

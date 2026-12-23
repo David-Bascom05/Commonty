@@ -5,7 +5,7 @@
 //! person sets (`Recent`, Settings, Keep recently viewed), the least
 //! recently used going first; and the memory cache of what is near the
 //! screen.
-use commonty_storage::crypto;
+use commonty_storage::{crypto, kept};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +30,24 @@ impl Disk {
     pub fn get(&self, name: &str) -> Option<Vec<u8>> {
         let sealed = std::fs::read(self.path(name)).ok()?;
         crypto::open(&self.key, name.as_bytes(), &sealed).ok()
+    }
+    /// What nothing can give again (`keep`): none only when nothing was ever
+    /// kept. Damaged past help it is set aside, said once by this error, and
+    /// begins anew
+    pub fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        let open = |sealed: &[u8]| crypto::open(&self.key, name.as_bytes(), sealed).ok();
+        let at = self.path(name);
+        kept::read_twice(&at, open).map_err(|e| match e.kind() {
+            std::io::ErrorKind::InvalidData => match kept::give_up_damaged(&at, open) {
+                Ok(()) => format!("{name} was damaged on this device and begins anew"),
+                Err(e) => format!("{name} is damaged on this device: {e}"),
+            },
+            _ => format!("{name} cannot be read now: {e}"),
+        })
+    }
+    pub fn keep(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        let sealed = crypto::seal(&self.key, name.as_bytes(), bytes).map_err(|e| e.to_string())?;
+        kept::write_twice(&self.path(name), &sealed).map_err(|e| e.to_string())
     }
     pub fn has(&self, name: &str) -> bool { self.path(name).exists() }
     pub fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {

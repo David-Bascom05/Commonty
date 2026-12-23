@@ -895,6 +895,7 @@ crate::keys: pub fn box_unseal(key: &SigningKey, sealed: &[u8]) -> Result<Vec<u8
 crate::keys: pub fn canonical(b: &[u8; 32]) -> bool
 crate::keys: pub fn canonical_sig(key: &[u8; 32], signature: &[u8; 64]) -> bool
 crate::keys: pub fn fingerprint_bytes(owner: &Key) -> [u8; 16]
+crate::keys: pub fn key_in(dir: &std::path::Path, device: &dyn DeviceKey) -> Result<zeroize::Zeroizing<Key>, Error>
 crate::keys: pub fn seal_to(public: &Key, plain: &[u8]) -> Result<Vec<u8>, Error>
 crate::keys: pub fn show_fingerprint(fp: &[u8; 16]) -> String
 crate::keys: pub fn verify(owner: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool
