@@ -12,6 +12,11 @@ use std::sync::{Mutex, OnceLock};
 /// The directory's servers (it is spread over several; the first that answers is used).
 pub(crate) const SERVERS: [&str; 3] = ["https://de1.api.radio-browser.info", "https://nl1.api.radio-browser.info", "https://at1.api.radio-browser.info"];
 
+/// Locked: the stations of the last search are let go with the rest
+pub(crate) fn forget() {
+    found().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 fn found() -> &'static Mutex<Vec<Station>> {
     static F: OnceLock<Mutex<Vec<Station>>> = OnceLock::new();
     F.get_or_init(Default::default)

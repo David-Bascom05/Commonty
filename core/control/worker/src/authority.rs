@@ -67,8 +67,9 @@ pub struct Challenge {
     pub subject: String,
     pub nonce: String,
     pub expires: u64,
-    /// the network the request came from (glue.rs, observed_source)
-    #[serde(default)]
+    /// the network the request came from (glue.rs, observed_source): in
+    /// memory only, never saved
+    #[serde(skip)]
     pub source: String,
 }
 /// Challenges waiting at once, from one network source and in all: they are
@@ -94,7 +95,10 @@ impl Challenges {
         key(subject)?;
         self.pending.retain(|_, c| c.expires > now);
         if source.is_empty()
-            || self.pending.values().filter(|c| c.source == source).count() >= CHALLENGES_PER_SOURCE
+            // one read back from saved state has no source (it is never
+            // saved): it counts against every source until it expires, so
+            // the cap holds across a reload
+            || self.pending.values().filter(|c| c.source == source || c.source.is_empty()).count() >= CHALLENGES_PER_SOURCE
             || self.pending.len() >= CHALLENGES_MAX
         {
             return Err("challenge capacity; retry later".into());
@@ -195,4 +199,29 @@ pub fn member(
 
 pub fn approval_scope(result: &AttemptResult) -> Result<String, String> {
     Ok(digest(&result.verification_bytes()?))
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::*;
+
+    // a challenge's source is never saved; read back, it counts against
+    // every source until it expires, so the per-source cap fails closed
+    #[test]
+    fn the_per_source_cap_holds_across_a_reload() {
+        let signer = SigningKey::from_bytes(&[1; 32]);
+        let subject = hex::encode(SigningKey::from_bytes(&[2; 32]).verifying_key().to_bytes());
+        let mut c = Challenges::default();
+        for _ in 0..CHALLENGES_PER_SOURCE {
+            c.issue(&subject, "fleet", "a", 100, &signer).unwrap();
+        }
+        assert!(c.issue(&subject, "fleet", "a", 100, &signer).is_err());
+        let saved = serde_json::to_string(&c).unwrap();
+        assert!(!saved.contains("\"source\""), "a source saved");
+        let mut back: Challenges = serde_json::from_str(&saved).unwrap();
+        assert!(back.issue(&subject, "fleet", "a", 100, &signer).is_err(), "the cap opened after a reload");
+        assert!(back.issue(&subject, "fleet", "b", 100, &signer).is_err(), "read back, they count for every source");
+        // once they expire, the cap is as before
+        assert!(back.issue(&subject, "fleet", "a", 200, &signer).is_ok());
+    }
 }

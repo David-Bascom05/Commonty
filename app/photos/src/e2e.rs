@@ -107,7 +107,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
     let t = std::time::Instant::now();
-    while !crate::photos::keys_kept(&laptop.dir) {
+    while !crate::photos::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -125,12 +125,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let movies = |d: &str| laptop.movies(&serde_json::json!({ "do": d }));
     assert_eq!(movies("open").unwrap()["films"], serde_json::json!([]));
     laptop.lock(Why::Asked);
-    assert!(!commonty_app_movies::movies::keys_kept(&laptop.dir), "Movies' keys outlived the lock");
+    assert!(!commonty_app_movies::movies::keys_kept(&laptop), "Movies' keys outlived the lock");
     assert!(movies("open").is_err());
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
     let t = std::time::Instant::now();
-    while !commonty_app_movies::movies::keys_kept(&laptop.dir) {
+    while !commonty_app_movies::movies::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Movies keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -191,12 +191,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     // Photos' keys kept from the unlock (never the device key) go at a lock,
     // and reads with them
     let t = std::time::Instant::now();
-    while !crate::photos::keys_kept(&laptop.dir) {
+    while !crate::photos::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     laptop.lock(Why::Asked);
-    assert!(!crate::photos::keys_kept(&laptop.dir), "the keys outlived the lock");
+    assert!(!crate::photos::keys_kept(&laptop), "the keys outlived the lock");
     assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err());
     crate::photos::close_library(&laptop);
     assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err(), "nothing opens Photos while locked");
@@ -264,7 +264,7 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
     let t = std::time::Instant::now();
-    while !crate::photos::keys_kept(&laptop.dir) {
+    while !crate::photos::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -509,4 +509,46 @@ fn photos_backup_sends_new_files_once_and_one_way() {
     laptop.photos_backup_pass(later);
     assert_eq!(count(), 3);
     assert_eq!(laptop.photos_backup_remove(0).unwrap()["folders"].as_array().unwrap().len(), 0);
+}
+
+// A photo added on one device is in the other's library on the next signal,
+// with nothing asking the library to look: it reads what changed itself
+#[test]
+fn photos_a_photo_added_elsewhere_shows_on_the_next_signal() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let mut w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = Arc::new(w.device("laptop"));
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    let recovery = laptop.test_sign_up(pin()).unwrap().recovery.unwrap();
+    laptop.test_add_box(&w.tmp.path().join("box")).unwrap();
+    let sending = laptop.clone();
+    std::thread::spawn(move || sending.upload_loop());
+    w.boxes = laptop.with_client(|c| Ok(c.cat.boxes.clone())).unwrap();
+    let phone = w.device("phone");
+    phone.sign_in(&SignIn::Recovery { name: "david".into(), key: Zeroizing::new(recovery), pin: pin() }).unwrap();
+    let count = || phone.photos(&serde_json::json!({ "do": "summary" })).unwrap().as_array().unwrap().iter().map(|m| m["count"].as_u64().unwrap()).sum::<u64>();
+    // Photos open on the phone, empty
+    assert_eq!(count(), 0);
+
+    let img = image::RgbImage::from_fn(320, 240, |x, y| image::Rgb([x as u8, y as u8, 60]));
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&img).unwrap();
+    laptop.photos_add(vec![("beach.jpg".into(), jpeg, 1_700_000_000)]).unwrap();
+    let signal = commonty_app_device::feed::Pending { gap: true, ..Default::default() };
+    let began = std::time::Instant::now();
+    while count() == 0 {
+        assert!(began.elapsed() < std::time::Duration::from_secs(15), "the photo never showed");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        phone.sync_on_signal(&signal, &|| {});
+    }
 }

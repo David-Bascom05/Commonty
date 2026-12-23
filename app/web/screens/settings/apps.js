@@ -99,5 +99,5 @@ export function appsTab() {
         try { await setHidden(s, a.key, !on); toast(`${a.name} is ${on ? "on" : "off"} in ${s.title}`); }
         catch (e) { fail(e); throw e; }
       })))));
-  return el("div", { className: "tab apps-tab" }, mine, ...spaces);
+  return el("div", { className: "tab apps-tab", dataset: { monty: "settings.apps-list" } }, mine, ...spaces);
 }

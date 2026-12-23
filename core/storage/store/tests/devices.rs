@@ -546,6 +546,28 @@ fn a_revoked_device_opens_nothing_written_after() {
     assert!(a.revoke("laptop").is_err(), "a device cannot revoke itself");
 }
 
+// Bundles written anew are marked for cleanup once the new ones are stored
+#[test]
+fn a_bundle_written_anew_is_marked_once_the_new_one_is_stored() {
+    let dir = TempDir::new().unwrap();
+    let bs = retaining_boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(100_000, 60)).unwrap();
+    a.sync().unwrap();
+    drop(join(&dir, &mut a, &bs, "phone"));
+    a.sync().unwrap();
+    a.revoke("phone").unwrap();
+    a.sync().unwrap();
+    a.upload_elsewhere = true;
+    assert!(a.reencrypt().unwrap() >= 1);
+    assert!(a.cat.condemned.is_empty());
+    a.upload_elsewhere = false;
+    a.sync().unwrap();
+    assert!(a.reencrypt().unwrap() >= 1);
+    assert!(!a.cat.condemned.is_empty());
+    assert_eq!(a.get("a").unwrap(), data(100_000, 60));
+}
+
 // A device that wrote under the old generation before it heard of a revoke:
 // its bundles stay as they are and keep opening, through the chain.
 #[test]
@@ -862,6 +884,27 @@ impl PieceStore for Counted {
     fn free(&self) -> std::io::Result<u64> {
         self.inner.free()
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    fn shared_challenge(&self, _: &str) -> std::io::Result<[u8; 32]> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn authorize_shared(&self, _: &str, _: [u8; 32], _: &[u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 // A sync with nothing new writes and reads no catalog: a device's own is
@@ -942,6 +985,19 @@ impl PieceStore for Hostile {
     fn free(&self) -> std::io::Result<u64> {
         self.0.free()
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 // What a box lists is not trusted: names that are no device's catalog are
@@ -1236,6 +1292,16 @@ impl PieceStore for NoCheckpoints {
     fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
     fn free(&self) -> std::io::Result<u64> { self.0.free() }
     fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(false) }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    commonty_storage::no_retention!();
 }
 
 // A take-back with no checkpoint (a box refuses them) extends the chain a

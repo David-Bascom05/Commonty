@@ -130,6 +130,11 @@ impl Cast {
         let p = soap::read_position(&send(&self.renderer.transport, &soap::position(), CALL, self.loopback_ok)?);
         Ok(Where { state: st, ms: p.as_ref().and_then(|p| p.at_ms), length: p.and_then(|p| p.length_ms) })
     }
+    /// Commonty locked: what is cast stops and its address ends, so no
+    /// song is given to the speaker after it (none of it is kept)
+    pub fn lock(slot: &mut Option<Cast>) {
+        if let Some(c) = slot.take() { c.stop(); }
+    }
     /// Stop the speaker and end the address.
     pub fn stop(self) { let _ = send(&self.renderer.transport, &commonty_music_cast::soap::stop(), CALL, self.loopback_ok); self.serve.end(); }
 }
@@ -244,6 +249,30 @@ mod tests {
         // a speaker that is not on this network is not cast to
         let far = Renderer { transport: "http://8.8.8.8/ctl".into(), ..Renderer { name: String::new(), maker: String::new(), model: String::new(), id: String::new(), transport: String::new(), rendering: None, sonos: false } };
         assert!(Cast::start(far, &item, false).is_err());
+    }
+
+    #[test]
+    fn a_lock_stops_the_cast_and_its_address_gives_no_more_of_the_song() {
+        use commonty_music_core::entry::{Track, TrackRef};
+        use commonty_music_core::tags::{Codec, Container, Read as Rd, Tags};
+        let (port, log) = renderer();
+        let found = Renderer { name: "T".into(), maker: String::new(), model: String::new(), id: "uuid:T".into(), transport: format!("http://127.0.0.1:{port}/ctl"), rendering: None, sonos: false };
+        let bytes: Vec<u8> = (0..3000u32).map(|i| (i % 5) as u8).collect();
+        struct H(Vec<u8>);
+        impl commonty_music_play::FileHandle for H { fn open(&self) -> std::io::Result<Arc<dyn commonty_music_play::RangeSource>> { Ok(Arc::new(self.0.clone())) } }
+        let read = Rd { container: Container::Flac, codec: Codec::Flac, rate: 44100, channels: 2, depth: Some(16), length_ms: Some(1000), bitrate: None, delay: 0, padding: 0,
+            tags: Tags { title: Some("T".into()), ..Default::default() }, pictures: vec![], lyrics: Default::default() };
+        let item = commonty_music_play::Item { track_ref: TrackRef::new("x", "t1"), original: Arc::new(H(bytes.clone())), small: None, track: Track::from_read("t1", "00000000000000000000000000000000", 3000, &read, 0) };
+        let mut slot = Some(Cast::start(found, &item, true).unwrap());
+        let uri = { let l = log.lock().unwrap(); let b = &l[0].1; let i = b.find("<CurrentURI>").unwrap() + 12; b[i..b[i..].find("</CurrentURI>").unwrap() + i].to_string() };
+        let (hostport, path) = uri.strip_prefix("http://").unwrap().split_once('/').unwrap();
+        // after the lock the connection may be refused or reset: that is no song either
+        let get = || { let mut raw = Vec::new(); if let Ok(mut c) = TcpStream::connect(hostport) { let _ = write!(c, "GET /{path} HTTP/1.1\r\nHost: x\r\n\r\n"); let _ = c.read_to_end(&mut raw); } raw };
+        assert!(get().ends_with(&bytes), "before the lock it gives the song");
+        Cast::lock(&mut slot);
+        assert!(slot.is_none(), "nothing is cast after a lock");
+        assert!(!get().ends_with(&bytes), "the address gives no more of the song");
+        assert!(log.lock().unwrap().last().unwrap().0.contains("#stop"), "the speaker is told to stop");
     }
 
     #[test]

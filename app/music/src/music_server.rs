@@ -35,7 +35,16 @@ struct Kept {
 
 fn kept_path(dir: &Path) -> PathBuf { dir.join("music").join("subsonic.json") }
 
-fn read_kept(dir: &Path) -> Option<Kept> { serde_json::from_slice(&std::fs::read(kept_path(dir)).ok()?).ok() }
+/// What was kept: none when there is no file; a file that cannot be read is an
+/// error, never "off" (and never written over)
+fn read_kept_checked(dir: &Path) -> Result<Option<Kept>, String> {
+    match commonty_storage::kept::read(&kept_path(dir)).map_err(|e| e.to_string())? {
+        None => Ok(None),
+        Some(b) => serde_json::from_slice(&b).map(Some).map_err(|e| format!("the server's login on this device does not read: {e}")),
+    }
+}
+
+fn read_kept(dir: &Path) -> Option<Kept> { read_kept_checked(dir).ok().flatten() }
 
 fn write_kept(dir: &Path, k: &Kept) -> Result<(), String> {
     use std::io::Write;
@@ -234,7 +243,9 @@ fn start(dir: &Path, handle: &Arc<Handle>, k: &Kept) -> Result<Server, String> {
 }
 
 fn state_json(device: &Device) -> Value {
-    let k = read_kept(&device.dir);
+    let k = read_kept_checked(&device.dir);
+    let unreadable = k.as_ref().err().cloned();
+    let k = k.ok().flatten();
     let up = running().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map(|r| r.server.address());
     let mut v = json!({
         "supported": commonty_loopback::SUPPORTED,
@@ -242,6 +253,8 @@ fn state_json(device: &Device) -> Value {
         "trust": certificate(&device.dir).status(),
         "hasCertificate": kept::read_cert(&device.dir).is_some(),
     });
+    // a login that cannot be read is said, not shown as off
+    if let Some(why) = unreadable { v["unreadable"] = json!(why); }
     // the address and the login are shown only while it runs
     if let (Some(address), Some(k)) = (up, k) {
         v["address"] = json!(address);
@@ -268,7 +281,7 @@ pub(crate) fn act(device: &Device, app: &tauri::AppHandle, o: &Opened, action: &
         "enable" | "replace" => {
             device.ask_again(pin)?;
             let replace = action["op"] == "replace";
-            let mut k = read_kept(&device.dir).filter(|_| !replace).unwrap_or(Kept { on: true, password: new_secret(), api_key: new_secret() });
+            let mut k = read_kept_checked(&device.dir)?.filter(|_| !replace).unwrap_or(Kept { on: true, password: new_secret(), api_key: new_secret() });
             k.on = true;
             // a replacement is a new address too: every client's access ends
             if replace { kept::forget_service(&device.dir, SERVICE)?; }
@@ -283,7 +296,7 @@ pub(crate) fn act(device: &Device, app: &tauri::AppHandle, o: &Opened, action: &
         }
         "disable" => {
             running().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-            if let Some(mut k) = read_kept(&device.dir) { k.on = false; write_kept(&device.dir, &k)?; }
+            if let Some(mut k) = read_kept_checked(&device.dir)? { k.on = false; write_kept(&device.dir, &k)?; }
             Ok(state_json(device))
         }
         // the authority put in this device's trust stores: the one step the person takes
@@ -301,7 +314,8 @@ pub(crate) fn act(device: &Device, app: &tauri::AppHandle, o: &Opened, action: &
 pub(crate) fn resume(device: &Device, app: &tauri::AppHandle, o: &Opened) {
     let mut all = running().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(r) = all.get(&device.dir) { r.handle.attach(o.lib.clone()); return; }
-    let Some(k) = read_kept(&device.dir).filter(|k| k.on) else { return };
+    // a login that cannot be read is not "off": the server stays down and the person is told in Settings
+    let Some(k) = read_kept_checked(&device.dir).ok().flatten().filter(|k| k.on) else { return };
     let handle = Handle::new(Arc::new(DeviceReach(app.clone())));
     handle.attach(o.lib.clone());
     match start(&device.dir, &handle, &k) {

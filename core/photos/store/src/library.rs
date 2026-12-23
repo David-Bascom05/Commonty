@@ -12,6 +12,7 @@
 //! device wrote that refers to an original is seen before it is freed
 //! (proofs/model/Photos/Devices.lean).
 use crate::cache::{Disk, Memory, Recent};
+use crate::joined;
 use commonty_photos_core::index::{self, Entry};
 use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
@@ -33,55 +34,7 @@ pub const WEEK: i64 = 7 * 86_400;
 /// disagree: nothing is freed while they do.
 pub const CLOCK_DOUBT: i64 = 3600;
 
-/// The account's storage, as the app gives it.
-pub trait Blobs: Sync {
-    fn get(&self, name: &str) -> Result<Vec<u8>, String>;
-    fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
-    fn delete(&self, name: &str) -> Result<(), String>;
-    /// A record other devices write too: read as they all left it, `change`d,
-    /// and written over what was read. `join` merges conflict copies, where
-    /// storage keeps them (`commonty_storage::merged::update`, which a
-    /// person's own storage answers with); without any, this read then write.
-    /// The record as it now is
-    fn update(&self, name: &str, _join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
-        let there = self.list(name)?.iter().any(|(n, _)| n == name);
-        let now = if there { Some(self.get(name)?) } else { None };
-        match change(now.as_deref())? {
-            Some(new) if Some(&new) != now.as_ref() => {
-                self.put(name, &new)?;
-                Ok(Some(new))
-            }
-            _ => Ok(now),
-        }
-    }
-    /// Names under a prefix, each with a stamp that changes when it does.
-    fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String>;
-    /// Seconds since this device last took storage's state, if it has.
-    fn age(&self) -> Option<i64>;
-    /// A file written from a reader, for one too large to hold whole.
-    fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
-        let mut all = Vec::new();
-        r.read_to_end(&mut all).map_err(|e| e.to_string())?;
-        self.put(name, &all)
-    }
-
-    /// `len` bytes of a file from `offset`, fewer at its end: a video's
-    /// seek reads only what it shows.
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
-        let all = self.get(name)?;
-        let start = usize::try_from(offset).unwrap_or(usize::MAX).min(all.len());
-        let end = usize::try_from(offset.saturating_add(len)).unwrap_or(usize::MAX).min(all.len());
-        Ok(all[start..end].to_vec())
-    }
-
-    /// A file whose bytes this device has elsewhere (an import's original,
-    /// the pictures made from it): sent straight to the boxes where the
-    /// app can, never kept in its cache (photos.md, Import). It may be named
-    /// only once `sources_done` says every such file is stored.
-    fn put_source(&self, name: &str, r: &mut dyn std::io::Read, _len: u64) -> Result<(), String> { self.put_reader(name, r) }
-    /// Every `put_source` so far is stored.
-    fn sources_done(&self) -> Result<(), String> { Ok(()) }
-}
+pub use commonty_storage::blobs::Blobs;
 
 /// The sessions of a `Blobs`' `put_source`, by a count of those given up:
 /// a session given up part way leaves every file sent in it unstored, so
@@ -191,6 +144,9 @@ pub struct Freed { pub left_trash: usize, pub originals: usize }
 
 // a month's tiles of one size: entry id and picture
 type Tiles = Vec<([u8; 32], Vec<u8>)>;
+
+// JSON has no "not a number": an entry with such a place would not read again
+fn on_earth(p: &core::Place) -> bool { p.lat.is_finite() && p.lon.is_finite() }
 
 const STATE: &str = "photos/state";
 fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
@@ -539,8 +495,8 @@ impl Photos {
 
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.
-    pub fn local(&self, name: &str) -> Option<Vec<u8>> { self.disk.get(&format!("local/{name}")) }
-    pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.put(&format!("local/{name}"), bytes) }
+    pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String> { self.disk.kept(&format!("local/{name}")) }
+    pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.keep(&format!("local/{name}"), bytes) }
 
     fn writable(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {
@@ -550,13 +506,13 @@ impl Photos {
     }
 
     /// Take the account's library from storage: entries changed since this
-    /// device last looked (conflicting copies: the later), albums, and every
+    /// device last looked (conflicting copies joined), albums, and every
     /// grid pack this device lacks. One that does not come, or does not
     /// read, stops nothing else: it stays as last seen, is counted in
     /// `unread`, and is tried again at the next refresh.
     pub fn refresh(&mut self, b: &dyn Blobs) -> Result<(), String> {
         let mut unread = 0;
-        let listed = b.list("photos/e/")?;
+        let listed = Self::folded(b, "photos/e/", joined::entry)?;
         let mut by_id: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (name, stamp) in &listed {
             // a name is "photos/e/<id>", or a conflict copy of it
@@ -583,7 +539,7 @@ impl Photos {
         for id in gone { self.lib.drop_entry(&id); }
         self.stamps.retain(|n, _| listed.iter().any(|(m, _)| m == n));
         let mut albums = BTreeMap::new();
-        for (name, _) in b.list("photos/a/")? {
+        for (name, _) in Self::folded(b, "photos/a/", joined::album)? {
             let id = name.trim_start_matches("photos/a/").to_string();
             match read_json::<core::Album>(b, &name) {
                 Ok(a) => { albums.insert(id, a); }
@@ -646,18 +602,48 @@ impl Photos {
         pack::ids(&head)
     }
 
-    fn write_entry(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64) -> Result<(), String> {
-        let item = self.lib.items.get_mut(&hex::encode(id)).ok_or("no such photo")?;
-        item.changed = now;
-        let item = item.clone();
-        // an entry is written only while its original is not marked to be
-        // freed (and is there): never lean on bytes that may be going
-        let kept_name = original(&item.content);
-        if b.get(&mark(&item.content)).is_ok() || !b.list(&kept_name)?.iter().any(|(n, _)| *n == kept_name) {
+    // the names under `prefix`, what two devices wrote apart joined first. A
+    // copy that cannot be joined now stays beside the other
+    fn folded(b: &dyn Blobs, prefix: &str, join: commonty_storage::merged::Join) -> Result<Vec<(String, String)>, String> {
+        let listed = b.list(prefix)?;
+        let copies: BTreeSet<&str> = listed.iter().filter_map(|(n, _)| n.split_once(" (conflict from ").map(|p| p.0)).collect();
+        if copies.is_empty() { return Ok(listed); }
+        for name in copies {
+            if let Err(e) = b.update(name, join, &mut |_| Ok(None)) { eprintln!("photos: {name} left as it is: {e}"); }
+        }
+        b.list(prefix)
+    }
+
+    // an entry is written only while its original is not marked to be
+    // freed (and is there): never lean on bytes that may be going
+    fn original_kept(b: &dyn Blobs, content: &str) -> Result<(), String> {
+        let kept_name = original(content);
+        if b.get(&mark(content)).is_ok() || !b.list(&kept_name)?.iter().any(|(n, _)| *n == kept_name) {
             return Err("this photo's original is no longer kept".into());
         }
-        let name = entry_name(id);
-        b.put(&name, &serde_json::to_vec(&item).map_err(|e| e.to_string())?)
+        Ok(())
+    }
+
+    // `mine`, made from `before`, over what is stored now, which another
+    // device may have changed since. The stored one as it then is
+    fn write_over<T: Serialize + serde::de::DeserializeOwned>(&self, b: &dyn Blobs, name: &str, join: commonty_storage::merged::Join, before: &T, mine: &T) -> Result<T, String> {
+        let json = |v: &T| serde_json::to_vec(v).map_err(|e| e.to_string());
+        let (before, mine) = (json(before)?, json(mine)?);
+        let wrote = b.update(name, join, &mut |now| {
+            let now = now.ok_or("another device removed it")?;
+            join(Some(&before), now, &mine).map(Some).ok_or_else(|| format!("{name} does not read, so it is left as it is"))
+        });
+        let bytes = match wrote {
+            Ok(v) => v.ok_or("another device removed it")?,
+            // it cannot be read now, but is what this device last read: `mine` is made from it
+            Err(e) => {
+                let seen = self.stamps.get(name);
+                if seen.is_none() || !b.list(name)?.iter().any(|(n, stamp)| n == name && Some(stamp) == seen) { return Err(e); }
+                b.put(name, &mine)?;
+                mine
+            }
+        };
+        serde_json::from_slice(&bytes).map_err(|e| e.to_string())
     }
 
     /// Uploads added together, as an import adds them (`make`, `place`,
@@ -738,8 +724,10 @@ impl Photos {
             let Ready { name, shared, item, grid } = r;
             let id = item.id;
             let month = month_of(&item);
-            if let Err(e) = self.lib.add(item) { out.push(Added::Failed(format!("{name}: {e}"))); continue; }
-            if let Err(e) = self.write_entry(b, &id, now) { self.lib.drop_entry(&id); out.push(Added::Failed(format!("{name}: {e}"))); continue; }
+            let item = Item { changed: now, place: item.place.clone().filter(on_earth), ..item };
+            if let Err(e) = self.lib.add(item.clone()) { out.push(Added::Failed(format!("{name}: {e}"))); continue; }
+            let wrote = Self::original_kept(b, &item.content).and_then(|_| b.put(&entry_name(&id), &serde_json::to_vec(&item).map_err(|e| e.to_string())?));
+            if let Err(e) = wrote { self.lib.drop_entry(&id); out.push(Added::Failed(format!("{name}: {e}"))); continue; }
             if let Some((g, g2)) = grid {
                 tiles.entry((Size::Grid.name(), month)).or_default().push((id, g));
                 tiles.entry((Size::Grid2x.name(), month)).or_default().push((id, g2));
@@ -1113,17 +1101,35 @@ impl Photos {
         Self::writable(b)?;
         let before = self.lib.get(id).cloned().ok_or("no such photo")?;
         f(&mut self.lib)?;
-        if let Err(e) = self.write_entry(b, id, now) { self.lib.take(before); return Err(e); }
+        let mut mine = self.lib.get(id).cloned().ok_or("no such photo")?;
+        // later than what it was made from, whatever this device's clock says
+        mine.changed = now.max(before.changed.saturating_add(1));
+        mine.place = mine.place.filter(on_earth);
+        let wrote = Self::original_kept(b, &mine.content).and_then(|_| self.write_over(b, &entry_name(id), joined::entry, &before, &mine));
+        match wrote {
+            Ok(item) => self.lib.take(item),
+            Err(e) => { self.lib.take(before); return Err(e); }
+        }
         self.save()
     }
 
     pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
         Self::writable(b)?;
+        let before = self.lib.albums.get(album).cloned();
         f(&mut self.lib)?;
-        match self.lib.albums.get(album) {
-            Some(a) => b.put(&album_name(album), &serde_json::to_vec(a).map_err(|e| e.to_string())?)?,
-            None => b.delete(&album_name(album))?,
+        let name = album_name(album);
+        let wrote = match (&before, self.lib.albums.get(album)) {
+            (Some(before), Some(mine)) => self.write_over(b, &name, joined::album, before, mine).map(Some),
+            (None, Some(mine)) => serde_json::to_vec(mine).map_err(|e| e.to_string()).and_then(|x| b.put(&name, &x)).map(|_| Some(mine.clone())),
+            (_, None) => b.delete(&name).map(|_| None),
+        };
+        // what is shown is what is stored: a change not written is taken back
+        let failed = wrote.as_ref().err().cloned();
+        match wrote.unwrap_or(before) {
+            Some(a) => { self.lib.albums.insert(album.to_string(), a); }
+            None => { self.lib.albums.remove(album); }
         }
+        if let Some(e) = failed { return Err(e); }
         self.save()
     }
 

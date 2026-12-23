@@ -16,6 +16,12 @@ on:
         description: the commit the change is measured against (the merge queue's runs)
         required: false
         default: ""
+      # a run by hand that sees every job to its end; never a queue run's
+      keep_going:
+        description: one failed job stops nothing (runs by hand outside queue/ only)
+        type: boolean
+        required: false
+        default: false
   # once a day, the Macs' caches and bundles: main asks for no Mac on a tree
   # the queue proved, so this is where they are built between releases
   # (docs/design/ci.md). 01:30 UTC, outside the release train's 04:15 to
@@ -88,11 +94,30 @@ jobs:
       contents: read
       actions: read
     steps:
+      # a run's base is a full commit id or none (the merge queue's, or a full
+      # run by hand); anything else is refused, never measured against
+      - name: The base, a full commit id or none
+        env:
+          BASE_IN: ${{ inputs.base }}
+        run: |
+          if [ -n "$BASE_IN" ] && ! [[ "$BASE_IN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::base must be a full commit id, not $BASE_IN"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      # no icon but the ones app/logo makes, and Tauri's default nowhere
+      - name: The icons
+        run: python3 -B app/logo/scan.py
+      # every crate's api.txt is its public API as the code has it
+      # (docs/design/ci.md, Units and their promises)
       - name: Each unit's promised API
         run: python3 -B .github/api.py --check
       # a merge queue run's changes against the main it is built on;
@@ -164,6 +189,9 @@ jobs:
           PLATFORMS_PROVEN: ${{ steps.proven.outputs.platforms_proven }}
           ANDROID_PROVEN: ${{ steps.proven.outputs.android_proven }}
           OFF_MAIN: ${{ github.ref != 'refs/heads/main' }}
+          # main's builds of the caches run no test; a full run by hand (a
+          # dispatch on main with no base) runs every one
+          TESTS: ${{ !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) }}
           APP_TAG: ${{ startsWith(github.ref, 'refs/tags/app-v') }}
           DISPATCH: ${{ (github.event_name == 'workflow_dispatch' && inputs.base == '') || github.event_name == 'schedule' }}
           QUEUE: ${{ github.event_name == 'workflow_dispatch' && inputs.base != '' }}
@@ -178,11 +206,12 @@ jobs:
             # section is to be walked
             echo "run_linux=$(both "$(both "$APP" "$([ -n "$UNITS" ] && echo true || echo false)")" "$(unproven "$LINUX_PROVEN")")"
             # the walk is a test: never on main, which only builds the caches
-            echo "run_walk=$(both "$(both "$(both "$APP" "$WALK")" "$(unproven "$WALK_PROVEN")")" "$OFF_MAIN")"
+            echo "run_walk=$(both "$(both "$(both "$APP" "$WALK")" "$(unproven "$WALK_PROVEN")")" "$TESTS")"
             echo "run_platforms=$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")"
             # Windows' lint is a test: never on main
-            echo "run_lint=$(both "$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")" "$OFF_MAIN")"
-            echo "run_android=$(both "$ANDROID" "$([ "$ANDROID_PROVEN" = true ] && echo false || echo true)")"
+            echo "run_lint=$(both "$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")" "$TESTS")"
+            # a full run by hand leaves out nothing, not even a proven Android
+            echo "run_android=$(both "$ANDROID" "$([ "$ANDROID_PROVEN" = true ] && [ "$DISPATCH" != true ] && echo false || echo true)")"
             # a change to the packaging bundles Linux's for linux-clean in the
             # queue's run of it, the one run a pull request gets
             if [ "$APP_TAG" = true ] || [ "$DISPATCH" = true ] || { [ "$QUEUE" = true ] && [ "$PACKAGING" = true ]; }; then
@@ -220,6 +249,7 @@ jobs:
           NEED_ANDROID: ${{ needs.changes.outputs.android }}
           NEED_PACKAGING: ${{ needs.changes.outputs.packaging }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
+          NO_TEST: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) }}
         run: |
           fail=0
           if [ "$CHANGES" != success ]; then echo "::error::changes: $CHANGES"; fail=1; fi
@@ -238,7 +268,7 @@ jobs:
           check "windows lint" "$LINT" "$RUN_LINT"
           check android "$ANDROID" "$RUN_ANDROID"
           check bundle "$BUNDLE" "$RUN_BUNDLE"
-          check linux-clean "$LINUX_CLEAN" "$([ "$MAIN" = true ] && echo false || echo "$RUN_BUNDLE")"
+          check linux-clean "$LINUX_CLEAN" "$([ "$NO_TEST" = true ] && echo false || echo "$RUN_BUNDLE")"
           if [ "$MAIN" = true ]; then
             for need in "app:$NEED_APP" "platforms:$NEED_PLATFORMS" "android:$NEED_ANDROID" "packaging:$NEED_PACKAGING"; do
               if [ "${need#*:}" != true ]; then echo "::error::a push to main must run everything, and ${need%%:*} was left out"; fail=1; fi
@@ -330,7 +360,9 @@ jobs:
   # This job builds nothing
   stop:
     needs: changes
-    if: github.ref != 'refs/heads/main'
+    # nor in a run by hand that asked to see every job (keep_going), outside
+    # the merge queue's branches
+    if: github.ref != 'refs/heads/main' && !(inputs.keep_going && !startsWith(github.ref, 'refs/heads/queue/'))
     runs-on: ubuntu-24.04
     permissions:
       actions: write
@@ -351,11 +383,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_linux == 'true'
     env:
-      MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}
+      MODE: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && 'cache' || 'test' }}
       # cache mode builds what the tests build, the same commands, and runs nothing
-      NORUN: ${{ github.ref == 'refs/heads/main' && '--no-run' || '' }}
+      NORUN: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '--no-run' || '' }}
       # clippy's findings fail a queue run; on main it only builds for the cache
-      DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}
+      DENY: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '' || '-D warnings' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     defaults:
@@ -363,10 +395,15 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       # main's build, our crates included, written after every merge and
       # read by every run (.github/actions/cargo-cache): a change rebuilds
       # only the crates it touches. The walk reads this job's cache too
@@ -375,10 +412,10 @@ jobs:
           job: linux-test
       - name: Linux libraries, a software TPM and a keyring for the tests
         if: env.CARGO_CACHE_FRESH != 'true'
-        run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
-          # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools
+        uses: ./.github/actions/apt
+        with:
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables
+          save: "true"
       # the units this change tests (.github/units.py): every one on main
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'
@@ -401,6 +438,26 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/.github/app-build.sh"
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+      # Passwords' contract test drives the real Bitwarden command line
+      # client: Bitwarden's standalone build at the version
+      # core/passwords/clients.toml pins, checked against its pinned sha256
+      # before it runs (no npm dependency tree to trust)
+      - name: The pinned Bitwarden command line client
+        if: env.CARGO_CACHE_FRESH != 'true' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && contains(needs.changes.outputs.units, 'commonty-passwords')
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          pins="$GITHUB_WORKSPACE/core/passwords/clients.toml"
+          url=$(sed -n '/^\[cli\]/,/^\[/s/^url = "\(.*\)"/\1/p' "$pins")
+          want=$(sed -n '/^\[cli\]/,/^\[/s/^sha256 = "\(.*\)"/\1/p' "$pins")
+          dir="$RUNNER_TEMP/bw"
+          mkdir -p "$dir"
+          curl -sfL -o "$dir/bw.zip" "$url"
+          echo "$want  $dir/bw.zip" | sha256sum -c -
+          unzip -q "$dir/bw.zip" -d "$dir"
+          chmod +x "$dir/bw"
+          echo "COMMONTY_BW=$dir/bw" >> "$GITHUB_ENV"
       - name: The tests, built
         if: env.CARGO_CACHE_FRESH != 'true'
         timeout-minutes: 45
@@ -408,16 +465,15 @@ jobs:
         env:
           UNITS: ${{ needs.changes.outputs.units }}
         run: |
-          p=(); keystore=; device=
+          p=(); keystore=
           for u in $UNITS; do
             case $u in
               commonty-app-keystore) keystore=1 ;;
-              *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
+              *) p+=(-p "$u") ;;
             esac
           done
           if [ ${#p[@]} -gt 0 ]; then cargo test --no-run "${p[@]}"; fi
           if [ -n "$keystore" ]; then cargo test --no-run -p commonty-app-keystore; fi
-          if [ -n "$device" ]; then cargo test --no-run -p commonty-app-device; fi
       # everything is built: saved now, so a test that fails, or a run that is
       # cancelled while the tests run, still leaves main its cache
       - uses: ./.github/actions/cargo-cache
@@ -438,6 +494,8 @@ jobs:
           # and their walls refusing another user (sudo -u nobody): required here
           COMMONTY_TRUST_TEST: "1"
           COMMONTY_OTHER_USER: "1"
+          # Passwords' contract test against the pinned Bitwarden command line: required here
+          COMMONTY_CLI_TEST: "1"
         run: |
           export NODE COMMONTY_MAIL_WORKER="$GITHUB_WORKSPACE/workers/mail"
           NODE=$(command -v node)
@@ -448,10 +506,14 @@ jobs:
               *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
             esac
           done
-          if [ ${#p[@]} -gt 0 ]; then cargo test $NORUN "${p[@]}" -- --skip e2e_recovery; fi
+          # several test binaries at a time, not one after another
+          if [ ${#p[@]} -gt 0 ]; then python3 -B .github/test-run.py $NORUN "${p[@]}" -- --skip e2e_recovery; fi
           if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore; fi
-          # getting back in with the device keys in software TPMs of its own
-          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-device e2e_recovery; fi
+          # getting back in with the device keys in software TPMs of its own:
+          # the same packages as above, so the same features and nothing built
+          # again (-p commonty-app-device alone rebuilt 186 third-party crates);
+          # the filter matches no other library's tests
+          if [ -n "$device" ]; then sh keystore/test-session.sh cargo test $NORUN "${p[@]}" --lib e2e_recovery; fi
 
   # The window, loaded and driven (the walk), beside Linux's tests, its
   # sections over up to three machines at once (.github/walk-shards.py). It reads
@@ -466,7 +528,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.walk_shards) }}
     env:
-      MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}
+      MODE: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && 'cache' || 'test' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
@@ -475,20 +537,26 @@ jobs:
     steps:
       - if: env.MODE == 'test'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        if: env.MODE == 'test'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - if: env.MODE == 'test'
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+      - if: env.MODE == 'test'
+        uses: ./.github/actions/cargo-unify
       - if: env.MODE == 'test'
         uses: ./.github/actions/cargo-cache
         with:
           job: linux-test
       - name: Linux libraries, a software TPM and a keyring for the window
         if: env.MODE == 'test'
-        run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
-          # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
+        uses: ./.github/actions/apt
+        with:
+          packages: ${{ env.LINUX_DEPS }} ${{ env.LINUX_MEDIA }} ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb
       # the commands Developer settings puts beside the app
       # (check-native-ui.sh finds them next to it); the walk's git world
       # pushes with stock git, which finds git-remote-commonty on PATH,
@@ -578,10 +646,10 @@ jobs:
     if: >-
       !cancelled() && needs.changes.outputs.run_platforms == 'true' && needs.mac-window.result != 'failure'
     env:
-      MODE: ${{ github.ref == 'refs/heads/main' && 'cache' || 'test' }}
-      NORUN: ${{ github.ref == 'refs/heads/main' && '--no-run' || '' }}
+      MODE: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && 'cache' || 'test' }}
+      NORUN: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '--no-run' || '' }}
       # clippy's findings fail a queue run; on main it only builds for the cache
-      DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}
+      DENY: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '' || '-D warnings' }}
     strategy:
       fail-fast: false
       matrix:
@@ -596,10 +664,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       # each system's own, from main (.github/actions/cargo-cache)
       - uses: ./.github/actions/cargo-cache
         with:
@@ -613,7 +686,7 @@ jobs:
         env:
           APP_UNITS: ${{ needs.changes.outputs.app_units }}
         run: |
-          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-music commonty-app-mail commonty-app-git commonty-app-computers commonty-app-games commonty-app-updater commonty-app commonty-loopback"
+          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-pages commonty-app-music commonty-app-mail commonty-app-git commonty-app-computers commonty-app-passwords commonty-app-games commonty-app-updater commonty-app commonty-loopback commonty-passwords"
           echo "units=${APP_UNITS:-$all}" >> "$GITHUB_OUTPUT"
       # each system's own code linted: Windows' in a job of its own
       # (platforms-lint), so it does not add to the tests' time; the two Macs
@@ -679,10 +752,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
           job: platforms
@@ -692,7 +770,7 @@ jobs:
         env:
           APP_UNITS: ${{ needs.changes.outputs.app_units }}
         run: |
-          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-mail commonty-app-git commonty-app-computers commonty-app-games commonty-app-updater commonty-app commonty-loopback"
+          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-pages commonty-app-mail commonty-app-git commonty-app-computers commonty-app-passwords commonty-app-games commonty-app-updater commonty-app commonty-loopback commonty-passwords"
           echo "units=${APP_UNITS:-$all}" >> "$GITHUB_OUTPUT"
       - name: Clippy, the app's units
         timeout-minutes: 60
@@ -717,17 +795,22 @@ jobs:
     # the build, the link and the cache bigger
     env:
       # clippy's findings fail a queue run; on main it only builds for the cache
-      DENY: ${{ github.ref == 'refs/heads/main' && '' || '-D warnings' }}
+      DENY: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && '' || '-D warnings' }}
     defaults:
       run:
         working-directory: app
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
           targets: aarch64-linux-android
           components: clippy
+      - uses: ./.github/actions/cargo-unify
       - uses: ./.github/actions/cargo-cache
         with:
           job: android
@@ -749,8 +832,8 @@ jobs:
           # shellcheck disable=SC2086 # empty on main, two words elsewhere
           cargo clippy --no-deps --target aarch64-linux-android --lib \
             -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
-            -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-music -p commonty-app-mail \
-            -p commonty-app-git -p commonty-app-computers -p commonty-app-games -p commonty-app-updater -- $DENY
+            -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-music -p commonty-app-mail \
+            -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-games -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache
         with:
           job: android
@@ -786,6 +869,10 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -803,9 +890,8 @@ jobs:
       - name: Linux libraries
         if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'Linux')
         run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $LINUX_DEPS $LINUX_MEDIA
       # the oldest macOS the Apple-silicon build runs on, said rather than
       # left to the SDK: arm64's own floor, as the released 0.12 has
       # (.github/macos/minimum.py checks the bundle)
@@ -843,7 +929,7 @@ jobs:
       # Linux's: our three packages, never linuxdeploy's own AppImages
       # (appimage/tools) nor the trees they were packed from
       - name: One of each Linux package
-        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'Linux' && github.ref != 'refs/heads/main')
+        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'Linux' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')))
         working-directory: target/${{ env.PROFILE }}/bundle
         run: |
           for p in 'appimage/Commonty_*.AppImage' 'deb/Commonty_*.deb' 'rpm/Commonty-*.rpm'; do
@@ -862,7 +948,7 @@ jobs:
       # Info.plist's 10.13 and no binary newer than the system's floor, as
       # 0.12 shipped: a newer SDK or runner image never raises it unseen
       - name: The oldest macOS it runs on
-        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'macOS' && github.ref != 'refs/heads/main')
+        if: env.CARGO_CACHE_FRESH != 'true' && (runner.os == 'macOS' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')))
         working-directory: target/${{ env.PROFILE }}/bundle/macos
         env:
           FLOOR: ${{ matrix.platform == 'darwin-aarch64' && '11.0' || '10.13' }}
@@ -882,17 +968,21 @@ jobs:
     # said, not left to the default: GitHub skips a job without a condition
     # when any job before it was skipped, however far back (mac-window)
     # a test: never on main
-    if: ${{ !cancelled() && needs.bundle.result == 'success' && github.ref != 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.bundle.result == 'success' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: app-linux-x86_64
           path: bundle
       - name: Samples, made outside the containers
         run: |
-          bash "$GITHUB_WORKSPACE/.github/apt-update.sh" && sudo apt-get install -y ffmpeg
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" ffmpeg
           bash tests/photos/samples.sh ffmpeg samples
           ffmpeg -hide_banner -loglevel error -i samples/pixel-h264.mp4 -c copy -movflags +faststart samples/walk-pixel.mp4
           ffmpeg -hide_banner -loglevel error -i samples/iphone-hevc.mov -c copy -movflags +faststart samples/walk-iphone.mov

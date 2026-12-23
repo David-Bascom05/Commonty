@@ -18,10 +18,11 @@ crate::music: pub fn forget(device: &Device)
 crate::music: pub trait MusicExt
 crate::music: pub trait MusicExt :: fn music(&self, app: &tauri::AppHandle, action: &Value, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_art(&self, path: &str) -> Result<Vec<u8>, String>
-crate::music: pub trait MusicExt :: fn music_import_picked(&self, app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>
+crate::music: pub trait MusicExt :: fn music_import_picked(&self, _app: &tauri::AppHandle, picked: Vec<PathBuf>) -> Result<Value, String>
 crate::music: pub trait MusicExt :: fn music_import_state(&self) -> Value
 crate::music: pub trait MusicExt :: fn music_unlocked(&self) -> Result<(), String>
 crate::music_cast: impl Cast
+crate::music_cast: impl Cast :: pub fn lock(slot: &mut Option<Cast>)
 crate::music_cast: impl Cast :: pub fn pause(&self) -> Result<(), String>
 crate::music_cast: impl Cast :: pub fn play(&self) -> Result<(), String>
 crate::music_cast: impl Cast :: pub fn seek(&self, ms: u64) -> Result<(), String>

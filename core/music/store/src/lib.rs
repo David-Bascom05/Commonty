@@ -17,6 +17,8 @@
 //! In the person's own storage:
 //!   music/p/pl/<id>, music/p/marks/<space>, music/p/h/<device>/<month>,
 //!   music/p/queue, music/p/settings  (mine.rs)
+mod fingerprint;
+mod kept;
 pub mod mine;
 
 use commonty_music_core::access::{self, Rung};
@@ -25,9 +27,8 @@ use commonty_music_core::history::{self, Play};
 use commonty_music_core::names::{self, Kind, Library, Personal};
 use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
-use commonty_photos_core::{fingerprint, kept};
-use commonty_photos_store::cache::{Disk, Memory};
-pub use commonty_photos_store::Blobs;
+use commonty_storage::cache::{Disk, Memory};
+pub use commonty_storage::blobs::Blobs;
 use mine::{Item, Mark, Marks, Played, Playlist, Queue, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1242,8 +1243,14 @@ impl Music {
     /// and opening goes, and the cache key with them, so a copy of a part
     /// taken before never opens again.
     pub fn drop_cache(&mut self) -> Result<(), String> {
-        if let Ok(rd) = std::fs::read_dir(&self.parts_dir) {
-            for e in rd.flatten() { let _ = std::fs::remove_file(e.path()); }
+        // no folder is nothing to remove; one that cannot be read is said, and nothing else is dropped
+        match std::fs::read_dir(&self.parts_dir) {
+            Ok(rd) => for e in rd {
+                let path = e.map_err(|e| e.to_string())?.path();
+                std::fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("the cache's parts cannot be listed: {e}")),
         }
         let fresh = commonty_storage::crypto::random_bytes::<32>().map_err(|e| e.to_string())?;
         self.cache_key = fresh;

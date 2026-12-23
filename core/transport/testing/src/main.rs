@@ -9,6 +9,14 @@
 //   nat fetchp <seed> <box-seed> <addr-file> <spec-file> <cf-url>
 //   nat stranger|member|guest <spec-file>
 //   nat feed <box-seed> <addr-file> <relay-url> <cert.der> <cf-url> <rounds>
+//   nat copies <seed> <seeds,comma> <relay-url> <cert.der> <dir>
+// copies (tests/transport/copies, docs/design/addresses.md, Copies across
+// homes) is one box as the storage box runs its copies: it signs its record
+// and room, notes where the others' connections come from (homes), places a
+// stand-in public site ("site", answered on 127.0.0.1:8080 with the box's
+// name) from the book, beats to the other copy over the transport, and is a
+// front door on port 7495. The test carries the books between the boxes (in
+// <dir>/book.json out, <dir>/in.json in): no Worker, no controller.
 // The relay box (docs/design/transport.md, Members-only relay addresses)
 // asks its router to map the relay's ports, offers the relay it got, and
 // serves the fleet's boxes, members' devices by their chain (the users log
@@ -78,6 +86,7 @@ fn main() {
             println!("{o} {o}");
         }
         Some("guest") => as_guest(&rt, &args[1]),
+        Some("copies") => copies(&rt, &args[1..]),
         _ => eprintln!("nat relay|cf|box|fetch|relaybox|check|fetchp|stranger|member|guest ..."),
     }
 }
@@ -301,9 +310,10 @@ fn fetch(rt: &tokio::runtime::Runtime, a: &[String]) {
 
 // The owner's device on the other side of both NATs follows the owner's
 // space at the box (by the owner's key, which the box's read rule lets
-// follow) and writes `rounds` small index entries there; each write's
-// signal is timed from the write's start, so the time holds the write's way
-// there, the box storing it and the signal's way back
+// follow) while another device of the account writes `rounds` small index
+// entries there (a box does not tell a device of its own change); each
+// write's signal is timed from the write's start, so the time holds the
+// write's way there, the box storing it and the signal's way back
 fn feed(rt: &tokio::runtime::Runtime, a: &[String]) {
     use commonty_feed::follow::Space;
     use commonty_feed::{Event, Follower, FollowerConfig};
@@ -319,10 +329,12 @@ fn feed(rt: &tokio::runtime::Runtime, a: &[String]) {
     let spec = std::fs::read_to_string(addr_file).unwrap();
     let mut to = NodeAddr::parse(NodeKey(target_key), spec.trim()).unwrap();
     to.relays = vec![relay_url.clone()];
-    let remote = Arc::new(
-        RemoteStore::new(target_key, Arc::new(owner.clone()), vec![Route::Net(to.clone()), Route::Relay(cf.clone())]).with_link(link.clone()),
-    );
-    let space = Scoped::new(remote.clone() as Arc<dyn PieceStore>, &keys.owner());
+    let space_as = |signer: SigningKey| {
+        let remote = RemoteStore::new(target_key, Arc::new(signer), vec![Route::Net(to.clone()), Route::Relay(cf.clone())]).with_link(link.clone());
+        Scoped::new(Arc::new(remote) as Arc<dyn PieceStore>, &keys.owner())
+    };
+    space_as(owner.clone()).put(commonty_storage::account::ACCOUNT, &chain().encode()).unwrap();
+    let space = space_as(box_key(MEMBER_DEVICE));
     let prefix = format!("o/{}/", hex::encode(keys.owner()));
     let (tx, rx) = std::sync::mpsc::channel();
     let signer = owner.clone();
@@ -622,4 +634,113 @@ fn as_guest(rt: &tokio::runtime::Runtime, spec_file: &str) {
     rt.block_on(t.close());
     let bare = pinned_node(rt, &guest, Roster::new(), &spec, true, None);
     println!("bare guest online {}", rt.block_on(bare.online(Duration::from_secs(5))));
+}
+
+fn copies(rt: &tokio::runtime::Runtime, a: &[String]) {
+    use commonty_storage_net::copies::{Copies, CopiesConfig, FleetService, Site};
+    use commonty_storage_net::reach::{Book, Record};
+    let (seed, seeds, relay_url, cert, dir) = (&a[0], &a[1], &a[2], &a[3], std::path::PathBuf::from(&a[4]));
+    let key = box_key(seed);
+    let me = public(&key);
+    let all: Vec<(String, [u8; 32])> = seeds.split(',').map(|s| (format!("box{s}"), public(&box_key(s)))).collect();
+    let boxes = Roster::new();
+    boxes.replace(roster_of(&all));
+    let mut c = Config::new(key.to_bytes(), boxes.clone());
+    c.alpns = vec![commonty_storage_net::replica::ALPN.to_vec(), commonty_storage_net::front::ALPN.to_vec()];
+    c.relays = vec![relay_url.to_string()];
+    c.relay_roots = vec![std::fs::read(cert).unwrap()];
+    c.bind = vec![([0, 0, 0, 0], PORT).into(), (std::net::Ipv6Addr::UNSPECIFIED, PORT).into()];
+    let t = rt.block_on(IrohTransport::bind(c)).unwrap();
+    let online = rt.block_on(t.online(Duration::from_secs(10)));
+    std::thread::sleep(Duration::from_secs(2));
+    eprintln!("node {} online {online}: {}", t.key(), t.addr().spec());
+    let listed = Arc::new(commonty_storage_net::listed::Listed::new(
+        all.iter().map(|(n, k)| commonty_storage_net::arbiter::FleetBox { name: n.clone(), key: *k, at: 1, tpm_sig: None, addrs: vec![], relay: None }).collect(),
+    ));
+    let cfg = CopiesConfig {
+        fleet: vec![FleetService { name: "site".into(), want: 2, cpu_millis: 100, memory: 1 << 20, local: Some("127.0.0.1:8080".into()) }],
+        sites: vec![Site { hosts: vec!["*".into()], service: "site".into() }],
+        room: Some((4000, 8 << 30)),
+        front: Some("0.0.0.0:7495".into()),
+        ..CopiesConfig::default()
+    };
+    let copies = Copies::new(Arc::new(key.clone()), listed.clone(), cfg, vec![], Some(dir.clone()));
+    let observer = Arc::new(commonty_storage_net::observe::Observer::new(me));
+    let none: commonty_storage_net::replica::SignersOf = Arc::new(|_| None);
+    let replicas = commonty_storage_net::replica::Replicas::new(copies.clone(), t.clone(), none, Some(dir.clone()));
+    // the stand-in site: which box answered
+    let name = format!("served by box{seed}\n");
+    rt.spawn(async move {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:8080").await.unwrap();
+        loop {
+            let Ok((mut s, _)) = l.accept().await else { continue };
+            let name = name.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{name}", name.len()).as_bytes()).await;
+            });
+        }
+    });
+    // what comes in: where it came from noted (homes), then answered
+    {
+        let (t, copies, replicas, observer) = (t.clone(), copies.clone(), replicas.clone(), observer.clone());
+        rt.spawn(async move {
+            while let Some(conn) = t.accept().await {
+                if let commonty_transport::Path::Direct(at) = conn.path() {
+                    observer.note(conn.key().0, at, commonty_storage_net::wire::now());
+                }
+                if conn.alpn() == commonty_storage_net::front::ALPN {
+                    tokio::spawn(commonty_storage_net::front::answer(copies.clone(), conn));
+                } else {
+                    tokio::spawn(replicas.clone().answer(conn));
+                }
+            }
+        });
+    }
+    rt.spawn(replicas.clone().beat());
+    {
+        let (copies, t) = (copies.clone(), t.clone() as Arc<dyn Transport>);
+        rt.spawn(async move {
+            let l = tokio::net::TcpListener::bind("0.0.0.0:7495").await.unwrap();
+            commonty_storage_net::front::listen(l, copies, Some(t)).await
+        });
+    }
+    println!("copies box{seed} ready");
+    loop {
+        // this box's record: its direct addresses, signed
+        let at = commonty_storage_net::wire::now();
+        let addrs: Vec<String> = t.addr().direct.iter().map(|a| format!("udp://{a}")).collect();
+        let sig = ed25519_dalek::Signer::sign(&key, commonty_storage_net::arbiter::addrs_message(&me, at, &addrs).as_bytes()).to_bytes();
+        listed.take_own(Record { key: me, addrs, addrs_at: at, addrs_sig: Some(sig), relay: None, room: None });
+        listed.take_statements(observer.statements(at, &|m| ed25519_dalek::Signer::sign(&key, m).to_bytes()), vec![]);
+        // the others' books, as the test carried them
+        if let Ok(text) = std::fs::read(dir.join("in.json")) {
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&text) {
+                for b in v["books"].as_array().into_iter().flatten() {
+                    listed.take_book(Book::from_json(b, &[0; 32], at));
+                }
+            }
+        }
+        let run = copies.round();
+        let _ = std::fs::write(dir.join("book.json"), serde_json::to_vec(&listed.book().to_json()).unwrap());
+        let _ = std::fs::write(dir.join("runs.json"), serde_json::to_vec(&run).unwrap());
+        // a hello to every other box, so each sees where the others come from
+        let book = listed.book();
+        for (_, k) in all.iter().filter(|(_, k)| *k != me) {
+            let addr = commonty_storage_net::replica::addr_of(&book, k);
+            let t = t.clone();
+            rt.spawn(async move {
+                if let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(5), t.dial(&addr, commonty_storage_net::replica::ALPN)).await {
+                    if let Ok(mut s) = c.open().await {
+                        let _ = s.send.write_all(b"{\"service\":\"hello\"}").await;
+                        let _ = s.send.shutdown().await;
+                        let mut b = Vec::new();
+                        let _ = s.recv.read_to_end(&mut b).await;
+                    }
+                }
+            });
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
 }

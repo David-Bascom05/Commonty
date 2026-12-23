@@ -15,10 +15,20 @@ pub enum Protection {
     Established,
 }
 
+// whether some of a file's chunks have no place known yet (arrival.rs): its
+// device named it before sending it, as a shared catalog names every file and
+// only the places of chunks already stored
+fn coming(cat: &Catalog, content: &Hash) -> bool {
+    cat.manifests.get(content).is_some_and(|refs| refs.iter().any(|r| !cat.chunks.get(&r.id).is_some_and(|l| cat.bundles.contains_key(&l.bundle))))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct ProtectionStatus {
     pub established: bool,
     pub current_protected: bool,
+    /// files another device has listed and not finished sending: the rest is
+    /// protected without them, and they once they arrive
+    pub on_their_way: usize,
     pub pending: bool,
     pub granted_bytes:u64,
     pub charged_bytes:u64,
@@ -60,6 +70,11 @@ const HOMES_NAME: &str = "recovery/homes";
 const MOST_PIN_JUMP: u64 = 1 << 16;
 // the highest pin number this device ever took or made
 const PIN_FLOOR: &str = "recovery-homes-floor";
+
+// whether these are home pins at all, whoever signed them
+fn is_pins(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Homes>(bytes).is_ok()
+}
 
 fn home_message(h: &Homes) -> Result<Vec<u8>, Error> {
     let mut h = h.clone(); h.signature.clear();
@@ -188,7 +203,7 @@ impl Client {
     }
 
     fn recovery_assignment(&self,places:&[Place])->Result<Assignment,Error> {
-        let previous:Option<Assignment>=fs::read(self.dir.join("recovery-assignment")).ok()
+        let previous:Option<Assignment>=kept::read(&self.dir.join("recovery-assignment"))?
             .map(|b|serde_json::from_slice(&b).map_err(|_|Error::Corrupt("recovery assignment"))).transpose()?;
         if let Some(old)=&previous {old.verify(self.owner())?;}
         // Observed homes merge and split (homes.rs): a binding issued before
@@ -365,10 +380,14 @@ impl Client {
         // the newest pins another device of the owner made first, so none of
         // theirs is lost
         self.adopt_home_pins();
-        // pins whose signer was revoked are replaced, not built on
-        let mut pins = match fs::read(self.dir.join("recovery-homes")) {
-            Ok(bytes) => self.checked_pins(&bytes).unwrap_or_default(),
-            Err(_) => self.home_pins().unwrap_or_default(),
+        // pins whose signer was revoked are replaced, not built on; pins
+        // that do not read are neither
+        let mut pins = match kept::read(&self.dir.join("recovery-homes"))? {
+            Some(bytes) if !is_pins(&bytes) => {
+                return Err(Error::Refused("the list of your boxes' homes on this device is damaged, and no box gave it back yet: try again when your boxes are reached".into()));
+            }
+            Some(bytes) => self.checked_pins(&bytes).unwrap_or_default(),
+            None => self.home_pins().unwrap_or_default(),
         };
         pins.homes.insert(place, (region.into(), home.into()));
         self.keeps_protected_homes(&pins)?;
@@ -428,7 +447,7 @@ impl Client {
         let mut hostile = self.hostile_devices();
         hostile.extend(extra.iter().copied());
         self.adopt_home_pins();
-        let Ok(bytes) = fs::read(self.dir.join("recovery-homes")) else { return Ok(()) };
+        let Some(bytes) = kept::read(&self.dir.join("recovery-homes"))? else { return Ok(()) };
         if self.checked_pins(&bytes).is_some() {
             return Ok(());
         }
@@ -449,37 +468,32 @@ impl Client {
     // Once protection is established, no pins may move or drop a pinned
     // home: every place pinned now keeps its value. What is pinned now is
     // this device's pins as verified when taken, or the signed recovery
-    // assignment; either there but unreadable refuses, neither there (a
-    // device just recovered, nothing pinned yet) keeps nothing
+    // assignment. Pins that are damaged are judged by the assignment alone;
+    // either not read refuses, neither there (a device just recovered,
+    // nothing pinned yet) keeps nothing
     fn keeps_protected_homes(&self, new: &Homes) -> Result<(), Error> {
         if !self.protection_established() {
             return Ok(());
         }
         let refused = || Error::Refused("a protected home assignment cannot be silently changed; migrate its commitments first".into());
-        match fs::read(self.dir.join("recovery-homes")) {
-            Ok(bytes) => {
-                let old: Homes = serde_json::from_slice(&bytes).map_err(|_| refused())?;
-                if old.homes.iter().any(|(p, v)| new.homes.get(p) != Some(v)) {
-                    return Err(refused());
-                }
+        let pins = kept::read(&self.dir.join("recovery-homes")).map_err(|_| refused())?;
+        if let Some(old) = pins.as_ref().and_then(|b| serde_json::from_slice::<Homes>(b).ok()) {
+            if old.homes.iter().any(|(p, v)| new.homes.get(p) != Some(v)) {
+                return Err(refused());
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                // nothing pinned here yet (a device just recovered): nothing to keep
-                let bytes = match fs::read(self.dir.join("recovery-assignment")) {
-                    Ok(b) => b,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-                    Err(_) => return Err(refused()),
-                };
-                let assignment: Assignment = serde_json::from_slice(&bytes).map_err(|_| refused())?;
-                assignment.verify(self.owner()).map_err(|_| refused())?;
-                for b in &assignment.bindings {
-                    match new.homes.get(&b.place) {
-                        Some((region, home)) if hash64(region) == b.region && hash64(home) == b.home => {}
-                        _ => return Err(refused()),
-                    }
-                }
+            return Ok(());
+        }
+        let Some(bytes) = kept::read(&self.dir.join("recovery-assignment")).map_err(|_| refused())? else {
+            // nothing pinned here yet (a device just recovered): nothing to keep
+            return if pins.is_none() { Ok(()) } else { Err(refused()) };
+        };
+        let assignment: Assignment = serde_json::from_slice(&bytes).map_err(|_| refused())?;
+        assignment.verify(self.owner()).map_err(|_| refused())?;
+        for b in &assignment.bindings {
+            match new.homes.get(&b.place) {
+                Some((region, home)) if hash64(region) == b.region && hash64(home) == b.home => {}
+                _ => return Err(refused()),
             }
-            Err(_) => return Err(refused()),
         }
         Ok(())
     }
@@ -510,9 +524,18 @@ impl Client {
         // pins below the floor are a replay; the floor never takes part in
         // choosing which boxes are behind (only pins this device holds and
         // the account accepts are ever put)
-        let held = self.pinned_seq();
+        let local = match kept::read(&self.dir.join("recovery-homes")) {
+            Ok(l) => l,
+            // what this device holds is not known now: nothing takes its place
+            Err(e) => {
+                eprintln!("storage: this device's home pins not read, so left as they are: {e}");
+                return;
+            }
+        };
+        let held = local.as_ref().and_then(|b| self.checked_pins(b)).map_or(0, |h| h.seq);
         let floor = held.max(self.pin_floor());
-        let local = fs::read(self.dir.join("recovery-homes")).ok();
+        // damaged here: the boxes' copy of the very same pins mends it
+        let damaged = local.as_ref().is_some_and(|b| !is_pins(b));
         // held pins the account no longer accepts (their signer was revoked
         // elsewhere): accepted pins keeping every home they name are a way
         // back, whatever their number
@@ -526,7 +549,7 @@ impl Client {
                     if h.seq < held {
                         behind.push(*place);
                     }
-                    if (h.seq > floor || keeps_all(&h)) && newest.as_ref().is_none_or(|(n, _)| h.seq > n.seq) {
+                    if (h.seq > floor || (damaged && h.seq == floor) || keeps_all(&h)) && newest.as_ref().is_none_or(|(n, _)| h.seq > n.seq) {
                         newest = Some((h, b));
                     }
                 }
@@ -535,7 +558,8 @@ impl Client {
             }
         }
         if let Some((h, bytes)) = newest {
-            if let Err(e) = self.keeps_protected_homes(&h) {
+            let aside = local.as_ref().filter(|_| damaged).map(|b| kept::set_aside(&self.dir.join("recovery-homes"), b)).transpose();
+            if let Err(e) = self.keeps_protected_homes(&h).and_then(|_| Ok(aside?)) {
                 eprintln!("storage: newer home pins not taken: {e}");
                 return;
             }
@@ -621,6 +645,8 @@ impl Client {
     // and unknown writes wait as protected ones do. The chain kept only ever moves forward
     // (refresh_account, Account::replaces), so an older unmarked one never wins.
     pub fn protection_state(&self) -> Result<Protection, Error> {
+        // off: not asked of any box, so none away holds anything up
+        if !crate::protection::ON { return Ok(Protection::BestEffort); }
         if self.dir.join(POLICY).exists() { return Ok(Protection::Established); }
         if self.account.protected() {
             self.latch_local()?;
@@ -642,6 +668,15 @@ impl Client {
         Ok(if unknown && !(self.account_confirmed() && !self.account.links.is_empty()) { Protection::Unknown } else { Protection::BestEffort })
     }
 
+    /// For files that are not protected because the boxes are in too few
+    /// homes: in how many they are (one or two). None once protected, with
+    /// three homes, or before any box's home is known
+    pub fn homes_short(&self) -> Option<usize> {
+        if self.protection_established() { return None; }
+        let homes: BTreeSet<u64> = self.protection_places().ok()?.into_iter().filter(|p| p.up && p.home != 0).map(|p| p.home).collect();
+        (1..3).contains(&homes.len()).then_some(homes.len())
+    }
+
     // protected, or not known not to be: never best effort by mistake
     pub fn protection_established(&self) -> bool {
         !matches!(self.protection_state(), Ok(Protection::BestEffort))
@@ -655,6 +690,22 @@ impl Client {
             hash.update(&(bytes.len() as u64).to_le_bytes());hash.update(&bytes);
         }
         Ok(hash.finalize().to_hex().to_string())
+    }
+
+    /// Whether what this device has taken in is held as safely as the rest of
+    /// the account, so another service's copy of it (mail waiting in its
+    /// hold) may be let go: every bundle on the boxes and, for an account
+    /// that is protected, the recovery commitment over it verified. A box
+    /// that cannot say whether the account is protected, among boxes that
+    /// keep retention, counts as protected
+    pub fn holds_safely(&self) -> bool {
+        if self.waiting_uploads() > 0 { return false; }
+        let protected = (crate::protection::ON && self.account.protected()) || match self.protection_state() {
+            Ok(Protection::Established) => true,
+            Ok(Protection::BestEffort) => false,
+            _ => self.stores.values().any(|s| s.retention_capability().unwrap_or(false)),
+        };
+        !protected || { let s = self.protection_status(); s.current_protected && s.on_their_way == 0 }
     }
 
     pub fn protection_status(&self) -> ProtectionStatus {
@@ -672,10 +723,12 @@ impl Client {
                 _=>capacity_unavailable+=1,
             }
         }
-        ProtectionStatus { established, current_protected, pending: !current_protected,granted_bytes,charged_bytes,capacity_unavailable }
+        let on_their_way = self.cat.index.versions.iter().filter(|v| !v.deleted && coming(&self.cat, &v.content)).count();
+        ProtectionStatus { established, current_protected, on_their_way, pending: !current_protected || on_their_way > 0,granted_bytes,charged_bytes,capacity_unavailable }
     }
 
     pub(super) fn latch_local(&self) -> Result<(), Error> {
+        if !crate::protection::ON { return Ok(()); }
         if !self.dir.join(POLICY).exists() {atomic_write(&self.dir, POLICY, b"commonty home-loss policy v1\n", self.faults.as_deref())?;}
         Ok(())
     }
@@ -914,6 +967,13 @@ impl Client {
         for p in &mut eligible {
             p.up &= self.stores.get(&p.id).is_some_and(|s| s.retention_capability().unwrap_or(false));
         }
+        // where an earlier part of this move already put them
+        for (id, rec) in &mut snapshot.catalog.bundles {
+            let Some(now) = self.cat.bundles.get(id).and_then(|b| b.stripe.as_ref()) else { continue };
+            if rec.stripe.as_ref().is_some_and(|old| old.fingerprints == now.fingerprints && old.rev < now.rev) {
+                rec.stripe = Some(now.clone());
+            }
+        }
         let checked = self.check_recovery(snapshot, &eligible, true,true)?;
         for (id, holders) in checked.holders {
             let rec = snapshot.catalog.bundles.get(&id).unwrap().clone();
@@ -966,13 +1026,34 @@ impl Client {
             // again, and the next commit writes it back (storage-expiry)
             let keep=self.last_keep(st).0;
             let candidates:Vec<(u64,u64)>=eligible.iter().filter(|p|p.up && p.home!=0 && p.free>=size).map(|p|(p.id,p.home)).collect();
+            let spread=next_holders.clone();
             respect_let_go(&mut next_holders,keep.as_ref(),&candidates,&|piece,place|self.stores.get(&place).is_some_and(|s|crate::repair::good_piece(s.as_ref(),st,piece as u32).is_some()));
+            // but the spread wins over the old record: it may let go the very
+            // copy that now goes to another house, and the record signed below
+            // keeps that one, so its box does not drop it
+            if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){next_holders=spread;}
             if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){return Err(Error::Refused("retained encoding needs more independent capacity".into()));}
             let mut next=st.clone();next.rev=st.rev.checked_add(1).ok_or(Error::Corrupt("stripe revision exhausted"))?;
             next.holders=next_holders;next.sign(self.device.as_ref());
-            for holder in &next.holders {
-                // a verified copy already there is not written again
-                if holders.iter().any(|h|h.piece==holder.piece&&h.place==holder.place) {continue;}
+            // a verified copy already there (pinned, or written for another
+            // record of the same stripe) is not written again
+            let to_write:Vec<&Holder>=next.holders.iter().filter(|holder|
+                !holders.iter().any(|h|h.piece==holder.piece&&h.place==holder.place)
+                && crate::repair::good_piece(self.stores[&holder.place].as_ref(),st,holder.piece as u32).is_none()).collect();
+            // at least one group a commit, then no longer than a flush's
+            // budget: the rest with the next one, so a whole store is never
+            // moved at once
+            if !to_write.is_empty() {
+                match (self.respread_began, self.flush_budget) {
+                    (None, _) => self.respread_began = Some(std::time::Instant::now()),
+                    (Some(began), Some(budget)) if began.elapsed() >= budget => {
+                        self.respread_left = true;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            for holder in to_write {
                 let file=&files[holder.piece as usize];let name=piece_name(&id,st.k,st.m,holder.piece as u32);
                 eprintln!("commonty-storage: placing {name} again at place {} for home-loss spread",holder.place);
                 recovery::reserve_write(self.stores[&holder.place].as_ref(),&name,&file.file)?;
@@ -999,6 +1080,10 @@ impl Client {
             self.put_keep(&next,&kept,top.saturating_add(1),seen);
             self.set_stripe(&id,next.clone());
             snapshot.catalog.bundles.get_mut(&id).unwrap().stripe = Some(next);
+        }
+        if self.respread_left {
+            self.save()?;
+            return Err(Error::Refused("stored data is still being moved to other homes; the next flush goes on".into()));
         }
         Ok(())
     }
@@ -1150,6 +1235,8 @@ impl Client {
         crate::recovery::bounded_json(&existing,limit)?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{name}"),bytes,self.faults.as_deref())?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{own}"),&signed,self.faults.as_deref())?;
+        // the next flush commits it, whatever the last one said
+        let _=fs::remove_file(self.dir.join(crate::client::FLUSH_COMMITTED));
         // Other devices merge this device's archives only through its signed
         // manifest. Publishing is best effort: this device's own commits carry
         // the local copies regardless.
@@ -1211,7 +1298,7 @@ impl Client {
         Ok(found)
     }
     pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error> {
-        if self.account.links.is_empty(){return Ok(self.protection_status());}
+        if !crate::protection::ON || self.account.links.is_empty(){return Ok(self.protection_status());}
         // the account says so before anything is hashed or staged, so this
         // commit carries the marked account and the next rereads nothing
         self.mark_when_protecting()?;
@@ -1268,6 +1355,8 @@ impl Client {
     }
 
     fn commit_recovery_inner(&mut self) -> Result<ProtectionStatus, Error> {
+        self.respread_began = None;
+        self.respread_left = false;
         if self.account.links.is_empty() { return Ok(self.protection_status()); }
         self.cat.check_encoded_budget(recovery::MAX_METADATA)?;
         // unknown waits as protected does, but marks and latches nothing
@@ -1313,6 +1402,11 @@ impl Client {
             }
         }
         let mut snapshot = Snapshot { catalog:(*self.cat).clone(),ring:self.ring.clone(),account:self.account.clone(),auxiliary:self.recovery_auxiliary()? };
+        // a file listed by a device that has not finished sending it has
+        // nothing here to hold on to yet: the rest is committed without it,
+        // and it is covered by the commit after it arrives
+        let waiting: BTreeSet<Hash> = snapshot.catalog.index.versions.iter().filter(|v| !v.deleted && coming(&snapshot.catalog, &v.content)).map(|v| v.content).collect();
+        snapshot.catalog.index.versions.retain(|v| v.deleted || !waiting.contains(&v.content));
         if protect { self.repair_recovery(&mut snapshot,&places)?; }
         let current_state=snapshot_state(&snapshot)?;
         let existing=records.iter().find(|r|r.envelope.protected==protect && r.state==current_state).map(Record::bytes).transpose()?;
@@ -1616,8 +1710,16 @@ impl Client {
         run?;Ok(result)
     }
 
-    pub(super) fn verify_recovery_if_due(&self)->Result<(),Error> {
-        const WEEK:u64=7*86_400;
+    // The checks read stored data back, and after a week away all are due at
+    // once, when someone waits for the sync: one that took something in puts
+    // them off. Not for ever, where something new arrives every time: a check
+    // put off for longer than its limit then runs, one a sync, once what was
+    // taken in is told. The first sync after a gap is a person's catch-up and
+    // puts off still, unless five such have passed.
+    pub(super) fn verify_recovery_if_due(&self,took_in:bool)->Result<(),Error> {
+        if !crate::protection::ON {return Ok(());}
+        const DAY:u64=86_400;
+        const WEEK:u64=7*DAY;
         // A diagnostic failure stays visible but is retried at most hourly.
         // Wall clock only schedules work; it never authorizes reclamation.
         let due=|status:VerificationStatus,period| {
@@ -1627,16 +1729,40 @@ impl Client {
             retry_due && (status.last_success==0 || now<status.last_success || now-status.last_success>=period)
         };
         let mut failure=None;
-        if due(self.verification_record("recovery-ciphertext-verification"),86_400) {
-            if let Err(error)=self.verify_recovery_ciphertext(){failure=Some(error);}
-        }
-        if due(self.recovery_verification_status(),WEEK) {
-            if let Err(error)=self.verify_recovery_sample(16){failure=Some(error);}
-        }
-        if due(self.verification_record("recovery-synthetic-verification"),WEEK) {
-            if let Err(error)=self.verify_recovery_synthetic(){failure=Some(error);}
+        let checks=[("recovery-ciphertext-verification",DAY,DAY),("recovery-verification",WEEK,2*DAY),
+            ("recovery-synthetic-verification",WEEK,2*DAY)];
+        for (name,period,limit) in checks {
+            let put_off=self.dir.join(format!("{name}-put-off"));
+            let waiting=due(self.verification_record(name),period);
+            if waiting && took_in && !self.put_off_long_enough(&put_off,limit)? {continue;}
+            match fs::remove_file(&put_off) {
+                Err(e) if e.kind()!=std::io::ErrorKind::NotFound=>return Err(e.into()),
+                _=>{}
+            }
+            if !waiting {continue;}
+            let ran=match name {
+                "recovery-ciphertext-verification"=>self.verify_recovery_ciphertext().map(drop),
+                "recovery-verification"=>self.verify_recovery_sample(16).map(drop),
+                _=>self.verify_recovery_synthetic().map(drop),
+            };
+            if let Err(error)=ran {failure=Some(error);}
+            if took_in {break;}
         }
         match failure {Some(error)=>Err(error),None=>Ok(())}
+    }
+
+    // Notes that a sync put a check off: when the first one did, when the last
+    // did, and how many came more than an hour after the one before
+    fn put_off_long_enough(&self,note:&std::path::Path,limit:u64)->Result<bool,Error> {
+        let now=self.now();
+        // no note is no check put off yet; one that cannot be read is said
+        let old:Vec<u64>=crate::kept::read(note)?.map(|b|String::from_utf8_lossy(&b).split_whitespace().filter_map(|n|n.parse().ok()).collect()).unwrap_or_default();
+        let (since,last,gaps)=match old[..] {[since,last,gaps] if since<=now=>(since,last,gaps),_=>(now,now,0)};
+        let after_gap=now.saturating_sub(last)>3600;
+        let gaps=gaps+u64::from(after_gap);
+        if now-since>=limit && (!after_gap || gaps>=5) {return Ok(true);}
+        atomic_write(&self.dir,note.file_name().and_then(|n|n.to_str()).unwrap_or_default(),format!("{since} {now} {gaps}").as_bytes(),None)?;
+        Ok(false)
     }
 }
 
@@ -1721,6 +1847,7 @@ mod resource_tests {
     // a commit in the journal is never asked of the boxes again: every pass
     // asked every box for every commit, most of a device's catch-up
     // (storage-speed-net)
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn journaled_commits_are_not_read_from_the_boxes_again() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"journal").unwrap();
@@ -1737,6 +1864,7 @@ mod resource_tests {
         assert_eq!(reads,0,"journaled commits read from the boxes again");
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn signed_history_index_is_rebuilt_after_tampering_and_never_masks_scrub_corruption() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"index").unwrap();
@@ -1754,6 +1882,7 @@ mod resource_tests {
         assert!(!client.protection_status().current_protected);
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn plaintext_sampling_resumes_a_bounded_cycle_without_early_success() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"plaintext cursor").unwrap();
@@ -1764,6 +1893,7 @@ mod resource_tests {
         let second=client.verify_recovery_sample(40).unwrap();assert!(second.success);assert!(!second.pending);assert_eq!(second.checked_versions,8);assert_eq!(second.last_success,100);
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn ciphertext_scrub_resumes_without_reporting_partial_success() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"cursor").unwrap();
@@ -1805,17 +1935,18 @@ mod resource_tests {
         assert!(checked>75_000,"{checked} objects verified");
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn failed_verification_is_visible_without_retrying_each_sync() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"retry").unwrap();
         let mut stores=Vec::new();
         for i in 0..3 {let store=Arc::new(MemStore::retaining(256<<20));client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),store.clone());stores.push(store);}
         client.put("file",b"retained").unwrap();client.flush().unwrap();client.clock=Some(100);
-        client.verify_recovery_if_due().unwrap();
+        client.verify_recovery_if_due(false).unwrap();
         for store in &stores{store.offline.store(true,std::sync::atomic::Ordering::SeqCst);}
-        client.clock=Some(100+7*86400);assert!(client.verify_recovery_if_due().is_err());
+        client.clock=Some(100+7*86400);assert!(client.verify_recovery_if_due(false).is_err());
         let failed=client.recovery_verification_status();assert!(!failed.success);assert_eq!(failed.last_success,100);
-        client.clock=Some(101+7*86400);client.verify_recovery_if_due().unwrap();
+        client.clock=Some(101+7*86400);client.verify_recovery_if_due(false).unwrap();
         assert_eq!(client.recovery_verification_status().checked_at,failed.checked_at);
         assert!(!client.protection_status().current_protected);
     }

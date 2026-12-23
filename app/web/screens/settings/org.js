@@ -379,7 +379,9 @@ function fieldset(legend, ...children) {
 // `roles`: How much for everything is a role (a person new to it)
 function whatHow(v, { roles, at, rung, fixed }) {
   const things = v.things ?? [];
-  const startWhat = at === undefined ? "service" : at === "everything" ? "everything" : at.service ? "service" : "thing";
+  // a person new to a family starts as its members do: a member, of everything
+  const member = roles && v.kind === "family" && v.can.roles.includes("member");
+  const startWhat = at === undefined ? (member ? "everything" : "service") : at === "everything" ? "everything" : at.service ? "service" : "thing";
   let what = startWhat;
   let service = at?.service ?? "git";
   let how = rung ?? (roles && startWhat === "everything" ? "member" : "write");
@@ -521,7 +523,7 @@ const orgFound = {
   sub: true,
   render(p) {
     const kind = p.kind === "family" ? "family" : "work";
-    const name = el("c-field", { id: "org-name", label: "Name", placeholder: kind === "family" ? "bascoms" : "acme", autofocus: true });
+    const name = el("c-field", { id: "org-name", label: "Name", placeholder: kind === "family" ? "ourfamily" : "acme", autofocus: true });
     return flow({ label: "Organisations", go: () => go("settings", { tab: "orgs" }) }, kind === "family" ? "New family" : "New organisation", form(async () => {
       const v = await invoke("org", { action: { do: "found", name: name.value.trim().toLowerCase(), kind } });
       views.set(v.id, v);

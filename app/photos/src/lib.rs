@@ -16,9 +16,9 @@ pub mod photos_mend;
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
+use commonty_app_device::sitting::Sitting;
 use commonty_storage::client::Client;
 use prelude::*;
-use std::path::Path;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -33,15 +33,11 @@ pub mod prelude {
 struct Photos;
 
 impl Service for Photos {
-    fn keep_keys(&self, dir: &Path, client: &Client, epoch: u64) {
-        photos::keep_keys(dir, client, epoch);
+    fn keep_keys(&self, sitting: &Sitting, client: &Client) {
+        photos::keep_keys(sitting, client);
     }
-    fn forget_keys(&self, dir: &Path) {
-        photos::forget_keys(dir);
-    }
-    fn forget(&self, device: &Device) {
-        photos::forget(device);
-    }
+    // all it holds is in the device's memory (sitting.rs)
+    fn forget(&self, _: &Device, _: u64) {}
     fn held(&self, device: &Device) -> u64 {
         photos::recent_held(device)
     }
@@ -52,6 +48,15 @@ impl Service for Photos {
         device.photos_backup_pass(commonty_app_device::device::now() as i64);
         // dates and pictures an earlier version left out (photos_mend.rs)
         device.photos_mend();
+        // what arrived while the library was not being watched
+        if photos::used_here(device) {
+            photos::read_again(device);
+        }
+    }
+    fn synced(&self, device: &Device, services: &std::collections::BTreeSet<&'static str>) {
+        if services.contains("photos") {
+            photos::read_again(device);
+        }
     }
     fn shared_changed(&self, device: &Device, ns: &Namespace) -> Option<Result<(), String>> {
         // an album read again into Photos' cache
@@ -63,6 +68,7 @@ impl Service for Photos {
 struct Map;
 
 impl Service for Map {
+    fn forget(&self, _: &Device, _: u64) {}
     fn held(&self, device: &Device) -> u64 {
         map::held(device)
     }

@@ -174,6 +174,18 @@ function docs() {
   toc[0].classList.add("on");
 }
 
+// /add#<code>: a signed-in device's code, read by a camera app where
+// Commonty did not open it itself. The code stays in the page: it is handed
+// to the installed app, and only if it looks like a code
+function add() {
+  const open = document.querySelector("[data-open]");
+  const code = location.hash.slice(1);
+  if (!open || !/^[0-9A-Za-z-]{16,40}$/.test(code)) return;
+  open.href = `commonty://add#${code}`;
+  open.hidden = false;
+}
+
 home();
 download();
 docs();
+add();

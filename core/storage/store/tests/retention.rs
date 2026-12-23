@@ -1,6 +1,7 @@
 use commonty_storage::boxes::{DirStore, Faults, PieceStore};
 use std::sync::Arc;
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn overwritten_and_deleted_values_remain_recoverable_without_delete_capture() {
     let dir = tempfile::tempdir().unwrap();
@@ -20,6 +21,7 @@ fn overwritten_and_deleted_values_remain_recoverable_without_delete_capture() {
     }
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn reopening_a_legacy_store_preserves_existing_values_before_mutation() {
     let dir = tempfile::tempdir().unwrap();
@@ -33,6 +35,7 @@ fn reopening_a_legacy_store_preserves_existing_values_before_mutation() {
     assert_eq!(store.read_retained(&records[0].name, &records[0].digest).unwrap(), b"legacy catalog");
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn values_from_an_old_writer_after_bootstrap_are_captured_before_mutation() {
     let dir = tempfile::tempdir().unwrap();
@@ -49,6 +52,7 @@ fn values_from_an_old_writer_after_bootstrap_are_captured_before_mutation() {
     assert!(values.contains(&b"new".to_vec()));
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 #[cfg(unix)]
 fn separate_writable_handles_preserve_each_accepted_value() {
@@ -63,6 +67,7 @@ fn separate_writable_handles_preserve_each_accepted_value() {
     assert!(a.list("tmp/").unwrap().is_empty());
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 #[cfg(unix)]
 fn concurrent_creates_use_one_stable_writer_lock() {
@@ -85,6 +90,7 @@ fn concurrent_creates_use_one_stable_writer_lock() {
     assert_eq!(DirStore::reading(dir.path()).unwrap().retained_versions().unwrap().len(), 8);
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn recovery_source_is_read_only_and_export_cannot_overwrite_or_write_inside_it() {
     let source = tempfile::tempdir().unwrap();
@@ -117,6 +123,7 @@ fn reading_authority_identity_needs_no_writable_marker() {
     assert!(!source.path().join("commonty-box").exists());
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn every_write_interruption_preserves_old_recovery_and_success_has_new_recovery() {
     let mut completed = false;
@@ -144,6 +151,7 @@ fn every_write_interruption_preserves_old_recovery_and_success_has_new_recovery(
     assert!(completed, "write did not complete within fault sweep");
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn every_new_name_interruption_leaves_previous_recovery_enumerable() {
     let mut completed = false;
@@ -175,6 +183,7 @@ fn every_new_name_interruption_leaves_previous_recovery_enumerable() {
     assert!(completed, "new-name write did not complete within fault sweep");
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn missing_mapping_for_a_committed_reference_is_reported_as_corruption() {
     let dir = tempfile::tempdir().unwrap();
@@ -188,6 +197,7 @@ fn missing_mapping_for_a_committed_reference_is_reported_as_corruption() {
 }
 
 #[cfg(unix)]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn live_names_and_retained_versions_share_payload_storage() {
     use std::os::unix::fs::MetadataExt;
@@ -220,6 +230,7 @@ fn ordinary_names_cannot_follow_a_symlink_into_retained_storage() {
     assert!(store.list("alias/").is_err());
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn authority_pins_signed_recovery_dependencies_and_receipts_survive_restart() {
     use commonty_storage::{Client, boxes::MemStore, recovery, recovery_certificate::Receipt, retention_rpc::{Client as RpcClient,Disk,Op}};
@@ -281,6 +292,7 @@ fn authority_pins_signed_recovery_dependencies_and_receipts_survive_restart() {
 
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn authority_serializes_capacity_promises_and_refuses_reserve_consumption() {
     use commonty_storage::retention_rpc::{Client as RpcClient,Disk,Op};

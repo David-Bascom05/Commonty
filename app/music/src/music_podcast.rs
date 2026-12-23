@@ -138,6 +138,13 @@ pub(crate) fn register_station(name: &str, mime: Option<&str>, url: &str, allow_
     Ok(TrackRef::new(SPACE, &id))
 }
 
+/// Locked: no episode stays open for the player, which was told to drop its queue
+pub(crate) fn forget() {
+    playing().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    sources().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    stations().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 fn sources() -> &'static Mutex<HashMap<String, Arc<Remote>>> {
     static S: OnceLock<Mutex<HashMap<String, Arc<Remote>>>> = OnceLock::new();
     S.get_or_init(Default::default)
