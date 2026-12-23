@@ -28,6 +28,7 @@ crate: pub mod remote
 crate: pub mod removed
 crate: pub mod replica
 crate: pub mod resource
+crate: pub mod roots
 crate: pub mod server
 crate: pub mod service
 crate: pub mod shared
@@ -762,7 +763,6 @@ crate::removed: impl UsersLog :: pub fn set_copy(&self, c: std::sync::Arc<dyn co
 crate::removed: pub const FILE: &str
 crate::removed: pub const GRACE: u64
 crate::removed: pub const LOG_EVERY: u64
-crate::removed: pub const PROVISIONAL: u64
 crate::removed: pub const RETRY: u64
 crate::removed: pub const ROOTS_FROM_COPY: u64
 crate::removed: pub struct PurgeDecision
@@ -817,6 +817,40 @@ crate::resource: pub fn per_server() -> Budget
 crate::resource: pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
 crate::resource: pub fn repair_rounds() -> Arc<Semaphore>
 crate::resource: pub type PeerObservation = (Option<u64>, Option<Vec<(u64, u64, u64, bool)>>)
+crate::roots: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Word
+crate::roots: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Word :: Absent
+crate::roots: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Word :: Root(Key)
+crate::roots: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Word :: Unread
+crate::roots: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Book
+crate::roots: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Known
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Disk
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Disk :: Bytes(Vec<u8>)
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Disk :: Damaged
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Disk :: Nothing
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Disk :: Unreadable
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Files
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Files :: pub gone: Disk
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Files :: pub held: Disk
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Files :: pub ours: Disk
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Lists
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Lists :: pub gone: Vec<u8>
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Lists :: pub held: Vec<u8>
+crate::roots: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Lists :: pub ours: Vec<u8>
+crate::roots: impl Book
+crate::roots: impl Book :: pub fn gone(&self, name: &Key, root: &Key) -> bool
+crate::roots: impl Book :: pub fn heard(&mut self, table: BTreeMap<Key, Key>, files: impl FnOnce() -> Files) -> Option<Lists>
+crate::roots: impl Book :: pub fn kept(&mut self)
+crate::roots: impl Book :: pub fn member(&self, name: &Key) -> bool
+crate::roots: impl Book :: pub fn members(&self) -> Vec<Key>
+crate::roots: impl Book :: pub fn owed(&self) -> bool
+crate::roots: impl Book :: pub fn read_since_start(&self) -> bool
+crate::roots: impl Book :: pub fn refuses(&self, name: &Key, root: &Key) -> bool
+crate::roots: impl Book :: pub fn root(&self, name: &Key) -> Word
+crate::roots: impl Book :: pub fn start(files: &Files) -> Book
+crate::roots: impl Files
+crate::roots: impl Files :: pub const NONE: Files
+crate::roots: impl Known
+crate::roots: pub fn rows(bytes: &[u8]) -> Option<Vec<(bool, Key, Key)>>
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Answer
 crate::server: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum JoinPart :: Boxes
