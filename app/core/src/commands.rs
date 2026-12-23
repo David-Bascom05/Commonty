@@ -13,6 +13,7 @@ pub const COMMANDS: &[&str] = &[
     "open_thing",
     "unlock",
     "lock",
+    "lock_drawn",
     "activity",
     "sign_in",
     "manage",

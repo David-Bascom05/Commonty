@@ -33,6 +33,13 @@ pub fn on() -> bool {
     ON.load(Ordering::SeqCst)
 }
 
+// cover.rs came to starting the app again: in this test it only says so
+static RESTARTS: AtomicBool = AtomicBool::new(false);
+pub fn restarts() -> bool {
+    if on() { RESTARTS.store(true, Ordering::SeqCst); }
+    on()
+}
+
 pub fn seen_status() {
     LOADED.store(true, Ordering::SeqCst);
 }
@@ -63,6 +70,8 @@ fn fail(why: String) -> ! {
 /// unlock adds this device's own key, kept in a file store with the PIN),
 /// and the account it belongs to, by name only (no users service is asked)
 pub fn device(dir: &Path) -> Device {
+    #[cfg(target_os = "linux")]
+    let _ = LOGIN.set(login::Login::new().unwrap_or_else(|e| fail(format!("no login service on the test's bus: {e}"))));
     use commonty_storage::client::Client;
     use commonty_storage::keys::Keys;
     let storage = dir.join(commonty_app_device::device::STORAGE);
@@ -303,7 +312,183 @@ pub fn run(app: tauri::AppHandle) {
     });
 }
 
+// The computer's login service as the app hears it (oslock.rs), on this
+// test's own bus: a session that locks, and a computer that goes to sleep
+#[cfg(target_os = "linux")]
+mod login {
+    use zbus::{blocking::{connection, Connection}, interface, object_server::SignalEmitter, zvariant::OwnedObjectPath};
+
+    const AT: &str = "/org/freedesktop/login1";
+    const SESSION: &str = "/org/freedesktop/login1/session/_31";
+
+    struct Manager;
+    #[interface(name = "org.freedesktop.login1.Manager")]
+    impl Manager {
+        #[zbus(name = "GetSessionByPID")]
+        fn session(&self, _pid: u32) -> OwnedObjectPath { OwnedObjectPath::try_from(SESSION).unwrap_or_default() }
+        #[zbus(signal)]
+        async fn prepare_for_sleep(e: &SignalEmitter<'_>, start: bool) -> zbus::Result<()>;
+    }
+
+    struct Session(bool);
+    #[interface(name = "org.freedesktop.login1.Session")]
+    impl Session {
+        #[zbus(property)]
+        fn locked_hint(&self) -> bool { self.0 }
+        #[zbus(signal)]
+        async fn lock(e: &SignalEmitter<'_>) -> zbus::Result<()>;
+    }
+
+    pub struct Login(Connection);
+    impl Login {
+        pub fn new() -> zbus::Result<Login> {
+            let c = connection::Builder::session()?.serve_at(AT, Manager)?.serve_at(SESSION, Session(false))?.name("org.freedesktop.login1")?.build()?;
+            Ok(Login(c))
+        }
+        pub fn session_locks(&self) -> zbus::Result<()> {
+            let s = self.0.object_server().interface::<_, Session>(SESSION)?;
+            zbus::block_on(Session::lock(s.signal_emitter()))
+        }
+        pub fn screen_locks(&self, locked: bool) -> zbus::Result<()> {
+            let s = self.0.object_server().interface::<_, Session>(SESSION)?;
+            s.get_mut().0 = locked;
+            let session = s.get();
+            zbus::block_on(session.locked_hint_changed(s.signal_emitter()))
+        }
+        pub fn lid_closes(&self) -> zbus::Result<()> {
+            let m = self.0.object_server().interface::<_, Manager>(AT)?;
+            zbus::block_on(Manager::prepare_for_sleep(m.signal_emitter(), true))
+        }
+    }
+}
+#[cfg(target_os = "linux")]
+static LOGIN: std::sync::OnceLock<login::Login> = std::sync::OnceLock::new();
+
+/// The most a lock takes until nothing of the old screen is seen
+#[cfg(target_os = "linux")]
+const COVERED: Duration = Duration::from_millis(500);
+
+#[cfg(target_os = "linux")]
+impl T {
+    // whether the web view is seen, asked of the window itself
+    fn seen(&self) -> bool {
+        unsafe extern "C" {
+            fn gtk_widget_get_mapped(widget: *mut std::ffi::c_void) -> std::ffi::c_int;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let w = self.app.get_webview_window("main").unwrap_or_else(|| fail("no window".into()));
+        w.with_webview(move |v| {
+            let view = v.inner();
+            // SAFETY: on the window's own thread, with the web view held here;
+            // glib's object types are transparent over the object's pointer
+            let _ = tx.send(unsafe { gtk_widget_get_mapped(*std::ptr::from_ref(&view).cast()) } != 0);
+        }).unwrap_or_else(|e| fail(e.to_string()));
+        rx.recv_timeout(Duration::from_secs(30)).unwrap_or_else(|e| fail(format!("the window does not answer: {e}")))
+    }
+
+    // `lock` with the page busy for 4 s: covered long before the page can
+    // draw, and seen again with the lock screen and nothing of the old one
+    fn covers(&self, what: &str, lock: impl FnOnce()) {
+        self.unlock_in_the_window();
+        self.wait("the app's screen is seen", 60, || self.seen() && self.page("document.body.className") == "frame-app");
+        self.eval("document.body.append(Object.assign(document.createElement('dialog'), { id: 'over', textContent: 'a name' })); document.getElementById('over').showModal();\
+                   setTimeout(() => { const end = Date.now() + 4000; while (Date.now() < end); });");
+        std::thread::sleep(Duration::from_millis(300));
+        let at = std::time::Instant::now();
+        lock();
+        while self.seen() {
+            if at.elapsed() > COVERED { fail(format!("{what}: the old screen still seen after {} ms", at.elapsed().as_millis())); }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let took = at.elapsed().as_millis();
+        self.wait("the lock screen is seen", 60, || self.seen());
+        if at.elapsed() < Duration::from_secs(2) { fail(format!("{what}: seen again before the page could draw")); }
+        let shown = self.page("document.body.className + (document.getElementById('over') ? ' over' : '')");
+        if shown != "frame-locked" { fail(format!("{what}: the window shows {shown}")); }
+        mark(&format!("{what}: covered after {took} ms, then the lock screen"));
+    }
+
+    // what the page answers
+    fn page(&self, js: &str) -> String {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let w = self.app.get_webview_window("main").unwrap_or_else(|| fail("no window".into()));
+        w.eval_with_callback(js, move |v| { let _ = tx.send(v); }).unwrap_or_else(|e| fail(e.to_string()));
+        let v = rx.recv_timeout(Duration::from_secs(30)).unwrap_or_else(|e| fail(format!("the page does not answer: {e}")));
+        serde_json::from_str(&v).unwrap_or(v)
+    }
+
+    // once the web view is seen again, what the page shows
+    fn shown_after(&self, what: &str) -> String {
+        self.wait(what, 60, || self.seen());
+        self.page("document.body.className")
+    }
+
+    // the page is not there to answer, or is told of a lock while it draws another
+    fn covered_until_drawn(&self) {
+        let again = || self.device().unlock_now(Some(PIN), &|_| Ok(())).unwrap_or_else(|e| fail(e));
+        let busy = |ms: u32| {
+            self.eval(&format!("setTimeout(() => {{ const end = Date.now() + {ms}; while (Date.now() < end); }})"));
+            std::thread::sleep(Duration::from_millis(300));
+        };
+
+        self.unlock_in_the_window();
+        self.eval("window.old = true; window.addEventListener('commonty-locked', (e) => e.stopImmediatePropagation(), true);");
+        self.device().lock(Why::SystemLocked);
+        if self.shown_after("a page that never answers is loaded again") != "frame-locked" || self.page("String(window.old)") != "undefined" {
+            fail("the page that never answered is seen again".into());
+        }
+        mark("a page that never answers: loaded again, then the lock screen");
+
+        self.unlock_in_the_window();
+        busy(2000);
+        self.device().lock(Why::SystemLocked);
+        again();
+        self.wait("covered at a lock with an unlock right after", 1, || !self.seen());
+        let shown = self.shown_after("seen again after a lock and an unlock");
+        if shown != "frame-app" { fail(format!("unlocked again, the window shows {shown}")); }
+        mark("a lock and an unlock right after it: covered, then the app");
+
+        busy(2000);
+        self.device().lock(Why::SystemLocked);
+        again();
+        self.device().lock(Why::SystemLocked);
+        let shown = self.shown_after("seen again after two locks");
+        if shown != "frame-locked" { fail(format!("after the second lock the window shows {shown}")); }
+        mark("a second lock while the first is drawn: the lock screen");
+    }
+
+    // last: the page is gone for good
+    fn covered_with_a_page_that_hangs(&self) {
+        self.unlock_in_the_window();
+        self.eval("setTimeout(() => { for (;;); });");
+        std::thread::sleep(Duration::from_millis(300));
+        self.device().lock(Why::SystemLocked);
+        self.wait("the app starts again when its page hangs", 60, || RESTARTS.load(Ordering::SeqCst));
+        crate::background::show(&self.app);
+        self.wait("the window is open", 10, || self.app.get_webview_window("main").is_some_and(|w| w.is_visible().unwrap_or(false)));
+        std::thread::sleep(Duration::from_secs(1));
+        if self.seen() { fail("the old screen is seen when the window is shown".into()); }
+        mark("a page that hangs: covered until the app starts again");
+        // the window was open, and is again in that start alone
+        let dir = &self.device().dir;
+        if crate::cover::again::was_open(dir, commonty_app_device::device::now()) != Some(true) { fail("the window would not come back open".into()); }
+    }
+
+    fn covered_at_each_lock(&self) {
+        let login = LOGIN.get().unwrap_or_else(|| fail("no login service".into()));
+        let ok = |r: zbus::Result<()>| r.unwrap_or_else(|e| fail(e.to_string()));
+        self.covers("idle too long", || { self.device().tick_at(commonty_app_device::device::now() + 24 * 3600); });
+        self.covers("the session locked", || ok(login.session_locks()));
+        self.covers("the screen locked", || ok(login.screen_locks(true)));
+        ok(login.screen_locks(false));
+        self.covers("the lid closed", || ok(login.lid_closes()));
+        self.covered_until_drawn();
+    }
+}
+
 fn steps(t: &T) {
+    #[cfg(target_os = "linux")]
+    t.covered_at_each_lock();
     let bin = commonty_agent::install::bin_dir().unwrap_or_else(|e| fail(e.to_string()));
 
     // unlocked with the PIN in the window, then turned on there with it again
@@ -594,4 +779,6 @@ fn steps(t: &T) {
     if commonty_agent::ipc::connect(&commonty_agent::ipc::default_address().unwrap_or_default()).is_ok() {
         fail("something answered after turning it off".into());
     }
+    #[cfg(target_os = "linux")]
+    t.covered_with_a_page_that_hangs();
 }

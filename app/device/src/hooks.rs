@@ -467,6 +467,8 @@ pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static {
             let f = *UNCLEAN.read().unwrap_or_else(|e| e.into_inner());
             f(&device, &not);
         }
+        // counted as `Device::sitting` counts them, from one
+        device.forgotten.fetch_max(ended + 1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 

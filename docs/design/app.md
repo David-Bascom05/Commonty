@@ -248,6 +248,11 @@ Built (`app/NOTES.md` has where it differs from this page):
   keystore.
 - Per-device keys, and saving while locked.
 - Locking with the computer on Linux, Windows and Mac, and when idle.
+- At a lock the window is covered at once and shows nothing until the lock
+  screen is drawn. A page that does not draw it is loaded again after 5 s,
+  and the app starts again after 20 s, once what the lock writes is on the
+  disk and at most once in ten minutes
+  (`app/tauri/src/cover.rs`).
 - Boxes over the network: directly in the house, through the relay
   otherwise.
 - The catalog sealed at rest.

@@ -132,6 +132,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
         ("unlock", json!({ "pin": pin })),
         ("lock", json!({})),
+        ("lock_drawn", json!({ "lock": 0 })),
         ("activity", json!({})),
         ("set_setting", json!({ "name": "idleMinutes", "value": 30 })),
         ("my_boxes", json!({})),
@@ -385,6 +386,7 @@ const OPEN: &[(&str, &str)] = &[
     // the lock screen
     ("status", ""),
     ("lock", ""),
+    ("lock_drawn", ""),
     ("activity", ""),
     // whether the services answer: one flag
     ("try_now", ""),

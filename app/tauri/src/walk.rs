@@ -389,7 +389,7 @@ pub(crate) fn signed_in() {
 fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
-        "status" | "unlock" | "lock" | "activity" | "set_setting" => true,
+        "status" | "unlock" | "lock" | "lock_drawn" | "activity" | "set_setting" => true,
         "list_things" | "open_thing" => true,
         "mail" => matches!(what, "list" | "read"),
         "photos" => matches!(what, "open" | "month"),
@@ -420,7 +420,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             lock();
             Ok(Value::Null)
         }
-        "activity" => Ok(Value::Null),
+        "activity" | "lock_drawn" => Ok(Value::Null),
         "sign_in" => sign_in(args["way"].clone()),
         "manage" => manage(args["action"].clone()),
         "mail" => mail(args["action"].clone()),

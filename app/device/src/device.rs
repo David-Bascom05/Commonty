@@ -119,6 +119,12 @@ pub struct Parts {
     seen_session: Arc<std::sync::atomic::AtomicU64>,
     // the sitting now, its epoch and one; 0 from the first moment of a lock
     sitting: std::sync::atomic::AtomicU64,
+    // told at the first moment of every lock that ends a sitting (`on_lock`)
+    ended: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>,
+    // the last sitting that ended, and the last that every service forgot,
+    // as `sitting` counts them (`written_after_lock`)
+    over: std::sync::atomic::AtomicU64,
+    pub(crate) forgotten: std::sync::atomic::AtomicU64,
     // what the apps hold of it (sitting.rs)
     pub(crate) memory: crate::sitting::Memory,
     // the settings as last written, read without waiting on the state
@@ -311,6 +317,9 @@ impl Device {
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
             sitting: Default::default(),
+            ended: Default::default(),
+            over: Default::default(),
+            forgotten: Default::default(),
             memory: Default::default(),
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
@@ -384,7 +393,8 @@ impl Device {
             let mut inner = self.inner();
             let why = inner.lock.tick(now());
             self.locked_now(&mut inner, why);
-            (inner.lock.is_unlocked(), inner.settings.clone())
+            // a lock may have ended the sitting and still wait for the state
+            (inner.lock.is_unlocked() && self.sitting().is_some(), inner.settings.clone())
         };
         let (holding, joining) = self.pending_view();
         let guest = self.bound().is_some_and(|b| b.guest);
@@ -1137,7 +1147,37 @@ impl Device {
     }
 
     fn end_sitting(&self) {
-        self.sitting.store(0, std::sync::atomic::Ordering::SeqCst);
+        use std::sync::atomic::Ordering;
+        let sitting = self.sitting.swap(0, Ordering::SeqCst);
+        if sitting != 0 {
+            self.over.fetch_max(sitting, Ordering::SeqCst);
+            if let Some(told) = self.ended.get() {
+                told();
+            }
+        }
+    }
+
+    /// Locked, and what the lock writes is on the disk: every service has
+    /// kept and forgotten what it held open, and no typed text waits for its
+    /// turn. The app may start again after it. False when `most` ran out
+    pub fn written_after_lock(&self, most: std::time::Duration) -> bool {
+        use std::sync::atomic::Ordering;
+        let done = || self.sitting().is_none() && self.forgotten.load(Ordering::SeqCst) >= self.over.load(Ordering::SeqCst);
+        let mut patience = crate::hooks::Patience::new(most);
+        patience.until(|wait| {
+            let ok = done();
+            if !ok {
+                std::thread::sleep(wait.min(std::time::Duration::from_millis(20)));
+            }
+            ok
+        }) && crate::saves::folder(&self.storage_dir()).settle(most)
+    }
+
+    /// `told` runs once as each sitting ends, whatever ended it, before the
+    /// lock waits for anything: the window covers what it shows. The state
+    /// may be held, so it must wait for nothing and ask the device nothing
+    pub fn on_lock(&self, told: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.ended.set(told);
     }
 
     /// Unlocked now, without locking for idleness first (the idle tick does)
@@ -1160,8 +1200,13 @@ impl Device {
 
     /// Lock if idle too long; true when this locked it
     pub fn tick(&self) -> bool {
+        self.tick_at(now())
+    }
+
+    /// The same, at the time `now`
+    pub fn tick_at(&self, now: u64) -> bool {
         let mut inner = self.inner();
-        let why = inner.lock.tick(now());
+        let why = inner.lock.tick(now);
         self.locked_now(&mut inner, why);
         why.is_some()
     }
@@ -2383,6 +2428,84 @@ mod tests {
             assert_eq!(waiter.join().unwrap(), Err("locked".into()));
             assert!(d.inner().client.is_none());
         }
+    }
+
+    // the window covers its screen here (cover.rs): before the lock waits for
+    // whoever holds the state, once for each sitting, however it ended
+    #[test]
+    fn every_lock_is_told_at_its_first_moment() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(dir.path());
+        let told = Arc::new(AtomicUsize::new(0));
+        let t = told.clone();
+        d.on_lock(Box::new(move || { t.fetch_add(1, Ordering::SeqCst); }));
+        let open = || d.unlock_now(Some("840291"), &|_| Ok(())).unwrap();
+        d.lock(Why::SystemLocked);
+        assert_eq!(told.load(Ordering::SeqCst), 0, "locked already: nothing to cover");
+        for (n, why) in [Why::Asked, Why::WindowClosed, Why::SystemLocked].into_iter().enumerate() {
+            open();
+            let held = d.inner();
+            std::thread::scope(|s| {
+                let asked = s.spawn(|| d.lock(why));
+                let since = std::time::Instant::now();
+                while told.load(Ordering::SeqCst) == n {
+                    assert!(since.elapsed().as_secs() < 30, "{why:?} waited for the state");
+                    std::thread::yield_now();
+                }
+                // what the page then asks never says unlocked, before the
+                // lock has the state or after
+                let read: Vec<_> = (0..8).map(|_| s.spawn(|| d.status().unlocked)).collect();
+                drop(held);
+                while !asked.is_finished() {
+                    assert!(!d.status().unlocked, "{why:?}: told, and still unlocked");
+                }
+                assert!(read.into_iter().all(|r| !r.join().unwrap()), "{why:?}: told, and still unlocked");
+            });
+            assert_eq!(told.load(Ordering::SeqCst), n + 1, "{why:?}");
+        }
+        open();
+        assert!(d.tick_at(now() + 24 * 3600), "idle too long");
+        assert_eq!(told.load(Ordering::SeqCst), 4);
+        d.lock(Why::Asked);
+        assert_eq!(told.load(Ordering::SeqCst), 4, "once for a sitting");
+        open();
+        assert!(d.status().unlocked);
+        d.end_sitting();
+        assert!(!d.status().unlocked, "told, and the state not come by yet");
+        d.lock(Why::Asked);
+    }
+
+    // the app may start again only then (cover.rs)
+    #[test]
+    fn a_lock_is_written_once_every_service_has_forgotten() {
+        use std::time::Duration;
+        static MAY: Mutex<()> = Mutex::new(());
+        static HERE: Mutex<Option<PathBuf>> = Mutex::new(None);
+        struct Slow;
+        impl crate::hooks::Service for Slow {
+            fn forget(&self, d: &Device, _: u64) {
+                if HERE.lock().unwrap().as_ref() == Some(&d.dir) {
+                    drop(MAY.lock().unwrap());
+                }
+            }
+        }
+        crate::hooks::register("slow-to-write", &Slow);
+        let dir = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(dir.path());
+        *HERE.lock().unwrap() = Some(d.dir.clone());
+        d.unlock_now(Some("840291"), &|_| Ok(())).unwrap();
+        assert!(!d.written_after_lock(Duration::from_millis(50)), "unlocked");
+        let writing = MAY.lock().unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| d.lock(Why::SystemLocked));
+            while d.sitting().is_some() {
+                std::thread::yield_now();
+            }
+            assert!(!d.written_after_lock(Duration::from_millis(50)), "a service still writes");
+            drop(writing);
+            assert!(d.written_after_lock(Duration::from_secs(30)));
+        });
     }
 
     #[test]

@@ -166,13 +166,23 @@ function settle() {
     // a lock ends Photos' session: its picture addresses show nothing now
     photosScreens.forgetSession();
     moviesScreens.forgetSession();
-    if (current?.name !== "locked") go("locked");
+    if (current?.name !== "locked") { go("locked"); clearOver(); }
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else
     if (current?.name !== "closedAccount") go("closedAccount");
   } else if (at !== "app" || current?.name === "closedAccount") {
     go("home");
   }
+}
+
+// a dialog, a player or a message over the screens goes with them: only the
+// page's own elements (index.html) stay, and the frame every call to the app
+// goes through, which the window adds by itself
+const own = new Set([...document.body.children]);
+function clearOver() {
+  for (const n of [...document.body.children]) if (!own.has(n) && n.tagName !== "IFRAME") n.remove();
+  $("toast").hidden = true;
+  $("toast").replaceChildren();
 }
 
 // Settings writes (Apps, Home's order, the space, an organisation's apps):
@@ -217,6 +227,22 @@ export async function refresh() {
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
   return status;
 }
+
+// The app locked, by itself or asked, and covers the page until this says that
+// what it shows was drawn after that lock (cover.rs), by the lock's number. The
+// lock screen first, then what a status read since then says. Told again until
+// it has the answer; a screen that cannot be left is dropped with the page
+let locked = 0, drawn = 0;
+window.addEventListener("commonty-locked", async ({ detail: lock }) => {
+  if (lock !== locked) {
+    locked = lock;
+    writeGen++;
+    try { go("locked"); clearOver(); await refresh(); }
+    catch { if (lock === locked) location.reload(); return; }
+    if (lock === locked) drawn = lock;
+  }
+  if (lock === drawn) invoke("lock_drawn", { lock });
+});
 
 // the account read otherwise than before (learnt behind an unlock, or changed
 // on another device): Home draws it, and Settings when its tabs come with it,
@@ -434,7 +460,7 @@ window.addEventListener("keydown", (e) => {
   done?.catch(() => {});
 });
 
-// the app locks by itself when idle or the computer locks: notice it
+// what changed without the window being told: a new version, the services
 setInterval(async () => {
   const was = status?.unlocked;
   const now = await readStatus();

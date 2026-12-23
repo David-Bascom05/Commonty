@@ -204,6 +204,7 @@ crate::device: impl Device :: pub fn inner(&self) -> std::sync::MutexGuard<'_, I
 crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String>
 crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>
 crate::device: impl Device :: pub fn lock(&self, why: Why)
+crate::device: impl Device :: pub fn on_lock(&self, told: Box<dyn Fn() + Send + Sync>)
 crate::device: impl Device :: pub fn open(dir: &Path) -> Device
 crate::device: impl Device :: pub fn personal_things(&self) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn privnet_keeper(&self) -> Option<Arc<commonty_network::kept::Keeper>>
@@ -225,6 +226,7 @@ crate::device: impl Device :: pub fn sync_now(&self) -> Option<Result<(), String
 crate::device: impl Device :: pub fn sync_on_signal(&self, p: &crate::feed::Pending, taken: &dyn Fn()) -> bool
 crate::device: impl Device :: pub fn things(&self) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn tick(&self) -> bool
+crate::device: impl Device :: pub fn tick_at(&self, now: u64) -> bool
 crate::device: impl Device :: pub fn try_now(&self) -> (bool, bool)
 crate::device: impl Device :: pub fn unlock_now(&self, pin: Option<&str>, standing: &dyn Fn(Arc<dyn DeviceKey>) -> Result<(), String>) -> Result<(), String>
 crate::device: impl Device :: pub fn unlocked_here(&self) -> Result<(), String>
@@ -236,6 +238,7 @@ crate::device: impl Device :: pub fn with_client_home<T>(&self, f: impl FnOnce(&
 crate::device: impl Device :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_parts(dir: &Path, store: Box<dyn KeyStore>, cfg: Config, security: Option<Box<dyn Authenticator>>, passkey: Option<Box<dyn Authenticator>>) -> Device
 crate::device: impl Device :: pub fn with_store(dir: &Path, store: Box<dyn KeyStore>) -> Device
+crate::device: impl Device :: pub fn written_after_lock(&self, most: std::time::Duration) -> bool
 crate::device: impl Drop for Lent<'_>
 crate::device: impl Inner
 crate::device: impl Lent<'_>
