@@ -715,9 +715,10 @@ runner for nothing.
   branch leaves a `proven-app-<tree>-<job>` artifact (`linux`, `walk`,
   `platforms`, `android`; `.github/proven.py` checks the run behind it).
   Main's run of a tree proven for a job builds that job's tests without
-  running them (cache mode); other runs off main skip it. A queue run that
-  ran Linux alone proves Linux alone: main runs Windows and the Macs in
-  full.
+  running them (cache mode), except the Macs, which main skips on a tree
+  proven for `platforms` (Macs are the scarce machines, below); other runs
+  off main skip it. A queue run that ran Linux alone proves Linux alone:
+  main runs Windows and the Macs in full.
 - `app-required` is the run's result. A job counts when it passed, or when
   it was skipped and the changes job's plan (`run_<job>=false`) said it was
   not needed. A needed job that was skipped, a failed or cancelled one, or a
@@ -946,6 +947,19 @@ How it works:
   the ones behind are built again without it. A failure behind a
   combination still running waits: the one in front may be the cause.
   Nothing is retried: a flaky test is a bug, fixed before anything else.
+- A combination fails the moment one of its jobs that got a machine fails
+  or times out, whether its run is over or not (2026-12-22: #350's Linux
+  job failed and its other runs went on using ten machines). The driver
+  reads the jobs of each run going, one call a run a pass: about 360 calls
+  an hour, at most 600 while stopping runs, under GITHUB_TOKEN's 1,000. It
+  cancels every run of the combination (a cancel reaches queued matrix jobs
+  too; one still going five minutes on is force-cancelled), takes the pull
+  request out with the job, its failed step and its link, the other jobs
+  failed by then and the runs it stopped, and starts the next combination
+  only once the stopped runs are over. A job GitHub gave no machine is no
+  failure (its retry comes when the run is over), the gate job only
+  reports, and a job the queue cancelled is no result. Main's own push runs
+  always finish: the release needs them.
 - A job GitHub never gave a machine is no result (#363, 2026-12-22: its
   `platforms (macos-latest)` job was cancelled after 15 minutes with no
   runner and no step run, "not acquired by Runner ... capacity
@@ -954,9 +968,10 @@ How it works:
   runner name, no step started, cancelled or failed) and the gate job that
   reports them, the queue asks GitHub to run that run's failed jobs again
   (`rerun-failed-jobs`): the same run, the other workflows' runs and
-  results kept. Each try is logged; the n-th comes 5n minutes after the
-  last attempt ended, and after four attempts in all the pull request goes
-  out with a comment that GitHub had no machine, not that it failed. A job
+  results kept. Each try is logged and comes at once, on the next pass:
+  GitHub already waits 15 minutes before it gives up on a job, and a gap
+  only loses our place in line. After six attempts in all the pull request
+  goes out with a comment that it was GitHub's capacity, not a failure. A job
   that got a machine and failed, was cancelled or timed out is a result and
   is never run again. The run still counts only as `genuine` says: an
   attempt someone else asked for has their name as its triggering actor
@@ -966,6 +981,31 @@ How it works:
   both `macos-latest` jobs went without a machine while both
   `macos-15-intel` jobs started at once, so it was GitHub's arm capacity,
   not the two runs crowding each other (`tests/ci/queue.sh`, 17 to 20).
+- Macs are the scarce machines (decided 2026-12-22, from the last ten days'
+  1,332 Mac jobs: arm64 20% given no machine, Intel 8%; with five or more
+  of our own Mac jobs waiting or running, arm64 24% and a median wait of 9
+  minutes, with four or fewer 10 to 16% and under 2 minutes). So:
+  - main asks for no Mac on a tree the queue proved: its Mac tests and
+    bundles there would only refresh the caches. A merge the queue did not
+    test runs them on main as before. The skip rests on `.github/proven.py`
+    and is exactly as strong as it: its trust in a `proven-app-<tree>-<job>`
+    artifact found by name is what #440 replaces with GitHub's own record of
+    the run and its gate job's steps.
+  - the caches and the Mac bundles are refreshed once a day instead, by
+    app.yml's schedule (01:30 UTC, outside the 04:15 to 07:15 release
+    window): every system's tests in cache mode and every bundle, after
+    waiting until no queue run wants a Mac. It is then the only place Mac
+    bundles are built between releases, so a failure opens (or comments on)
+    an issue at once rather than waiting for release night.
+- A Mac's cargo caches name its image (`cargo-macOS26-ARM64-...`): a build
+  against one Xcode's SDK is never restored into another when a label moves
+  to a newer image (`macos-latest` is `macos-26-arm64` since before 0.12,
+  whose binaries were linked against SDK 26.5). The oldest macOS the app
+  runs on is said, not left to the SDK: Tauri's `minimumSystemVersion` 10.13
+  in Info.plist, `MACOSX_DEPLOYMENT_TARGET` 11.0 for the arm64 build
+  (arm64's own floor), as the released 0.12 has; the bundle job checks the
+  built app (`.github/macos/minimum.py`): Info.plist 10.13 and no binary
+  asking for a newer macOS than 11.0 (arm64) or 10.13 (Intel).
 - A queued pull request is finished: nothing is pushed to it while it waits
   or runs (David, 2026-12-22). A push takes it out (`queue-failed`, a
   comment naming the head it was labelled with and the one pushed), its

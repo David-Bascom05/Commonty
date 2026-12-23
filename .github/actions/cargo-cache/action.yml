@@ -40,9 +40,13 @@ runs:
         py=$(command -v python3 || command -v python)
         echo "py=$py" >> "$GITHUB_OUTPUT"
         lock=$("$py" -c "import hashlib; print(hashlib.sha256(open('Cargo.lock', 'rb').read()).hexdigest()[:16])")
-        prefix="cargo-$RUNNER_OS-$RUNNER_ARCH-$JOB-$rustc-$lock-"
+        # a Mac's image too (ImageOS, macos15, macos26): what a build links
+        # against is its Xcode's SDK, and one image's caches never go to another
+        os=$RUNNER_OS
+        if [ "$os" = macOS ]; then os="macOS${ImageOS#macos}"; fi
+        prefix="cargo-$os-$RUNNER_ARCH-$JOB-$rustc-$lock-"
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
-        echo "family=cargo-$RUNNER_OS-$RUNNER_ARCH-$JOB-" >> "$GITHUB_OUTPUT"
+        echo "family=cargo-$os-$RUNNER_ARCH-$JOB-" >> "$GITHUB_OUTPUT"
         echo "key=$prefix$GITHUB_SHA" >> "$GITHUB_OUTPUT"
     # never for a tag: what a release builds comes from its own commit alone
     - if: inputs.save != 'true' && !startsWith(github.ref, 'refs/tags/')

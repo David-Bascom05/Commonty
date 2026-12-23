@@ -21,6 +21,16 @@ def constant(path, name):
 
 
 class Fake(unittest.TestCase):
+    def test_it_answers_what_the_gates_ask(self):
+        # every attempt's check runs, and each attempt's jobs (2026-12-22: the
+        # gates read GitHub's job data to set aside attempts given no machine)
+        fake = (ROOT / "tests/updates/github.py").read_text()
+        self.assertIn(r"/actions/runs/(\d+)/attempts/(\d+)/jobs", fake)
+        for gate, text in (("gate.py", (ROOT / ".github/release/gate.py").read_text()),
+                           ("checks.rs", (ROOT / "core/cli/src/releases/checks.rs").read_text())):
+            self.assertIn("check-runs?filter=all", text, gate)
+            self.assertIn("/attempts/", text, gate)
+
     def test_it_knows_the_whole_floor(self):
         fake = constant("tests/updates/github.py", "WORKFLOWS")
         jobs = {j for js in fake.values() for j in js}

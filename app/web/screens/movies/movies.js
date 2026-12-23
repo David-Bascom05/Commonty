@@ -877,6 +877,10 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       if (source.readyState === "open") sb.abort();
       if (sb.buffered.length) { sb.remove(0, Infinity); await idle(); }
       if (stopped || g !== gen) return;
+      // moved after the answer and before the clearing was done: the place
+      // still counted as here, so nothing asked for it, and it is gone now
+      const moved = video.currentTime;
+      if (!(moved >= at - 0.01 && moved - at < 10)) { trace("moved", mine, at.toFixed(1), moved.toFixed(1), "cleared"); begin(moved); return; }
     }
     // a rewrapped file keeps its own times; a converted one starts at 0
     sb.timestampOffset = r.offset ?? at;
