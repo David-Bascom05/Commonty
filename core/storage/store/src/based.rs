@@ -82,4 +82,35 @@ impl Client {
     pub fn put_reader_on(&mut self, path: &str, reader: impl Read, base: Option<VersionId>) -> Result<VersionId, Error> {
         self.put_reader_at(usable_name(path)?, reader, Base::On(base))
     }
+
+    /// This very version of `path` given the name `to`, as one change: the
+    /// same content under the new name, the old one ended. Refused if the
+    /// version is not there any more (replaced, renamed or deleted since the
+    /// caller saw it), so nothing else is ever moved for it; one that waited,
+    /// offline, says by version what it means, as a conflict copy's name can
+    /// pass to another copy. `base`: the version of `to` the caller knew, as in
+    /// `put_on` (None: no file there); what came there since is not replaced,
+    /// the two stand beside each other
+    pub fn rename_version(&mut self, path: &str, version: VersionId, to: &str, base: Option<VersionId>) -> Result<VersionId, Error> {
+        let path = usable_name(path)?;
+        let to = usable_name(to)?;
+        let Some(src) = self.heads_of(&path).into_iter().find(|v| v.id == version) else {
+            return Err(Error::Refused(format!("{path} is not the file it was when it was to be renamed: it was changed, renamed or deleted since")));
+        };
+        let over = self.parent_for(&to, Base::On(base));
+        if to == path && over == Some(src.id) {
+            return Ok(src.id);
+        }
+        self.end(&src);
+        let id = self.cat.next_id();
+        // onto a free name the history follows the file; onto a file it goes
+        // on from that one
+        let parent = over.filter(|t| *t != src.id).or(Some(src.id));
+        let moved = Version { id, path: to.into_bytes(), parent, time: self.now(), ..src };
+        self.pending.push(Entry::Version(moved.clone()));
+        self.pending.push(Entry::Seq(self.cat.seq));
+        self.insert_version(moved);
+        self.commit_log()?;
+        Ok(id)
+    }
 }

@@ -3772,6 +3772,12 @@ impl Client {
     }
 
     fn delete_this(&mut self, v: Version) -> Result<(), Error> {
+        self.end(&v);
+        self.commit_log()
+    }
+
+    // `v` deleted, for the commit under way
+    pub(super) fn end(&mut self, v: &Version) {
         let refs = vec![];
         let content = self.manifest_hash(&refs);
         self.pending.push(Entry::Manifest(content, refs.clone()));
@@ -3789,7 +3795,6 @@ impl Client {
         self.pending.push(Entry::Version(gone.clone()));
         self.pending.push(Entry::Seq(self.cat.seq));
         self.insert_version(gone);
-        self.commit_log()
     }
 
     pub fn restore(&mut self, path: &str, version: VersionId) -> Result<VersionId, Error> {

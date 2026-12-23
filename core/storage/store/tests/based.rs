@@ -2,6 +2,7 @@
 use commonty_storage::boxes::{Faults, MemStore};
 use commonty_storage::client::{safe_name, Client};
 use commonty_storage::keys::Keys;
+use commonty_storage::Error;
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -162,6 +163,57 @@ fn one_version_is_let_go_and_no_other_copy() {
     assert!(!w.c.delete_version("other", three).unwrap(), "another file's");
     let left: Vec<_> = w.c.list().into_iter().filter(|l| l.path == "t").map(|l| (l.version, w.c.get(&l.name).unwrap())).collect();
     assert_eq!(left, [(top, b"top".to_vec()), (three, b"three".to_vec())]);
+}
+
+fn texts(c: &Client) -> Vec<(String, Vec<u8>)> {
+    c.list().into_iter().map(|l| (l.name.clone(), c.get(&l.name).unwrap())).collect()
+}
+
+#[test]
+fn a_rename_moves_the_version_it_names_or_nothing() {
+    let mut w = world();
+    let v = w.c.put("a.txt", b"one").unwrap();
+    let moved = w.c.rename_version("a.txt", v, "dir/b.txt", None).unwrap();
+    assert_eq!(texts(&w.c), [("dir/b.txt".to_string(), b"one".to_vec())]);
+    // again, as a drive that was offline sends it: nothing moves twice
+    assert!(matches!(w.c.rename_version("a.txt", v, "c.txt", None), Err(Error::Refused(_))));
+    // another file has the name by now: it stays
+    w.c.put("a.txt", b"another").unwrap();
+    assert!(matches!(w.c.rename_version("a.txt", v, "c.txt", None), Err(Error::Refused(_))));
+    assert_eq!(texts(&w.c), [("a.txt".to_string(), b"another".to_vec()), ("dir/b.txt".to_string(), b"one".to_vec())]);
+    // to its own name, and to one that climbs out
+    assert_eq!(w.c.rename_version("dir/b.txt", moved, "dir/b.txt", Some(moved)).unwrap(), moved);
+    assert!(w.c.rename_version("dir/b.txt", moved, "../b.txt", None).is_err());
+    // the other device agrees
+    w.c.sync().unwrap();
+    let (_d, mut other) = other_device(&w, "phone");
+    other.sync().unwrap();
+    assert_eq!(texts(&other), texts(&w.c));
+}
+
+// Of two copies from one device the one named by its version moves, whichever
+// name it has by then; onto a file, what came there since is not replaced
+#[test]
+fn a_rename_takes_the_copy_meant_and_replaces_nothing_unseen() {
+    let mut w = world();
+    let base = w.c.put("t", b"base").unwrap();
+    let mut ids = vec![];
+    for (i, b) in [&b"one"[..], b"two", b"top"].into_iter().enumerate() {
+        w.c.clock = Some(2_000_000 + i as u64);
+        ids.push(w.c.put_on("t", b, Some(base)).unwrap());
+    }
+    w.c.delete_version("t", ids[0]).unwrap();
+    w.c.rename_version("t", ids[1], "u", None).unwrap();
+    assert_eq!(texts(&w.c), [("t".to_string(), b"top".to_vec()), ("u".to_string(), b"two".to_vec())]);
+    // u changed after the caller looked at it
+    let seen = w.c.list().into_iter().find(|l| l.name == "u").unwrap().version;
+    w.c.clock = Some(2_000_010);
+    w.c.put("u", b"newer").unwrap();
+    w.c.clock = Some(2_000_011);
+    w.c.rename_version("t", ids[2], "u", Some(seen)).unwrap();
+    let mut left: Vec<_> = texts(&w.c).into_iter().map(|(_, b)| b).collect();
+    left.sort();
+    assert_eq!(left, [b"newer".to_vec(), b"top".to_vec()], "one was lost");
 }
 
 // Cut short at any step of its writing: the old text, or both, never neither
