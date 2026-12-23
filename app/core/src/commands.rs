@@ -124,11 +124,15 @@ pub struct Status {
     /// files whose pieces are on no box and in no cache here, by two looks a
     /// day apart (storage's missing.rs)
     pub not_on_boxes: Vec<String>,
+    /// which files are not on the boxes could not be read: not known
+    pub not_on_boxes_unknown: bool,
     /// the boxes are in only this many homes (one or two), so the files are
     /// not protected against losing a home
     pub homes_short: Option<usize>,
     /// saves kept on this device that could not be read (inbox::unread)
     pub unread_saves: Option<UnreadSaves>,
+    /// the saves kept on this device could not be read: not known
+    pub unread_saves_unknown: bool,
     /// crash reports waiting for the person to send or not (crash reports
     /// on and Always send off; docs/design/app.md, Crash reports)
     pub crash_waiting: usize,

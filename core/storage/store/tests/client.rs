@@ -1806,3 +1806,59 @@ fn recovery_checks_run_though_every_sync_takes_something_in() {
         assert!(dir.join(check).exists(), "{check} never ran");
     }
 }
+
+// A folder box a device never read the other devices' catalogs from (on
+// Windows its listing once named them with '\', so it skipped them): once it
+// does read them, a sync and a clean-up keep every file of both devices
+#[test]
+fn a_device_that_never_saw_the_others_catalogs_deletes_nothing_of_theirs() {
+    use commonty_storage::boxes::DirStore;
+    let t = TempDir::new().unwrap();
+    let (mut a, _) = init_client(&t.path().join("a"), "laptop");
+    let mut places = Vec::new();
+    for b in ["b1", "b2", "b3"] {
+        places.push((a.add_box(&t.path().join(b), "r", b, b).unwrap(), b));
+    }
+    let (theirs, mine) = (data(800_000, 70), data(700_000, 71));
+    a.put("laptop's", &theirs).unwrap();
+    a.sync().unwrap();
+    let mut b = Client::create(&t.path().join("b"), "phone", Keys::from_master(*root(&a).master())).unwrap();
+    for (place, n) in &places {
+        b.attach(*place, "r", n, n, Arc::new(DirStore::open(&t.path().join(n)).unwrap()));
+    }
+    // the laptop's catalogs out of the phone's sight, as its listing hid them
+    let hidden = t.path().join("hidden");
+    let index = |n: &str| t.path().join(n).join("index");
+    for (_, n) in &places {
+        std::fs::create_dir_all(hidden.join(n)).unwrap();
+        std::fs::rename(index(n), hidden.join(n).join("index")).unwrap();
+    }
+    b.put("phone's", &mine).unwrap();
+    b.sync().unwrap();
+    b.gc().unwrap();
+    b.clean_strays();
+    // the laptop's catalogs seen at last, beside the phone's own
+    for (_, n) in &places {
+        for f in std::fs::read_dir(hidden.join(n).join("index")).unwrap() {
+            let f = f.unwrap();
+            std::fs::rename(f.path(), index(n).join(f.file_name())).unwrap();
+        }
+    }
+    b.sync().unwrap();
+    b.gc().unwrap();
+    b.clean_strays();
+    a.sync().unwrap();
+    a.gc().unwrap();
+    a.clean_strays();
+    for c in [&a, &b] {
+        assert_eq!(c.get("laptop's").unwrap(), theirs);
+        assert_eq!(c.get("phone's").unwrap(), mine);
+    }
+    let mut r = Client::create(&t.path().join("r"), "reader", Keys::from_master(*root(&a).master())).unwrap();
+    for (place, n) in &places {
+        r.attach(*place, "r", n, n, Arc::new(DirStore::open(&t.path().join(n)).unwrap()));
+    }
+    r.sync().unwrap();
+    assert_eq!(r.get("laptop's").unwrap(), theirs);
+    assert_eq!(r.get("phone's").unwrap(), mine);
+}
