@@ -242,7 +242,8 @@ fn a_box_from_before_the_device_was_added_has_no_removal() {
                 taken.put(n, b"the thief's").unwrap();
             }
             taken.delete("deleted").unwrap();
-            assert_eq!(taken.sync().unwrap().flush, None, "its files are on that box");
+            taken.sync().unwrap();
+            assert_eq!(taken.waiting_uploads(), 0, "its files are on that box");
             assert!(there.inner.exists(&format!("index/{:016x}", taken.cat.device)).unwrap());
             far.away(false);
         });
