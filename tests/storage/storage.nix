@@ -321,7 +321,11 @@ let
         diskStates = map (i: "/proc/spl/kstat/zfs/data${toString i}/state") (lib.range 0 (extra name - 1));
         repairEvery = 5;
         # a quarter hour of silence is 15 seconds here
-        timeScale = 60;
+        # ten minutes of silence, when a piece with no spare is rebuilt, are ten
+        # seconds; beside 0.46 a minute, as rounds take 10 to 40 s there under
+        # load: a round is 5 minutes on a box, and one question unanswered is
+        # not yet ten minutes of silence
+        timeScale = if older == [ ] then 60 else 10;
         # members an admin removed: read from the users log, erased after a minute here
         usersUrl = users b.home;
         inherit usersOwner;
