@@ -32,6 +32,7 @@ crate: impl Subsonic :: pub fn new(login: Login, library: Arc<dyn Library>) -> S
 crate: pub const MOST_LIST: usize
 crate: pub const MOST_STREAM: u64
 crate: pub const VERSION: &str
+crate: pub mod client
 crate: pub struct Subsonic
 crate: pub trait Library: Send + Sync + 'static
 crate: pub trait Library: Send + Sync + 'static :: fn art(&self, name: &str) -> Option<(Vec<u8>, String)>
@@ -41,4 +42,33 @@ crate: pub trait Library: Send + Sync + 'static :: fn playlists(&self) -> Vec<Pl
 crate: pub trait Library: Send + Sync + 'static :: fn read(&self, song: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
 crate: pub trait Library: Send + Sync + 'static :: fn song(&self, id: &str) -> Option<Song>
 crate: pub trait Library: Send + Sync + 'static :: fn songs(&self) -> Vec<Song>
+crate::client: #[derive(Clone)] pub struct Server
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Album
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Album :: pub artist: String
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Album :: pub cover: Option<String>
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Album :: pub id: String
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Album :: pub name: String
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Album :: pub year: Option<u32>
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub album: String
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub artist: String
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub bytes: Option<u64>
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub cover: Option<String>
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub id: String
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub seconds: Option<u64>
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub suffix: String
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub title: String
+crate::client: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Song :: pub track: Option<u32>
+crate::client: impl Server
+crate::client: impl Server :: pub fn cover(&self, id: &str, size: u32, salt: &str) -> String
+crate::client: impl Server :: pub fn is_plain_http(&self) -> bool
+crate::client: impl Server :: pub fn new(base: &str, user: &str, password: &str) -> Result<Server, String>
+crate::client: impl Server :: pub fn stream(&self, id: &str, salt: &str) -> String
+crate::client: impl Server :: pub fn url(&self, method: &str, salt: &str, params: &[(&str, &str)]) -> String
+crate::client: impl std::fmt::Debug for Server
+crate::client: pub const MOST_ITEMS: usize
+crate::client: pub fn album_songs(answer: &str) -> Result<(Album, Vec<Song>), String>
+crate::client: pub fn albums(answer: &str) -> Result<Vec<Album>, String>
+crate::client: pub fn response(answer: &str) -> Result<Value, String>
+crate::client: pub fn search(answer: &str) -> Result<(Vec<Album>, Vec<Song>), String>
 crate::xml: pub fn document(v: &Value) -> Vec<u8>

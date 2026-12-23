@@ -12,6 +12,7 @@
 
 mod xml;
 
+pub mod client;
 use commonty_loopback::http::{Request, Response};
 use commonty_loopback::md5::md5;
 use commonty_loopback::server::{Ctx, Handler};

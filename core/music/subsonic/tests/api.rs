@@ -215,3 +215,52 @@ fn the_extensions_and_user_calls_clients_open_with() {
     let u = json(&call(&s, "getUser", AUTH, &[]));
     assert_eq!((u["user"]["username"].as_str(), u["user"]["streamRole"].as_bool(), u["user"]["adminRole"].as_bool()), (Some("ann"), Some(true), Some(false)));
 }
+
+mod client {
+    use commonty_music_subsonic::client::*;
+
+    #[test]
+    fn an_address_carries_the_salted_token_and_never_the_password_and_only_a_web_server_is_accepted() {
+        let s = Server::new("https://music.example.net/", "anna", "sesame").unwrap();
+        let u = s.url("getAlbum", "c19f", &[("id", "al 1&x=2")]);
+        // md5("sesame" + "c19f")
+        let t = commonty_loopback::md5::md5(b"sesamec19f").iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert!(u.starts_with("https://music.example.net/rest/getAlbum?u=anna&t=") && u.contains(&format!("t={t}&s=c19f&v=1.16.1&c=Commonty&f=json")), "{u}");
+        assert!(u.ends_with("&id=al%201%26x%3D2"), "{u}");
+        assert!(!u.contains("sesame"));
+        assert!(s.stream("s9", "ab").contains("/rest/stream?") && s.cover("c1", 300, "ab").contains("&size=300"));
+        assert!(!s.is_plain_http() && Server::new("http://192.168.1.5:4533", "a", "b").unwrap().is_plain_http());
+        for bad in ["ftp://x", "music.example.net", "https://", "https://a@b.example", "https://x.example/?a=b", "https://x.example/#f", "https://x .example", ""] {
+            assert!(Server::new(bad, "a", "b").is_err(), "{bad}");
+        }
+        assert!(Server::new("https://x.example", "", "b").is_err());
+    }
+
+    #[test]
+    fn a_servers_answers_are_read_bounded_and_its_refusals_said_in_words() {
+        let ok = r#"{"subsonic-response":{"status":"ok","version":"1.16.1","albumList2":{"album":[{"id":"a1","name":"Night Ferry","artist":"Low Tide","year":2019,"coverArt":"al-a1"},{"id":7,"title":"Numbered","artist":"X"},{"name":"no id"}]}}}"#;
+        let a = albums(ok).unwrap();
+        assert_eq!(a.len(), 2, "an item without an id is dropped");
+        assert_eq!((a[0].name.as_str(), a[0].year, a[0].cover.as_deref()), ("Night Ferry", Some(2019), Some("al-a1")));
+        assert_eq!((a[1].id.as_str(), a[1].name.as_str()), ("7", "Numbered"));
+        let al = r#"{"subsonic-response":{"status":"ok","album":{"id":"a1","name":"Night Ferry","artist":"Low Tide","song":[
+            {"id":"s2","title":"Rope","track":2,"duration":250,"suffix":"flac","size":30000000},{"id":"s1","title":"Lights\u0007","track":1,"isDir":false},{"id":"d","isDir":true,"title":"folder"}]}}}"#;
+        let (album, songs) = album_songs(al).unwrap();
+        assert_eq!(album.id, "a1");
+        assert_eq!(songs.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["s1", "s2"], "in track order, folders dropped");
+        assert_eq!(songs[0].title, "Lights", "control characters dropped");
+        let (al2, so2) = search(r#"{"subsonic-response":{"status":"ok","searchResult3":{"album":[{"id":"a1","name":"N"}],"song":[{"id":"s1","title":"T"}]}}}"#).unwrap();
+        assert_eq!((al2.len(), so2.len()), (1, 1));
+        assert_eq!(albums(r#"{"subsonic-response":{"status":"ok"}}"#).unwrap().len(), 0);
+        // refusals
+        let bad = r#"{"subsonic-response":{"status":"failed","error":{"code":40,"message":"Wrong username or password"}}}"#;
+        assert_eq!(albums(bad), Err("the account or password was refused".to_string()));
+        let other = r#"{"subsonic-response":{"status":"failed","error":{"code":70,"message":"Album not found"}}}"#;
+        assert_eq!(album_songs(other).unwrap_err(), "Album not found");
+        assert!(albums("<html>nope</html>").is_err() && albums("{}").is_err());
+        // a hostile server: a huge list is cut, long text is cut
+        let many = format!(r#"{{"subsonic-response":{{"status":"ok","albumList2":{{"album":[{}]}}}}}}"#, (0..2000).map(|i| format!(r#"{{"id":"{i}","name":"{}"}}"#, "x".repeat(5000))).collect::<Vec<_>>().join(","));
+        let big = albums(&many).unwrap();
+        assert!(big.len() == MOST_ITEMS && big[0].name.len() <= 300);
+    }
+}
