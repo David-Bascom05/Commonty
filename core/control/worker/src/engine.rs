@@ -646,6 +646,20 @@ impl Engine {
                         engine.jobs.mail.entry(mailbox).or_default().send(notice, now)?;
                         "\"sent\"".into()
                     }
+                    // the owner stops a job it sent (docs/design/ci.md,
+                    // Failing at once)
+                    "job-stop" => {
+                        let (proof, body) = proven(&req.payload)?;
+                        let (box_key, job): (String, String) = serde_json::from_str(&body).map_err(|_| "stop encoding")?;
+                        engine.owner_check(&config.fleet, &box_key, &req.subject, &req.nonce, &proof,
+                            accounts.map(|(a, _)| a), Purpose::JobSubmit, now, &tagger(signer))?;
+                        if engine.fleet.boxes.get(&box_key).is_none_or(|j| j.owner_key != req.subject) {
+                            return Err("no such box of yours".into());
+                        }
+                        let mailbox = engine.mailbox(&box_key)?;
+                        engine.jobs.mail.entry(mailbox).or_default().stop(&job, now)?;
+                        "\"stopped\"".into()
+                    }
                     // "null": the owner's notices (a claimed box); "public":
                     // those and the public ones, claimed or not
                     "job-take" => {
@@ -658,10 +672,12 @@ impl Engine {
                         if !private && !(public && engine.takes_public(&req.subject)) {
                             return Err("not a box taking part".into());
                         }
+                        let mut stop = std::collections::BTreeSet::new();
                         let waiting = if private {
                             let mailbox = engine.mailbox(&req.subject)?;
                             let mail = engine.jobs.mail.entry(mailbox).or_default();
                             mail.expire(now);
+                            stop = mail.stop.clone();
                             mail.waiting.clone()
                         } else {
                             vec![]
@@ -682,7 +698,7 @@ impl Engine {
                                 }
                                 None => vec![],
                             };
-                            serde_json::to_string(&serde_json::json!({ "private": waiting, "public": open }))
+                            serde_json::to_string(&serde_json::json!({ "private": waiting, "public": open, "stop": stop }))
                                 .map_err(|e| e.to_string())?
                         }
                     }
@@ -1392,6 +1408,32 @@ impl Engine {
     /// claimed or not
     pub fn takes_public(&self, box_key: &str) -> bool {
         self.state.nodes.values().any(|n| n.key == box_key && n.lifecycle == crate::scheduler::Lifecycle::Active)
+    }
+    /// A box takes part as a front door for public sites: active, never
+    /// taken out, and (a joined box) still taking part in the fleet
+    pub fn fleet_takes(&self, box_key: &str) -> bool {
+        self.state.nodes.values().any(|n| n.key == box_key && n.lifecycle == crate::scheduler::Lifecycle::Active && !self.was_excluded(n.id, &n.key))
+            && (!self.fleet.boxes.contains_key(box_key) || self.fleet.participating(box_key))
+    }
+    /// Where a public service is reached: (box, its placement when the
+    /// controller made it, origin). A box that places its own copies is a
+    /// front door whether it holds one or not, which the controller does not
+    /// know; any other box only where it is placed and says it runs.
+    pub fn fronts(&self, service: u64) -> Vec<(u64, Option<&crate::scheduler::Assignment>, String)> {
+        let replicated = self.state.services.get(&service).is_some_and(|s| s.contract.mode == crate::contracts::Mode::Replicated);
+        self.state
+            .nodes
+            .values()
+            .filter(|n| self.fleet_takes(&n.key))
+            .filter_map(|n| {
+                let origin = n.origins.get(&service)?.clone();
+                if replicated && n.places_copies() {
+                    return Some((n.id, None, origin));
+                }
+                let a = self.state.assignments.values().find(|a| a.service == service && a.box_id == n.id && a.box_epoch == n.epoch && a.desired && a.applied)?;
+                Some((n.id, Some(a), origin))
+            })
+            .collect()
     }
     /// Where a job is placed now: its assignment and the box's key
     pub fn placed(&self, job: &str) -> Option<(crate::protocol::JobAssignment, String)> {

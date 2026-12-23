@@ -42,6 +42,10 @@ pub struct JobNotice {
     pub space: String,
     pub delivery: ObjectRef,
     pub source: ObjectRef,
+    /// the run's check assignment and event, as a public notice carries
+    /// them (JSON), for the box to sign its check with
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub assignment: String,
     /// set by the controller
     #[serde(default)]
     pub sent: u64,
@@ -58,7 +62,8 @@ pub struct NamedObject {
 #[serde(deny_unknown_fields)]
 pub struct JobReport {
     pub job: String,
-    /// staged, running, candidate or failed
+    /// staged, running, failing (a step failed, the job goes on), candidate
+    /// or failed
     pub state: String,
     pub outputs: Vec<NamedObject>,
     /// set by the controller
@@ -72,7 +77,7 @@ pub struct JobReport {
 impl JobReport {
     pub fn valid(&self) -> bool {
         hex64(&self.job)
-            && matches!(self.state.as_str(), "staged" | "running" | "candidate" | "failed")
+            && matches!(self.state.as_str(), "staged" | "running" | "failing" | "candidate" | "failed")
             && self.outputs.len() <= 256
             && self.outputs.iter().all(|o| {
                 o.object.valid() && !o.name.is_empty() && o.name.len() <= 256 && !o.name.chars().any(char::is_control)
@@ -85,13 +90,31 @@ pub struct BoxMail {
     pub transport: Option<String>,
     pub waiting: Vec<JobNotice>,
     pub reports: Vec<JobReport>,
+    /// jobs the owner stopped, until the box reports them
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub stop: std::collections::BTreeSet<String>,
 }
 
 impl BoxMail {
+    /// The owner stops a job: one still waiting is never taken, one taken is
+    /// ended by the box
+    pub fn stop(&mut self, job: &str, now: u64) -> Result<(), String> {
+        if !hex64(job) {
+            return Err("job id".into());
+        }
+        self.expire(now);
+        self.waiting.retain(|n| n.job != job);
+        if self.stop.len() >= MOST_WAITING {
+            self.stop.pop_first();
+        }
+        self.stop.insert(job.into());
+        Ok(())
+    }
+
     /// The owner sends a notice: refused past MOST_WAITING; the same job
     /// sent again replaces its notice
     pub fn send(&mut self, mut notice: JobNotice, now: u64) -> Result<(), String> {
-        if !hex64(&notice.job) || !hex64(&notice.space) || !notice.delivery.valid() || !notice.source.valid() {
+        if !hex64(&notice.job) || !hex64(&notice.space) || !notice.delivery.valid() || !notice.source.valid() || notice.assignment.len() > 4096 {
             return Err("job notice bounds".into());
         }
         self.expire(now);
@@ -114,6 +137,9 @@ impl BoxMail {
         }
         report.at = now;
         self.waiting.retain(|n| n.job != report.job);
+        if matches!(report.state.as_str(), "candidate" | "failed") {
+            self.stop.remove(&report.job);
+        }
         self.reports.retain(|r| r.job != report.job);
         self.reports.push(report);
         let extra = self.reports.len().saturating_sub(MOST_REPORTS);
@@ -282,6 +308,20 @@ pub fn stub_matches(notice: &PublicNotice, username: &str) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_job_is_never_taken_and_is_forgotten_once_it_ends() {
+        let mut mail = BoxMail::default();
+        let job = "a".repeat(64);
+        mail.stop(&job, 1).unwrap();
+        assert!(mail.stop.contains(&job));
+        let report = |state: &str| JobReport { job: job.clone(), state: state.into(), outputs: vec![], at: 0, ran_seconds: None };
+        mail.report(report("failing"), 2).unwrap();
+        assert!(mail.stop.contains(&job));
+        mail.report(report("failed"), 3).unwrap();
+        assert!(mail.stop.is_empty());
+        assert!(mail.stop("no", 3).is_err());
+    }
 
     // a check assignment names the repository in any case (git.md, Names),
     // its owner exactly, and nothing else

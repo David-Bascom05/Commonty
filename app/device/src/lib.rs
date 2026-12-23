@@ -5,6 +5,7 @@
 //! through an extension trait; the device names none of them (hooks.rs)
 pub mod account;
 pub mod accountkey;
+pub mod allowance;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod apps;
@@ -17,6 +18,8 @@ pub mod feed;
 pub mod guest_words;
 pub mod gitlocal;
 pub mod hooks;
+#[cfg(not(target_os = "android"))]
+pub mod instance;
 pub mod net;
 pub mod notify;
 pub mod online;
@@ -26,9 +29,11 @@ pub mod played;
 pub mod privnet;
 pub mod reads;
 pub mod recent;
+pub mod saves;
 pub mod send;
 pub mod shared;
 pub mod signin;
+pub mod sitting;
 
 // what the end-to-end tests of the device and its services share
 #[cfg(all(any(test, feature = "testing"), unix))]
@@ -44,5 +49,7 @@ mod e2e_adding;
 mod e2e_recovery;
 #[cfg(all(test, unix))]
 mod e2e_close;
+#[cfg(all(test, unix))]
+mod e2e_homes;
 #[cfg(all(test, unix))]
 mod e2e_unlock;

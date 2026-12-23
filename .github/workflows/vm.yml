@@ -26,293 +26,107 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
-  # whether the change reaches a VM test (.github/changes.py): the notes, the
-  # proofs and the other workflows do not; main runs everything
-  changes:
+  # in seconds and without nix, so a test starts within a minute: whether the
+  # change reaches a VM test at all (.github/changes.py: the notes, the proofs
+  # and the other workflows do not), the tests' names, read from the source,
+  # and what to compare with. The workflows' own tests run once a queue run,
+  # in os.yml
+  # how long each test's job took in vm.yml's last five runs, the longest of
+  # its successful ones, as GitHub records them: for the order only. It checks
+  # nothing out, so the token never meets a change's code
+  times:
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
-      # the runs and jobs behind a proof (.github/proven.py)
       actions: read
     outputs:
-      vm: ${{ steps.changes.outputs.vm }}
-      tree: ${{ steps.proven.outputs.tree }}
-      proven: ${{ steps.proven.outputs.proven }}
-      base_proven: ${{ steps.proven.outputs.base_proven }}
+      times: ${{ steps.times.outputs.times }}
     steps:
+      - id: times
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/vm.yml/runs?status=completed&per_page=5" --jq '.workflow_runs[].id') || runs=
+          for r in $runs; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r/jobs?per_page=100" --jq '.jobs[]' || true
+          done | jq -cs "$(cat <<'JQ'
+          [ .[] | select(.conclusion == "success" and (.name | test("^vm \\(.+\\)$")) and .started_at and .completed_at)
+            | {key: (.name | capture("^vm \\((?<t>.+)\\)$").t), value: ((.completed_at | fromdate) - (.started_at | fromdate))} ]
+          | group_by(.key) | map({key: .[0].key, value: (map(.value) | max)}) | from_entries
+          JQ
+          )" > times.json || echo '{}' > times.json
+          echo "times=$(cat times.json)" | tee -a "$GITHUB_OUTPUT"
+
+  changes:
+    needs: times
+    # a run without times goes on in the file's order
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    outputs:
+      vm: ${{ steps.changes.outputs.vm }}
+      base: ${{ steps.list.outputs.base }}
+      checks: ${{ steps.list.outputs.checks }}
+      windows: ${{ steps.list.outputs.windows }}
+    steps:
+      # a run's base is a full commit id or none (the merge queue's, or a full
+      # run by hand); anything else is refused, never measured against
+      - name: The base, a full commit id or none
+        env:
+          BASE_IN: ${{ inputs.base }}
+        run: |
+          if [ -n "$BASE_IN" ] && ! [[ "$BASE_IN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::base must be a full commit id, not $BASE_IN"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      # the workflows' own rules and the merge queue's logic, on every run:
-      # cheap, and a change to any workflow is checked here whatever the VM
-      # tests need
-      - name: The workflows
-        run: python3 -m unittest discover -s .github/tests -p 'test_*.py'
-      - name: The merge queue
-        run: bash tests/ci/queue.sh
       - id: changes
         env:
           BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
-      # Main does not run again what the merge queue just passed: a tree
-      # proven for the VM tests (GitHub's record that vm-required's "proven
-      # vm" step ran in vm.yml's own successful run of that very tree, one of
-      # main's own, .github/proven.py) is not tested again on main. A merge the queue
-      # did not test has no proof, and main runs everything. A queue run
-      # whose change no VM test reads proves its tree only when the main it
-      # is built on was proven
-      - id: proven
+      # base: main's head, for a queue run of a change whose .github is
+      # main's. Empty, and every test runs, for anything else
+      - id: list
         env:
-          GH_TOKEN: ${{ github.token }}
-          # a push to main, or the queue's dispatch on main after merging (a
-          # base); a dispatch by hand on main runs everything
-          MAIN: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.base != '') }}
-          QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
-          NEEDED: ${{ steps.changes.outputs.vm }}
-          BASE: ${{ inputs.base }}
-        run: |
-          tree=$(git rev-parse 'HEAD^{tree}')
-          proven=false base_proven=false
-          if [ "$MAIN" = true ]; then
-            proven=$(python3 .github/proven.py "$tree" vm vm)
-          elif [ "$QUEUE" = true ] && [ "$NEEDED" != true ]; then
-            base_proven=$(python3 .github/proven.py "$(git rev-parse "$BASE^{tree}")" vm vm)
-          fi
-          echo "tree $tree: proven $proven, its base proven $base_proven"
-          { echo "tree=$tree"; echo "proven=$proven"; echo "base_proven=$base_proven"; } >> "$GITHUB_OUTPUT"
-
-  # What a queue run compares with: main's head. Empty, and every test runs,
-  # for any other run and for a change whose .github is not main's. And the
-  # tests' last times. The token reads only, and nothing of the change is
-  # evaluated here
-  baseline:
-    needs: changes
-    if: needs.changes.outputs.vm == 'true'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      base: ${{ steps.baseline.outputs.base }}
-      times: ${{ steps.baseline.outputs.times }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - id: baseline
-        env:
-          GH_TOKEN: ${{ github.token }}
+          VM_TIMES: ${{ needs.times.outputs.times }}
           QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
         run: |
           set -euo pipefail
-          git fetch -q origin main
           base=""
           if [ "$QUEUE" = true ]; then
+            git fetch -q origin main
             if git diff --quiet origin/main HEAD -- .github; then
               base=$(git rev-parse origin/main)
             else
               echo "this change's .github is not main's: every test runs"
             fi
           fi
-          # only the order hangs on the times
-          git show origin/main:.github/vm-order.py > "$RUNNER_TEMP/vm-order.py"
-          times=$(python3 -I "$RUNNER_TEMP/vm-order.py" times) || times='{}'
-          { echo "base=$base"; echo "times=$times"; } >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          python3 -B .github/vm-order.py | tee -a "$GITHUB_OUTPUT"
 
-  # the VM tests' names, which of them start at once and which are
-  # evaluated first. This evaluates the change's flake: read only, no token
-  list:
-    needs: [changes, baseline]
-    if: needs.changes.outputs.vm == 'true'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      checks: ${{ steps.list.outputs.checks }}
-      windows: ${{ steps.list.outputs.windows }}
-      early: ${{ steps.list.outputs.early }}
-      candidates: ${{ steps.list.outputs.candidates }}
-      shard0: ${{ steps.list.outputs.shard0 }}
-      shard1: ${{ steps.list.outputs.shard1 }}
-      shard2: ${{ steps.list.outputs.shard2 }}
-      shard3: ${{ steps.list.outputs.shard3 }}
-      shard4: ${{ steps.list.outputs.shard4 }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      # the plan's rules again, with the flake reference tried on real nix
-      # and that the checks' list reads tests/default.nix as nix does
-      - name: The checks' list
-        run: python3 -B -m unittest discover -s .github/tests -p test_checks_run.py
-      - name: The plan
-        env:
-          VM_PLAN_NEEDS_NIX: "1"
-        run: python3 -B -m unittest discover -s .github/tests -p test_vm_plan.py
-      - id: list
-        shell: bash
-        env:
-          BASE: ${{ needs.baseline.outputs.base }}
-          TIMES: ${{ needs.baseline.outputs.times }}
-        run: |
-          set -euo pipefail
-          git fetch -q origin main
-          ref="$(python3 .github/vm-plan.py flake)#checks.x86_64-linux"
-          # a NixOS test has a driver; nothing else of a check is evaluated
-          # (a name can fail to evaluate where the attribute set does not)
-          checks=$(nix eval --json --no-write-lock-file "$ref" --apply \
-            'cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)')
-          echo "$checks" | jq -r '.[]'
-          [ "$(echo "$checks" | jq length)" -gt 0 ] || { echo "::error::no VM tests found"; exit 1; }
-          # the Windows guest tests run in vm-windows, outside vm-required,
-          # until their guest no longer hangs in its firmware on GitHub's
-          # Xeon 6975P-C runners (docs/design/repository-ci.md, VM tests)
-          windows=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows"))]')
-          checks=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows") | not)]')
-          [ "$(echo "$windows" | jq length)" -gt 0 ] || { echo "::error::no Windows VM tests found"; exit 1; }
-          # the longest first, so the slowest never starts last
-          git show origin/main:.github/vm-order.py > "$RUNNER_TEMP/vm-order.py"
-          ordered=$(python3 -I "$RUNNER_TEMP/vm-order.py" "$checks" "$TIMES") || ordered=$checks
-          { echo "checks=$ordered"; echo "windows=$windows"; } >> "$GITHUB_OUTPUT"
-          if [ -n "$BASE" ]; then
-            git show origin/main:.github/vm-plan.py > "$RUNNER_TEMP/vm-plan.py"
-            python3 -I "$RUNNER_TEMP/vm-plan.py" split "$ordered" >> "$GITHUB_OUTPUT"
-          else
-            { echo "early=$ordered"; echo "candidates=[]"; } >> "$GITHUB_OUTPUT"
-          fi
-
-  # a run that leaves no test out: every test, at once
-  early:
-    name: vm (${{ matrix.check }})
-    needs: [changes, list]
-    # main does not test again what the merge queue proved on this very tree
-    if: ${{ !cancelled() && needs.list.result == 'success' && needs.changes.outputs.proven != 'true' && needs.list.outputs.early != '[]' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      # ten at a time of the account's twenty jobs (the most seen at once in
-      # the run history, 2026-12-21/22), with the planned tests below: one
-      # queue run's app, os, proofs and storage jobs and main's beside it keep
-      # the other ten. Three was the cap when dozens of pull request runs
-      # competed; the whole matrix at once took every runner and the other
-      # workflows waited behind it
-      max-parallel: ${{ needs.list.outputs.candidates == '[]' && 10 || 4 }}
-      matrix:
-        check: ${{ fromJSON(needs.list.outputs.early) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/vm-test
-        with:
-          check: ${{ matrix.check }}
-
-  # each candidate's drv at main's head, then at the change, in a few jobs: one
-  # process takes about 13 s a test, and more than three tests a process runs
-  # out of memory. Read only, no token
-  eval:
-    needs: [changes, baseline, list]
-    if: ${{ !cancelled() && needs.list.result == 'success' && needs.changes.outputs.proven != 'true' && needs.list.outputs.candidates != '[]' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4]
-    outputs:
-      shard0: ${{ steps.eval.outputs.shard0 }}
-      shard1: ${{ steps.eval.outputs.shard1 }}
-      shard2: ${{ steps.eval.outputs.shard2 }}
-      shard3: ${{ steps.eval.outputs.shard3 }}
-      shard4: ${{ steps.eval.outputs.shard4 }}
-      base0: ${{ steps.base.outputs.base0 }}
-      base1: ${{ steps.base.outputs.base1 }}
-      base2: ${{ steps.base.outputs.base2 }}
-      base3: ${{ steps.base.outputs.base3 }}
-      base4: ${{ steps.base.outputs.base4 }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-      # main's head first, by main's own copy of the script, so that its
-      # answer is recorded before anything of the change is evaluated
-      - id: base
-        env:
-          BASE: ${{ needs.baseline.outputs.base }}
-          SHARD: ${{ matrix.shard }}
-          CHECKS: ${{ needs.list.outputs[format('shard{0}', matrix.shard)] }}
-        run: |
-          set -euo pipefail
-          git fetch -q --depth=1 origin "$BASE"
-          git show "$BASE:.github/vm-plan.py" > "$RUNNER_TEMP/vm-plan.py"
-          drvs=$(python3 -I "$RUNNER_TEMP/vm-plan.py" eval "$CHECKS" "$BASE")
-          echo "base$SHARD=$drvs" >> "$GITHUB_OUTPUT"
-      - id: eval
-        env:
-          SHARD: ${{ matrix.shard }}
-          CHECKS: ${{ needs.list.outputs[format('shard{0}', matrix.shard)] }}
-        run: |
-          set -euo pipefail
-          drvs=$(python3 .github/vm-plan.py eval "$CHECKS")
-          echo "shard$SHARD=$drvs" >> "$GITHUB_OUTPUT"
-
-  # which candidates run after all. An eval job that failed leaves its tests
-  # to run
-  plan:
-    needs: [changes, baseline, list, eval]
-    if: always() && !cancelled() && needs.list.result == 'success' && needs.changes.outputs.proven != 'true'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      rest: ${{ steps.plan.outputs.rest }}
-      skipped: ${{ steps.plan.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - id: plan
-        env:
-          BASE: ${{ needs.baseline.outputs.base }}
-          CANDIDATES: ${{ needs.list.outputs.candidates }}
-          SHARDS: ${{ toJSON(needs.eval.outputs) }}
-        run: |
-          set -euo pipefail
-          if [ "$CANDIDATES" = '[]' ]; then
-            { echo 'rest=[]'; echo 'skipped={}'; } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          git fetch -q origin main
-          git show origin/main:.github/vm-plan.py > "$RUNNER_TEMP/vm-plan.py"
-          python3 -I "$RUNNER_TEMP/vm-plan.py" combine "$CANDIDATES" "$SHARDS" "$BASE" >> "$GITHUB_OUTPUT"
-
+  # one job a test, at once, the longest first. Each evaluates its own test at
+  # main's head and at the change: the same drv ends green without a build
   vm:
     name: vm (${{ matrix.check }})
-    needs: [changes, list, plan]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.rest != '[]'
+    needs: changes
+    if: needs.changes.outputs.vm == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      # six beside the four above, and all ten when nothing started above
-      max-parallel: ${{ needs.list.outputs.early == '[]' && 10 || 6 }}
+      # sixteen of the account's twenty jobs. The queue dispatches vm.yml last
+      # (queue.py, GATES), so the other workflows' first jobs are queued
+      # before these and start first; four machines stay for the jobs that
+      # come after theirs. At ten, ten machines stood idle once the app's
+      # jobs were done (#508: 42 tests of 15 to 25 minutes, 75 to 90 minutes)
+      max-parallel: 16
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.rest) }}
+        check: ${{ fromJSON(needs.changes.outputs.checks) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -320,14 +134,14 @@ jobs:
       - uses: ./.github/actions/vm-test
         with:
           check: ${{ matrix.check }}
-          drv: ${{ matrix.drv }}
+          base: ${{ needs.changes.outputs.base }}
 
   vm-windows:
-    needs: list
+    needs: changes
     # not on the merge queue's runs: the queue waits for a whole run, and a
     # hung Windows guest would hold it for hours. A run by hand runs them,
     # and nothing ever leaves them out
-    if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') }}
+    if: needs.changes.outputs.vm == 'true' && !startsWith(github.ref, 'refs/heads/queue/')
     runs-on: ubuntu-24.04
     # its failure shows on the run's page but does not fail the run
     continue-on-error: true
@@ -337,7 +151,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        check: ${{ fromJSON(needs.list.outputs.windows) }}
+        check: ${{ fromJSON(needs.changes.outputs.windows) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -346,58 +160,31 @@ jobs:
         with:
           check: ${{ matrix.check }}
 
+  # every test has a job of its own that passed: it ran, or it is main's
   vm-required:
     if: always()
-    needs: [changes, baseline, list, early, plan, vm]
+    needs: [changes, vm]
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
     steps:
       - env:
+          GH_TOKEN: ${{ github.token }}
           CHANGES: ${{ needs.changes.result }}
           NEEDED: ${{ needs.changes.outputs.vm }}
-          PROVEN: ${{ needs.changes.outputs.proven }}
-          BASE_PROVEN: ${{ needs.changes.outputs.base_proven }}
-          MAIN: ${{ github.ref == 'refs/heads/main' }}
-          BASE: ${{ needs.baseline.outputs.base }}
-          LIST: ${{ needs.list.result }}
-          PLAN: ${{ needs.plan.result }}
-          EARLY: ${{ needs.early.result }}
           VM: ${{ needs.vm.result }}
-          # every test, those started at once, those planned, those left out
-          TOTAL: ${{ needs.list.outputs.checks }}
-          EARLY_RAN: ${{ needs.list.outputs.early }}
-          REST: ${{ needs.plan.outputs.rest }}
-          SKIPPED: ${{ needs.plan.outputs.skipped }}
+          TOTAL: ${{ needs.changes.outputs.checks }}
         run: |
-          echo "changes: $CHANGES (VM tests needed: $NEEDED, tree proven: $PROVEN), list: $LIST, plan: $PLAN, early: $EARLY, vm: $VM"
+          echo "changes: $CHANGES (VM tests needed: $NEEDED), vm: $VM"
           test "$CHANGES" = success
-          # for later runs of the same tree (.github/proven.py reads that the
-          # "proven vm" step ran, from GitHub's record of this job)
-          proof() { echo "prove=true" >> "$GITHUB_OUTPUT"; }
-          # a change no VM test reads passes the queue's gate; main runs
-          # every VM test
-          if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then
+          if [ "$NEEDED" != true ]; then
             echo "no VM test reads this change"
-            if [ "$BASE_PROVEN" = true ]; then proof; fi
             exit 0
           fi
-          test "$LIST" = success
-          # main, on a tree the merge queue's own run passed: nothing again
-          if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$EARLY" = skipped ] && [ "$VM" = skipped ]; then
-            echo "every VM test passed on this tree in the merge queue's run (.github/proven.py)"
-            exit 0
-          fi
-          test "$PLAN" = success
-          # each test once: started at once, planned, or unchanged
-          jq -en --argjson total "$TOTAL" --argjson early "$EARLY_RAN" --argjson rest "$REST" --argjson skipped "$SKIPPED" \
-            '($early + [$rest[].check] + ($skipped | keys) | sort) == ($total | sort)'
-          jq -rn --argjson skipped "$SKIPPED" '$skipped | to_entries[] | "unchanged since main: \(.key) (\(.value))"'
-          if [ -z "$BASE" ]; then
-            test "$(jq -n --argjson s "$SKIPPED" '$s | length')" = 0
-          fi
-          if [ "$EARLY_RAN" = '[]' ]; then test "$EARLY" = skipped; else test "$EARLY" = success; fi
-          if [ "$REST" = '[]' ]; then test "$VM" = skipped; else test "$VM" = success; fi
-          proof
-        id: gate
-      - name: proven vm
-        if: steps.gate.outputs.prove == 'true'
-        run: echo "every VM test stands for this tree"
+          test "$VM" = success
+          passed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "success") | .name')
+          missing=$(jq -rn --argjson total "$TOTAL" --arg passed "$passed" \
+            '($passed | split("\n")) as $p | $total[] | select("vm (\(.))" as $n | $p | index($n) | not)')
+          [ "$(jq length <<<"$TOTAL")" -gt 0 ]
+          if [ -n "$missing" ]; then echo "::error::no passed job for: $missing"; exit 1; fi

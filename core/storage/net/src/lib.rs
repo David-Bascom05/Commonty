@@ -4,12 +4,15 @@
 //! boxes reach it as a remote PieceStore; the storage Worker grants repair
 //! leases and spot-checks boxes.
 
+pub mod allowance;
 pub mod arbiter;
 pub mod backoff;
+pub mod book_asks;
 pub mod closed;
 pub mod compute_now;
 pub mod game;
 pub mod config;
+pub mod copies;
 #[cfg(unix)]
 pub mod convert;
 pub mod disks;
@@ -22,9 +25,12 @@ pub mod relay_gate;
 pub mod mine;
 pub mod network;
 pub mod noise;
+pub mod observe;
 pub mod public;
 pub mod public_fetch;
 pub mod reach;
+pub mod replica;
+pub mod front;
 pub mod removed;
 pub mod remote;
 pub mod resource;

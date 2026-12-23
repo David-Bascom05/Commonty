@@ -98,14 +98,27 @@ fn main() -> Result<()> {
 
 fn update(cli: &Cli) -> Result<()> {
     let mut state = State::load(&cli.state)?;
-    let running = current()?;
+    let mut running = current()?;
     if let Some(trial) = state.trial.clone() {
         if trial.restart && running == trial.system {
+            if boot_check_died() {
+                return restart_unproved(trial.counter);
+            }
             println!("release {} is on trial from boot", trial.counter);
             return Ok(());
         }
-        if fs::canonicalize(PROFILE)?.to_string_lossy() == trial.system {
-            // proved and made what the box boots, then stopped before saying so
+        // a switched release is made what the box boots only once healthy:
+        // one that is, and not yet said to be kept, stopped part way. One
+        // tried by a restart is made that before it has ever run
+        if !trial.restart && fs::canonicalize(PROFILE)?.to_string_lossy() == trial.system {
+            // its boot entry may not have been written, and the revert timer
+            // may have taken the box off it
+            make_default(&trial.system)?;
+            let _ = run("systemctl", &["stop", "commonty-revert.timer"]);
+            if current()? != trial.system {
+                switch(&trial.system, "test")?;
+            }
+            running = current()?;
             keep(cli, &mut state, &trial);
             state.save(&cli.state)?;
         } else {
@@ -253,9 +266,11 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
     match healthy {
         Ok(()) => {
             make_default(&system.system)?;
+            // before saying it is kept: a timer left armed would take the box
+            // off a release it says it keeps
+            run("systemctl", &["stop", "commonty-revert.timer"])?;
             keep(cli, state, &trial);
             state.save(&cli.state)?;
-            run("systemctl", &["stop", "commonty-revert.timer"])?;
             println!("release {} is kept", release.counter);
             Ok(Taken::Switched)
         }
@@ -268,6 +283,23 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
             bail!("release {} was rolled back", release.counter)
         }
     }
+}
+
+/// The boot check is what proves a release the box restarted into. The update
+/// runs after it, so one that has failed by now will never say
+fn boot_check_died() -> bool {
+    run(
+        "systemctl",
+        &["is-failed", "--quiet", "commonty-boot-check.service"],
+    )
+    .is_ok()
+}
+
+/// Restart, using up one of the release's boot tries, so it is proved again or
+/// the boot loader goes back
+fn restart_unproved(counter: u64) -> Result<()> {
+    println!("release {counter}: its boot check failed; restarting");
+    run("systemctl", &["reboot"])
 }
 
 /// Kept: a release switched to still has to boot before it counts as healthy,
@@ -341,6 +373,9 @@ fn boot_tonight(cli: &Cli, state: &mut State, running: &str) -> Result<()> {
         return Ok(());
     }
     if fs::canonicalize("/run/booted-system")?.to_string_lossy() == u.trial.system {
+        if boot_check_died() {
+            return restart_unproved(counter);
+        }
         state.booted();
         return state.save(&cli.state);
     }

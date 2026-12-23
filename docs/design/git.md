@@ -38,6 +38,9 @@ owner's device.
   and may be shed when memory runs short (os.md, Memory and hangs): restarted
   with backoff, and while one box's are down the others serve the site.
   Nothing is lost: private repositories live in storage.
+- `commonty-git` has a user of its own and sees only what it serves: it reads
+  the store through the retention socket, and the key folder, the other sockets and the box's
+  secrets are hidden from it (the `git-reach` VM test).
 
 ## Public and private
 
@@ -129,7 +132,8 @@ missed the repository going private writes nothing in the clear.
 - So no box needs to answer. A public push goes to every box that answers,
   and must reach one the controller places public Git on now (the
   controller's `git-placement`, by box name; a name matching no box the
-  device knows is not used, and with no answer any box does). A box that
+  device knows is not used, and with no answer any box does; it names none
+  once every box places its own copies, addresses.md). A box that
   was away catches up when a device next looks at the repository
   (`repo::repair_public`): only what the device's checked view references
   is carried, never whatever a box lists: the newest repository record, the

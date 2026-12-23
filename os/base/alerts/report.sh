@@ -109,11 +109,19 @@ restart() {
 }
 
 checks() {
+  local left='' file
+  for file in /boot/commonty/unlock/left-*; do
+    [ -e "$file" ] || continue
+    left+="${file##*/left-} "
+  done
+
   local missing=
   for pool in $POOLS; do
     zpool list "$pool" >/dev/null 2>&1 || missing+="$pool "
   done
-  if [ -n "$missing" ]; then
+  if [ -n "$left" ]; then
+    check disks false "not under the box's key: $left(not there when it enrolled; until the box has seen it, each opens with /boot/commonty/unlock/recovery-<pool>.age)"
+  elif [ -n "$missing" ]; then
     check disks false "pool(s) not here, the disk failed or is gone: $missing(the box runs without them; storage repairs their pieces elsewhere)"
   elif [ "$(zpool status -x 2>&1)" = "all pools are healthy" ]; then
     check disks true

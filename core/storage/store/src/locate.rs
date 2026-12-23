@@ -1,8 +1,8 @@
-// Where boxes are (docs/design/storage.md, Placement): the region and home
-// the storage Worker saw a box connect from, signed with the Worker's key,
-// and homes the owner named itself, signed by one of its devices. Nothing a
-// box says of itself counts: a statement names its box and only the Worker's
-// key or the owner's signers make one.
+// Where boxes are (docs/design/storage.md, Placement): the region the
+// storage Worker saw a box connect from, signed with the Worker's key; the
+// home the boxes worked out from what they saw of each other (homes.rs),
+// never the Worker's; and homes the owner named itself, signed by one of its
+// devices, which win. Nothing a box says of itself counts.
 
 use crate::codec::{Reader, Writer};
 use crate::keys::{verify, Signers};
@@ -84,16 +84,18 @@ fn plain(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| (0x20..0x7f).contains(&b))
 }
 
-// Each box's region and home by its place: the newest statement the Worker
-// signed, its home replaced by the owner's newest name for it. Boxes with
-// no valid statement are not in it.
+// Each box's region and home by its place: the region from the newest
+// statement the Worker signed, the home from `homes` (homes::compute) unless
+// the owner's newest name for it says otherwise. A box with neither is not
+// in it; a box with a home and no region is in the unknown region.
 pub fn locate(
     seen: &[Seen],
     named: &[Named],
     worker: &Key,
     owner: &Signers,
+    homes: &BTreeMap<Key, String>,
 ) -> BTreeMap<u64, (String, String)> {
-    locate_with(seen, named, worker, &|n| n.valid(owner))
+    locate_with(seen, named, worker, &|n| n.valid(owner), homes)
 }
 
 // the same, with names taken when `named_ok` says (a box serving several
@@ -103,6 +105,7 @@ pub fn locate_with(
     named: &[Named],
     worker: &Key,
     named_ok: &dyn Fn(&Named) -> bool,
+    homes: &BTreeMap<Key, String>,
 ) -> BTreeMap<u64, (String, String)> {
     let mut newest: BTreeMap<Key, &Seen> = BTreeMap::new();
     for s in seen.iter().filter(|s| s.valid(worker)) {
@@ -116,17 +119,18 @@ pub fn locate_with(
             names.insert(n.box_key, n);
         }
     }
-    newest
-        .into_iter()
-        .map(|(k, s)| {
-            // the two kinds of home never meet: a name is not a Worker's id
+    let mut keys: std::collections::BTreeSet<Key> = newest.keys().copied().collect();
+    keys.extend(homes.keys().copied());
+    keys.into_iter()
+        .map(|k| {
+            let region = newest.get(&k).map_or(UNKNOWN.to_string(), |s| s.region.clone());
+            // the two kinds of home never meet: a name is not an observed id.
+            // The Worker's own word on a home is never taken.
             let home = match names.get(&k) {
                 Some(n) if !n.home.is_empty() => format!("owner:{}", n.home),
-                // the Worker heard no address: the one shared unknown home
-                _ if s.home == UNKNOWN => UNKNOWN.to_string(),
-                _ => format!("worker:{}", s.home),
+                _ => homes.get(&k).cloned().unwrap_or_else(|| UNKNOWN.to_string()),
             };
-            (box_place(&k), (s.region.clone(), home))
+            (box_place(&k), (region, home))
         })
         .collect()
 }

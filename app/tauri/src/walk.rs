@@ -204,9 +204,18 @@ fn status_now() -> Value {
         "organisations": true,
         "developer": cfg!(desktop),
         // the walk's account has Games too, with a server running
-        "apps": ["mail", "files", "photos", "movies", "git", "games", "passwords"],
+        "apps": walk_apps(),
         "uploads": { "waiting": w.uploads.0, "error": w.uploads.1 },
     })
+}
+
+// the apps the walk's account has: Pages only while a step has turned it on (walk_pages.rs)
+fn walk_apps() -> Vec<&'static str> {
+    let mut apps = vec!["mail", "files", "photos", "movies", "git", "games", "passwords"];
+    if crate::walk_pages::on() {
+        apps.push("pages");
+    }
+    apps
 }
 
 // Settings, Apps, made up: the account's choices and what still runs (a
@@ -652,6 +661,8 @@ fn from_device(command: &str, args: &Value) -> bool {
         "mail" => matches!(what, "list" | "read"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
+        // Pages is answered from the device's own documents
+        "pages" => true,
         "git" => what == "repos",
         "agent" => what == "state",
         "apps" => what == "read",
@@ -722,6 +733,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "guests" => crate::walk_games::guests(&args["action"]),
         "computers" => crate::walk_computers::computers(&args["action"]),
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
+        "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
@@ -1209,7 +1221,11 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(on) = value["photosImport"].as_bool() {
             walk_import(on);
         }
+        if value["photosArrive"].as_bool() == Some(true) {
+            walk_arrive();
+        }
         crate::walk_movies::set(&value);
+        crate::walk_pages::set(&value);
         crate::walk_crash::world(&value);
         if let Some(on) = value["photosOpenFails"].as_bool() {
             PHOTOS_OPEN_FAILS.store(on, Ordering::SeqCst);
@@ -1244,7 +1260,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         }
         // the app started again: nothing of Git's kept in memory
         if value["gitCold"].as_bool() == Some(true) {
-            commonty_git::app::forget_all();
+            commonty_git::app::forget_all(u64::MAX);
         }
         if let Some(ms) = value["netSlow"].as_u64() {
             w.net_slow_ms = ms;
@@ -1337,6 +1353,7 @@ const HELPERS: &str = "window.__w = {\
   type(sel, v) { const e = document.querySelector(sel); if (!e) { window.__errors.push('walk: no field ' + sel); return; }\
     e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); },\
   world(v) { return window.__TAURI__.core.invoke('set_setting', { name: 'walk-world', value: v }); },\
+  import(path) { return import(new URL(path, location.href).href); },\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
     const o = new MutationObserver(() => { if (shown()) { window.__repo = performance.now() - t; o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); this.click('.git-home .repo-row .rname', name); },\
@@ -1673,7 +1690,7 @@ fn desktop() -> Vec<Step> {
         // the boxes as they are drawn, the visible screen first
         s("PhotosFirstPaintCold", "__w.world({ photosCold: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms with nothing kept, each month's tiles read from the boxes (opened at ${Math.round(window.__photos.opened)}, ${window.__photos.asked} tiles asked)`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100"),
         s("PhotosImportPaint", "__w.world({ photosCold: false, photosImport: true }); __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Photos'), 1500)", "=(window.__note = `first paint ${Math.round(window.__photos.first)} ms during an import (opened at ${Math.round(window.__photos.opened)}, longest frame gap ${Math.round(window.__photos.gap)}), ${document.querySelector('.ph-note')?.textContent}`) && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && window.__photos.first >= 0 && window.__photos.first < 100 && /^Importing/.test(document.querySelector('.ph-note')?.textContent ?? '')"),
-        s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = document.querySelector('.ph-count').textContent; const look = () => { const now = document.querySelector('.ph-count').textContent; if (now === start || !now.startsWith((12 * 300 + 21).toLocaleString())) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${document.querySelector('.ph-count')?.textContent}, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
+        s("PhotosImportGaps", "(() => { window.__gapsAt = -1; const start = document.querySelector('.ph-count').textContent; const look = () => { const now = document.querySelector('.ph-count').textContent; if (now === start || !now.startsWith((12 * 300 + 21).toLocaleString())) return setTimeout(look, 200); window.__gapsAt = 0; }; look(); __w.world({ photosArrive: true }); })()", "=(() => { const sc = document.querySelector('.ph-scroll'); const heads = [...sc.querySelectorAll('.ph-month')]; const h = heads.find((e) => e.offsetTop === window.__photos.months?.[1]); if (window.__gapsAt < 0 || !h) { const at = window.__photos.months?.[1]; if (window.__gapsAt >= 0 && at > 0) sc.scrollTop = Math.max(0, at - sc.clientHeight / 2); window.__note = `looking: ${document.querySelector('.ph-count')?.textContent}, ${heads.length} months and ${sc.querySelectorAll('.ph-row').length} rows near, at ${Math.round(sc.scrollTop)} of ${sc.scrollHeight}`; return false; } const rows = [...sc.querySelectorAll('.ph-row')].sort((a, b) => a.offsetTop - b.offsetTop); const full = Math.max(...rows.map((r) => r.children.length)); const empty = rows.filter((r) => r.children.length === 0).length; const short = rows.filter((r, i) => r.children.length < full && rows[i + 1] && rows[i + 1].offsetTop === r.offsetTop + r.offsetHeight).length; const above = rows.filter((r) => r.offsetTop < h.offsetTop).pop(); const space = above ? h.offsetTop - (above.offsetTop + above.offsetHeight) : -1; window.__note = `${document.querySelector('.ph-count').textContent}, ${rows.length} rows near, ${empty} empty, ${short} short inside a month, ${space} px between a month's last row and the next month`; return rows.length > 0 && empty === 0 && short === 0 && space === 0; })()"),
         // the device cannot answer: the grid as last read stays, with a quiet word
         s("PhotosOpenFails", "__w.world({ photosOpenFails: true, photosImport: false }); __w.click('.ph-nav button', 'Favourites'); setTimeout(() => __w.click('.ph-nav button', 'Photos'), 600)", "=(window.__note = `${document.querySelectorAll('.ph-tile :is(canvas, img)').length} photos shown, ${document.querySelector('.ph-note')?.textContent}`) && document.querySelector('.ph-head h1')?.textContent === 'Photos' && document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === 'Not up to date'"),
         s("PhotosImportDone", "__w.world({ photosOpenFails: false })", "=document.querySelectorAll('.ph-tile :is(canvas, img)').length > 10 && document.querySelector('.ph-note')?.textContent === ''"),
@@ -1831,7 +1848,7 @@ fn desktop() -> Vec<Step> {
         s("GitPullsOpenNone", "__w.click('c-repohead .tabs a', 'Pull requests')", "=document.querySelector('.trows .empty')?.textContent === 'No open pull requests' && [...document.querySelectorAll('.states .state')].map((s) => s.textContent).join() === '0 Open,1 Closed'"),
         s("GitPullsMerged", "__w.click('.states .state', 'Closed')", "=[...document.querySelectorAll('.trow .ttitle')].map((t) => t.textContent).join() === 'Where the beans go' && document.querySelector('.trow .st-merged')"),
         s("GitMergedCommit", "__w.click('c-repohead .tabs a', 'Commits')", "=document.querySelector('.crow .cmsg')?.textContent === 'Where the beans go (#2)'"),
-        s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.set input')?.value === 'garden'"),
+        s("GitSettings", "__w.click('c-repohead .tabs a', 'Settings')", "=document.querySelector('.set input')?.value === 'garden' && document.querySelector('.ci-secrets .rrows')?.textContent === 'No secrets' && document.querySelector('select[aria-label=\\'When a job fails\\']:enabled')?.value === 'default'"),
         s("GitMadePublic", "__w.click('.set .gbtn', 'Make public')", "=document.querySelector('c-repohead c-badge')?.textContent === 'Public' && [...document.querySelectorAll('.set .gbtn')].some((b) => b.textContent === 'Make private')"),
         s("GitSearch", "__w.type('c-header .search input', 'plant'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=[...document.querySelectorAll('.git-search .repo-row .rname')].map((r) => r.textContent).join() === 'david/garden,ann/garden-planner'"),
         s("GitSearchCode", "__w.click('.git-search .kind', 'Code')", "=[...document.querySelectorAll('.hit-lines mark')].some((m) => m.textContent.toLowerCase() === 'plant') && [...document.querySelectorAll('.hit-head .path')].some((p) => p.textContent === 'src/main.rs')"),
@@ -2035,6 +2052,62 @@ fn desktop() -> Vec<Step> {
         s("ComputerStart", "__w.click('.cp-acts button', 'Start'); window.__cp.starting = document.querySelector('.cp-one .cp-pill')?.textContent", "=window.__cp.starting === 'Starting…' && document.querySelector('.cp-one .cp-pill')?.textContent.startsWith('Running') && [...document.querySelectorAll('.cp-acts > button')].some((b) => b.textContent === 'Stop' && !b.disabled)"),
         s("ComputerTrash", "__w.click('.cp-more'); setTimeout(() => { __w.click('.cp-menu button', 'Delete'); setTimeout(() => __w.click('.c-popup-foot button.danger', 'Delete'), 200); }, 200)", "=document.querySelectorAll('.cp-trash c-row').length === 2 && document.querySelectorAll('.cp-page .cp-card:not(.cp-add)').length === 2"),
         s("ComputerPurge", "document.querySelector('.cp-trash').open = true; __w.click('.cp-trash c-row .act', 'Purge'); setTimeout(() => __w.click('.cp-trash c-row .act.danger', 'Purge'), 200)", "=document.querySelectorAll('.cp-trash c-row').length === 1"),
+        // Pages (docs/design/pages.md): what two Playwright scripts checked under a browser that
+        // nothing ran (and CI has none): the page tree, typing and its Markdown shortcuts, the slash
+        // menu, the Enter key, bold on a selection, edits that name their page, a database in its views,
+        // comments, history, embeds, search, Settings, a shared space showing only its own pages, and
+        // what could not be taken said. The pages command's rules are the app's (walk_pages.rs)
+        s("PagesOn", "__w.world({ pages: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", ".apps .app[data-key=pages]"),
+        s("PagesOpen", "__w.click('.apps .app[data-key=pages]')", "=[...document.querySelectorAll('.pages-side .pt .label')].map((l) => l.textContent).join() === 'Welcome,Costs,Family trip' && [...document.querySelectorAll('.pages-side .pghead > span:first-child')].map((h) => h.textContent).join() === 'Private,ourfamily'"),
+        s("PagesBlocks", "window.__n = document.querySelectorAll('.pages-screen .blk').length", "=window.__n === 4 && document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome' && document.querySelector('.pages-screen .blk.todo .tick') && document.querySelector('.pages-screen .blk .txt.h2')?.textContent === 'Hello'"),
+        // a Markdown shortcut typed at the start of a block makes it a list item
+        s("PagesShortcut", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent === 'Scratch'); t.focus(); t.textContent = '- item'; t.dispatchEvent(new Event('input', { bubbles: true })); })()", "=!!document.querySelector('.pages-screen .blk.bullet') && document.querySelector('.pages-screen .blk.bullet .txt')?.textContent === 'item'"),
+        // "/" opens the block menu, narrowed by what follows; Enter takes the first
+        s("PagesSlash", "(() => { const t = document.querySelector('.pages-screen .blk.bullet .txt'); t.focus(); t.textContent = '/head'; t.dispatchEvent(new Event('input', { bubbles: true })); })()", "=document.querySelector('.pages-screen .slash button')?.textContent.startsWith('Heading 1') && document.querySelectorAll('.pages-screen .slash button').length === 3"),
+        s("PagesSlashPick", "document.querySelector('.pages-screen .blk.bullet .txt').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))", "=document.querySelectorAll('.pages-screen .blk.h1').length === 1 && !document.querySelector('.pages-screen .slash')"),
+        // Enter in the middle of a block splits it
+        s("PagesEnter", "(() => { window.__n = document.querySelectorAll('.pages-screen .blk').length; const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent === 'Hello'); t.focus(); getSelection().collapse(t.firstChild, 2); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()", "=document.querySelectorAll('.pages-screen .blk').length === window.__n + 1 && [...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'He') && [...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'llo')"),
+        // Ctrl+B on a selection marks it bold, the same again takes it off
+        s("PagesBold", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent === 'First line'); t.focus(); const r = document.createRange(); r.selectNodeContents(t); const g = getSelection(); g.removeAllRanges(); g.addRange(r); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true })); })()", "=document.querySelector('.pages-screen .blk .txt b')?.textContent === 'First line'"),
+        s("PagesBoldOff", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent === 'First line'); t.focus(); const r = document.createRange(); r.selectNodeContents(t); const g = getSelection(); g.removeAllRanges(); g.addRange(r); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true })); })()", "=!document.querySelector('.pages-screen .blk .txt b') && [...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'First line')"),
+        // what the window sent: every batch of edits names its page
+        s("PagesSent", "setTimeout(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent = r; }), 300)", "=window.__sent?.length > 0 && window.__sent.every((b) => b.page && b.edits > 0) && window.__sent.some((b) => b.kinds.includes('mark')) && window.__sent.some((b) => b.kinds.includes('split'))"),
+        // the page's actions are reachable at every size: beside the title, or in the menu a phone has
+        s("PagesActions", "(() => { const m = document.querySelector('.pages-screen .crumb-more'); if (m && m.getBoundingClientRect().width) m.click(); })()", "=(() => { const b = [...document.querySelectorAll('.pages-screen .crumb-acts button')].find((x) => x.textContent.includes('Export')); return Boolean(b) && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= document.documentElement.clientWidth; })()"),
+        // a database: a table, a cell edit, and its other views
+        s("PagesDatabase", "__w.click('.pages-side .pt .label', 'Costs')", "=document.querySelectorAll('.dbtable tbody tr').length === 2 && [...document.querySelectorAll('.dbtable th .dbsort')].map((b) => b.textContent.replace(/[↑↓]/g, '')).join() === 'Name,Cost,Double,Due,Status'"),
+        s("PagesCellEdit", "(() => { const i = document.querySelector('.dbtable tbody tr input[aria-label=Cost]'); i.value = '350'; i.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent2 = r; }), 400); })()", "=window.__sent2?.some((b) => b.kinds.includes('set_cell'))"),
+        s("PagesBoard", "__w.click('.dbmodes button', 'Board')", "=document.querySelectorAll('.lane').length === 3 && document.querySelectorAll('.card-b').length === 2"),
+        s("PagesList", "__w.click('.dbmodes button', 'List')", "=document.querySelectorAll('.dbrow').length === 2"),
+        s("PagesGallery", "__w.click('.dbmodes button', 'Gallery')", "=document.querySelectorAll('.gcard').length === 2"),
+        s("PagesCalendar", "__w.click('.dbmodes button', 'Calendar')", "=!!document.querySelector('.calgrid') && [...document.querySelectorAll('.calrow')].some((r) => r.textContent === 'Tiles')"),
+        s("PagesTimeline", "__w.click('.dbmodes button', 'Timeline')", "=[...document.querySelectorAll('.tlbar')].some((b) => b.textContent === 'Tiles')"),
+        // a page again: comments, history, search, an embed, the buttons
+        s("PagesBack", "__w.click('.pages-side .pt .label', 'Welcome')", "=document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome' && ['Export', 'PDF', 'HTML', 'Duplicate', 'Delete', 'History', 'Comments'].every((n) => [...document.querySelectorAll('.crumb-acts button')].some((b) => b.textContent.includes(n)))"),
+        s("PagesCommentsOpen", "__w.click('.crumb-acts button', 'Comments')", ".cpanel textarea[aria-label='New comment']"),
+        s("PagesCommentAdd", "(() => { document.querySelector(\".cpanel textarea[aria-label='New comment']\").value = 'Looks good'; __w.click('.cpanel .cnew button'); })()", "=document.querySelector('.cthread .ctext')?.textContent === 'Looks good' && document.querySelector('.cthread .cmsg b')?.textContent === 'You'"),
+        s("PagesCommentsClose", "__w.click('.cpanel .dbx')", "=!document.querySelector('.cpanel')"),
+        s("PagesHistory", "__w.click('.crumb-acts button', 'History')", "=document.querySelectorAll('.pages-pop .hitem').length >= 1"),
+        s("PagesHistoryView", "__w.click('.pages-pop .hitem')", "=document.querySelectorAll('.pages-pop .hblock').length >= 1 && !document.querySelector('.pages-pop .c-btn.primary')?.disabled"),
+        s("PagesHistoryClose", "__w.click('.c-popup-x')", "=!document.querySelector('.c-popup')"),
+        s("PagesSearch", "import('./app.js').then((m) => m.go('pages', { query: 'Welcome' }))", "=[...document.querySelectorAll('.psearch .phit b')].some((b) => b.textContent === 'Welcome')"),
+        // a file of the account's, embedded from the slash menu
+        s("PagesFile", "import('./app.js').then((m) => m.go('pages', {})).then(() => setTimeout(() => { __w.click('.pages-screen .tail'); const t = [...document.querySelectorAll('.pages-screen .blk .txt')].at(-1); t.focus(); t.textContent = '/file'; t.dispatchEvent(new Event('input', { bubbles: true })); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }, 400))", "=document.querySelectorAll('.pages-pop .fcard').length >= 1"),
+        s("PagesFilePicked", "__w.click('.pages-pop .fcard')", "=!!document.querySelector('.pages-screen .filecard .fcard') && !document.querySelector('.c-popup')"),
+        // Delete asks first
+        s("PagesDelete", "__w.click('.crumb-acts button', 'Delete')", "=!!document.querySelector('.c-popup') && document.querySelector('.c-popup-text')?.textContent.includes('Welcome')"),
+        s("PagesDeleteNo", "__w.click('.c-popup-foot button', 'Cancel')", "=!document.querySelector('.c-popup') && document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome'"),
+        // Settings, Pages: one column, and the way back
+        s("PagesSettings", "import('./app.js').then((m) => m.go('settings', { tab: 'pages' }))", "=!!document.querySelector('.pages-tab') && [...document.querySelectorAll('.pages-tab c-button button')].some((b) => b.textContent === 'Back to Pages') && document.querySelectorAll('.pages-tab c-toggle').length === 2"),
+        s("PagesSettingsBack", "__w.click('.pages-tab c-button button', 'Back to Pages')", ".pages-screen .pages-side"),
+        // in a shared space only that space's pages, never the person's own
+        s("PagesSpace", "__w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'ourfamily').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'ourfamily' && document.querySelectorAll('.home-page .app[data-key=pages]').length === 0"),
+        s("PagesSpaceOpen", "import('./app.js').then((m) => m.go('pages', {}))", "=(() => { const side = document.querySelector('.pages-side')?.textContent.toLowerCase() ?? ''; return side.includes('ourfamily') && side.includes('family trip') && !side.includes('private') && !side.includes('welcome') && !side.includes('costs') && !side.includes('import'); })()"),
+        s("PagesSpaceSearch", "import('./app.js').then((m) => m.go('pages', { query: 'trip' }))", "=[...document.querySelectorAll('.psearch .phit b')].map((b) => b.textContent).join() === 'Family trip'"),
+        s("PagesSpaceBack", "__w.click('c-header .space'); [...document.querySelectorAll('c-header .spaces [role=menuitemradio]')].find((b) => b.querySelector('.sname').textContent === 'david').click()", "=document.querySelector('c-header .space .sname')?.textContent === 'david'"),
+        // what the app could not take from another device is said under the tree
+        s("PagesProblems", "__w.world({ pagesProblems: true }).then(() => import('./app.js')).then((m) => m.go('pages', {}))", "=document.querySelector('.psaid summary')?.textContent === '1 change from another device could not be taken'"),
+        s("PagesOff", "__w.world({ pages: false, pagesProblems: false }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", "=document.querySelectorAll('.apps .app').length > 0 && !document.querySelector('.apps .app[data-key=pages]')"),
         // Passwords (docs/design/passwords.md): off, the tile is not on Home; turned on in Settings it
         // is there at once (no lock and unlock between); opening it needs no Bitwarden app set up:
         // the device's own check, then the item, and its one-time code read on the page
@@ -2146,7 +2219,7 @@ fn phone_all() -> Vec<Step> {
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "pages", "passwords", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -2161,6 +2234,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("SettingsAccount", "settings"),
     ("GamesLibrary", "games"),
     ("Computers", "computers"),
+    ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),
     ("Locked", "shell"),
 ];
@@ -2227,14 +2301,15 @@ fn total() -> usize {
 #[cfg(not(target_os = "android"))]
 const SIZES: [(u32, u32); 6] = [(1440, 900), (1024, 768), (800, 600), (640, 480), (480, 800), (390, 844)];
 
-// the window at `w`×`h`, then, once the page has that width and has had a
-// moment to lay itself out again, its layout check (walk_layout.js)
+// the window at `w`×`h`, then, once the page has that width and has laid
+// itself out again, its layout check (walk_layout.js)
 fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool) {
     let _ = win.set_size(tauri::LogicalSize::new(f64::from(w), f64::from(h)));
     let size = format!("{w}x{h}");
+    let check = std::env::var_os("WALK_SETTLE_CHECK").is_some();
     let ask = |look: bool| {
         *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look})"));
+        let _ = win.eval(format!("window.__layoutAt({step:?}, {size:?}, {w}, {look}, {check})"));
         let start = std::time::Instant::now();
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
         while seen.is_none() && start.elapsed() < STEP_MOST {
@@ -2256,7 +2331,6 @@ fn layout_at(win: &tauri::WebviewWindow, step: &str, w: u32, h: u32, look: bool)
         std::thread::sleep(Duration::from_millis(50));
     }
     if look {
-        std::thread::sleep(Duration::from_millis(150));
         ask(true);
         shot(&format!("{step}@{size}"));
     }
@@ -2266,6 +2340,17 @@ fn shot(name: &str) {
     if let Ok(cmd) = std::env::var("WALK_SHOT") {
         let _ = std::process::Command::new("sh").arg("-c").arg(format!("{cmd} {name}")).status();
     }
+}
+
+// the phone's WebView runs an evaluated script without the page's address
+// (a relative import there resolves against about:blank): a step's imports
+// go through __w.import, which makes the address whole from the page's
+fn on_page(act: &str) -> std::borrow::Cow<'_, str> {
+    rewritten(act, cfg!(target_os = "android"))
+}
+
+fn rewritten(act: &str, phone: bool) -> std::borrow::Cow<'_, str> {
+    if phone { act.replace("import('", "__w.import('").into() } else { act.into() }
 }
 
 /// After the window is set up: the steps, then the page's report
@@ -2333,7 +2418,7 @@ pub fn run(app: tauri::AppHandle) {
                 }
                 *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
-                    let _ = w.eval(st.act);
+                    let _ = w.eval(on_page(st.act));
                 }
                 // a selector that must match, or after "=" an expression that must hold
                 let check = match st.expect.strip_prefix('=') {
@@ -2523,6 +2608,19 @@ impl commonty_photos_store::Blobs for MemBlobs {
     fn age(&self) -> Option<i64> { Some(0) }
 }
 
+fn walk_arrive() {
+    // what the page sees arrive: seven photos a second for three seconds,
+    // however fast this machine makes the real ones (walk_import), then the
+    // page settles while the import's work goes on. Asked for by the step
+    // that watches them come, so it never starts before that step looks
+    std::thread::spawn(|| {
+        while IMPORTING.load(Ordering::SeqCst) && IMPORTED.load(Ordering::SeqCst) < 21 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            IMPORTED.fetch_add(7, Ordering::SeqCst);
+        }
+    });
+}
+
 fn walk_import(on: bool) {
     if !on {
         IMPORTING.store(false, Ordering::SeqCst);
@@ -2530,15 +2628,6 @@ fn walk_import(on: bool) {
     }
     if IMPORTING.swap(true, Ordering::SeqCst) { return; }
     IMPORTED.store(0, Ordering::SeqCst);
-    // what the page sees arrive: seven photos a second for three seconds,
-    // however fast this machine makes the real ones below, then the page
-    // settles while the import's work goes on
-    std::thread::spawn(|| {
-        while IMPORTING.load(Ordering::SeqCst) && IMPORTED.load(Ordering::SeqCst) < 21 {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            IMPORTED.fetch_add(7, Ordering::SeqCst);
-        }
-    });
     std::thread::spawn(|| {
         let photos: Vec<Vec<u8>> = (0..4u8).map(|k| commonty_photos_render::sample(4000, 3000, 40 + k * 50)).collect();
         let mut n = 0u32;
@@ -2835,5 +2924,24 @@ mod sections {
         assert!(std::env::var("WALK_SECTIONS").is_err());
         assert_eq!(desktop_all().len(), desktop.len());
         assert_eq!(phone_all().len(), phone.len());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn on_the_phone_every_import_of_a_step_goes_through_the_page() {
+        let act = "(async () => { const m = await import('./screens/home.js'); await import('/kit/x.js'); })()";
+        assert_eq!(
+            rewritten(act, true),
+            "(async () => { const m = await __w.import('./screens/home.js'); await __w.import('/kit/x.js'); })()"
+        );
+        // elsewhere the step is left as it is, and a step with no import too
+        assert_eq!(rewritten(act, false), act);
+        assert_eq!(rewritten("window.__w.click('x')", true), "window.__w.click('x')");
+        // the helper the rewrite calls is on the page
+        assert!(HELPERS.contains("import(path) { return import(new URL(path, location.href).href); }"), "window.__w has no import");
     }
 }

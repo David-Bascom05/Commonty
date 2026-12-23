@@ -6,6 +6,8 @@
 //! recorded). Reads and saves go on between the steps: an upload never holds
 //! them up (the app's uploader, upload_elsewhere). The same order as
 //! `write_stripe`: a crash anywhere leaves only strays that clean_strays finds.
+//! A sync may run between any two steps, and the client may be closed and
+//! opened again: nothing deletes the pieces of an upload under way.
 use super::*;
 use crate::keys::DeviceKey;
 use crate::pipeline::PieceFile;
@@ -193,8 +195,40 @@ pub struct Upload {
     pub(super) direct: Option<Vec<(Hash, ChunkLoc)>>,
 }
 
+// The bundles whose pieces are on their way, in this process: from
+// `start_upload` until the Prepared goes, whichever client is open meanwhile
+// (a lock closes one, the unlock opens another). A process that dies sends
+// nothing more, so it need not outlive it
+static SENDING: std::sync::Mutex<BTreeMap<Hash, usize>> = std::sync::Mutex::new(BTreeMap::new());
+
+struct Sending(Hash);
+
+impl Sending {
+    fn begin(id: Hash) -> Sending {
+        *SENDING.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default() += 1;
+        Sending(id)
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        let mut all = SENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = all.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.0);
+            }
+        }
+    }
+}
+
+pub(super) fn is_sending(id: &Hash) -> bool {
+    SENDING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id)
+}
+
 /// An upload with its pieces cut and signed and its places chosen.
 pub struct Prepared {
+    sending: std::sync::OnceLock<Sending>,
     rec: BundleRec,
     k: u64,
     m: u64,
@@ -291,6 +325,10 @@ impl Client {
         if p.direct.is_none() && !self.still_sealed(&p.rec) {
             return Ok(false);
         }
+        let _ = p.sending.set(Sending::begin(p.rec.id));
+        // one note a piece, an earlier attempt's of the same place with it:
+        // `finish_upload` looks for them
+        self.cat.strays.retain(|x| !p.wrote(x));
         for (i, &place) in p.chosen.iter().enumerate() {
             self.cat.strays.push(Stray { bundle: p.rec.id, k: p.k as u32, m: p.m as u32, piece: i as u32, place });
         }
@@ -304,10 +342,13 @@ impl Client {
         if p.direct.is_none() && !self.still_sealed(&p.rec) {
             return Ok(Vec::new());
         }
-        let (id, k, m) = (p.rec.id, p.k as u32, p.m as u32);
-        self.cat
-            .strays
-            .retain(|x| !(x.bundle == id && x.k == k && x.m == m && p.chosen.get(x.piece as usize) == Some(&x.place)));
+        let id = p.rec.id;
+        // a note gone since `start_upload` is a piece deleted since: nothing
+        // is recorded as stored then, and the bundle goes up again
+        if self.cat.strays.iter().filter(|x| p.wrote(x)).count() != p.chosen.len() {
+            return Err(Error::Refused("the pieces of an upload were cleaned up before it was done: it is sent again".into()));
+        }
+        self.cat.strays.retain(|x| !p.wrote(x));
         match p.direct {
             // sent straight from its source: its chunks are known from now on,
             // where they are on the boxes and nowhere else
@@ -414,11 +455,16 @@ impl Upload {
             return Err(Error::Refused("protected upload is pending capacity in independent homes".into()));
         }
         warnings.extend(spread_warnings(&places, &chosen, m));
-        Ok(Prepared { rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings, direct: self.direct })
+        Ok(Prepared { sending: Default::default(), rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings, direct: self.direct })
     }
 }
 
 impl Prepared {
+    // a note of a piece where this attempt writes it
+    fn wrote(&self, x: &Stray) -> bool {
+        x.bundle == self.rec.id && (x.k as u64, x.m as u64) == (self.k, self.m) && self.chosen.get(x.piece as usize) == Some(&x.place)
+    }
+
     /// The pieces, the stripe record and the keep record written to the
     /// boxes: slow, and with no client.
     pub fn send(&self) -> Result<(), Error> {

@@ -13,6 +13,7 @@ struct One;
 struct Two;
 
 impl Service for One {
+    fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
     fn boxes_changed(&self) {
         CALLS.lock().unwrap().push("one");
         BOXES.fetch_add(1, Ordering::SeqCst);
@@ -23,6 +24,7 @@ impl Service for One {
 }
 
 impl Service for Two {
+    fn forget(&self, _: &commonty_app_device::device::Device, _: u64) {}
     fn boxes_changed(&self) {
         CALLS.lock().unwrap().push("two");
         BOXES.fetch_add(1, Ordering::SeqCst);

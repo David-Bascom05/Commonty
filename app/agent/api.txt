@@ -212,6 +212,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitLfsDownload { repo: String, oid: String, size: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitLfsUpload { repo: String, oid: String, size: u64 }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitList { repo: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitOnFailure { repo: String, choice: Option<String>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitPackageDelete { repo: String, kind: String, name: String, version: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitPackageDownload { repo: String, kind: String, name: String, version: String, file: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitPackagePublish { repo: String, kind: String, file: String, size: u64, name: Option<String>, tag: Option<String>}
@@ -227,6 +228,9 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRunDelete { repo: String, run: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRunOutput { repo: String, run: String, name: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitRuns { repo: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitSecretDelete { repo: String, name: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitSecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>}
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitSecrets { repo: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: GitTalk { action: serde_json::Value }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailList { unread: bool, sent: bool, spam: bool, label: Option<String>, text: Option<String>, limit: Option<u32>}
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: MailRead { id: String }
@@ -241,6 +245,7 @@ crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Request :: PhotosTrash { ids: Vec<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: AddAction { repo: String, uses: String }
+crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: ChangeSecret { repo: String, name: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: DeleteCaches { repo: String, key: Option<String> }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: DeleteFile { name: String }
 crate::proto: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub enum Risk :: DeletePackage { repo: String, registry: String, name: String, version: String }
@@ -335,6 +340,7 @@ crate::server: pub enum Reply
 crate::server: pub enum Reply :: Json(Value)
 crate::server: pub enum Reply :: Pipe(Value, Carry)
 crate::server: pub enum Reply :: Then(Value, Vec<Box<dyn Read + Send>>)
+crate::server: pub fn carry<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T
 crate::server: pub fn now() -> u64
 crate::server: pub fn private_dir(dir: &Path) -> std::io::Result<()>
 crate::server: pub fn private_file(path: &Path) -> std::io::Result<std::fs::File>

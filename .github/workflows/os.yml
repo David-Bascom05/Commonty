@@ -33,7 +33,18 @@ jobs:
       boxes: ${{ steps.changes.outputs.boxes }}
       cargo_nix: ${{ steps.changes.outputs.cargo_nix }}
       rust_checks: ${{ steps.changes.outputs.rust_checks }}
+      ci_windows: ${{ steps.changes.outputs.ci_windows }}
     steps:
+      # a run's base is a full commit id or none (the merge queue's, or a full
+      # run by hand); anything else is refused, never measured against
+      - name: The base, a full commit id or none
+        env:
+          BASE_IN: ${{ inputs.base }}
+        run: |
+          if [ -n "$BASE_IN" ] && ! [[ "$BASE_IN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::base must be a full commit id, not $BASE_IN"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -51,7 +62,7 @@ jobs:
 
   os-required:
     if: always()
-    needs: [changes, boxes, cargo-nix, checks, rust-checks]
+    needs: [changes, boxes, cargo-nix, checks, rust-checks, ci-windows]
     runs-on: ubuntu-24.04
     steps:
       # a skipped job passes in the queue's run (changes.py found nothing for
@@ -60,7 +71,7 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           MAIN: ${{ github.ref == 'refs/heads/main' }}
         run: |
-          echo "changes, boxes, cargo-nix, checks, rust-checks: $RESULTS"
+          echo "changes, boxes, cargo-nix, checks, rust-checks, ci-windows: $RESULTS"
           for r in $RESULTS; do
             case $r in
               success) ;;
@@ -151,18 +162,21 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # the workflows' and the queue's own tests, once a queue run, on every
+      # change. With nix: the VM tests' names vm.yml reads from the source are
+      # nix's own
+      - name: The workflows' own tests
+        env:
+          VM_PLAN_NEEDS_NIX: "1"
+        run: python3 -B -m unittest discover -s .github/tests -p 'test_*.py'
       - name: The release's own tests
         run: python3 -m unittest discover -s .github/release -p 'test_*.py'
-      # the other two still expect the self-hosted KVM runner (the allow list
-      # in test_checks_run.py)
       - name: The runner's scripts
-        working-directory: .github/runner
-        run: >-
-          python3 -B -m unittest test_runner.Setup
-          test_runner.Workflows.test_a_vm_test_is_never_advisory_or_inconclusive
+        run: python3 -B -m unittest discover -s .github/runner -p 'test_*.py'
       - name: Checks
         run: >-
           nix build -L --no-link --keep-going
+          .#checks.x86_64-linux.merge-queue
           .#checks.x86_64-linux.public-facts
           .#checks.x86_64-linux.fleet-keys
           .#checks.x86_64-linux.storage-alone
@@ -172,6 +186,7 @@ jobs:
           .#checks.x86_64-linux.cookies
           .#checks.x86_64-linux.image-builds-say
           .#checks.x86_64-linux.firmware
+          .#checks.x86_64-linux.early-boot
           .#checks.x86_64-linux.worker
           .#checks.x86_64-linux.git-site
           .#checks.x86_64-linux.photos-video
@@ -180,9 +195,42 @@ jobs:
           .#checks.x86_64-linux.mail-config
           .#checks.x86_64-linux.games-guest
           .#checks.x86_64-linux.ci-images
+      # Commonty's own CI must take these workflows as they are written: a
+      # job its planner or engine refuses fails here (docs/design/ci.md)
+      - name: Commonty CI plans this repository's jobs
+        run: bash tests/ci/plan-repository.sh
 
   # every crate's tests app.yml and storage.yml do not run, and what builds
   # crates with them: one job, so each dependency compiles once
+  # core/ci's crates as the Windows guest builds them (core/ci/windows): a
+  # Linux-only module used from code built for Windows broke the guest once
+  # and was found only by vm-windows, which runs outside the queue
+  # (docs/design/repository-ci.md). Only when the change reaches them
+  ci-windows:
+    needs: changes
+    if: needs.changes.outputs.ci_windows == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-gnu
+      - name: The MinGW compiler, for the crates' C
+        run: |
+          bash .github/apt-update.sh
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+      - name: core/ci for Windows
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+          CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc
+        run: >-
+          cargo check --locked --target x86_64-pc-windows-gnu
+          -p commonty-ci-executor -p commonty-ci-client -p commonty-ci-core -p commonty-ci-workflow
+
   rust-checks:
     needs: changes
     if: needs.changes.outputs.rust_checks == 'true'
@@ -202,6 +250,7 @@ jobs:
               .#checks.x86_64-linux.compute
               .#checks.x86_64-linux.control
               .#checks.x86_64-linux.control-worker
+              .#checks.x86_64-linux.control-way-back
           - name: files and services
             checks: >-
               .#checks.x86_64-linux.drive
@@ -213,6 +262,7 @@ jobs:
               .#checks.x86_64-linux.network
               .#checks.x86_64-linux.pages
               .#checks.x86_64-linux.provenance
+              .#checks.x86_64-linux.storage-released
               .#checks.x86_64-linux.updates
           - name: Monty
             checks: >-
@@ -242,3 +292,14 @@ jobs:
         env:
           CHECKS: ${{ matrix.checks }}
         run: nix build -L --no-link --keep-going $CHECKS
+      # the box's updater with a fault at every step (tests/updates/sim/sim.py):
+      # it needs mounts of its own, which a Nix build may not make
+      # enrolling a box's disks, with a power cut at every step
+      - name: The disk keys, cut off at every step
+        if: matrix.name == 'app and command'
+        run: sudo python3 -I tests/disks/sim/sim.py
+      - name: The updater, cut off at every step
+        if: matrix.name == 'app and command'
+        run: |
+          built=$(nix build --no-link --print-out-paths .#commonty)
+          sudo python3 -I tests/updates/sim/sim.py --agent "$built/bin/commonty-agent"

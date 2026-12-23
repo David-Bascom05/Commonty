@@ -4,7 +4,7 @@ use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Scoped};
 use commonty_storage::codec::Writer;
 use commonty_storage::keys::Signers;
 use commonty_storage::piece;
-use commonty_storage::repair::{receipt_name, Receipt};
+use commonty_storage::repair::Receipt;
 use commonty_storage::spot;
 use commonty_storage::stripe::{
     keep_name, parse_stripe_name, piece_name, stripe_name, unhex, Keep, Stripe,
@@ -21,24 +21,90 @@ pub const SKEW: u64 = 120;
 // a Stale answer to a request signed before the box started: this, then the
 // second it started
 pub const STARTED: &str = "signed before this box started at ";
-const MOST_NONCES: usize = 1 << 16;
-#[derive(Default)]
+// Requests taken are remembered while they could be repeated, so there is room
+// for so many at once: this many for the members, as many for the fleet's own
+// boxes, a sixteenth for everyone else (about 15 MB in all when full). Within
+// the first two nobody holds more than is still free, so one alone gets half,
+// but each always gets 1/128, however full it is: a member that asks without
+// end locks out neither the others nor repair, nor repair a member
+// (2026-12-23). Both are few and known, so that too is bounded
+const REQUEST_ROOM: usize = 1 << 17;
+
+// Whose room a request takes: a member's, whichever of their devices sent it
+// (a share a device would be as many shares as a member adds devices), a box's
+// of the fleet or its Worker's, or the one all others share
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Party {
+    Fleet(Key),
+    Member(Key),
+    Other,
+}
+
 struct ReplayCache {
-    seen: HashSet<(Key, [u8; 16])>,
-    expires: BTreeMap<u64, Vec<(Key, [u8; 16])>>,
+    room: usize,
+    // who sent it and its nonce, hashed
+    seen: HashSet<[u8; 16]>,
+    // by the last second it could be repeated in
+    expires: BTreeMap<(u64, Party), Vec<[u8; 16]>>,
+    held: HashMap<Party, usize>,
+    // by Party's kind
+    pools: [usize; 3],
 }
 impl ReplayCache {
-    fn admit(&mut self, key: (Key, [u8; 16]), signed: u64, now: u64, cap: usize) -> Result<(), &'static str> {
-        while self.expires.first_key_value().is_some_and(|(expiry, _)| *expiry < now) {
-            if let Some((_, keys)) = self.expires.pop_first() {
-                for key in keys { self.seen.remove(&key); }
+    fn new(room: usize) -> ReplayCache {
+        ReplayCache { room, seen: HashSet::new(), expires: BTreeMap::new(), held: HashMap::new(), pools: [0; 3] }
+    }
+
+    // `parties`: whose room it may take, one or several (PieceServer::parties);
+    // refused only when none of them has any left
+    fn admit(&mut self, parties: &[Party], from: &Key, nonce: &[u8; 16], signed: u64, now: u64) -> Result<(), &'static str> {
+        while self.expires.first_key_value().is_some_and(|((expiry, _), _)| *expiry < now) {
+            let Some(((_, of), ids)) = self.expires.pop_first() else { break };
+            for id in &ids {
+                self.seen.remove(id);
+            }
+            self.pools[of.pool()] -= ids.len();
+            if let Some(n) = self.held.get_mut(&of) {
+                *n -= ids.len();
+                if *n == 0 {
+                    self.held.remove(&of);
+                }
             }
         }
-        if self.seen.contains(&key) { return Err("repeated request"); }
-        if self.seen.len() >= cap { return Err("request admission capacity exhausted"); }
-        self.seen.insert(key);
-        self.expires.entry(signed.saturating_add(SKEW)).or_default().push(key);
+        let mut h = blake3::Hasher::new();
+        h.update(from);
+        h.update(nonce);
+        let mut id = [0; 16];
+        id.copy_from_slice(&h.finalize().as_bytes()[..16]);
+        if self.seen.contains(&id) {
+            return Err("repeated request");
+        }
+        let held = |p: &Party| self.held.get(p).copied().unwrap_or(0);
+        let fits = |p: &Party| {
+            let pool = self.pools[p.pool()];
+            match p {
+                Party::Other => pool < self.room / 16,
+                _ => held(p) < self.room.saturating_sub(pool).max(self.room / 128),
+            }
+        };
+        let Some(party) = parties.iter().copied().filter(|p| fits(p)).min_by_key(|p| held(p)) else {
+            return Err("request admission capacity exhausted");
+        };
+        let held = held(&party);
+        self.seen.insert(id);
+        self.expires.entry((signed.saturating_add(SKEW), party)).or_default().push(id);
+        self.held.insert(party, held + 1);
+        self.pools[party.pool()] += 1;
         Ok(())
+    }
+}
+impl Party {
+    fn pool(self) -> usize {
+        match self {
+            Party::Fleet(_) => 0,
+            Party::Member(_) => 1,
+            Party::Other => 2,
+        }
     }
 }
 // pieces sent ahead of their stripe record wait this long for it
@@ -87,6 +153,8 @@ pub struct PieceServer {
     roles: HashMap<Key, Role>,
     // the boxes the storage Worker signed: peers too, while it lists them
     listed: Option<Arc<crate::listed::Listed>>,
+    // the copies this box places and holds (copies.rs), once they run
+    pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>,
     nonces: Mutex<ReplayCache>,
     // the nonces seen before this server started are gone: nothing signed
     // at or before its first second is taken
@@ -160,7 +228,7 @@ pub fn prefix_ok(prefix: &str) -> bool {
 
 fn shape_ok(req: &Request) -> bool {
     match req.op {
-        Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::RetentionAuthority | Op::RetentionCapability => req.name.is_empty(),
+        Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home | Op::RetentionAuthority | Op::RetentionCapability => req.name.is_empty(),
         Op::List | Op::ListPage => prefix_ok(&req.name),
         _ => name_ok(&req.name),
     }
@@ -231,7 +299,8 @@ impl PieceServer {
             checked: Mutex::new(HashMap::new()),
             roles,
             listed: None,
-            nonces: Mutex::new(ReplayCache::default()),
+            copies: std::sync::OnceLock::new(),
+            nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
             arbiter: None,
@@ -404,8 +473,40 @@ impl PieceServer {
     }
 
     // `from` is a device (or the root) of an owner this box serves
+    // A name for a box's home counts only signed by a device of the fleet's
+    // owner (the owners this box's own sealed settings list): homes are
+    // automatic, and one member's word never moves everyone's pieces
+    pub fn fleet_named_ok(&self, n: &commonty_storage::locate::Named) -> bool {
+        // an owner this box still serves (never one removed), by its signers
+        // now (a revoked device, or a root rotated away, signs nothing)
+        self.owners.iter().filter(|o| self.serves(o)).any(|o| n.valid(&self.signers_now(o)))
+    }
+
     fn signs_for_any(&self, from: &Key) -> bool {
         self.served().iter().any(|o| self.serves(o) && self.owner_signs(o, from))
+    }
+
+    // Whose room a request takes, by who signed it; asking in another's space
+    // takes nothing of theirs. An account's list of devices is its owner's
+    // word alone, and may name somebody else's device: so with no space named
+    // it is every account that lists it, and a member who lists another's
+    // device and uses up the room cuts nobody off
+    fn parties(&self, req: &Request) -> Vec<Party> {
+        if self.peer_role(&req.from).is_some() {
+            return vec![Party::Fleet(req.from)];
+        }
+        let signs = |o: &Key| self.serves(o) && self.owner_signs(o, &req.from);
+        if let Some(o) = owner_parts(&req.name).map(|(o, _)| o).filter(|o| signs(o)) {
+            return vec![Party::Member(o)];
+        }
+        let lists: Vec<Party> = self.served().into_iter().filter(|o| signs(o)).map(Party::Member).collect();
+        if lists.is_empty() { vec![Party::Other] } else { lists }
+    }
+
+    // tests: room for this many requests at once instead (REQUEST_ROOM)
+    pub fn with_request_room(self, room: usize) -> PieceServer {
+        *self.nonces.lock().unwrap_or_else(|e| e.into_inner()) = ReplayCache::new(room);
+        self
     }
 
     pub fn key(&self) -> Key {
@@ -440,9 +541,28 @@ impl PieceServer {
         } else { answer.seal(&self.key, id) }
     }
 
+    // The same, and the box of the list that signed it when the request was
+    // for this box, fresh (never a replay) and from a box in the Peer role:
+    // only then does where it came from say where that box is (observe.rs)
+    pub fn handle_seen(&self, frame: &[u8]) -> (Vec<u8>, Option<Key>) {
+        if frame.len() > MOST_FRAME {
+            return (Answer::status(Status::Bad, "too large").seal(&self.key, &[0; 32]), None);
+        }
+        match Request::open(frame) {
+            Ok((req, id)) => self.answer_opened_seen(&req, &id),
+            Err(e) => (Answer::status(Status::Bad, &e.to_string()).seal(&self.key, &[0; 32]), None),
+        }
+    }
+
     // a request already opened, for this server's disk
     pub fn answer_opened(&self, req: &Request, id: &[u8; 32]) -> Vec<u8> {
         self.seal_bounded(self.answer(req), id)
+    }
+
+    pub fn answer_opened_seen(&self, req: &Request, id: &[u8; 32]) -> (Vec<u8>, Option<Key>) {
+        let mut seen = false;
+        let a = self.answer_with(req, &mut seen);
+        (a.seal(&self.key, id), seen.then_some(req.from))
     }
 
     pub fn space(&self) -> std::io::Result<(u64, u64)> {
@@ -459,7 +579,16 @@ impl PieceServer {
     // reader whose clock is behind the box's signs again just after it
     // (remote.rs), so a skew within SKEW costs one round trip, not a refusal.
     fn fresh(&self, req: &Request) -> Option<String> {
-        let t = now();
+        self.fresh_by(req, now)
+    }
+
+    // The clock is read once, with the seen nonces held: read before, a
+    // request could wait for them past the second its nonce was forgotten in
+    // and be taken again
+    fn fresh_by(&self, req: &Request, clock: impl Fn() -> u64) -> Option<String> {
+        let parties = self.parties(req);
+        let mut seen = self.nonces.lock().unwrap_or_else(|e| e.into_inner());
+        let t = clock();
         if req.time.abs_diff(t) > SKEW {
             return Some(format!("stale request: signed {}, the box's clock {t}", req.time));
         }
@@ -467,8 +596,7 @@ impl PieceServer {
         if req.time <= started {
             return Some(format!("{STARTED}{started}"));
         }
-        let mut seen = self.nonces.lock().unwrap_or_else(|e| e.into_inner());
-        seen.admit((req.from, req.nonce), req.time, t, MOST_NONCES).err().map(str::to_owned)
+        seen.admit(&parties, &req.from, &req.nonce, req.time, t).err().map(str::to_owned)
     }
 
     // who signs for `owner` here, by the account kept in its space; kept in
@@ -490,7 +618,7 @@ impl PieceServer {
 
     // who signs for `owner` now: its signers, the root left out once the
     // users log has moved on from it (records as requests)
-    fn signers_now(&self, owner: &Key) -> Signers {
+    pub fn signers_now(&self, owner: &Key) -> Signers {
         let mut s = self.signers(owner);
         if let (Some(root), Some(g)) = (s.root, &self.roots) {
             if !s.devices.contains(&root) {
@@ -554,7 +682,11 @@ impl PieceServer {
     }
 
     fn answer(&self, req: &Request) -> Answer {
-        let a = self.answer_now(req);
+        self.answer_with(req, &mut false)
+    }
+
+    fn answer_with(&self, req: &Request, seen: &mut bool) -> Answer {
+        let a = self.answer_now(req, seen);
         if a.status == Status::Ok && matches!(req.op, Op::Put | Op::Delete) {
             if let Some(feed) = self.feed.get() {
                 feed.stored_by(&req.name, &req.body, &req.from);
@@ -567,7 +699,9 @@ impl PieceServer {
         a
     }
 
-    fn answer_now(&self, req: &Request) -> Answer {
+    // `seen` set once the request is known to be for this box, fresh, and
+    // from a box of the list (Role::Peer), and never on any other path
+    fn answer_now(&self, req: &Request, seen: &mut bool) -> Answer {
         if req.to != self.me {
             return Answer::status(Status::Refused, "meant for another box");
         }
@@ -630,6 +764,10 @@ impl PieceServer {
         if let Some(why) = self.fresh(req) {
             return Answer::status(Status::Stale, &why);
         }
+        *seen = role == Role::Peer;
+        if let Some(l) = self.listed.as_ref().filter(|l| l.has(&req.from)) {
+            l.heard_from(&req.from);
+        }
         if !shape_ok(req) {
             return Answer::status(Status::Bad, "not a usable name");
         }
@@ -646,8 +784,8 @@ impl PieceServer {
                         | Op::RetentionCapability | Op::ProtectionState | Op::RetentionAuthority | Op::RecoveryReceipt | Op::CapacityGrant | Op::ChargedUsage | Op::RetirementProof | Op::ProtectionReceipt => Purpose::ReadExisting,
                     Op::Put if role == Role::Peer => Purpose::InternalRepair,
                     Op::Delete => Purpose::ManageContent,
-                    Op::Free | Op::Binding | Op::Disks | Op::Reach => Purpose::CredentialMaintenance,
-                    Op::Put | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
+                    Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home => Purpose::CredentialMaintenance,
+                    Op::Put | Op::Place | Op::RecoveryCommit | Op::RecoveryCommitListed | Op::ProtectionLatch | Op::RecoveryCertificate | Op::ReserveCapacity | Op::SharedChallenge | Op::SharedAuthorization => Purpose::ContentWrite,
                 }
             };
             if !gate.allows(owner, purpose, now()) {
@@ -660,7 +798,7 @@ impl PieceServer {
         }
         // everything but join requests lives in an owner's space, of an
         // owner this box serves
-        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::RetentionAuthority | Op::RetentionCapability) && !join;
+        let outside = !matches!(req.op, Op::Free | Op::Binding | Op::Disks | Op::Reach | Op::Home | Op::RetentionAuthority | Op::RetentionCapability) && !join;
         if outside && owner.is_none_or(|o| !self.serves(&o)) {
             return Answer::status(Status::Refused, "not an owner this box serves");
         }
@@ -689,11 +827,51 @@ impl PieceServer {
         // asker's one-time key: to the boxes of the list and members'
         // devices, never the Worker (docs/design/addresses.md, Reach records)
         if req.op == Op::Reach {
-            let book = self.listed.as_ref().map(|l| l.book()).unwrap_or_default();
+            let mut book = self.listed.as_ref().map(|l| l.book()).unwrap_or_default();
+            // a device hears only names its own owner's devices signed
+            if role == Role::Owner {
+                let mine: Vec<Signers> = self.served().iter().filter(|o| self.owner_signs(o, &req.from)).map(|o| self.signers_now(o)).collect();
+                book.named.retain(|n| mine.iter().any(|s| n.valid(s)));
+            }
             return match crate::reach::sealed_answer(&book, &req.body) {
                 Some(sealed) => Answer::ok(sealed),
                 None => Answer::status(Status::Bad, "the body is the asker's one-time key"),
             };
+        }
+        // an owner's device names a box's home: signed by that device, which
+        // an owner this box serves lists; into the book the boxes hand out
+        if req.op == Op::Home {
+            let named = serde_json::from_slice::<serde_json::Value>(&req.body).ok().and_then(|v| crate::reach::named_from(&v));
+            let Some(n) = named.filter(|n| n.signer == req.from) else {
+                return Answer::status(Status::Bad, "the body is a home name this device signed");
+            };
+            if !crate::reach::named_ok(&n, now()) {
+                return Answer::status(Status::Bad, "a name dated ahead, not one opaque label, or not signed");
+            }
+            if !self.fleet_named_ok(&n) {
+                return Answer::status(Status::Refused, "only the fleet owner's devices name homes");
+            }
+            if let Some(l) = &self.listed {
+                l.take_statements(Vec::new(), vec![n]);
+            }
+            return Answer::ok(Vec::new());
+        }
+        // a member's device places one of its services here (copies.rs):
+        // signed by a device of the owner whose space the request names
+        if req.op == Op::Place {
+            let (Some(o), Some(copies)) = (owner, self.copies.get()) else {
+                return Answer::status(Status::Refused, "this box holds no copies");
+            };
+            if inner != "copies" || !self.owner_signs(&o, &req.from) {
+                return Answer::status(Status::Refused, "only the owner's devices place its services");
+            }
+            let v: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            let Some(p) = crate::copies::Placement::from_json(&v["placement"]) else {
+                return Answer::status(Status::Bad, "the body is a signed placement");
+            };
+            let tokens: Vec<String> = v["tokens"].as_array().into_iter().flatten().take(64).filter_map(|t| t.as_str().map(String::from)).collect();
+            let answer = copies.take(p, tokens, &self.signers_now(&o));
+            return Answer::ok(serde_json::to_vec(&answer.to_json()).unwrap_or_default());
         }
         if req.op == Op::Binding {
             return match &self.binding {
@@ -840,7 +1018,7 @@ impl PieceServer {
             Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
             Op::Put => return self.put_from_box(owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
-            Op::Binding | Op::Reach => return Answer::status(Status::Bad, "answered above"),
+            Op::Binding | Op::Reach | Op::Home | Op::Place => return Answer::status(Status::Bad, "answered above"),
         };
         match r {
             Ok(body) => Answer::ok(body),
@@ -1060,8 +1238,8 @@ impl PieceServer {
             return self.record(owner, &bundle, k, m).is_some_and(|old|
                 Stripe::decode(body).is_ok_and(|new| old.content_commitment() == new.content_commitment()));
         }
-        if inner.starts_with("receipts/") {
-            return Receipt::decode(body).is_ok_and(|r| self.record(owner, &r.lease.bundle, r.lease.k, r.lease.m).is_some());
+        if let Some((bundle, k, m, piece)) = commonty_storage::repair::parse_receipt_name(inner) {
+            return Receipt::decode(body).is_ok_and(|r| self.receipt_fits(owner, &r, &bundle, k, m, piece));
         }
         false
     }
@@ -1146,6 +1324,26 @@ impl PieceServer {
         }
     }
 
+    // the stripe record's name and the piece whose id is `id`, by the
+    // receipts in `owner`'s space: a rebuilt piece always has one beside it
+    fn piece_of_id(&self, owner: &Key, id: &[u8; 32]) -> Option<(String, u64)> {
+        let space = Scoped::new(self.store.clone(), owner);
+        space.list("receipts/").ok()?.into_iter().find_map(|name| {
+            let (bundle, k, m, piece) = commonty_storage::repair::parse_receipt_name(&name)?;
+            let r = Receipt::decode(&space.get(&name).ok()?).ok()?;
+            let named = self.record(owner, &bundle, k, m)?.fingerprints.get(piece as usize).is_some_and(|fp| commonty_storage::repair::piece_id(fp) == *id);
+            (named && self.receipt_fits(owner, &r, &bundle, k, m, piece)).then(|| (stripe_name(&bundle, k, m), piece))
+        })
+    }
+
+    // the receipt is of piece `piece` of that stripe in `owner`'s space, by
+    // the id of its fingerprint in the owner's signed record
+    fn receipt_fits(&self, owner: &Key, r: &Receipt, bundle: &[u8; 32], k: u32, m: u32, piece: u64) -> bool {
+        self.record(owner, bundle, k, m)
+            .and_then(|st| commonty_storage::repair::Lease::of(*owner, &st, piece))
+            .is_some_and(|l| r.matches(&l))
+    }
+
     fn put_receipt(&self, name: &str, inner: &str, body: &[u8]) -> Answer {
         let Some(key) = self.arbiter else {
             return Answer::status(Status::Refused, "this box knows no arbiter");
@@ -1153,12 +1351,25 @@ impl PieceServer {
         let Ok(r) = Receipt::decode(body) else {
             return Answer::status(Status::Refused, "not a receipt");
         };
-        let l = &r.lease;
-        if receipt_name(&l.bundle, l.k, l.m, l.piece) != inner || !r.signed_by(&key) {
+        let Some((bundle, k, m, piece)) = commonty_storage::repair::parse_receipt_name(inner) else {
+            return Answer::status(Status::Refused, "not a receipt's name");
+        };
+        if !r.signed_by(&key) {
             return Answer::status(Status::Refused, "not signed by the arbiter");
         }
+        if r.stripe.is_some_and(|p| (p.bundle, p.k, p.m, p.piece) != (bundle, k, m, piece)) {
+            return Answer::status(Status::Refused, "the receipt of another piece");
+        }
+        // the receipt names the piece by its id alone: it must be the id of
+        // the piece its name says, when the record of that stripe is here
+        if let Some(owner) = owner_parts(name).map(|(o, _)| o) {
+            if self.record(&owner, &bundle, k, m).is_some() && !self.receipt_fits(&owner, &r, &bundle, k, m, piece) {
+                return Answer::status(Status::Refused, "the receipt of another piece");
+            }
+        }
         if let Ok(old) = self.store.get(name) {
-            if Receipt::decode(&old).is_ok_and(|o| o.gen > r.gen) {
+            // the two kinds of receipt count apart (repair.rs, Receipt)
+            if Receipt::decode(&old).is_ok_and(|o| o.stripe.is_some() == r.stripe.is_some() && o.gen > r.gen) {
                 return Answer::status(Status::Refused, "an older receipt");
             }
         }
@@ -1212,6 +1423,15 @@ impl PieceServer {
     }
 
     fn spot(&self, owner: Option<Key>, inner: &str, index: u64, leaf: u64) -> Answer {
+        // the Worker's check names a rebuilt piece by its id alone
+        // (docs/design/addresses.md, Repair): the receipt beside it says
+        // which piece of which stripe it is, here and nowhere else
+        if let (Some(o), Some(id)) = (owner, inner.strip_prefix("ids/").and_then(unhex)) {
+            return match self.piece_of_id(&o, &id) {
+                Some((name, piece)) => self.spot(owner, &name, piece, leaf),
+                None => Answer::status(Status::NotFound, "no such piece"),
+            };
+        }
         let (Some(owner), Some((bundle, k, m))) = (owner, parse_stripe_name(inner)) else {
             return Answer::status(Status::Bad, "not a stripe record name");
         };
@@ -1276,9 +1496,9 @@ fn allowed(role: Role, op: Op, inner: &str, name: &str) -> bool {
         (Role::Owner, _) => true,
         // the reach book: boxes of the list; never the Worker, never a stranger
         (Role::Peer, Op::Reach) => true,
-        (_, Op::Reach) => false,
+        (_, Op::Reach | Op::Home | Op::Place) => false,
         (_, Op::Free | Op::Binding | Op::Disks | Op::RetentionAuthority | Op::RetentionCapability) => true,
-        (_, Op::Spot) => under("stripes"),
+        (_, Op::Spot) => under("stripes") || under("ids"),
         // a box reads its siblings' keep records, to refuse an older one of its own
         (Role::Peer, Op::Get | Op::Exists) => data || under("keep") || inner == ACCOUNT,
         (Role::Peer, Op::Range | Op::List | Op::ListPage | Op::Put) => data,
@@ -1358,15 +1578,90 @@ pub fn move_to_owner_space(root: &std::path::Path, owners: &[Key]) -> io::Result
 #[cfg(test)]
 mod replay_resource_tests {
     use super::*;
+    const A: Party = Party::Member([1; 32]);
+    const B: Party = Party::Member([2; 32]);
+    fn ask(c: &mut ReplayCache, party: Party, n: u32, at: u64) -> Result<(), &'static str> {
+        let mut nonce = [0; 16];
+        nonce[..4].copy_from_slice(&n.to_le_bytes());
+        let from = match party {
+            Party::Fleet(k) | Party::Member(k) => k,
+            Party::Other => [9; 32],
+        };
+        c.admit(&[party], &from, &nonce, at, at)
+    }
+    // how many of `party`'s are taken before one is refused
+    fn flood(c: &mut ReplayCache, party: Party, at: u64) -> u32 {
+        (0..).find(|n| ask(c, party, *n, at).is_err()).unwrap()
+    }
+
     #[test]
     fn full_cache_refuses_new_work_without_forgetting_live_replays() {
-        let mut cache = ReplayCache::default();
-        let a = ([1;32], [1;16]); let b = ([1;32], [2;16]);
-        assert_eq!(cache.admit(a, 100, 100, 1), Ok(()));
-        assert!(cache.admit(b, 100, 100, 1).is_err());
-        assert_eq!(cache.seen.len(), 1);
-        assert_eq!(cache.admit(a, 100, 220, 1), Err("repeated request"));
-        assert_eq!(cache.admit(b, 221, 221, 1), Ok(()));
-        assert_eq!(cache.seen.len(), 1);
+        let mut cache = ReplayCache::new(4);
+        assert_eq!(flood(&mut cache, A, 100), 2);
+        assert_eq!(cache.admit(&[A], &[1; 32], &[0; 16], 100, 220), Err("repeated request"));
+        assert_eq!(cache.seen.len(), 2);
+        assert_eq!(ask(&mut cache, A, 7, 221), Ok(()));
+        assert_eq!((cache.seen.len(), cache.held[&A], cache.pools), (1, 1, [0, 1, 0]), "the old ones are gone");
+    }
+
+    // One member asking without end, or many of them, leave room for whoever
+    // comes next; the fleet's boxes and strangers have rooms of their own
+    #[test]
+    fn threat_nobody_fills_the_room_of_others() {
+        let mut c = ReplayCache::new(1 << 10);
+        assert_eq!(flood(&mut c, A, 100), 512, "one alone: half");
+        assert_eq!(flood(&mut c, B, 100), 256, "the next: half of the rest");
+        for n in 10..60 {
+            assert!(flood(&mut c, Party::Member([n; 32]), 100) >= 8, "member {n} finds no room");
+        }
+        assert_eq!(flood(&mut c, Party::Fleet([3; 32]), 100), 512, "repair is not held up by members");
+        assert_eq!(flood(&mut c, Party::Other, 100), 64);
+        assert_eq!(flood(&mut c, Party::Fleet([4; 32]), 100), 256);
+        // all of it comes back
+        assert_eq!(ask(&mut c, A, 0, 300), Ok(()));
+        assert_eq!((c.seen.len(), c.held.len(), c.expires.len(), c.pools), (1, 1, 1, [0, 1, 0]));
+    }
+
+    // Two accounts list one device: neither alone can have it refused
+    #[test]
+    fn a_device_two_accounts_list_is_refused_only_with_both_full() {
+        let mut c = ReplayCache::new(1 << 10);
+        flood(&mut c, A, 100);
+        for n in 0..200u8 {
+            assert_eq!(c.admit(&[A, B], &[5; 32], &[n; 16], 100, 100), Ok(()));
+        }
+        assert_eq!((c.held[&A], c.held[&B]), (512, 200), "the one with room pays");
+        flood(&mut c, B, 100);
+        assert!(c.admit(&[A, B], &[5; 32], &[250; 16], 100, 100).is_err());
+    }
+
+    // A request waits for the seen nonces while the clock goes on: past the
+    // second its nonce is forgotten in, it is old, not new
+    #[test]
+    fn threat_a_replay_that_waited_for_the_lock_is_not_taken() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DirStore::create_local(dir.path()).unwrap());
+        let s = PieceServer::new(store, SigningKey::from_bytes(&[8; 32]), &[], &[], &[], 1 << 20);
+        s.started.store(0, Ordering::Relaxed);
+        let mut req = Request::new(Op::Binding, "", 0, 0, s.key(), vec![]);
+        req.time = 1_000;
+        let clock = AtomicU64::new(1_000);
+        let read = || clock.load(Ordering::SeqCst);
+        assert_eq!(s.fresh_by(&req, read), None);
+        clock.store(1_000 + SKEW, Ordering::SeqCst);
+        assert_eq!(s.fresh_by(&req, read).as_deref(), Some("repeated request"));
+        std::thread::scope(|scope| {
+            let mut held = s.nonces.lock().unwrap();
+            let replay = scope.spawn(|| s.fresh_by(&req, read));
+            // it is waiting by now; the clock jumps, and the nonce is forgotten
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let later = 1_001 + SKEW;
+            clock.store(later, Ordering::SeqCst);
+            held.admit(&[A], &[1; 32], &[7; 16], later, later).unwrap();
+            assert_eq!(held.seen.len(), 1);
+            drop(held);
+            assert!(replay.join().unwrap().is_some_and(|why| why.starts_with("stale request")));
+        });
     }
 }

@@ -13,16 +13,35 @@ published app version, the download page) stay manual.
 
 ## The gate
 
-Nothing is released or deployed until main's checks passed on that exact
-commit (`.github/release/gate.py`):
+Nothing is released or deployed until GitHub's run records prove the commit
+tested whole (`.github/release/gate.py`, `core/cli/src/releases/checks.rs`,
+alike; main runs no CI, docs/design/ci.md). A queue run tests only what
+differs from the main it was built on, so the gate proves a chain: from the
+commit back along main's first parents (at most 100: about every hundred
+merges a full run is needed anyway), each is a merge the
+queue made whose run passed, as below, until a commit with a full run: each
+floor workflow dispatched on main at exactly that commit with no base (its
+title the workflow's name alone), every required check passed, and
+`MUST_RUN`'s jobs run, none skipped (storage's `tests`, and at least one
+`vm (…)` job: a full run has no base, so every VM test runs). An admin merge breaks the chain; only a
+full run of the released commit itself closes it then, started by hand
+(the refusal prints the command; docs/design/ci.md has it). For each commit
+of the chain:
 
 - the commit is on main, and no tag is named `main`;
-- each of `app`, `os`, `proofs`, `deps` and `storage` has a run for the push of that
-  commit to main in this repository (never a pull request's, a fork's,
-  another branch's or a dispatch's), and its newest run succeeded;
+- the queue made it: a merge whose two parents are main before and the pull
+  request's head, with the tree of the queue's commit built from exactly
+  those two (its message names them as `Queue-Base` and `Queue-Head`, on
+  `queue/<Queue-PR>`, both full commit ids);
+- each of `app`, `os`, `proofs`, `deps`, `storage` and `vm` has a run of that queue
+  commit that is GitHub Actions' own dispatch on its queue branch, titled
+  exactly `<workflow> queue/base <Queue-Base>`, in this repository (never a
+  push, a pull request's, a fork's or a dispatch by hand), and its newest
+  run succeeded; a skipped `MUST_RUN` job counts only beside a `changes` job
+  that passed;
 - every check main's protection requires ran in those runs and passed, and
   so did their gate jobs (`app-required`, `os-required`, `proofs-required`,
-  `cargo-deny`, `storage-required`) whatever protection names. The list is read from
+  `cargo-deny`, `storage-required`, `vm-required`) whatever protection names. The list is read from
   `GET /repos/…/branches/main` (`protection`), which any token may read, so
   the workflow's own token can. The merge queue's `queue-tested`, which
   protection requires (docs/design/ci.md, How a merge is allowed), is set on
@@ -310,14 +329,20 @@ vm.yml's `vm-required` never passes a skip.
 
 Decided by David 2026-12-14 (on GitHub's own runners since #311, 2026-12-17):
 GitHub is the gate for the VM tests (`vm-test-run-*` checks).
-[vm.yml](../../.github/workflows/vm.yml) lists them, then runs each in a job
+[vm.yml](../../.github/workflows/vm.yml) runs each in a job
 of its own on a GitHub-hosted `ubuntu-24.04` runner (4 vCPUs, 16 GB, KVM),
-ten at a time (`max-parallel: 10`, `fail-fast: false`, each job at most 150
-minutes; its steps are `.github/actions/vm-test`), the longest first by their last times (`.github/vm-order.py`, a
-test with no time yet first). The account runs at most twenty jobs at once
-(the most seen in the run history of 2026-12-21/22, with five Macs); ten
-leave the rest to the queue run's app, os, proofs and storage jobs and to
-main's. The cap was three while every pull request ran its own CI: the whole
+sixteen at a time (`max-parallel: 16`, `fail-fast: false`, each job at most 150
+minutes; its steps are `.github/actions/vm-test`), the longest first, so that
+no long test is left alone at the end: a test's time is the longest its job
+took in vm.yml's last five runs, as GitHub records them, and the minutes in
+`.github/vm-times.json` where GitHub has none (`.github/vm-order.py`; a test
+with no time at all first). The account runs at most twenty jobs at once (the
+most seen in the run history of 2026-12-21/22, with five Macs). The queue
+dispatches vm.yml last (`.github/queue.py`, `GATES`), so the app, os, proofs
+and storage jobs queued first start first, and four machines stay for the
+jobs that come after them. At ten, a queue run's 42 tests of 15 to 25 minutes
+took 75 to 90 minutes while ten machines stood idle once the app was done
+(#508); at sixteen, about 55. The cap was three while every pull request ran its own CI: the whole
 matrix at once, about 45 jobs, took every runner and starved every other
 workflow (2026-12-22). Its
 `vm-required` job is an ordinary required check. KVM is opened to Nix's
@@ -328,7 +353,7 @@ main's head ([ci.md](ci.md), VM tests of this repository). [check.yml](../../.gi
 (`ghbuild`) runs one check, a VM test the same way, one run per check and
 commit at a time (its `concurrency`; ghbuild follows a run already going
 rather than send the same dispatch again). vm.yml runs for the merge
-queue's dispatches, main, and by hand, never on a pull request's push.
+queue's dispatches and by hand, never on a pull request's push.
 
 The flake's other checks run in [os.yml](../../.github/workflows/os.yml):
 the quick ones on every change (`checks`), the crates' tests and what builds
@@ -343,20 +368,28 @@ One exception, until it is fixed: the Windows guest tests (`ci-vm-windows`,
 Windows guest often hangs in its UEFI firmware before Windows starts (one
 vCPU busy, the guest's memory never touched), in the image build as well as
 in the job; on AMD EPYC and other Intel runners they pass. A failure there
-is still shown on main's run (the job may fail without failing the
+is shown on a run by hand (the job may fail without failing the
 run, `continue-on-error`; the merge queue's runs leave it out, as the queue
 waits for a whole run and a hung guest would hold it for hours), and it
-moves back under `vm-required` once the hang is found and fixed.
+moves back under `vm-required` once the hang is found and fixed. The
+release gates leave its jobs out too (`ADVISORY` in `.github/release/gate.py`
+and `checks.rs`). So `vm-windows` runs only outside `queue/`, and no queue run
+builds the Windows guest. What it is built from is checked in every queue run
+that reaches it: os.yml's `ci-windows` job runs `cargo check` of core/ci's
+four Windows crates for `x86_64-pc-windows-gnu` when a change touches them,
+what they depend on, the lock or the toolchain (`.github/changes.py`,
+`ci_windows`), a few minutes. A Linux-only module used from code the guest
+builds broke it once, and only `vm-windows` found it (batch 4).
 
-`vm-required` also passes, on a merge queue run, when the
-change reaches no VM test (`changes.py`, `vm`: only notes or
-the Lean proofs changed: anything under `.github` runs them all); on main
-every VM test runs, unless the queue passed that very tree.
+`vm-required` also passes when the change reaches no VM test (`changes.py`,
+`vm`: only notes or the Lean proofs changed: anything under `.github` runs
+them all).
 
 The jobs run on GitHub's machines, never one of ours, so a fork's pull
 request runs them like any other workflow; no workflow uses
 `pull_request_target`, and `.github/tests/test_workflows.py` (run by
-vm.yml's `list` job) checks that, and that no workflow names a self-hosted
+os.yml's `checks` job, with the other workflow tests and the merge queue's,
+once a queue run) checks that, and that no workflow names a self-hosted
 runner.
 
 ### VM tests' builds
@@ -445,6 +478,10 @@ What changes in coverage:
 - The container shares the runner's kernel, so `boot.kernel.sysctl`,
   kernel module loading and udev in the box's configuration do nothing
   there; the box's memory is the runner's (16 GB), not a VM's.
+- Ubuntu's AppArmor refuses unprivileged user namespaces, which passt (a
+  Cloud Hypervisor VM's network, ci.md VM engines) needs for its sandbox and
+  a box allows: the workflows set `kernel.apparmor_restrict_unprivileged_userns=0`
+  on the runner, beside its KVM setup.
 - Its network is veth pairs on host bridges rather than QEMU NICs, and
   the runner's bridges carry the vlans' host addresses.
 - These tests need a host with the `zfs` module, `/dev/kvm` and root:

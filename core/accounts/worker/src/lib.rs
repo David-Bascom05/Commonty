@@ -8,6 +8,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod local;
+pub mod allowance;
 pub mod held;
 pub mod limits;
 pub mod answers;

@@ -594,7 +594,7 @@ impl Pages {
                 let key = s("key")?;
                 if !["checked", "language", "name", "namespace", "photo"].contains(&key) { return Err("unknown property".into()); }
                 // a file's name and where it is: short text, nothing else
-                if matches!(key, "name" | "namespace" | "photo") && !e["value"].as_str().is_some_and(|v| v.len() <= 1_000) && !e["value"].is_null() {
+                if matches!(key, "name" | "namespace" | "photo") && e["value"].as_str().is_none_or(|v| v.len() > 1_000) && !e["value"].is_null() {
                     return Err("a name is text".into());
                 }
                 self.page_doc(page)?.set_block_prop(&b, key, &e["value"]).map_err(err)?;

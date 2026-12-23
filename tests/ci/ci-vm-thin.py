@@ -29,7 +29,9 @@ def job(byte, scratch, steps):
 
 # the job sees the image's whole 256 GiB disk, on a box giving it 32 GiB
 root = job("11", 32, "test \"$(df -BG --output=size / | tail -1 | tr -dc 0-9)\" -gt 200")
-box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"candidate\"'", timeout=360)
+# an attempt that died is not waited for (its unit's log says why)
+box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state | IN(\"candidate\", \"unknown\", \"cancelled\")'", timeout=360)
+box.succeed(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"candidate\"'")
 box.succeed(f"commonty-ci-fixture verify {root}")
 # the attempt unit ends (and its dataset goes) just after its result
 box.wait_until_succeeds("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"", timeout=60)
@@ -39,10 +41,13 @@ box.wait_until_succeeds("test -z \"$(find /data/ci-disks -type f ! -name .admit.
 root = job("12", 4, "dd if=/dev/zero of=fill bs=1M count=3072 conv=fsync")
 # its disks on a dataset of their own, the job's scratch its quota: the hard cap
 box.wait_until_succeeds("zfs list -H -p -o name,quota -r tank/data | grep -E '/ci-[0-9a-f]{64}[[:space:]]4294967296$'", timeout=120)
+# encrypted as its own root, under a key given on a pipe and written nowhere
+box.succeed("zfs get -H -o value encryption,keyformat,keylocation,keystatus $(zfs list -H -o name -r tank/data | grep -E '/ci-[0-9a-f]{64}$') "
+            "| tr '\n' ' ' | grep -Fx 'aes-256-gcm raw prompt available '")
 box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"unknown\"'", timeout=360)
 box.succeed("journalctl --no-pager | grep -F 'stopped: the job wrote more than its scratch allows'")
 # the attempt unit ends (and its dataset goes) just after its result
 box.wait_until_succeeds("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"", timeout=60)
 box.fail("zfs list -H -o name -r tank/data | grep /ci-")
 box.succeed("test -z \"$(find /run -maxdepth 2 -path '/run/commonty-ci-*/disk.key' -print -quit)\"")
-box.fail("ps -eo comm | grep -q '^qemu-system-x86'")
+box.fail("ps -eo comm | grep -qE '^(qemu-system-x86|cloud-hyperviso|passt)'")

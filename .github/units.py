@@ -18,7 +18,7 @@ import tomllib
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # The walk's sections (app/tauri/src/walk.rs, SECTIONS); "shell" always walks
-SECTIONS = ["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "passwords", "org"]
+SECTIONS = ["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "pages", "passwords", "org"]
 
 # what each app crate's code is walked by. The device's settings and files
 # screens are its own; app-core's commands are every screen's. The window's
@@ -36,7 +36,7 @@ WALKED = {
     "commonty-app-passwords": ["passwords"],
     "commonty-app-games": ["games"],
     "commonty-app-org": ["org"],
-    "commonty-app-pages": ["shell"],
+    "commonty-app-pages": ["pages"],
     "commonty-app-updater": ["shell"],
 }
 
@@ -50,12 +50,12 @@ SCREENS = {
     "app/web/screens/git": ["git"],
     "app/web/screens/mail": ["mail"],
     "app/web/screens/movies": ["movies"],
-    "app/web/screens/pages": ["shell"],
+    "app/web/screens/pages": ["pages"],
     "app/web/screens/photos": ["photos"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
     "app/web/screens/settings/movies.js": ["settings", "movies"],
-    "app/web/screens/settings/pages.js": ["settings", "shell"],
+    "app/web/screens/settings/pages.js": ["settings", "pages"],
     "app/web/screens/settings": ["settings"],
     "app/web/screens/signin": ["shell"],
     "app/web/screens/home.js": ["shell"],
@@ -68,6 +68,7 @@ PAGES = ["app/web", "app/isolation"]
 WALK_FILES = {
     "app/tauri/src/walk_movies.rs": ["movies"],
     "app/tauri/src/walk_games.rs": ["games"],
+    "app/tauri/src/walk_pages.rs": ["pages"],
     "app/tauri/src/walk_computers.rs": ["computers"],
     "app/tauri/src/walk_org.rs": ["org"],
 }
@@ -101,8 +102,11 @@ def load(path):
         return tomllib.load(f)
 
 
-def graph():
-    """{dir: name}, {dir: set of dirs it depends on (dev and build too)}"""
+KINDS = ("dependencies", "dev-dependencies", "build-dependencies")
+
+
+def graph(kinds=KINDS):
+    """{dir: name}, {dir: set of dirs it depends on (dev and build too, unless kinds says)}"""
     with open(os.path.join(ROOT, "Cargo.toml"), "rb") as f:
         ws = tomllib.load(f)["workspace"]
     dirs = ws["members"]
@@ -111,9 +115,9 @@ def graph():
     for d in dirs:
         t = load(d)
         names[d] = t["package"]["name"]
-        tables = [t.get(k, {}) for k in ("dependencies", "dev-dependencies", "build-dependencies")]
+        tables = [t.get(k, {}) for k in kinds]
         for tgt in t.get("target", {}).values():
-            tables += [tgt.get(k, {}) for k in ("dependencies", "dev-dependencies", "build-dependencies")]
+            tables += [tgt.get(k, {}) for k in kinds]
         out = set()
         for table in tables:
             for key, spec in table.items():

@@ -7,6 +7,7 @@
 use crate::prelude::*;
 use commonty_app_device::control::Control;
 use commonty_app_device::device::Device;
+use commonty_app_device::sitting::{Held, Sitting};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use commonty_storage::keys::DeviceKey;
@@ -389,11 +390,12 @@ pub trait ComputersExt {
     fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String>;
     fn computer_call(&self, op: &str, payload: String) -> Result<Value, String>;
     fn computers(&self, action: &Value) -> Result<Value, String>;
-    fn computers_listed(&self, username: &str) -> Result<(Value, Option<String>), String>;
+    fn computers_in(&self, sitting: &Sitting, action: &Value) -> Result<Value, String>;
+    fn computers_listed(&self, sitting: &Sitting, username: &str) -> Result<(Value, Option<String>), String>;
     fn keep_computers(&self, username: &str, all: &Value);
     fn computers_kept(&self, username: &str) -> Option<Value>;
-    fn computer_by_id(&self, username: &str, id: &str) -> Result<Value, String>;
-    fn computer_now(&self, username: &str, id: &str) -> Result<Value, String>;
+    fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
+    fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String>;
     fn computer_address(&self, name: &str) -> Result<(String, Value), String>;
     fn computers_agent(&self, req: commonty_agent::proto::Request) -> Result<commonty_agent::server::Reply, String>;
 }
@@ -432,12 +434,20 @@ impl ComputersExt for Device {
 
     /// The window's `computers` command
     fn computers(&self, action: &Value) -> Result<Value, String> {
+        // nothing while locked, and nothing of an answer whose sitting ended
+        // before it was ready
+        let sitting = self.this_sitting().ok_or("locked")?;
+        let out = self.computers_in(&sitting, action);
+        if sitting.now() { out } else { Err("locked".into()) }
+    }
+
+    fn computers_in(&self, sitting: &Sitting, action: &Value) -> Result<Value, String> {
         let username = self.username()?;
         match action["do"].as_str().unwrap_or("") {
             // the controller asked when due; the last list with why a newer
             // one did not come, when it did not
             "list" => {
-                let (all, error) = self.computers_listed(&username)?;
+                let (all, error) = self.computers_listed(sitting, &username)?;
                 let mut v = list_shown(&all, &username);
                 if let Some(e) = error {
                     v["error"] = json!(e);
@@ -447,11 +457,11 @@ impl ComputersExt for Device {
             // the last list given, from this device alone and at once: the
             // page draws it while the controller is asked (null: none yet)
             "known" => {
-                let mem = LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).good(&username);
+                let mem = LIST.with(|| sitting.stands(), |l| l.good(&username)).ok_or("locked")?;
                 let all = match mem {
                     Some(v) => Some(v),
                     None => self.computers_kept(&username).inspect(|v| {
-                        LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).keep_good(&username, v.clone());
+                        LIST.with(|| sitting.stands(), |l| l.keep_good(&username, v.clone()));
                     }),
                 };
                 Ok(all.map(|a| list_shown(&a, &username)).unwrap_or(Value::Null))
@@ -462,23 +472,23 @@ impl ComputersExt for Device {
                 let public = openssh_public(&self.ssh_key()?.verifying_key().to_bytes());
                 let ask = ask(&hex::encode(id), &username, &public, action)?;
                 let c = self.computer_call("computer-create", ask.to_string())?;
-                LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).changed(&username, commonty_app_device::device::now(), &c);
+                LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
                 Ok(shown(&c, &username))
             }
             "now" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
-                self.computer_now(&username, id)
+                self.computer_now(sitting, &username, id)
             }
             "terminal" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
-                let c = self.computer_by_id(&username, id)?;
+                let c = self.computer_by_id(sitting, &username, id)?;
                 open_terminal(c["name"].as_str().unwrap_or_default())?;
                 Ok(json!({ "opened": true }))
             }
             what @ ("start" | "stop" | "restart" | "rebuild" | "delete" | "restore" | "purge") => {
                 let id = action["id"].as_str().ok_or("which computer")?;
                 let c = self.computer_call("computer-change", json!({ "id": id, "do": what }).to_string())?;
-                LIST.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Paced::default).changed(&username, commonty_app_device::device::now(), &c);
+                LIST.with(|| sitting.stands(), |l| l.changed(&username, commonty_app_device::device::now(), &c));
                 if c["purged"] == true {
                     return Ok(json!({ "id": id, "state": "gone" }));
                 }
@@ -488,8 +498,8 @@ impl ComputersExt for Device {
         }
     }
     // the controller's list as paced (paced_list), kept on the device when new
-    fn computers_listed(&self, username: &str) -> Result<(Value, Option<String>), String> {
-        paced_list(&LIST, username, commonty_app_device::device::now(), || {
+    fn computers_listed(&self, sitting: &Sitting, username: &str) -> Result<(Value, Option<String>), String> {
+        paced_list(&LIST, || sitting.stands(), username, commonty_app_device::device::now(), || {
             let all = self.computer_call("computers", "null".into())?;
             self.keep_computers(username, &all);
             Ok(all)
@@ -519,8 +529,8 @@ impl ComputersExt for Device {
     }
 
     // one of the member's computers by id, as the controller last said
-    fn computer_by_id(&self, username: &str, id: &str) -> Result<Value, String> {
-        let (all, _) = self.computers_listed(username)?;
+    fn computer_by_id(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String> {
+        let (all, _) = self.computers_listed(sitting, username)?;
         all["computers"].as_array().and_then(|l| l.iter().find(|c| c["id"] == id).cloned())
             .filter(|c| c["kind"].as_str().unwrap_or(commonty_control_worker::compute::KIND_COMPUTER) == commonty_control_worker::compute::KIND_COMPUTER)
             .ok_or_else(|| "no computer of yours by that id".into())
@@ -529,8 +539,8 @@ impl ComputersExt for Device {
     /// What one of the member's computers is doing now, asked of the box it
     /// runs on over the transport (commonty_storage_net::compute_now), with
     /// this device's own connections to it
-    fn computer_now(&self, username: &str, id: &str) -> Result<Value, String> {
-        let c = self.computer_by_id(username, id)?;
+    fn computer_now(&self, sitting: &Sitting, username: &str, id: &str) -> Result<Value, String> {
+        let c = self.computer_by_id(sitting, username, id)?;
         let name = c["name"].as_str().unwrap_or_default().to_string();
         let mine = connects(&self.dir).remove(&format!("{username}/{name}")).unwrap_or_default();
         let key: [u8; 32] = hex::decode(c["boxKey"].as_str().unwrap_or_default()).ok().and_then(|k| k.try_into().ok())
@@ -648,6 +658,10 @@ fn under_way(list: &Value) -> bool {
 }
 
 impl Paced {
+    pub const fn new() -> Paced {
+        Paced { last: None, wait: 0, changed: None, good: None, asking: false }
+    }
+
     pub fn get(&mut self, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
         if let Some(answer) = self.due(who, now) {
             return answer;
@@ -716,49 +730,40 @@ impl Paced {
     }
 }
 
-static LIST: std::sync::Mutex<Option<Paced>> = std::sync::Mutex::new(None);
+static LIST: Held<Paced> = Held::new(Paced::new());
 
 /// The list: the controller asked when due, never with `list` held while
 /// it answers (2026-12-20: every look waited behind one slow ask); a failure
 /// said beside the last list given, an error only when there is none
-pub fn paced_list(list: &std::sync::Mutex<Option<Paced>>, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<(Value, Option<String>), String> {
-    fn held(l: &std::sync::Mutex<Option<Paced>>) -> std::sync::MutexGuard<'_, Option<Paced>> {
-        l.lock().unwrap_or_else(|e| e.into_inner())
-    }
-    let before = {
-        let mut l = held(list);
-        let p = l.get_or_insert_with(Paced::default);
-        match (p.due(who, now), p.asking.then(|| p.good(who)).flatten()) {
-            (Some(answer), _) => Some(answer),
-            (None, Some(good)) => Some(Ok(good)),
-            (None, None) => {
-                p.asking = true;
-                None
-            }
+pub fn paced_list(list: &Held<Paced>, still: impl Fn() -> Option<u64>, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<(Value, Option<String>), String> {
+    let before = list.with(&still, |p| match (p.due(who, now), p.asking.then(|| p.good(who)).flatten()) {
+        (Some(answer), _) => Some(answer),
+        (None, Some(good)) => Some(Ok(good)),
+        (None, None) => {
+            p.asking = true;
+            None
         }
-    };
+    }).ok_or("locked")?;
     let answer = match before {
         Some(a) => a,
         None => {
             // asked again by the next look, a panic in `ask` included
-            struct Asked<'a>(&'a std::sync::Mutex<Option<Paced>>);
-            impl Drop for Asked<'_> {
+            struct Asked<'a, F: Fn() -> Option<u64>>(&'a Held<Paced>, &'a F);
+            impl<F: Fn() -> Option<u64>> Drop for Asked<'_, F> {
                 fn drop(&mut self) {
-                    if let Some(p) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-                        p.asking = false;
-                    }
+                    self.0.with(self.1, |p| p.asking = false);
                 }
             }
-            let asked = Asked(list);
+            let asked = Asked(list, &still);
             let a = ask();
-            held(list).get_or_insert_with(Paced::default).record(who, now, a.clone());
+            list.with(&still, |p| p.record(who, now, a.clone())).ok_or("locked")?;
             drop(asked);
             a
         }
     };
     match answer {
         Ok(v) => Ok((v, None)),
-        Err(e) => match held(list).get_or_insert_with(Paced::default).good(who) {
+        Err(e) => match list.with(&still, |p| p.good(who)).flatten() {
             Some(v) => Ok((v, Some(e))),
             None => Err(e),
         },
@@ -777,9 +782,14 @@ pub fn keep_key(dir: &std::path::Path, c: &commonty_storage::client::Client, epo
     KEYS.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), (epoch, c.device_key()));
 }
 
-/// Locked, by any way: the kept key goes
-pub fn forget_key(dir: &std::path::Path) {
-    KEYS.lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
+/// Locked, by any way: the kept key goes, and the list of computers
+pub fn forget(dir: &std::path::Path, ended: u64) {
+    let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
+    if keys.get(dir).is_some_and(|(at, _)| *at <= ended) {
+        keys.remove(dir);
+    }
+    drop(keys);
+    LIST.forget(ended);
 }
 
 // the last list, beside the device's files, sealed to its key
@@ -971,41 +981,41 @@ mod tests {
     // and every look waited behind one slow ask with the list's lock held
     #[test]
     fn a_failure_keeps_the_last_list_and_a_slow_ask_holds_up_no_look() {
-        let list = std::sync::Mutex::new(None);
+        let list = Held::<Paced>::default();
         let start = 1_797_000_000u64;
         let one = json!({ "computers": [{ "id": "4ce94784bbefa2e7", "running": true }] });
-        let (v, e) = paced_list(&list, "david", start, || Ok(one.clone())).unwrap();
+        let (v, e) = paced_list(&list, || Some(0), "david", start, || Ok(one.clone())).unwrap();
         assert_eq!((v, e), (one.clone(), None));
         // the controller fails: the list stays, with why it is not newer
-        let (v, e) = paced_list(&list, "david", start + LIST_EVERY, || Err("INTERNAL SERVER ERROR".into())).unwrap();
+        let (v, e) = paced_list(&list, || Some(0), "david", start + LIST_EVERY, || Err("INTERNAL SERVER ERROR".into())).unwrap();
         assert_eq!(v, one);
         assert_eq!(e.as_deref(), Some("INTERNAL SERVER ERROR"));
         // and while it is not asked again
-        let (v, e) = paced_list(&list, "david", start + LIST_EVERY + 5, || panic!("not asked yet")).unwrap();
+        let (v, e) = paced_list(&list, || Some(0), "david", start + LIST_EVERY + 5, || panic!("not asked yet")).unwrap();
         assert_eq!((v, e.as_deref()), (one.clone(), Some("INTERNAL SERVER ERROR")));
         // never a list for another account; with none, the failure
-        assert!(paced_list(&list, "ravi", start + 200, || Err("down".into())).is_err());
+        assert!(paced_list(&list, || Some(0), "ravi", start + 200, || Err("down".into())).is_err());
         // a slow ask: another look answers at once with the last list
-        let list = std::sync::Arc::new(std::sync::Mutex::new(None));
-        paced_list(&list, "david", start, || Ok(one.clone())).unwrap();
+        let list = std::sync::Arc::new(Held::<Paced>::default());
+        paced_list(&list, || Some(0), "david", start, || Ok(one.clone())).unwrap();
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let slow = {
             let list = list.clone();
             let one = one.clone();
-            std::thread::spawn(move || paced_list(&list, "david", start + LIST_EVERY, || { rx.recv().ok(); Ok(one) }).unwrap())
+            std::thread::spawn(move || paced_list(&list, || Some(0), "david", start + LIST_EVERY, || { rx.recv().ok(); Ok(one) }).unwrap())
         };
         let t = std::time::Instant::now();
-        while !list.lock().unwrap().as_ref().unwrap().asking {
+        while !list.with(|| Some(0), |p| p.asking).unwrap() {
             assert!(t.elapsed() < std::time::Duration::from_secs(5));
             std::thread::yield_now();
         }
         let t = std::time::Instant::now();
-        let (v, _) = paced_list(&list, "david", start + LIST_EVERY + 1, || panic!("asked twice at once")).unwrap();
+        let (v, _) = paced_list(&list, || Some(0), "david", start + LIST_EVERY + 1, || panic!("asked twice at once")).unwrap();
         assert_eq!(v, one);
         assert!(t.elapsed() < std::time::Duration::from_millis(100), "{:?}", t.elapsed());
         tx.send(()).unwrap();
         slow.join().unwrap();
-        assert!(!list.lock().unwrap().as_ref().unwrap().asking);
+        assert!(!list.with(|| Some(0), |p| p.asking).unwrap());
     }
 
     #[test]

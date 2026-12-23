@@ -2,6 +2,7 @@ use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
 use commonty_storage::stripe::piece_name;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -304,6 +305,35 @@ fn offline_devices_keep_both_edits_and_agree() {
         phone.get("notes (conflict from laptop).txt").unwrap(),
         b"laptop edit"
     );
+}
+
+// Two copies from one device had one name: both listed, only the first could
+// be opened or deleted
+#[test]
+fn every_conflict_copy_has_a_name_of_its_own() {
+    let mut w = world(3);
+    let base = w.c.put("notes.txt", b"v1").unwrap();
+    for (i, text) in [&b"one"[..], b"two", b"three"].into_iter().enumerate() {
+        w.c.clock = Some(1_000_010 + i as u64);
+        w.c.put_on("notes.txt", text, Some(base)).unwrap();
+    }
+    // a file that has such a name already keeps it
+    w.c.put("notes (conflict from laptop).txt", b"a file").unwrap();
+    w.c.sync().unwrap();
+    let (_d, mut phone) = other_device(&w, "laptop");
+    phone.sync().unwrap();
+    assert_eq!(w.c.list(), phone.list(), "every device gives the same names");
+    let opened = |c: &Client| -> BTreeMap<String, Vec<u8>> { c.list().into_iter().map(|l| (l.name.clone(), c.get(&l.name).unwrap())).collect() };
+    let files = opened(&w.c);
+    let mut texts: Vec<&[u8]> = files.values().map(Vec::as_slice).collect();
+    texts.sort();
+    assert_eq!(texts, [&b"a file"[..], b"one", b"three", b"two"], "{:?}", files.keys());
+    assert_eq!(files["notes.txt"], b"three");
+    assert_eq!(files["notes (conflict from laptop).txt"], b"a file");
+    // the one named goes, the others stay
+    let two = files.iter().find(|(_, b)| *b == b"two").unwrap().0;
+    w.c.delete(two).unwrap();
+    assert_eq!(opened(&w.c).into_values().collect::<BTreeSet<_>>(), [&b"a file"[..], b"one", b"three"].map(<[u8]>::to_vec).into());
 }
 
 #[test]
@@ -1263,6 +1293,67 @@ mod pins {
         laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
     }
 
+    // The list of homes on this device that cannot be read now is not an empty
+    // one, and a damaged one comes back from the boxes, never from nothing
+    #[test]
+    fn pins_that_do_not_read_are_never_replaced_by_fewer() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        laptop.sync().unwrap();
+        laptop.pin_recovery_home("box0", "eu", "home0").unwrap();
+        laptop.pin_recovery_home("box1", "eu", "home1").unwrap();
+        let (pins, on_box) = (t.path().join("laptop/recovery-homes"), s[0].get("recovery/homes").unwrap());
+        let whole = std::fs::read(&pins).unwrap();
+        // there, and not to be read
+        std::fs::rename(&pins, t.path().join("held")).unwrap();
+        std::fs::create_dir(&pins).unwrap();
+        assert!(laptop.pin_recovery_home("box2", "eu", "home2").is_err());
+        assert_eq!(s[0].get("recovery/homes").unwrap(), on_box);
+        std::fs::remove_dir(&pins).unwrap();
+        std::fs::rename(t.path().join("held"), &pins).unwrap();
+        assert_eq!(std::fs::read(&pins).unwrap(), whole);
+        // damaged, and no box has them: refused, left as it is
+        std::fs::write(&pins, &whole[..whole.len() / 2]).unwrap();
+        for b in &s {
+            b.delete("recovery/homes").unwrap();
+        }
+        assert!(laptop.pin_recovery_home("box2", "eu", "home2").is_err());
+        assert_eq!(std::fs::read(&pins).unwrap(), &whole[..whole.len() / 2]);
+        // a box is back with them: whole again, and the new one beside them
+        s[1].put("recovery/homes", &on_box).unwrap();
+        laptop.pin_recovery_home("box2", "eu", "home2").unwrap();
+        assert_eq!(laptop.pinned_recovery_locations().unwrap().len(), 3);
+        assert_eq!(std::fs::read(t.path().join("laptop/recovery-homes.unreadable-1")).unwrap(), &whole[..whole.len() / 2]);
+    }
+
+    // The signed assignment of boxes to homes that cannot be read now is not
+    // "none yet": nothing is signed in its place
+    #[test]
+    fn an_assignment_that_cannot_be_read_is_not_begun_again() {
+        let t = tempfile::TempDir::new().unwrap();
+        let s = stores();
+        let (mut laptop, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+        attach(&mut laptop, &s);
+        for i in 0..3 {
+            laptop.pin_recovery_home(&format!("box{i}"), "eu", &format!("home{i}")).unwrap();
+        }
+        laptop.put("a", b"one").unwrap();
+        laptop.sync().unwrap();
+        laptop.commit_recovery().unwrap();
+        let (at, held) = (t.path().join("laptop/recovery-assignment"), t.path().join("held"));
+        let whole = std::fs::read(&at).unwrap();
+        std::fs::rename(&at, &held).unwrap();
+        std::fs::create_dir(&at).unwrap();
+        laptop.put("b", b"two").unwrap();
+        assert!(laptop.sync().and_then(|_| laptop.commit_recovery()).is_err());
+        std::fs::remove_dir(&at).unwrap();
+        std::fs::rename(&held, &at).unwrap();
+        laptop.commit_recovery().unwrap();
+        assert_eq!(std::fs::read(&at).unwrap(), whole, "the same assignment, at its own epoch");
+    }
+
     // Pins below any this device ever took are a replay, never taken, even
     // when the pins it holds were signed by a device revoked since
     #[test]
@@ -1419,11 +1510,13 @@ fn observed_homes_give_an_app_only_owner_protected_admission() {
     c.sync().unwrap();
     c.commit_recovery().unwrap();
     assert!(!c.account().protected());
+    assert_eq!(c.homes_short(), Some(2), "said, where a member can act");
     // three: protected, from the observed homes alone
     c.set_observed_homes(homes(["obs:aa", "obs:bb", "obs:cc"])).unwrap();
     assert_eq!(c.pinned_recovery_locations().unwrap().len(), 3);
     let s = c.commit_recovery().unwrap();
     assert!(c.account().protected(), "three observed homes protect");
+    assert_eq!(c.homes_short(), None);
     assert!(s.established && s.current_protected, "{s:?}");
     // the homes fold into one: still protected, never best effort again
     c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:aa"])).unwrap();
@@ -1453,6 +1546,30 @@ fn a_save_past_the_allowance_is_refused_and_writes_nothing() {
     w.c.put("b.bin", &data(3_000_000, 8)).unwrap();
 }
 
+// an account already above its allowance (a smaller one since, a box taken
+// away) loses nothing but new saves: it reads, moves, deletes and syncs, and
+// a new device of it reads everything
+#[test]
+fn an_account_above_its_allowance_still_reads_deletes_and_syncs() {
+    let mut w = world(3);
+    let (one, two) = (data(2_000_000, 31), data(1_000_000, 32));
+    w.c.put("one.bin", &one).unwrap();
+    w.c.put("two.bin", &two).unwrap();
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    w.c.limit = Some(w.c.kept_bytes() / 4);
+    assert!(w.c.put("three.bin", &data(200_000, 33)).is_err());
+    assert_eq!(w.c.get("one.bin").unwrap(), one);
+    // what is kept already may be saved again
+    w.c.put("one again.bin", &one).unwrap();
+    w.c.delete("one.bin").unwrap();
+    w.c.flush().unwrap();
+    w.c.sync().unwrap();
+    assert!(w.c.get("one.bin").is_err());
+    assert_eq!(w.c.get("one again.bin").unwrap(), one);
+    assert_eq!(w.c.get("two.bin").unwrap(), two);
+}
+
 // with retention, a deleted file's bytes are kept for their 90 days and still
 // count against a declared allowance: deleting does not make room to save past it
 #[test]
@@ -1468,4 +1585,224 @@ fn deleted_files_still_count_against_the_allowance_while_retained() {
     w.c.sync().unwrap();
     assert_eq!(w.c.kept_bytes(), kept, "a deleted file's retained bytes left the count");
     assert!(w.c.put("b.bin", &data(2_000_000, 22)).is_err(), "deleting made room past the allowance");
+}
+
+// A file another device has listed but not finished sending must not stop
+// everything else from being protected: it is on its way, said as such, and
+// covered by itself once it arrives (found on a first device that never
+// reached "protected": "recovery chunk missing").
+#[test]
+fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::locate::box_place;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let keys: Vec<[u8; 32]> = (1..=3u8).map(|i| [i; 32]).collect();
+    let boxes: Vec<Arc<MemStore>> = keys.iter().map(|_| Arc::new(MemStore::retaining(8 << 20))).collect();
+    let homes: BTreeMap<[u8; 32], String> = keys.iter().copied().zip(["obs:aa", "obs:bb", "obs:cc"].map(String::from)).collect();
+    let attach = |c: &mut Client| {
+        for (i, k) in keys.iter().enumerate() {
+            c.attach(box_place(k), "unknown", "unknown", &format!("box{i}"), boxes[i].clone());
+        }
+        c.set_worker_key([5; 32]).unwrap();
+        c.set_observed_homes(homes.clone()).unwrap();
+    };
+    let (mut phone, key) = Client::init(&t.path().join("phone"), "phone").unwrap();
+    attach(&mut phone);
+    phone.put("notes/a", b"one").unwrap();
+    phone.sync().unwrap();
+    assert!(phone.commit_recovery().unwrap().current_protected);
+    let mut laptop = Client::recover(&t.path().join("laptop"), "laptop", &key).unwrap();
+    attach(&mut laptop);
+    laptop.sync().unwrap();
+    // a file too big for the boxes: listed, its pieces never there
+    let mut noise = vec![0u8; 48 << 20];
+    blake3::Hasher::new().update(b"noise").finalize_xof().fill(&mut noise);
+    laptop.put("films/big", &noise).unwrap();
+    let report = laptop.sync().unwrap();
+    assert!(laptop.waiting_uploads() > 0, "{report:?}");
+    phone.sync().unwrap();
+    assert!(!phone.list().iter().any(|e| e.name == "films/big"), "not shown until it can be read");
+    phone.put("notes/b", b"two").unwrap();
+    phone.sync().unwrap();
+    let status = phone.commit_recovery().unwrap();
+    assert_eq!(status.on_their_way, 1, "{status:?}");
+    assert!(status.current_protected && status.pending, "the rest is protected, not all of it: {status:?}");
+    // the rest is committed: another device restores it
+    let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+    attach(&mut tablet);
+    tablet.sync().unwrap();
+    assert_eq!(tablet.get("notes/b").unwrap(), b"two");
+    // there is room now: it arrives, and is covered with no one asking
+    for b in &boxes {
+        b.capacity.store(1 << 30, std::sync::atomic::Ordering::SeqCst);
+    }
+    while laptop.waiting_uploads() > 0 {
+        laptop.sync().unwrap();
+    }
+    laptop.sync().unwrap();
+    phone.sync().unwrap();
+    let status = phone.commit_recovery().unwrap();
+    assert!(status.on_their_way == 0 && status.current_protected && !status.pending, "{status:?}");
+}
+
+// Data stored while every box counted as one home is moved once the boxes'
+// homes are known: by the owner's own device, a part with each sync (never
+// all at once), each sync going on by itself until it is protected.
+#[test]
+fn data_stored_under_one_home_is_spread_a_part_at_a_time() {
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::locate::box_place;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let keys: Vec<[u8; 32]> = (1..=5u8).map(|i| [i; 32]).collect();
+    let boxes: Vec<Arc<MemStore>> = keys.iter().map(|_| Arc::new(MemStore::retaining(1 << 30))).collect();
+    let (mut c, _) = Client::init(&t.path().join("phone"), "phone").unwrap();
+    let attach = |c: &mut Client, i: usize| c.attach(box_place(&keys[i]), "unknown", "unknown", &format!("box{i}"), boxes[i].clone());
+    for i in 0..3 {
+        attach(&mut c, i);
+    }
+    c.set_worker_key([5; 32]).unwrap();
+    let homes = |ids: [&str; 5]| -> BTreeMap<[u8; 32], String> { keys.iter().copied().zip(ids.map(String::from)).collect() };
+    c.set_observed_homes(homes(["obs:aa"; 5])).unwrap();
+    for n in 0..4 {
+        c.put(&format!("notes/{n}"), format!("note {n}").as_bytes()).unwrap();
+        c.sync().unwrap();
+    }
+    c.flush().unwrap();
+    assert!(!c.account().protected());
+    // two more boxes appear, in houses of their own; nothing of the phone's
+    // own changes
+    attach(&mut c, 3);
+    attach(&mut c, 4);
+    c.set_observed_homes(homes(["obs:aa", "obs:aa", "obs:aa", "obs:bb", "obs:cc"])).unwrap();
+    c.flush_budget = Some(std::time::Duration::ZERO);
+    let mut moving = 0;
+    for sync in 0.. {
+        let report = c.flush().unwrap();
+        if c.protection_status().current_protected {
+            break;
+        }
+        assert!(report.more && sync < 100, "{sync}: {report:?}");
+        moving += usize::from(report.warnings.iter().any(|w| w.starts_with("MOVING:")));
+    }
+    assert!(moving >= 3, "a part at a time: {moving}");
+    for n in 0..4 {
+        assert_eq!(c.get(&format!("notes/{n}")).unwrap(), format!("note {n}").as_bytes());
+    }
+}
+
+// A device back after a week: a thousand small changes of another device's to
+// take in. It has nothing of its own to protect, so it reads catalogs and
+// records, never what is stored back: not because it learned the boxes' homes
+// for the first time, and not because its note of the last commit is old
+// (storage-speed-net: 58 seconds, against 8).
+#[test]
+fn a_catch_up_without_changes_of_its_own_reads_nothing_back() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::{atomic::Ordering, Arc};
+    let t = tempfile::TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..4).map(|_| Arc::new(MemStore::retaining(1 << 30))).collect();
+    let attach = |c: &mut Client| {
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, "claimed", if i < 2 { "house1" } else { "claimed" }, &format!("box{i}"), b.clone());
+        }
+    };
+    let cost = || -> (u64, u64) {
+        boxes.iter().fold((0, 0), |(n, b), s| (n + s.reads.load(Ordering::Relaxed), b + s.read_bytes.load(Ordering::Relaxed)))
+    };
+    let (mut house, key) = Client::init(&t.path().join("house"), "house").unwrap();
+    attach(&mut house);
+    // stored data far larger than any catalog
+    let mut film = vec![0u8; 8 << 20];
+    blake3::Hasher::new().finalize_xof().fill(&mut film);
+    house.put("film", &film).unwrap();
+    house.sync().unwrap();
+    let mut phone = Client::recover(&t.path().join("phone"), "phone", &key).unwrap();
+    attach(&mut phone);
+    phone.sync().unwrap();
+    let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let catch_up = |house: &mut Client, phone: &mut Client, round: u32| {
+        for i in 0..1000 {
+            house.put(&format!("notes/{}", i % 300), format!("round {round} change {i}").as_bytes()).unwrap();
+        }
+        house.sync().unwrap();
+        let before = cost();
+        phone.sync().unwrap();
+        let after = cost();
+        assert_eq!(phone.get("notes/1").unwrap(), format!("round {round} change 901").as_bytes());
+        (after.0 - before.0, after.1 - before.1)
+    };
+    let check = |what: &str, (reads, bytes): (u64, u64)| {
+        assert!(reads <= 150 && bytes < 2 << 20, "{what}: {reads} reads, {bytes} bytes");
+    };
+    check("back", catch_up(&mut house, &mut phone, 0));
+    // the boxes' homes, heard for the first time
+    let homes = |name: &str| (0..4u8).map(|i| ([i + 1; 32], format!("obs:{name}{}", i / 2))).collect();
+    phone.set_observed_homes(homes("a")).unwrap();
+    check("homes first heard", catch_up(&mut house, &mut phone, 1));
+    // homes that differ later, and a week later
+    phone.set_observed_homes(homes("b")).unwrap();
+    check("homes changed", catch_up(&mut house, &mut phone, 2));
+    phone.clock = Some(start + 8 * 86400);
+    check("a week later", catch_up(&mut house, &mut phone, 3));
+}
+
+// Saves first, the boxes' homes heard after: the commit made without them may
+// hold everything in one house, so the next flush commits again.
+#[test]
+fn homes_first_heard_after_a_save_make_the_next_flush_commit_again() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&t.path().join("laptop"), "laptop").unwrap();
+    for i in 0..2u64 {
+        c.attach(100 + i, "claimed", "claimed", &format!("box{i}"), Arc::new(MemStore::retaining(1 << 30)));
+    }
+    c.put("note", b"kept in one house").unwrap();
+    c.flush().unwrap();
+    let note = t.path().join("laptop").join("recovery-flush-seq");
+    assert!(note.exists());
+    c.set_observed_homes([1u8, 2].map(|i| ([i; 32], "obs:aa".to_string())).into()).unwrap();
+    assert!(!note.exists());
+    c.flush().unwrap();
+    assert!(note.exists());
+}
+
+// Something new arrives at every sync for a week: the checks that read back
+// are put off, and each still runs.
+#[test]
+fn recovery_checks_run_though_every_sync_takes_something_in() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::retaining(1 << 30))).collect();
+    let attach = |c: &mut Client| {
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, "region", &format!("home{i}"), &format!("box{i}"), b.clone());
+        }
+    };
+    let (mut house, key) = Client::init(&t.path().join("house"), "house").unwrap();
+    attach(&mut house);
+    house.put("first", b"stored").unwrap();
+    house.sync().unwrap();
+    let dir = t.path().join("phone");
+    let mut phone = Client::recover(&dir, "phone", &key).unwrap();
+    attach(&mut phone);
+    let start = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let checks = ["recovery-ciphertext-verification", "recovery-verification", "recovery-synthetic-verification"];
+    for step in 0..=4 * 8 {
+        house.put(&format!("new/{step}"), format!("change {step}").as_bytes()).unwrap();
+        house.sync().unwrap();
+        phone.clock = Some(start + step * 6 * 3600);
+        phone.sync().unwrap();
+        if step == 0 {
+            assert!(checks.iter().all(|c| !dir.join(c).exists()), "nothing is read back in the first catch-up");
+        }
+    }
+    for check in checks {
+        assert!(dir.join(check).exists(), "{check} never ran");
+    }
 }
