@@ -184,6 +184,8 @@ pub struct Net {
     reached: Mutex<Reached>,
     // when the fleet's boxes were last taken from the storage Worker
     learned: Mutex<Option<Instant>>,
+    // times in a row that no box gave its reach book
+    unheard: std::sync::atomic::AtomicU32,
     // the transport, while the app is unlocked: its node key is the device
     // key, so it goes when the app locks
     transport: Mutex<TransportState>,
@@ -271,6 +273,11 @@ fn feed_addr(routes: &[Route], key: &Key, via: &[String]) -> Option<commonty_tra
 
 /// how often a device that knows boxes asks for the fleet's again
 const LEARN_EVERY: Duration = Duration::from_secs(60 * 60);
+// no box gave its reach book yet, so no home is known: a box refuses a device
+// until the device's first sync has put the account on it, so it is asked
+// again with the next syncs, then less often
+const UNHEARD_AT_ONCE: u32 = 3;
+const UNHEARD_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// The fleet's boxes as the storage Worker at `url` signed them with `key`
 /// (docs/design/storage.md, Placement), as catalog records reached through it
@@ -622,12 +629,25 @@ impl Net {
         let (Some(url), Some(key)) = (url, key) else { return 0 };
         let knows = c.cat.boxes.iter().any(|b| parse_spec(&b.path).is_some());
         let mut last = self.learned.lock().unwrap_or_else(|e| e.into_inner());
-        if knows && last.is_some_and(|t| t.elapsed() < LEARN_EVERY) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let unheard = self.unheard.load(SeqCst);
+        let wait = match unheard {
+            0 => LEARN_EVERY,
+            n if n < UNHEARD_AT_ONCE => Duration::ZERO,
+            _ => UNHEARD_EVERY,
+        };
+        if knows && last.is_some_and(|t| t.elapsed() < wait) {
             return 0;
         }
         match fleet_and_relays(url, key, Some(c.access().signer.clone())) {
             Ok((records, relays)) => {
                 *last = Some(Instant::now());
+                let heard = BOOK.lock().unwrap_or_else(|e| e.into_inner()).get(url).is_some_and(|b| !b.homes.is_empty() || !b.records.is_empty());
+                if heard || records.is_empty() {
+                    self.unheard.store(0, SeqCst);
+                } else {
+                    self.unheard.fetch_add(1, SeqCst);
+                }
                 self.take_relays(relays);
                 records
                     .into_iter()

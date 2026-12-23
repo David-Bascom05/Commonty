@@ -41,3 +41,5 @@ mod e2e;
 mod e2e_recovery;
 #[cfg(all(test, unix))]
 mod e2e_close;
+#[cfg(all(test, unix))]
+mod e2e_homes;
