@@ -3648,3 +3648,97 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     assert!(old_budget.counts().0 <= u64::from(caps.minute));
     assert_eq!(all_pieces_somewhere(&w), stripes);
 }
+
+// A repairer for box `i` as its daemon makes it, its clock so fast that the
+// time between two rounds is past the day a piece with one to spare waits, as
+// rounds half an hour apart (a quiet fleet) are past the ten minutes of one
+// with none
+fn slow_rounds(w: &World, i: usize, listed: &Arc<Listed>, relay: Option<&str>) -> Repairer {
+    let b = &w.boxes[i];
+    let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+        "listen": "127.0.0.1:0",
+        "data": b.disk.root(),
+        "key_file": w.dir.path().join(format!("box{i}.key")),
+        "owners": [commonty_storage_net::wire::hex(&w.keys.owner())],
+        "region": b.region,
+        "home": b.home,
+        "name": format!("box{i}"),
+        "relay": relay,
+        "time_scale": 100_000,
+    }))
+    .unwrap();
+    let mut r = Repairer::new(&cfg, &b.key, b.disk.clone()).unwrap().with_listed(listed.clone());
+    r.arbiter = Arc::new(LocalArbiter::from_seed([42; 32]));
+    r
+}
+
+// one round of each, a second after the last, every box asked anew
+fn rounds(all: &mut [Repairer]) -> usize {
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    all.iter_mut()
+        .map(|r| {
+            r.peers = Default::default();
+            r.round().rebuilt
+        })
+        .sum()
+}
+
+// One answer missed was silence for as long as rounds are apart, and the
+// pieces of a box that is there were rebuilt: it takes two rounds in a row
+#[test]
+fn one_round_that_a_box_does_not_answer_rebuilds_nothing_and_two_do() {
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(4);
+    let mut c = w.device("laptop");
+    c.put("photo.jpg", &data(3_000_000, 51)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let gone = (0..4).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let mut all: Vec<Repairer> = (0..4).filter(|i| *i != gone).map(|i| slow_rounds(&w, i, &listed, None)).collect();
+    assert_eq!(rounds(&mut all), 0, "every box is there");
+    // out of reach: a stopped box's open connections would still answer
+    let key = w.boxes[gone].key.verifying_key().to_bytes();
+    listed.replace(listed.boxes().into_iter().map(|mut b| {
+        if b.key == key {
+            b.addrs.clear();
+        }
+        b
+    }).collect());
+    assert_eq!(rounds(&mut all), 0, "one round without an answer");
+    // the disks of a box share one question for half a minute: heard again,
+    // it is still the same one
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    assert_eq!(all.iter().map(|r| r.round().rebuilt).sum::<usize>(), 0, "the same question counted twice");
+    assert!(rounds(&mut all) > 0, "two rounds without an answer");
+}
+
+// Out of relay budget a box asks nobody: that is no silence of the others,
+// however long it lasts
+#[test]
+fn boxes_not_asked_for_want_of_budget_are_never_silent() {
+    use commonty_storage_net::relay_budget::{Caps, RelayBudget};
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(4);
+    let mut c = w.device("laptop");
+    c.put("photo.jpg", &data(3_000_000, 52)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let (relay, _frames) = counting_relay_for(&w);
+    // the relay is the only way to one that holds pieces, and its budget is
+    // spent; the others answer directly, one of them with room to spare
+    let far = (0..4).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let far_key = w.boxes[far].key.verifying_key().to_bytes();
+    let blind = Arc::new(Listed::new(listed.boxes().into_iter().map(|mut b| {
+        if b.key == far_key {
+            b.addrs.clear();
+        }
+        b
+    }).collect()));
+    let mut all: Vec<Repairer> = (0..4)
+        .filter(|i| *i != far)
+        .map(|i| slow_rounds(&w, i, &blind, Some(&relay)).with_relay_budget(Arc::new(RelayBudget::new(Caps { minute: 0, day: 0 }))))
+        .collect();
+    for round in 0..4 {
+        assert_eq!(rounds(&mut all), 0, "round {round}: a box nobody asked was taken for silent");
+    }
+}

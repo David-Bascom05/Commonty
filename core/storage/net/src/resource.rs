@@ -125,7 +125,16 @@ pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
     values.into_iter().map(|v| v.into_inner().unwrap_or_else(|e| e.into_inner()).expect("poll worker returned")).collect()
 }
 
-pub type PeerObservation = (Option<u64>, Option<Vec<(u64, u64, u64, bool)>>);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerObservation {
+    /// Its free space, when it answered.
+    pub free: Option<u64>,
+    pub disks: Option<Vec<(u64, u64, u64, bool)>>,
+    /// Whether it was asked at all: what the relay's budget held back was not.
+    pub asked: bool,
+    /// When: the disks that share this one do not make it several.
+    pub at: std::time::Instant,
+}
 /// Short-lived advisory poll cache shared across disks. Allocation admission
 /// still checks actual durable capacity; these observations never grant space.
 /// Short-lived advisory observations of peers, shared by every disk repairer
@@ -194,12 +203,13 @@ mod tests {
         let key = ([77; 32], [78; 32]);
         // Eight disk repairers of one daemon asking the same peer at once.
         let cache = PeerCache::default();
+        let said = |free| PeerObservation { free, disks: None, asked: true, at: std::time::Instant::now() };
         std::thread::scope(|s| for _ in 0..8 {
-            s.spawn(|| cache.observe(key, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); (Some(5), None) }));
+            s.spawn(|| cache.observe(key, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); said(Some(5)) }));
         });
         assert_eq!(fetched.load(Ordering::SeqCst), 1, "fleet polling multiplied by disk count");
-        assert_eq!(cache.observe(key, || unreachable!()).0, Some(5));
-        assert_eq!(PeerCache::default().observe(key, || (None, None)).0, None, "another daemon's cache is its own");
+        assert_eq!(cache.observe(key, || unreachable!()).free, Some(5));
+        assert_eq!(PeerCache::default().observe(key, || said(None)).free, None, "another daemon's cache is its own");
     }
     #[test]
     fn fleet_polling_has_fixed_worker_width_and_keeps_order() {

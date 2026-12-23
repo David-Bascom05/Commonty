@@ -223,7 +223,22 @@ pub fn effective(store: Urgency) -> Urgency {
 }
 
 pub fn refusal(wait: u64) -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::WouldBlock, format!("relay budget: not before {wait} s"))
+    std::io::Error::new(std::io::ErrorKind::WouldBlock, Refusal(wait))
+}
+
+#[derive(Debug)]
+struct Refusal(u64);
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "relay budget: not before {} s", self.0)
+    }
+}
+impl std::error::Error for Refusal {}
+
+/// Whether the budget held a request back: the box was never asked, which a
+/// busy box, that was, is not
+pub fn held_back(e: &std::io::Error) -> bool {
+    e.get_ref().is_some_and(|i| i.is::<Refusal>())
 }
 
 #[cfg(test)]

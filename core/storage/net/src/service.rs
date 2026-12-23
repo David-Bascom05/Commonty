@@ -200,6 +200,9 @@ pub struct Repairer {
     // the relay this box offers, when it runs one (relay_check)
     pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>,
     seen: Mutex<HashMap<u64, u64>>,
+    // by place, the rounds in a row that asked it and heard nothing, and when
+    // the last was asked
+    missed: Mutex<HashMap<u64, (u32, std::time::Instant)>>,
     // how long each holder has not served its piece (repair::Quiet)
     quiet: commonty_storage::repair::Quiet,
     // each place's box name, and where the Worker last said each box is
@@ -283,6 +286,15 @@ fn remote_store(key: &SigningKey, link: &Option<Arc<crate::link::Link>>, pk: &Ke
     })
 }
 
+// a place asked at `at` that did not answer; one question counts once,
+// however many disks' rounds share it (resource::PeerCache)
+fn miss(missed: &mut HashMap<u64, (u32, std::time::Instant)>, place: u64, at: std::time::Instant) {
+    let was = missed.get(&place).copied();
+    if was.is_none_or(|(_, last)| at > last) {
+        missed.insert(place, (was.map_or(0, |(n, _)| n).saturating_add(1), at));
+    }
+}
+
 // the addresses, the relay and its check, and when they were told
 type Told = (Vec<String>, Option<(commonty_transport::RelaySpec, bool)>, u64);
 
@@ -343,6 +355,7 @@ impl Repairer {
             bound: std::sync::atomic::AtomicBool::new(false),
             told: Mutex::new(None),
             seen: Mutex::new(HashMap::new()),
+            missed: Mutex::new(HashMap::new()),
             quiet: commonty_storage::repair::Quiet::open(cfg.state(), "repair-quiet.json", cfg.time_scale),
             names,
             located: Mutex::new(HashMap::new()),
@@ -547,16 +560,21 @@ impl Repairer {
         let indices: Vec<_> = (0..members.stores.len()).collect();
         let observed = crate::resource::poll(&indices, |i| {
             let st = &members.stores[*i];
-            if *i == 0 { return (st.free().ok(), None); }
+            if *i == 0 {
+                return crate::resource::PeerObservation { free: st.free().ok(), disks: None, asked: true, at: std::time::Instant::now() };
+            }
             let (key, routes) = &members.ways[*i - 1];
             let route_id = *blake3::hash(format!("{routes:?}").as_bytes()).as_bytes();
             self.peers.observe((*key, route_id), || {
-                let free = st.free().ok();
-                let disks = if free.is_some() { st.disks().ok() } else { None };
-                (free, disks)
+                let at = std::time::Instant::now();
+                let free = st.free();
+                let asked = !free.as_ref().is_err_and(crate::relay_budget::held_back);
+                let disks = if free.is_ok() { st.disks().ok() } else { None };
+                crate::resource::PeerObservation { free: free.ok(), disks, asked, at }
             })
         });
-        let free: Vec<_> = observed.iter().map(|(free, _)| *free).collect();
+        let free: Vec<_> = observed.iter().map(|o| o.free).collect();
+        let asked: Vec<_> = observed.iter().map(|o| (o.asked, o.at)).collect();
         let t = now();
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let mut places = members.places.clone();
@@ -571,11 +589,15 @@ impl Repairer {
                 (p.region, p.home, p.box_id) = (at.region, at.home, at.box_id);
             }
         }
-        for (p, f) in places.iter_mut().zip(&free) {
+        let mut missed = self.missed.lock().unwrap_or_else(|e| e.into_inner());
+        for ((p, f), (asked, at)) in places.iter_mut().zip(&free).zip(&asked) {
             p.up = f.is_some();
             p.free = f.unwrap_or(0);
             if p.up {
                 seen.insert(p.id, t);
+                missed.remove(&p.id);
+            } else if *asked {
+                miss(&mut missed, p.id, *at);
             }
         }
         let mut stores: Vec<Option<Arc<dyn PieceStore>>> = members.stores.iter().cloned().map(Some).collect();
@@ -585,11 +607,15 @@ impl Repairer {
         let base = places.clone();
         for (id, st) in &self.own_disks {
             let f = st.as_ref().and_then(|st| st.free().ok());
+            match f {
+                Some(_) => { missed.remove(id); }
+                None => miss(&mut missed, *id, std::time::Instant::now()),
+            }
             places.push(Place { id: *id, up: f.is_some(), free: f.unwrap_or(0), ..base[0] });
             stores.push(st.clone());
         }
         // what each peer box says of its disks, or nothing from one that is down
-        let said: Vec<Option<Vec<DiskSaid>>> = observed.into_iter().skip(1).map(|(_, disks)| disks).collect();
+        let said: Vec<Option<Vec<DiskSaid>>> = observed.into_iter().skip(1).map(|o| o.disks).collect();
         let mut known = self.peer_disks.lock().unwrap_or_else(|e| e.into_inner());
         known.retain(|(pk, _), _| members.ways.iter().any(|(key, _)| key == pk));
         for (i, said) in (1..members.stores.len()).zip(said) {
@@ -622,6 +648,9 @@ impl Repairer {
                 };
                 if up {
                     seen.insert(id, t);
+                    missed.remove(&id);
+                } else if asked[i].0 {
+                    miss(&mut missed, id, asked[i].1);
                 }
                 places.push(Place { id, up, free, ..base[i] });
                 stores.push(Some(st));
@@ -765,7 +794,16 @@ impl Repairer {
         let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let scale = self.cfg.time_scale.max(1);
         let started = self.started;
+        let missed = self.missed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        // Two rounds in a row have to ask in vain before the time counts: one
+        // miss was silence for as long as rounds are apart, which is past ten
+        // minutes when a round takes five or the fleet is quiet
+        // (relay_budget::stretch), and a round the relay's budget held back
+        // asked nobody
         let silence = |place: u64| -> u64 {
+            if missed.get(&place).is_none_or(|(n, _)| *n < 2) {
+                return 0;
+            }
             let last = seen.get(&place).copied().unwrap_or(started);
             t.saturating_sub(last).saturating_mul(scale)
         };
