@@ -795,6 +795,9 @@ jobs:
   # the AppImage, each in a fresh ubuntu:24.04 (app/clean-linux-video.sh)
   linux-clean:
     needs: [bundle]
+    # said, not left to the default: GitHub skips a job without a condition
+    # when any job before it was skipped, however far back (mac-window)
+    if: ${{ !cancelled() && needs.bundle.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
