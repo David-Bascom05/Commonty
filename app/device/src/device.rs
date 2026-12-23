@@ -510,6 +510,7 @@ impl Device {
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
         let mut client = Client::open_with(&self.storage_dir(), Arc::new(key), commonty_storage::FleetConfig::app(None)).map_err(|e| e.to_string())?;
+        client.take_in_first = true;
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
         // `standing` fetched and checked the log: the root to stand on before
@@ -2463,6 +2464,70 @@ mod tests {
         other.revoke("phone").unwrap();
         d.unlock(Some("654321")).unwrap();
         assert_eq!(d.with_client(|c| Ok(c.stripped)), Ok(true));
+    }
+
+    fn copy_folder(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for e in fs::read_dir(from).unwrap().flatten() {
+            let to = to.join(e.file_name());
+            match e.file_type().unwrap().is_dir() {
+                true => copy_folder(&e.path(), &to),
+                false => drop(fs::copy(e.path(), to).unwrap()),
+            }
+        }
+    }
+
+    // storage.md, Devices: the folder put back as it was between a save and its
+    // upload (a disk image, a snapshot), with another device in use
+    #[test]
+    fn an_unlock_takes_in_before_it_uploads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = device(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let another = |name: &str| {
+            let mut c = Client::create(&tmp.path().join(name), name, keys.clone()).unwrap();
+            c.add_box(&box_dir, "r", "h", "box").unwrap();
+            c.sync().unwrap();
+            c
+        };
+        let mut laptop = another("laptop");
+        let save = |name: &str, bytes: &[u8]| {
+            d.with_client_mut(|c| {
+                c.put(name, bytes).map_err(|e| e.to_string())?;
+                c.save().map_err(|e| e.to_string())
+            })
+            .unwrap();
+        };
+
+        save("one.txt", b"one");
+        let (live, kept) = (d.storage_dir(), tmp.path().join("kept"));
+        copy_folder(&live, &kept);
+        save("two.txt", b"two");
+        d.sync_steps().unwrap().unwrap();
+        laptop.sync().unwrap();
+
+        d.lock(Why::Asked);
+        fs::remove_dir_all(&live).unwrap();
+        copy_folder(&kept, &live);
+        d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        // saved before the first sync: into the bundle the folder had open
+        save("three.txt", b"three");
+        d.sync_steps().unwrap().unwrap();
+        d.sync_steps().unwrap().unwrap();
+        d.with_client_mut(|c| {
+            c.save().map_err(|e| e.to_string())?;
+            c.get("two.txt").map_err(|e| e.to_string())?;
+            c.get("three.txt").map_err(|e| e.to_string())
+        })
+        .unwrap();
+
+        // a device with nothing cached reads from the box
+        let tablet = another("tablet");
+        assert_eq!(tablet.get("two.txt").map_err(|e| e.to_string()), Ok(b"two".to_vec()));
+        assert_eq!(tablet.get("one.txt").map_err(|e| e.to_string()), Ok(b"one".to_vec()));
+        assert_eq!(tablet.get("three.txt").map_err(|e| e.to_string()), Ok(b"three".to_vec()));
     }
 
     #[test]
