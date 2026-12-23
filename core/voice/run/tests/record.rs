@@ -134,7 +134,7 @@ fn cancel_closes_the_microphone_and_keeps_nothing() {
 fn a_decoded_file_becomes_a_transcript_without_the_microphone() {
     let closed = Arc::new(AtomicBool::new(false));
     let r = recorder(&closed);
-    let t = r.transcribe(std::path::Path::new("/nonexistent"), &jfk(), &Device { languages: vec!["en".into()], ..Device::default() }, &Vocabulary::default()).unwrap();
+    let t = r.transcribe(std::path::Path::new("/nonexistent"), &jfk(), &Device { languages: vec!["en".into()], ..Device::default() }, &Vocabulary::default(), &|| true).unwrap();
     assert!(words(&t.text).contains("ask not what your country can do for you"), "{}", t.text);
     assert!(t.vtt.starts_with("WEBVTT"));
     assert_eq!(t.language.as_deref(), Some("en"));

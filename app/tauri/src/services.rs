@@ -5,7 +5,6 @@
 /// Every extension the services add to the device
 pub mod prelude {
     pub use commonty_app_computers::prelude::*;
-    pub use commonty_app_dictation::prelude::*;
     pub use commonty_app_games::prelude::*;
     pub use commonty_app_git::prelude::*;
     pub use commonty_app_mail::prelude::*;
@@ -28,7 +27,7 @@ pub fn register() {
     commonty_app_passwords::register();
     commonty_app_git::register();
     commonty_app_games::register();
-    commonty_app_dictation::register();
+    commonty_app_dictation::register(commonty_app_movies::movies::decode_audio);
     commonty_app_updater::register();
 }
 

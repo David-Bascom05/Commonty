@@ -1,14 +1,21 @@
 # commonty-app-dictation: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
-crate: #[cfg(all(target_os = "linux", not(target_os = "android")))] pub use x11::start_hotkey
-crate: #[cfg(not(all(target_os = "linux", not(target_os = "android"))))] pub fn start_hotkey(_app: tauri::AppHandle)
 crate: impl DictationExt for Device
 crate: impl Files for Own<'_>
-crate: impl Helpers for Device
+crate: impl OfSitting for Live
 crate: impl hooks::Service for Dictation
-crate: pub fn register()
+crate: impl<'a> Own<'a>
+crate: pub fn register(decode: Decode)
 crate: pub mod prelude
 crate: pub trait DictationExt
-crate: pub trait DictationExt :: fn dictation(&self, action: &Value) -> Result<Value, String>
-crate: pub trait DictationExt :: fn dictation_transcribe(&self, pcm: &[f32]) -> Result<commonty_voice::recording::Transcribed, String>
+crate: pub trait DictationExt :: fn dictation(&self, action: &Value, decode: Decode) -> Result<Value, String>
+crate: pub trait DictationExt :: fn dictation_transcribe(&self, pcm: &[f32], still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String>
+crate: pub type Decode = fn(&str, u64, Read) -> Option<Vec<f32>>
+crate: pub type Read = Arc<dyn Fn(u64, u64) -> Result<Vec<u8>, String> + Send + Sync>
+crate::mic: impl Capture for Open
+crate::mic: impl Drop for Open
+crate::mic: impl Microphone
+crate::mic: impl Microphone :: pub fn new(device: Device) -> Microphone
+crate::mic: impl Source for Microphone
+crate::mic: pub struct Microphone
 crate::prelude: pub use crate::DictationExt
-crate::x11: pub fn start_hotkey(app: tauri::AppHandle)
+crate::x11: pub fn start_hotkey(device: &Device)

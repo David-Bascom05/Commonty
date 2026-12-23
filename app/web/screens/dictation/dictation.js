@@ -150,8 +150,6 @@ export const dictation = {
     };
     draw();
     loadState().catch(fail);
-    // the global shortcut is held while the app runs (X11 sessions)
-    ask({ do: "hotkey" }).catch(() => {});
     return page;
   },
   leave() { if (recording) toast("Still recording", ""); },

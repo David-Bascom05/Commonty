@@ -10,7 +10,6 @@ rust-version = "1.91"
 commonty-ai-engine = { path = "../../ai/engine" }
 commonty-ai-runtime = { path = "../../ai/runtime" }
 commonty-voice = { path = ".." }
-commonty-voice-mic = { path = "../mic" }
 
 [dev-dependencies]
 sha2 = "0.10"

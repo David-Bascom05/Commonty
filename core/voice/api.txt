@@ -269,7 +269,7 @@ crate::recording: pub fn language_code(t: &Transcribed) -> String
 crate::recording: pub fn path_ok(path: &str) -> bool
 crate::recording: pub fn plan<'a>(auto: &Auto, files: &'a[Media], existing: &HashSet<String>, claim_of: &dyn Fn(&str) -> Option<Claim>, me: &str, now: u64, phone: bool) -> Vec<&'a Media>
 crate::recording: pub fn subtitles(video: &str, embedded_text_tracks: usize, sidecars: usize, asked_anyway: bool, t: &Transcribed) -> Option<Subtitles>
-crate::recording: pub fn transcribe(ears: &dyn Backend, pcm: &[f32], speech: &[Speech], device: &Device, vocab: &Vocabulary) -> Result<Transcribed, Refused>
+crate::recording: pub fn transcribe(ears: &dyn Backend, pcm: &[f32], speech: &[Speech], device: &Device, vocab: &Vocabulary, still: &dyn Fn() -> bool) -> Result<Transcribed, Refused>
 crate::recording: pub struct Subtitles
 crate::recording: pub struct Subtitles :: pub name: String
 crate::recording: pub struct Subtitles :: pub vtt: String

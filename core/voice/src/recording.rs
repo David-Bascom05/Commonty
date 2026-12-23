@@ -86,9 +86,13 @@ pub struct Transcribed {
 
 /// A decoded recording, recognised window by window (the VAD's speech, cut
 /// at pauses and at 30 s) and written as WebVTT.
-pub fn transcribe(ears: &dyn Backend, pcm: &[f32], speech: &[Speech], device: &Device, vocab: &Vocabulary) -> Result<Transcribed, Refused> {
+/// `still` is asked before each window: false (the lock came) ends the work there.
+pub fn transcribe(ears: &dyn Backend, pcm: &[f32], speech: &[Speech], device: &Device, vocab: &Vocabulary, still: &dyn Fn() -> bool) -> Result<Transcribed, Refused> {
     let mut segments: Vec<Segment> = Vec::new();
     for w in meeting::windows(speech) {
+        if !still() {
+            return Err(Refused::Engine("stopped".into()));
+        }
         let from = ((w.start.max(0.0) * dictate::RATE as f32) as usize).min(pcm.len());
         let to = ((w.end.max(0.0) * dictate::RATE as f32) as usize).min(pcm.len());
         for mut s in dictate::recognise(ears, &pcm[from..to], device, vocab)? {
@@ -209,7 +213,7 @@ mod tests {
         let ears = Scripted::answering(vec![vec![seg(0.0, 3.0, "hello there", "en")], vec![seg(0.0, 2.0, "second window", "en"), seg(2.0, 3.0, "  ", "en")]]);
         let pcm = vec![0.1f32; dictate::RATE * 60];
         let speech = [Speech { start: 2.0, end: 6.0 }, Speech { start: 30.0, end: 34.0 }];
-        let t = transcribe(&ears, &pcm, &speech, &Device::default(), &Vocabulary::default()).unwrap();
+        let t = transcribe(&ears, &pcm, &speech, &Device::default(), &Vocabulary::default(), &|| true).unwrap();
         assert_eq!(t.language.as_deref(), Some("en"));
         assert_eq!(t.segments.len(), 2);
         assert_eq!(t.segments[1].start, 30.0);
@@ -232,16 +236,27 @@ mod tests {
     }
 
     #[test]
+    fn a_lock_ends_the_work_before_the_next_window() {
+        let ears = Scripted::answering(vec![vec![seg(0.0, 1.0, "one", "en")], vec![seg(0.0, 1.0, "two", "en")]]);
+        let speech = [Speech { start: 0.0, end: 2.0 }, Speech { start: 10.0, end: 12.0 }];
+        let asked = std::cell::Cell::new(0);
+        let still = || { asked.set(asked.get() + 1); asked.get() < 2 };
+        let r = transcribe(&ears, &[0.1; 16000 * 13], &speech, &Device::default(), &Vocabulary::default(), &still);
+        assert!(matches!(r, Err(Refused::Engine(_))));
+        assert_eq!(ears.asked.lock().unwrap().len(), 1, "only the first window was recognised");
+    }
+
+    #[test]
     fn nothing_said_is_not_a_transcript() {
         let ears = Scripted::answering(vec![vec![]]);
-        let r = transcribe(&ears, &[0.0; 16000], &[Speech { start: 0.0, end: 1.0 }], &Device::default(), &Vocabulary::default());
+        let r = transcribe(&ears, &[0.0; 16000], &[Speech { start: 0.0, end: 1.0 }], &Device::default(), &Vocabulary::default(), &|| true);
         assert_eq!(r.err(), Some(Refused::NothingHeard));
     }
 
     #[test]
     fn subtitles_only_for_a_video_with_none_unless_asked() {
         let ears = Scripted::answering(vec![vec![seg(0.0, 2.0, "你好", "zh")]]);
-        let t = transcribe(&ears, &[0.1; 32000], &[Speech { start: 0.0, end: 2.0 }], &Device::default(), &Vocabulary::default()).unwrap();
+        let t = transcribe(&ears, &[0.1; 32000], &[Speech { start: 0.0, end: 2.0 }], &Device::default(), &Vocabulary::default(), &|| true).unwrap();
         let s = subtitles("Films/film.mkv", 0, 0, false, &t).unwrap();
         assert_eq!(s.name, "Films/film.zh.auto.vtt");
         assert!(subtitles("Films/film.mkv", 1, 0, false, &t).is_none());

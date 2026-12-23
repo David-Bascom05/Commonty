@@ -1418,7 +1418,6 @@ name = "commonty-ai-engine"
 version = "0.1.0"
 dependencies = [
  "commonty-ai-runtime",
- "commonty-voice",
  "sha2 0.10.9",
  "ureq",
 ]
@@ -1486,6 +1485,7 @@ dependencies = [
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
+ "commonty-voice",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "futures-util",
@@ -1641,13 +1641,12 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-runtime",
  "commonty-app-device",
- "commonty-movies-convert",
  "commonty-voice",
+ "commonty-voice-mic",
  "commonty-voice-run",
  "commonty-voice-typex",
  "hex",
  "serde_json",
- "tauri",
 ]
 
 [[package]]
@@ -1767,7 +1766,6 @@ dependencies = [
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-device",
- "commonty-app-dictation",
  "commonty-app-keystore",
  "commonty-app-org",
  "commonty-movies-convert",
@@ -1775,7 +1773,6 @@ dependencies = [
  "commonty-movies-store",
  "commonty-storage",
  "commonty-storage-net",
- "commonty-voice",
  "ed25519-dalek 2.2.0",
  "hex",
  "image",
@@ -2786,7 +2783,6 @@ dependencies = [
  "commonty-ai-engine",
  "commonty-ai-runtime",
  "commonty-voice",
- "commonty-voice-mic",
  "sha2 0.10.9",
  "ureq",
 ]

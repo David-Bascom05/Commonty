@@ -41,6 +41,8 @@ LAYERS = {
     "core/loopback": CORE,
     "core/cli": CORE,
     "core/vmm": CORE,
+    # the model runtime and the engine: Dictation and AI stand on them, and boxes will
+    "core/ai": CORE,
     # what every app's Monty tools are written against
     "core/monty/api": CORE,
     "app/core": DEVICE,
@@ -70,6 +72,7 @@ LAYERS = {
     "core/passwords": "passwords",
     "core/photos": "photos",
     "core/projects": "projects",
+    "core/voice": "dictation",
 }
 
 

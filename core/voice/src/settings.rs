@@ -8,8 +8,9 @@ use crate::claims::Auto;
 use crate::history::Retention;
 use crate::pipeline::Mode;
 
-/// Where the account's dictation files live in the member's own space.
-pub const DIR: &str = ".commonty/dictation";
+/// Where the account's dictation settings live in the member's own space: under
+/// the app's own folder, the only place an app saves (docs/design/layers.md).
+pub const DIR: &str = "dictation/settings";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppMode {

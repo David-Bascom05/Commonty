@@ -140,6 +140,7 @@ THREADS = {
     "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
     "core/movies/convert/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
+    "core/movies/convert/src/audio.rs": (1, "yes, a moment: the sound of a file being transcribed, until its ffmpeg is stopped"),
     "core/movies/convert/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
     "core/photos/store/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
@@ -170,6 +171,7 @@ KEEPS = {
     "core/movies/convert/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
     "core/movies/convert/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
+    "core/voice/typex/src/lib.rs": (["LIB", "X"], "no: the system's X libraries, opened once and never closed, and the lock Xlib is used under"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
     # emptied by the app's own `forget`
     "app/computers/src/computers.rs": (["LIST"], "a Held"),

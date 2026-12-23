@@ -2,8 +2,6 @@
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Dictation
 crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Meeting
-crate: impl Capture for Live
-crate: impl Drop for Live
 crate: impl Engines
 crate: impl Engines :: pub fn from_store(dir: &Path, load_brain: bool) -> Result<Engines, String>
 crate: impl Recorder
@@ -13,9 +11,8 @@ crate: impl Recorder :: pub fn new(source: Arc<dyn Source>) -> Recorder
 crate: impl Recorder :: pub fn recording(&self) -> Option<(Kind, f32)>
 crate: impl Recorder :: pub fn start(&self, kind: Kind, microphone: Option<&str>) -> Result<(), String>
 crate: impl Recorder :: pub fn stop(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
-crate: impl Recorder :: pub fn transcribe(&self, dir: &Path, pcm: &[f32], device: &Device, vocab: &Vocabulary) -> Result<commonty_voice::recording::Transcribed, String>
+crate: impl Recorder :: pub fn transcribe(&self, dir: &Path, pcm: &[f32], device: &Device, vocab: &Vocabulary, still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String>
 crate: impl Recorder :: pub fn with_engines(source: Arc<dyn Source>, engines: Engines) -> Recorder
-crate: impl Source for Microphone
 crate: pub const MEETING_SECONDS: usize
 crate: pub enum Finished
 crate: pub enum Finished :: Dictation(Dictated)
@@ -34,7 +31,6 @@ crate: pub struct Engines
 crate: pub struct Engines :: pub brain: Option<Ggml>
 crate: pub struct Engines :: pub ears: Ggml
 crate: pub struct Engines :: pub vad: Option<Mutex<Vad>>
-crate: pub struct Microphone
 crate: pub struct Recorder
 crate: pub trait Capture: Send
 crate: pub trait Capture: Send :: fn level(&self) -> f32

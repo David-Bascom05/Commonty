@@ -5394,10 +5394,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-voice";
-            packageId = "commonty-voice";
-          }
-          {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }
@@ -5654,6 +5650,10 @@ rec {
           {
             name = "commonty-transport";
             packageId = "commonty-transport";
+          }
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
           }
           {
             name = "crypto_box";
@@ -6342,12 +6342,12 @@ rec {
             packageId = "commonty-app-device";
           }
           {
-            name = "commonty-movies-convert";
-            packageId = "commonty-movies-convert";
-          }
-          {
             name = "commonty-voice";
             packageId = "commonty-voice";
+          }
+          {
+            name = "commonty-voice-mic";
+            packageId = "commonty-voice-mic";
           }
           {
             name = "commonty-voice-run";
@@ -6365,12 +6365,6 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
-            target = { target, features }: (("linux" == target."os" or null) && (!("android" == target."os" or null)));
-          }
-          {
-            name = "tauri";
-            packageId = "tauri";
-            features = [ "isolation" "custom-protocol" "tray-icon" ];
           }
         ];
 
@@ -6832,10 +6826,6 @@ rec {
             packageId = "commonty-app-device";
           }
           {
-            name = "commonty-app-dictation";
-            packageId = "commonty-app-dictation";
-          }
-          {
             name = "commonty-app-org";
             packageId = "commonty-app-org";
           }
@@ -6858,10 +6848,6 @@ rec {
           {
             name = "commonty-storage-net";
             packageId = "commonty-storage-net";
-          }
-          {
-            name = "commonty-voice";
-            packageId = "commonty-voice";
           }
           {
             name = "hex";
@@ -10558,10 +10544,6 @@ rec {
           {
             name = "commonty-voice";
             packageId = "commonty-voice";
-          }
-          {
-            name = "commonty-voice-mic";
-            packageId = "commonty-voice-mic";
           }
         ];
         devDependencies = [

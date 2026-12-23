@@ -14,9 +14,7 @@ use commonty_voice::models::{self, Role};
 use commonty_voice::settings::{Account, Device};
 use commonty_voice::vocab::Vocabulary;
 use std::path::Path;
-use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
 
 /// A meeting may be recorded this long (two hours); a dictation, ten minutes.
 pub const MEETING_SECONDS: usize = 2 * 3600;
@@ -35,63 +33,10 @@ pub trait Capture: Send {
     fn level(&self) -> f32;
 }
 
-/// Where audio comes from: the microphone, or a script in the tests.
+/// Where audio comes from: the app's microphone (a thread of the sitting, which
+/// the lock ends), or a script in the tests.
 pub trait Source: Send + Sync {
     fn open(&self, device: Option<&str>, sink: Sink) -> Result<Box<dyn Capture>, String>;
-}
-
-/// The system's microphone. The stream is not `Send`, so a thread of its own
-/// holds it open until the capture is dropped.
-pub struct Microphone;
-
-struct Live {
-    stop: Option<Sender<()>>,
-    join: Option<JoinHandle<()>>,
-    level: Arc<Mutex<f32>>,
-}
-
-impl Capture for Live {
-    fn level(&self) -> f32 {
-        *self.level.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
-impl Drop for Live {
-    fn drop(&mut self) {
-        drop(self.stop.take());
-        if let Some(j) = self.join.take() {
-            let _ = j.join();
-        }
-    }
-}
-
-impl Source for Microphone {
-    fn open(&self, device: Option<&str>, sink: Sink) -> Result<Box<dyn Capture>, String> {
-        let (tx, rx) = mpsc::channel::<()>();
-        let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-        let level = Arc::new(Mutex::new(0.0f32));
-        let name = device.map(String::from);
-        let lv = level.clone();
-        let join = std::thread::spawn(move || {
-            match commonty_voice_mic::Mic::open(name.as_deref(), sink) {
-                Ok(mic) => {
-                    let _ = ready_tx.send(Ok(()));
-                    // closed when the caller drops its sender
-                    while let Err(mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(std::time::Duration::from_millis(100)) {
-                        *lv.lock().unwrap_or_else(|e| e.into_inner()) = mic.level();
-                    }
-                }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e.to_string()));
-                }
-            }
-        });
-        match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Box::new(Live { stop: Some(tx), join: Some(join), level })),
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("the microphone thread ended".into()),
-        }
-    }
 }
 
 /// The loaded models.
@@ -229,10 +174,10 @@ impl Recorder {
     /// A decoded file's transcript (a recording in Files, or a film's sound):
     /// the VAD finds the speech, each window is recognised. Never touches the
     /// microphone, and needs only the speech model.
-    pub fn transcribe(&self, dir: &Path, pcm: &[f32], device: &Device, vocab: &Vocabulary) -> Result<commonty_voice::recording::Transcribed, String> {
+    pub fn transcribe(&self, dir: &Path, pcm: &[f32], device: &Device, vocab: &Vocabulary, still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String> {
         let engines = self.engines(dir, Kind::Meeting)?;
         let speech = speech_of(&engines, pcm)?;
-        commonty_voice::recording::transcribe(&engines.ears, pcm, &speech, device, vocab).map_err(|e| e.to_string())
+        commonty_voice::recording::transcribe(&engines.ears, pcm, &speech, device, vocab, still).map_err(|e| e.to_string())
     }
 
     /// Throws the recording away.
