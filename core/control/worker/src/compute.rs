@@ -24,8 +24,6 @@ pub const OPERATION: &str = "compute-v1";
 pub const SIGNED_FOR: u64 = 120;
 /// an order waits for its box this long at most
 pub const WAIT: u64 = 86_400;
-/// how long a refused clean-up of a left box waits before it is sent again
-pub const RETRY: u64 = 3600;
 /// orders waiting for one box, at most
 pub const MOST_WAITING: usize = 32;
 /// orders in one answer, at most: the agent asks again past the last
@@ -188,13 +186,6 @@ pub struct Kept {
     /// else succeeds meanwhile)
     #[serde(default, skip_serializing_if = "is_false")]
     pub resize_failed: bool,
-    /// boxes a game server was moved away from, each holding its disks in
-    /// its Trash until the server is deleted for good
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub left: Vec<(u64, String)>,
-    /// a game server's creating device's SSH keys, for the box it moves to
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keys: Vec<String>,
 }
 
 /// What a resize replaced
@@ -261,9 +252,6 @@ pub struct Waiting {
     /// long that is, so what was revoked never runs again unseen
     #[serde(default, skip_serializing_if = "is_false")]
     pub durable: bool,
-    /// refused by a box a server left: sent again, as new, after `RETRY`
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub retry: bool,
 }
 impl Waiting {
     /// whether it still waits for its box at `now`
@@ -507,21 +495,16 @@ impl Computers {
         best.map(|(b, _, _)| b).ok_or_else(|| why.to_string())
     }
 
-    /// The largest of `rooms`: what one more thing may be at most
-    pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a [Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)> {
-        self.rooms(owner, mine_only, os, boxes, policy).into_iter().reduce(|best, r| if (r.0.memory, r.0.cpu_millis) > (best.0.memory, best.0.cpu_millis) { r } else { best })
-    }
-
     /// The largest computer the member could make now by their choice, on
     /// one box: the cores and memory free there under the same rules as
     /// `choose` (room on the box, the pin share on their own boxes for My
     /// hardware only, the always-on allowance on others'), and that box.
     /// None when no box may take even the smallest.
-    pub fn rooms<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a [Candidate], policy: &Policy) -> Vec<(Res, &'a Candidate)> {
+    pub fn room<'a>(&self, owner: &str, mine_only: bool, os: &str, boxes: &'a [Candidate], policy: &Policy) -> Option<(Res, &'a Candidate)> {
         let allowance = self.free_elsewhere(owner, policy, None);
         let less = |a: Res, b: Res| a.less(b);
         let min = |a: Res, b: Res| Res { cpu_millis: a.cpu_millis.min(b.cpu_millis), memory: a.memory.min(b.memory) };
-        let mut all = Vec::new();
+        let mut best: Option<(Res, &Candidate)> = None;
         for b in boxes {
             let Some(cap) = b.capacity() else { continue };
             if !b.active || !(b.ours || (!mine_only && b.genuine)) || !b.kvm || !b.images.iter().any(|i| i == os) {
@@ -546,9 +529,11 @@ impl Computers {
             if free.cpu_millis < 250 || free.memory < GIB / 2 {
                 continue;
             }
-            all.push((free, b));
+            if best.is_none_or(|(r, _)| (free.memory, free.cpu_millis) > (r.memory, r.cpu_millis)) {
+                best = Some((free, b));
+            }
         }
-        all
+        best
     }
 
     pub(crate) fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
@@ -574,7 +559,7 @@ impl Computers {
         // never below a thousand a second of the clock: a state that went
         // back (a lost update) never gives a count out twice
         orders.seq = orders.seq.saturating_add(1).max(now.saturating_mul(1000));
-        orders.waiting.push(Waiting { seq: orders.seq, at: now, order: order.to_string(), durable, retry: false });
+        orders.waiting.push(Waiting { seq: orders.seq, at: now, order: order.to_string(), durable });
         self.changed.insert(box_key.to_string());
     }
 
@@ -637,9 +622,6 @@ impl Computers {
                 chips: BTreeMap::new(),
                 invites_seen: 0,
                 resizing: None,
-                left: Vec::new(),
-                keys: Vec::new(),
-                
                 resize_failed: false,
             },
         );
@@ -675,31 +657,11 @@ impl Computers {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&w.order) else { continue };
             let what = v["do"].as_str().unwrap_or_default();
             let id = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str()).unwrap_or_default();
-            // disks on a box the server is not on (it moved off, or it is
-            // purged) are still to go: a refusal is asked again, unless
-            // there is nothing there to do
-            if let Some(e) = &d.error {
-                let elsewhere = self.kept.get(id).is_none_or(|k| k.box_id != box_id);
-                let done_already = e.contains("no computer") || (what == "delete" && v["closing"] != true && e.contains("is in Trash"));
-                if elsewhere && matches!(what, "delete" | "purge") && !done_already {
-                    orders.waiting.push(Waiting { durable: true, retry: true, ..w.clone() });
-                    continue;
-                }
-            }
             let Some(k) = self.kept.get_mut(id).filter(|k| k.box_id == box_id) else { continue };
             match &d.error {
-                None if what == "purge" => match k.left.pop() {
-                    // a closed account's server that moved: the disks it left
-                    // are purged next, box by box, by the same signed time
-                    Some((b, key)) if k.closing => {
-                        (k.box_id, k.box_key) = (b, key);
-                        (k.purging, k.closing_confirmed) = (false, true);
-                        k.failed.clear();
-                    }
-                    _ => {
-                        self.kept.remove(id);
-                    }
-                },
+                None if what == "purge" => {
+                    self.kept.remove(id);
+                }
                 None => {
                     if what == "resize" {
                         k.resizing = None;
@@ -839,11 +801,7 @@ impl Computers {
     // still waits for its box: one lost on the way goes after WAIT, and is
     // sent again then
     fn waiting(&self, k: &Kept, id: &str, what: &str, flag: Option<&str>) -> bool {
-        self.waiting_on(k.box_id, id, what, flag)
-    }
-
-    pub(crate) fn waiting_on(&self, box_id: u64, id: &str, what: &str, flag: Option<&str>) -> bool {
-        self.boxes.get(&box_id.to_string()).is_some_and(|o| o.waiting.iter().any(|w| {
+        self.boxes.get(&k.box_id.to_string()).is_some_and(|o| o.waiting.iter().any(|w| {
             serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
                 v["id"] == id && v["do"] == what && flag.is_none_or(|f| v[f] == true)
             })
@@ -871,13 +829,6 @@ impl Computers {
             }
             if self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "delete", "id": id, "closing": true }), now).is_err() {
                 continue;
-            }
-            // the boxes it moved off note the close now too (once: a box
-            // counts its 90 days from the last one it took)
-            if !k.closing {
-                for (b, key) in &k.left {
-                    self.push_anyway(*b, key, serde_json::json!({ "do": "delete", "id": id, "closing": true }), now);
-                }
             }
             let by_close = k.trashed_by_close || k.trashed == 0;
             let trashed = if k.trashed == 0 { now.max(1) } else { k.trashed };
@@ -947,11 +898,6 @@ impl Computers {
             {
                 continue;
             }
-            for (b, key) in &k.left {
-                if !self.waiting_on(*b, &id, "purge", None) {
-                    self.push_anyway(*b, key, serde_json::json!({ "do": "purge", "id": id }), now);
-                }
-            }
             let trashed = if k.trashed == 0 { now.max(1) } else { k.trashed };
             if self.push(k.box_id, &k.box_key, serde_json::json!({ "do": "purge", "id": id }), now).is_err() {
                 self.kept.insert(id, Kept { running: false, trashed, ..k });
@@ -996,27 +942,14 @@ impl Computers {
         for (b, o) in self.boxes.iter_mut() {
             o.waiting.retain(|w| w.live(now));
             // a stop that waits for good goes once its server is no longer
-            // kept on that box (purged, or never made there). The disks a
-            // moved server left are still its own: what puts them in Trash
-            // and purges them waits for that box, the server purged or not
+            // kept on that box (purged, or never made there)
             o.waiting.retain(|w| {
                 !w.durable
-                    || serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
-                        let gone = v["do"] == "delete" || v["do"] == "purge";
-                        v["id"].as_str().is_some_and(|id| match kept.get(id) {
-                            Some(k) => k.box_id.to_string() == *b || k.left.iter().any(|(l, _)| l.to_string() == *b),
-                            None => gone,
-                        })
-                    })
+                    || serde_json::from_str::<serde_json::Value>(&w.order)
+                        .ok()
+                        .and_then(|v| v["id"].as_str().map(String::from))
+                        .is_some_and(|id| kept.get(&id).is_some_and(|k| k.box_id.to_string() == *b))
             });
-        }
-        // a refused clean-up, numbered anew so its box takes it again
-        for o in self.boxes.values_mut() {
-            for w in o.waiting.iter_mut().filter(|w| w.retry && now >= w.at.saturating_add(RETRY)) {
-                o.seq = o.seq.saturating_add(1).max(now.saturating_mul(1000));
-                (w.seq, w.at, w.retry) = (o.seq, now, false);
-            }
-            o.waiting.sort_by_key(|w| w.seq);
         }
         self.settle_resizes(now);
         self.boxes.retain(|_, o| !o.waiting.is_empty() || o.seq != 0);

@@ -1,0 +1,215 @@
+//! The same power cuts and faults as `powercut.rs`, over recovery commits: the
+//! pins that emergency recovery rests on. Promises held:
+//!
+//! - a commit answered Ok still gives a receipt, so it and every piece of data
+//!   it names are on the disk;
+//! - what it names cannot be deleted or written over, nor can the commit;
+//! - whatever was not answered can be sent again, and is taken.
+//!
+//! On a journalling disk (the boxes' ZFS) all of it holds. On a strict one two
+//! things do not, each with a `known_*` test that fails once it is fixed.
+#![cfg(target_os = "linux")]
+
+#[path = "support/powercut.rs"]
+mod powercut;
+
+use commonty_storage::boxes::{DirStore, MemStore, PieceStore};
+use commonty_storage::recovery_certificate::Receipt;
+use commonty_storage::{recovery, Client};
+use powercut::{broken_by, cut, drive, every_call, fault, faults, kill, scratch, Bench, Disk, Image, Promises};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
+
+#[derive(Serialize, Deserialize)]
+enum Step {
+    Put(String, Vec<u8>),
+    Commit(String, Vec<u8>, Vec<(String, [u8; 32])>),
+    /// Of a name a commit pins: answered Ok, and nothing goes
+    Delete(String),
+}
+
+fn apply(store: &DirStore, step: &Step) -> std::io::Result<()> {
+    match step {
+        Step::Put(name, bytes) => store.put(name, bytes),
+        Step::Commit(name, bytes, pins) => store.commit_recovery(name, bytes, pins),
+        Step::Delete(name) => store.delete(name),
+    }
+}
+
+#[test]
+fn driver() {
+    let Ok(file) = std::env::var("POWERCUT_STEPS") else { return };
+    let steps: Vec<Step> = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    drive(steps.len(), DirStore::open, |store, k| apply(store, &steps[k]));
+}
+
+/// Two saves of a device, as the box is asked to take them: what each commit
+/// pins, then the commit; the first one again, and a delete of pinned data
+struct Commits {
+    steps: Vec<Step>,
+    /// `PageDir::seal` flushes a ledger's page directory and its parent, but
+    /// not the directory that parent is new in. Counted as flushed here
+    assume_pages: bool,
+}
+
+impl Commits {
+    fn new() -> Commits {
+        let device = tempfile::tempdir().unwrap();
+        let (mut client, _) = Client::init(device.path(), "power-cut").unwrap();
+        let memory = Arc::new(MemStore::retaining(64 << 20));
+        client.attach(1, "region", "home", "box", memory.clone());
+        let mut steps = Vec::new();
+        let mut held = BTreeMap::new();
+        let mut commits = BTreeSet::new();
+        for (file, data) in [("first", "the first save"), ("second", "the second save")] {
+            client.put(file, data.as_bytes()).unwrap();
+            client.flush().unwrap();
+            let new: Vec<String> = memory.list(recovery::PREFIX).unwrap().into_iter().filter(|n| commits.insert(n.clone())).collect();
+            assert!(!new.is_empty(), "a save committed nothing");
+            for commit in new {
+                let receipt: Receipt = serde_json::from_slice(&memory.recovery_receipt(&commit, 1).unwrap()).unwrap();
+                let space = format!("o/{}/", hex::encode(receipt.owner));
+                for (name, digest) in &receipt.dependencies {
+                    let full = format!("{space}{name}");
+                    if held.insert(full.clone(), *digest).is_none() {
+                        steps.push(Step::Put(full, memory.get(name).unwrap()));
+                    }
+                }
+                let pins = receipt.dependencies.iter().map(|(n, d)| (format!("{space}{n}"), *d)).collect();
+                steps.push(Step::Commit(format!("{space}{commit}"), memory.get(&commit).unwrap(), pins));
+            }
+        }
+        let (first, pinned) = steps
+            .iter()
+            .find_map(|s| match s {
+                Step::Commit(n, b, p) => Some((Step::Commit(n.clone(), b.clone(), p.clone()), p[0].0.clone())),
+                _ => None,
+            })
+            .unwrap();
+        steps.push(first);
+        steps.push(Step::Delete(pinned));
+        Commits { steps, assume_pages: true }
+    }
+}
+
+impl Promises for Commits {
+    /// The steps answered Ok
+    type Allowed = BTreeSet<usize>;
+
+    fn prepare(&self, dir: &Path, store: &Path) -> Vec<(&'static str, String)> {
+        DirStore::create(store).unwrap();
+        DirStore::open(store).unwrap();
+        let file = dir.join("steps");
+        std::fs::write(&file, serde_json::to_vec(&self.steps).unwrap()).unwrap();
+        vec![("POWERCUT_STEPS", file.to_str().unwrap().into())]
+    }
+
+    fn take(&self, answered: &mut BTreeSet<usize>, mark: &str) {
+        if let Some(k) = mark.strip_suffix(".ok") {
+            answered.insert(k.parse().unwrap());
+        }
+    }
+
+    fn assumed(&self) -> Option<&'static str> {
+        self.assume_pages.then_some(".retained-v1/pin-pages")
+    }
+
+    fn broken(&self, image: &Image, answered: &BTreeSet<usize>) -> Vec<String> {
+        let dir = scratch();
+        let root = dir.path().join("box");
+        image.materialize(&root);
+        let store = match DirStore::open(&root) {
+            Ok(store) => store,
+            Err(e) => return vec![format!("the box does not open: {e}")],
+        };
+        let mut out = Vec::new();
+        for &k in answered {
+            match &self.steps[k] {
+                Step::Put(name, bytes) => {
+                    if store.get(name).map_or(true, |b| &b != bytes) {
+                        out.push(format!("step {k}: the value put is not there"));
+                    }
+                }
+                Step::Commit(name, bytes, pins) => {
+                    if store.get(name).map_or(true, |b| &b != bytes) {
+                        out.push(format!("step {k}: the commit is not there"));
+                    }
+                    if let Err(e) = store.recovery_receipt(name, 1) {
+                        out.push(format!("step {k}: the commit gives no receipt: {e}"));
+                    }
+                    if store.delete(name).is_ok() {
+                        out.push(format!("step {k}: the commit can be deleted"));
+                    }
+                    for (pinned, digest) in pins {
+                        if store.put(pinned, b"other").is_ok() {
+                            out.push(format!("step {k}: a pinned name takes other bytes"));
+                        }
+                        if store.delete(pinned).is_err() || store.get(pinned).map_or(true, |b| blake3::hash(&b).as_bytes() != digest) {
+                            out.push(format!("step {k}: a delete loses pinned data"));
+                        }
+                    }
+                }
+                Step::Delete(_) => {}
+            }
+        }
+        for (k, step) in self.steps.iter().enumerate().filter(|(k, _)| !answered.contains(k)) {
+            if let Err(e) = apply(&store, step) {
+                out.push(format!("step {k}: not taken when sent again: {e}"));
+            }
+        }
+        out
+    }
+}
+
+#[test]
+fn a_power_cut_at_any_moment_keeps_every_commit_answered() {
+    let work = Commits::new();
+    for disk in [Disk::Ordered, Disk::Strict] {
+        let bench = Bench::new(&work);
+        let traced = bench.history(&bench.run(0, &[]));
+        let (broke, disks, answered) = cut(&work, &bench, disk, BTreeSet::new(), &traced.events, true);
+        assert_eq!(answered.len(), work.steps.len(), "not every step was answered");
+        println!("commits, {disk:?}: {disks} disks after a power cut");
+        assert!(broke.is_empty(), "{disk:?}: {} broken promises:\n{}", broke.len(), broke.join("\n"));
+        assert!(disks > 100, "only {disks} disks: the trace is not being cut");
+    }
+}
+
+/// The faults are held to the boxes' own disk (see the second `known_*`)
+const ON_BOXES: [(Disk, BTreeSet<usize>); 1] = [(Disk::Ordered, BTreeSet::new())];
+
+#[test]
+fn a_full_or_failing_disk_keeps_every_commit_answered() {
+    every_call(&Commits::new(), fault, false, &ON_BOXES);
+}
+
+#[test]
+fn a_box_killed_at_any_call_keeps_every_commit_answered() {
+    every_call(&Commits::new(), kill, true, &ON_BOXES);
+}
+
+/// Found by this file. A power cut on a strict disk can keep a commit's ledger
+/// and lose the directory of its pages, and the box then does not open at all.
+/// Fixed: take `assume_pages` and this test out
+#[test]
+fn known_a_box_may_not_open_after_a_commit_and_a_power_cut() {
+    let work = Commits { assume_pages: false, ..Commits::new() };
+    let bench = Bench::new(&work);
+    let traced = bench.history(&bench.run(0, &[]));
+    let (broke, _, _) = cut(&work, &bench, Disk::Strict, BTreeSet::new(), &traced.events, true);
+    assert!(broke.iter().any(|b| b.contains("does not open")), "fixed? {broke:?}");
+}
+
+/// Found by this file. A commit that fails after its ledger is renamed into
+/// place (here the open of a directory to flush it) is, sent again, answered
+/// Ok as already there, with nothing flushed. Fixed: hold the faults above to
+/// `Disk::Strict` too
+#[test]
+fn known_a_commit_sent_again_is_answered_without_a_flush() {
+    let work = Commits::new();
+    let opens = faults(&work, |c| (c.name == "openat").then(|| fault(c)).flatten());
+    let (broke, _) = broken_by(&work, &opens, false, &[(Disk::Strict, BTreeSet::new())]);
+    assert!(broke.iter().any(|b| b.contains("gives no receipt")), "fixed? {broke:?}");
+}

@@ -30,7 +30,7 @@ use commonty_accounts_core::access::{self, Kind as AccessKind};
 use commonty_accounts_core::log;
 use commonty_accounts_core::signin;
 use commonty_accounts_guests::{Grant, Guest, Guests};
-use commonty_accounts_worker::orgs::{Checker, Stored};
+use commonty_accounts_worker::orgs::{placed_by, Checker, Stored};
 use commonty_accounts_worker::service::{check_more, State};
 use commonty_accounts_worker::wire::{heads_part, Record, SignedHead};
 use commonty_storage::account::Account;
@@ -306,20 +306,25 @@ struct Early {
     at: u64,
 }
 
-// What an early record waits for, checked as far as it could be when held
-// and never checked again: a chain valid by its own keys, for its account;
-// an invite list whose signature checked, for its server
+// What an early record waits for, checked as far as it could be when held:
+// a chain valid by its own keys, for its account; an access page the users
+// Worker placed, for its record; an invite list whose signature checked, for
+// its server and signer
 #[derive(Clone)]
 enum Of {
     Chain(Account),
     Invites { list: Invites, owner: Key, device: Key, rec: Rec },
+    Access { id: Key, from: u64, rec: Rec },
 }
 
 impl Of {
     fn same(&self, other: &Of) -> bool {
         match (self, other) {
             (Of::Chain(a), Of::Chain(b)) => a.owner == b.owner,
-            (Of::Invites { list: a, .. }, Of::Invites { list: b, .. }) => a.thing == b.thing,
+            // by signer too: a list from a key nobody knows yet takes no room
+            // from the owner's own
+            (Of::Invites { list: a, device: x, .. }, Of::Invites { list: b, device: y, .. }) => a.thing == b.thing && x == y,
+            (Of::Access { id: a, from: x, .. }, Of::Access { id: b, from: y, .. }) => a == b && x == y,
             _ => false,
         }
     }
@@ -487,7 +492,7 @@ impl Keeper {
         let mut kept = vec![];
         let mut refused = vec![];
         let mut again = false;
-        let (mut log_moved, mut placed) = (false, false);
+        let (mut log_moved, mut placed, mut chained, mut accessed) = (false, false, false, false);
         let evicted;
         {
             let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
@@ -497,7 +502,10 @@ impl Keeper {
                     continue;
                 };
                 // what an early record may wait for: a head or a log page can
-                // count an account, a placement can place a server
+                // count an account, a placement can place a server, a chain or
+                // an access record can say who may sign its invite list
+                let chains = matches!(r, Rec::Chain { .. });
+                let accesses = matches!(r, Rec::Access { .. });
                 let moves = matches!(r, Rec::Head { .. } | Rec::Log { .. });
                 let places = matches!(r, Rec::Placement(_));
                 let mut of = None;
@@ -506,11 +514,13 @@ impl Keeper {
                         kept.push(recs[i].clone());
                         log_moved |= moves;
                         placed |= places;
+                        chained |= chains;
+                        accessed |= accesses;
                     }
                     Err(Refused::Early) => {
                         refused.push(Refused::Early);
-                        // only a chain or a list checked as far as it can be
-                        // before what it needs: anything else is asked again
+                        // only what was checked as far as it can be before
+                        // what it needs: anything else is asked again
                         if !of.is_some_and(|of| hold(&mut h.early, from, of, &recs[i], now)) {
                             again = true;
                         }
@@ -521,26 +531,31 @@ impl Keeper {
             // what waited for what this batch kept, looked up by what it is
             // for and never checked again; nothing else is looked at
             h.early.retain(|e| now.saturating_sub(e.at) < EARLY_FOR);
-            if log_moved || placed {
+            if log_moved || placed || chained || accessed {
                 let counted: BTreeSet<Key> = if log_moved { h.log.st.signin.accounts.iter().map(|w| w.storage).collect() } else { BTreeSet::new() };
-                let ready: Vec<usize> = (0..h.early.len())
-                    .filter(|&i| match &h.early[i].of {
-                        Of::Chain(a) => counted.contains(&a.owner),
-                        Of::Invites { list, .. } => placed && placed_server(&h, &list.thing, now),
-                    })
-                    .collect();
-                for i in ready.into_iter().rev() {
-                    let e = h.early.remove(i);
-                    let r = match e.of.clone() {
-                        Of::Chain(a) => self.keep_chain(&mut h, a),
-                        Of::Invites { list, owner, device, rec } => self.keep_invites(&mut h, list, owner, device, rec, now),
-                    };
-                    match r {
-                        // another sender's copy of what is kept now goes out once
-                        Ok(()) if !kept.contains(&e.rec) => kept.push(e.rec),
-                        Ok(()) => {}
-                        Err(Refused::Early) => h.early.push(e),
-                        Err(_) => {}
+                // chains, then access records, then the lists they let in
+                for turn in 0..3 {
+                    let ready: Vec<usize> = (0..h.early.len())
+                        .filter(|&i| match &h.early[i].of {
+                            Of::Chain(a) => turn == 0 && counted.contains(&a.owner),
+                            Of::Access { .. } => turn == 1 && log_moved,
+                            Of::Invites { list, .. } => turn == 2 && placed_server(&h, &list.thing, now),
+                        })
+                        .collect();
+                    for i in ready.into_iter().rev() {
+                        let e = h.early.remove(i);
+                        let r = match e.of.clone() {
+                            Of::Chain(a) => self.keep_chain(&mut h, a),
+                            Of::Access { rec, .. } => self.one(&mut h, rec, now, &mut None),
+                            Of::Invites { list, owner, device, rec } => self.keep_invites(&mut h, list, owner, device, rec, now),
+                        };
+                        match r {
+                            // another sender's copy of what is kept now goes out once
+                            Ok(()) if !kept.contains(&e.rec) => kept.push(e.rec),
+                            Ok(()) => {}
+                            Err(Refused::Early) => h.early.push(e),
+                            Err(_) => {}
+                        }
                     }
                 }
             }
@@ -567,7 +582,10 @@ impl Keeper {
             return Err(Refused::Early);
         };
         if a.root() != w.root {
-            return Err(Refused::Forged);
+            // handed over from the root the log holds: the recovery key was
+            // replaced and the log here is behind. Kept once it says so
+            let ahead = (0..a.links.len()).any(|i| a.root_at(i) == w.root);
+            return Err(if ahead { Refused::Early } else { Refused::Forged });
         }
         match h.chains.get(&a.owner) {
             // the chain held already is nothing new: kept, it would be
@@ -591,7 +609,9 @@ impl Keeper {
         // signed by a device the owner's newest chain lists, or one of an
         // account that manages the owning organisation
         if !self.speaks_for(h, &owner, &device) {
-            return Err(Refused::Forged);
+            // forged only when what is held can say so: otherwise the chain
+            // or the access record that lets the signer in is still to come
+            return Err(if judged(h, &owner, &device) { Refused::Forged } else { Refused::Early });
         }
         // only for a game server the controller has placed now: a list for
         // anything else waits for its placement
@@ -747,10 +767,24 @@ impl Keeper {
                 if end <= have {
                     return Err(Refused::Stale);
                 }
-                for s in &changes[overlap..] {
-                    if s.names_at > h.log.records.len() as u64 {
-                        return Err(Refused::Early);
+                let log_len = h.log.records.len() as u64;
+                if changes[overlap..].iter().any(|s| s.names_at > log_len) {
+                    // held only as the Worker's own: each change placed by it,
+                    // one after another
+                    let mut prev = [0u8; 32];
+                    if let Some(last) = from.checked_sub(1).and_then(|i| c.changes.get(i as usize)) {
+                        hex::decode_to_slice(&last.hash, &mut prev).map_err(|_| Refused::Forged)?;
                     }
+                    for (i, s) in changes.iter().enumerate() {
+                        if s.change.index != from + i as u64 || !placed_by(&self.signers.owner, &id, &prev, s, &names.to_bytes()) {
+                            return Err(Refused::Forged);
+                        }
+                        hex::decode_to_slice(&s.hash, &mut prev).map_err(|_| Refused::Forged)?;
+                    }
+                    *of = Some(Of::Access { id, from, rec: Rec::Access { id: hex::encode(id), from, changes } });
+                    return Err(Refused::Early);
+                }
+                for s in &changes[overlap..] {
                     c.feed(&h.log.records, s, now).map_err(|_| Refused::Forged)?;
                 }
                 h.access.insert(id, c);
@@ -916,8 +950,9 @@ impl Keeper {
         if let Some((_, _, r)) = &h.guests {
             out.push(r.encode());
         }
-        out.extend(h.invites.values().map(|(_, r)| r.encode()));
+        // placements first: a list stands only for a server placed
         out.extend(h.placements.values().map(|(_, s)| Rec::Placement(s.clone()).encode()));
+        out.extend(h.invites.values().map(|(_, r)| r.encode()));
         out
     }
 
@@ -981,17 +1016,17 @@ impl Keeper {
         if let (true, Some((_, _, r))) = (game || guest, &h.guests) {
             out.push(r.encode());
         }
-        for (list, r) in h.invites.values() {
-            if mine.iter().any(|n| n.kind == crate::rules::Kind::Game && n.id == crate::addr::NetId::of("game", list.thing.as_bytes())) {
-                out.push(r.encode());
-            }
-        }
         for (p, s) in h.placements.values() {
             let on = mine.iter().any(|n| n.nodes.iter().any(|x| x.hosted && x.name == p.name && hex::encode(x.carrier.0) == p.carrier));
             // a tombstone of one of its own things, or its organisations':
             // what it held of that thing goes at once
             if on || (p.gone && owners.contains(&p.owner)) {
                 out.push(Rec::Placement(s.clone()).encode());
+            }
+        }
+        for (list, r) in h.invites.values() {
+            if mine.iter().any(|n| n.kind == crate::rules::Kind::Game && n.id == crate::addr::NetId::of("game", list.thing.as_bytes())) {
+                out.push(r.encode());
             }
         }
         out
@@ -1025,6 +1060,16 @@ impl Keeper {
     pub fn log(&self) -> Vec<Record> {
         self.held().log.records.clone()
     }
+}
+
+// whether what is held can say a device does not speak for an owner: the
+// device is in a chain held, and for an organisation its access record is
+// held too
+fn judged(h: &Held, owner: &Key, device: &Key) -> bool {
+    let listed = h.log.st.signin.accounts.iter().any(|w| h.chains.get(&w.storage).is_some_and(|a| a.root() == w.root && a.member(device).is_some()));
+    let names = &h.log.st.names;
+    let person = log::account_of(&names.accounts, owner).is_some_and(|i| log::is_person(&names.accounts[i]));
+    listed && (person || h.access.values().filter_map(|c| c.chain().ok()).any(|c| &c.create.whose == owner))
 }
 
 // whether the controller's placement held for this game server stands now

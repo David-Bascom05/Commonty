@@ -23,11 +23,7 @@ impl Service for Passwords {
     fn keep_keys(&self, dir: &Path, _client: &Client, _epoch: u64) {
         passwords::unlocked(dir);
     }
-    // an idle lock, and a lock: Passwords closes, forgetting its keys
-    fn forget_keys(&self, dir: &Path) {
-        passwords::locked(dir);
-    }
-    fn forget(&self, device: &Device) {
+    fn forget(&self, device: &Device, _: u64) {
         passwords::locked(&device.dir);
     }
     // a sync or a change of the member's own space: the open index reads its records again

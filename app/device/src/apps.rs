@@ -97,19 +97,15 @@ impl Device {
                 }
                 Ok(json!({ "apps": self.settings().apps }))
             }
-            Some("stop") => {
-                let (app, ids) = (app()?, serde_json::from_value::<Vec<String>>(action["ids"].clone()).map_err(|_| "ids are what to stop")?);
-                crate::hooks::stop_running(self, &app, &ids)?;
-                Ok(json!({}))
-            }
+            Some("stop") => Err(format!("nothing of {} is running", app()?)),
             _ => Err("not an apps action".into()),
         }
     }
 
     /// What is still running for each app, which turning it off may stop.
-    /// Games reports its running servers; Computers and Sites theirs once
-    /// they are built (compute.md); the others run nothing of their own
+    /// Games, Computers and Sites report theirs once they are built
+    /// (games.md, compute.md); the others run nothing of their own
     fn running(&self) -> Value {
-        Value::Object(crate::hooks::running(self))
+        json!({})
     }
 }

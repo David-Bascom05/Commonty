@@ -70,6 +70,7 @@ FILES = {
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
     "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
+    "tests/prebuilt.sh": (".github/actions/vm-test/action.yml", "bash tests/prebuilt.sh take"),
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
@@ -84,6 +85,9 @@ FILES = {
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
     "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)
+    # the box's programs as the updater's simulator stands in for them
+    "tests/updates/sim/fake.sh": (".github/workflows/os.yml", "tests/updates/sim/sim.py"),
+    "tests/disks/sim/fake.sh": (".github/workflows/os.yml", "tests/disks/sim/sim.py"),
 }
 
 # scripts under tests/ that nothing runs, and why not: everything else under
@@ -110,7 +114,6 @@ CHECKED = {
     "core/cli/package.nix": "cli",
     "core/compute/package.nix": "compute-box compute-core",
     "core/control/package.nix": "control-agent control-core control-worker",
-    "core/drive/package.nix": "drive",
     "core/feed/package.nix": "feed",
     "core/games/package.nix": "games-core games-mods games-runner",
     "core/git/package.nix": "git git-box git-core git-testing git-view",

@@ -52,7 +52,7 @@ pub fn audit(config: &tauri::Config) -> Vec<String> {
     problems
 }
 
-mod web {
+pub(crate) mod web {
     include!(concat!(env!("OUT_DIR"), "/web_scripts.rs"));
 }
 

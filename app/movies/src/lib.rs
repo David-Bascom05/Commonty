@@ -27,11 +27,8 @@ impl Service for Movies {
     fn keep_keys(&self, dir: &Path, client: &Client, epoch: u64) {
         movies::keep_keys(dir, client, epoch);
     }
-    fn forget_keys(&self, dir: &Path) {
-        movies::forget_keys(dir);
-    }
-    fn forget(&self, device: &Device) {
-        movies::forget(device);
+    fn forget(&self, device: &Device, ended: u64) {
+        movies::forget(device, ended);
     }
     fn held(&self, device: &Device) -> u64 {
         movies::recent_held(device)

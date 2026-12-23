@@ -40,11 +40,11 @@ class Workflows(unittest.TestCase):
         self.assertIn("timeout-minutes: 150", job)
         # a bounded share of the account's twenty jobs, so the queue's other
         # workflows are not starved
-        self.assertIn("max-parallel: 10\n", job)
+        self.assertIn("max-parallel: 16\n", job)
         self.assertIn("max-parallel: 1\n", js["vm-windows"])
         self.assertIn("check: ${{ fromJSON(needs.changes.outputs.checks) }}", job)
         # nothing is planned first: the tests wait for seconds of work, no nix
-        self.assertEqual(sorted(js), ["changes", "vm", "vm-required", "vm-windows"])
+        self.assertEqual(sorted(js), ["changes", "times", "vm", "vm-required", "vm-windows"])
         self.assertIn("needs: changes\n", job)
         self.assertNotIn("nix", js["changes"].replace("tests/default.nix", ""))
         # KVM opened to the Nix build users, and Nix told it is there
@@ -75,7 +75,9 @@ class Workflows(unittest.TestCase):
         # the same machine, KVM and steps as the gating jobs: one action
         for name in ("vm", "vm-windows"):
             self.assertEqual(js[name].count("uses: ./.github/actions/vm-test"), 1, name)
-            self.assertNotIn("run:", js[name].split("steps:")[1], name)
+            # but the one that shuts the live hosts out (test_no_live.py)
+            steps = js[name].split("steps:")[1].replace("run: python3 .github/no_live.py", "")
+            self.assertNotIn("run:", steps, name)
 
     # A merge queue means one pull request gets runs (David, 2026-12-22):
     # pushing to a pull request, draft or ready, starts no test. The heavy
@@ -148,6 +150,9 @@ class Workflows(unittest.TestCase):
 
     def test_the_changes_code_holds_no_token(self):
         js = jobs((WORKFLOWS / "vm.yml").read_text())
+        # the times job holds one, reads GitHub and checks nothing out
+        self.assertNotIn("checkout", js["times"])
+        self.assertNotRegex(js["times"], r": write\b")
         for name in ("changes", "vm", "vm-windows"):
             self.assertNotIn("GH_TOKEN", js[name], name)
             self.assertNotIn("github.token", js[name], name)
@@ -200,6 +205,20 @@ def triggers(text):
 # main's own runs build the caches and test nothing; a full run by hand (a
 # dispatch on main with no base, for the release gate) tests everything
 NOT_CACHE_BUILD = "!(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))"
+
+
+class CiWindows(unittest.TestCase):
+    def test_os_checks_core_ci_for_windows_when_the_change_reaches_it(self):
+        js = jobs((WORKFLOWS / "os.yml").read_text())
+        job = js["ci-windows"]
+        self.assertIn("if: needs.changes.outputs.ci_windows == 'true'", job)
+        self.assertIn("targets: x86_64-pc-windows-gnu", job)
+        for crate in ("commonty-ci-executor", "commonty-ci-client", "commonty-ci-core", "commonty-ci-workflow"):
+            self.assertIn(f"-p {crate}", job)
+        self.assertIn("cargo check --locked --target x86_64-pc-windows-gnu", job)
+        # the gate counts it; a skip passes as for the other jobs
+        self.assertIn("needs: [changes, boxes, cargo-nix, checks, rust-checks, ci-windows]", js["os-required"])
+        self.assertIn("ci_windows: ${{ steps.changes.outputs.ci_windows }}", js["changes"])
 
 
 class MainRunsNoCI(unittest.TestCase):
@@ -274,7 +293,7 @@ class MainRunsNoCI(unittest.TestCase):
         self.assertIn("CARGO_CACHE_FRESH=true", action)
         self.assertIn("env.CARGO_CACHE_FRESH != 'true'", action[action.rindex("- if:", 0, action.index("uses: actions/cache/save@")):action.index("uses: actions/cache/save@")])
         js = jobs(self.text("app.yml"))
-        for job in ("linux", "platforms", "android", "bundle"):
+        for job in ("linux", "platforms", "android"):
             steps = js[job][js[job].index("uses: ./.github/actions/cargo-cache"):]
             for step in re.split(r"\n(?=      - )", steps)[1:]:
                 if "./.github/actions/cargo-cache" in step:
@@ -291,6 +310,58 @@ class MainRunsNoCI(unittest.TestCase):
         release = self.text("release.yml")
         for marker in ("actions/cache", "cargo-cache", "rust-cache", "cache-nix", "magic-nix-cache"):
             self.assertNotIn(marker, release)
+
+
+class App(unittest.TestCase):
+    """The app's run fast (docs/design/ci.md, The app's run)"""
+
+    def setUp(self):
+        self.jobs = jobs((WORKFLOWS / "app.yml").read_text())
+
+    def test_every_tested_system_starts_at_once(self):
+        for job in ("linux", "walk", "android", "platforms-lint"):
+            self.assertRegex(self.jobs[job], r"\n    needs: changes\n", job)
+        for job in ("platforms", "mac-window"):
+            self.assertRegex(self.jobs[job], r"\n    needs: \[changes(, mac-window)?\]\n", job)
+
+    def test_a_failed_job_stops_the_others_from_a_job_that_builds_nothing(self):
+        stop = self.jobs["stop"]
+        self.assertIn("\n    needs: changes\n", stop)
+        self.assertIn("\n    if: github.ref != 'refs/heads/main' && !(inputs.keep_going && !startsWith(github.ref, 'refs/heads/queue/'))\n", stop)
+        # keep_going is a choice for runs by hand: the queue never sends it
+        app = (WORKFLOWS / "app.yml").read_text()
+        self.assertIn("      keep_going:\n", app)
+        self.assertIn("        default: false\n", app[app.index("      keep_going:\n"):])
+        self.assertNotIn("keep_going", (GITHUB / "queue.py").read_text())
+        self.assertIn("run: python3 -B .github/stop.py", stop)
+        self.assertNotIn("cargo-cache", stop)
+        self.assertNotIn("cargo build", stop)
+
+    def test_what_is_built_is_saved_before_the_tests(self):
+        for job, tests in (("linux", "- name: Tests, the units tested"), ("platforms", "- name: Tests\n")):
+            body = self.jobs[job]
+            save = body.index("save: true")
+            self.assertLess(body.index("- name: The tests, built"), save, job)
+            self.assertLess(save, body.index(tests), job)
+
+    def test_no_bundle_cache_is_kept(self):
+        self.assertNotIn("cargo-cache", self.jobs["bundle"])
+
+    def test_the_walk_builds_what_linux_saved(self):
+        for job in ("linux", "walk", "platforms"):
+            self.assertIn('bash "$GITHUB_WORKSPACE/.github/app-build.sh"', self.jobs[job])
+            self.assertNotIn("cargo build", self.jobs[job])
+
+    def test_the_lint_reads_the_tests_cache_and_saves_none(self):
+        self.assertRegex(self.jobs["platforms-lint"], r"save: true\n          keep: false")
+        self.assertIn("needs.platforms-lint.result", self.jobs["app-required"])
+
+    def test_a_replaced_cache_goes_as_soon_as_its_job_ends_and_only_on_main(self):
+        for job, need in (("caches-linux", "linux"), ("caches-android", "android")):
+            self.assertIn(f"needs: [{need}]", self.jobs[job])
+            self.assertIn("github.ref == 'refs/heads/main'", self.jobs[job])
+        writers = sorted(j for j, body in self.jobs.items() if "actions: write" in body)
+        self.assertEqual(writers, ["caches", "caches-android", "caches-linux", "stop"])
 
 
 class Advisory(unittest.TestCase):

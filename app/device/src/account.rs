@@ -707,17 +707,23 @@ impl Device {
     /// service (a revoke there locks it too), and a sign-in recorded at most
     /// once a day. Not reaching the service is not an error
     pub fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String> {
+        self.judge_standing(key).map(|_| ())
+    }
+
+    /// `check_standing`, and whether this device was judged at all: false
+    /// when there was no log to judge it by
+    fn judge_standing(&self, key: &dyn KeySigner) -> Result<bool, String> {
         let Some(b) = self.bound().filter(|b| !b.joining) else {
-            return Ok(());
+            return Ok(true);
         };
         let Some(account) = b.key() else {
-            return Ok(());
+            return Ok(true);
         };
         let st = match self.fresh_state() {
             Ok(st) => st,
             Err(e) => {
                 eprintln!("the users service: {e}");
-                return Ok(());
+                return Ok(false);
             }
         };
         if commonty_accounts_core::log::is_removed(&st.names, &account) {
@@ -740,7 +746,7 @@ impl Device {
                 eprintln!("signed in today, not recorded: {e}");
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// How many reads the users service has answered: taken before an
@@ -749,9 +755,11 @@ impl Device {
         self.users().map(|u| u.answered()).unwrap_or(0)
     }
 
-    /// Behind an unlock: the users service asked again, after a wait that
-    /// doubles, until it has answered since `before` or this sitting ends. A
-    /// device it then says was removed locks. True once it answered, when the
+    /// Behind an unlock: this device asked about again, after a wait that
+    /// doubles, until the users service has answered since `before` or this
+    /// sitting ends. Another read's answer is not one about this device: it
+    /// is judged here before the asking ends. A device then found removed
+    /// locks. True once it answered, when the
     /// window is to read the account again
     pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool {
         if self.bound().is_none_or(|b| b.joining) {
@@ -766,17 +774,16 @@ impl Device {
             if self.session() != Some(sitting) {
                 return false;
             }
-            // the unlock's own question, or a sync's, answered meanwhile
-            if self.users_answered() > before {
-                return true;
-            }
             if let Ok(key) = self.with_client(|c| Ok(c.device_key())) {
-                if let Err(e) = self.check_standing(key.as_ref()) {
-                    eprintln!("{e}");
-                    self.lock(Why::Asked);
-                    return false;
-                }
-                if self.users_answered() > before {
+                let judged = match self.judge_standing(key.as_ref()) {
+                    Ok(judged) => judged,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        self.lock(Why::Asked);
+                        return false;
+                    }
+                };
+                if judged && self.users_answered() > before {
                     self.content_allowed_again();
                     return true;
                 }
@@ -948,13 +955,16 @@ impl Device {
         let old = staged.join("old");
         std::fs::rename(&live, &old).map_err(|e| e.to_string())?;
         std::fs::rename(staged.join(crate::device::STORAGE), &live).map_err(|e| e.to_string())?;
-        // saved while locked: sealed to the account, not the old key, so the
-        // new storage takes it in at the unlock
-        if let Ok(items) = std::fs::read_dir(old.join(commonty_storage::inbox::INBOX)) {
-            let to = live.join(commonty_storage::inbox::INBOX);
-            let _ = std::fs::create_dir_all(&to);
-            for item in items.flatten() {
-                let _ = std::fs::rename(item.path(), to.join(item.file_name()));
+        // saved while locked, and the apps' saves still waiting (saves.rs):
+        // sealed to the account, not the old key, so the new storage takes
+        // them in at the unlock
+        for folder in [commonty_storage::inbox::INBOX, crate::saves::FOLDER] {
+            if let Ok(items) = std::fs::read_dir(old.join(folder)) {
+                let to = live.join(folder);
+                let _ = std::fs::create_dir_all(&to);
+                for item in items.flatten() {
+                    let _ = std::fs::rename(item.path(), to.join(item.file_name()));
+                }
             }
         }
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
@@ -1006,16 +1016,17 @@ impl Device {
         // a sync never holds the client long for uploads: the uploader
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(crate::device::FLUSH_BUDGET);
-        // Photos' and Movies' (hooks.rs)
-        crate::hooks::keep_keys(&self.dir, &client, inner.lock.epoch());
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
         let epoch = inner.lock.epoch();
+        self.begin_sitting(epoch);
         drop(inner);
         // the sitting known at once: reads that never wait go by it
         let _ = self.session();
+        // Photos' and Movies' (hooks.rs)
+        crate::hooks::keep_keys(self);
         let _ = self.fresh_state();
         self.net.start_transport(&transport, &self.cfg.transport_relays, epoch);
         Ok(())

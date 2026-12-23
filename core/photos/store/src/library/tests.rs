@@ -393,6 +393,11 @@ fn the_map_shows_the_timeline_s_photos_with_places_and_never_hidden_or_trashed_o
     }
     one.change(&b, &a[1], T + 11, |l| l.hide(&a[1], true)).unwrap();
     one.change(&b, &a[4], T + 12, |l| l.trash(&a[4], T + 12)).unwrap();
+    // each entry reads again, on this device and another
+    let d2 = tempfile::tempdir().unwrap();
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    assert_eq!((two.unread(), two.library().items.len()), (0, 5));
     // a place out of range or not a number is left off; hidden and trashed never show
     assert_eq!(one.places().iter().map(|p| (p.0, p.1, p.2)).collect::<Vec<_>>(), vec![(a[0], 51.5, -0.12)]);
 }
@@ -622,6 +627,7 @@ fn the_dating_pass_moves_copy_dated_videos_and_frames_give_them_tiles() {
         if i.id == old || i.id == heic { i.taken = copied; }
         if i.id == from_ente { i.taken = ente; }
         i.dated = false;
+        b.put(&entry_name(&i.id), &serde_json::to_vec(i).unwrap()).unwrap();
     }
     assert_eq!(one.undated().len(), 3, "videos and HEIC only");
     for id in one.undated() {

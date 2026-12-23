@@ -314,6 +314,36 @@ fn keep(c: &Config, id: &str, k: &Kept) -> Result<(), String> {
     host::replace_file(&settings_path(c, id), &sealed, host::own_uid(), 0o600)
 }
 
+fn number_path(c: &Config, id: &str) -> PathBuf {
+    host::dirs(c, id).disks.join("game-number")
+}
+
+// the number of the form these settings came by; beside them, not in them, so
+// that a box gone back a release still reads its servers' settings
+fn kept_number(c: &Config, id: &str) -> Result<Option<u64>, String> {
+    match fs::read_to_string(number_path(c, id)) {
+        Ok(n) => n.trim().parse().map(Some).map_err(|_| "a damaged settings number".into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The number to keep with a form given as `given`, or why it is not taken:
+/// an older one than the server has. The same one again is (a repeat)
+fn newer(kept: Option<u64>, given: Option<u64>) -> Result<u64, String> {
+    let kept = kept.unwrap_or(0);
+    match given {
+        None => Ok(kept.saturating_add(1)),
+        Some(n) if n >= kept => Ok(n),
+        Some(_) => Err("newer settings are there already".into()),
+    }
+}
+
+fn numbered(mut shown: Value, n: u64) -> Result<Value, String> {
+    shown["number"] = json!(n);
+    Ok(shown)
+}
+
 /// The answer carrying `id` among the lines `next` reads: answers left from
 /// a line closed early are passed over, a bounded number of them
 pub fn pick(mut next: impl FnMut() -> Result<Vec<u8>, String>, id: u64) -> Result<Value, String> {
@@ -486,37 +516,6 @@ fn give_spec(c: &Config, r: &Record, catalogue: &Catalogue) -> Result<(), String
     ask(c, r, &json!({"do": "spec", "spec": spec}), STATUS_WAIT, STATUS_CAP).map(|_| ())
 }
 
-/// Before a running server's VM goes off for an order (a stop, a delete, a
-/// resize, a rebuild): the runner stops the game with its world backed up,
-/// and the newest backup is copied out, so the world can be taken from a
-/// server that is off and carried to another box. An older copy is removed
-/// first: what is listed is this stop's, or nothing
-pub(crate) fn before_power_off(c: &Config, r: &Record) {
-    let id = &r.settings.id;
-    if let Err(e) = stop_and_copy(c, id, |req, limit| ask(c, r, req, limit, LINE_MAX)) {
-        eprintln!("game server {id}: not stopped and copied out before it went off: {e}");
-    }
-}
-
-/// `before_power_off` through `fetch`, a runner request and how long it may take
-pub fn stop_and_copy(c: &Config, id: &str, mut fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String> {
-    forget_copy(c, id);
-    let stop = json!({"do": "stop"});
-    fetch(&stop, deadline(&stop))?;
-    let until = Instant::now() + COPY_TIME;
-    let list = fetch(&json!({"do": "backups"}), STATUS_WAIT)?;
-    let newest = list["backups"].as_array().and_then(|b| b.last()).ok_or("no backup to take out")?;
-    let key = sealing_key(c, id)?;
-    take_out(&key, id, newest, &host::dirs(c, id).disks, until, fetch)
-}
-
-/// The copy taken out at the last power off
-pub(crate) fn forget_copy(c: &Config, id: &str) {
-    let dir = host::dirs(c, id).disks;
-    let _ = fs::remove_file(dir.join(ASLEEP_META));
-    let _ = fs::remove_file(dir.join(ASLEEP_COPY));
-}
-
 /// Copied out, then off, marked asleep
 fn put_to_sleep(host: &Mutex<Host>, c: &Config, r: &Record) {
     let id = r.settings.id.clone();
@@ -634,7 +633,13 @@ pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Verb {
-    Configure { settings: Settings },
+    Configure {
+        settings: Settings,
+        /// higher for each form its owner's devices give this server; None
+        /// from an app of before the numbers
+        #[serde(default)]
+        number: Option<u64>,
+    },
     Settings,
     Backups,
     BackupGet { save: u64, offset: u64 },
@@ -679,13 +684,21 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
         let _places = games.places(&id, QUEUE_WAIT)?;
         let up = !busy && host::running(&c, &id);
         match (a.verb, a.req) {
-            (Some(Verb::Configure { settings }), _) => {
+            (Some(Verb::Configure { settings, number }), _) => {
+                // one form at a time: its number is compared and kept with it
+                static ONE: Mutex<()> = Mutex::new(());
+                let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+                let n = newer(kept_number(&c, &id)?, number)?;
                 let old = kept(&c, &id)?;
                 let k = spec::configure(&games.catalogue, old.as_ref(), settings, &mut random)?;
+                // the number first: cut short here, the same form is given again
+                host::replace_file(&number_path(&c, &id), n.to_string().as_bytes(), host::own_uid(), 0o600)?;
                 keep(&c, &id, &k)?;
-                spec::shown(&games.catalogue, &k)
+                numbered(spec::shown(&games.catalogue, &k)?, n)
             }
-            (Some(Verb::Settings), _) => spec::shown(&games.catalogue, &kept(&c, &id)?.ok_or("no settings yet")?),
+            (Some(Verb::Settings), _) => {
+                numbered(spec::shown(&games.catalogue, &kept(&c, &id)?.ok_or("no settings yet")?)?, kept_number(&c, &id)?.unwrap_or(0))
+            }
             (Some(Verb::Backups), _) if up => ask(&c, &r, &json!({"do": "backups"}), STATUS_WAIT, LINE_MAX),
             (Some(Verb::Backups), _) => Ok(json!({"backups": asleep_meta(&c, &id).into_iter().collect::<Vec<_>>()})),
             (Some(Verb::BackupGet { save, offset }), _) if up => {
@@ -727,6 +740,19 @@ pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value {
 mod tests {
     use super::*;
     use crate::computer::{Computer, Nic, Where, GIB};
+
+    // a form kept by a device and given again late never goes over a newer one
+    #[test]
+    fn an_older_form_is_refused_and_a_repeat_is_not() {
+        assert_eq!(newer(None, Some(7)), Ok(7));
+        assert_eq!(newer(Some(7), Some(7)), Ok(7), "the same one again");
+        assert_eq!(newer(Some(7), Some(9)), Ok(9));
+        assert_eq!(newer(Some(9), Some(7)), Err("newer settings are there already".into()));
+        // an app of before the numbers: taken, and what waits from before it is not
+        assert_eq!(newer(Some(9), None), Ok(10));
+        assert!(newer(Some(10), Some(9)).is_err());
+        assert!(parse(r#"{"node":"craft.dana","box":{"do":"configure","number":3,"settings":{"game":{"catalogue":"minecraft"}}}}"#).is_ok());
+    }
 
     fn record(id: &str, os: Os, node: &str) -> Record {
         let settings = Computer {
@@ -1136,37 +1162,6 @@ mod tests {
         .unwrap_err();
         assert!(e.contains("changed"), "{e}");
         assert!(!dir.join("asleep.zip.part").exists() && !dir.join(ASLEEP_COPY).exists());
-        let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
-    }
-
-    // before an order powers a server off: the game stopped first, then its
-    // newest backup copied out; what an earlier power off left is never shown
-    // as this one's
-    #[test]
-    fn before_power_off_the_game_stops_and_this_stop_s_world_is_copied_out() {
-        let cfg = scratch_config("poweroff");
-        let id = "1111111111111111";
-        let dir = host::dirs(&cfg, id).disks;
-        fs::create_dir_all(&dir).unwrap();
-        fs::create_dir_all(cfg.state.join("keys")).unwrap();
-        fs::write(cfg.state.join("keys").join(id), hex::encode([7u8; 32])).unwrap();
-        fs::write(dir.join(ASLEEP_META), r#"{"save":1,"at":1,"bytes":1}"#).unwrap();
-        fs::write(dir.join(ASLEEP_COPY), b"old").unwrap();
-        let mut asked = vec![];
-        stop_and_copy(&cfg, id, |req, _| {
-            asked.push(req["do"].as_str().unwrap().to_string());
-            Ok(match req["do"].as_str().unwrap() {
-                "backups" => json!({"backups": [{"save": 2, "at": 5}, {"save": 3, "at": 9}]}),
-                "backup-read" => json!({"total": 5, "end": true, "bytes_b64": qmp::b64(b"world")}),
-                _ => json!({}),
-            })
-        })
-        .unwrap();
-        assert_eq!(asked, ["stop", "backups", "backup-read"]);
-        assert_eq!(asleep_meta(&cfg, id).unwrap()["save"], 3);
-        // a runner that does not stop: nothing is listed, not the last copy
-        assert!(stop_and_copy(&cfg, id, |_, _| Err("no answer".into())).is_err());
-        assert!(asleep_meta(&cfg, id).is_none() && !dir.join(ASLEEP_COPY).exists());
         let _ = fs::remove_dir_all(cfg.state.parent().unwrap());
     }
 

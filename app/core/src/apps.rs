@@ -10,7 +10,7 @@ pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "pages", "git",
 
 /// Those this build has: the others are listed once they are built
 /// (Passwords: on Home only on a device where it is turned on, apps.js)
-pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "pages", "git", "ai", "games", "computers", "passwords"];
+pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "pages", "git", "ai", "computers", "passwords"];
 
 
 /// Where the choice is kept in the account's storage (Files hides the folder)

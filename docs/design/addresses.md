@@ -64,7 +64,15 @@ transport.md, Finding each other. The storage Worker keeps no `addrs:` or
   old, as well as the other-home check they already do.
 - Every box keeps the reach book: the newest valid record of each box the
   signed boxes list names, in memory and on its disk. It pulls the book from
-  a box it is connected to at start and hourly, and answers others' pulls.
+  two boxes at random at start and hourly, and answers others' pulls. A box
+  that did not answer, or whose own record the book lacks, is asked again
+  after 5 s, 15 s, a minute, 5 minutes, an hour, then every 6 hours, each up
+  to half as long again at random, until it answers; and at once when it asks
+  this box something, once an hour at most (`book_asks.rs`). So boxes started
+  together know each other within a minute, and one that is off for days
+  costs each other box at most ten relay frames the first day and four a day
+  after. A boxes list not heard is asked for again after 30 s, doubling to
+  half an hour; the list and book on the disk count meanwhile.
   A record is the signing box's own word, so a box passing others' on can
   only withhold them or hand older ones; readers take the newest.
 - A device takes the book from a box over the transport, or, the first
@@ -72,6 +80,12 @@ transport.md, Finding each other. The storage Worker keeps no `addrs:` or
   key. A box with nothing cached does the same with its own seal key.
   Devices and boxes keep the book on disk, so they find each other while
   Cloudflare is down.
+- A box signs no address others refuse. A reader checks the signature over the
+  whole list, hands it on whole and uses only the addresses it takes
+  (`Record::reachable`): one odd address, a VPN's or a carrier's, cuts no box
+  off. A list is refused whole only for its shape: more than four, one longer
+  than 64 characters or with a comma (one signature would fit two readings),
+  or none that can be used.
 - A reader keeps records only of boxes the signed list names (and its own),
   at most 4,096, and takes a record's addresses and relay each on its own,
   the newer by when the box signed it. A time more than five minutes ahead

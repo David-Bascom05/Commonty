@@ -444,8 +444,9 @@ impl AiDevice for Device {
         let messages: Vec<Message> = ch.messages(&question_id);
         let settings = self.ai_settings();
         let (app2, chat2, aid, qid, pin) = (app.clone(), chat_id.clone(), answer_id.clone(), question_id.clone(), meta.pin.clone());
-        std::thread::spawn(move || {
-            let device = app2.state::<Device>();
+        // for this sitting, on a thread of its own (the device's `behind`): not begun while locked
+        let started = self.behind("ai", move |s| {
+            let device = s.device();
             let mut said = String::new();
             let cands = candidates(&keys, &model);
             let runner = AppRunner { keys: &keys, http: &Https };
@@ -466,6 +467,9 @@ impl AiDevice for Device {
             let kept = chat::record_path(&chat2, &aid).ok_or_else(|| "not a chat".to_string()).and_then(|p| device.ai_write(&p, &r.bytes()));
             tell(&app2, &json!({ "chat": chat2, "id": aid, "done": r, "kept": kept.err() }));
         });
+        if !started {
+            return Err("Commonty is locked".into());
+        }
         Ok(json!({ "chat": chat_id, "question": question_id, "answer": answer_id, "meta": meta }))
     }
 }

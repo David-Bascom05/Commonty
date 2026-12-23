@@ -690,6 +690,7 @@ crate::orgs: pub fn hidden_names(mask: u8) -> Vec<&'static str>
 crate::orgs: pub fn mine_bytes(owner: &Key, account: &Key, by: &Key, at: u64) -> Vec<u8>
 crate::orgs: pub fn op_from(text: &str) -> Result<Parsed, Failure>
 crate::orgs: pub fn page_bytes(owner: &Key, record: &Key, from: u64, account: &Key, by: &Key, at: u64) -> Vec<u8>
+crate::orgs: pub fn placed_by(owner: &Key, record: &Key, prev: &[u8; 32], s: &Stored, names: &Key) -> bool
 crate::orgs: pub fn record_id(owner: &Key, whose: &Key) -> Key
 crate::orgs: pub fn role_name(r: Role) -> &'static str
 crate::orgs: pub fn rung_name(r: Rung) -> &'static str
