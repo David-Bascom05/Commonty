@@ -56,6 +56,10 @@ struct Known {
     // a record this device once held, when its file was damaged before it:
     // until the log read again holds it, nothing is decided (`decided`)
     floor: Option<Record>,
+    // the file is still as the damage left it: the bytes and records of it
+    // that are good, and whether whole records follow them. Nothing is added
+    // to it until it is put right (`put_right`)
+    unmended: Option<(usize, usize, bool)>,
 }
 
 // what is kept beside the records, as JSON {"signed": head, "forked": why,
@@ -68,6 +72,10 @@ struct Side {
 }
 
 impl Side {
+    fn of(k: &Known) -> Side {
+        Side { signed: k.signed.clone(), forked: k.forked.clone(), floor: k.floor.clone() }
+    }
+
     // none if it is damaged. One of an earlier version has no sum
     fn read(b: &[u8]) -> Option<Side> {
         let v = serde_json::from_slice::<Value>(b).ok().filter(Value::is_object)?;
@@ -88,20 +96,9 @@ impl Side {
         json!({ "signed": self.signed, "forked": self.forked, "floor": self.floor, "sum": self.sum() }).to_string().into_bytes()
     }
 
-    // on the disk when this returns Ok, and until then the one before
     fn write(&self, log: &std::path::Path) -> std::io::Result<()> {
-        use std::io::Write;
         let at = head_path(log);
-        let tmp = at.with_extension("tmp");
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(&self.bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, &at)?;
-        #[cfg(unix)]
-        if let Some(dir) = at.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::File::open(dir)?.sync_all()?;
-        }
-        Ok(())
+        write_whole(&at, &at.with_extension("tmp"), &self.bytes())
     }
 }
 
@@ -177,7 +174,7 @@ impl Users {
             t,
             owner,
             admins,
-            known: Mutex::new(Known { records: Vec::new(), st: State::new(owner), head: [0; 32], signed: None, forked: None, floor: None }),
+            known: Mutex::new(Known { records: Vec::new(), st: State::new(owner), head: [0; 32], signed: None, forked: None, floor: None, unmended: None }),
             file: None,
             copies: Mutex::new(Vec::new()),
             read_at: Mutex::new(None),
@@ -237,10 +234,10 @@ impl Users {
     // A damaged file is copied beside (`.bad`) and cut to the records before
     // the damage; the log is read again from there. What it held after the
     // damage is written down first (`floor`), so that neither a restart nor
-    // the Worker can make less of it. A file that cannot be read now is an
-    // error: ask again (docs/design/core-data.md, Marks).
+    // the Worker can make less of it. With no room to write that, the file
+    // stays as it is and all this is known in memory: the next start finds
+    // the same. A file that cannot be read now is an error: ask again (docs/design/core-data.md, Marks).
     pub fn kept_at(mut self, path: PathBuf) -> Result<Users, String> {
-        let kept = |e: std::io::Error| format!("users log kept at {}: {e}", path.display());
         let bytes = kept_file(&path)?.unwrap_or_default();
         let mut side = match kept_file(&head_path(&path))? {
             None => Side::default(),
@@ -251,7 +248,7 @@ impl Users {
         };
         let lines: Vec<&[u8]> = bytes.split_inclusive(|c| *c == b'\n').filter_map(|l| l.strip_suffix(b"\n")).collect();
         let read: Vec<Option<Record>> = lines.iter().map(|l| serde_json::from_slice(l).ok()).collect();
-        let mut known = Known { records: Vec::new(), st: State::new(self.owner), head: [0; 32], signed: None, forked: None, floor: None };
+        let mut known = Known { records: Vec::new(), st: State::new(self.owner), head: [0; 32], signed: None, forked: None, floor: None, unmended: None };
         let up_to: Vec<Record> = read.iter().map_while(Clone::clone).collect();
         if check_more(self.owner, &self.admins, &mut known.st, &mut known.head, 0, &up_to).is_ok() {
             known.records = up_to;
@@ -282,15 +279,13 @@ impl Users {
                 side.floor = last;
             }
             eprintln!("users log kept at {} is damaged after {good} records: read again from there", path.display());
-            side.write(&path).map_err(kept)?;
-            std::fs::copy(&path, path.with_extension("bad")).map_err(kept)?;
-        }
-        if whole < bytes.len() {
-            // a line cut short by a crash goes the same way, without a word
-            let cut = std::fs::OpenOptions::new().write(true).open(&path);
-            cut.and_then(|f| f.set_len(whole as u64).and_then(|_| f.sync_all())).map_err(kept)?;
         }
         (known.signed, known.forked, known.floor) = (side.signed, side.forked, side.floor);
+        // a line cut short by a crash goes the same way, without a word
+        known.unmended = (whole < bytes.len()).then_some((whole, good, good < read.len()));
+        if let Err(e) = put_right(&path, &mut known, &[]) {
+            eprintln!("users log kept at {} not put right yet: {e}", path.display());
+        }
         self.known = Mutex::new(known);
         self.file = Some(path);
         Ok(self)
@@ -580,7 +575,7 @@ impl Users {
             }
             let mut k = self.lock();
             if k.records.len() == have {
-                self.keep(rest);
+                self.keep(&mut k, rest);
                 k.records.extend_from_slice(rest);
                 k.st = st;
                 k.head = head;
@@ -625,8 +620,7 @@ impl Users {
 
     fn keep_side(&self, k: &Known) {
         let Some(path) = &self.file else { return };
-        let side = Side { signed: k.signed.clone(), forked: k.forked.clone(), floor: k.floor.clone() };
-        if let Err(e) = side.write(path) {
+        if let Err(e) = Side::of(k).write(path) {
             eprintln!("users log head not kept beside {}: {e}", path.display());
         }
     }
@@ -642,21 +636,19 @@ impl Users {
 
     // records just checked, added to the file (under the log's lock, so the
     // file holds them in order)
-    fn keep(&self, records: &[Record]) {
+    fn keep(&self, k: &mut Known, records: &[Record]) {
         let Some(path) = &self.file else { return };
-        let mut out = Vec::new();
-        for r in records {
-            if let Ok(line) = serde_json::to_vec(r) {
-                out.extend(line);
-                out.push(b'\n');
-            }
-        }
         // a first run reads the log before anything else made the folder: a
         // record not written there leaves a gap the next start cannot replay
         let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
-        let wrote = folder
-            .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(path))
-            .and_then(|mut f| f.write_all(&out).and_then(|_| f.sync_data()));
+        let wrote = folder.and_then(|_| {
+            if k.unmended.is_some() {
+                return put_right(path, k, records);
+            }
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+            f.write_all(&lines_of(records))?;
+            f.sync_data()
+        });
         if let Err(e) = wrote {
             eprintln!("users log not kept at {}: {e}", path.display());
         }
@@ -1647,6 +1639,47 @@ const SHORTER: &str = "the users service's log got shorter than this device saw:
 // the log here was damaged, and what it lacks is not read again yet
 const MENDING: &str = "this device's copy of the list of accounts is damaged: it is read again as soon as the users service can be reached";
 const FORKED: &str = "the users service shows a different history than this device saw before: it is not to be trusted";
+
+fn lines_of(records: &[Record]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for line in records.iter().filter_map(|r| serde_json::to_vec(r).ok()) {
+        out.extend(line);
+        out.push(b'\n');
+    }
+    out
+}
+
+// A damaged file, in one step: what is good of it, and after that the
+// records read since and `more`. What it held is written beside first
+// (`floor`, and the file itself as `.bad`)
+fn put_right(path: &std::path::Path, k: &mut Known, more: &[Record]) -> std::io::Result<()> {
+    let Some((whole, good, damaged)) = k.unmended else { return Ok(()) };
+    if damaged {
+        Side::of(k).write(path)?;
+        std::fs::copy(path, path.with_extension("bad"))?;
+    }
+    let mut bytes = std::fs::read(path)?;
+    bytes.truncate(whole);
+    bytes.extend(lines_of(&k.records[good..]));
+    bytes.extend(lines_of(more));
+    write_whole(path, &path.with_extension("tmp"), &bytes)?;
+    k.unmended = None;
+    Ok(())
+}
+
+// on the disk when this returns Ok, and until then the one before
+fn write_whole(at: &std::path::Path, tmp: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut f = std::fs::File::create(tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(tmp, at)?;
+    #[cfg(unix)]
+    if let Some(dir) = at.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
 
 fn head_path(path: &std::path::Path) -> PathBuf {
     let mut p = path.as_os_str().to_owned();

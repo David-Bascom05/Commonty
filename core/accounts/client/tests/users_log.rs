@@ -305,6 +305,48 @@ fn a_damaged_log_with_no_network_is_said_and_mended_later() {
     assert_eq!(u.count(), seen);
 }
 
+// A damaged file and no room to put it right (nothing can be written beside
+// it): the log opens, decides nothing until it is read again, and then
+// decides. The file is left as it was, for the next start to find the same,
+// and is whole once there is room, with what was read meanwhile
+#[test]
+fn a_damaged_log_with_no_room_opens_and_is_put_right_later() {
+    for blocked in ["users-log.jsonl.tmp", "users-log.bad", "users-log.tmp"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (w, rolled, file, seen) = seen_more_than(dir.path());
+        let mut log = std::fs::read(&file).unwrap();
+        log[40] ^= 0x15;
+        std::fs::write(&file, &log).unwrap();
+        // no head tells of it either: only what the file holds past the damage
+        std::fs::remove_file(dir.path().join("users-log.jsonl.head")).unwrap();
+        let full = dir.path().join(blocked);
+        std::fs::create_dir(&full).unwrap();
+        let t = Down { inner: w.clone(), down: Arc::new(Mutex::new(true)) };
+        for _ in 0..2 {
+            let u = device(&t, &file).unwrap();
+            assert!(u.state().unwrap_err().contains("read again as soon as"), "{blocked}");
+            assert_eq!(std::fs::read(&file).unwrap(), log, "{blocked}: left as it was");
+        }
+        assert!(device(&rolled, &file).unwrap().state().is_err(), "{blocked}: less than it held");
+        *t.down.lock().unwrap() = false;
+        let u = device(&t, &file).unwrap();
+        assert!(u.state().unwrap().account_named("ravi").is_some(), "{blocked}");
+        assert_eq!(u.count(), seen);
+        assert_eq!(std::fs::read(&file).unwrap(), log, "{blocked}: nothing added behind the damage");
+        // room again: the next record brings all of them
+        std::fs::remove_dir(&full).unwrap();
+        sign_up(&u, 20, "mia");
+        u.state().unwrap();
+        let records = u.records();
+        assert!(records.len() as u64 > seen);
+        drop(u);
+        *t.down.lock().unwrap() = true;
+        let u = device(&t, &file).unwrap();
+        assert_eq!(u.records(), records, "{blocked}: whole on the disk");
+        assert!(u.state().unwrap().account_named("mia").is_some());
+    }
+}
+
 #[test]
 fn a_kept_log_that_cannot_be_read_now_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
