@@ -322,7 +322,8 @@ fn a_server_error_is_no_answer_and_the_log_held_stands() {
     let t = Failing { inner: worker(), with: Default::default() };
     let u = Users::new(Box::new(t.clone()), fleet(), admins());
     sign_up(&u, 1, "david");
-    for status in [500, 502, 503, 530] {
+    // (200: an answer cut off, or a network's sign-in page)
+    for status in [200, 500, 502, 503, 530] {
         *t.with.lock().unwrap() = Some(status);
         let st = u.state().unwrap_or_else(|e| panic!("{status}: {e}"));
         assert!(st.account_named("david").is_some(), "{status}");
