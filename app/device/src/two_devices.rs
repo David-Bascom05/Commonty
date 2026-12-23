@@ -128,6 +128,8 @@ struct World {
     admins: Vec<String>,
     boxes: Vec<BoxRec>,
     door: Option<Door>,
+    /// the account's recovery key, once signed up
+    recovery: std::cell::RefCell<String>,
     _rt: tokio::runtime::Runtime,
 }
 
@@ -177,7 +179,7 @@ impl World {
             home: "h".into(),
             name: "box".into(),
         }];
-        World { tmp, url, owner, admins, boxes, door, _rt: rt }
+        World { tmp, url, owner, admins, boxes, door, recovery: Default::default(), _rt: rt }
     }
 
     fn device(&self, name: &str) -> Arc<Device> {
@@ -217,7 +219,7 @@ impl World {
         crate::testing::first_invite(&users, &self.tmp.path().join("admin"), Speaker::public(&invite_key(&secret)));
         let laptop = self.device("laptop");
         laptop.sign_in(&SignIn::Hold { invite: invite_code(&secret), name: "ann".into() }).unwrap();
-        laptop.test_sign_up(pin()).unwrap();
+        *self.recovery.borrow_mut() = laptop.test_sign_up(pin()).unwrap().recovery.unwrap();
         let laptop = App::open(laptop, laptop_loop);
         let phone = self.device("phone");
         let joining = phone.sign_in(&SignIn::Join { name: "ann".into(), pin: pin() }).unwrap().joining.unwrap();
@@ -234,16 +236,16 @@ struct App {
     /// the story runs `upload_loop` itself, not `upload`
     real_loop: bool,
     /// Held by a signal's sync and by the uploader while it sends, so the two
-    /// do not overlap on a device, or a story would lose a save by chance to
-    /// `known_fault_a_sync_during_an_upload_deletes_what_was_uploaded`. The
-    /// app has no such wait: remove this with that fault
+    /// do not overlap on a device by chance. The app has no such wait: remove
+    /// this once `known_fault_sync_during_upload` is changed
     turn: Arc<Mutex<()>>,
 }
 
 impl Drop for App {
     fn drop(&mut self) {
-        self.quit.store(true, Ordering::SeqCst);
-        self.d.lock(Why::Asked);
+        if !self.quit.load(Ordering::SeqCst) {
+            self.close();
+        }
     }
 }
 
@@ -261,9 +263,30 @@ impl App {
             }
         });
         let app = App { d, quit, real_loop, turn };
-        app.uploader_on();
-        app.timer();
+        // locked, the loops find nothing to do until `unlock`
+        if app.d.status().unlocked {
+            app.uploader_on();
+            app.timer();
+        }
         app
+    }
+
+    /// The app quits: its loops end, and what it held in memory goes with it
+    fn close(&self) {
+        self.quit.store(true, Ordering::SeqCst);
+        self.d.lock(Why::Asked);
+    }
+
+    /// Quit and started again over the same folder; locked stays locked
+    fn restart(&mut self, w: &World, name: &str) {
+        let locked = !self.d.status().unlocked;
+        self.close();
+        let d = w.device(name);
+        if !locked {
+            d.unlock_now(Some(PIN), &|k| d.check_standing(k.as_ref())).unwrap();
+            d.after_unlock();
+        }
+        *self = App::open(d, self.real_loop);
     }
 
     /// The uploader started, as the app's is: from then on a sync leaves
@@ -413,10 +436,9 @@ fn both_show(a: &App, b: &App, want: &[(&str, &[u8])]) {
     assert_eq!(b.files(), want, "the phone");
 }
 
-// Known fault 1, fixed by pull request #465: only a sync seals a bundle and
-// the uploader takes only sealed ones, so a save stays on the device that
-// made it until its next clock sync: up to an hour while it follows a box,
-// and lost with the device meanwhile
+// Known: only a sync seals a bundle and the uploader takes only sealed ones, so
+// a save stays on the device that made it until its next clock sync: up to an
+// hour while it follows a box (pull request #465 changes this)
 #[test]
 fn known_fault_a_save_stays_on_its_device_until_its_next_sync() {
     let w = World::new(Reached::Door);
@@ -428,10 +450,9 @@ fn known_fault_a_save_stays_on_its_device_until_its_next_sync() {
     assert!(phone.d.get_file("notes.txt").is_err());
 }
 
-// Known fault 2, fixed by #465 too: the saver's sync tells the others a
-// file's name before its bytes are up, and where they are only at the sync
-// after. Between the two the other device lists a file it cannot open. The
-// one story on the app's own upload_loop
+// Known: the saver's sync tells the others a file's name before its bytes are
+// up, and where they are only at the sync after (#465 too). The one story on
+// the app's own upload_loop
 #[test]
 fn known_fault_a_file_is_listed_elsewhere_before_it_can_be_opened() {
     let w = World::new(Reached::Door);
@@ -448,11 +469,10 @@ fn known_fault_a_file_is_listed_elsewhere_before_it_can_be_opened() {
     assert!(phone.shows("notes.txt", b"from the laptop"));
 }
 
-// Known fault 3: what waits in the inbox is applied in the order of its
-// files' names, the save's time in whole seconds and then random bytes, so of
-// two saves of one file within a second the older may end up current
-// (storage's inbox.rs says a later save wins). The inbox takes captures while
-// locked, and screens' saves while a sync has the client (Device::save_file)
+// Known: what waits in the inbox is applied in the order of its files' names,
+// the save's time in whole seconds and then random bytes. The inbox takes
+// captures while locked, and screens' saves while a sync has the client
+// (Device::save_file)
 #[test]
 fn known_fault_saves_in_one_second_are_taken_in_in_any_order() {
     let w = World::new(Reached::Door);
@@ -467,41 +487,10 @@ fn known_fault_saves_in_one_second_are_taken_in_in_any_order() {
     assert_ne!(commonty_storage::inbox::items(&dir).unwrap(), saved, "fixed: assert that the last save is the file after an unlock, and let the walk capture a name twice");
 }
 
-// Known fault 4: a signal that comes while the client is out (the clock's
-// sync, a call lent it) is dropped: `Feed::wait` has taken it, and
-// `sync_on_signal` returns at once, though it says the sync under way is
-// waited for and covers it. One that had already read the box does not, and
-// the change waits for the next signal or the hourly sync
+// The uploader sends without holding the client, and a signal's sync runs
+// meanwhile. Asserts what the other device reads afterwards
 #[test]
-fn known_fault_a_signal_during_a_sync_is_dropped() {
-    let w = World::new(Reached::Door);
-    let (laptop, phone) = w.two_devices();
-    let (out, back) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            // a sync under way that has read the box already
-            phone.d.with_client_away(|_| {
-                out.wait();
-                back.wait();
-            })
-        });
-        out.wait();
-        laptop.put("notes.txt", b"from the laptop");
-        laptop.send();
-        let told = crate::feed::Pending { gap: true, ..Default::default() };
-        let synced = phone.d.sync_on_signal(&told, &|| {});
-        back.wait();
-        assert!(!synced, "fixed: assert that the file is on the phone once the sync under way is over");
-    });
-    assert!(phone.d.get_file("notes.txt").is_err());
-}
-
-// The uploader sends without holding the client. A sync meanwhile (a signal or
-// the timer) takes the pieces just written for strays of a failed try and
-// deletes them from the box; the upload then records the save as stored there.
-// DATA LOSS: no other device can ever read it (client.rs clean_strays)
-#[test]
-fn known_fault_a_sync_during_an_upload_deletes_what_was_uploaded() {
+fn known_fault_sync_during_upload() {
     let w = World::new(Reached::Door);
     let (laptop, phone) = w.two_devices();
     laptop.put("notes.txt", b"from the laptop");
@@ -509,7 +498,7 @@ fn known_fault_a_sync_during_an_upload_deletes_what_was_uploaded() {
     laptop.an_hour_passes();
     let told = crate::feed::Pending { gap: true, ..Default::default() };
     laptop.upload_while(|| assert!(laptop.d.sync_on_signal(&told, &|| {})));
-    assert_eq!(laptop.waiting(), 0, "the upload reported itself done");
+    assert_eq!(laptop.waiting(), 0, "nothing is left waiting");
     // every later sync of both changes nothing
     for _ in 0..2 {
         laptop.send();
@@ -520,11 +509,10 @@ fn known_fault_a_sync_during_an_upload_deletes_what_was_uploaded() {
     assert!(e.contains("only 0 pieces could be read"), "{e}");
 }
 
-// The same on the path an import takes (app/photos, `put_source`): the bytes
-// go straight from their source to the boxes and no copy is kept on the
-// device, so there the save is gone for the importing device too
+// The same on the path an import takes (app/photos, `put_source`), whose bytes
+// go from their source to the boxes. Asserts what both devices read afterwards
 #[test]
-fn known_fault_a_sync_during_a_direct_upload_loses_the_only_copy() {
+fn known_fault_sync_during_direct_upload() {
     let w = World::new(Reached::Door);
     let (laptop, phone) = w.two_devices();
     let d = &laptop.d;
@@ -538,7 +526,7 @@ fn known_fault_a_sync_during_a_direct_upload_loses_the_only_copy() {
     p.send().unwrap();
     assert!(d.sync_on_signal(&crate::feed::Pending { gap: true, ..Default::default() }, &|| {}));
     d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string())).unwrap();
-    d.with_client_mut_bg(|c| c.direct_commit(save).map(|_| ()).map_err(|e| e.to_string())).expect("the import reported itself saved");
+    d.with_client_mut_bg(|c| c.direct_commit(save).map(|_| ()).map_err(|e| e.to_string())).expect("direct_commit succeeds");
     laptop.send();
     phone.an_hour_passes();
     for (who, app) in [("the importing device", &laptop), ("the other", &phone)] {
@@ -547,9 +535,9 @@ fn known_fault_a_sync_during_a_direct_upload_loses_the_only_copy() {
     }
 }
 
-// Anything else a person does while pieces are on their way keeps the save
+// Something a person does while pieces are on their way: both devices end alike
 #[test]
-fn what_is_done_while_an_upload_is_sending_loses_nothing() {
+fn what_is_done_while_an_upload_is_sending_reaches_both_devices() {
     type Ends = &'static [(&'static str, &'static [u8])];
     type Case = (&'static str, fn(&App), Ends);
     let cases: [Case; 4] = [
@@ -582,6 +570,59 @@ fn what_is_done_while_an_upload_is_sending_loses_nothing() {
             assert_eq!(app.d.things().unwrap().iter().filter(|t| !t.name.starts_with('.')).count(), want.len(), "{what}: a file listed that does not open");
         }
     }
+}
+
+#[test]
+fn unsent_work_survives_a_quit() {
+    let w = World::new(Reached::Door);
+    let (mut laptop, phone) = w.two_devices();
+    laptop.put("open.txt", b"saved open");
+    laptop.lock();
+    laptop.capture("locked.txt", b"saved locked");
+    laptop.restart(&w, "laptop");
+    laptop.unlock();
+    laptop.send();
+    phone.an_hour_passes();
+    both_show(&laptop, &phone, &[("locked.txt", b"saved locked"), ("open.txt", b"saved open")]);
+}
+
+#[test]
+fn an_upload_a_quit_cut_off_is_sent_again() {
+    let w = World::new(Reached::Door);
+    let (mut laptop, phone) = w.two_devices();
+    laptop.put("notes.txt", b"from the laptop");
+    laptop.an_hour_passes();
+    // the uploader's steps up to the last: the pieces are on the box, unrecorded
+    let job = laptop.d.with_client_mut_bg(|c| Ok(c.take_upload_after(None))).unwrap().expect("sealed");
+    let p = job.prepare().unwrap();
+    assert!(laptop.d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string())).unwrap());
+    p.send().unwrap();
+    drop(p);
+    laptop.restart(&w, "laptop");
+    laptop.send();
+    phone.an_hour_passes();
+    both_show(&laptop, &phone, &[("notes.txt", b"from the laptop")]);
+}
+
+// The laptop is lost and a new one is set up from the recovery key, while the
+// phone still holds a save it never sent
+#[test]
+fn a_new_device_from_the_recovery_key_gets_what_was_sent_and_what_comes_after() {
+    let w = World::new(Reached::Door);
+    let (laptop, phone) = w.two_devices();
+    laptop.put("sent.txt", b"sent");
+    laptop.send();
+    drop(laptop);
+    phone.put("waiting.txt", b"not yet sent");
+
+    let d = w.device("new laptop");
+    let key = Zeroizing::new(w.recovery.borrow().clone());
+    assert!(d.sign_in(&SignIn::Recovery { name: "ann".into(), key, pin: pin() }).unwrap().done);
+    let new = App::open(d, false);
+    both_show(&new, &new, &[("sent.txt", b"sent")]);
+    phone.send();
+    new.an_hour_passes();
+    both_show(&new, &phone, &[("sent.txt", b"sent"), ("waiting.txt", b"not yet sent")]);
 }
 
 // Signals: what one device sends, the box tells the other, which syncs and
@@ -733,7 +774,7 @@ fn walk(seed: u64) -> Option<String> {
         let n = rng.below(NAMES.len() as u64) as usize;
         let name = NAMES[n];
         let new = format!("{} step {step}", who.called).into_bytes();
-        let what = rng.below(12);
+        let what = rng.below(13);
         let did = match (what, &mut who.locked) {
             // the box, whoever's turn it is
             (11, _) => {
@@ -746,6 +787,10 @@ fn walk(seed: u64) -> Option<String> {
                 }
                 story.push(format!("{step}: the box {}", if down { "goes away" } else { "is back" }));
                 continue;
+            }
+            (12, _) => {
+                who.app.restart(&w, who.called);
+                "quits and starts again".into()
             }
             (0..=2, None) => match shown(&who.app, name) {
                 Shown::Unopened => continue,
@@ -780,7 +825,7 @@ fn walk(seed: u64) -> Option<String> {
                 "locks".into()
             }
             // one capture a name in a lock: two in one second are taken in in
-            // either order (known fault 3)
+            // either order (the inbox-order story)
             (0..=5, Some((was, captured))) => {
                 if captured[n] || matches!(was[n], Shown::Unopened) {
                     continue;

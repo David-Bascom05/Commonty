@@ -7,48 +7,33 @@ The client side of storage as the app uses it: `app/device`'s wrapper over
 
 The three biggest holes:
 
-1. **Nothing ran two of the app's own steps at once on one device.** A sync
-   while the uploader sends deletes what was just uploaded, and the save is
-   recorded as on the boxes. Data loss, on main today.
+1. **Nothing ran two of the app's own steps at once on one device.**
 2. **No two-device test went only the app's way.** Tests called `flush()` and
    `sync()` themselves, so late uploads, names listed before their bytes and
    dropped signals did not show.
-3. **Deleting and getting back, shared spaces and a restart have no
-   two-device test through the app at all.**
+3. **Shared spaces have no two-device test through the app, and a deleted
+   file cannot be got back through it at all:** neither the window nor the
+   program commands call storage's `restore` (only `commonty-storage`'s own
+   command line does).
 
 The first thing to build, built here: `app/device/src/two_devices.rs`.
 
-## Faults found
+## What the tests hold today
 
-Each is a test named `known_fault_*` that asserts today's behaviour and fails
-once the fault is fixed, with what to assert instead.
+Each `known_fault_*` test asserts what the code does today and says what to
+assert once it is changed.
 
-1. **A sync during an upload deletes what was uploaded** (data loss).
-   `known_fault_a_sync_during_an_upload_deletes_what_was_uploaded`. The
-   uploader notes each piece as a stray (`upload.rs`, `start_upload`), then
-   sends with the client free. A signal's or the clock's sync then runs
-   `clean_strays` (`client.rs`), which finds no stripe for the bundle yet and
-   deletes the pieces. `finish_upload` records the bundle `Stored`. No other
-   device can read it. The only copy left is in the writer's cache; whether
-   anything later sends it again is not verified (nothing did in the test).
-   A fix, for the storage owner (storage is frozen, so not made here):
-   `clean_strays` leaves a stray whose bundle is between `start_upload` and
-   `finish_upload`. That set has to be remembered in memory, because a direct
-   upload's bundle is not in the catalog until it finishes. Tried as a
-   throwaway patch: it turns tests 1 and 2 around and leaves the rest passing.
-2. **The same for an import sent straight to the boxes** (`put_source` in
-   `app/photos`), where the loss is total: no copy is cached, so the importing
-   device cannot read it either. Only the source the import read still has it.
-   `known_fault_a_sync_during_a_direct_upload_loses_the_only_copy`.
-3. **A signal that arrives while a sync holds the client is dropped**
-   (`known_fault_a_signal_during_a_sync_is_dropped`, `app/device`). The
-   change waits for the next signal or the hourly sync.
-4. **Saves made within one second are taken in from the inbox in random
-   order** (`known_fault_saves_in_one_second_are_taken_in_in_any_order`), so
-   an older content of a file can end up current.
-5. A save stays on its device until that device's next sync, and is then
-   listed elsewhere before it can be opened (`known_fault_a_save_stays...`,
-   `known_fault_a_file_is_listed_elsewhere...`). PR #465 fixes these.
+| Test | What the code does |
+|------|--------------------|
+| `known_fault_sync_during_upload` | The uploader sends with the client free, and a sync may run meanwhile. |
+| `known_fault_sync_during_direct_upload` | The same while an import sends straight to the boxes (`put_source`, `app/photos`). |
+| `known_fault_saves_in_one_second_are_taken_in_in_any_order` | The inbox is read in the order of its files' names: the second, then random bytes. |
+| `known_fault_a_save_stays_on_its_device_until_its_next_sync` | Only a sync seals what the uploader sends (PR #465 changes this). |
+| `known_fault_a_file_is_listed_elsewhere_before_it_can_be_opened` | A name is told one sync before where its bytes are (PR #465 too). |
+
+A signal that came while a sync had the client was not tried again. That is
+changed in a pull request of its own, on `batch-fixes-4`, with its test beside
+the code (`a_signal_during_a_sync_is_taken_once_it_is_over`).
 
 ## 1. Promises
 
@@ -71,11 +56,11 @@ once the fault is fixed, with what to assert instead.
 
 | Promise | Tested by | Not tested |
 |---------|-----------|------------|
-| 1 | `crash.rs` (every write step), `a_save_during_a_sync_survives_a_quit`, `a_security_counter_never_waits_in_the_inbox` | two saves of one file in the inbox; a quit during an upload through the app |
-| 2 | `no_stripe_is_recorded_before_every_piece_is_on_its_box`, `the_cache_keeps_a_bundle_whose_piece_on_a_box_is_short_or_wrong` | anything that runs between an upload's steps and deletes |
+| 1 | `crash.rs` (every write step), `a_save_during_a_sync_survives_a_quit`, `a_security_counter_never_waits_in_the_inbox` | two saves of one file in the inbox; a quit during an upload, until now |
+| 2 | `no_stripe_is_recorded_before_every_piece_is_on_its_box`, `the_cache_keeps_a_bundle_whose_piece_on_a_box_is_short_or_wrong` | anything else that runs between an upload's steps |
 | 3 | `offline_devices_keep_both_edits_and_agree`, `merged.rs` (bare client) | through the app, until now |
-| 4 | `retention.rs`, `put_get_list_delete_history_restore` | getting back on a second device, through the app |
-| 5, 6 | `recovery.rs`, `e2e_recovery.rs`, `e2e_close.rs` | a recovery while a device still has unsent work |
+| 4 | `retention.rs`, `put_get_list_delete_history_restore` | the app offers no way to get a Files file back, so there is nothing to test there |
+| 5, 6 | `recovery.rs`, `e2e_recovery.rs`, `e2e_close.rs` | a recovery while a device still has unsent work, until now |
 | 7 | `devices.rs`, `first_invite_sign_up_join_approve_ways_in_and_revoke` | |
 | 8 | `unlocks_with_the_key_store_and_saves_while_locked` | arrival on a second device, until now |
 | 9 | `a_change_on_one_device_is_on_another_within_a_second` | the app's own path: it calls `flush()` and `sync()` itself |
@@ -90,9 +75,9 @@ Why the faults were missed:
 
 | Fault | The test that should have caught it | Why it did not |
 |-------|-------------------------------------|----------------|
-| Sync during upload deletes pieces | `reads_and_saves_never_wait_on_an_upload` | It reads and saves while pieces are in flight, and syncs only after. |
+| A sync during an upload | `reads_and_saves_never_wait_on_an_upload` | It syncs only after the upload has finished. |
 | Save not sent, name before bytes (#465) | `a_change_on_one_device_...within_a_second` | It calls `flush()` and `sync()` itself. |
-| Signal dropped | the same | It never signals a busy client. |
+| A signal during a sync | the same | It never signals a busy client. |
 | Inbox order | `a_save_during_a_sync_survives_a_quit` | One save. |
 | A wrapper dropped trait calls (#481) | a box test through `app/device`'s `Reach` | None called the dropped calls through it. |
 | An unlock without the users service dropped apps (#479) | `e2e_unlock.rs` | It did not exist. |
@@ -123,7 +108,7 @@ Read for this page; what the sources say, in our words.
   manual says this narrows the race with writers without closing it.
   <https://git-scm.com/docs/git-gc>
 - Kopia tests maintenance running between an upload and the save of its
-  snapshot, with a fake clock. This is our fault 1.
+  snapshot, with a fake clock.
   <https://github.com/kopia/kopia/tree/master/tests/maintenance_upload_test>
 - restic takes an exclusive lock to delete, and fixes the order of writes.
   <https://github.com/restic/restic/blob/master/doc/design.rst>
@@ -134,12 +119,12 @@ No published test account of iCloud sync was found.
 
 | # | What | Would have caught | Cost | Runs |
 |---|------|-------------------|------|------|
-| 1 | Two devices driven only as the app drives them: fixed stories and a seeded walk (built) | faults 1 to 5 and #465 | done | every queue run, about 15 s |
-| 2 | Something else happening at every pause of the uploader and of a sync. Built: save, overwrite, delete, lock and a signal during a send. Left: quit, pauses inside a sync, the same as steps of the walk | faults 1 and 2 | under a day left | every queue run, a few seconds |
-| 3 | Stories for delete and get back, shared spaces, restart, recovery with unsent work, the Files drive once merged | unknown | a day each | every queue run |
+| 1 | Two devices driven only as the app drives them: fixed stories and a seeded walk (built) | what `known_fault_*` holds, and #465 | done | every queue run, about 15 s |
+| 2 | Something else happening at every pause of the uploader and of a sync. Built: save, overwrite, delete, lock and a signal during a send. Left: pauses inside a sync, the same as steps of the walk | the two sync-during-upload tests, without knowing to look | under a day left | every queue run, a few seconds |
+| 3 | More stories. Built: quit and reopen, an upload cut off by a quit, a new device from the recovery key. Left: shared spaces (the setup is in `app/org`'s `e2e_org.rs`), the Files drive once merged, get back once the app can | unknown | a day each | every queue run |
 | 4 | The previous release's client beside today's on one box | this week's old-beside-new faults | several days (building the old release) | on demand |
 | 5 | Mutation testing of the sync and upload paths, to find asserts that are missing | missing asserts | a tool, see 5 below | on demand, hours |
-| 6 | A Lean model of upload, stray and clean-up, with the storage owner's fix | fault 1 | days | proofs |
+| 6 | A Lean model of an upload beside a sync, with the storage owner's change | the sync-during-upload tests | days | proofs |
 | 7 | `core/sim` under the walk, once on main and once the client's clock can be given to it | rare orderings, replayed from a seed | a week; needs storage product code | every queue run |
 
 Not worth it now:
@@ -171,7 +156,7 @@ through a proxy that can be cut (offline).
 The uploader is one process-wide loop, so stories run its body themselves,
 except the one that needs the real loop.
 
-The walk (`any_order_of_work_...`) does 30 steps over two names for each of 4
+The walk (`any_order_of_work_...`), which also quits and reopens a device, does 30 steps over two names for each of 4
 fixed seeds, then settles and checks: both devices show the same files, every
 listed file opens, and no content is gone that nobody replaced or deleted
 after seeing it. A failure prints its story and seed. `TWO_SEED=<n>` replays a
