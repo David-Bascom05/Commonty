@@ -63,6 +63,10 @@ def owners(when):
     print(box.succeed("cd /data && find . -printf '%y %m %u:%g\\n' | sort | uniq -c"))
 
 
+def pieces():
+    return set(box.succeed("cd /data/storage && find o -path '*/pieces/*' -type f").split())
+
+
 def unreadable(when):
     # what the 0.46 service's user cannot open, asked of the kernel as that user
     out = box.succeed(
@@ -135,6 +139,7 @@ CUTS = {
 
 for name, (before, first) in CUTS.items():
     with subtest(f"power cut: {name}"):
+        held = pieces()
         script = box.succeed(f"sed -n 's/^ExecStartPre=+//p' {UNIT}").strip()
         lines = box.succeed(f"cat {script}").splitlines()
         sleep = box.succeed("readlink -f $(command -v sleep)").strip()
@@ -162,6 +167,8 @@ for name, (before, first) in CUTS.items():
         owners(f"0.46 after a cut: {name}")
         unreadable(f"0.46 after a cut: {name}")
         reads(f"0.46 after a cut: {name}")
+        gone = held - pieces()
+        note(f"0.46 after a cut: {name}: {len(gone)} of {len(held)} pieces gone from the disk")
         put(1, "cut")
 
 with subtest("forward"):
@@ -183,3 +190,5 @@ with subtest("forward again"):
     put(1, "again")
 
 print("\n".join(["REPORT"] + report))
+failed = [r for r in report if re.search(r"NOT|not taken|[1-9]\d* of \d+ pieces gone", r)]
+assert not failed, "\n".join(failed)
