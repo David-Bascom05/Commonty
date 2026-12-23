@@ -879,7 +879,7 @@ in
   };
   ci-image-ubuntu-slim = pkgs.callPackage ../core/ci/image.nix {
     configuration = ../core/ci/images/ubuntu.nix;
-    diskSize = 14336;
+    diskSize = 20480;
     name = "commonty-ci-ubuntu-slim";
   };
   # GitHub's full ubuntu-24.04, replayed from its lock (core/ci/images/ubuntu-full)

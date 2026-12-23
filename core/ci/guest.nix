@@ -6,13 +6,18 @@ let
   executor = pkgs.callPackage ./package.nix { };
   engine = pkgs.callPackage ./engine.nix { };
   programs = [ pkgs.git pkgs.bash pkgs.coreutils pkgs.findutils pkgs.gnugrep
-    pkgs.gnused pkgs.gawk pkgs.gnutar pkgs.gzip pkgs.nodejs pkgs.python3 pkgs.cacert ];
+    pkgs.gnused pkgs.gawk pkgs.gnutar pkgs.gzip pkgs.nodejs pkgs.python3 pkgs.cacert
+    # steps use the guest's own Nix and its store (an install action finds it
+    # there and installs none)
+    config.nix.package ];
 in {
   # an image whose jobs run in another root (images/ubuntu.nix) wraps the
   # engine to enter it, and puts that root's directories first in PATH
   options.commonty.ciGuest = {
     wrapEngine = lib.mkOption { type = lib.types.nullOr lib.types.path; default = null; };
     pathFirst = lib.mkOption { type = lib.types.listOf lib.types.str; default = [ ]; };
+    # the image's variables for the steps
+    env = lib.mkOption { type = lib.types.attrsOf lib.types.str; default = { }; };
   };
   config = {
   system.stateVersion = "26.05";
@@ -44,7 +49,10 @@ in {
     path = lib.concatStringsSep ":" (cfg.pathFirst ++ [ (lib.makeBinPath (programs ++ [ executor engine ])) ]);
     exporter = lib.getExe executor;
     artifacts = "/var/lib/commonty-ci/artifacts";
+    # through the daemon, which holds the store and the substituters
+    env = { NIX_REMOTE = "daemon"; } // cfg.env;
   };
+  nix.settings.experimental-features = [ "nix-command" "flakes" ];
   # the repository's cache disk, when the box attached one: made on first
   # use, absent for other jobs
   fileSystems."/var/cache/commonty" = {

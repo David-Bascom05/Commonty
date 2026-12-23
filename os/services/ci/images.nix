@@ -14,7 +14,7 @@ let
   known = {
     nixos = { attribute = "ci-image-nixos"; disk = 8; };
     commonty = { attribute = "ci-image-commonty"; disk = 12; };
-    ubuntu-slim = { attribute = "ci-image-ubuntu-slim"; disk = 14; };
+    ubuntu-slim = { attribute = "ci-image-ubuntu-slim"; disk = 20; };
     android = { attribute = "ci-image-android"; disk = 40; };
     # GitHub's full ubuntu-24.04 (core/ci/images/ubuntu-full): its layers,
     # the downloads it replays and one stage's work at a time
