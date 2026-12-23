@@ -1287,6 +1287,8 @@ pub fn run_box_names(
             let late = threshold(p.spare).saturating_mul(2);
             tasks.extend(p.tasks.iter().filter(|t| t.repairer != my_place && t.target != my_place && since(t.piece) >= late));
         }
+        // left to another box: short all the same, and said so
+        report.waiting += p.tasks.iter().filter(|t| !tasks.iter().any(|x| x.piece == t.piece)).count();
         // a box asked just now is no nearer: begun without the frames, a
         // rebuild ends between a piece and its record
         if !tasks.is_empty() && !h.frames.rebuild(frames_for(&st)) && (not_asked || h.frames.looked()) {

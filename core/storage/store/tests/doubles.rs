@@ -5,7 +5,7 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Signers;
-use commonty_storage::repair::{good_piece, run_box, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle};
+use commonty_storage::repair::{good_piece, missing, run_box, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle};
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
@@ -152,10 +152,32 @@ fn any_one_box_that_knows_the_rule_is_enough() {
         assert_eq!(w.holds(1), [1]);
         assert_eq!(w.round(&[3, 4]), 0, "once");
     }
-    // box 1 holds the double alone: the piece is not its own to place
+}
+
+// The one new box holds only the double, both others are of 0.46 (storage-mixed,
+// 2026-12-23). The room is on itself, where no box gets a lease: its own copy
+// counts as the piece, and the lost one goes to the box with the other copy
+#[test]
+fn the_box_with_the_double_is_enough_too() {
     let mut w = World::doubled();
+    w.away(2, 2 * URGENT_AFTER - 1);
+    assert_eq!(w.round(&[1]), 0, "the others' turn first");
     w.away(2, 2 * URGENT_AFTER);
-    assert_eq!(w.round(&[1]), 0);
+    assert_eq!(w.round(&[1]), 1);
+    assert_eq!((w.holds(0), w.holds(1), w.holds(2)), (vec![1, 4], vec![4], vec![3]));
+    assert_eq!(w.round(&[1, 3, 4]), 0, "once");
+    // any one more may go
+    for gone in [1, 3, 4] {
+        w.away(gone, 1);
+        assert!((0..3).filter(|i| !w.holds(*i).is_empty()).count() >= 2, "box {gone}");
+        w.back(gone);
+    }
+    // all back, nothing is lost by it
+    w.back(2);
+    for _ in 0..3 {
+        w.round(&[1, 2, 3, 4]);
+    }
+    assert!((0..3).all(|i| !w.holds(i).is_empty()));
 }
 
 // Two boxes that see different things: one does not reach the newest copy, so
@@ -173,5 +195,26 @@ fn boxes_that_see_different_things_never_rebuild_twice_or_drop() {
         }
         assert_eq!(rebuilt, 1, "{order:?}");
         assert_eq!((w.holds(0), w.holds(1), w.holds(2)), (vec![1, 4], vec![1], vec![3]), "{order:?}");
+    }
+}
+
+// A box that leaves a due piece to another says that it waits
+#[test]
+fn a_piece_left_to_another_box_is_waiting() {
+    let mut w = World::doubled();
+    w.away(2, URGENT_AFTER + 1);
+    let r = w.round_of(1, &w.c.fleet());
+    assert_eq!((r.rebuilt, r.waiting), (0, 1), "{r:?}");
+}
+
+// Behind the relay a box looks first at the stripes its own records say are
+// its to mend: with a double about, any holder's once the wait is twice over
+#[test]
+fn a_loss_beside_a_double_is_found_from_any_holders_records() {
+    let mut w = World::doubled();
+    w.away(2, 2 * URGENT_AFTER);
+    for me in [1u64, 3, 4] {
+        let m = missing(w.boxes[me as usize - 1].as_ref(), me, &w.owner, &|p| w.silent.get(&p).copied().unwrap_or(0), "", 10).unwrap();
+        assert_eq!((m.pieces, m.mine.len()), (1, 1), "box {me}");
     }
 }
