@@ -515,6 +515,20 @@ fn put(c: &Client, slots: &dyn Slots, o: &Opened, rec: &Mine) -> Result<Vec<u8>,
     Ok(sealed)
 }
 
+/// When each place's box was last added or taken off the account, and
+/// whether it is off it, by the records this device holds (none asked for)
+pub fn places_changed(c: &Client) -> std::collections::BTreeMap<u64, (u64, bool)> {
+    let mut out = std::collections::BTreeMap::new();
+    for k in kept(c) {
+        let Some(place) = place_of(c, &k.rec.box_name) else { continue };
+        let latest = out.entry(place).or_insert((k.rec.at, k.rec.removed));
+        if k.rec.at > latest.0 {
+            *latest = (k.rec.at, k.rec.removed);
+        }
+    }
+    out
+}
+
 fn place_of(c: &Client, id: &str) -> Option<u64> {
     c.cat.boxes.iter().find(|b| b.name == id).map(|b| b.place)
 }

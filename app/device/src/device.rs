@@ -361,6 +361,12 @@ impl Device {
         Ok(())
     }
 
+    /// Whether uploads are allowed, asked again once the users service answers
+    pub(crate) fn content_allowed_again(&self) {
+        let allowed = self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok();
+        self.content_ok.store(allowed, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// What an unlock waits for, and nothing on the boxes: the device key
     /// opened with the key store's own check (a TPM unseal, about 0.75 s on
     /// the admin's laptop), the files opened from this device, and
@@ -708,6 +714,7 @@ impl Device {
         self.privnet_turn(client);
         // boxes taken off the account: this owner's pieces move off them
         crate::boxes::settle(client);
+        crate::hooks::boxes_known(self, &crate::boxes::seen(client));
         if client.account().member(&me).is_some() {
             let left = leftover_keys(&self.storage_dir());
             if !left.is_empty() {

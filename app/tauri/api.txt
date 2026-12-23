@@ -136,6 +136,7 @@ crate::services::prelude: pub use commonty_app_photos::prelude::*
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
 crate::smoke: pub fn seen_status()
 crate::smoke: pub fn start()
+crate::tell: pub fn account(app: &tauri::AppHandle)
 crate::tell: pub fn changed(app: &tauri::AppHandle, services: &[&str])
 crate::tell: pub fn feed(app: &tauri::AppHandle, p: &Pending)
 crate::tell: pub fn online(app: &tauri::AppHandle, offline: bool)
