@@ -91,6 +91,15 @@ pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error> {
     Ok(Inspect { peers, changes: m.change_num })
 }
 
+/// One change made to a document, by whom and when: a place in its history
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Version {
+    pub peer: u64,
+    pub counter: i32,
+    // seconds since 1970, as the device that made it said
+    pub at: i64,
+}
+
 pub struct Doc {
     doc: LoroDoc,
     id: DocId,
@@ -113,6 +122,8 @@ fn new_loro(peer: u64) -> Result<LoroDoc, Error> {
     }
     d.config_text_style(styles);
     d.set_record_timestamp(true);
+    // every commit a change of its own, so history has a place for each edit
+    d.set_change_merge_interval(-1);
     Ok(d)
 }
 
@@ -137,7 +148,8 @@ impl Doc {
         self.peer
     }
 
-    fn own_counter(&self) -> i32 {
+    /// How many changes this device has made in the document, so far
+    pub fn own_counter(&self) -> i32 {
         self.doc.oplog_vv().get(&self.peer).copied().unwrap_or(0)
     }
 
@@ -157,6 +169,21 @@ impl Doc {
         let bytes = self.doc.export(ExportMode::updates_in_range(vec![span])).map_err(corrupt)?;
         self.taken = now;
         Ok(Some(bytes))
+    }
+
+    /// This device's changes from number `from` on, as one update, without
+    /// handing them out: the end of the range with the bytes, None when there
+    /// are none. A flush that failed asks again for the same range, and
+    /// several edits typed between two flushes go as one object
+    pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
+        self.commit();
+        let now = self.own_counter();
+        if now <= from {
+            return Ok(None);
+        }
+        let span = IdSpan::new(self.peer, from.max(0), now);
+        let bytes = self.doc.export(ExportMode::updates_in_range(vec![span])).map_err(corrupt)?;
+        Ok(Some((now, bytes)))
     }
 
     // takes another device's update; refused whole, with the document as it
@@ -241,6 +268,29 @@ impl Doc {
     }
 
     // undo and redo take back only this device's own edits
+    /// Every change the document has, newest first
+    pub fn history(&self) -> Result<Vec<Version>, Error> {
+        self.commit();
+        let tips: Vec<loro::ID> = self.doc.oplog_frontiers().iter().collect();
+        let mut out = vec![];
+        self.doc
+            .travel_change_ancestors(&tips, &mut |c| {
+                out.push(Version { peer: c.id.peer, counter: c.id.counter + c.len as i32 - 1, at: c.timestamp });
+                std::ops::ControlFlow::Continue(())
+            })
+            .map_err(corrupt)?;
+        out.sort_by(|a, b| b.at.cmp(&a.at).then(b.counter.cmp(&a.counter)));
+        Ok(out)
+    }
+
+    /// The page's blocks as they were after `v`
+    pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error> {
+        self.commit();
+        let past = self.doc.fork_at(&loro::Frontiers::from(loro::ID::new(v.peer, v.counter))).map_err(corrupt)?;
+        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, undo: None, waiting: false };
+        Ok(d.blocks())
+    }
+
     pub fn undo(&mut self) -> Result<bool, Error> {
         self.commit();
         self.undo_manager().undo().map_err(corrupt)

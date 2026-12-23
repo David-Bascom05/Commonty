@@ -27,6 +27,10 @@ impl Backoff {
         Backoff::default()
     }
 
+    pub const fn new_const() -> Backoff {
+        Backoff { st: Mutex::new(State { fails: 0, until: 0 }) }
+    }
+
     // seconds still to wait at `now`, if any
     pub fn waiting(&self, now: u64) -> Option<u64> {
         let st = self.st.lock().unwrap_or_else(|e| e.into_inner());

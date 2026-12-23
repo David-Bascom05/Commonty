@@ -4,12 +4,25 @@ pub use upload::{Prepared, Upload};
 #[path = "direct.rs"]
 mod direct;
 pub use direct::{Cached, Direct};
+
+#[path = "missing.rs"]
+mod missing;
+pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
+#[path = "arrival.rs"]
+mod arrival;
+pub use arrival::Read as FileRead;
 #[path = "recovery_client.rs"]
 mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
+#[path = "based.rs"]
+mod based;
+#[path = "last_word.rs"]
+mod last_word;
+pub use based::safe_name;
+use based::Base;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -24,6 +37,7 @@ use crate::crypto::{self, chunk_id, random_bytes, seal};
 use crate::erasure;
 use crate::health::{Health, HEALTH};
 use crate::inbox;
+use crate::kept;
 use crate::keys::{
     fingerprint_bytes, seal_to, show_fingerprint, DeviceKey, FileDeviceKey, GenKeys, Key,
     KeySigner, Keys, Ring, Signers,
@@ -67,7 +81,12 @@ pub use commonty_storage_core::history::LARGE_FILE;
 // how long a pin holds if its save never finishes (a crash)
 pub const PIN_FOR: u64 = 86_400;
 // the log is folded into a fresh catalog once it grows past this
-pub const LOG_LIMIT: u64 = 8 * 1024 * 1024;
+pub const LOG_LIMIT: u64 = 32 * 1024 * 1024;
+// Each save logs its open bundle's whole record, so a bundle takes so many
+// chunks at most; far fewer once that many wait to be sent (an import), where
+// the records of every save add up to the log's size
+const BUNDLE_CHUNKS: usize = 1024;
+const IMPORT_CHUNKS: usize = 192;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
@@ -103,7 +122,9 @@ pub struct FlushReport {
 // the device's own version counter at its last recovery commit from a
 // flush, and how it went: "ok" (protected), "best-effort <time>" or
 // "failed <time>"
-const FLUSH_COMMITTED: &str = "recovery-flush-seq";
+// there while something saved here is not yet sent (writes.rs)
+const UNSENT: &str = "unsent";
+pub(crate) const FLUSH_COMMITTED: &str = "recovery-flush-seq";
 
 #[derive(Clone, Debug, Default)]
 pub struct SyncReport {
@@ -123,7 +144,11 @@ pub struct SyncReport {
 pub struct Taken {
     pub report: SyncReport,
     listed: HashMap<u64, Vec<String>>,
+    // catalogs of devices taken off the account, taken in: (device, place)
+    left: Vec<(u64, u64)>,
     done: bool,
+    // the flush's second part, still to do
+    rest: Option<(FlushReport, std::time::Instant)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -271,7 +296,40 @@ const CONFIRMED: &str = "account-confirmed";
 // devices taken out as hostile, one key a line (Client::note_hostile)
 const HOSTILE: &str = "hostile-devices";
 
+/// What a client is told of the fleet. It is needed to make a client with a
+/// device key, so the app cannot forget it: without the storage Worker's key
+/// the client believes no word on where boxes are, and every box is one home.
+/// The key is kept beside the catalog; a service that moves to a new one is
+/// followed by giving the new one (the app's comes with each release).
+#[derive(Clone, Copy, Debug)]
+pub struct FleetConfig {
+    /// the storage Worker's public key (fleet.json `storageWorkerKey`)
+    pub worker_key: Option<[u8; 32]>,
+    /// a save is stored as best it can be and protected after, never refused
+    /// for want of protection
+    pub store_first: bool,
+}
+
+impl FleetConfig {
+    /// The command line and tests: the key is given by hand
+    /// (`set_worker_key`), and a protected account's save waits for its homes
+    pub const TOOL: FleetConfig = FleetConfig { worker_key: None, store_first: false };
+
+    pub fn app(worker_key: Option<[u8; 32]>) -> FleetConfig {
+        FleetConfig { worker_key, store_first: true }
+    }
+}
+
 pub struct Client {
+    // told of every save (writes.rs); shared with read copies
+    writes: Arc<crate::writes::Writes>,
+    // bundles looked for under another ratio in vain, not looked for again
+    // until a sync takes something in or other boxes answer; and the boxes
+    // that answered the last one. Shared with the read copies
+    in_vain: Arc<Mutex<HashSet<Hash>>>,
+    reached: Vec<u64>,
+    // what another device saved and is still on its way (arrival.rs)
+    coming: Arc<arrival::Coming>,
     dir: PathBuf,
     // this device's own key pair: it signs records and requests, and opens
     // the generations sealed to it
@@ -304,14 +362,17 @@ pub struct Client {
     // marks): a sync with nothing new writes and reads no catalog
     told: HashMap<u64, (String, u64)>,
     taken: HashMap<u64, String>,
+    // when the catalog of a device taken off the account was first seen on a
+    // place (last_word.rs)
+    left_seen: HashMap<(u64, u64), u64>,
     health_told: Mutex<Option<(HealthSaid, u64)>>,
     // the catalog as last on the disk, its times places answered aside
     // (`quiet_hash`): a sync that changed only those times does not save
     saved: Option<[u8; 32]>,
-    // a sync took in what the catalog on the disk does not hold yet
-    // (`sync_take`, before `sync_finish`): the next commit saves the whole
-    // catalog, flushed, not a log record on the older one
-    unsaved_intake: bool,
+    // the catalog and the log on the disk do not hold all of this one (a sync
+    // took something in, `sync_take`; a write failed): the next commit saves
+    // the whole catalog, flushed, not a log record on the older one
+    unsaved: bool,
     // the account may only read (closed, or banned with downloads left):
     // the boxes refuse this device's catalog, so a sync takes the others' in
     // without it (nothing is cleaned up for such an account, so nothing
@@ -321,6 +382,10 @@ pub struct Client {
     // rest; it is sealed to the device key in `local-key`
     local: Option<Key>,
     recovery_revalidation_failed: bool,
+    // the commit under way moving stored pieces to other homes: when it
+    // began, and whether it left some for the next one
+    respread_began: Option<std::time::Instant>,
+    respread_left: bool,
     recovery_facts: Mutex<recovery_client::RecoveryFacts>,
     recovery_metadata_gc:Mutex<Option<std::fs::ReadDir>>,
     recovery_admission: Option<(String, Topology)>,
@@ -343,6 +408,9 @@ pub struct Client {
     // the Worker's public key, kept beside the catalog: only receipts it
     // signed count as rebuilds this device has seen
     pub worker_key: Option<[u8; 32]>,
+    // the app's client (FleetConfig::app): a save is stored wherever it can be and
+    // protected after (commit_recovery), never refused for want of it
+    pub(crate) store_first: bool,
     // where boxes are, as the Worker signed it and the owner named homes
     // (locate.rs), kept beside the catalog
     seen: Vec<locate::Seen>,
@@ -357,6 +425,9 @@ pub struct Client {
     // and says there is more (the app's client goes back to the window
     // between turns); None uploads everything
     pub flush_budget: Option<std::time::Duration>,
+    // saves of the inbox that could not be taken in: when each is tried
+    // again, and how often it was (take_inbox)
+    held_saves: BTreeMap<String, (u64, u32)>,
     // sealed bundles go up by `take_upload` and its steps (the app's
     // uploader), never inside a flush, so a sync holds the client briefly
     pub upload_elsewhere: bool,
@@ -390,6 +461,10 @@ pub struct Client {
     // decrypts nothing more (checked before every chunk is opened), whoever
     // still holds it
     pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>,
+    // this program's hold on `dir` (folder.rs); a read copy has none. The last
+    // field, so the last to go: all else of the client is gone before another
+    // program may open the folder
+    folder: Option<crate::folder::Folder>,
 }
 
 // what a revoked read copy hands out for the generations' keys: none
@@ -719,8 +794,10 @@ impl Client {
         device_name: &str,
         keys: &Keys,
         device: Arc<dyn DeviceKey>,
+        fleet: FleetConfig,
     ) -> Result<Client, Error> {
-        let c=Self::init_generated_with(dir,device_name,keys,device)?;
+        let mut c=Self::init_generated_with(dir,device_name,keys,device)?;
+        c.join_fleet(fleet)?;
         Ok(c)
     }
 
@@ -755,7 +832,7 @@ impl Client {
         device: Arc<dyn DeviceKey>,
     ) -> Result<Client, Error> {
         let owner = keys.owner();
-        Client::create_with_for(dir, device_name, keys, device, owner)
+        Client::create_with_for(dir, device_name, keys, device, owner, FleetConfig::TOOL)
     }
 
     // ... of the account named `owner` (create_for)
@@ -765,6 +842,7 @@ impl Client {
         keys: Keys,
         device: Arc<dyn DeviceKey>,
         owner: Key,
+        fleet: FleetConfig,
     ) -> Result<Client, Error> {
         let mut c = Client::make_held(dir, device_name, owner, device)?;
         if owner == keys.owner() {
@@ -773,6 +851,7 @@ impl Client {
         c.root = Some(keys);
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         c.save()?;
+        c.join_fleet(fleet)?;
         Ok(c)
     }
 
@@ -789,6 +868,11 @@ impl Client {
             )));
         }
         private_dir(dir)?;
+        let folder = crate::folder::hold(dir)?;
+        // another program may have set it up while this one asked
+        if set_up(dir) {
+            return Err(Error::Refused(format!("{} is already set up", dir.display())));
+        }
         private_dir(&dir.join("cache"))?;
         let local = local_key(dir, device.as_ref())?;
         let mut cat = Catalog {
@@ -798,6 +882,7 @@ impl Client {
         };
         cat.devices.insert(cat.device, device_name.to_string());
         let mut c = Client::bare(dir, device, owner, cat);
+        c.folder = Some(folder);
         c.held = true;
         c.local = Some(local);
         Ok(c)
@@ -812,6 +897,11 @@ impl Client {
         }
         // only the owner may look inside: made private before any key exists
         private_dir(dir)?;
+        let folder = crate::folder::hold(dir)?;
+        // another program may have set it up while this one asked
+        if set_up(dir) {
+            return Err(Error::Refused(format!("{} is already set up", dir.display())));
+        }
         private_dir(&dir.join("cache"))?;
         let device = device_key(dir)?;
         let mut cat = Catalog {
@@ -820,16 +910,25 @@ impl Client {
             ..Catalog::default()
         };
         cat.devices.insert(cat.device, device_name.to_string());
-        Ok(Client::bare(dir, device, owner, cat))
+        let mut c = Client::bare(dir, device, owner, cat);
+        c.folder = Some(folder);
+        Ok(c)
     }
 
     fn bare(dir: &Path, device: Arc<dyn DeviceKey>, owner: Key, cat: Catalog) -> Client {
         Client {
+            writes: Default::default(),
+            in_vain: Default::default(),
+            reached: Vec::new(),
+            coming: Default::default(),
             recovery_revalidation_failed: false,
+            respread_began: None,
+            respread_left: false,
             recovery_admission: None,
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc:Mutex::new(None),
             dir: dir.to_path_buf(),
+            folder: None,
             arbiter: Arc::new(local_arbiter(&[0; 32])),
             device,
             ring: Ring::default(),
@@ -842,9 +941,10 @@ impl Client {
             checkpoint_caps: HashMap::new(),
             told: HashMap::new(),
             taken: HashMap::new(),
+            left_seen: HashMap::new(),
             health_told: Mutex::new(None),
             saved: None,
-            unsaved_intake: false,
+            unsaved: false,
             reading_only: false,
             local: None,
             cat: cat.into(),
@@ -863,6 +963,7 @@ impl Client {
             ranker: Arc::new(Flat),
             throttle: Arc::new(repair::Throttle::new(0)),
             worker_key: None,
+            store_first: false,
             seen: Vec::new(),
             named: Vec::new(),
             observed: Default::default(),
@@ -870,6 +971,7 @@ impl Client {
             drained: BTreeMap::new(),
             account_service: None,
             flush_budget: None,
+            held_saves: BTreeMap::new(),
             upload_elsewhere: false,
         }
     }
@@ -907,16 +1009,55 @@ impl Client {
     }
 
     // What was saved while locked, opened and saved as any file; each item
-    // goes once its save is in the catalog. How many were taken.
+    // goes once its save is in the catalog. How many were taken. One that
+    // cannot be opened or saved is kept, marked (inbox::hold), and tried again
+    // later; those after it are still taken. Only the device's own trouble (a
+    // full disk) ends the round: the next would fare no better
     pub fn take_inbox(&mut self) -> Result<usize, Error> {
         let mut n = 0;
+        inbox::set_apart(&self.dir)?;
         for name in inbox::items(&self.dir)? {
-            let at = self.dir.join(inbox::INBOX).join(&name);
-            let (path, data) = inbox::open_item(&self.ring, &fs::read(&at)?)?;
-            self.put(&path, &data)?;
-            self.save()?;
-            fs::remove_file(&at)?;
-            n += 1;
+            if self.held_saves.get(&name).is_some_and(|(next, _)| self.now() < *next) {
+                continue;
+            }
+            let at = inbox::at(&self.dir, &name);
+            let sealed = match fs::read(&at) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                r => r.map_err(Error::from),
+            };
+            let taken = match sealed.and_then(|b| inbox::open_item(&self.ring, &b)).and_then(|(path, data)| Ok((clean_path(&path)?, data))) {
+                Ok((path, data)) => {
+                    // a held one is out of its turn: what was saved there
+                    // since stays the current one, and this goes beside it,
+                    // dated when it was made (the newest date has the name)
+                    let made = inbox::saved_at(&name);
+                    let base = match self.heads_of(&path).first() {
+                        Some(h) if inbox::is_held(&name) && h.time >= made => Base::Late(made.min(h.time.saturating_sub(1))),
+                        _ => Base::Head,
+                    };
+                    match self.put_at(path, &data, base) {
+                        Err(Error::Io(e)) => return Err(e.into()),
+                        done => done,
+                    }
+                }
+                Err(e) => Err(e),
+            };
+            match taken {
+                Ok(_) => {
+                    self.save()?;
+                    fs::remove_file(&at)?;
+                    self.held_saves.remove(&name);
+                    n += 1;
+                }
+                Err(e) => {
+                    eprintln!("a save kept on this device, not taken in: {e}");
+                    // tried again at the next unlock, and until then after a
+                    // minute, doubling to six hours
+                    let tries = self.held_saves.get(&name).map_or(0, |(_, t)| *t);
+                    let next = self.now().saturating_add((60u64 << tries.min(9)).min(6 * 3600));
+                    self.held_saves.insert(inbox::hold(&self.dir, &name)?, (next, tries.saturating_add(1)));
+                }
+            }
         }
         Ok(n)
     }
@@ -933,6 +1074,7 @@ impl Client {
     }
 
     pub fn open(dir: &Path) -> Result<Client, Error> {
+        let folder = crate::folder::hold(dir)?;
         let device = device_key(dir)?;
         let pending = read_key(dir, "recovery-pending")?.map(Keys::from_master);
         let legacy = read_key(dir, "key")?;
@@ -958,6 +1100,7 @@ impl Client {
             )));
         };
         let mut c = Client::bare(dir, device, account.owner, cat);
+        c.folder = Some(folder);
         c.account = account;
         c.ring = ring;
         c.root = root;
@@ -976,7 +1119,8 @@ impl Client {
     // lists this device, which the first sync that reaches a box does with a
     // link the recovery key signs (refresh_account); after that the file is
     // never read again, and the owner removes it.
-    pub fn open_with(dir: &Path, device: Arc<dyn DeviceKey>) -> Result<Client, Error> {
+    pub fn open_with(dir: &Path, device: Arc<dyn DeviceKey>, fleet: FleetConfig) -> Result<Client, Error> {
+        let folder = crate::folder::hold(dir)?;
         let local = local_key(dir, device.as_ref())?;
         let raw = fs::read(dir.join("catalog"))?;
         // a plain catalog (from before, or the storage command) is sealed
@@ -1035,6 +1179,7 @@ impl Client {
             )),
         };
         let mut c = Client::bare(dir, device, account.owner, cat);
+        c.folder = Some(folder);
         c.held = true;
         c.local = Some(local);
         c.account = account;
@@ -1048,6 +1193,7 @@ impl Client {
         if !sealed {
             c.save()?;
         }
+        c.join_fleet(fleet)?;
         Ok(c)
     }
 
@@ -1057,6 +1203,7 @@ impl Client {
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         let dir = c.dir.clone();
         let dir = dir.as_path();
+        c.find_coming();
         c.worker_key = fs::read(dir.join("worker-key"))
             .ok()
             .and_then(|b| b.try_into().ok());
@@ -1084,37 +1231,45 @@ impl Client {
         if let Some(observed) = fs::read(dir.join("homes")).ok().and_then(|b| decode_homes(&b)) {
             c.observed = observed;
         }
-        // the saves since the catalog was last written whole
-        let log = fs::read(dir.join("log")).unwrap_or_default();
+        // the saves since the catalog was last written whole. One that
+        // cannot be read now stops the opening, and is left as it is
+        let log = kept::read(&dir.join("log"))?.unwrap_or_default();
         let local = c.local.filter(|_| sealed);
         let snapshot = c.cat.snapshot;
         let open = move |p: &[u8]| -> Option<Vec<u8>> {
             crypto::open(&local?, &log_aad(snapshot), p).ok()
         };
-        let (records, valid) = read_log_with(
+        let read = read_log_with(
             &log,
             snapshot,
             local
                 .is_some()
                 .then_some(&open as &crate::catalog::OpenRecord),
-        );
-        for r in records {
+        )?;
+        for r in read.records {
             for e in r {
                 c.cat.apply(e);
             }
         }
-        if valid == 0 || !log.starts_with(&log_header(c.cat.snapshot)) {
+        if read.damaged {
+            // what does not read is kept beside it, and every save that
+            // does goes into a catalog written whole
+            let aside = kept::set_aside(&dir.join("log"), &log)?;
+            eprintln!("storage: the log of saves is damaged, kept as {}", aside.display());
+            c.place_again()?;
+        }
+        if read.damaged || read.whole == 0 || !log.starts_with(&log_header(c.cat.snapshot)) {
             // no log, or one in the format before generations: written anew
             c.save()?;
         } else {
-            if log.len() > valid {
+            if log.len() > read.whole {
                 // a record a crash cut short: never applied, so dropped
                 OpenOptions::new()
                     .write(true)
                     .open(dir.join("log"))?
-                    .set_len(valid as u64)?;
+                    .set_len(read.whole as u64)?;
             }
-            c.log_len = valid as u64;
+            c.log_len = read.whole as u64;
             c.saved = Some(quiet_hash(&c.cat));
         }
         for b in c.cat.boxes.clone() {
@@ -1476,7 +1631,7 @@ impl Client {
     // lists it; the local latch already keeps this device protected, and
     // every sync gives the marked chain to the boxes again
     pub(crate) fn mark_account_protected(&mut self) -> Result<(), Error> {
-        if self.account.protected() || self.account.member(&self.device.public()).is_none() {
+        if !crate::protection::ON || self.account.protected() || self.account.member(&self.device.public()).is_none() {
             return Ok(());
         }
         self.account.mark_protected(self.device.as_ref())?;
@@ -1660,6 +1815,10 @@ impl Client {
             .find(|m| m.id == d)
             .cloned()
             .ok_or_else(|| Error::NotFound(format!("{name} among the account's devices")))?;
+        // what it told the boxes until now is the account's (last_word.rs)
+        let mut read = BTreeSet::new();
+        let places: Vec<u64> = self.stores.keys().copied().collect();
+        self.take_last_catalog(d, &places, &mut read)?;
         let (g, old) = self.ring.current();
         let (g, old) = (g, old.clone());
         let secret: Key = random_bytes()?;
@@ -1689,15 +1848,13 @@ impl Client {
         }
         self.ring.gens.insert(g + 1, new);
         self.save_keys()?;
+        // and what it told meanwhile, where it is refused from now on. A box
+        // that does not have the removal keeps its catalog for a later sync
+        let places = self.places_without(d);
+        self.take_last_catalog(d, &places, &mut read)?;
         self.cat.retired.insert(d);
-        for s in self.stores.values() {
-            let _ = s.delete(&format!("index/{d:016x}"));
-            let marks = format!("{d:016x}.");
-            for n in s.list("index/").unwrap_or_default() {
-                if n.strip_prefix(MARKS).is_some_and(|x| x.starts_with(&marks)) {
-                    let _ = s.delete(&n);
-                }
-            }
+        for place in places {
+            self.delete_catalog(d, place);
         }
         // sealed again under the new generation at the next sync, everywhere
         self.told.clear();
@@ -2130,33 +2287,26 @@ impl Client {
             .map(|id| self.cat.bundles.get(id).map_or(cur, |b| b.gen))
             .collect();
         let live = self.live_chunks();
-        let mut done = Vec::new();
-        let mut moved = Vec::new();
+        let mut moving = Vec::new();
         while let Some(i) = next_rewrite(&gens, cur) {
             gens[i] = cur;
             let Some(b) = self.cat.bundles.get(&ids[i]).cloned() else {
                 continue;
             };
             let (_, here) = self.fate_of(&b, &live);
-            self.pin(&here);
-            for id in &here {
-                self.move_chunk(id, true)?;
-                moved.push(*id);
-            }
-            done.push(b.id);
+            moving.push((b.id, here));
         }
-        if done.is_empty() {
+        if moving.is_empty() {
             return Ok(0);
         }
-        self.flush()?;
-        self.unpin(&moved);
+        let done = self.move_chunks(&moving, true)?;
         let live = self.live_chunks();
         let me = self.cat.device;
         for id in &done {
             let Some(b) = self.cat.bundles.get(id).cloned() else {
                 continue;
             };
-            if self.fate_of(&b, &live).0 == BundleFate::Delete {
+            if self.fate_of(&b, &live).0 == BundleFate::Delete && self.stored_elsewhere(&b, &live) {
                 self.cat.condemned.entry(*id).or_default().insert(me);
             }
         }
@@ -2183,6 +2333,17 @@ impl Client {
         code: &str,
         mailbox: Option<Arc<dyn PieceStore>>,
     ) -> Result<Approved, Error> {
+        self.approve_only(code, mailbox, None)
+    }
+
+    // The same, taking only the request of the key the person was shown: one
+    // put in its place afterwards is refused (adding.rs)
+    pub fn approve_only(
+        &mut self,
+        code: &str,
+        mailbox: Option<Arc<dyn PieceStore>>,
+        only: Option<Key>,
+    ) -> Result<Approved, Error> {
         let secret = parse_join_code(code)?;
         self.refresh_account()?;
         let tag = join_key(&secret, JOIN_TAG);
@@ -2204,6 +2365,11 @@ impl Client {
                 if !req.mac_ok(&secret) {
                     return Err(Error::Tampered(
                         "the join request was changed on its way: approve nothing, ask again",
+                    ));
+                }
+                if only.is_some_and(|k| k != req.sign) {
+                    return Err(Error::Tampered(
+                        "another device's request took the place of the one you saw: approve nothing, show a new code",
                     ));
                 }
                 // a key once removed from the account never comes back: an
@@ -2335,6 +2501,11 @@ impl Client {
     /// it, since it is dropped when the client comes back
     pub fn read_copy(&self) -> Client {
         Client {
+            writes: self.writes.clone(),
+            in_vain: self.in_vain.clone(),
+            reached: self.reached.clone(),
+            coming: self.coming.clone(),
+            folder: None,
             dir: self.dir.clone(),
             device: self.device.clone(),
             ring: self.ring.clone(),
@@ -2347,12 +2518,15 @@ impl Client {
             checkpoint_caps: self.checkpoint_caps.clone(),
             told: self.told.clone(),
             taken: self.taken.clone(),
+            left_seen: self.left_seen.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
             saved: self.saved,
-            unsaved_intake: self.unsaved_intake,
+            unsaved: self.unsaved,
             reading_only: true,
             // a read copy commits no recovery and keeps no admission of its own
             recovery_revalidation_failed: self.recovery_revalidation_failed,
+            respread_began: None,
+            respread_left: false,
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc: Mutex::new(None),
             recovery_admission: None,
@@ -2367,10 +2541,12 @@ impl Client {
             faults: self.faults.clone(),
             arbiter: self.arbiter.clone(),
             worker_key: self.worker_key,
+            store_first: self.store_first,
             seen: self.seen.clone(),
             named: self.named.clone(),
             account_service: self.account_service.clone(),
             flush_budget: self.flush_budget,
+            held_saves: BTreeMap::new(),
             upload_elsewhere: true,
             own_home: self.own_home.clone(),
             drained: self.drained.clone(),
@@ -2423,7 +2599,8 @@ impl Client {
             return Err(Error::Refused("a read copy writes nothing".into()));
         }
         self.pending.clear();
-        self.unsaved_intake = false;
+        // until all of it is on the disk
+        self.unsaved = true;
         self.cat.snapshot += 1;
         let plain = self.cat.encode(false);
         let bytes = match &self.local {
@@ -2455,14 +2632,38 @@ impl Client {
         let _ = new;
         self.log_len = head.len() as u64;
         self.saved = Some(quiet_hash(&self.cat));
+        self.unsaved = false;
         Ok(())
+    }
+
+    /// When the log of saves here was last found damaged (seconds): some of
+    /// the newest saves may be missing
+    pub fn damaged_at(&self) -> Option<u64> {
+        let names = match fs::read_dir(&self.dir) {
+            Ok(n) => n.flatten(),
+            Err(e) => {
+                eprintln!("storage: {}: {e}", self.dir.display());
+                return None;
+            }
+        };
+        names
+            .filter(|e| e.file_name().to_string_lossy().starts_with("log.unreadable-"))
+            .filter_map(|e| e.metadata().ok()?.modified().ok())
+            .max()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
     }
 
     // One save's changes as one log record: written, flushed to disk, done.
     // A crash part way leaves a record that fails its checksum on reopening.
     fn commit_log(&mut self) -> Result<(), Error> {
+        // noted before it is on the disk: a change kept is never forgotten
+        self.note_write()?;
         let entries = std::mem::take(&mut self.pending);
-        if self.log_len == 0 || self.log_len > LOG_LIMIT || self.unsaved_intake {
+        // a record is added to a log that ends with a whole one: until this
+        // one is on the disk, the next save writes the catalog whole
+        let whole = std::mem::replace(&mut self.unsaved, true);
+        if whole || self.log_len == 0 || self.log_len > LOG_LIMIT {
             return self.save();
         }
         let rec = match &self.local {
@@ -2483,7 +2684,98 @@ impl Client {
         step(self.faults.as_deref())?;
         f.sync_all()?;
         self.log_len += rec.len() as u64;
+        self.unsaved = false;
         Ok(())
+    }
+
+    // What is in memory on the disk too, before it is answered from
+    fn settle(&mut self) -> Result<(), Error> {
+        if self.unsaved || !self.pending.is_empty() {
+            self.commit_log()?;
+        }
+        Ok(())
+    }
+
+    fn note_write(&self) -> Result<(), Error> {
+        if !self.dir.join(UNSENT).exists() {
+            atomic_write(&self.dir, UNSENT, b"1", None)?;
+        }
+        self.writes.note();
+        Ok(())
+    }
+
+    /// Where saves are noted (writes.rs): what the app's sender waits on
+    pub fn writes(&self) -> Arc<crate::writes::Writes> {
+        self.writes.clone()
+    }
+
+    /// Whether something saved here is not yet on the boxes and told to the
+    /// other devices
+    /// Asks the app's sender for a send, as a write does, also for what no
+    /// write was noted for (chunks put ahead of their record)
+    pub fn ask_send(&mut self) -> Result<(), Error> {
+        self.note_write()
+    }
+
+    pub fn unsent(&self) -> bool {
+        self.dir.join(UNSENT).exists() || self.waiting_uploads() > 0
+    }
+
+    /// Whether anything of this account is on the boxes yet
+    pub fn stored_any(&self) -> bool {
+        self.cat.bundles.values().any(|b| b.state == BundleState::Stored)
+    }
+
+    /// The first step of a send (the app's sender): what was saved goes into
+    /// bundles closed for upload
+    pub fn seal_open(&mut self) -> Result<(), Error> {
+        let mut any = false;
+        for b in self.cat.bundles.values_mut() {
+            if b.state == BundleState::Open && b.len > 0 {
+                b.state = BundleState::Sealed;
+                any = true;
+            }
+        }
+        if any {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// The step of a send that tells: this device's catalog to every place,
+    /// which signals the other devices (during a long upload too: what is not
+    /// up yet reads as on its way there, arrival.rs). `count`:
+    /// `Writes::now` when the send began. True when a place has it and what
+    /// was written by then is sent; false to try again
+    pub fn send_catalog(&mut self, count: u64) -> Result<bool, Error> {
+        if self.copy || self.reading_only {
+            return Ok(false);
+        }
+        if self.unsaved {
+            self.save()?;
+        }
+        let mine = format!("index/{:016x}", self.cat.device);
+        let mut listed = HashMap::new();
+        for (place, s) in &self.stores {
+            if let Ok(names) = s.list("index/") {
+                if !names.contains(&mine) {
+                    self.told.remove(place);
+                }
+                listed.insert(*place, names);
+            }
+        }
+        let key = self.change_key();
+        if self.tell(&key, &listed)? == 0 {
+            return Ok(false);
+        }
+        let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed);
+        if all_up && self.writes.sent(count) {
+            match fs::remove_file(self.dir.join(UNSENT)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(true)
     }
 
     fn rebuild_parents(&mut self) {
@@ -2670,8 +2962,26 @@ impl Client {
         if homes != self.observed {
             atomic_write(&self.dir, "homes", &encode_homes(&homes), None)?;
             self.observed = homes;
+            // what the last commit found no longer holds: the next flush
+            // commits again, though nothing of this device's own changed.
+            // Homes heard for the first time count: a commit made without
+            // them may not survive the loss of one house. Not on a device
+            // that saved nothing: it has nothing to protect, and that commit
+            // reads everything stored back while someone waits for the sync
+            if self.cat.seq == 0 {
+                return Ok(());
+            }
+            self.commit_again()?;
         }
         Ok(())
+    }
+
+    // The next flush commits recovery, whatever the last commit found
+    fn commit_again(&self) -> Result<(), Error> {
+        match fs::remove_file(self.dir.join(FLUSH_COMMITTED)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     // the opaque label for this owner's own name of a home (homes::label),
@@ -2698,7 +3008,7 @@ impl Client {
                 .map(|b| (b.place, (b.region.clone(), b.home.clone())))
                 .collect();
         };
-        let known = locate::locate(&self.seen, &self.named, &worker, &self.account.signers());
+        let known = locate::locate(&self.seen, &self.named, &worker, &self.account.signers(), &self.observed);
         self.cat
             .boxes
             .iter()
@@ -3040,7 +3350,10 @@ impl Client {
     // Saving
 
     pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error> {
-        let path = clean_path(path)?;
+        self.put_at(clean_path(path)?, data, Base::Head)
+    }
+
+    fn put_at(&mut self, path: String, data: &[u8], base: Base) -> Result<VersionId, Error> {
         let cuts = pipeline::cut(data);
         let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
         // pinned before the dedup check: cleanup cannot take a chunk this save reuses
@@ -3050,14 +3363,17 @@ impl Client {
             pipeline::prepare(data, &cuts, &ids, &known)?
         };
         let refs = self.append_chunks(prepared)?;
-        let v = self.commit(&path, refs, data.len() as u64, false);
+        let v = self.commit_on(&path, refs, data.len() as u64, false, base);
         self.unpin(&ids);
         v
     }
 
     // a reader is taken in segments, so a file larger than memory can be saved
-    pub fn put_reader(&mut self, path: &str, mut reader: impl Read) -> Result<VersionId, Error> {
-        let path = clean_path(path)?;
+    pub fn put_reader(&mut self, path: &str, reader: impl Read) -> Result<VersionId, Error> {
+        self.put_reader_at(clean_path(path)?, reader, Base::Head)
+    }
+
+    fn put_reader_at(&mut self, path: String, mut reader: impl Read, base: Base) -> Result<VersionId, Error> {
         let mut refs = Vec::new();
         let mut size = 0u64;
         let mut pinned = Vec::new();
@@ -3089,7 +3405,7 @@ impl Client {
                 break;
             }
         }
-        let v = self.commit(&path, refs, size, false);
+        let v = self.commit_on(&path, refs, size, false, base);
         self.unpin(&pinned);
         v
     }
@@ -3157,6 +3473,40 @@ impl Client {
         Ok(id)
     }
 
+    // After a record of the log was lost: the chunks later records name in a
+    // bundle that record began, or went on with, have no place in the
+    // catalog. Their bytes are in the bundle's file, and are put into a new
+    // bundle. Those bundles take nothing more: their files hold bytes past
+    // what is known of them
+    fn place_again(&mut self) -> Result<(), Error> {
+        let known: HashSet<(Hash, Hash)> = self.cat.bundles.values().flat_map(|b| b.chunks.iter().map(|r| (b.id, r.id))).collect();
+        let lost: Vec<(Hash, ChunkLoc)> = self.cat.chunks.iter().filter(|(id, l)| !known.contains(&(l.bundle, **id))).map(|(id, l)| (*id, *l)).collect();
+        let mut again = Vec::new();
+        for (id, loc) in lost {
+            self.cat.chunks.remove(&id);
+            // one that does not open is another device's to give
+            match self.sealed_here(&id, &loc) {
+                Some(sealed) => again.push(pipeline::Prepared { id, len: loc.plain as usize, sealed: Some(sealed), key: loc.key }),
+                None => eprintln!("storage: chunk {} went with the damaged record", hex(&id[..6])),
+            }
+        }
+        for b in self.cat.bundles.values_mut().filter(|b| b.state == BundleState::Open && b.len > 0) {
+            b.state = BundleState::Sealed;
+        }
+        self.append_chunks(again).map(|_| ())
+    }
+
+    // a chunk's sealed bytes from this device's bundle file, if they are that chunk
+    fn sealed_here(&self, id: &Hash, loc: &ChunkLoc) -> Option<Vec<u8>> {
+        let mut f = File::open(self.cache_path(&loc.bundle)).ok()?;
+        f.seek(SeekFrom::Start(loc.offset)).ok()?;
+        let mut sealed = vec![0u8; loc.sealed as usize];
+        f.read_exact(&mut sealed).ok()?;
+        let (mut opened, mut out) = (sealed.clone(), vec![0u8; loc.plain as usize]);
+        crypto::open_chunk(&loc.key?, self.ring.naming(), id, &mut opened, &mut out).ok()?;
+        Some(sealed)
+    }
+
     // what this owner keeps: every bundle's sealed bytes, sent or not
     pub fn kept_bytes(&self) -> u64 {
         self.cat.bundles.values().fold(0u64, |t, b| t.saturating_add(b.len))
@@ -3169,38 +3519,74 @@ impl Client {
                 .filter(|p| !self.has_chunk(&p.id))
                 .filter_map(|p| p.sealed.as_ref().map(|s| s.len() as u64))
                 .fold(0u64, |t, n| t.saturating_add(n));
-            if self.kept_bytes().saturating_add(adding) > limit {
+            if adding > 0 && self.kept_bytes().saturating_add(adding) > limit {
                 return Err(Error::Refused("this account's storage allowance is full".into()));
             }
         }
-        let mut refs = Vec::with_capacity(prepared.len());
-        let mut file: Option<(Hash, File)> = None;
-        let mut touched: Vec<File> = Vec::new();
-        let mut bundles_touched: Vec<Hash> = Vec::new();
-        // bundles whose whole record the log must carry: new to it, or sealed
-        // now. An open bundle already in the log grows by its Chunk entries.
-        let mut whole: Vec<Hash> = Vec::new();
-        for p in prepared {
-            refs.push(ChunkRef {
-                id: p.id,
-                len: p.len as u64,
-            });
-            let Some(sealed) = p.sealed else { continue };
-            if self.has_chunk(&p.id) {
-                continue;
+        let refs = prepared.iter().map(|p| ChunkRef { id: p.id, len: p.len as u64 }).collect();
+        let mut new = HashSet::new();
+        let new = prepared.into_iter().filter(|p| p.sealed.is_some() && !self.has_chunk(&p.id) && new.insert(p.id)).collect();
+        self.write_chunks(new)?;
+        Ok(refs)
+    }
+
+    // Sealed chunks into the open bundle, on the disk when this returns Ok.
+    // On an error none of them counts as here, and a bundle it wrote to takes
+    // nothing more: it is as long as its record says, whatever its file holds
+    fn write_chunks(&mut self, new: Vec<pipeline::Prepared>) -> Result<(), Error> {
+        let (mut chunks, mut bundles, logged) = (Vec::new(), Vec::new(), self.pending.len());
+        let done = self.append_to_bundles(new, &mut chunks, &mut bundles);
+        if done.is_err() {
+            for (id, was) in chunks.into_iter().rev() {
+                match was {
+                    Some(loc) => self.cat.chunks.insert(id, loc),
+                    None => self.cat.chunks.remove(&id),
+                };
             }
-            let bundle = self.open_bundle()?;
-            if file.as_ref().map(|f| f.0) != Some(bundle) {
-                if let Some((_, f)) = file.take() {
-                    touched.push(f);
+            for was in bundles {
+                if was.len > 0 {
+                    self.cat.bundles.insert(was.id, BundleRec { state: BundleState::Sealed, ..was });
+                } else {
+                    self.cat.bundles.remove(&was.id);
+                    let _ = fs::remove_file(self.cache_path(&was.id));
                 }
-                let f = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(self.cache_path(&bundle))?;
-                file = Some((bundle, f));
             }
-            if let Some((_, f)) = file.as_mut() {
+            self.pending.truncate(logged);
+            self.unsaved = true;
+        }
+        done
+    }
+
+    // `chunks`, `bundles`: what each was before this changed it
+    fn append_to_bundles(&mut self, new: Vec<pipeline::Prepared>, chunks: &mut Vec<(Hash, Option<ChunkLoc>)>, bundles: &mut Vec<BundleRec>) -> Result<(), Error> {
+        let mut files: Vec<(Hash, File)> = Vec::new();
+        let mut waiting: usize = self.cat.bundles.values().filter(|b| b.state != BundleState::Stored).map(|b| b.chunks.len()).sum();
+        for p in new {
+            let Some(sealed) = p.sealed else { continue };
+            let mut bundle = self.open_bundle()?;
+            while files.last().map(|f| f.0) != Some(bundle) {
+                let rec = self.cat.bundles.get_mut(&bundle).ok_or(Error::Corrupt("open bundle"))?;
+                bundles.push(rec.clone());
+                let f = match OpenOptions::new().create(rec.len == 0).append(true).open(self.dir.join("cache").join(hex(&bundle))) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && rec.len > 0 => None,
+                    f => Some(f?),
+                };
+                // a file that does not end where its record says takes nothing
+                let ends = f.as_ref().map(|f| f.metadata()).transpose()?.map(|m| m.len());
+                if let Some(f) = f.filter(|_| ends == Some(rec.len)) {
+                    files.push((bundle, f));
+                } else {
+                    if rec.len > 0 {
+                        rec.state = BundleState::Sealed;
+                    } else {
+                        self.cat.bundles.remove(&bundle);
+                        let _ = fs::remove_file(self.cache_path(&bundle));
+                    }
+                    self.unsaved = true;
+                    bundle = self.open_bundle()?;
+                }
+            }
+            if let Some((_, f)) = files.last_mut() {
                 f.write_all(&sealed)?;
             }
             let cat = &mut *self.cat;
@@ -3208,49 +3594,36 @@ impl Client {
                 .bundles
                 .get_mut(&bundle)
                 .ok_or(Error::Corrupt("open bundle"))?;
-            if rec.chunks.is_empty() && !whole.contains(&bundle) {
-                whole.push(bundle);
-            }
-            cat.chunks.insert(
-                p.id,
-                ChunkLoc {
-                    bundle,
-                    offset: rec.len,
-                    sealed: sealed.len() as u32,
-                    plain: p.len as u32,
-                    key: p.key,
-                },
-            );
+            let loc = ChunkLoc {
+                bundle,
+                offset: rec.len,
+                sealed: sealed.len() as u32,
+                plain: p.len as u32,
+                key: p.key,
+            };
+            chunks.push((p.id, cat.chunks.insert(p.id, loc)));
             rec.len += sealed.len() as u64;
             rec.chunks.push(ChunkRef {
                 id: p.id,
                 len: sealed.len() as u64,
             });
-            if rec.len >= BUNDLE_TARGET {
+            waiting += 1;
+            let most = if waiting > BUNDLE_CHUNKS { IMPORT_CHUNKS } else { BUNDLE_CHUNKS };
+            if rec.len >= BUNDLE_TARGET || rec.chunks.len() >= most {
                 rec.state = BundleState::Sealed;
-                if !whole.contains(&bundle) {
-                    whole.push(bundle);
-                }
             }
-            if let Some(loc) = self.cat.chunks.get(&p.id) {
-                self.pending.push(Entry::Chunk(p.id, *loc));
-            }
-            if !bundles_touched.contains(&bundle) {
-                bundles_touched.push(bundle);
-            }
+            self.pending.push(Entry::Chunk(p.id, loc));
         }
-        for b in bundles_touched.into_iter().filter(|b| whole.contains(b)) {
+        // every bundle touched is logged whole: the version before this one
+        // takes a bundle to be as long as its last whole record, and cuts the
+        // cache file to that when it opens the folder
+        for (b, f) in files {
             if let Some(rec) = self.cat.bundles.get(&b) {
                 self.pending.push(Entry::Bundle(Box::new(rec.clone())));
             }
-        }
-        if let Some((_, f)) = file {
-            touched.push(f);
-        }
-        for f in touched {
             f.sync_all()?;
         }
-        Ok(refs)
+        Ok(())
     }
 
     fn manifest_hash(&self, refs: &[ChunkRef]) -> Hash {
@@ -3275,7 +3648,8 @@ impl Client {
     fn head_of(&self, path: &str) -> Option<&Version> {
         let mut best: Option<&Version> = None;
         for v in &self.cat.index.versions[self.path_range(path)] {
-            if self.parents.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
+            let replaced = self.parents.contains(&v.id) && !self.coming.still_newest.contains(&v.id);
+            if replaced || self.coming.unread.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
                 continue;
             }
             best = match best {
@@ -3297,10 +3671,27 @@ impl Client {
         size: u64,
         deleted: bool,
     ) -> Result<VersionId, Error> {
+        self.commit_on(path, refs, size, deleted, Base::Head)
+    }
+
+    fn commit_on(
+        &mut self,
+        path: &str,
+        refs: Vec<ChunkRef>,
+        size: u64,
+        deleted: bool,
+        base: Base,
+    ) -> Result<VersionId, Error> {
         let content = self.manifest_hash(&refs);
+        let parent = self.parent_for(path, base);
+        // the same bytes on the same base again (a save given again after a
+        // crash): the version already there
+        if let Some(v) = self.same_save(path, content, parent, base) {
+            self.settle()?;
+            return Ok(v);
+        }
         self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs);
-        let parent = self.head_of(path).map(|v| v.id);
         let id = self.cat.next_id();
         let v = Version {
             id,
@@ -3308,7 +3699,7 @@ impl Client {
             parent,
             content,
             size,
-            time: self.now(),
+            time: if let Base::Late(made) = base { made } else { self.now() },
             deleted,
         };
         self.pending.push(Entry::Version(v.clone()));
@@ -3327,6 +3718,11 @@ impl Client {
         }
         if let Some(p) = v.parent {
             self.parents.insert(p);
+            if self.coming.still_newest.contains(&p) {
+                let coming = Arc::make_mut(&mut self.coming);
+                coming.still_newest.remove(&p);
+                coming.unread.insert(p);
+            }
         }
         vs.insert(at, v);
     }
@@ -3432,7 +3828,25 @@ impl Client {
     }
 
     pub fn delete(&mut self, name: &str) -> Result<(), Error> {
+        self.settle()?;
         let v = self.resolve(name)?.clone();
+        self.delete_this(v)
+    }
+
+    /// This very version of `path` deleted, if it is one of the path's current
+    /// ones: false, and nothing done, if it was replaced or deleted already.
+    /// For whoever holds a version from an earlier listing: a conflict copy's
+    /// name can pass to another copy once one is gone
+    pub fn delete_version(&mut self, path: &str, version: VersionId) -> Result<bool, Error> {
+        self.settle()?;
+        let path = clean_path(path)?;
+        let Some(v) = self.heads_of(&path).into_iter().find(|v| v.id == version) else {
+            return Ok(false);
+        };
+        self.delete_this(v).map(|()| true)
+    }
+
+    fn delete_this(&mut self, v: Version) -> Result<(), Error> {
         let refs = vec![];
         let content = self.manifest_hash(&refs);
         self.pending.push(Entry::Manifest(content, refs.clone()));
@@ -3477,9 +3891,22 @@ impl Client {
     // Reading
 
     pub fn list(&self) -> Vec<Listed> {
-        let idx = &self.cat.index;
-        listing(idx)
-            .into_iter()
+        if self.coming.unread.is_empty() {
+            return self.list_in(&self.cat.index);
+        }
+        let mut seen = self.cat.index.clone();
+        seen.versions.retain(|v| !self.coming.unread.contains(&v.id));
+        self.list_in(&seen)
+    }
+
+    // every row under a name of its own: a second conflict copy from the same
+    // device (or from another of the same name) has its version's number too,
+    // else only the first could be opened or deleted
+    fn list_in(&self, idx: &commonty_storage_core::index::Index) -> Vec<Listed> {
+        let rows = listing(idx);
+        let mut taken: HashSet<String> =
+            rows.iter().filter(|e| !e.conflict).map(|e| String::from_utf8_lossy(&idx.versions[e.at as usize].path).into_owned()).collect();
+        rows.into_iter()
             .map(|e| {
                 let v = &idx.versions[e.at as usize];
                 let path = String::from_utf8_lossy(&v.path).into_owned();
@@ -3490,7 +3917,13 @@ impl Client {
                         .get(&v.id.device)
                         .cloned()
                         .unwrap_or_else(|| format!("{:x}", v.id.device));
-                    String::from_utf8_lossy(&conflict_name(&v.path, device.as_bytes())).into_owned()
+                    let named = |from: String| String::from_utf8_lossy(&conflict_name(&v.path, from.as_bytes())).into_owned();
+                    let numbered = format!("{device} {}", v.id.seq);
+                    [device, numbered.clone(), format!("{numbered} {:x}", v.id.device)]
+                        .into_iter()
+                        .map(named)
+                        .find(|n| taken.insert(n.clone()))
+                        .unwrap_or_else(|| named(numbered))
                 } else {
                     path.clone()
                 };
@@ -3510,7 +3943,8 @@ impl Client {
     // a bundle whose pieces were placed, none only on this device
     pub fn on_boxes(&self, prefix: &str) -> bool {
         let versions: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
-        self.list().iter().filter(|l| l.path.starts_with(prefix)).all(|l| {
+        // the whole catalog: a version on its way counts, and is not there
+        self.list_in(&self.cat.index).iter().filter(|l| l.path.starts_with(prefix)).all(|l| {
             let Some(refs) = versions.get(&l.version).and_then(|v| self.manifest(v).ok()) else { return false };
             refs.iter().all(|r| {
                 self.cat.chunks.get(&r.id).and_then(|c| self.cat.bundles.get(&c.bundle)).is_some_and(|b| b.state == BundleState::Stored && b.stripe.is_some())
@@ -3532,6 +3966,9 @@ impl Client {
                     return Ok(v);
                 }
             }
+        }
+        if self.on_its_way(&path) {
+            return Err(Error::OnItsWay(path));
         }
         Err(Error::NotFound(name.to_string()))
     }
@@ -3604,7 +4041,7 @@ impl Client {
             return true;
         }
         let Some(loc) = self.cat.chunks.get(&r.id) else { return false };
-        fs::metadata(self.cache_path(&loc.bundle)).is_ok_and(|m| m.len() >= loc.offset + loc.sealed as u64)
+        fs::metadata(self.cache_path(&loc.bundle)).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
     }
 
     // the kept chunks over their bound: the least recently read go
@@ -3667,7 +4104,7 @@ impl Client {
         #[cfg(unix)]
         if let Ok(f) = File::open(self.cache_path(&loc.bundle)) {
             use std::os::unix::fs::FileExt;
-            if f.metadata()?.len() >= loc.offset + loc.sealed as u64 {
+            if f.metadata()?.len() >= loc.offset.saturating_add(loc.sealed as u64) {
                 let mut sealed = vec![0u8; loc.sealed as usize];
                 f.read_exact_at(&mut sealed, loc.offset)?;
                 self.still_open()?;
@@ -3707,24 +4144,9 @@ impl Client {
     pub fn shared_chunks(&mut self, name: &str) -> Result<Vec<SharedChunk>, Error> {
         let v = self.resolve(name)?.clone();
         let refs = self.manifest(&v)?.to_vec();
-        let legacy: Vec<Hash> = refs
-            .iter()
-            .filter(|r| self.cat.chunks.get(&r.id).is_some_and(|l| l.key.is_none()))
-            .map(|r| r.id)
-            .collect();
-        if !legacy.is_empty() {
-            self.pin(&legacy);
-            for id in &legacy {
-                self.move_chunk(id, true)?;
-            }
-            for b in self.cat.bundles.values_mut() {
-                if b.state == BundleState::Open && b.len > 0 {
-                    b.state = BundleState::Sealed;
-                }
-            }
-            self.flush()?;
-            self.unpin(&legacy);
-            self.save()?;
+        let mut sent = HashSet::new();
+        while let Some(up) = self.own_keys(name, &mut sent)? {
+            self.send_whole(up)?;
         }
         refs.iter()
             .map(|r| {
@@ -3789,7 +4211,7 @@ impl Client {
             .ok_or_else(|| Error::NotUploaded(hex(bundle)[..12].to_string()))?;
         let cache = self.cache_path(bundle);
         if let Ok(mut f) = File::open(&cache) {
-            if f.metadata()?.len() >= offset + len {
+            if f.metadata()?.len() >= offset.saturating_add(len) {
                 f.seek(SeekFrom::Start(offset))?;
                 let mut out = vec![0u8; len as usize];
                 f.read_exact(&mut out)?;
@@ -3800,6 +4222,10 @@ impl Client {
             .stripe
             .as_ref()
             .ok_or_else(|| Error::NotUploaded(hex(bundle)[..12].to_string()))?;
+        // nothing to rebuild a bundle for
+        if offset.checked_add(len).is_none_or(|end| end > stripe.len) {
+            return Err(Error::Corrupt("chunk beyond its bundle"));
+        }
         if let Ok(b) = self.fetch_range(stripe, offset, len) {
             return Ok(b);
         }
@@ -3844,7 +4270,53 @@ impl Client {
                 Err(e) => last = e,
             }
         }
-        Err(last)
+        match self.cut_anew(known) {
+            Some((_, bytes)) => Ok(bytes),
+            None => Err(last),
+        }
+    }
+
+    // Another device may have cut a bundle anew (more boxes answer now than
+    // when it was saved) and dropped the pieces known here: its record in
+    // another ratio, asked of the boxes once the known one cannot be read.
+    // Only the ratios the bundle can have are asked for, each of each box,
+    // and only a record whose pieces read counts. Nothing found is
+    // remembered: scrolling an album with a box off asks once a bundle, not
+    // once a picture. It reads pieces only (fetch_bundle), so it never looks
+    // again from within
+    fn cut_anew(&self, known: &Stripe) -> Option<(Stripe, Vec<u8>)> {
+        if self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).contains(&known.bundle) {
+            return None;
+        }
+        let default = ratio_for(&self.cat.rules(), b"");
+        let target = self.wanted_ratios().get(&known.bundle).copied().unwrap_or(default);
+        let mut ratios: Vec<(u64, u64)> = Vec::new();
+        for (k, m) in [target, default] {
+            for disks in (1..=k + m).rev() {
+                if let Some(r) = effective_ratio(k, m, disks) {
+                    if r != (known.k as u64, known.m as u64) && !ratios.contains(&r) {
+                        ratios.push(r);
+                    }
+                }
+            }
+        }
+        let signers = self.signers();
+        for (k, m) in ratios {
+            let name = stripe_name(&known.bundle, k as u32, m as u32);
+            let record = self.places_nearest_first().into_iter().find_map(|place| {
+                let st = Stripe::decode(&self.stores[&place].get(&name).ok()?).ok()?;
+                let same = (st.bundle, st.k as u64, st.m as u64, st.len) == (known.bundle, k, m, known.len);
+                (same && st.valid(&signers)).then_some(st)
+            });
+            if let Some(st) = record {
+                let st = self.freshest_stripe(&st);
+                if let Ok(bytes) = self.fetch_bundle(&st) {
+                    return Some((st, bytes));
+                }
+            }
+        }
+        self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).insert(known.bundle);
+        None
     }
 
     /// The places reachable now, nearest first by the ranker (the reach
@@ -3992,10 +4464,11 @@ impl Client {
     // When it is not (it is far, or nobody holds it), the same range of the
     // k nearest pieces is read and decoded; if that fails, the data piece.
     pub fn fetch_range(&self, stripe: &Stripe, offset: u64, len: u64) -> Result<Vec<u8>, Error> {
+        // where the catalog says a chunk is may not fit the bundle it names
         let plen = stripe.piece_len;
         let mut parts = Vec::new();
         let mut pos = offset;
-        let end = offset + len;
+        let end = offset.checked_add(len).filter(|end| *end <= stripe.len && plen > 0).ok_or(Error::Corrupt("chunk beyond its bundle"))?;
         while pos < end {
             let piece = (pos / plen) as u32;
             let within = pos % plen;
@@ -4162,6 +4635,7 @@ impl Client {
     }
 
     pub fn set_keep(&mut self, folder: &str, policy: Policy) -> Result<(), Error> {
+        self.note_write()?;
         let folder = if folder.trim_matches('/').is_empty() {
             String::new()
         } else {
@@ -4231,6 +4705,8 @@ impl Client {
 
     // deleting for good, which needs the path typed again
     pub fn purge(&mut self, name: &str, confirm: &str) -> Result<usize, Error> {
+        self.settle()?;
+        self.note_write()?;
         let path = clean_path(name)?;
         if clean_path(confirm).ok().as_deref() != Some(path.as_str()) {
             return Err(Error::Refused(
@@ -4251,6 +4727,15 @@ impl Client {
 
     // Ratios and uploading
 
+    // what the fleet is to this client, set as it is made
+    fn join_fleet(&mut self, fleet: FleetConfig) -> Result<(), Error> {
+        self.store_first = fleet.store_first;
+        match fleet.worker_key {
+            Some(key) if self.worker_key != Some(key) => self.set_worker_key(key),
+            _ => Ok(()),
+        }
+    }
+
     // bytes per second repair may move from this device's boxes; 0 for no limit
     // the Worker's public key (fleet.json's storageWorkerKey)
     pub fn set_worker_key(&mut self, key: [u8; 32]) -> Result<(), Error> {
@@ -4266,6 +4751,7 @@ impl Client {
     }
 
     pub fn set_ratio(&mut self, folder: &str, k: u64, m: u64) -> Result<(), Error> {
+        self.note_write()?;
         if !valid_ratio(k, m) {
             return Err(Error::BadRatio);
         }
@@ -4322,12 +4808,22 @@ impl Client {
 
     pub fn flush(&mut self) -> Result<FlushReport, Error> {
         let mut report = FlushReport::default();
+        let began = std::time::Instant::now();
+        if self.flush_send(&mut report, began)? {
+            self.flush_rest(&mut report, began)?;
+        }
+        Ok(report)
+    }
+
+    // A flush's first part: what was written here goes to the boxes. False
+    // when there is no going on (no box yet, or the budget is spent)
+    fn flush_send(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<bool, Error> {
         self.refresh_account()?;
         if self.account.member(&self.device.public()).is_none() {
             report
                 .warnings
                 .push("this device has not reached a box yet: nothing uploaded".into());
-            return Ok(report);
+            return Ok(false);
         }
         for b in self.cat.bundles.values_mut() {
             if b.state == BundleState::Open && b.len > 0 {
@@ -4347,13 +4843,10 @@ impl Client {
         // the app's uploader takes sealed bundles (upload.rs): this flush
         // only seals and migrates
         let sealed = if self.upload_elsewhere { Vec::new() } else { sealed };
-        let began = std::time::Instant::now();
-        // at least one bundle a flush, so a small budget still goes forward
-        let spent = |b: &Option<std::time::Duration>, r: &FlushReport| r.uploaded + r.migrated > 0 && b.is_some_and(|b| began.elapsed() >= b);
         for id in sealed {
-            if spent(&self.flush_budget, &report) {
+            if spent(&self.flush_budget, report, began) {
                 report.more = true;
-                return Ok(report);
+                return Ok(false);
             }
             let target = wanted.get(&id).copied().unwrap_or(default);
             let len = self.cat.bundles.get(&id).map_or(0, |b| b.len);
@@ -4368,6 +4861,16 @@ impl Client {
             report.uploaded += 1;
             self.save()?;
         }
+        Ok(true)
+    }
+
+    // The rest of a flush: stored bundles cut anew for the boxes there are
+    // now, strays taken away, the recovery commit. A sync does it only once
+    // it has taken in what other devices did: one of them may have cut a
+    // bundle anew already and dropped the pieces known here
+    fn flush_rest(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<(), Error> {
+        let wanted = self.wanted_ratios();
+        let places = self.without_drained(self.places());
         let stored: Vec<Hash> = self
             .cat
             .bundles
@@ -4376,9 +4879,9 @@ impl Client {
             .map(|b| b.id)
             .collect();
         for id in stored {
-            if spent(&self.flush_budget, &report) {
+            if spent(&self.flush_budget, report, began) {
                 report.more = true;
-                return Ok(report);
+                return Ok(());
             }
             let Some(rec) = self.cat.bundles.get(&id) else {
                 continue;
@@ -4409,6 +4912,10 @@ impl Client {
             report.strays = self.clean_strays();
             self.save()?;
         }
+        // off: no recovery commit, so nothing to note or try again
+        if !crate::protection::ON {
+            return Ok(());
+        }
         // A flush that uploaded nothing, on a device that made no version of
         // its own since its last recovery commit from a flush, commits
         // nothing: a device catching up on another's changes has nothing of
@@ -4427,20 +4934,28 @@ impl Client {
         let recent = |at: Option<&&str>| at.and_then(|t| t.parse::<u64>().ok()).is_some_and(|t| t <= now && now - t < 3600);
         if report.uploaded + report.migrated + report.strays == 0 && same {
             match note.get(1).copied() {
-                Some("ok") if note.len() == 2 => return Ok(report),
-                Some("best-effort") if recent(note.get(2)) => {
+                Some("ok") if note.len() == 2 => return Ok(()),
+                // a device that saved nothing has nothing to try again for
+                Some("best-effort") if self.cat.seq == 0 || recent(note.get(2)) => {
                     report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into());
-                    return Ok(report);
+                    return Ok(());
                 }
                 Some("failed") if recent(note.get(2)) => {
                     report.warnings.push("RECOVERY COMMIT PENDING: the last try failed; tried again within the hour".into());
-                    return Ok(report);
+                    return Ok(());
                 }
                 _ => {}
             }
         }
         let commit = self.commit_recovery();
         let mark = match &commit {
+            Err(_) if self.respread_left => {
+                report.more = true;
+                format!("{} moving", self.cat.seq)
+            }
+            // what arrives changes nothing of this device's own: every flush
+            // tries again until it has
+            Ok(p) if p.on_their_way > 0 => format!("{} waiting", self.cat.seq),
             Ok(p) if p.current_protected => format!("{} ok", self.cat.seq),
             Ok(_) => format!("{} best-effort {now}", self.cat.seq),
             Err(_) => format!("{} failed {now}", self.cat.seq),
@@ -4449,11 +4964,13 @@ impl Client {
             report.warnings.push(format!("the recovery commit's outcome was not noted ({e}): the next flush commits again"));
         }
         match commit {
+            Err(_) if self.respread_left => report.warnings.push("MOVING: stored data is being spread across the boxes' homes; it is protected once that is done".into()),
+            Ok(protection) if protection.on_their_way > 0 => {}
             Ok(protection) if protection.current_protected => {},
             Ok(_) => report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into()),
             Err(e) => report.warnings.push(format!("RECOVERY COMMIT PENDING: {e}; uploaded pieces are not a protected save")),
         }
-        Ok(report)
+        Ok(())
     }
 
     fn bundle_bytes(&self, rec: &BundleRec) -> Result<Vec<u8>, Error> {
@@ -4493,7 +5010,8 @@ impl Client {
         };
         st.sign(self.device.as_ref());
         let (mut places, totals) = self.places_and_totals();
-        if self.protection_established() {
+        let wait_for_homes = !self.store_first && self.protection_established();
+        if wait_for_homes {
             places = self.protection_places()?;
             for p in &mut places {
                 p.up &= self.stores.get(&p.id).is_some_and(|s|s.retention_capability().unwrap_or(false));
@@ -4519,7 +5037,7 @@ impl Client {
                 gen: 0,
             })
             .collect();
-        if self.protection_established() && !commonty_storage_core::durable::survives_home_loss(&st.holders,&places,k,m) {
+        if wait_for_homes && !commonty_storage_core::durable::survives_home_loss(&st.holders,&places,k,m) {
             return Err(Error::Refused("protected upload is pending enough capacity in independent homes".into()));
         }
         // where this attempt writes, on disk before it writes: a retry that
@@ -4563,10 +5081,18 @@ impl Client {
 
     // Deletes pieces earlier upload attempts left where no stripe record puts
     // them; those on unreachable boxes wait for the next try. Returns how many went.
+    // None of a bundle that is not stored yet: its pieces may be on their way
+    // now, or its next attempt may write where this one deletes, and a box may
+    // carry out a deletion late. A bundle sent straight from its source is not
+    // in the catalog before it is stored: that one says so itself (Sending)
     pub fn clean_strays(&mut self) -> usize {
         let mut left = Vec::new();
         let mut gone = 0;
         for x in std::mem::take(&mut self.cat.strays) {
+            if upload::is_sending(&x.bundle) || self.cat.bundles.get(&x.bundle).is_some_and(|b| b.stripe.is_none()) {
+                left.push(x);
+                continue;
+            }
             let Some(store) = self.stores.get(&x.place).cloned() else {
                 left.push(x);
                 continue;
@@ -4734,9 +5260,7 @@ impl Client {
                     .filter_map(|p| self.stores.get(p))
                     .filter_map(|s| s.get(&rname).ok())
                     .filter_map(|b| repair::Receipt::decode(&b).ok())
-                    .filter(|r| r.lease.piece == i && r.lease.bundle == st.bundle)
-                    .filter(|r| r.lease.owner == self.account.owner)
-                    .filter(|r| (r.lease.k, r.lease.m) == (st.k, st.m))
+                    .filter(|r| repair::Lease::of(self.account.owner, &st, i).is_some_and(|l| r.matches(&l)))
                     .filter(|r| match &self.worker_key {
                         Some(k) => r.signed_by(k),
                         None => self.arbiter.trusts(r),
@@ -4861,6 +5385,16 @@ impl Client {
                 if (cur.k as u64, cur.m as u64) == (k, m) {
                     return Ok(());
                 }
+                // the pieces known here may be gone, cut anew by another
+                // device: its record is taken over, nothing written
+                if self.bundle_bytes(&rec).is_err() {
+                    if let Some((other, _)) = self.cut_anew(&cur) {
+                        if let Some(r) = self.cat.bundles.get_mut(id) {
+                            r.stripe = Some(other);
+                        }
+                        return self.save();
+                    }
+                }
                 let mut mig =
                     ratio::start(cur.k as u64, cur.m as u64, k, m).ok_or(Error::BadRatio)?;
                 let (new, _) = self.write_stripe(&rec, k, m, cur.rev + 1)?;
@@ -4912,7 +5446,7 @@ impl Client {
     pub fn sync_take(&mut self) -> Result<Taken, Error> {
         let mut report = SyncReport::default();
         // an earlier take not finished yet: on the disk before anything is told
-        if self.unsaved_intake {
+        if self.unsaved {
             self.save()?;
         }
         self.refresh_account()?;
@@ -4944,10 +5478,16 @@ impl Client {
             self.save()?;
             fs::remove_file(self.dir.join("resync"))?;
         }
-        match self.flush() {
-            Ok(f) => report.more = f.more,
-            Err(e) => report.flush = Some(e.to_string()),
-        }
+        let mut sent = FlushReport::default();
+        let began = std::time::Instant::now();
+        let rest = match self.flush_send(&mut sent, began) {
+            Ok(go_on) => go_on,
+            Err(e) => {
+                report.flush = Some(e.to_string());
+                false
+            }
+        };
+        report.more = sent.more;
         let mine = format!("index/{:016x}", self.cat.device);
         // What each place holds of the devices' catalogs and their marks
         // (`index/<device>.<change key>`): one list a place. A place that no
@@ -4966,15 +5506,18 @@ impl Client {
         // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
         if self.tell(&key, &listed)? == 0 && !self.reading_only {
-            return Ok(Taken { report, listed, done: true });
+            return Ok(Taken { report, listed, left: Vec::new(), done: true, rest: None });
         }
         // Only a catalog whose mark is not the one taken in last is read; a
         // device that writes no mark (an older release) is read every time.
         // A box's list is not trusted: a name that is not a device's catalog
         // is passed over
         let mut theirs: HashMap<u64, Catalog> = HashMap::new();
+        // those of devices taken off the account: each box's own, since one
+        // may hold more than another (last_word.rs)
+        let (mut last, mut left) = (Vec::new(), Vec::new());
         for (place, names) in &listed {
-            let Some(s) = self.stores.get(place) else { continue };
+            let Some(s) = self.stores.get(place).cloned() else { continue };
             // a device's marks; more than one (an old one not yet taken
             // away) says nothing, and its catalog is read
             let mut all: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -4989,25 +5532,23 @@ impl Client {
                 let Some(dev) = name.strip_prefix("index/").filter(|d| device_name_ok(d)) else {
                     continue;
                 };
+                let id = u64::from_str_radix(dev, 16).ok();
+                if let Some(d) = id.filter(|d| self.taken_off(*d)) {
+                    if self.left_behind(d, *place) {
+                        // one that does not open here stays
+                        if let Some(c) = self.last_catalog(d, *place) {
+                            last.push((c, *place));
+                        }
+                    }
+                    continue;
+                }
                 let mark = marks.get(dev).copied();
-                let known = u64::from_str_radix(dev, 16).ok().and_then(|d| self.taken.get(&d));
+                let known = id.and_then(|d| self.taken.get(&d));
                 if mark.is_some() && known.map(String::as_str) == mark {
                     continue;
                 }
                 let Ok(sealed) = s.get(name) else { continue };
-                // sealed under the newest generation its device knew
-                let Some(plain) = self
-                    .ring
-                    .gens
-                    .values()
-                    .rev()
-                    .find_map(|k| crypto::open(&k.index, name.as_bytes(), &sealed).ok())
-                else {
-                    continue;
-                };
-                let Ok(c) = Catalog::decode(&plain) else {
-                    continue;
-                };
+                let Some(c) = self.open_catalog(name, &sealed) else { continue };
                 // a mark counts only for the catalog it names
                 if let Some(m) = mark.filter(|m| *m == change_key_of(&c)) {
                     self.taken.insert(c.device, m.to_string());
@@ -5017,12 +5558,30 @@ impl Client {
                 }
             }
         }
-        // a retired device's catalog is not taken in any more
+        // the catalog of a device retired by hand is not taken in any more
         for c in theirs.values() {
             if !self.cat.retired.contains(&c.device) {
                 self.cat.absorb(c);
             }
         }
+        let mut reached: Vec<u64> = listed.keys().copied().collect();
+        reached.sort_unstable();
+        if !theirs.is_empty() || !last.is_empty() || reached != self.reached {
+            self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            self.reached = reached;
+        }
+        if !last.is_empty() {
+            self.rebuild_parents();
+            for (c, place) in last {
+                if self.add_from_removed(&c) {
+                    left.push((c.device, place));
+                } else {
+                    eprintln!("storage: what {} left on a box does not all fit; the rest stays there", c.device_name);
+                    self.left_later(c.device, place);
+                }
+            }
+        }
+        self.find_coming();
         self.attach_known_boxes();
         report.devices = theirs.len();
         let me = self.cat.device;
@@ -5039,15 +5598,15 @@ impl Client {
         self.rebuild_parents();
         self.sign_changed_keeps();
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
-            self.unsaved_intake = true;
+            self.unsaved = true;
         }
-        Ok(Taken { report, listed, done: false })
+        Ok(Taken { report, listed, left, done: false, rest: rest.then_some((sent, began)) })
     }
 
     /// A sync's second half (`sync_take`): what it took in saved, flushed,
     /// then this device's catalog told to every place, as `sync` always did.
     pub fn sync_finish(&mut self, taken: Taken) -> Result<SyncReport, Error> {
-        let Taken { mut report, listed, done } = taken;
+        let Taken { mut report, listed, left, done, rest } = taken;
         if done {
             return Ok(report);
         }
@@ -5055,14 +5614,28 @@ impl Client {
         // and are left out of what is told): kept for the next save, not
         // flushed alone. Everything else a sync took in is on the disk
         // before it is told
-        if self.unsaved_intake || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
+        let took_in = self.unsaved || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat)));
+        if took_in {
             self.save()?;
+        }
+        // cut anew only now that what others did is here and on the disk
+        if let Some((mut sent, began)) = rest {
+            match self.flush_rest(&mut sent, began) {
+                Ok(()) => report.more |= sent.more,
+                Err(e) => report.flush = Some(e.to_string()),
+            }
         }
         // bundles under an older generation stay as they are: a revoke
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
         let key = self.change_key();
         report.published = self.tell(&key, &listed)?;
-        if let Err(e)=self.verify_recovery_if_due() {
+        // on this device's disk and told by it: the removed device's own go
+        if report.published > 0 {
+            for (device, place) in left {
+                self.delete_catalog(device, place);
+            }
+        }
+        if let Err(e)=self.verify_recovery_if_due(took_in) {
             let warning=format!("recovery verification failed: {e}");
             report.flush=Some(match report.flush {Some(old)=>format!("{old}; {warning}"),None=>warning});
         }
@@ -5265,95 +5838,36 @@ impl Client {
         (bundle_fate(&ids, &sizes, &here), here)
     }
 
-    // A chunk moved into the open bundle. One with a key of its own is copied
-    // as it is: its key goes with it, whatever the bundles' generations. One
-    // from before chunk keys moves to the new form here, as cleanup repacks
-    // it anyway (storage.md, Key hierarchy, Moving to it): opened and sealed
-    // under a random key of its own. Nothing is re-encrypted for a revoke.
-    // `fresh`: sealed anew under a new key even so (the optional re-encryption).
-    fn move_chunk(&mut self, id: &Hash, fresh: bool) -> Result<(), Error> {
-        let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
-        let bundle = self.open_bundle()?;
-        let (sealed, key) = match loc.key {
-            Some(k) if !fresh => (self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?, k),
-            _ => {
-                let plain = self.read_chunk(&ChunkRef {
-                    id: *id,
-                    len: loc.plain as u64,
-                })?;
-                let key: Key = random_bytes()?;
-                (crypto::seal_chunk(&key, id, &plain)?, key)
-            }
-        };
-        let mut f = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.cache_path(&bundle))?;
-        f.write_all(&sealed)?;
-        f.sync_all()?;
-        let cat = &mut *self.cat;
-        let rec = cat
-            .bundles
-            .get_mut(&bundle)
-            .ok_or(Error::Corrupt("open bundle"))?;
-        cat.chunks.insert(
-            *id,
-            ChunkLoc {
-                bundle,
-                offset: rec.len,
-                sealed: sealed.len() as u32,
-                plain: loc.plain,
-                key: Some(key),
-            },
-        );
-        rec.len += sealed.len() as u64;
-        rec.chunks.push(ChunkRef {
-            id: *id,
-            len: sealed.len() as u64,
-        });
-        if rec.len >= BUNDLE_TARGET {
-            rec.state = BundleState::Sealed;
-        }
-        Ok(())
+    // Whether every live chunk that was in a bundle is on the boxes where it
+    // is now: a flush may have only sealed what was moved
+    fn stored_elsewhere(&self, b: &BundleRec, live: &[Hash]) -> bool {
+        let stored = |l: &ChunkLoc| self.cat.bundles.get(&l.bundle).is_some_and(|n| n.id != b.id && n.state == BundleState::Stored && n.stripe.is_some());
+        b.chunks.iter().filter(|c| live.binary_search(&c.id).is_ok()).all(|c| self.cat.chunks.get(&c.id).is_some_and(stored))
     }
 
     // Two rounds: a bundle nothing uses is first marked, and deleted only once
     // every device that is not retired has published a catalog that saw the
     // mark, because a device stops reusing a marked bundle's chunks once it has
-    // seen the mark. A bundle mostly unused is repacked first: its live chunks,
-    // pinned like a save's, are copied into a new bundle and uploaded, and then
-    // the old one is unused.
+    // seen the mark. A bundle mostly unused is repacked first: its live chunks
+    // go up in a new bundle, and once that is stored the old one is unused.
     pub fn gc(&mut self) -> Result<GcReport, Error> {
         // the newest catalog of every device that could still be using a bundle
         self.sync()?;
         let mut report = GcReport::default();
         let live = self.live_chunks();
-        let repack: Vec<(BundleRec, Vec<Hash>)> = self
+        let repack: Vec<(Hash, Vec<Hash>)> = self
             .cat
             .bundles
             .values()
             .filter(|b| b.state == BundleState::Stored && !self.cat.condemned.contains_key(&b.id))
             .filter_map(|b| match self.fate_of(b, &live) {
-                (BundleFate::Repack, here) => Some((b.clone(), here)),
+                (BundleFate::Repack, here) => Some((b.id, here)),
                 _ => None,
             })
             .collect();
         if !repack.is_empty() {
-            let mut moved = Vec::new();
-            for (b, here) in &repack {
-                self.pin(here);
-                for id in here {
-                    if self.cat.chunks.get(id).is_none_or(|l| l.bundle != b.id) {
-                        continue;
-                    }
-                    self.move_chunk(id, false)?;
-                    moved.push(*id);
-                }
-                report.repacked += 1;
-            }
-            // on the boxes before the old bundles can go; a failure stops here
-            self.flush()?;
-            self.unpin(&moved);
+            // a failure stops here: nothing old goes
+            report.repacked = self.move_chunks(&repack, false)?.len();
         }
         let live = self.live_chunks();
         // every device that could still reuse a chunk, retired ones aside
@@ -5375,7 +5889,7 @@ impl Client {
             .collect();
         for b in stored {
             match self.fate_of(&b, &live).0 {
-                BundleFate::Delete => {
+                BundleFate::Delete if self.stored_elsewhere(&b, &live) => {
                     let seen = self.cat.condemned.entry(b.id).or_default();
                     if seen.is_empty() {
                         report.condemned += 1;
@@ -5396,7 +5910,7 @@ impl Client {
                     }
                 }
                 BundleFate::Repack => report.worth_repacking += 1,
-                BundleFate::Keep => {}
+                BundleFate::Keep | BundleFate::Delete => {}
             }
         }
         report.strays = self.clean_strays();
@@ -5509,7 +6023,7 @@ impl Client {
                         i,
                         &owner,
                         &silence,
-                        &repair::Helpers {
+                        &repair::Helpers { spots: repair::SPOT_EVERY,
                             arbiter: self.arbiter.as_ref(),
                             throttle: self.throttle.as_ref(),
                             now,
@@ -5662,8 +6176,16 @@ impl Client {
         } else if !protection.current_protected {
             warnings.push("PROTECTED POLICY: new changes remain pending a verified immutable recovery commitment; existing protection is not downgraded".into());
         }
+        match protection.on_their_way {
+            0 => {}
+            1 => warnings.push("ON ITS WAY: 1 file from another device has not arrived yet; it is protected once it does".into()),
+            n => warnings.push(format!("ON ITS WAY: {n} files from another device have not arrived yet; they are protected once they do")),
+        }
+        // the checks read the protection's records: without it there are none
+        // to read, and nothing is overdue
+        let kept=if crate::protection::ON {stored} else {0};
         let verification=self.recovery_verification_status();
-        if stored>0 && (verification.last_success==0 || self.now()<verification.last_success
+        if kept>0 && (verification.last_success==0 || self.now()<verification.last_success
             || self.now().saturating_sub(verification.last_success)>14*86_400) {
             warnings.push("RECOVERY VERIFICATION OVERDUE: an unlocked authorized device must verify retained plaintext recovery".into());
         } else if verification.checked_at>0 && !verification.success && !verification.skipped {
@@ -5671,7 +6193,7 @@ impl Client {
         }
         for (record,label,period) in [("recovery-ciphertext-verification","ciphertext",2*86_400),("recovery-synthetic-verification","synthetic",14*86_400)] {
             let check=self.verification_record(record);
-            if stored>0 && (check.last_success==0 || self.now()<check.last_success || self.now().saturating_sub(check.last_success)>period) {
+            if kept>0 && (check.last_success==0 || self.now()<check.last_success || self.now().saturating_sub(check.last_success)>period) {
                 warnings.push(format!("RECOVERY VERIFICATION OVERDUE: {label} check needs an unlocked authorized device"));
             } else if check.checked_at>0 && !check.success && !check.skipped {
                 warnings.push(format!("RECOVERY VERIFICATION FAILED: {label} check needs attention"));
@@ -5814,12 +6336,12 @@ impl Ranker for Flat {
     }
 }
 
-const JOIN_TAG: &str = "commonty storage 2026-12 join lookup tag";
+pub(crate) const JOIN_TAG: &str = "commonty storage 2026-12 join lookup tag";
 const JOIN_REQUEST: &str = "commonty storage 2026-12 join request mac";
 const JOIN_ANSWER: &str = "commonty storage 2026-12 join answer mac";
 const JOIN_BOXES: &str = "commonty storage 2026-12 join boxes mac";
 
-fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
+pub(crate) fn join_key(secret: &[u8; 16], context: &str) -> [u8; 32] {
     blake3::derive_key(context, secret)
 }
 
@@ -5836,21 +6358,25 @@ pub fn join_code(secret: &[u8; 16]) -> String {
     crate::keys::grouped(&crate::keys::base32(&b))
 }
 
+// Either code: the new device's long one (a 128-bit secret) or the short one
+// a signed-in device shows (adding.rs), each with its check byte
 pub fn parse_join_code(code: &str) -> Result<[u8; 16], Error> {
     let clean: String = code.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let bytes = crate::keys::unbase32(&clean)
         .ok_or_else(|| Error::Refused("that code has a letter it cannot have".into()))?;
-    if bytes.len() != 17 {
+    let Some((&check, body)) = bytes.split_last().filter(|(_, b)| b.len() == 16 || b.len() == crate::adding::SHORT)
+    else {
         return Err(Error::Refused(
             "that code is the wrong length: type all of it".into(),
         ));
-    }
-    let mut secret = [0u8; 16];
-    secret.copy_from_slice(&bytes[..16]);
-    if blake3::hash(&secret).as_bytes()[0] != bytes[16] {
+    };
+    if blake3::hash(body).as_bytes()[0] != check {
         return Err(Error::Refused("that code has a typo".into()));
     }
-    Ok(secret)
+    Ok(match <[u8; 16]>::try_from(body) {
+        Ok(secret) => secret,
+        Err(_) => crate::adding::widen(body),
+    })
 }
 
 // What a new device posts on a box, asking to join: its keys, its name and a
@@ -5876,7 +6402,7 @@ impl JoinRequest {
         *blake3::keyed_hash(&join_key(secret, JOIN_REQUEST), &w.buf).as_bytes()
     }
 
-    fn mac_ok(&self, secret: &[u8; 16]) -> bool {
+    pub(crate) fn mac_ok(&self, secret: &[u8; 16]) -> bool {
         // compared as BLAKE3 outputs: Hash's == is constant-time
         blake3::Hash::from(JoinRequest::mac_for(
             secret,
@@ -5899,7 +6425,7 @@ impl JoinRequest {
         w.buf
     }
 
-    fn decode(b: &[u8]) -> Result<JoinRequest, Error> {
+    pub(crate) fn decode(b: &[u8]) -> Result<JoinRequest, Error> {
         let mut r = crate::codec::Reader::new(b);
         if r.raw(8)? != b"CTYJOIN3" {
             return Err(Error::Corrupt("join request"));
@@ -6097,7 +6623,9 @@ pub fn finish_join_with(
     };
     cat.devices.insert(device, name);
     private_dir(&dir.join("cache"))?;
+    let folder = crate::folder::hold(dir)?;
     let mut c = Client::bare(dir, key, owner, cat);
+    c.folder = Some(folder);
     c.account = account;
     c.ring = ring;
     c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
@@ -6132,6 +6660,19 @@ pub fn request_join_in(
     key: &dyn DeviceKey,
     mailbox: &dyn PieceStore,
 ) -> Result<String, Error> {
+    let secret: [u8; 16] = random_bytes()?;
+    request_join_under(dir, name, &secret, key, mailbox)?;
+    Ok(join_code(&secret))
+}
+
+// The same under a secret already chosen (the code a signed-in device shows)
+pub(crate) fn request_join_under(
+    dir: &Path,
+    name: &str,
+    secret: &[u8; 16],
+    key: &dyn DeviceKey,
+    mailbox: &dyn PieceStore,
+) -> Result<JoinRequest, Error> {
     if set_up(dir) {
         return Err(Error::Refused(format!(
             "{} is already set up",
@@ -6139,26 +6680,25 @@ pub fn request_join_in(
         )));
     }
     private_dir(dir)?;
-    let secret: [u8; 16] = random_bytes()?;
     let device = u64::from_le_bytes(random_bytes::<8>()?);
     let (public, sign) = (key.seal_public(), key.public());
     let mut tag = [0u8; 16];
-    tag.copy_from_slice(&join_key(&secret, JOIN_TAG)[..16]);
+    tag.copy_from_slice(&join_key(secret, JOIN_TAG)[..16]);
     let req = JoinRequest {
         device,
         name: name.to_string(),
         public,
         sign,
         tag,
-        mac: JoinRequest::mac_for(&secret, device, name, &public, &sign),
+        mac: JoinRequest::mac_for(secret, device, name, &public, &sign),
     };
     let mut w = Writer::default();
     w.u64(device);
     w.str(name);
-    w.raw(&secret);
+    w.raw(secret);
     atomic_write(dir, "joining", &w.buf, None)?;
-    mailbox.put(&join_name(&join_key(&secret, JOIN_TAG)), &req.encode())?;
-    Ok(join_code(&secret))
+    mailbox.put(&join_name(&join_key(secret, JOIN_TAG)), &req.encode())?;
+    Ok(req)
 }
 
 // where in the mailbox this device's request is, by the code it showed
@@ -6185,6 +6725,19 @@ pub fn finish_join_in(
     mailbox: &dyn PieceStore,
     connect: &Connect<'_>,
 ) -> Result<(Client, String), Error> {
+    finish_join_as(dir, key, mailbox, connect, None)
+}
+
+// The same when the new device already knows whose account it is joining
+// (the users log's, for the name the code carried): another owner's approval
+// is refused before anything is written
+pub fn finish_join_as(
+    dir: &Path,
+    key: Arc<dyn DeviceKey>,
+    mailbox: &dyn PieceStore,
+    connect: &Connect<'_>,
+    expect: Option<Key>,
+) -> Result<(Client, String), Error> {
     let state = fs::read(dir.join("joining"))?;
     let mut r = crate::codec::Reader::new(&state);
     let device = r.u64()?;
@@ -6199,7 +6752,7 @@ pub fn finish_join_in(
     })?;
     let boxes = mailbox
         .get(&format!("{jname}.boxes"))
-        .map_err(|_| Error::Tampered("the approval came without the boxes"))?;
+        .map_err(|_| Error::Refused("the approval is still arriving: trying again".into()))?;
     if answer.len() < 64 || boxes.len() < 32 {
         return Err(Error::Tampered("the approval is cut short"));
     }
@@ -6221,6 +6774,11 @@ pub fn finish_join_in(
     if blake3::Hash::from(answer_mac(&secret, &req, &owner, sealed)) != blake3::Hash::from(mac) {
         return Err(Error::Tampered(
             "the approval did not come from a device that saw this code: refused",
+        ));
+    }
+    if expect.is_some_and(|e| e != owner) {
+        return Err(Error::Tampered(
+            "the approval is another account's, not the one that showed this code: refused",
         ));
     }
     let bmac: [u8; 32] = boxes[..32]
@@ -6262,17 +6820,38 @@ pub fn finish_join_in(
         .into_iter()
         .filter_map(|b| connect(&b, access.clone()).map(|s| (b, s)))
         .collect();
+    // a box behind, or one not knowing this device yet, is waited for (the
+    // caller asks again on Refused); a record that does not check out is
+    // tampering, and said only when no box has a good one
+    let mut wrong = false;
     let account = reached
         .iter()
-        .filter_map(|(_, s)| s.get(ACCOUNT).ok().and_then(|b| Account::decode(&b).ok()))
-        .filter(|a| a.owner == owner && a.valid() && a.member(&key.public()).is_some())
-        // only a chain that opens to the keys the approving device sealed
-        // (anyone can list this device in a chain of a root of their own)
-        .filter(|a| a.ring(&key.seal_public(), &|b| key.unseal(b)).gens.get(&gen) == Some(&keys))
+        .filter_map(|(_, s)| {
+            let bytes = s.get(ACCOUNT).ok()?;
+            let Some(a) = Account::decode(&bytes).ok().filter(|a| a.owner == owner && a.valid()) else {
+                wrong = true;
+                return None;
+            };
+            a.member(&key.public())?;
+            // only a chain that opens to the keys the approving device sealed
+            // (anyone can list this device in a chain of a root of their own)
+            match a.ring(&key.seal_public(), &|b| key.unseal(b)).gens.get(&gen) {
+                Some(k) if *k == keys => Some(a),
+                Some(_) => {
+                    wrong = true;
+                    None
+                }
+                None => None,
+            }
+        })
         .max_by_key(|a| a.len())
-        .ok_or(Error::Tampered(
-            "no box reached has an account of that owner listing this device",
-        ))?;
+        .ok_or_else(|| {
+            if wrong {
+                Error::Tampered("the account record a box gave does not check out: refused")
+            } else {
+                Error::Refused("your boxes do not have this device's account yet: trying again".into())
+            }
+        })?;
     let dev = key.clone();
     let ring = account.ring(&dev.seal_public(), &|b| dev.unseal(b));
     if ring.gens.get(&gen) != Some(&keys) {
@@ -6287,8 +6866,10 @@ pub fn finish_join_in(
     };
     cat.devices.insert(device, name);
     private_dir(&dir.join("cache"))?;
+    let folder = crate::folder::hold(dir)?;
     let local = local_key(dir, key.as_ref())?;
     let mut c = Client::bare(dir, key, owner, cat);
+    c.folder = Some(folder);
     c.held = true;
     c.local = Some(local);
     c.account = account;
@@ -6303,10 +6884,12 @@ pub fn finish_join_in(
     for n in [
         format!("{jname}.answer"),
         format!("{jname}.boxes"),
+        format!("{jname}.way"),
         jname.clone(),
     ] {
         let _ = mailbox.delete(&n);
     }
+    crate::adding::clear(&secret, mailbox);
     let _ = fs::remove_file(dir.join("joining"));
     if let Err(e) = c.sync() {
         eprintln!("first sync: {e}");
@@ -6492,4 +7075,10 @@ fn decode_homes(bytes: &[u8]) -> Option<std::collections::BTreeMap<[u8; 32], Str
         out.insert(key, h.to_string());
     }
     Some(out)
+}
+
+// a flush that did something and has used up its time: at least one bundle a
+// flush, so a small budget still goes forward
+fn spent(budget: &Option<std::time::Duration>, r: &FlushReport, began: std::time::Instant) -> bool {
+    r.uploaded + r.migrated > 0 && budget.is_some_and(|b| began.elapsed() >= b)
 }

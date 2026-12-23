@@ -546,6 +546,85 @@ fn a_revoked_device_opens_nothing_written_after() {
     assert!(a.revoke("laptop").is_err(), "a device cannot revoke itself");
 }
 
+// Bundles written anew are marked for cleanup once the new ones are stored
+#[test]
+fn a_bundle_written_anew_is_marked_once_the_new_one_is_stored() {
+    let dir = TempDir::new().unwrap();
+    let bs = retaining_boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(100_000, 60)).unwrap();
+    a.sync().unwrap();
+    drop(join(&dir, &mut a, &bs, "phone"));
+    a.sync().unwrap();
+    a.revoke("phone").unwrap();
+    a.sync().unwrap();
+    for b in &bs {
+        b.fail_puts.store(true, Ordering::SeqCst);
+    }
+    assert!(a.reencrypt().is_err());
+    assert!(a.cat.condemned.is_empty());
+    assert_eq!(a.get("a").unwrap(), data(100_000, 60));
+    for b in &bs {
+        b.fail_puts.store(false, Ordering::SeqCst);
+    }
+    assert!(a.reencrypt().unwrap() >= 1);
+    assert!(!a.cat.condemned.is_empty());
+    for b in &bs {
+        b.offline.store(true, Ordering::SeqCst);
+    }
+    assert_eq!(a.get("a").unwrap(), data(100_000, 60), "from this device");
+}
+
+// A file from before chunk keys that fills two bundles, moved until the first
+// is stored: the next flush commits recovery, in a client opened again too
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[test]
+fn a_move_that_ends_early_is_committed_by_the_next_flush() {
+    use commonty_storage::{crypto, stripe::hex};
+    let dir = TempDir::new().unwrap();
+    let bs = retaining_boxes(3);
+    let mut a = laptop(&dir, &bs);
+    let body = data(20_000_000, 62);
+    a.put("film", &body).unwrap();
+    a.seal_open().unwrap();
+    let (gen, naming) = (a.ring().current().1.data, *a.ring().naming());
+    for (b, rec) in a.cat.bundles.clone() {
+        let file = dir.path().join("laptop/cache").join(hex(&b));
+        let (old, mut new) = (std::fs::read(&file).unwrap(), Vec::new());
+        for (n, r) in rec.chunks.iter().enumerate() {
+            let mut loc = a.cat.chunks[&r.id];
+            let mut plain = vec![0; loc.plain as usize];
+            crypto::open_chunk(&loc.key.unwrap(), &naming, &r.id, &mut old[loc.offset as usize..][..loc.sealed as usize].to_vec(), &mut plain).unwrap();
+            let sealed = crypto::seal_chunk(&gen, &r.id, &plain).unwrap();
+            (loc.key, loc.offset, loc.sealed) = (None, new.len() as u64, sealed.len() as u32);
+            new.extend_from_slice(&sealed);
+            a.cat.chunks.insert(r.id, loc);
+            a.cat.bundles.get_mut(&b).unwrap().chunks[n].len = sealed.len() as u64;
+        }
+        std::fs::write(&file, &new).unwrap();
+        a.cat.bundles.get_mut(&b).unwrap().len = new.len() as u64;
+    }
+    a.save().unwrap();
+    a.sync().unwrap();
+    assert!(a.protection_status().current_protected);
+    let up = a.own_keys("film", &mut Default::default()).unwrap().unwrap().prepare().unwrap();
+    a.start_upload(&up).unwrap();
+    up.send().unwrap();
+    a.finish_upload(up).unwrap();
+    assert!(a.own_keys("film", &mut Default::default()).unwrap().is_some(), "more to move");
+    assert!(!a.protection_status().current_protected);
+    drop(a);
+    let mut a = Client::open(&dir.path().join("laptop")).unwrap();
+    a.clock = Some(1_000_000);
+    attach(&mut a, &bs);
+    a.sync().unwrap();
+    assert!(a.protection_status().current_protected && a.holds_safely());
+    a.shared_chunks("film").unwrap();
+    a.sync().unwrap();
+    assert!(a.protection_status().current_protected && a.holds_safely());
+    assert!(a.get("film").unwrap() == body);
+}
+
 // A device that wrote under the old generation before it heard of a revoke:
 // its bundles stay as they are and keep opening, through the chain.
 #[test]
@@ -862,6 +941,27 @@ impl PieceStore for Counted {
     fn free(&self) -> std::io::Result<u64> {
         self.inner.free()
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    fn shared_challenge(&self, _: &str) -> std::io::Result<[u8; 32]> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn authorize_shared(&self, _: &str, _: [u8; 32], _: &[u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 // A sync with nothing new writes and reads no catalog: a device's own is
@@ -942,6 +1042,19 @@ impl PieceStore for Hostile {
     fn free(&self) -> std::io::Result<u64> {
         self.0.free()
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 // What a box lists is not trusted: names that are no device's catalog are
@@ -1236,6 +1349,16 @@ impl PieceStore for NoCheckpoints {
     fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
     fn free(&self) -> std::io::Result<u64> { self.0.free() }
     fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(false) }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    commonty_storage::no_retention!();
 }
 
 // A take-back with no checkpoint (a box refuses them) extends the chain a

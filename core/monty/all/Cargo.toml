@@ -1,0 +1,24 @@
+[package]
+name = "commonty-monty-all"
+description = "Monty's one registry: every app's manifest, assembled, validated together and filtered to the apps this build has (docs/design/monty.md). No model, no network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+
+[dependencies]
+commonty-monty-api = { path = "../api" }
+commonty-monty-w5 = { path = "../w5" }
+commonty-monty-w8 = { path = "../w8" }
+commonty-monty-w9 = { path = "../w9" }
+commonty-monty-docs = { path = "../docs" }
+commonty-mail = { path = "../../mail/seal" }
+commonty-git-monty = { path = "../../git/monty" }
+commonty-projects-monty = { path = "../../projects/monty" }
+commonty-pages-monty = { path = "../../pages/monty" }
+
+[dev-dependencies]
+commonty-monty = { path = ".." }
+
+[dev-dependencies.serde_json]
+version = "1"

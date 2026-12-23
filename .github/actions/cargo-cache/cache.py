@@ -138,19 +138,14 @@ def compiled(target):
     since = os.stat(os.path.join(target, RESTORED)).st_mtime_ns
     units = []
     for root, dirs, names in os.walk(target):
-        if "invoked.timestamp" not in names:
-            continue
-        # .fingerprint/<crate>-<hash>/, or since cargo 1.100
-        # build/<crate>/<hash>/fingerprint/
-        up = os.path.dirname(root)
-        if os.path.basename(up) == ".fingerprint":
-            name = os.path.basename(root).rsplit("-", 1)[0]
-        elif os.path.basename(root) == "fingerprint":
-            name = os.path.basename(os.path.dirname(up))
-        else:
-            continue
-        if os.stat(os.path.join(root, "invoked.timestamp")).st_mtime_ns > since:
-            units.append(name)
+        if "invoked.timestamp" in names and os.stat(os.path.join(root, "invoked.timestamp")).st_mtime_ns > since:
+            parent = os.path.dirname(root)
+            # cargo's layout: build/<crate>/<hash>/fingerprint; before 1.100,
+            # .fingerprint/<crate>-<hash>
+            if os.path.basename(root) == "fingerprint":
+                units.append(os.path.basename(os.path.dirname(parent)))
+            elif os.path.basename(parent) == ".fingerprint":
+                units.append(os.path.basename(root).rsplit("-", 1)[0])
     return units
 
 
@@ -208,6 +203,7 @@ def stale(caches):
             if f not in newest or c["created_at"] > newest[f]["created_at"]:
                 newest[f] = c
     storage = max((c for c in caches if c["key"].startswith(STORAGE)), key=lambda c: c["created_at"], default=None)
+    debs = max((c for c in caches if c["key"].startswith("apt-")), key=lambda c: c["created_at"], default=None)
     out = []
     for c in caches:
         k = c["key"]
@@ -218,6 +214,9 @@ def stale(caches):
         # the packages' caches: no job restores them
         elif k.startswith("cargo-") and ("-bundle-" in k or newest[family(k)] is not c):
             out.append(c)
+        elif k.startswith("apt-"):
+            if c is not debs:
+                out.append(c)
         elif k.startswith(STORAGE):
             if c is not storage:
                 out.append(c)

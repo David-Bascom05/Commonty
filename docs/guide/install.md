@@ -34,7 +34,7 @@ The app isn't notarized by Apple yet, so the first time you open it macOS says i
 
 ## Android
 
-Install the APK on a phone with Android 9 or later, and allow installs from your browser when asked. Once you've signed in on a computer, add your phone from **Settings → Account → Add a device**, then scan the code with the phone or type it in.
+Install the APK on a phone with Android 9 or later, and allow installs from your browser when asked. Once you've signed in on a computer, open **Settings → Account → Add a device** there, then open Commonty on the phone and tap **Scan a code from your computer**. [Sign in on another device](join.md) has the rest.
 
 > **Keep your recovery key.** When the app shows it, print it or store it somewhere safe. It's the only way back in if you lose every device, and nobody, including us, can reset it.
 

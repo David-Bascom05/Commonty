@@ -11,6 +11,7 @@ const allowed = new Set([
   "sign_in",
   "manage",
   "mail",
+  "monty",
   "set_setting",
   "my_boxes",
   "rename_box",
@@ -23,16 +24,19 @@ const allowed = new Set([
   "control",
   "git",
   "scan_code",
+  "opened_code",
   "org",
   "agent",
   "photos",
   "movies",
+  "pages",
   "apps",
   "games",
   "guests",
   "network",
   "computers",
   "crash",
+  "passwords",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
   if (!payload || !allowed.has(payload.cmd)) {

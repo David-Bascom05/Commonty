@@ -8,6 +8,8 @@
   pkgs,
   rustPlatform,
   wrapGAppsHook3,
+  makeDesktopItem,
+  copyDesktopItems,
   pkg-config,
   openssl,
   tpm2-tss,
@@ -78,6 +80,7 @@ let
     ./git/build.rs
     ./computers/build.rs
     ./games/build.rs
+    ./passwords/build.rs
     ./updater/build.rs
     ./tauri/tauri.conf.json
     ./tauri/capabilities
@@ -89,6 +92,8 @@ let
     ../fleet/fleet.json
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
+    # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
+    ../core/passwords/pages
     # the Ente fixtures the Photos import's end-to-end test reads
     ../core/photos/import/tests
   ];
@@ -124,11 +129,15 @@ let
       "-p"
       "commonty-app-movies"
       "-p"
+      "commonty-app-pages"
+      "-p"
       "commonty-app-mail"
       "-p"
       "commonty-app-git"
       "-p"
       "commonty-app-computers"
+      "-p"
+      "commonty-app-passwords"
       "-p"
       "commonty-app-games"
       "-p"
@@ -160,6 +169,7 @@ let
     nativeBuildInputs = [
       pkg-config
       wrapGAppsHook3
+      copyDesktopItems
     ];
     buildInputs = [
       openssl
@@ -175,7 +185,22 @@ let
       gst_all_1.gst-plugins-bad
       gst_all_1.gst-libav
     ];
+    # the launcher's entry and its icons, under the app's own name: an older
+    # package's "commonty" icons would hide ones named so
+    desktopItems = [
+      (makeDesktopItem {
+        name = "org.commonty.app";
+        desktopName = "Commonty";
+        exec = "commonty-app";
+        icon = "org.commonty.app";
+        startupWMClass = "commonty-app";
+      })
+    ];
     postInstall = ''
+      mkdir -p $out/share/icons
+      cp -r app/tauri/icons/linux/hicolor $out/share/icons/
+      # Tauri's default icon nowhere in them
+      ${pkgs.python3}/bin/python3 -B ${./logo}/scan.py --built $out/share/icons
       mkdir -p $out/lib/commonty
       for c in commonty-cli git-remote-commonty git-lfs-commonty; do
         mv $out/bin/$c $out/lib/commonty/
@@ -302,6 +327,24 @@ if runTests then
           dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
           ${app}/bin/commonty-app --agent-test > $out 2> stderr || { cat stderr >&2; exit 1; }
         grep 'agent test:' stderr >&2
+        cat $out
+      '';
+    }
+    {
+      # every call the window can make, on a locked app (tauri/src/doortest.rs)
+      name = "door";
+      path = pkgs.runCommand "commonty-app-door" {
+        nativeBuildInputs = [ xvfb-run dbus ];
+      } ''
+        export HOME=$(mktemp -d)
+        export XDG_DATA_HOME=$HOME/data XDG_CONFIG_HOME=$HOME/config XDG_CACHE_HOME=$HOME/cache
+        export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
+        export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+        export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
+        export LIBGL_DRIVERS_PATH=${pkgs.mesa}/lib/dri LD_LIBRARY_PATH=${pkgs.mesa}/lib
+        timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" \
+          dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
+          ${app}/bin/commonty-app --door-test > $out 2> stderr || { cat stderr >&2; exit 1; }
         cat $out
       '';
     }
