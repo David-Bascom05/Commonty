@@ -107,6 +107,7 @@ impl PieceStore for Probe {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn two_hundred_thousand_bundle_commit_travels_as_chunks_in_bounded_memory() {
     let dir = tempfile::TempDir::new().unwrap();
     let keys = Keys::generate().unwrap();

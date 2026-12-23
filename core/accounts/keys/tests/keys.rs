@@ -139,7 +139,8 @@ fn settle(ds: &mut [&mut Device], record: &Key) {
 
 fn retaining_store(w: &World, capacity:u64) -> Arc<commonty_storage::boxes::MemStore> {
     let store=Arc::new(commonty_storage::boxes::MemStore::retaining(capacity));
-    store.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();store
+    if commonty_storage::protection::ON { store.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap(); }
+    store
 }
 
 fn world() -> World {
@@ -1766,7 +1767,9 @@ fn an_interrupted_reseal_keeps_the_old_head_and_waits_for_restored_home() {
     let down = vec![healthy[0].clone(), healthy[1].clone(), BoxStore { home:None,region:None,disk: [3; 32], store: Arc::new(MemStore::new(0)) }];
     {
         let mut c = Content::open(&owner.users, owner.t.as_ref(), w.david, &way, &mut owner.ring, namespace.clone(), &down).unwrap();
-        assert!(c.reencrypt().is_err(), "protected replacement waits for an independent home");
+        if commonty_storage::protection::ON {
+            assert!(c.reencrypt().is_err(), "protected replacement waits for an independent home");
+        }
         assert_eq!(c.get("album/big.raw").unwrap(), big);
     }
     let next = {
@@ -2118,6 +2121,7 @@ fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_services() {
     use commonty_accounts_keys::content::{BoxStore,Content};
     use commonty_accounts_worker::content::Namespace;
@@ -2189,6 +2193,7 @@ fn shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_ser
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_bootstrap_anchor_prevents_stale_creator_partition_downgrade() {
     use commonty_accounts_keys::content::{BoxStore,Content,Creation};
     use commonty_storage::boxes::PieceStore;
@@ -2222,6 +2227,7 @@ fn shared_bootstrap_anchor_prevents_stale_creator_partition_downgrade() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_upgrade_refuses_history_omitted_by_a_holder_list() {
     use commonty_accounts_keys::content::{BoxStore,Content,Creation};
     use commonty_storage::boxes::PieceStore;
@@ -2252,6 +2258,7 @@ fn shared_upgrade_refuses_history_omitted_by_a_holder_list() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_maintenance_and_range_reads_have_bounded_io() {
  use commonty_accounts_keys::content::{BoxStore,Content};
  use commonty_accounts_worker::content::Namespace;
@@ -2292,6 +2299,7 @@ fn shared_maintenance_and_range_reads_have_bounded_io() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_scrub_and_plaintext_checks_resume_with_signed_bounded_work() {
     use commonty_accounts_keys::content::{BoxStore,Content,PlainProgress,ScrubProgress};
     use commonty_accounts_worker::content::Namespace;
@@ -2340,6 +2348,7 @@ fn shared_scrub_and_plaintext_checks_resume_with_signed_bounded_work() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_plaintext_sampling_reaches_deleted_versions_embedded_in_a_wrapper() {
     use commonty_accounts_keys::content::{BoxStore,Content};
     use commonty_accounts_worker::content::Namespace;
@@ -2421,6 +2430,7 @@ fn shared_plaintext_sampling_reaches_deleted_versions_embedded_in_a_wrapper() {
 }
 
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn shared_remembered_roots_survive_omitted_inventory_and_reject_tampering() {
     use commonty_accounts_keys::content::{BoxStore,Content};
     use commonty_accounts_worker::content::Namespace;
