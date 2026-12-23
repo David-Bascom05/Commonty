@@ -5,12 +5,18 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Account {
+    Put,
+    Read,
+}
+
 pub struct Door {
     pub inner: Arc<MemStore>,
     away: AtomicBool,
     slow: AtomicBool,
-    // done once, right after the next account got here
-    then: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    // done once, right after the next account was put or read here
+    then: Mutex<Option<(Account, Box<dyn FnOnce() + Send>)>>,
 }
 
 impl Door {
@@ -23,8 +29,14 @@ impl Door {
     pub fn slow(&self, on: bool) {
         self.slow.store(on, Ordering::SeqCst);
     }
-    pub fn after_account(&self, then: impl FnOnce() + Send + 'static) {
-        *self.then.lock().unwrap() = Some(Box::new(then));
+    pub fn after(&self, what: Account, then: impl FnOnce() + Send + 'static) {
+        *self.then.lock().unwrap() = Some((what, Box::new(then)));
+    }
+    fn done(&self, what: Account, name: &str) {
+        let then = self.then.lock().unwrap().take_if(|t| t.0 == what && name == "account");
+        if let Some((_, then)) = then {
+            then();
+        }
     }
     fn there(&self) -> io::Result<&MemStore> {
         if self.away.load(Ordering::SeqCst) { Err(io::Error::other("away")) } else { Ok(&self.inner) }
@@ -38,14 +50,13 @@ impl PieceStore for Door {
             return Err(io::Error::other("the link is slow"));
         }
         self.there()?.put(name, bytes)?;
-        let then = if name == "account" { self.then.lock().unwrap().take() } else { None };
-        if let Some(then) = then {
-            then();
-        }
+        self.done(Account::Put, name);
         Ok(())
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
-        self.there()?.get(name)
+        let got = self.there()?.get(name);
+        self.done(Account::Read, name);
+        got
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
         self.there()?.get_range(name, offset, len)

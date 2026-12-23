@@ -200,7 +200,7 @@ fn a_box_a_link_ahead_has_the_removal() {
     // straight to the boxes, past the doors
     third.attach(1, "r", "h", "near", w.near.inner.clone());
     third.attach(2, "s", "i", "far", w.far.inner.clone());
-    w.near.after_account(move || drop(third.revoke("fourth").unwrap()));
+    w.near.after(door::Account::Put, move || drop(third.revoke("fourth").unwrap()));
     other.revoke("phone").unwrap();
     assert!(!w.index_of(&other, &w.near) && !w.index_of(&other, &w.far), "taken in and away at once");
     for at in [0, 4000, 8000] {
@@ -211,6 +211,49 @@ fn a_box_a_link_ahead_has_the_removal() {
         assert_eq!(names(c), ["changed", "kept", "new"], "each in its place, no folder");
         assert_eq!(texts(c, "changed"), ["two"]);
     }
+}
+
+// A box that was away since before the device was added holds an account that
+// does not list it, and has not heard of the removal. Right after it is asked
+// for its account it is given the one with the device on it, and the device
+// writes there: into the folder, nothing to its place
+#[test]
+fn a_box_from_before_the_device_was_added_has_no_removal() {
+    let (w, phone) = World::new();
+    drop(phone);
+    let mut other = w.client("other");
+    w.near.away(true);
+    let mut taken = w.client("taken");
+    let id = taken.cat.device;
+    other.sync().unwrap();
+    let (near, far) = (w.near.clone(), w.far.clone());
+    // the near box is asked first, and is back once the far one has the removal
+    w.far.after(door::Account::Put, move || {
+        near.away(false);
+        let there = near.clone();
+        near.after(door::Account::Read, move || {
+            far.away(true);
+            for n in ["kept", "passwords/bank"] {
+                taken.put(n, b"the thief's").unwrap();
+            }
+            taken.delete("deleted").unwrap();
+            taken.sync().unwrap();
+            assert!(there.inner.exists(&format!("index/{:016x}", taken.cat.device)).unwrap());
+            far.away(false);
+        });
+    });
+    other.revoke("taken").unwrap();
+    assert!(w.near.inner.exists(&format!("index/{id:016x}")).unwrap(), "left there: it could have come after the removal");
+    assert_eq!((names(&other), texts(&other, "kept")), (vec!["changed".into(), "deleted".into(), "kept".into()], vec!["one".to_string()]));
+    for at in [0, 4000] {
+        other.clock = Some(T + at);
+        other.sync().unwrap();
+    }
+    for c in [&other, &w.client("later")] {
+        assert_eq!(names(c), ["From taken, removed Dec 23/kept", "From taken, removed Dec 23/passwords/bank", "changed", "deleted", "kept"]);
+        assert_eq!(texts(c, "kept"), ["one"]);
+    }
+    assert!(!w.near.inner.exists(&format!("index/{id:016x}")).unwrap());
 }
 
 // One large film does not keep the small texts out. What stays on the box is

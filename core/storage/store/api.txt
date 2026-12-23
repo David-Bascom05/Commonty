@@ -110,6 +110,7 @@ crate::account: impl Account :: pub fn compacted(&self) -> Account
 crate::account: impl Account :: pub fn decode(b: &[u8]) -> Result<Account, Error>
 crate::account: impl Account :: pub fn device_run(&self) -> usize
 crate::account: impl Account :: pub fn devices(&self) -> &[Member]
+crate::account: impl Account :: pub fn dropped_at(&self, id: u64) -> Option<usize>
 crate::account: impl Account :: pub fn encode(&self) -> Vec<u8>
 crate::account: impl Account :: pub fn extends(&self, other: &Account) -> bool
 crate::account: impl Account :: pub fn gen(&self) -> u64
