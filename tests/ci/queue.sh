@@ -808,4 +808,38 @@ fake ci
 q
 ok "a continue-on-error job's failure takes no pull request out, nor is it listed beside a real one"
 
+# 26. The run cancelled itself once a job failed (app.yml's stop job) before
+# the driver looked: the failed job is still a failure
+app_run() { get runs | jq --arg s "$1" '[.[] | select(.head_sha == $s and (.path | endswith("app.yml")))] | last | .id'; }
+cancel() { fake api -X POST "repos/owner/repo/actions/runs/$1/cancel" >/dev/null; }
+pr 99 ninetynine u99.txt
+fake label 99 queue
+q
+midway_app() { fake set midway "$(jq -n --argjson j "$1" '{"app.yml": $j}')"; }
+midway_app '[{"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "walk", "conclusion": null}]'
+fake ci
+cancel "$(app_run "$(ref queue/99)")"
+fake set midway '{}'
+q
+[ "$(labels 99)" = queue-failed ] || fail "#99 not taken out for a failed job in a cancelled run: $(labels 99)"
+comments 99 | grep -q 'linux in app.yml failure at step "Tests"' || fail "#99's comment does not name the job: $(comments 99)"
+ok "a failed job in a run already cancelled is a failure"
+
+# 27. A cancelled run with no failed job is no result: asked for again
+pr 100 hundred u100.txt
+fake label 100 queue
+q
+midway_app '[{"name": "linux", "conclusion": "success"}, {"name": "walk", "conclusion": null}]'
+fake ci
+cancel "$(app_run "$(ref queue/100)")"
+fake set midway '{}'
+d=$(dispatches)
+q
+[ "$(labels 100)" = queue ] || fail "#100 taken out for a cancelled run with no failed job: $(labels 100) $(comments 100)"
+[ "$(dispatches)" = $((d + 1)) ] || fail "the cancelled run not asked for again: $(( $(dispatches) - d ))"
+fake ci
+q
+[ "$(state 100)" = merged ] || fail "#100 not merged: $(state 100) $(labels 100)"
+ok "a cancelled run with no failed job is asked for again"
+
 echo "$pass passed"

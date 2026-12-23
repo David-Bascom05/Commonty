@@ -185,6 +185,10 @@ at the size it is shown. It is met by making loading and drawing fast:
   viewport, with a prefetch window that grows with scroll speed. A tile not
   decoded by the time it is on screen is a bug to fix, never something to
   mask.
+- Home readies Photos while it shows: the first screen's tiles, decoded, and,
+  a moment later, the first video among them in a paused player. The window
+  loads its video engine from disk the first time a video is readied, on the
+  page's own thread, so it does that on Home, not as Photos opens.
 - Open: a screen-resolution rendition (2560 pixels on the long side, good
   quality, and the same at 1280 for viewers that fit within it, a quarter
   of the decoding) made at upload and stored beside the original. It is what opening

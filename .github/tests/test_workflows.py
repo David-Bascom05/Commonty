@@ -274,7 +274,7 @@ class MainRunsNoCI(unittest.TestCase):
         self.assertIn("CARGO_CACHE_FRESH=true", action)
         self.assertIn("env.CARGO_CACHE_FRESH != 'true'", action[action.rindex("- if:", 0, action.index("uses: actions/cache/save@")):action.index("uses: actions/cache/save@")])
         js = jobs(self.text("app.yml"))
-        for job in ("linux", "platforms", "android", "bundle"):
+        for job in ("linux", "platforms", "android"):
             steps = js[job][js[job].index("uses: ./.github/actions/cargo-cache"):]
             for step in re.split(r"\n(?=      - )", steps)[1:]:
                 if "./.github/actions/cargo-cache" in step:
@@ -291,6 +291,52 @@ class MainRunsNoCI(unittest.TestCase):
         release = self.text("release.yml")
         for marker in ("actions/cache", "cargo-cache", "rust-cache", "cache-nix", "magic-nix-cache"):
             self.assertNotIn(marker, release)
+
+
+class App(unittest.TestCase):
+    """The app's run fast (docs/design/ci.md, The app's run)"""
+
+    def setUp(self):
+        self.jobs = jobs((WORKFLOWS / "app.yml").read_text())
+
+    def test_every_tested_system_starts_at_once(self):
+        for job in ("linux", "walk", "android", "platforms-lint"):
+            self.assertRegex(self.jobs[job], r"\n    needs: changes\n", job)
+        for job in ("platforms", "mac-window"):
+            self.assertRegex(self.jobs[job], r"\n    needs: \[changes(, mac-window)?\]\n", job)
+
+    def test_a_failed_job_stops_the_others_from_a_job_that_builds_nothing(self):
+        stop = self.jobs["stop"]
+        self.assertRegex(stop, r"\n    needs: changes\n    if: github.ref != 'refs/heads/main'\n")
+        self.assertIn("run: python3 -B .github/stop.py", stop)
+        self.assertNotIn("cargo-cache", stop)
+        self.assertNotIn("cargo build", stop)
+
+    def test_what_is_built_is_saved_before_the_tests(self):
+        for job, tests in (("linux", "- name: Tests, the units tested"), ("platforms", "- name: Tests\n")):
+            body = self.jobs[job]
+            save = body.index("save: true")
+            self.assertLess(body.index("- name: The tests, built"), save, job)
+            self.assertLess(save, body.index(tests), job)
+
+    def test_no_bundle_cache_is_kept(self):
+        self.assertNotIn("cargo-cache", self.jobs["bundle"])
+
+    def test_the_walk_builds_what_linux_saved(self):
+        for job in ("linux", "walk", "platforms"):
+            self.assertIn('bash "$GITHUB_WORKSPACE/.github/app-build.sh"', self.jobs[job])
+            self.assertNotIn("cargo build", self.jobs[job])
+
+    def test_the_lint_reads_the_tests_cache_and_saves_none(self):
+        self.assertRegex(self.jobs["platforms-lint"], r"save: true\n          keep: false")
+        self.assertIn("needs.platforms-lint.result", self.jobs["app-required"])
+
+    def test_a_replaced_cache_goes_as_soon_as_its_job_ends_and_only_on_main(self):
+        for job, need in (("caches-linux", "linux"), ("caches-android", "android")):
+            self.assertIn(f"needs: [{need}]", self.jobs[job])
+            self.assertIn("github.ref == 'refs/heads/main'", self.jobs[job])
+        writers = sorted(j for j, body in self.jobs.items() if "actions: write" in body)
+        self.assertEqual(writers, ["caches", "caches-android", "caches-linux", "stop"])
 
 
 class Advisory(unittest.TestCase):
