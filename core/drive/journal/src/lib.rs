@@ -487,7 +487,15 @@ fn apply(seq: u64, e: &Entry, tree: &mut dyn Tree, retired: &BTreeSet<u64>, held
                             None => break,
                         }
                     }
-                    tree.write(at, *scratch, &base, *seq);
+                    // over a write that landed beside its place (a conflict
+                    // name): written over it there
+                    let found = match &base {
+                        Ident::Scratch(_) if tree.at(at) != base => tree.find(&base),
+                        Ident::Nothing => None,
+                        _ if tree.at(at) != base => tree.find(&base).filter(|p| p.space == at.space && p.path.starts_with(&format!("{} (conflict", at.path))),
+                        _ => None,
+                    };
+                    tree.write(found.as_ref().unwrap_or(at), *scratch, &base, *seq);
                 }
             }
             Action::Moved { from, to, met_from, met_to } => {
@@ -517,6 +525,13 @@ fn apply(seq: u64, e: &Entry, tree: &mut dyn Tree, retired: &BTreeSet<u64>, held
                 if !tree.writable(to.space.as_deref()) {
                     out.skipped.push(*seq);
                     return;
+                }
+                // what it replaced, put beside its place by this replay: gone,
+                // as the move went over it
+                if *met_to != Ident::Nothing && tree.at(to) != *met_to {
+                    if let Some(p) = tree.find(met_to).filter(|p| p.space == to.space && p.path.starts_with(&format!("{} (conflict", to.path))) {
+                        tree.delete(&p);
+                    }
                 }
                 let target = if tree.at(to) == *met_to || tree.at(to) == Ident::Nothing { to.clone() } else { tree.conflict_name(to) };
                 tree.moved(from, &target);
