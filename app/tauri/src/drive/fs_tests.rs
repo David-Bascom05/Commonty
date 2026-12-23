@@ -850,7 +850,7 @@ fn a_stored_file_changed_and_renamed_while_locked_is_one_history() {
     keep_staged(&w.fs, &dev, T0);
     // the unlock: the inbox, then only the saves from before
     w.c.take_inbox_items().unwrap();
-    super::linux::take_leftovers(&leftovers, &mut w.c);
+    super::linux::take_leftovers(&leftovers, &w.fs, &mut w.c);
     assert_eq!(w.stored("before.txt").unwrap(), b"from before");
     assert!(w.stored("final.txt").is_none(), "the drive's own save waits for its worker");
     w.fs.swap(snapshot(&w.c, true));
