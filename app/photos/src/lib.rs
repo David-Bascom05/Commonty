@@ -4,6 +4,8 @@
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
+#[cfg(all(test, unix))]
+mod e2e_album;
 pub mod map;
 pub mod photos;
 pub mod photos_agent;
