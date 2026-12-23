@@ -97,7 +97,10 @@ impl World {
         let boxes = (1..=3u8)
             .map(|i| {
                 let store = Arc::new(MemStore::retaining(16 << 20));
-                store.trust_shared(fleet, Speaker::public(&key(77))).unwrap();
+                // pins are taken only where home-loss protection is built in
+                if commonty_storage::protection::ON {
+                    store.trust_shared(fleet, Speaker::public(&key(77))).unwrap();
+                }
                 BoxStore { home: Some(i.into()), region: Some(1), disk: [i; 32], store }
             })
             .collect();
@@ -441,6 +444,63 @@ impl PieceStore for Gated {
         unimplemented!("a public bucket is only read")
     }
     fn free(&self) -> std::io::Result<u64> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn list_page(&self, _: &str, _: &str, _: usize) -> std::io::Result<Vec<String>> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn retention_capability(&self) -> std::io::Result<bool> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn commit_recovery(&self, _: &str, _: &[u8], _: &[(String, [u8; 32])]) -> std::io::Result<()> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn commit_recovery_listed(&self, _: &str, _: &[u8], _: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn retention_protected(&self, _: &str) -> std::io::Result<bool> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn latch_protection(&self, _: &str) -> std::io::Result<()> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn protection_receipt(&self, _: &str) -> std::io::Result<Vec<u8>> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn authority_key(&self) -> std::io::Result<[u8; 32]> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn shared_challenge(&self, _: &str) -> std::io::Result<[u8; 32]> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn authorize_shared(&self, _: &str, _: [u8; 32], _: &[u8]) -> std::io::Result<()> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn recovery_receipt(&self, _: &str, _: u64) -> std::io::Result<Vec<u8>> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn admit_recovery_certificate(&self, _: &str, _: &[u8]) -> std::io::Result<()> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn reserve_capacity(&self, _: &str, _: u64) -> std::io::Result<u64> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn capacity_grant(&self, _: &str) -> std::io::Result<u64> {
+        unimplemented!("a public bucket is only read")
+    }
+    fn charged_usage(&self, _: &str) -> std::io::Result<u64> {
         unimplemented!("a public bucket is only read")
     }
 }
