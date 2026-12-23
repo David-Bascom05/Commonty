@@ -1,5 +1,5 @@
 // A device set up again: what its earlier storage never sent is in the new one.
-use commonty_storage::boxes::{Faults, MemStore, PieceStore};
+use commonty_storage::boxes::{DirStore, Faults, MemStore, PieceStore};
 use commonty_storage::client::{Client, ALL_SENT};
 use commonty_storage::keys::Keys;
 use std::io;
@@ -10,6 +10,13 @@ use tempfile::TempDir;
 
 // more than is held at once
 const BIG: u32 = 20 << 20;
+
+fn tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        if e.path().is_dir() { tree(&e.path(), &to.join(e.file_name())) } else { std::fs::copy(e.path(), to.join(e.file_name())).unwrap(); }
+    }
+}
 
 struct World {
     dir: TempDir,
@@ -28,12 +35,6 @@ impl World {
         c.sync().unwrap();
     }
     fn copy(&self, from: &str, to: &str) -> Client {
-        fn tree(from: &Path, to: &Path) {
-            std::fs::create_dir_all(to).unwrap();
-            for e in std::fs::read_dir(from).unwrap().flatten() {
-                if e.path().is_dir() { tree(&e.path(), &to.join(e.file_name())) } else { std::fs::copy(e.path(), to.join(e.file_name())).unwrap(); }
-            }
-        }
         tree(&self.dir.path().join(from), &self.dir.path().join(to));
         Client::open(&self.dir.path().join(to)).unwrap()
     }
@@ -270,4 +271,49 @@ fn all_sent_is_said_after_a_send_and_taken_back_before_a_change() {
     assert!(old.unsent());
     send(&mut old);
     assert!(note.exists() && !old.unsent());
+}
+
+// A storage written by release 0.13 itself (tests/fixtures/v0.13): one file
+// on its box, two more never sent. It has no note about that, so it is not
+// known, and all of it is taken in
+#[test]
+fn a_storage_of_release_0_13_loses_nothing() {
+    let dir = TempDir::new().unwrap();
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/v0.13");
+    tree(&from, dir.path());
+    let recovery = std::fs::read_to_string(from.join("recovery-key.txt")).unwrap();
+    // the box where it is now, at the place that catalog names
+    let reach = |c: &mut Client, place: u64| {
+        c.attach(place, "r", "h", "box", Arc::new(DirStore::open(&dir.path().join("box")).unwrap()));
+        c.sync().unwrap();
+    };
+    let files = [("reached.txt", true), ("unsent-1.txt", false), ("unsent-2.txt", false)];
+    let old = Client::open(&dir.path().join("unsent")).unwrap();
+    assert!(!dir.path().join("unsent").join("unsent").exists() && old.unsent(), "no note is not all sent");
+    let place = old.cat.boxes[0].place;
+    let texts: Vec<Vec<u8>> = files.iter().filter(|f| !f.1).map(|f| old.get(f.0).unwrap()).collect();
+    let client = |name: &str| {
+        let mut c = Client::create(&dir.path().join(name), name, Keys::from_recovery(recovery.trim()).unwrap()).unwrap();
+        reach(&mut c, place);
+        c
+    };
+    let mut new = client("new");
+    for (f, sent) in files {
+        assert_eq!(new.get(f).is_ok(), sent, "{f}");
+    }
+    let t = new.take_unsent(&old).unwrap();
+    assert!(t.taken == 2 && t.unread.is_empty(), "{t:?}");
+    new.sync().unwrap();
+    for c in [&new, &client("later")] {
+        assert!(c.get("reached.txt").is_ok());
+        assert_eq!(texts, [c.get("unsent-1.txt").unwrap(), c.get("unsent-2.txt").unwrap()]);
+    }
+    // and updated in place it sends them itself, and says so then
+    let mut old = old;
+    reach(&mut old, place);
+    let count = old.writes().now().count;
+    old.seal_open().unwrap();
+    old.sync().unwrap();
+    old.send_catalog(count).unwrap();
+    assert!(!old.unsent() && dir.path().join("unsent").join(ALL_SENT).exists());
 }

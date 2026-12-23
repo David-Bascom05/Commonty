@@ -2,3 +2,4 @@
 # converted at checkout, on Windows either
 app/web/vendor/** -text
 core/photos/render/fonts/** -text
+core/storage/store/tests/fixtures/v0.13/** -text
