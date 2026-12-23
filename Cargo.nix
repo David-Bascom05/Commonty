@@ -643,6 +643,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-translate" = rec {
+      packageId = "commonty-translate";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-translate";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-transport" = rec {
       packageId = "commonty-transport";
       build = internal.buildRustCrateWithFeatures {
@@ -9162,6 +9172,45 @@ rec {
             name = "tokio";
             packageId = "tokio";
             features = [ "test-util" ];
+          }
+        ];
+
+      };
+      "commonty-translate" = rec {
+        crateName = "commonty-translate";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "translate-bench";
+            path = "src/bin/translate-bench.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/translate; };
+        libName = "commonty_translate";
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
           }
         ];
 

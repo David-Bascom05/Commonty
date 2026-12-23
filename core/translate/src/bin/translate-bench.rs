@@ -1,0 +1,263 @@
+//! The translator's benchmark (docs/design/translator.md, Benchmark): runs
+//! a pipeline over the EN<->ZH test set on a clock and prints latency, lag,
+//! real-time factor and quality. The same program runs on a Linux computer
+//! and, built for aarch64, in `adb shell` on the phone.
+
+use commonty_translate::engines::{llama, process::Process, Heard, Recogniser, Speaker, Translator};
+use commonty_translate::policy::Policy;
+use commonty_translate::session::{Session, Settings};
+use commonty_translate::sim::{self, Assumed, Run};
+use commonty_translate::{audio, metrics, text, Lang};
+use serde::Deserialize;
+use serde_json::json;
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::time::Instant;
+
+const HELP: &str = "translate-bench --data <pairs.jsonl> --mt <engine> [--asr <engine>|--asr oracle]
+  [--tts <engine>] [--policy agree|hold:N|wait:N|offline] [--chunk-ms 500] [--source-hold 1]
+  [--limit N] [--out report.json]
+an engine is http://127.0.0.1:PORT (llama-server) or cmd:PROGRAM ARGS
+--asr oracle: the reference's words at an even rate, to time translation alone";
+
+#[derive(Deserialize)]
+struct Item {
+    id: String,
+    from: Lang,
+    to: Lang,
+    audio: PathBuf,
+    source: String,
+    reference: String,
+}
+
+/// The samples of a 16 kHz mono 16-bit WAV
+fn samples(data: &[u8]) -> Result<Vec<i16>, String> {
+    let mut at = 12;
+    while let Some(head) = data.get(at..at + 8) {
+        let size = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+        let body = data.get(at + 8..(at + 8).saturating_add(size).min(data.len())).unwrap_or_default();
+        match &head[..4] {
+            b"fmt " if body.get(..8) != Some(&[1, 0, 1, 0, 0x80, 0x3e, 0, 0]) => return Err("not 16 kHz mono PCM".into()),
+            b"data" => return Ok(body.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect()),
+            _ => {}
+        }
+        at = at.saturating_add(8 + size + (size & 1));
+    }
+    Err("no samples".into())
+}
+
+/// Knows the words: reveals them at an even rate over the speech
+struct Oracle {
+    units: Vec<String>,
+    speech: usize,
+    threshold: f32,
+    segment: u64,
+    /// words of earlier segments, and of this one so far
+    before: usize,
+    shown: usize,
+}
+
+impl Oracle {
+    fn new(source: &str, pcm: &[i16]) -> Oracle {
+        let threshold = audio::Noise::of(pcm);
+        let speech = audio::speech_end(pcm, threshold).unwrap_or(0) - audio::speech_start(pcm, threshold).unwrap_or(0);
+        Oracle { units: text::units(source), speech, threshold, segment: 0, before: 0, shown: 0 }
+    }
+}
+
+impl Recogniser for Oracle {
+    fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+        if segment != self.segment {
+            (self.segment, self.before, self.shown) = (segment, self.before + self.shown, 0);
+        }
+        let start = audio::speech_start(pcm, self.threshold).unwrap_or(0);
+        let end = audio::speech_end(pcm, self.threshold).unwrap_or(0);
+        let left = &self.units[self.before..];
+        self.shown = (self.units.len() * (end - start)).div_ceil(self.speech.max(1)).min(left.len());
+        Ok(Heard { text: left[..self.shown].concat().trim_start().to_string(), lang: None })
+    }
+}
+
+enum Asr {
+    Oracle(Oracle),
+    Server(llama::Asr),
+    Program(Process),
+}
+
+impl Recogniser for Asr {
+    fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+        match self {
+            Asr::Oracle(e) => e.recognise(segment, pcm),
+            Asr::Server(e) => e.recognise(segment, pcm),
+            Asr::Program(e) => e.recognise(segment, pcm),
+        }
+    }
+}
+
+fn translator(engine: &str) -> Result<Box<dyn Translator>, String> {
+    Ok(match engine.strip_prefix("cmd:") {
+        Some(command) => Box::new(Process::start(command)?),
+        None => Box::new(llama::Mt::new(engine)?),
+    })
+}
+
+/// An engine and the time and calls it has taken
+struct Timed<E>(E, Rc<Cell<(f64, u32)>>);
+
+impl<E> Timed<E> {
+    fn time<T>(&mut self, f: impl FnOnce(&mut E) -> T) -> T {
+        let started = Instant::now();
+        let out = f(&mut self.0);
+        let (ms, calls) = self.1.get();
+        self.1.set((ms + started.elapsed().as_secs_f64() * 1000.0, calls + 1));
+        out
+    }
+}
+
+impl<E: Recogniser> Recogniser for Timed<E> {
+    fn recognise(&mut self, segment: u64, pcm: &[i16]) -> Result<Heard, String> {
+        self.time(|e| e.recognise(segment, pcm))
+    }
+}
+
+struct Boxed(Box<dyn Translator>);
+
+impl<E: Translator> Translator for Timed<E> {
+    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, String> {
+        self.time(|e| e.translate(from, to, source, committed, last))
+    }
+}
+
+impl Translator for Boxed {
+    fn translate(&mut self, from: Lang, to: Lang, source: &str, committed: &str, last: bool) -> Result<String, String> {
+        self.0.translate(from, to, source, committed, last)
+    }
+}
+
+fn median(mut v: Vec<f64>) -> Option<f64> {
+    v.sort_by(f64::total_cmp);
+    v.get(v.len() / 2).map(|x| x.round())
+}
+
+fn summary(items: &[Item], runs: &[Run], direction: Lang) -> serde_json::Value {
+    let of: Vec<(&Item, &Run)> = items.iter().zip(runs).filter(|(i, _)| i.from == direction).collect();
+    if of.is_empty() {
+        return json!(null);
+    }
+    let pairs: Vec<(&str, &str)> = of.iter().map(|(i, r)| (r.translation.as_str(), i.reference.as_str())).collect();
+    let lag = |voice: bool| {
+        median(of.iter().filter_map(|(i, r)| metrics::laal(if voice { &r.voice_at } else { &r.text_at }, r.speech_ms, text::units(&i.reference).len())).collect())
+    };
+    let compute: f64 = of.iter().map(|(_, r)| r.compute_ms).sum();
+    let audio: f64 = of.iter().map(|(_, r)| r.audio_ms).sum();
+    json!({
+        "sentences": of.len(),
+        "bleu": (metrics::bleu(&pairs) * 10.0).round() / 10.0,
+        "chrf": (metrics::chrf(&pairs) * 10.0).round() / 10.0,
+        "median_first_text_ms": median(of.iter().filter_map(|(_, r)| r.first_text_ms).collect()),
+        "median_first_audio_ms": median(of.iter().filter_map(|(_, r)| r.first_audio_ms).collect()),
+        "median_text_lag_ms": lag(false),
+        "median_voice_lag_ms": lag(true),
+        "median_voice_tail_ms": median(of.iter().filter_map(|(_, r)| r.voice_tail_ms).collect()),
+        "real_time_factor": (compute / audio * 1000.0).round() / 1000.0,
+        "worst_step_ms": of.iter().map(|(_, r)| r.worst_step_ms).fold(0.0, f64::max).round(),
+    })
+}
+
+fn bench(args: &[String]) -> Result<(), String> {
+    let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let number = |name: &str, or: usize| value(name).map_or(Ok(or), |v| v.parse().map_err(|_| format!("{name}: not a number")));
+    let data = PathBuf::from(value("--data").ok_or(HELP)?);
+    let mt = value("--mt").ok_or(HELP)?;
+    let asr = value("--asr").unwrap_or_else(|| "oracle".into());
+    let policy = Policy::parse(&value("--policy").unwrap_or_else(|| "agree".into())).ok_or(HELP)?;
+    let chunk_ms = number("--chunk-ms", 500)?;
+    let limit = number("--limit", usize::MAX)?;
+    let settings = Settings { policy, source_hold: number("--source-hold", 1)?, ..Settings::default() };
+    let lines = std::fs::read_to_string(&data).map_err(|e| format!("{}: {e}", data.display()))?;
+    let items: Vec<Item> = lines.lines().take(limit).map(|l| serde_json::from_str(l).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
+    let mut voice: Box<dyn Speaker> = match value("--tts") {
+        Some(t) => Box::new(Process::start(t.strip_prefix("cmd:").ok_or(HELP)?)?),
+        None => Box::new(Assumed { first_ms: 150.0 }),
+    };
+    let dir = data.parent().map(PathBuf::from).unwrap_or_default();
+    let started = Instant::now();
+    let clock = || started.elapsed().as_secs_f64() * 1000.0;
+    let mut runs = Vec::new();
+    let (asr_time, mt_time) = (Rc::new(Cell::new((0.0, 0))), Rc::new(Cell::new((0.0, 0))));
+    for item in &items {
+        let pcm = samples(&std::fs::read(dir.join(&item.audio)).map_err(|e| format!("{}: {e}", item.id))?)?;
+        let recogniser = match asr.as_str() {
+            "oracle" => Asr::Oracle(Oracle::new(&item.source, &pcm)),
+            e => match e.strip_prefix("cmd:") {
+                Some(command) => Asr::Program(Process::start(command)?),
+                None => Asr::Server(llama::Asr::new(e)?),
+            },
+        };
+        // both directions are measured: "mine" is whichever this is not
+        let settings = Settings { mine: item.to, ..settings };
+        let mut session = Session::new(settings, Timed(recogniser, asr_time.clone()), Timed(Boxed(translator(&mt)?), mt_time.clone()));
+        let run = sim::run(&mut session, voice.as_mut(), &pcm, chunk_ms, &clock).map_err(|e| format!("{}: {e}", item.id))?;
+        eprintln!("{} first audio {:?} ms: {}", item.id, run.first_audio_ms.map(f64::round), run.translation);
+        runs.push(run);
+    }
+    let report = json!({
+        "policy": value("--policy").unwrap_or_else(|| "agree".into()),
+        "chunk_ms": chunk_ms,
+        "asr": asr,
+        "recognise": {"ms": asr_time.get().0.round(), "calls": asr_time.get().1},
+        "translate": {"ms": mt_time.get().0.round(), "calls": mt_time.get().1},
+        "voice": if value("--tts").is_some() { "measured" } else { "assumed: 150 ms to first sound, 350 ms a word, 220 ms a character" },
+        "en-zh": summary(&items, &runs, Lang::En),
+        "zh-en": summary(&items, &runs, Lang::Zh),
+    });
+    println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+    if let Some(out) = value("--out") {
+        let hypotheses: Vec<_> = items
+            .iter()
+            .zip(&runs)
+            .map(|(i, r)| json!({"id": i.id, "src": i.source, "heard": r.source, "mt": r.translation, "ref": i.reference, "first_audio_ms": r.first_audio_ms, "text_at_ms": r.text_at}))
+            .collect();
+        let whole = json!({"summary": report, "sentences": hypotheses});
+        std::fs::write(&out, whole.to_string()).map_err(|e| format!("{out}: {e}"))?;
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match bench(&args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_oracle_says_each_word_once_across_segments() {
+        let mut pcm = vec![0i16; 8000];
+        pcm.extend(vec![3000; 160_000]);
+        let source = "one two three four five six seven eight nine ten";
+        let mut oracle = Oracle::new(source, &pcm);
+        let first = oracle.recognise(0, &pcm[8000..88_000]).unwrap().text;
+        let second = oracle.recognise(1, &pcm[88_000..]).unwrap().text;
+        assert_eq!(format!("{first} {second}"), source);
+    }
+
+    #[test]
+    fn a_cut_off_file_is_an_error_or_what_there_is() {
+        let whole = llama::wav(&[1, 2, 3]);
+        assert_eq!(samples(&whole).unwrap(), [1, 2, 3]);
+        for n in 0..whole.len() {
+            let _ = samples(&whole[..n]);
+        }
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "commonty-translate"
+description = "The live translator's engine: streaming recognition, simultaneous translation, speech out, and the benchmark that times them (docs/design/translator.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# only for the engines served on this device over loopback (llama-server): no TLS
+ureq = { version = "3", default-features = false }
+# captured audio is zeroed as each segment ends
+zeroize = "1"
