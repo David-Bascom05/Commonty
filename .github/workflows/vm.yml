@@ -9,7 +9,7 @@ run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, input
 on:
   push:
     branches: [main]
-  # every VM test on main once a night, none left out: the list of what it
+  # every VM test on main once a night, or by hand on main, none left out: the list of what it
   # passed, signed, is all a queue run trusts (.github/vm-plan.py). At 22:23
   # UTC: about 100 minutes long at eight tests at a time, so even a run GitHub
   # starts an hour late ends before app.yml's daily run (01:30) and the
@@ -17,10 +17,6 @@ on:
   # account's twenty jobs; the queue keeps twelve meanwhile
   schedule:
     - cron: "23 22 * * *"
-    # and once in the evening, after the day's merges: what a queue run may
-    # leave out is what the newest run passed, so the night's queue has a
-    # fresh list. Added 2026-12-23 with releases held; a release night moves it
-    - cron: "33 2 * * *"
   workflow_dispatch:
     inputs:
       base:
@@ -34,7 +30,7 @@ permissions:
 # A merge queue branch built again (queue/<n>) replaces its older run. Merges to main and
 # dispatches each keep their own run to the end, and the nightly run is its own
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.event_name == 'schedule' && 'nightly' || github.sha }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.event_name != 'push' && github.ref == 'refs/heads/main' && 'nightly' || github.sha }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
@@ -123,7 +119,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
-          NIGHTLY: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' }}
+          NIGHTLY: ${{ github.event_name != 'push' && github.ref == 'refs/heads/main' }}
         run: |
           set -euo pipefail
           git fetch -q origin main
@@ -322,7 +318,7 @@ jobs:
       fail-fast: false
       # the nightly run eight, leaving the queue twelve jobs; a queue run six
       # beside the four above, and all ten when nothing started above
-      max-parallel: ${{ github.event_name == 'schedule' && 8 || needs.list.outputs.early == '[]' && 10 || 6 }}
+      max-parallel: ${{ github.event_name != 'push' && github.ref == 'refs/heads/main' && 8 || needs.list.outputs.early == '[]' && 10 || 6 }}
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.rest) }}
     steps:
@@ -340,7 +336,7 @@ jobs:
     # hung Windows guest would hold it for hours. Nor on the nightly run,
     # which must end before the release window: every push to main runs them,
     # and nothing ever leaves them out on a baseline
-    if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}
+    if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && !(github.event_name != 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     # its failure shows on the run's page but does not fail the run
     continue-on-error: true
@@ -365,7 +361,7 @@ jobs:
   # the repository at all. Whether each test passed is GitHub's own job data
   sign:
     needs: [changes, list, plan, early, vm]
-    if: always() && !cancelled() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && needs.plan.result == 'success'
+    if: always() && !cancelled() && github.event_name != 'push' && github.ref == 'refs/heads/main' && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       id-token: write
@@ -451,7 +447,7 @@ jobs:
   # later one passes, what it did not pass runs in the queue
   nightly-failed:
     needs: [vm-required, sign]
-    if: always() && github.event_name == 'schedule' && (needs.vm-required.result != 'success' || needs.sign.result != 'success')
+    if: always() && github.event_name != 'push' && github.ref == 'refs/heads/main' && (needs.vm-required.result != 'success' || needs.sign.result != 'success')
     runs-on: ubuntu-24.04
     permissions:
       issues: write
