@@ -1,4 +1,5 @@
 # commonty-ai-agent: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(unix)] pub mod sandbox
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer :: Later
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer :: No
@@ -92,6 +93,16 @@ crate::runtool: pub struct RunTools<S: Sandbox>
 crate::runtool: pub struct RunTools<S: Sandbox> :: pub sandbox: S
 crate::runtool: pub trait Sandbox
 crate::runtool: pub trait Sandbox :: fn exec(&mut self, command: &str) -> Result<Outcome, String>
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Network
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Network :: Cut
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Network :: Left
+crate::sandbox: impl Sandbox for ProcessSandbox
+crate::sandbox: pub fn can_cut_network() -> bool
+crate::sandbox: pub struct ProcessSandbox
+crate::sandbox: pub struct ProcessSandbox :: pub folder: PathBuf
+crate::sandbox: pub struct ProcessSandbox :: pub memory: u64
+crate::sandbox: pub struct ProcessSandbox :: pub network: Network
+crate::sandbox: pub struct ProcessSandbox :: pub seconds: u64
 crate::toolbox: #[derive(Default)] pub struct Toolbox
 crate::toolbox: impl Toolbox
 crate::toolbox: impl Toolbox :: pub fn with(mut self, set: Box<dyn Tools>) -> Toolbox

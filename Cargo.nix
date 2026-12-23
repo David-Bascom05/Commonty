@@ -5374,6 +5374,11 @@ rec {
             packageId = "commonty-ai";
           }
           {
+            name = "libc";
+            packageId = "libc";
+            target = { target, features }: (target."unix" or false);
+          }
+          {
             name = "serde_json";
             packageId = "serde_json";
           }

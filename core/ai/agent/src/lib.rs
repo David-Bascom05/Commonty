@@ -10,6 +10,8 @@ pub mod folder;
 pub mod net;
 pub mod nettool;
 pub mod runtool;
+#[cfg(unix)]
+pub mod sandbox;
 pub mod toolbox;
 use commonty_ai::rules::{check, Decision, Mode, Request, Rules};
 use commonty_ai::runtime::backend::{Message, Part, Role, Tool, ToolCall};
