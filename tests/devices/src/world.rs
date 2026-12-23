@@ -73,7 +73,6 @@ pub struct World {
     pub boxes: Vec<Boxed>,
     pub first_invite: String,
     host: String,
-    storage_port: u16,
     users_for_boxes: String,
     _services: Vec<Kill>,
     _users: Arc<Mutex<Service>>,
@@ -227,7 +226,6 @@ impl World {
             notices,
             boxes: Vec::new(),
             first_invite,
-            storage_port: 21000 + u16::from(n),
             host,
             users_for_boxes,
             _services: vec![mail],
@@ -252,7 +250,6 @@ impl World {
         let users_for_boxes = self.users_for_boxes.clone();
         let admin_public = self.admin_public.clone();
         let mail_url = self.mail_url.clone();
-        let storage_port = self.storage_port;
         // each box's TPM key: the storage service is told it, as fleet/boxes has it
         let names_of = ["a", "b", "c"];
         let mut tpms = serde_json::Map::new();
@@ -382,6 +379,8 @@ impl World {
 }
 
 #[allow(clippy::too_many_arguments)]
+// Each box's disk is its own and empty: a box takes nothing past 90% full
+// (FILL_LIMIT_PERCENT), and the machine's own disk may be fuller than that
 fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, storage_key: &str, users: &str, names_key: &str, admin_public: &str, mail: &str) -> Boxed {
     let netns = format!("cw{n}{name}");
     let veth = format!("cw{n}{name}h");
@@ -393,6 +392,11 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
     ));
     let at = dir.join(format!("box-{name}"));
     fs::create_dir_all(at.join("data")).unwrap();
+    // how the mail box finds the store, as os/services/storage writes it: the
+    // retention service holds it, under /etc (each box's own mount below)
+    let mapping = at.join("retention.json");
+    fs::write(&mapping, json!([{ "disk": 0, "root": at.join("data"), "state": at.join("state"), "socket": at.join("retention.sock") }]).to_string()).unwrap();
+    fs::create_dir_all("/etc/commonty-storage").expect("root");
     let config = at.join("box.json");
     let key_file = at.join("box.key");
     fs::write(
@@ -400,6 +404,7 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
         json!({
             "listen": format!("{ip}:7480"),
             "data": at.join("data"),
+            "state_dir": at.join("state"),
             "key_file": key_file,
             "name": name,
             "region": "claimed",
@@ -443,6 +448,8 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
     // its own /run too: the change feed's socket is a fixed path there
     let script = format!(
         "mount -t tmpfs tmpfs /run && mkdir -p /run/commonty-feed && \
+         mount -t tmpfs -o size=2g tmpfs '{data}' && \
+         mount -t tmpfs tmpfs /etc/commonty-storage && cp '{mapping}' /etc/commonty-storage/retention.json && \
          '{retention}' --config '{config}' prepare && \
          {{ '{retention}' --config '{config}' serve & }} && \
          while [ ! -S '{socket}' ]; do sleep 0.05; done && \
@@ -453,6 +460,8 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
         server = built("commonty-storage-box").display(),
         config = config.display(),
         mail_config = mail_config.display(),
+        mapping = mapping.display(),
+        data = at.join("data").display(),
         socket = at.join("retention.sock").display(),
     );
     let out = File::create(&logs).unwrap();

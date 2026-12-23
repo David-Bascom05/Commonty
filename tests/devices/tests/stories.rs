@@ -119,14 +119,15 @@ fn a_photo_taken_on_one_device_shows_on_the_other_within_seconds() {
 
 #[test]
 fn a_big_file_is_never_listed_and_unreadable() {
-    known("#465", "is saved on another device and not uploaded yet", || {
+    // either way it fails today: not listed in time, or listed and unreadable
+    known("#465", "the big file", || {
         let mut w = world(3, "big-file");
         let (mut laptop, mut desktop) = two_devices(&mut w);
         let saved = laptop.does(json!({ "do": "save", "name": "files/big.bin", "size": 24 << 20 }));
         until("the big file opens on the desktop", Duration::from_secs(60), || {
             let size = listed(&mut desktop, "files/big.bin")?;
             // listed, so it must open, and whole
-            let opened = desktop.does(json!({ "do": "open", "name": "files/big.bin" }));
+            let opened = desktop.ask(json!({ "do": "open", "name": "files/big.bin" })).unwrap_or_else(|e| panic!("the big file is listed and does not open: {e}"));
             assert_eq!((size, &opened["hash"]), (24 << 20, &saved["hash"]));
             Some(())
         });
