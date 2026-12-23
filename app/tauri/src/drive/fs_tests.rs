@@ -3,7 +3,7 @@
 // Tests, and each Threats row Linux touches)
 use super::bookmarks::{self, Places};
 use super::fs::{chrono_like, Backend, Fs, Key, Notice, Res, Snap, KEEP};
-use super::linux::{cache_turn as turn_cache, commit_with, drop_staged, invalidations, keep_staged, refused_notice, snapshot, snapshot_with, tell_waiting, Spaces};
+use super::linux::{cache_turn as turn_cache, commit_with, drop_staged, invalidations, keep_staged, refused_notice, snapshot, snapshot_with, tell_stuck, tell_waiting, Spaces};
 use super::read::{Chunked, ReadErr};
 use commonty_drive::store::{DriveStore, MemStore as SpaceStore, Root, Spot};
 use super::scratch::Scratch;
@@ -1413,6 +1413,34 @@ fn free_up_space_takes_kept_chunks_off_now_or_when_closed_and_committed() {
 // waiting to upload, its percent while it goes up, then nothing; a change
 // in a view-only space refused at once, and one the edge refused kept here
 // marked view only
+#[test]
+fn a_save_that_keeps_failing_is_said_where_a_person_sees_it() {
+    use commonty_drive::store::StoreError;
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.write_new(&["Files"], "up.bin", b"mine");
+    let now = w.later(SETTLE + 1);
+    let tree = w.fs.snap().tree.clone();
+    {
+        let mut stage = w.fs.stage.lock().unwrap();
+        let mut batch = stage.take(&tree, now);
+        while batch.next(&|_| true).is_some() {
+            batch.answer(Err(StoreError::Later("recovery commitment is pending verified data placement".into())));
+        }
+        stage.finish(batch, now);
+    }
+    w.fake.told.lock().unwrap().clear();
+    let mut said = std::collections::HashSet::new();
+    tell_stuck(&w.fs, &mut said, now + 60);
+    assert!(w.fake.told.lock().unwrap().is_empty(), "not after a minute");
+    tell_stuck(&w.fs, &mut said, now + 301);
+    tell_stuck(&w.fs, &mut said, now + 600);
+    let told = w.fake.told.lock().unwrap();
+    let [Notice::Refused(at, why)] = &told[..] else { panic!("once: {}", told.len()) };
+    assert_eq!(*at, Spot::own("up.bin"));
+    assert!(why.contains("recovery commitment"), "{why}");
+}
+
 #[test]
 fn rows_say_waiting_syncing_and_view_only() {
     let mut w = world();
