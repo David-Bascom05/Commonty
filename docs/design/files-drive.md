@@ -986,7 +986,8 @@ Built:
     waiting, and says "No files yet" only once the list is read. Tests:
     a_file_put_in_a_space_with_its_boxes_away_waits_and_outlives_a_restart
     (each of the three refusals over a simulated hour), the walk's
-    FilesUnsentShown and FilesUnsentSent.
+    FilesQuietStatus and FilesErrorPane (an unsent file listed, then gone
+    once sent) and FilesEmpty (a new account, unlocked: "No files yet").
 
 Not yet:
 

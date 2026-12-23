@@ -115,7 +115,8 @@ export const files = {
 
     const readDrive = () => invoke("drive", { action: { do: "kept" } }).then((d) => { seen.drive.set(space, d); }, () => {});
     const readAll = () => Promise.all([
-      invoke("list_things").then((t) => { seen.things.set(space, t); }, fail),
+      // drawn as soon as the list is here, not after the slowest answer
+      invoke("list_things").then((t) => { seen.things.set(space, t); draw(); }, fail),
       readDrive(),
       view === "trash" ? invoke("drive", { action: { do: "trash" } }).then((t) => { seen.trash = t; }, fail) : null,
       invoke("storage_usage").then((u) => { seen.usage = u; }, () => {}),

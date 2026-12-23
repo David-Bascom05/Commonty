@@ -16,7 +16,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const FILES: usize = 50;
-const SIZE: usize = 2_500_000;
+// two chunks each: still downloading while the frames are timed, and
+// quick to put up first
+const SIZE: usize = 1_200_000;
 const CHUNK_WAIT: Duration = Duration::from_secs(3);
 
 // a box that answers each read 3 s late once the load starts
