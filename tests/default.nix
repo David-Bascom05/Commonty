@@ -439,6 +439,10 @@ in
     shellcheck --shell=bash ${./test-account/live.sh} ${./fixtures/test-library/make.sh}
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/enrol.sh} > unlock-enrol.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-enrol.sh
+    cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/pool-key.sh} > unlock-pool-key.sh
+    shellcheck --shell=bash -e SC2154,SC2153 unlock-pool-key.sh
+    shellcheck --shell=bash ${../os/base/disks/back.sh}
+    ${pkgs.python3}/bin/python3 ${./disks/back.py} ${../os/base/disks/back.sh}
     shellcheck --shell=bash ${../workers/site/deploy.sh}
     shellcheck --shell=bash ${../app/sign-sums.sh}
     shellcheck --shell=bash ${./ci/queue.sh}
@@ -1232,6 +1236,8 @@ in
   };
   # a data disk dying under a running box never holds up its shutdown
   dead-disk = vm "disks" "dead-disk" { };
+  # a data disk unplugged and plugged in again is taken back without a restart
+  disk-back = vm "disks" "disk-back" { };
   data-disks-3 = vm "disks" "data-disks-3" {
     helpers = [ ./lib/installed.py ];
     script = "data-disks";

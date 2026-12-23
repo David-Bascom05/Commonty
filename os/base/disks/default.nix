@@ -84,7 +84,10 @@ let
   };
 in
 {
-  imports = [ ./release.nix ];
+  imports = [
+    ./release.nix
+    ./back.nix
+  ];
 
   options.commonty.disks = {
     system = lib.mkOption {
@@ -154,6 +157,7 @@ in
     services.zfs.autoScrub.enable = true;
 
     commonty.disks.release = dataPools;
+    commonty.disks.back.devices = lib.listToAttrs (lib.zipListsWith lib.nameValuePair dataPools dataDisks);
 
     systemd.services.commonty-disk-check = {
       description = "Nothing on this box's pools sits outside their encrypted root";

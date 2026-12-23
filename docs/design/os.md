@@ -62,6 +62,15 @@ updated and rolled back. A Raspberry Pi has no TPM and is not covered for now.
   without touching it: once every service is down, the other filesystems are
   synced one by one and the box powers off or restarts straight away, within a
   minute (the `dead-disk` VM test).
+- A data disk that comes back while the box runs is taken back without a
+  restart. A udev event, and a timer every ten minutes, look only at the box's
+  own data disks: a suspended pool is cleared; one the box booted without is
+  imported from that disk alone and unlocked as at boot. It is then mounted and
+  storage restarted, which treats the disk as after any restart: repair drops
+  only copies that nothing still pins. Nothing is formatted or forced. A disk
+  brought back three times in a day is left out, and the report says so, as it
+  does when ZFS will not let go of a suspended pool: a restart brings that one
+  back (the `disk-back` VM test).
 - Space is shared within the system pool, with some reserved so a full pool
   cannot stop services starting or an update installing.
 - The system stays on disk between boots. It is not erased at each boot.
