@@ -1831,7 +1831,7 @@ mod tests {
         d.sync_steps().unwrap().unwrap();
 
         // a device with nothing cached reads from the box
-        let mut tablet = another("tablet");
+        let tablet = another("tablet");
         assert_eq!(tablet.get("two.txt").map_err(|e| e.to_string()), Ok(b"two".to_vec()));
         assert_eq!(tablet.get("one.txt").map_err(|e| e.to_string()), Ok(b"one".to_vec()));
     }
