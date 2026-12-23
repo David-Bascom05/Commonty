@@ -242,6 +242,7 @@ pub fn execute(
     source: &Path,
     root: &Path,
     mut wire: impl Write,
+    stage: &mut dyn FnMut(&str),
 ) -> Result<(), String> {
     if tools.artifacts != root.join("artifacts") {
         return Err("guest artifact path is not the installed output directory".into());
@@ -352,10 +353,12 @@ pub fn execute(
         git(tools, &workspace, &["config", "user.name", &context.actor])?;
     }
     let log = root.join("engine.log");
+    stage("running the job's steps");
     let verdict = engine::run(tools, &workspace, &input, &request.secrets, &log, &mut || {
         // the host hears at once; one that does not is told by the result
         let _ = wire.write_all(FAILING).and_then(|_| wire.flush());
     })?;
+    stage("the steps ended; packing the result");
     if input.cache.as_ref().is_some_and(|c| c.write) {
         cache_script("save");
         #[cfg(unix)]
@@ -491,13 +494,16 @@ pub const FAILING: &[u8; 8] = b"CMTCIF01";
 /// `receive`, saying when the guest reports a failed step ahead of its result
 pub fn receive_telling(mut wire: impl Read, directory: &Path, capacity: u64, failing: &mut dyn FnMut()) -> Result<Output, String> {
     let mut magic = [0; 8];
-    wire.read_exact(&mut magic).map_err(|e| e.to_string())?;
+    let mut said = "";
+    wire.read_exact(&mut magic).map_err(|e| format!("no guest result stream: {e}"))?;
     if &magic == FAILING {
         failing();
-        wire.read_exact(&mut magic).map_err(|e| e.to_string())?;
+        said = " after saying a step failed";
+        wire.read_exact(&mut magic).map_err(|e| format!("the guest result stream ended{said}: {e}"))?;
     }
     if &magic != b"CMTCIO01" {
-        return Err("invalid guest result stream".into());
+        let found = if magic == [0; 8] { "nothing was written".into() } else { format!("found {}", magic.escape_ascii()) };
+        return Err(format!("invalid guest result stream{said}: {found}"));
     }
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     let mut remaining = capacity;
@@ -538,6 +544,24 @@ pub fn receive_telling(mut wire: impl Read, directory: &Path, capacity: u64, fai
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())?;
     Ok(output)
+}
+
+/// Where a Windows guest says how far it got: the first sector of its output
+/// disk, after the kind and the length. A stage's name only, never anything
+/// of the job's
+pub fn mark_sector(length: u64, stage: &str) -> [u8; 512] {
+    let mut sector = [0u8; 512];
+    sector[..8].copy_from_slice(crate::vm::WINDOWS_OUTPUT);
+    sector[8..16].copy_from_slice(&length.to_le_bytes());
+    let stage = &stage.as_bytes()[..stage.len().min(496)];
+    sector[16..16 + stage.len()].copy_from_slice(stage);
+    sector
+}
+
+/// The host's reading of it. The guest is untrusted: plain characters, few
+pub fn read_mark(sector: &[u8; 512]) -> Option<String> {
+    let text: String = sector[16..].iter().take_while(|b| **b != 0).filter(|b| b.is_ascii_graphic() || **b == b' ').take(64).map(|b| *b as char).collect();
+    (!text.is_empty()).then_some(text)
 }
 
 /// The Windows guest's side of the job's disks (vm.rs, `launch_windows`):
@@ -687,6 +711,18 @@ pub mod windows {
     }
 
     impl Disk {
+        /// how far the job got (`mark_sector`); a guest that cannot say it
+        /// still runs the job
+        pub fn mark(&self, stage: &str) {
+            let written = OpenOptions::new().write(true).open(&self.path).and_then(|mut file| {
+                file.write_all(&super::mark_sector(self.length, stage))?;
+                file.sync_all()
+            });
+            if let Err(e) = written {
+                eprintln!("commonty-ci: cannot mark '{stage}': {e}");
+            }
+        }
+
         /// what follows the first sector, `length` bytes of it
         pub fn copy_to(&self, mut to: impl Write) -> Result<(), String> {
             let mut file = File::open(&self.path).map_err(|e| e.to_string())?;

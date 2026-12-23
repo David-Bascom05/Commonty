@@ -31,6 +31,27 @@ impl Machine {
         let mut child = self.0.lock().map_err(|_| "machine lock poisoned")?;
         Ok(child.try_wait().map_err(|e| e.to_string())?.is_some())
     }
+    fn status(&self) -> String {
+        match self.0.lock().map(|mut child| child.try_wait()) {
+            Ok(Ok(Some(status))) => status.to_string(),
+            _ => "still running".into(),
+        }
+    }
+}
+
+/// Why QEMU says its guest ended: the reason of its SHUTDOWN event.
+/// "guest-shutdown" is a power-off; "guest-reset" is a restart or a crash
+/// that restarts (-no-reboot ends QEMU on both)
+fn shutdown_reason(events: impl std::io::BufRead) -> Option<String> {
+    let mut reason = None;
+    for line in events.lines() {
+        let Ok(line) = line else { break };
+        let Ok(event) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        if event["event"] == "SHUTDOWN" {
+            reason = event["data"]["reason"].as_str().map(str::to_string);
+        }
+    }
+    reason
 }
 impl Drop for Machine {
     fn drop(&mut self) {
@@ -581,26 +602,58 @@ fn run_windows(
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    let machine = Machine::new(
-        config
-            .installed
-            .launch_windows(authorized.input(), image, disk, key, &request_disk, source_disk, &output_disk, &vars, &tpm)?
-            .stdout(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?,
-    );
+    let mut child = config
+        .installed
+        .launch_windows(authorized.input(), image, disk, key, &request_disk, source_disk, &output_disk, &vars, &tpm)?
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    // held open while QEMU runs: its events stop when its input closes
+    let mut control = child.stdin.take().ok_or("no QEMU control input")?;
+    let events = child.stdout.take().ok_or("no QEMU control output")?;
+    let machine = Machine::new(child);
+    control.write_all(b"{\"execute\":\"qmp_capabilities\"}\n").map_err(|e| e.to_string())?;
+    let reason = std::thread::spawn(move || shutdown_reason(std::io::BufReader::new(events)));
+    let started = Instant::now();
+    let mut reached: Option<String> = None;
     let watch = Watch::start(disk.to_path_buf(), write_cap, &machine);
     // the guest powers off when its output is written
     loop {
         if machine.exited()? {
             break;
         }
+        // how far the guest says it got, as it gets there
+        let mut head = [0u8; 512];
+        if File::open(&output_disk).and_then(|mut f| f.read_exact(&mut head)).is_ok() {
+            if let Some(stage) = guest::read_mark(&head).filter(|s| reached.as_ref() != Some(s)) {
+                eprintln!("commonty-ci: the Windows guest, after {} s: {stage}", started.elapsed().as_secs());
+                reached = Some(stage);
+            }
+        }
         if Instant::now() > deadline {
-            return Err("the Windows job ran out of time".into());
+            let reached = reached.as_deref().unwrap_or("nothing");
+            return Err(format!("the Windows job ran out of time; the guest last said: {reached}"));
         }
         std::thread::sleep(Duration::from_millis(200));
     }
+    let status = machine.status();
     drop(machine);
+    drop(control);
+    let ended = format!(
+        "QEMU ended after {} s ({status}, {}); the guest last said: {}",
+        started.elapsed().as_secs(),
+        reason.join().ok().flatten().unwrap_or_else(|| "no shutdown event".into()),
+        File::open(&output_disk)
+            .and_then(|mut f| {
+                let mut head = [0u8; 512];
+                f.read_exact(&mut head)?;
+                Ok(guest::read_mark(&head))
+            })
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| "nothing".into())
+    );
     let result = (|| {
         let mut file = File::open(&output_disk).map_err(|e| e.to_string())?;
         file.seek(SeekFrom::Start(crate::vm::SECTOR)).map_err(|e| e.to_string())?;
@@ -616,12 +669,20 @@ fn run_windows(
         }
         file.seek(SeekFrom::Start(crate::vm::SECTOR)).map_err(|e| e.to_string())?;
         guest::receive(file.take(output_capacity), &config.spool.join("outputs").join(id), output_capacity)
-    })();
+    })()
+    .map_err(|e| format!("{e}; {ended}"));
     watch.reason(result, write_cap)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_last_shutdown_event_says_why_the_guest_ended() {
+        let events = "{\"QMP\":{}}\n{\"return\":{}}\nnot json\n{\"event\":\"SHUTDOWN\",\"data\":{\"guest\":true,\"reason\":\"guest-reset\"}}\n";
+        assert_eq!(super::shutdown_reason(events.as_bytes()).as_deref(), Some("guest-reset"));
+        assert_eq!(super::shutdown_reason(&b"{\"return\":{}}\n"[..]), None);
+    }
+
     // a network that died is the answer at once, though the VM still runs and
     // the job has hours left
     #[test]

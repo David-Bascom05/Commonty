@@ -478,6 +478,8 @@ impl Installed {
         let mut command = Command::new(&self.qemu);
         command.env_clear().args([
             "-no-user-config", "-nodefaults", "-display", "none", "-monitor", "none", "-no-reboot",
+            // QEMU's own events, so the host can say why the guest ended
+            "-qmp", "stdio",
             "-machine", "q35,smm=on,accel=kvm", "-cpu", WINDOWS_CPU,
             "-global", "driver=cfi.pflash01,property=secure,value=on",
             "-smp",
