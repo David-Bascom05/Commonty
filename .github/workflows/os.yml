@@ -153,6 +153,7 @@ jobs:
           .#checks.x86_64-linux.image-builds-say
           .#checks.x86_64-linux.firmware
           .#checks.x86_64-linux.worker
+          .#checks.x86_64-linux.report-serving
           .#checks.x86_64-linux.git-site
           .#checks.x86_64-linux.photos-video
           .#checks.x86_64-linux.arm

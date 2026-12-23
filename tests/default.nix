@@ -594,13 +594,20 @@ in
         mkdir -p repo-status/workers/status repo-status/workers/unlock repo-status/app/web/status
         cp ${../workers/status}/*.js ${../workers/status}/*.mjs repo-status/workers/status/
         cp ${../workers/unlock/worker.js} repo-status/workers/unlock/worker.js
-        cp ${../app/web/status}/*.js repo-status/app/web/status/
-        HOME=$TMPDIR node --test repo-status/workers/status/worker.test.mjs repo-status/workers/status/probe.test.mjs repo-status/workers/status/things.test.mjs
+        cp ${../app/web/status}/* repo-status/app/web/status/
+        # what its deploy would upload: the page's own files and the app's
+        cp -r ${../workers/status/static} repo-status/workers/status/static
+        cp -r ${../app/web/kit} repo-status/app/web/kit
+        cp -r ${../app/web/fonts} repo-status/app/web/fonts
+        mkdir -p repo-status/workers/site/static
+        cp ${../workers/site/static/icon.svg} repo-status/workers/site/static/icon.svg
+        chmod -R u+w repo-status
+        HOME=$TMPDIR node --test repo-status/workers/status/worker.test.mjs repo-status/workers/status/probe.test.mjs repo-status/workers/status/things.test.mjs repo-status/workers/status/deploy.test.mjs
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
           repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
-          repo/app/device/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
+          repo/app/device/src repo/app/tauri/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
           repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
         cp ${../workers/budget/measure.mjs} budget/measure.mjs
