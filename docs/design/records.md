@@ -339,7 +339,8 @@ A write safe on disk takes 0.2 ms in the sandbox; no phone or laptop has
 measured it. Not yet held: memory (an opened page is kept until the copy is
 rebuilt, and the store holds everything once loaded).
 
-Sync copies a whole checkpoint and lists whole logs; both grow with the store
-and are the next thing to make incremental.
+A sync offers a checkpoint by itself once 256 batches or 1 MiB sit above the
+settled one, which keeps logs short. A settled checkpoint is still copied
+whole, not page by page.
 
 Not built: see the pull request's Handoff.

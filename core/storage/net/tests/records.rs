@@ -331,3 +331,31 @@ fn a_device_away_half_a_year_is_set_aside_and_comes_back() {
     b.dismiss_unsent().unwrap();
     assert!(b.unsent().is_empty());
 }
+
+#[test]
+fn logs_stay_short_without_anyone_asking() {
+    let w = world(1);
+    let mut a = w.device("a", 11);
+    let mut b = w.device("b", 12);
+    a.sync(&w.all()).unwrap();
+    b.sync(&w.all()).unwrap();
+    let held = || {
+        let mut out = Vec::new();
+        files(&w.boxes[0].1.join("records"), &mut out);
+        out.iter().filter(|p| p.components().any(|c| c.as_os_str() == "l")).count()
+    };
+    let mut most = 0;
+    for i in 0..1200u64 {
+        let d = if i % 2 == 0 { &mut a } else { &mut b };
+        d.write(title(&format!("v{i}")), i).unwrap();
+        if i % 50 >= 48 {
+            d.sync(&w.all()).unwrap();
+            most = most.max(held());
+        }
+    }
+    assert!(a.replica.settled().is_some() && b.replica.settled().is_some());
+    assert!(most < 600, "{most} batches on the box");
+    a.sync(&w.all()).unwrap();
+    b.sync(&w.all()).unwrap();
+    assert_eq!(read(&a), read(&b));
+}

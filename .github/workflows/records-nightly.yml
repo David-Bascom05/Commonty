@@ -1,0 +1,31 @@
+# The long runs of Commonty Records (docs/design/records.md, Fuzzing): many
+# more simulated histories and hostile inputs than a merge can wait for. A
+# failure prints the seed and the shortened history that reproduce it.
+name: records nightly
+
+on:
+  schedule:
+    - cron: "40 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  long:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+      # new histories each night: the range starts at the run's number
+      - name: Long histories
+        env:
+          RUN: ${{ github.run_number }}
+        run: SIM_SEEDS=200000 SIM_FROM=$((RUN * 1000000 + 4294967296)) cargo test --release --locked -p commonty-records-sim --test nightly -- --ignored --nocapture
+      - name: Hostile bytes into every decoder
+        run: RECORDS_FUZZ=5000000 cargo test --release --locked -p commonty-records --test hostile

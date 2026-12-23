@@ -58,6 +58,11 @@ pub enum Standing {
 
 pub type Accepts = Box<dyn Fn(&[u8; 32]) -> Standing + Send + Sync>;
 
+// a sync offers a checkpoint once this much is above the settled one, so a
+// box's logs stay short and a device that opens has little to fold
+const CHECKPOINT_BATCHES: usize = 256;
+const CHECKPOINT_BYTES: usize = 1 << 20;
+
 pub struct Store {
     pub replica: Replica<Journal, Keys>,
     pub(crate) keys: Keys,
@@ -299,6 +304,9 @@ impl Store {
                 self.replica.rewrite_own().map_err(Error::Refused)?;
             }
         }
+        if self.replica.batches().count() >= CHECKPOINT_BATCHES || self.replica.held_bytes() >= CHECKPOINT_BYTES {
+            self.offer(&able)?;
+        }
         if self.replica.owes_ack() && self.admitted() {
             self.write(Vec::new(), 0)?;
         }
@@ -418,24 +426,34 @@ impl Store {
     }
 
     /// Folds what is here into a checkpoint and offers it to the other
-    /// writers, unless one is already being agreed
+    /// writers, unless one is already being agreed. A sync does this by
+    /// itself once enough batches have piled up
     pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
         self.sync(boxes)?;
         let able: Vec<&dyn PieceStore> = boxes.iter().copied().filter(|b| b.takes_records().unwrap_or(false)).collect();
-        let name = self.candidate_name();
-        for b in &able {
-            if get(*b, &name)?.is_some() {
-                return Ok(());
-            }
+        if self.offer(&able)? {
+            self.sync(boxes)?;
         }
-        if !self.admitted() {
-            return Ok(());
+        Ok(())
+    }
+
+    /// Puts a checkpoint of everything applied on the boxes, to be agreed;
+    /// false if one is there already or this device may not offer one
+    fn offer(&mut self, able: &[&dyn PieceStore]) -> Result<bool, Error> {
+        let name = self.candidate_name();
+        if !self.admitted() || self.replica.owes_ack() {
+            return Ok(false);
+        }
+        for b in able {
+            if get(*b, &name)?.is_some() {
+                return Ok(false);
+            }
         }
         let cp = self.replica.make_checkpoint();
         let sealed = self.keys.seal_as(&name, &cp.encode()).ok_or(Error::Keys)?;
-        for b in &able {
+        for b in able {
             b.put(&name, &sealed)?;
         }
-        self.sync(boxes)
+        Ok(true)
     }
 }

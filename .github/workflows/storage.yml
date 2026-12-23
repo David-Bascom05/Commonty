@@ -108,6 +108,11 @@ jobs:
             sleep 20
           done
           wait "$suite"
+      # release: the simulator's histories are quick there, and the budgets
+      # (docs/design/records.md) are held only in release builds
+      - name: Records tests and budgets
+        timeout-minutes: 30
+        run: cargo test --release --locked -p commonty-records -p commonty-records-store -p commonty-records-sim
       # 1,000,000 pins and 1,000,000 accounted entries, peak heap and time bounded
       - name: Storage scale tests
         run: cargo test --release --locked -p commonty-storage --test scale_pins --test scale_usage -- --ignored --nocapture
