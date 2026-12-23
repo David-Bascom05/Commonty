@@ -410,6 +410,11 @@ impl MailExt for Device {
             if !published || !c.holds_safely() {
                 return Ok(new);
             }
+            // a message that is not on the boxes keeps its other copies
+            let not_there = c.files_not_on_boxes_read().map_err(|e| e.to_string())?;
+            taken.retain(|(_, name)| name.rsplit('/').next().and_then(|n| n.split_once('.')).is_none_or(|(id, _)| {
+                !not_there.iter().any(|f| f.strip_prefix("mail/").is_some_and(|f| f.split_once('.').is_some_and(|(of, _)| of == id)))
+            }));
             let hold=self.mail_hold(c.device_key())?;
             let mut acknowledged=std::collections::BTreeSet::new();
             for (store, name) in &taken {

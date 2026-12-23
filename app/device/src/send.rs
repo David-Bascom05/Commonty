@@ -54,6 +54,11 @@ impl Sender {
         self.set(|s| s.damaged = damaged_at.is_some_and(|at| now.saturating_sub(at) < 7 * 86_400));
     }
 
+    /// How many bundles stay here (storage's whole.rs)
+    pub(crate) fn stay(&self, bundles: usize) {
+        self.set(|s| s.staying = bundles);
+    }
+
     fn set(&self, f: impl FnOnce(&mut Uploads)) {
         f(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
     }
@@ -267,6 +272,15 @@ impl Device {
         }
     }
 
+    // status() names the files in it from the same hold of the client on
+    fn set_apart(&self, bundle: &[u8; 32]) -> Result<bool, String> {
+        self.with_client_mut_bg(|c| {
+            let apart = c.set_apart(bundle);
+            self.note_lost(c);
+            apart.map_err(|e| e.to_string())
+        })
+    }
+
     // One send: seal, upload, commit, then tell. In that order, so another
     // device is told of a change once it can read it
     fn send_round(&self, writes: &Writes, failed: &mut Option<[u8; 32]>) -> Result<bool, String> {
@@ -278,7 +292,7 @@ impl Device {
             let bundle = job.bundle();
             let step = || -> Result<(), String> {
                 let p = match job.prepare() {
-                    Err(commonty_storage::Error::Tampered(_) | commonty_storage::Error::Corrupt(_)) if self.with_client_mut_bg(|c| c.set_apart(&bundle).map_err(|e| e.to_string()))? => return Ok(()),
+                    Err(commonty_storage::Error::Tampered(_) | commonty_storage::Error::Corrupt(_)) if self.set_apart(&bundle)? => return Ok(()),
                     p => p.map_err(|e| e.to_string())?,
                 };
                 if !self.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
@@ -328,11 +342,11 @@ impl Device {
     /// Blocks: never call it on the window's thread, nor while holding the
     /// client (`with_client`), which the sender needs
     pub fn send_now(&self, most: Duration) -> Result<(), String> {
-        let (writes, target) = self.with_client_mut_bg(|c| {
+        let (writes, target, staying) = self.with_client_mut_bg(|c| {
             c.ask_send().map_err(|e| e.to_string())?;
             let writes = c.writes();
             let target = writes.now().count;
-            Ok((writes, target))
+            Ok((writes, target, c.staying()))
         })?;
         let failures = self.sender.failures.load(Ordering::SeqCst);
         self.sender.hurry.fetch_add(1, Ordering::SeqCst);
@@ -340,7 +354,11 @@ impl Device {
         let began = Instant::now();
         let out = loop {
             if writes.now().done >= target {
-                break Ok(());
+                break if self.with_client(|c| Ok(c.staying())).is_ok_and(|n| n > staying) {
+                    Err("a part of what was saved here is damaged, and is not on your boxes".into())
+                } else {
+                    Ok(())
+                };
             }
             if self.sender.failures.load(Ordering::SeqCst) != failures {
                 break Err(self.sender.status().error.unwrap_or_else(|| "saved here, waiting for a box".into()));

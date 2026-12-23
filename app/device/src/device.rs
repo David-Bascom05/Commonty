@@ -728,7 +728,8 @@ impl Device {
     }
 
     // what status() says of files not on the boxes, read where it changes
-    // (a sync, the missing check, an unlock): a disk read here, none there
+    // (a sync, the missing check, an unlock, a bundle set apart): a disk
+    // read here, none there
     pub(crate) fn note_lost(&self, c: &Client) {
         let of = self.sitting();
         let lost = match c.files_not_on_boxes_read() {
@@ -739,6 +740,7 @@ impl Device {
             }
         };
         self.put_lost(of, lost);
+        self.sender.stay(c.staying());
     }
 
     // kept only while sitting `of`, in which it was read, still stands: a

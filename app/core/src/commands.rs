@@ -162,6 +162,9 @@ pub struct SharedProtection {
 pub struct Uploads {
     /// bundles here not on the boxes yet
     pub waiting: usize,
+    /// bundles that stay here: a part in them does not open, so not
+    /// everything is on the boxes though nothing waits
+    pub staying: usize,
     /// the last upload's error, until one goes up
     pub error: Option<String>,
     /// nothing of this account is on a box yet, and has not been for a while
