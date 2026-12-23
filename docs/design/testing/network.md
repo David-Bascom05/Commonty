@@ -41,8 +41,8 @@ Not promised anywhere, and each should be. These are proposals for David:
 | 8 | `relay_budget.rs`, `worker.test.mjs`, `budget.test.mjs` | |
 | 9 | `feed.rs` moves to the next box | the backoff; a half-dead connection; what was missed after a cut |
 
-Nothing checks **which path** two nodes on one network take. `transport-nat`
-is two homes behind two NATs; `transport.rs` is loopback.
+Until `paths.rs`, nothing checked **which path** two nodes on one network
+take: `transport-nat` is two homes behind two NATs, `transport.rs` loopback.
 
 The VM tests (`transport-nat`, `network-vm`, `network-mixed-feed`) run the
 real programs but not the whole space of orders and timings.
@@ -52,18 +52,19 @@ real programs but not the whole space of orders and timings.
 | Fault | Should have caught it | Why it did not |
 |---|---|---|
 | Early records dropped (#454) | `kept.rs` | records were always handed over in a good order, and by one caller |
-| Boxes of one house use the relay (open) | `storage-mixed-direct` (not on main) | until it, no test put two boxes on one network and looked at the path |
+| Boxes of one house used the relay (cause below) | `storage-mixed-direct` (not on main) | until it, no test put two boxes on one network and looked at the path |
 | Boxes echoed records until oomd killed the piece server (fdee94c8) | `feed.rs` | no test had two linked boxes with a real keeper and ran them to rest |
 | A closed box socket left relay callers waiting a minute (730e6a00) | `worker.test.mjs` | no test closed a socket with a request waiting |
 | No home relay for 20 s (c377e99a) | `transport.rs` | the order is inside iroh; still no test, only a smoke test |
 | Found now: a new device list after a replaced recovery key was taken for forged | `kept.rs` | no test replaced a recovery key |
 | Found now: an invite list sent before its placement | `kept.rs` | a small fleet fits one frame, where the keeper sorts |
 
-A box names its house address from the route to `192.0.2.1`
-(`storage/net/src/service.rs`, `lan_addrs`): only the address its default
-route leaves from. `storage-mixed-direct` has to add a link route for it.
-Whether that is what happens in David's house is not shown; the path test
-below would tell.
+The one-house relay fault has since been found (the coordinator, 2026-12-23;
+not checked here): an address receivers refuse (`2001:db8::`) dropped a box's
+whole address list, and boxes asked for each other's addresses only once an
+hour. The fix comes from the storage session. It sits above the transport, so
+`paths.rs` could not see it: its test wants one bad address beside good ones,
+with the good ones still used.
 
 ## 3. Prior art
 
@@ -106,13 +107,15 @@ queue; the whole network must stay under two minutes there.
    to either box. Caught: #454, the replaced key, the send order, and an
    access page or invite list lost for coming early (all fixed). 2 s every run; on demand
    `NETSIM_CASES=100000`. Small.
-2. **Which path, on one network and across NATs**, with real iroh in
-   unprivileged network namespaces: the same LAN is direct; two NATs punch;
-   UDP blocked goes to the box relay; no default route; two interfaces. It
-   also gives the time-to-direct numbers. Would catch the same-house relay if
-   the cause is in how addresses are named or chosen. About a day; seconds a
-   case. Needs user namespaces on the runners, not yet checked. Uses `ip` and
-   `nft`, no library.
+2. **Which path, on one network and across NATs** (built:
+   `core/transport/tests/paths.rs`), with real iroh and a real relay in
+   network namespaces. One house is direct in 3 to 26 ms, two NATs punch in
+   under 30 ms (no real distance between them), UDP dropped goes to the relay.
+   Limits held: 10 s in a house, 30 s across homes. About 4 s. So the
+   transport itself does not send one house through the relay when both boxes
+   say their house address or none; the open fault is above it, or in a
+   network these cases do not have. Still to add: a VPN as the default route,
+   two interfaces, a relay that goes away.
 3. **Cuts and restarts in (1)**: links drop and heal, a box restarts from its
    file, followers reconnect. Promise: every follower has each change or a
    `gap`, and boxes hold the same records. Would catch echo storms and missed
