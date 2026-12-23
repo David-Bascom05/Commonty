@@ -111,7 +111,7 @@ impl Workspace {
             }
             "mergedHere" => self.merged_here(a, now),
             "previews" => Ok(json!({ "previews": std::mem::take(&mut self.outbox) })),
-            other => Err(format!("no projects action {other}")),
+            other => self.handle_extra(other, a, now),
         }
     }
 

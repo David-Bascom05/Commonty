@@ -11,6 +11,7 @@ import { invoke, go, fail, toast, when } from "../../app.js";
 import { timeline } from "./timeline.js";
 import * as inbox from "./inbox.js";
 import * as links from "./links.js";
+import * as ex from "./extras.js";
 
 const ask = (action) => invoke("projects", { action });
 
@@ -40,7 +41,7 @@ const PRIORITY_MARK = ["–", "!!!", "▮▮▮", "▮▮", "▮"];
 const KIND_WORD = { triage: "Triage", backlog: "Backlog", unstarted: "Todo", started: "Started", completed: "Done", cancelled: "Cancelled" };
 
 function placeKey(p = place) {
-  return [p.kind, p.team ?? "", p.scope ?? "", p.view ?? "", p.project ?? ""].join("|");
+  return [p.kind, p.team ?? "", p.scope ?? "", p.view ?? "", p.project ?? "", p.tab ?? "", p.id ?? "", p.by ?? "", p.cycle ?? ""].join("|");
 }
 
 function shape(p = place) {
@@ -95,6 +96,7 @@ async function refresh() {
     if (p.kind === "project") projectAns.set(p.project, await ask({ do: "project", id: p.project }));
     if (["list", "mine", "project"].includes(p.kind)) await loadList(p);
     await Promise.all([inbox.load(p), links.load(p)]);
+    if (ex.EXTRA_KINDS.includes(p.kind)) await ex.load(p);
   } catch (e) { fail(e); }
   if (placeKey(place) === k && root?.isConnected) draw();
 }
@@ -142,6 +144,7 @@ function draw() {
   else if (place.kind === "cycles") main.append(drawCycles());
   else if (place.kind === "inbox") main.append(inbox.drawInbox());
   else if (place.kind === "notify") main.append(inbox.drawSettings());
+  else if (ex.EXTRA_KINDS.includes(place.kind)) main.append(ex.draw(place));
   else main.append(drawList());
   root.replaceChildren(nav, main);
 }
@@ -175,6 +178,7 @@ function drawNav() {
       navItem("Backlog", { kind: "list", team: t.id, scope: "backlog" }, { ic: "label", sub: true }),
       navItem("Projects", { kind: "projects", team: t.id }, { ic: "repo", sub: true }),
       navItem("Cycles", { kind: "cycles", team: t.id }, { ic: "clock", sub: true }),
+      ...ex.navItems(t, navItem),
       ...t.views.map((v) => navItem(v.name, { kind: "list", team: t.id, scope: "", view: v.id }, { ic: "filter", sub: true })));
   }
   nav.append(el("div", { className: "pj-team-you", text: "You" }), navItem("Notifications", { kind: "notify" }, { ic: "bell", sub: true }));
@@ -773,6 +777,7 @@ function drawIssue() {
     prop("Cycle", cyc ? `Cycle ${cyc.number}${r.carried ? " (carried over)" : ""}` : "None", () => pickCycle(ids)),
     prop("Project", proj?.name ?? "None", () => pickProject(ids)),
     prop("Due", r.due ? shortDate(r.due) : "None", () => pickDue(ids), "Shift D"),
+    ...ex.issueProps(v, prop, ids),
     el("div", { className: "pj-prop" }, el("span", { className: "k", text: "Created" }), el("span", { className: "plain", text: `${v.creatorName}, ${when(r.created)}` })));
   const head = el("div", { className: "pj-issue-head" },
     el("button", { type: "button", className: "pj-back", onclick: () => back() }, icon("back", 16), el("span", { text: "Back" })),
@@ -784,6 +789,7 @@ function drawIssue() {
   if (r.triage) notes.push(el("p", { className: "pj-note", text: "In triage: someone with Write accepts it before it is planned." }));
   if (r.clash) notes.push(el("p", { className: "pj-note bad", text: `Another issue holds ${r.key}: the number counter signed it twice.` }));
   if (v.declineReason) notes.push(el("p", { className: "pj-note", text: `Declined: ${v.declineReason}` }));
+  notes.push(...ex.issueNotes(v));
   const subs = el("section", { className: "pj-subs" }, el("h3", { text: `Sub-issues${v.subs.length ? ` · ${v.subs.filter((s) => s.kind === "completed").length}/${v.subs.length}` : ""}` }),
     ...v.subs.map((s) => rowEl(s, 0, false)),
     el("button", { type: "button", className: "pj-addline", onclick: () => createIssue({ team: m.id, parent: r.id, project: r.project }) }, icon("plus", 14), el("span", { text: "Add sub-issue" })));
@@ -794,7 +800,7 @@ function drawIssue() {
       el("button", { type: "button", className: "pj-x", ariaLabel: "Remove relation", onclick: async () => { await ask({ do: "unrelate", issue: r.id, id: x.id }).catch(fail); refresh(); } }, icon("x", 12)))),
     el("button", { type: "button", className: "pj-addline", onclick: () => addRelation(r) }, icon("plus", 14), el("span", { text: "Add relation" })));
   wrap.append(head, el("div", { className: "pj-issue-cols" },
-    el("div", { className: "pj-issue-main" }, titleIn, ...notes, desc, links.issueSection(r.id, m.id), subs, rels, drawThread(v)), bar));
+    el("div", { className: "pj-issue-main" }, titleIn, ...notes, desc, links.issueSection(r.id, m.id), subs, rels, ex.issueTime(v), drawThread(v)), bar));
   return wrap;
 }
 
@@ -1012,6 +1018,10 @@ function commandMenu() {
       [`Go to ${t.name} issues`, () => moveTo({ kind: "list", team: t.id, scope: "" })],
       [`Go to ${t.name} projects`, () => moveTo({ kind: "projects", team: t.id })],
       [`Go to ${t.name} cycles`, () => moveTo({ kind: "cycles", team: t.id })],
+      [`Go to ${t.name} Gantt`, () => moveTo({ kind: "gantt", team: t.id })],
+      [`Go to ${t.name} time and money`, () => moveTo({ kind: "time", team: t.id })],
+      [`Go to ${t.name} reports`, () => moveTo({ kind: "reports", team: t.id })],
+      [`Import into ${t.name}`, () => moveTo({ kind: "import", team: t.id })],
     ]),
   ];
   if (ids.length) {
@@ -1019,10 +1029,24 @@ function commandMenu() {
       ["Assign to me", () => setField(ids, "assignee", home?.me)], ["Labels", () => pickLabels(ids)], ["Estimate", () => pickEstimate(ids)],
       ["Due date", () => pickDue(ids)], ["Move to cycle", () => pickCycle(ids)], ["Move to project", () => pickProject(ids)],
       ["Copy branch name", () => copyBranch()], ["Link pull request", () => links.linkPull(ids[0])],
+      ["Start timer", async () => { try { await ask({ do: "timerStart", issue: ids[0] }); toast("Timer started"); } catch (e) { fail(e); } refresh(); }],
       ["Subscribe or unsubscribe", () => (place.kind === "issue" ? links.toggleSubscribe(ids[0]) : openIssue(ids[0]))], ["Delete", async () => { try { await ask({ do: "delete", ids }); } catch (e) { fail(e); } if (place.kind === "issue") back(); refresh(); }]);
   }
   picker("Commands", cmds.map(([label, run], i) => ({ value: i, label })), { onpick: (i) => setTimeout(() => cmds[i][1](), 0) });
 }
+
+ex.lend({
+  moveTo, meta, shortDate, picker, openIssue: (id) => openIssue(id), refresh: () => refresh(),
+  redraw: (p) => { if (placeKey(place) === placeKey(p) && root?.isConnected) draw(); },
+  reloadMeta: async (team) => { metas.set(team, await ask({ do: "team", team })); },
+  // one value asked in a small popup: Enter or Set sets it, Clear clears it
+  ask1: (title, input, onset, onclear) => {
+    const set = () => { p.close(); onset(input.value); };
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") set(); });
+    const p = popup({ title, className: "small", body: input,
+      foot: [onclear ? el("c-button", { label: "Clear", variant: "quiet", onclick: () => { p.close(); onclear(); } }) : null, el("c-button", { label: "Set", onclick: set })].filter(Boolean) });
+  },
+});
 
 // ---- words ----
 

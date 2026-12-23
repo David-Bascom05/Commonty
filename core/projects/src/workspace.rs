@@ -14,6 +14,9 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+mod extras;
+pub use extras::State;
+
 /// asks for a block of numbers for a team while online
 type GiveBlock = Box<dyn FnMut(&str, u64) -> Option<Block> + Send>;
 /// what a window needs to name things: statuses, labels, projects, milestones, cycles, people, prefix
@@ -55,6 +58,8 @@ pub struct Workspace {
     pub(crate) seen: HashMap<String, crate::notify::Seen>,
     /// preview notes this device's changes call for, for the feed to seal
     pub outbox: Vec<crate::notify::Preview>,
+    /// the extras' device-only state: money stores, the timer, imports
+    pub extras: State,
 }
 
 fn s(v: &Value, k: &str) -> String {
@@ -81,7 +86,7 @@ impl Workspace {
         Workspace {
             me: me.into(), device: device.into(), teams: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None),
             git: Arc::new(crate::links::NoGit), library: Arc::new(crate::links::NoLibrary), personal: Default::default(),
-            personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), outbox: vec![],
+            personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), outbox: vec![], extras: State::default(),
         }
     }
 
@@ -141,6 +146,11 @@ impl Workspace {
             w.push((Key::new(Entity::Label, lid, "color"), json!(color)));
         }
         self.write(t, now, w);
+        // whoever makes a team holds its Money grant first (a boundary of its
+        // own; in memory, an access record naming them alone)
+        let money = crate::local::LocalAccess::with(vec![(Person { account: self.me.clone(), name: self.name_of(&self.me), kind: Kind::Person }, Rung::Owner)]);
+        money.add_device(&self.me, &self.device);
+        self.grant_money(&id, money, vec![], now);
         Ok(id)
     }
 
@@ -300,6 +310,7 @@ impl Workspace {
             "milestone": i.milestone, "cycle": cycle, "carried": carried, "parent": i.parent,
             "clash": i.clash, "order": i.order, "updated": i.updated, "created": i.created,
             "subs": sub.0, "subsDone": sub.1, "archived": i.archived, "triage": i.from_triage && !i.accepted,
+            "custom": i.custom,
         })
     }
 
@@ -330,6 +341,9 @@ impl Workspace {
             "cycles": team.cycles(), "views": team.views(), "roles": team.roles(), "branch": s.branch,
             "people": self.people().iter().map(|p| json!({ "account": p.account, "name": p.name, "kind": p.kind })).collect::<Vec<_>>(),
             "rung": rung, "role": role.id, "limits": role.limits, "version": team.version,
+            "fields": team.field_defs(), "money": self.holds_money(&team.id),
+            "projectExtras": team.projects().iter().map(|p| (p.id.clone(), json!(team.extras(&p.id)))).collect::<serde_json::Map<_, _>>(), "workload": s.workload, "calendar": s.calendar,
+            "capacity": team.capacity(),
         })
     }
 
@@ -344,6 +358,7 @@ impl Workspace {
         let day = today(now);
         let (statuses, labels, projects, milestones, cycles, people, prefix) = self.ctx_parts(t);
         let blocked = Self::blocked_set(team);
+        let fields = team.field_defs();
         let current = rules::current_cycle(team, day).map(|c| c.id);
         let blocked_fn = |id: &str| blocked.contains(id);
         let text_fn = |i: &Issue| self.text_of(t, i).to_lowercase();
@@ -351,6 +366,7 @@ impl Workspace {
         let ctx = Ctx {
             me: &self.me, today: day, prefix: &prefix, statuses: &statuses, labels: &labels, projects: &projects,
             milestones: &milestones, cycles: &cycles, people: &people, blocked: &blocked_fn, text: &text_fn, cycle_of: &cycle_fn,
+            fields: &fields,
         };
         let archived_wanted = f.terms.iter().any(|(_, term)| matches!(term, filter::Term::Field { field: filter::Field::Is, values, .. } if values.iter().any(|v| v == "archived")));
         team.issues()
@@ -396,6 +412,7 @@ impl Workspace {
             "move" => self.move_issue(a, now),
             "comment" => self.comment(a, now),
             "editComment" | "deleteComment" => self.edit_comment(a, now, what == "deleteComment"),
+            "relate" if s(a, "kind") == "follows" => self.relate_follows(a, now),
             "relate" => self.relate(a, now),
             "unrelate" => {
                 let t = self.find(&s(a, "issue"))?;
@@ -544,7 +561,7 @@ impl Workspace {
             "issue": self.row(t, &i, &cycles, day, &subs), "description": i.description, "creator": i.creator, "creatorName": self.name_of(&i.creator),
             "subs": kids.iter().map(|k| self.row(t, k, &cycles, day, &subs)).collect::<Vec<_>>(),
             "relations": rels, "comments": comments, "activity": activity, "branch": branch, "parentIssue": parent,
-            "declineReason": i.decline_reason, "team": self.team_meta(t),
+            "declineReason": i.decline_reason, "team": self.team_meta(t), "extras": self.issue_extras(t, id, now),
         }))
     }
 
@@ -903,7 +920,7 @@ impl Workspace {
         let updates: Vec<Value> = team.updates(id).into_iter().map(|u| json!({ "id": u.id, "health": u.health, "text": u.text, "by": u.by, "name": self.name_of(&u.by), "at": u.at })).collect();
         let mut info = self.project_json(t, &p);
         info["description"] = json!(p.description);
-        Ok(json!({ "project": info, "milestones": milestones, "updates": updates, "team": self.team_meta(t), "today": day }))
+        Ok(json!({ "project": info, "milestones": milestones, "updates": updates, "team": self.team_meta(t), "today": day, "extras": team.extras(id) }))
     }
 
     /// Every team's projects on one time line

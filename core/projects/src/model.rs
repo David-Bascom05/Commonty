@@ -187,6 +187,9 @@ pub struct Settings {
     pub branch: String,
     /// done issues archived after this many months
     pub archive_months: u32,
+    /// the workload view is on
+    #[serde(default)]
+    pub workload: bool,
 }
 
 impl Default for Settings {
@@ -202,6 +205,7 @@ impl Default for Settings {
             private: false,
             branch: "{prefix}-{number}-{title}".into(),
             archive_months: 3,
+            workload: false,
         }
     }
 }
@@ -275,6 +279,10 @@ pub struct Relation {
     pub to: String,
     /// working days after `to` finishes, for follows
     pub lag: i32,
+    /// the team `to` is in, when it is another team's (scheduling never
+    /// moves dates across teams; a device holding both warns)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -391,4 +399,110 @@ pub struct Template {
     pub author: String,
     #[serde(default)]
     pub nonce: String,
+}
+
+/// Hours logged against an issue for a day (Time, costs and budgets):
+/// visible to everyone who reads the team
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimeEntry {
+    pub id: String,
+    pub person: String,
+    pub issue: String,
+    pub date: Date,
+    pub hours: f64,
+    pub note: String,
+    /// who wrote it (someone may log time for another person)
+    pub by: String,
+}
+
+/// A custom field's kind: Pages' property types
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FieldKind {
+    Text,
+    Number,
+    Select,
+    MultiSelect,
+    Date,
+    Person,
+    Checkbox,
+    Url,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FieldOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+}
+
+/// A team's custom field
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldDef {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub kind: FieldKind,
+    #[serde(default)]
+    pub options: Vec<FieldOption>,
+    #[serde(default)]
+    pub order: String,
+}
+
+/// A person's working week in a team (team settings): hours a week and
+/// their days off
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Capacity {
+    pub hours: f64,
+    #[serde(default)]
+    pub days_off: std::collections::BTreeSet<Date>,
+}
+
+/// Which extras a project has on (docs/design/projects.md, Decided)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Extras {
+    pub gantt: bool,
+    pub time: bool,
+    pub costs: bool,
+}
+
+/// An hourly rate from a day on (the money boundary)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rate {
+    #[serde(default)]
+    pub id: String,
+    pub person: String,
+    pub from: Date,
+    pub per_hour: f64,
+}
+
+/// A cost that is not hours: materials, travel, a fixed price
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Cost {
+    #[serde(default)]
+    pub id: String,
+    pub project: String,
+    #[serde(default)]
+    pub issue: Option<String>,
+    pub date: Date,
+    pub amount: f64,
+    pub what: String,
+    #[serde(default)]
+    pub by: String,
+}
+
+/// A project's budget: planned labour (hours and money) and other costs
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Budget {
+    pub hours: f64,
+    pub labour: f64,
+    pub other: f64,
 }

@@ -10,6 +10,7 @@ import Photos
 import Compute
 import Transport
 import Network
+import Projects
 
 /-! Run `lake env lean Axioms.lean`: every theorem below must depend only on `propext`,
 `Classical.choice` and `Quot.sound` (no `sorryAx`, no added axioms). -/
@@ -630,3 +631,11 @@ import Network
 #print axioms Storage.LocalRead.read_finishes
 #print axioms Storage.LocalRead.never_stuck
 #print axioms Storage.LocalRead.old_read_starves
+
+#print axioms Projects.Schedule.setAside_ends
+#print axioms Projects.Schedule.loop_loses_one
+#print axioms Projects.Schedule.kept_sub
+#print axioms Projects.Schedule.pick_on_cycle
+#print axioms Projects.Schedule.pick_highest
+#print axioms Projects.Schedule.follower_after
+#print axioms Projects.Schedule.notBefore_kept

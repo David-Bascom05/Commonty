@@ -66,6 +66,9 @@ impl Field {
 pub enum Term {
     Text(String),
     Field { field: Field, op: Op, values: Vec<String> },
+    /// `"Field name":value`: a custom field by its name; text, as typed,
+    /// where the team has no field of that name
+    Custom { name: String, op: Op, values: Vec<String>, raw: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -134,11 +137,7 @@ pub fn parse(input: &str) -> Result<Filter, String> {
             }
             continue;
         };
-        let Some(field) = Field::parse(k) else {
-            // `foo:bar` with an unknown key is text, as typed
-            f.terms.push((neg, Term::Text(body.to_lowercase())));
-            continue;
-        };
+        let field = Field::parse(k);
         let (op, v) = if let Some(r) = v.strip_prefix(">=") {
             (Op::Ge, r)
         } else if let Some(r) = v.strip_prefix("<=") {
@@ -151,6 +150,15 @@ pub fn parse(input: &str) -> Result<Filter, String> {
             (Op::Eq, v.strip_prefix('=').unwrap_or(v))
         };
         let values: Vec<String> = v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+        let Some(field) = field else {
+            // an unknown key may be a custom field's name; else it is text
+            if values.is_empty() || values.len() > MAX_VALUES {
+                f.terms.push((neg, Term::Text(body.to_lowercase())));
+            } else {
+                f.terms.push((neg, Term::Custom { name: k.to_lowercase(), op, values, raw: body.to_lowercase() }));
+            }
+            continue;
+        };
         if values.is_empty() {
             return Err(format!("{k}: needs a value"));
         }
@@ -182,6 +190,8 @@ pub struct Ctx<'a> {
     pub text: &'a dyn Fn(&Issue) -> String,
     /// the cycle it shows in (rollover)
     pub cycle_of: &'a dyn Fn(&Issue) -> Option<String>,
+    /// the team's custom fields
+    pub fields: &'a [FieldDef],
 }
 
 fn cmp<T: PartialOrd>(op: Op, a: T, b: T) -> bool {
@@ -248,8 +258,37 @@ pub fn matches(f: &Filter, i: &Issue, ctx: &Ctx) -> bool {
                 num == *w || text.get_or_insert_with(|| (ctx.text)(i)).contains(w.as_str())
             }
             Term::Field { field, op, values } => field_hit(field, *op, values, i, ctx),
+            Term::Custom { name, op, values, raw } => match ctx.fields.iter().find(|f| f.name.to_lowercase() == *name) {
+                Some(def) => custom_hit(def, *op, values, i, ctx),
+                None => text.get_or_insert_with(|| (ctx.text)(i)).contains(raw.as_str()),
+            },
         };
         hit != *neg
+    })
+}
+
+fn custom_hit(def: &FieldDef, op: Op, values: &[String], i: &Issue, ctx: &Ctx) -> bool {
+    let v = i.custom.get(&def.id);
+    let opt_name = |id: &str| def.options.iter().find(|o| o.id == id).map(|o| o.name.to_lowercase());
+    values.iter().any(|want| {
+        let w = want.to_lowercase();
+        match (w.as_str(), v) {
+            ("none", v) => v.is_none_or(|v| v.is_null() || v == &serde_json::json!("") || v == &serde_json::json!([]) || v == &serde_json::json!(false)),
+            ("any", v) => v.is_some_and(|v| !v.is_null()),
+            (_, None) => false,
+            (_, Some(v)) => match def.kind {
+                FieldKind::Text | FieldKind::Url => v.as_str().is_some_and(|s| s.to_lowercase().contains(&w)),
+                FieldKind::Number => match (v.as_f64(), w.parse::<f64>()) {
+                    (Some(x), Ok(y)) => cmp(op, x, y),
+                    _ => false,
+                },
+                FieldKind::Select => v.as_str().and_then(opt_name).is_some_and(|n| n == w),
+                FieldKind::MultiSelect => v.as_array().is_some_and(|a| a.iter().filter_map(|x| x.as_str()).filter_map(opt_name).any(|n| n == w)),
+                FieldKind::Date => date_term(op, std::slice::from_ref(want), v.as_str().and_then(Date::parse), ctx),
+                FieldKind::Person => person_is(&w, v.as_str(), ctx),
+                FieldKind::Checkbox => v.as_bool().unwrap_or(false) == matches!(w.as_str(), "yes" | "true" | "checked" | "on"),
+            },
+        }
     })
 }
 
