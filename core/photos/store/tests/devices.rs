@@ -1,0 +1,165 @@
+// One library, two devices, each on its own storage client over one box: what
+// each changes apart is kept, on the photo and on the album.
+use commonty_photos_core::library::Library;
+use commonty_photos_store::library::Upload;
+use commonty_photos_store::{joined, Added, Blobs, Given, Photos};
+use commonty_storage::boxes::MemStore;
+use commonty_storage::client::Client;
+use commonty_storage::keys::Keys;
+use commonty_storage::merged;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tempfile::TempDir;
+
+const T: i64 = 1_700_000_000;
+
+// a device's own storage, as the app's Store is
+struct Device(Mutex<Client>);
+
+impl Device {
+    fn client(&self) -> MutexGuard<'_, Client> { self.0.lock().unwrap() }
+}
+
+impl Blobs for Device {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.client().get(n).map_err(|e| e.to_string()) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.client().put(n, b).map(drop).map_err(|e| e.to_string()) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.client().delete(n).map_err(|e| e.to_string()) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> {
+        Ok(self.client().list().into_iter().filter(|l| l.name.starts_with(p)).map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
+    }
+    fn age(&self) -> Option<i64> { Some(0) }
+    fn update(&self, n: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        merged::update(&mut self.client(), n, join, change)
+    }
+}
+
+struct World { _dir: TempDir, devices: Vec<(Device, Photos)>, id: [u8; 32], other: [u8; 32] }
+
+fn jpeg(seed: u32) -> Vec<u8> {
+    let px: Vec<u8> = (0..32u32 * 32 * 3).map(|i| (i.wrapping_mul(seed) >> 3) as u8).collect();
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, 90).encode(&px, 32, 32, jpeg_encoder::ColorType::Rgb).unwrap();
+    out
+}
+
+fn world() -> World {
+    let dir = TempDir::new().unwrap();
+    let store = Arc::new(MemStore::new(1 << 40));
+    let (first, rk) = Client::init(&dir.path().join("c0"), "d0").unwrap();
+    let second = Client::create(&dir.path().join("c1"), "d1", Keys::from_recovery(&rk).unwrap()).unwrap();
+    let mut devices = Vec::new();
+    for (i, mut c) in [first, second].into_iter().enumerate() {
+        c.attach(1, "r", "h", "b", store.clone());
+        c.sync().unwrap();
+        devices.push((Device(Mutex::new(c)), Photos::open(&dir.path().join(format!("p{i}")), [1; 32], [2; 32]).unwrap()));
+    }
+    let up = |name: &str, seed| Upload { name: name.into(), bytes: jpeg(seed), from: None, modified: T, given: Given::default() };
+    let (b, p) = &mut devices[0];
+    let ids: Vec<[u8; 32]> = p.add(b, vec![up("a.jpg", 7), up("b.jpg", 13)], T).unwrap().iter().map(|a| match a { Added::Entry { id, .. } => *id, Added::Failed(e) => panic!("{e}") }).collect();
+    p.album(b, "summer", |l| l.album_new("summer", "Summer", T)).unwrap();
+    let mut w = World { _dir: dir, devices, id: ids[0], other: ids[1] };
+    w.sync();
+    w
+}
+
+impl World {
+    // storage's syncs until both have all, then each app's look at it
+    fn sync(&mut self) {
+        for _ in 0..2 {
+            for (b, _) in &self.devices { b.client().sync().unwrap(); }
+            for (b, p) in &mut self.devices { p.refresh(b).unwrap(); }
+        }
+    }
+    fn change(&mut self, device: usize, now: i64, f: impl FnOnce(&mut Library, &[u8; 32]) -> Result<(), String>) -> Result<(), String> {
+        let id = self.id;
+        let (b, p) = &mut self.devices[device];
+        p.change(b, &id, now, |l| f(l, &id))
+    }
+    fn album(&mut self, device: usize, f: impl FnOnce(&mut Library) -> Result<(), String>) {
+        let (b, p) = &mut self.devices[device];
+        p.album(b, "summer", f).unwrap();
+    }
+    fn both(&self, check: impl Fn(&Library)) {
+        for (_, p) in &self.devices { check(p.library()); }
+    }
+}
+
+#[test]
+fn a_favourite_on_one_device_and_a_caption_on_another_are_both_kept() {
+    for favourite_later in [true, false] {
+        let mut w = world();
+        let (f, c) = if favourite_later { (T + 9, T + 5) } else { (T + 5, T + 9) };
+        w.change(0, f, |l, id| l.favourite(id, true)).unwrap();
+        w.change(1, c, |l, id| l.caption(id, Some("Lake".into()))).unwrap();
+        w.sync();
+        w.both(|l| {
+            let i = l.get(&w.id).unwrap();
+            assert!(i.favourite && i.caption.as_deref() == Some("Lake"), "{i:?}");
+        });
+        // and one copy is left of it
+        assert_eq!(w.devices[0].0.list("photos/e/").unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn a_change_made_before_the_app_looked_again_keeps_what_storage_already_has() {
+    let mut w = world();
+    w.change(0, T + 5, |l, id| l.favourite(id, true)).unwrap();
+    // storage on the second device has it, its Photos has not looked yet
+    for d in [0, 1] { w.devices[d].0.client().sync().unwrap(); }
+    w.change(1, T + 9, |l, id| l.caption(id, Some("Lake".into()))).unwrap();
+    assert!(w.devices[1].1.library().get(&w.id).unwrap().favourite, "the change shows what it joined");
+    w.sync();
+    w.both(|l| assert!(l.get(&w.id).unwrap().favourite && l.get(&w.id).unwrap().caption.is_some()));
+}
+
+#[test]
+fn a_mark_taken_off_stays_off_and_a_photo_taken_out_of_trash_stays_out() {
+    let mut w = world();
+    w.change(0, T + 1, |l, id| l.favourite(id, true).and_then(|_| l.trash(id, T + 1))).unwrap();
+    w.sync();
+    // a device whose clock is far behind takes both back
+    w.change(1, T - 90_000, |l, id| l.favourite(id, false).and_then(|_| l.restore(id))).unwrap();
+    w.change(0, T + 9, |l, id| l.caption(id, Some("Lake".into()))).unwrap();
+    w.sync();
+    w.both(|l| {
+        let i = l.get(&w.id).unwrap();
+        assert!(!i.favourite && i.trashed.is_none() && i.caption.is_some(), "{i:?}");
+    });
+}
+
+#[test]
+fn an_album_keeps_what_both_devices_put_in_and_loses_what_one_took_out() {
+    let mut w = world();
+    let (a, b) = (w.id, w.other);
+    w.album(0, |l| l.album_add("summer", &[a]));
+    w.sync();
+    w.album(0, |l| l.album_remove("summer", &[a]));
+    w.album(1, |l| l.album_add("summer", &[b]));
+    w.sync();
+    w.both(|l| {
+        assert_eq!(l.albums.len(), 1, "no album beside it");
+        assert_eq!(l.albums["summer"].items, vec![b]);
+    });
+}
+
+#[test]
+fn an_entry_that_does_not_read_is_never_written_over() {
+    let mut w = world();
+    let name = format!("photos/e/{}", w.id.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    // a later version's form, which this one cannot read
+    w.devices[0].0.put(&name, b"{\"v\":9}").unwrap();
+    assert!(w.change(0, T + 9, |l, id| l.favourite(id, true)).is_err());
+    assert_eq!(w.devices[0].0.get(&name).unwrap(), b"{\"v\":9}");
+    assert!(!w.devices[0].1.library().get(&w.id).unwrap().favourite, "a change not written does not show");
+}
+
+#[test]
+fn a_join_keeps_fields_it_does_not_know_and_is_the_same_either_way_round() {
+    let entry = |more: &str, changed: i64| format!("{{\"id\":\"{0}\",\"fp\":\"{0}\",\"content\":\"c\",\"taken\":1,\"bytes\":1,\"width\":1,\"height\":1,\"media\":0,\"name\":\"a\",\"kind\":\"jpeg\",\"changed\":{changed}{more}}}", "07".repeat(32));
+    let (base, a, b) = (entry("", 1), entry(",\"later\":[1]", 2), entry(",\"favourite\":true", 3));
+    let one = joined::entry(Some(base.as_bytes()), a.as_bytes(), b.as_bytes()).unwrap();
+    assert_eq!(one, joined::entry(Some(base.as_bytes()), b.as_bytes(), a.as_bytes()).unwrap());
+    let v: serde_json::Value = serde_json::from_slice(&one).unwrap();
+    assert!(v["later"][0] == 1 && v["favourite"] == true, "{v}");
+    assert!(joined::entry(None, a.as_bytes(), b"[]").is_none());
+}
