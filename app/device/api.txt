@@ -26,6 +26,7 @@ crate: pub mod reads
 crate: pub mod send
 crate: pub mod shared
 crate: pub mod signin
+crate: pub mod trust
 crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
 crate::account: impl Device
 crate::account: impl Device :: pub fn account_view(&self) -> Option<AccountView>
@@ -583,3 +584,8 @@ crate::testing: pub struct World :: pub url: String
 crate::testing: pub use commonty_storage_net::config::place_id
 crate::thread_cpu: #[cfg(unix)] pub fn now() -> std::time::Duration
 crate::thread_cpu: #[cfg(windows)] pub fn now() -> std::time::Duration
+crate::trust: pub const ACCESS_SEEN: &str
+crate::trust: pub const MAIL_KEYS: &str
+crate::trust: pub const ORGS: &str
+crate::trust: pub fn read<R: DeserializeOwned, T>(dir: &Path, name: &str, row: impl Fn(R) -> Option<T>) -> Result<Vec<T>, String>
+crate::trust: pub fn write<R: Serialize + DeserializeOwned + PartialEq>(dir: &Path, name: &str, rows: &[R]) -> Result<(), String>

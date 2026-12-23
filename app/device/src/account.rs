@@ -950,6 +950,9 @@ impl Device {
         self.lock(commonty_app_core::lock::Why::Asked);
         crate::devkey::promote(self.store.as_ref(), pin(p))?;
         self.again.store(false, Ordering::SeqCst);
+        if let Err(e) = crate::trust::begin_again(&self.dir) {
+            eprintln!("what this device remembers of others was left as it is: {e}");
+        }
         let live = self.dir.join(crate::device::STORAGE);
         let staged = self.dir.join(crate::device::AGAIN);
         let old = staged.join("old");

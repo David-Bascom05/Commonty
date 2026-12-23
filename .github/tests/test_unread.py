@@ -22,8 +22,6 @@ STILL = {
     "app/device/src/privnet.rs": 1,
     "app/device/src/signin.rs": 1,
     "app/mail/src/lists.rs": 1,
-    "app/mail/src/mail.rs": 1,
-    "app/org/src/org.rs": 2,
     "app/tauri/src/drive/bookmarks.rs": 2,
     "core/accounts/client/src/tokens.rs": 1,
     "core/accounts/client/src/users.rs": 2,
