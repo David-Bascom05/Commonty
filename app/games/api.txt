@@ -101,6 +101,11 @@ crate::games_covers: pub fn cover(device: &Device, path: &str) -> Result<(Vec<u8
 crate::games_covers: pub fn held(device: &Device) -> u64
 crate::games_covers: pub fn recap(device: &Device)
 crate::games_covers: pub fn store_id(path: &str) -> Option<u32>
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Java
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Modded
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Terraria
+crate::games_worlds: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Uploads :: Valheim
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub game: String
 crate::games_worlds: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Index :: pub name: String
@@ -116,8 +121,12 @@ crate::games_worlds: impl Games :: pub fn backup_now(&'static self, src: &Arc<dy
 crate::games_worlds: impl Games :: pub fn move_offer(&self, src: &dyn Source, id: &str, why: &str) -> Value
 crate::games_worlds: impl Games :: pub fn move_server(&'static self, src: &Arc<dyn Source>, id: &str) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn roll_back(&'static self, src: &Arc<dyn Source>, id: &str, a: &Value) -> Result<Value, String>
+crate::games_worlds: impl Games :: pub fn upload(&'static self, src: &Arc<dyn Source>, id: &str, picked: &std::path::Path) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn worlds_of(&self, src: &dyn Source, id: &str) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn worlds_pass(&'static self, src: &Arc<dyn Source>, only: Option<&str>)
+crate::games_worlds: impl Uploads
+crate::games_worlds: impl Uploads :: pub fn name_setting(self) -> Option<&'static str>
+crate::games_worlds: impl Uploads :: pub fn of(game: &str) -> Option<Uploads>
 crate::games_worlds: pub const FOLDER: &str
 crate::games_worlds: pub const PASS_EVERY: u64
 crate::games_worlds: pub const PIECE: u64
@@ -125,6 +134,7 @@ crate::games_worlds: pub const TAKE_MOST: u64
 crate::games_worlds: pub fn asked_again(game: &str, shown: &Value) -> Value
 crate::games_worlds: pub fn index_path(id: &str) -> String
 crate::games_worlds: pub fn move_path(id: &str) -> String
+crate::games_worlds: pub fn repack<R: std::io::Read + std::io::Seek, W: Write + std::io::Seek>(kind: Uploads, world: &str, picked: R, out: W) -> Result<W, String>
 crate::games_worlds: pub fn to_take(backups: &Value, index: &Index) -> Option<(u64, u64, u64)>
 crate::games_worlds: pub fn world_path(id: &str) -> String
 crate::guests: impl GuestsExt for Device

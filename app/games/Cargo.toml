@@ -17,6 +17,8 @@ commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
 # the catalogue and its rules, and mods from their sources
 commonty-games-core = { path = "../../core/games/core" }
+# the world a member uploads from another host, laid out again (the runner's)
+zip = { version = "9", default-features = false, features = ["deflate"] }
 commonty-games-mods = { path = "../../core/games/mods" }
 commonty-network = { path = "../../core/network" }
 commonty-storage = { path = "../../core/storage/store" }

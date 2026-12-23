@@ -240,7 +240,14 @@ its config like any other setting.
   on the Worlds section; any kept world starts a new server, or replaces a
   server's current one.
 - Download a world, or upload one (a world from another host), on the same
-  section.
+  section. The owner picks a zip of at most 2 GB (what a box takes back);
+  the app lays the world's files where the server reads them, keeps it as a
+  version once the server has it, and puts it on as a roll back does, so
+  the world it replaces stays. Only games whose world it can place for sure
+  take one: Minecraft Java (the folder with `level.dat`, and Paper's
+  `_nether` and `_the_end` beside it), Valheim and Terraria (the files named
+  as the server's world; a world of another name is refused, saying which
+  setting to change). A name that climbs out refuses the whole zip.
 - Worlds show on the server page, not in Files.
 - A server's VM can be rebuilt or moved to another box at any time: its
   world comes from storage.
@@ -661,7 +668,7 @@ Not yet:
 - The warning to players before a server stops for a chip-in taken back,
   and an invite list carried with a chip-in held to the request's size
   (about 200 accounts).
-- Uploading a world from another host, a custom server from an egg or a
+- A custom server from an egg or a
   Dockerfile, mods larger than a request line (8 MiB on `game.sock`, so 6
   MB a file from the app), dropped or linked mod files, the players'
   modpack code, scheduled restarts, logs kept in

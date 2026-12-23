@@ -191,8 +191,8 @@ mod fleet {
     fn stand_in(spec: &mut Value, python: &str) {
         let g = &mut spec["game"];
         g["recipe"] = json!({
-            "install": "mkdir -p saves/Worlds && echo new-world > saves/Worlds/index.html",
-            "startup": format!("{python} -m http.server {{{{SERVER_PORT}}}} --bind 127.0.0.1 --directory saves/Worlds >/dev/null 2>&1 & echo '== up'; while read -r l; do case \"$l\" in save) echo saved;; playing) echo 'There are 0 of a max of 8 players online:';; 'build '*) echo \"${{l#build }}\" >> saves/Worlds/index.html; echo built;; exit) kill $!; exit 0;; *) echo \"? $l\";; esac; done"),
+            "install": "mkdir -p saves/Worlds && echo new-world > saves/Worlds/midgard.wld",
+            "startup": format!("{python} -m http.server {{{{SERVER_PORT}}}} --bind 127.0.0.1 --directory saves/Worlds >/dev/null 2>&1 & echo '== up'; while read -r l; do case \"$l\" in save) echo saved;; playing) echo 'There are 0 of a max of 8 players online:';; 'build '*) echo \"${{l#build }}\" >> saves/Worlds/midgard.wld; echo built;; exit) kill $!; exit 0;; *) echo \"? $l\";; esac; done"),
             "ready": "== up",
             "stop": "exit",
             "files": {},
@@ -541,7 +541,7 @@ mod fleet {
     // what a player's game gets from the server: the world
     fn joined() -> Result<String, String> {
         let mut s = TcpStream::connect(("127.0.0.1", PORT)).map_err(|e| e.to_string())?;
-        s.write_all(b"GET / HTTP/1.0\r\n\r\n").map_err(|e| e.to_string())?;
+        s.write_all(b"GET /midgard.wld HTTP/1.0\r\n\r\n").map_err(|e| e.to_string())?;
         let mut all = String::new();
         s.read_to_string(&mut all).map_err(|e| e.to_string())?;
         all.split_once("\r\n\r\n").map(|(_, body)| body.to_string()).ok_or(all.clone())
@@ -714,6 +714,19 @@ mod fleet {
         is(&id, "running");
         assert_eq!(until("the server answers", joined), "new-world\na tower\na wall\n");
         assert!(ask(json!({ "do": "resize", "id": id, "cores": 2, "memoryMib": 2048, "diskGib": grown - 4 })).unwrap_err().contains("only grows"));
+
+        println!("a world from another host is uploaded and put on");
+        let zip = root.join("old-host.zip");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap());
+        z.start_file("MyOldWorld/midgard.wld", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut z, b"from another host\n").unwrap();
+        z.finish().unwrap();
+        mine.upload(&laptop, &id, &zip).unwrap();
+        until("the uploaded world is on", || {
+            let p = page(&id);
+            assert!(p["rollFailed"].is_null(), "{p}");
+            (p["rolling"] == false && joined().is_ok_and(|w| w == "from another host\n")).then_some(()).ok_or_else(|| p.to_string())
+        });
 
         println!("stop and delete for good: no disk is left on either box");
         ask(json!({ "do": "stop", "id": id })).unwrap();

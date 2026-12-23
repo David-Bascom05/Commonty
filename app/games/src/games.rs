@@ -747,6 +747,9 @@ impl Games {
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
         p["moving"] = json!(self.move_of(id).is_some());
         p["can"]["download"] = json!(cfg!(not(target_os = "android")));
+        // a world from another host: the owner's, where it can be laid out
+        let takes = crate::games_worlds::Uploads::of(p["game"].as_str().unwrap_or_default()).is_some();
+        p["can"]["upload"] = json!(cfg!(not(target_os = "android")) && takes && p["owner"].is_null());
         p["rollFailed"] = json!(rolling.flatten());
         p["backupFailed"] = json!(took);
         Ok(p)
