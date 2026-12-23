@@ -36,6 +36,9 @@ const BEFORE: &str = "storage-before-";
 // earlier public keys of this device still to be taken off the account, one
 // a line, in hex
 const EARLIER: &str = "earlier-keys";
+// beside an earlier storage whose account file does not read: the account
+// whose device it was, as that account's own chain said
+const WHOSE: &str = "whose";
 // how long the earlier key is kept for a storage no box lets it take in
 const KEY_DAYS: u64 = 7;
 /// What waits in a storage folder sealed to the account, not to the device
@@ -69,6 +72,13 @@ fn ours(dir: &Path, old: &Path) -> bool {
     matches!((account_of(old), account_of(&dir.join(STORAGE))), (Some(a), Some(b)) if a.owner == b.owner)
 }
 
+// whether an earlier storage that does not say whose it is was this
+// account's: it is not opened, and it is said that it is there
+fn told_ours(dir: &Path, old: &Path) -> bool {
+    account_of(old).is_none()
+        && account_of(&dir.join(STORAGE)).is_some_and(|a| kept::read(&old.join(WHOSE)).is_ok_and(|w| w.is_some_and(|w| w == hex::encode(a.owner).as_bytes())))
+}
+
 /// Whether a change of storages was begun and not finished
 pub fn begun(dir: &Path) -> bool {
     dir.join(AGAIN).join(READY).exists()
@@ -95,9 +105,16 @@ pub fn begin(dir: &Path, store: &dyn KeyStore, pin: Option<&str>, earlier: Optio
     let staged = dir.join(AGAIN);
     let new = HeldKey::load_named(store, DEVICE_KEY_AGAIN, pin)?;
     let (was, now) = (account_of(&dir.join(STORAGE)), account_of(&staged.join(STORAGE)));
-    let was_same = matches!((&was, &now), (Some(a), Some(b)) if a.owner == b.owner);
-    let wanted = was_same && now.zip(earlier).is_some_and(|(now, k)| now.member(k).is_some());
-    if let (Some(k), true) = (earlier, was_same) {
+    // two questions. To use what the earlier storage holds, its account must
+    // be known to be this one. To take its key off, it is enough that the
+    // account now set up lists it, whatever is left of the earlier storage
+    let listed = now.as_ref().zip(earlier).is_some_and(|(now, k)| now.member(k).is_some());
+    let same = was.as_ref().zip(now.as_ref()).map(|(a, b)| a.owner == b.owner);
+    let wanted = listed && same == Some(true);
+    if let (Some(now), None, true) = (&now, same, listed) {
+        kept::write(&staged.join(WHOSE), hex::encode(now.owner).as_bytes()).map_err(|e| e.to_string())?;
+    }
+    if let (Some(k), true) = (earlier, same == Some(true) || (same.is_none() && listed)) {
         // before anything changes: if it cannot be written nothing has. A
         // damaged list is given up here, or this device could never be set
         // up again; what it named stays in Settings, Devices
@@ -132,8 +149,10 @@ pub fn finish(dir: &Path, store: &dyn KeyStore, pin: Option<&str>) -> Result<(),
         }
         std::fs::rename(&new, &live).map_err(text)?;
     }
-    if let (Some(at), true) = (before(dir).map_err(text)?.last(), staged.join(OLD_KEY).exists()) {
-        std::fs::rename(staged.join(OLD_KEY), at.join(OLD_KEY)).map_err(text)?;
+    for file in [OLD_KEY, WHOSE] {
+        if let (Some(at), true) = (before(dir).map_err(text)?.last(), staged.join(file).exists()) {
+            std::fs::rename(staged.join(file), at.join(file)).map_err(text)?;
+        }
     }
     std::fs::remove_dir_all(&staged).map_err(text)
 }
@@ -187,7 +206,7 @@ pub fn take_in(dir: &Path, client: &mut Client) -> bool {
             Err(e) => eprintln!("unsent changes stay in {}: {e}", old.display()),
         }
     }
-    waits(dir)
+    waits(dir) || closed(dir)
 }
 
 // whether nothing in `old` is on this device alone any more
@@ -264,7 +283,9 @@ pub fn take_off(dir: &Path, me: &Key, mut off: impl FnMut(&Key) -> Result<(), St
 /// Whether an earlier storage has unsent changes and no key to open it with:
 /// known at an unlock, before any sync
 pub fn closed(dir: &Path) -> bool {
-    before(dir).unwrap_or_default().iter().filter(|o| ours(dir, o)).any(|old| old.join("unsent").exists() && !old.join(OLD_KEY).exists())
+    before(dir).unwrap_or_default().iter().any(|old| {
+        (ours(dir, old) && old.join("unsent").exists() && !old.join(OLD_KEY).exists()) || told_ours(dir, old)
+    })
 }
 
 /// Whether an earlier storage of this account is still here
@@ -510,5 +531,25 @@ mod tests {
         assert_eq!(to_take_off(dir).unwrap(), [[7; 32]]);
         take_off(dir, &earlier, |_| Ok(())).unwrap();
         assert!(to_take_off(dir).unwrap().is_empty());
+    }
+
+    // the earlier storage does not say whose it was, but the account lists
+    // the device it was of: its key goes, the rest stays and is said
+    #[test]
+    fn a_damaged_account_file_keeps_no_key_on_the_account() {
+        let World { tmp, store, boxes, earlier } = world(OLD, false);
+        let dir = tmp.path();
+        std::fs::write(dir.join(STORAGE).join("account"), b"damaged").unwrap();
+        begin(dir, &store, Some(OLD), Some(&earlier)).unwrap();
+        assert!(!dir.join(AGAIN).join(OLD_KEY).exists(), "the secret key is not kept");
+        assert_eq!(to_take_off(dir).unwrap(), [earlier], "the public one is to be taken off");
+        let c = unlocked(dir, &store, OLD, &boxes);
+        assert!(c.list().is_empty(), "nothing of it is opened or moved");
+        let old = &before(dir).unwrap()[0];
+        assert!(old.join("catalog").exists() && old.join("saves/a1").exists() && old.join("unsent").exists());
+        assert!(closed(dir), "Home says so");
+        // the same folder under another account says nothing
+        std::fs::write(old.join(WHOSE), hex::encode([1; 32])).unwrap();
+        assert!(!closed(dir));
     }
 }
