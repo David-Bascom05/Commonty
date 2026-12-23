@@ -16,6 +16,7 @@ pub mod client;
 pub mod codec;
 pub mod crypto;
 pub mod erasure;
+pub mod folder;
 pub mod health;
 pub mod homes;
 pub mod inbox;

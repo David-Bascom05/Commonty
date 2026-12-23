@@ -27,6 +27,7 @@ crate: pub mod codec
 crate: pub mod coverage
 crate: pub mod crypto
 crate: pub mod erasure
+crate: pub mod folder
 crate: pub mod health
 crate: pub mod homes
 crate: pub mod inbox
@@ -765,6 +766,9 @@ crate::erasure: pub fn join(data: &[Vec<u8>], k: usize, bundle_len: usize) -> Ve
 crate::erasure: pub fn restore(pieces: &[Option<Vec<u8>>], k: usize, m: usize, len: usize) -> Result<Vec<Vec<u8>>, Error>
 crate::erasure: pub fn restore_data(pieces: &[Option<Vec<u8>>], k: usize, m: usize, len: usize) -> Result<Vec<Vec<u8>>, Error>
 crate::erasure: pub fn split(bundle: &[u8], k: usize, m: usize) -> Result<(usize, Vec<Vec<u8>>), Error>
+crate::folder: impl Drop for Folder
+crate::folder: pub fn hold(dir: &Path) -> Result<Folder, Error>
+crate::folder: pub struct Folder(PathBuf)
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health :: pub at: u64
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health :: pub current_bytes: u64

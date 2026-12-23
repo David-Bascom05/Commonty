@@ -306,6 +306,9 @@ pub struct Client {
     // what another device saved and is still on its way (arrival.rs)
     coming: Arc<arrival::Coming>,
     dir: PathBuf,
+    // this program's hold on `dir` (folder.rs); a read copy writes nothing
+    // there and has none
+    folder: Option<crate::folder::Folder>,
     // this device's own key pair: it signs records and requests, and opens
     // the generations sealed to it
     device: Arc<dyn DeviceKey>,
@@ -833,6 +836,11 @@ impl Client {
             )));
         }
         private_dir(dir)?;
+        let folder = crate::folder::hold(dir)?;
+        // another program may have set it up while this one asked
+        if set_up(dir) {
+            return Err(Error::Refused(format!("{} is already set up", dir.display())));
+        }
         private_dir(&dir.join("cache"))?;
         let local = local_key(dir, device.as_ref())?;
         let mut cat = Catalog {
@@ -842,6 +850,7 @@ impl Client {
         };
         cat.devices.insert(cat.device, device_name.to_string());
         let mut c = Client::bare(dir, device, owner, cat);
+        c.folder = Some(folder);
         c.held = true;
         c.local = Some(local);
         Ok(c)
@@ -856,6 +865,11 @@ impl Client {
         }
         // only the owner may look inside: made private before any key exists
         private_dir(dir)?;
+        let folder = crate::folder::hold(dir)?;
+        // another program may have set it up while this one asked
+        if set_up(dir) {
+            return Err(Error::Refused(format!("{} is already set up", dir.display())));
+        }
         private_dir(&dir.join("cache"))?;
         let device = device_key(dir)?;
         let mut cat = Catalog {
@@ -864,7 +878,9 @@ impl Client {
             ..Catalog::default()
         };
         cat.devices.insert(cat.device, device_name.to_string());
-        Ok(Client::bare(dir, device, owner, cat))
+        let mut c = Client::bare(dir, device, owner, cat);
+        c.folder = Some(folder);
+        Ok(c)
     }
 
     fn bare(dir: &Path, device: Arc<dyn DeviceKey>, owner: Key, cat: Catalog) -> Client {
@@ -878,6 +894,7 @@ impl Client {
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc:Mutex::new(None),
             dir: dir.to_path_buf(),
+            folder: None,
             arbiter: Arc::new(local_arbiter(&[0; 32])),
             device,
             ring: Ring::default(),
@@ -982,6 +999,7 @@ impl Client {
     }
 
     pub fn open(dir: &Path) -> Result<Client, Error> {
+        let folder = crate::folder::hold(dir)?;
         let device = device_key(dir)?;
         let pending = read_key(dir, "recovery-pending")?.map(Keys::from_master);
         let legacy = read_key(dir, "key")?;
@@ -1007,6 +1025,7 @@ impl Client {
             )));
         };
         let mut c = Client::bare(dir, device, account.owner, cat);
+        c.folder = Some(folder);
         c.account = account;
         c.ring = ring;
         c.root = root;
@@ -1026,6 +1045,7 @@ impl Client {
     // link the recovery key signs (refresh_account); after that the file is
     // never read again, and the owner removes it.
     pub fn open_with(dir: &Path, device: Arc<dyn DeviceKey>, fleet: FleetConfig) -> Result<Client, Error> {
+        let folder = crate::folder::hold(dir)?;
         let local = local_key(dir, device.as_ref())?;
         let raw = fs::read(dir.join("catalog"))?;
         // a plain catalog (from before, or the storage command) is sealed
@@ -1084,6 +1104,7 @@ impl Client {
             )),
         };
         let mut c = Client::bare(dir, device, account.owner, cat);
+        c.folder = Some(folder);
         c.held = true;
         c.local = Some(local);
         c.account = account;
@@ -2404,6 +2425,7 @@ impl Client {
         Client {
             writes: self.writes.clone(),
             coming: self.coming.clone(),
+            folder: None,
             dir: self.dir.clone(),
             device: self.device.clone(),
             ring: self.ring.clone(),
@@ -6315,7 +6337,9 @@ pub fn finish_join_with(
     };
     cat.devices.insert(device, name);
     private_dir(&dir.join("cache"))?;
+    let folder = crate::folder::hold(dir)?;
     let mut c = Client::bare(dir, key, owner, cat);
+    c.folder = Some(folder);
     c.account = account;
     c.ring = ring;
     c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
@@ -6556,8 +6580,10 @@ pub fn finish_join_as(
     };
     cat.devices.insert(device, name);
     private_dir(&dir.join("cache"))?;
+    let folder = crate::folder::hold(dir)?;
     let local = local_key(dir, key.as_ref())?;
     let mut c = Client::bare(dir, key, owner, cat);
+    c.folder = Some(folder);
     c.held = true;
     c.local = Some(local);
     c.account = account;

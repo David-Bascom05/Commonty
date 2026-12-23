@@ -79,6 +79,8 @@ people's homes, so private things open only in code installed on the device.
   each with a setting to turn it off. While locked it can still save and
   upload: new files are encrypted to the account's public key, which needs no
   secret, and nothing is read until it is unlocked.
+- On a computer one copy of the app runs: a second start brings the first
+  one's window up and ends (`app/device`'s `instance.rs`).
 
 ## Spaces
 

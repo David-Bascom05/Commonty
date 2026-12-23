@@ -1,6 +1,7 @@
 # commonty-app-device: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(all(any(test, feature = "testing"), unix))] pub mod testing
 crate: #[cfg(any(test, feature = "testing"))] pub mod thread_cpu
+crate: #[cfg(not(target_os = "android"))] pub mod instance
 crate: #[cfg(target_os = "android")] pub mod android
 crate: pub mod account
 crate: pub mod accountkey
@@ -351,6 +352,8 @@ crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device
 crate::hooks: pub trait Service: Sync + Send :: fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub trait Service: Sync + Send :: fn update_ready(&self) -> Option<String>
 crate::hooks: pub trait Service: Sync + Send :: fn users_ready(&self, _device: &Device)
+crate::instance: pub fn first(dir: &Path, quiet: bool, show: impl Fn() + Send + 'static) -> bool
+crate::instance: pub fn release()
 crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
 crate::net: impl Net

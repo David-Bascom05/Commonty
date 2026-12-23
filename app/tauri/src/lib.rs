@@ -343,6 +343,16 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
+            // one copy of the app at a time: a second start brings the first
+            // one's window up and ends, before it opens anything
+            #[cfg(desktop)]
+            {
+                let handle = app.handle().clone();
+                let quiet = std::env::args().any(|a| a == background::BACKGROUND_ARG);
+                if !commonty_app_device::instance::first(&dir, quiet, move || background::show(&handle)) {
+                    std::process::exit(0);
+                }
+            }
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
