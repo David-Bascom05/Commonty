@@ -102,7 +102,7 @@ impl World {
     fn repair(&self, device: &str, repo: &str) -> usize {
         let mut c = commonty_git_testing::open(&self.p(device)).unwrap();
         c.sync().unwrap();
-        let seen = commonty_git::device::Settings::seen(&self.p(device).join("agent-git"), repo);
+        let seen = commonty_git::device::Settings::seen(&self.p(device).join("agent-git"), repo).unwrap();
         let fresh = commonty_git::repo::Fresh::with(commonty_git::repo::reached_all(&c), seen, commonty_git::order::get(&c.owner()));
         let bare = self.p(device).join("agent-git/repos").join(format!("{repo}.git"));
         commonty_git::repo::repair_public(&mut c, repo, &fresh, &bare).unwrap()
