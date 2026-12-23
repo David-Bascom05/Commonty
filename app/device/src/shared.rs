@@ -60,6 +60,8 @@ impl Device {
     /// points at its adder's copy reads that copy's chunk keys from it).
     pub fn with_shared_client<T>(&self, namespace: Namespace, writing: bool,
         run: impl FnOnce(&mut Content<'_>, &mut commonty_storage::Client, &Arc<dyn DeviceKey>) -> Result<T, String>) -> Result<T, String> {
+        #[cfg(any(test, feature = "testing"))]
+        self.shared_opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let users: Arc<Users> = self.users()?;
         let account = self.account_key()?;
         self.with_client_lent(|client| {
@@ -277,9 +279,12 @@ impl Device {
         let mut files = Vec::new();
         for namespace in self.shared_namespaces(record, commonty_accounts_core::access::Service::Files)? {
             let id = namespace.thing.clone();
-            files.extend(self.with_shared(namespace, false, |content| Ok(content.entries().into_iter().map(|entry| {
+            let key = crate::feed::shared_prefix(&namespace);
+            let entries = self.with_shared(namespace, false, |content| Ok(content.entries()))?;
+            self.remember_folders(key, &entries)?;
+            files.extend(entries.into_iter().map(|entry| {
                 commonty_app_core::commands::Thing { namespace: Some(id.clone()), name: entry.name, size: entry.size, time: entry.time }
-            }).collect::<Vec<_>>()))?);
+            }));
         }
         Ok(files)
     }
@@ -306,17 +311,52 @@ impl Device {
 }
 
 impl Device {
+    // The names at the top of one shared item, kept while unlocked: a save
+    // looks for its folder among them without opening every item again. An
+    // item with nothing in it yet is not kept, and is opened again
+    fn remember_folders(&self, key: String, entries: &[commonty_accounts_keys::content::Entry]) -> Result<(), String> {
+        let folders: std::collections::BTreeSet<String> = entries.iter().filter_map(|entry| entry.name.split('/').next().map(str::to_owned)).collect();
+        if !folders.is_empty() {
+            self.folders.lock().map_err(|e| e.to_string())?.insert(key, folders);
+        }
+        Ok(())
+    }
+    // The item a new save of `name` goes into: the one holding its folder, or
+    // a new one. Opens only the items not seen since the unlock, so what a
+    // save costs does not grow with what the space holds
     fn shared_file_namespace(&self, record: &str, name: &str) -> Result<Namespace, String> {
         let folder = name.split('/').next().ok_or("missing shared filename")?;
-        let files = self.shared_things(record)?;
-        let scopes: std::collections::BTreeSet<_> = files.iter().filter(|file| file.name.split('/').next() == Some(folder))
-            .filter_map(|file| file.namespace.clone()).collect();
-        if scopes.len() > 1 { return Err("this folder name conflicts; choose its shared namespace".into()); }
-        let thing = match scopes.into_iter().next() {
-            Some(thing) => thing,
-            None => return self.create_shared_namespace(record,"files"),
+        let users = self.users()?;
+        let account = self.account_key()?;
+        let way = Way(self.with_client(|c| Ok(c.device_key()))?);
+        let listed = users.content_listed(&commonty_accounts::users::hex32(record)?, commonty_accounts_core::access::Service::Files, &account, &way)?;
+        let live = |namespace: &Namespace| -> Result<bool, String> {
+            Ok(users.content_read(namespace, &account, &way)?.is_some_and(|receipt| !receipt.request.version.deleted))
         };
-        Ok(Namespace { record: record.into(), service: "files".into(), thing })
+        let holds = |key: &str| -> Result<Option<bool>, String> {
+            Ok(self.folders.lock().map_err(|e| e.to_string())?.get(key).map(|folders| folders.contains(folder)))
+        };
+        let mut scopes = Vec::new();
+        for namespace in listed {
+            let key = crate::feed::shared_prefix(&namespace);
+            let found = match holds(&key)? {
+                Some(found) => found && live(&namespace)?,
+                None if live(&namespace)? => {
+                    let entries = self.with_shared(namespace.clone(), false, |content| Ok(content.entries()))?;
+                    self.remember_folders(key.clone(), &entries)?;
+                    holds(&key)?.unwrap_or(false)
+                }
+                None => false,
+            };
+            if found {
+                scopes.push(namespace);
+            }
+        }
+        if scopes.len() > 1 { return Err("this folder name conflicts; choose its shared namespace".into()); }
+        match scopes.pop() {
+            Some(namespace) => Ok(namespace),
+            None => self.create_shared_namespace(record, "files"),
+        }
     }
     pub fn shared_save_file(&self,record:&str,name:&str,bytes:&[u8])->Result<(),String>{
         self.shared_save_reader(record,name,&mut std::io::Cursor::new(bytes))
@@ -586,6 +626,9 @@ impl Device {
             self.save_stream_intent(filename,&intent)?;
         }
         let namespace=intent.edit.as_ref().unwrap().namespace.clone();
+        let key=crate::feed::shared_prefix(&namespace);
+        // what the item holds once this is in it, kept for the next save
+        let mut entries=Vec::new();
         let complete=self.with_shared_client(namespace,true,|content,_,device|{
             content.set_recovery_work_budget(8<<20);
             if intent.progress.is_none(){
@@ -603,13 +646,14 @@ impl Device {
                 }
                 if !progress.complete(){return Ok(false);}
                 if intent.chain!=intent.source.chain{return Err("queued source commitment mismatch".into());}
-                content.finish_streaming_edit(&progress)?;content.commit()?;Ok(true)
+                content.finish_streaming_edit(&progress)?;content.commit()?;entries=content.entries();Ok(true)
             })();
             // A failed final admission may mean staged pieces disappeared.
             // Keep the encrypted source and rebuild from it on a later turn.
             if result.is_ok() || (!progress.complete() && result.as_ref().err().is_none_or(|error|!error.contains("context changed"))){intent.progress=Some(progress);}else{intent.progress=None;intent.chain=[0;32];}
             self.save_stream_intent(filename,&intent)?;result
         })?;
+        self.remember_folders(key,&entries)?;
         if complete {
             commonty_storage::outbox::acknowledge(&self.dir.join("shared/outbox-data"),path).map_err(|e|e.to_string())?;
         }

@@ -230,6 +230,7 @@ crate::device: impl By<'_> :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&
 crate::device: impl By<'_> :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device
+crate::device: impl Device :: #[cfg(any(test, feature = "testing"))] pub fn shared_opens(&self) -> usize
 crate::device: impl Device :: #[cfg(any(test, feature = "testing"))] pub fn unlock(&self, pin: Option<&str>) -> Result<(), String>
 crate::device: impl Device :: #[cfg(not(target_os = "android"))] pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String>
 crate::device: impl Device :: #[cfg(target_os = "android")] pub fn is_unlocked(&self) -> bool

@@ -235,6 +235,10 @@ pub struct Parts {
     queued: std::sync::atomic::AtomicUsize,
     /// the live change feed: signals from the box followed (feed.rs)
     pub feed: crate::feed::Feed,
+    // the folders of each shared item opened since the unlock (shared.rs)
+    pub(crate) folders: Mutex<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>>,
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) shared_opens: std::sync::atomic::AtomicUsize,
     /// sends what was saved here (send.rs)
     pub sender: crate::send::Sender,
     // Status::homes_short as the last sync found it; 0 for nothing to say
@@ -496,6 +500,9 @@ impl Device {
             queued: Default::default(),
             feed: Default::default(),
             sender: Default::default(),
+            folders: Default::default(),
+            #[cfg(any(test, feature = "testing"))]
+            shared_opens: Default::default(),
             homes_short: Default::default(),
             keeping: Default::default(),
             status_files: Mutex::new(StatusFiles { unread: Some(None) }),
@@ -658,6 +665,12 @@ impl Device {
             self.sync_if_due(crate::net::network_now());
         }
         (offline, changed)
+    }
+
+    /// How many times a shared item was opened, for a test that counts them
+    #[cfg(any(test, feature = "testing"))]
+    pub fn shared_opens(&self) -> usize {
+        self.shared_opens.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Unlock and do everything an unlock does, the network included, before
@@ -1627,6 +1640,7 @@ impl Device {
         let why = inner.lock.lock(why);
         inner.locked(why);
         self.back.notify_all();
+        self.folders.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let epoch = inner.lock.epoch();
         // (every lock takes the next number: the sitting it ended is before it)
         let ended = epoch.saturating_sub(1);

@@ -174,15 +174,21 @@ impl Users {
     /// their checked grant keysets without learning other namespace IDs.
     pub fn content_namespaces(&self, record: &Key, service: commonty_accounts_core::access::Service,
         account: &Key, by: &dyn Speaker) -> Result<Vec<Namespace>, String> {
+        self.live_namespaces(self.content_listed(record, service, account, by)?, account, by)
+    }
+    /// The same before asking after each one's head: deleted ones and ones
+    /// never committed are among them. One request a page, whatever there is
+    pub fn content_listed(&self, record: &Key, service: commonty_accounts_core::access::Service,
+        account: &Key, by: &dyn Speaker) -> Result<Vec<Namespace>, String> {
         use commonty_accounts_core::access::{self, Rung, Where};
         use commonty_accounts_worker::{content::{List, Listing}, orgs::service_name};
         let chain = self.access_read(record, account, by)?;
         let namespace = |thing: Key| Namespace { record: hex::encode(record), service: service_name(service).into(), thing: hex::encode(thing) };
         if !access::allows(&chain.access, account, &Where::Service(service), Rung::Read) {
-            return self.live_namespaces(access::keys_for(&chain.access, account).into_iter().filter_map(|set| match set.at {
+            return Ok(access::keys_for(&chain.access, account).into_iter().filter_map(|set| match set.at {
                 Where::Thing(s, thing) if access::same_service(s, service) => Some(namespace(thing)),
                 _ => None,
-            }).collect(), account, by);
+            }).collect());
         }
         let names = self.names_key.lock().unwrap_or_else(|e| e.into_inner()).ok_or("the fleet has no pinned users names key")?;
         let mut namespaces = Vec::new();
@@ -204,7 +210,7 @@ impl Users {
             if !listing.more { break; }
             page = page.checked_add(1).ok_or("shared namespace index exhausted")?;
         }
-        self.live_namespaces(namespaces, account, by)
+        Ok(namespaces)
     }
     fn live_namespaces(&self, namespaces: Vec<Namespace>, account: &Key, by: &dyn Speaker) -> Result<Vec<Namespace>, String> {
         let mut live = Vec::new();
