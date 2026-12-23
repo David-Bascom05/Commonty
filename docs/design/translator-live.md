@@ -41,6 +41,34 @@ repository; taking either in is David's decision. Part of the live translator
 - **Solid words are never taken back.** Words still open are not shown: with
   only the likely ones shown, 18 to 30% of them changed, to gain 0.3 to 0.5 s.
 
+## A translator trained for unfinished sentences
+
+An adapter on the same model (piece by piece, then rewarded by COMET less a
+penalty for waiting). 60 read sentences each way, perfect recognition,
+computing free; the delay is a word said to its translation solid:
+
+| | ZH to EN: delay, COMET, MetricX | EN to ZH: delay, COMET, MetricX |
+| --- | --- | --- |
+| Today's rule, 240 ms | 0.90 s, 80.4, 3.39 | 1.28 s, 83.5, 3.16 |
+| Trained | 0.93 s, 82.3, 2.58 | 1.02 s, 85.7, 2.39 |
+| Today's rule, 480 ms | 1.65 s, 84.5, 1.84 | 1.74 s, 86.8, 2.22 |
+
+(MetricX: lower is better; the training never saw it.)
+
+- **At one second it beats today's rule**, in both directions and by both
+  judges, sentence by sentence (95% ranges above zero). BLEU disagrees: 13.4
+  against 14.3, and 31.6 against 32.3.
+- **On conversation it is worse, so it is not used.** Ten minutes of the talk,
+  live: COMET 64.3 against 70.6 (-6.3, 95% range -10.3 to -3.0), though a word
+  shows 0.11 s after it is written instead of 0.59 s on a laptop. It learned
+  from single sentences. The yardstick here is today's model's own work, which
+  favours today's rule by an unknown part.
+- **AliMeeting is not needed for it.** Trained without it, before the reward
+  stage: 82.2 at 1.17 s against 80.6 at 1.02 s, and 87.5 against 87.2 at
+  1.61 s.
+- Showing the translator the piece before does not help (COMET -0.5, 95% range
+  -1.5 to +0.5).
+
 ## Memory
 
 What each takes from the rest of the phone, loaded and waiting: translator
