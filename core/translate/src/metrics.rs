@@ -104,6 +104,15 @@ pub fn laal(at: &[f64], speech_ms: f64, reference_units: usize) -> Option<f64> {
     Some(at.iter().enumerate().map(|(i, t)| t - i as f64 * step).sum::<f64>() / at.len() as f64)
 }
 
+/// Yet another average latency (YAAL, Polák et al.), the measure of the
+/// published systems: as `laal`, without what comes after the speech is over,
+/// which waits for nothing
+pub fn yaal(at: &[f64], speech_ms: f64, reference_units: usize) -> Option<f64> {
+    let step = speech_ms / at.len().max(reference_units).max(1) as f64;
+    let during: Vec<f64> = at.iter().enumerate().filter(|(_, t)| **t < speech_ms).map(|(i, t)| t - i as f64 * step).collect();
+    (!during.is_empty()).then(|| during.iter().sum::<f64>() / during.len() as f64)
+}
+
 pub fn scored(lang: Lang) -> &'static str {
     match lang {
         Lang::En => "en",
@@ -114,6 +123,12 @@ pub fn scored(lang: Lang) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yaal_leaves_out_what_follows_the_speech() {
+        assert_eq!(yaal(&[500.0, 1000.0, 5000.0], 2000.0, 4), Some(500.0));
+        assert_eq!(yaal(&[2500.0], 2000.0, 4), None);
+    }
 
     #[test]
     fn tokens_of_both_languages() {

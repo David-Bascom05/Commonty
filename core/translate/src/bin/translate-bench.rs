@@ -18,7 +18,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 const HELP: &str = "translate-bench --data <pairs.jsonl> --mt <engine> [--asr <engine>|--asr oracle]
-  [--tts <engine>] [--policy agree|sure|hold:N|wait:N|offline] [--chunk-ms 500] [--source-hold 1] [--steady] [--settle-ms 200] [--pause-ms 600]
+  [--tts <engine>] [--policy agree|sure|hold:N|wait:N|offline] [--chunk-ms 500] [--source-hold 1] [--steady] [--settle-ms 200] [--pause-ms 600] [--most-ms 10000]
   [--limit N] [--out report.json] [--free]
   [--live SECONDS [--gap-ms 800] [--stream] [--check <engine> [--check-every 2500] [--check-ahead 600] [--check-wait 1500]]]: in real time, listening and translating at once; 0 for once through
 an engine is http://127.0.0.1:PORT (llama-server) or cmd:PROGRAM ARGS
@@ -155,6 +155,10 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
     v.get(v.len() / 2).map(|x| x.round())
 }
 
+fn mean(v: Vec<f64>) -> Option<f64> {
+    (!v.is_empty()).then(|| (v.iter().sum::<f64>() / v.len() as f64).round())
+}
+
 fn summary(items: &[Item], runs: &[Run], direction: Lang) -> serde_json::Value {
     let of: Vec<(&Item, &Run)> = items.iter().zip(runs).filter(|(i, _)| i.from == direction).collect();
     if of.is_empty() {
@@ -173,6 +177,7 @@ fn summary(items: &[Item], runs: &[Run], direction: Lang) -> serde_json::Value {
         "median_first_text_ms": median(of.iter().filter_map(|(_, r)| r.first_text_ms).collect()),
         "median_first_audio_ms": median(of.iter().filter_map(|(_, r)| r.first_audio_ms).collect()),
         "median_text_lag_ms": lag(false),
+        "yaal_ms": mean(of.iter().filter_map(|(i, r)| metrics::yaal(&r.text_at, r.speech_ms, text::units(&i.reference).len())).collect()),
         "median_seen_lag_ms": median(of.iter().filter_map(|(i, r)| metrics::laal(&r.seen_at, r.speech_ms, text::units(&i.reference).len())).collect()),
         "open_words": of.iter().map(|(_, r)| r.open).sum::<usize>(), "open_changed": of.iter().map(|(_, r)| r.changed).sum::<usize>(),
         "median_voice_lag_ms": lag(true),
@@ -238,7 +243,7 @@ fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr:
     println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     if let Some(out) = out {
         let said: Vec<_> = l.said.iter().map(|s| json!({"id": items[s.item].id, "src": items[s.item].source, "heard": s.heard, "mt": s.translation, "ref": items[s.item].reference, "start": s.start, "end": s.end, "at": s.at})).collect();
-        std::fs::write(&out, json!({"live": report, "said": said, "behind": l.behind, "heard": l.heard, "solid": l.solid}).to_string()).map_err(|e| format!("{out}: {e}"))?;
+        std::fs::write(&out, json!({"live": report, "said": said, "behind": l.behind, "heard": l.heard, "solid": l.solid, "steps": l.steps}).to_string()).map_err(|e| format!("{out}: {e}"))?;
     }
     Ok(())
 }
@@ -252,7 +257,7 @@ fn bench(args: &[String]) -> Result<(), String> {
     let policy = Policy::parse(&value("--policy").unwrap_or_else(|| "agree".into())).ok_or(HELP)?;
     let chunk_ms = number("--chunk-ms", 500)?;
     let limit = number("--limit", usize::MAX)?;
-    let settings = Settings { policy, source_hold: number("--source-hold", 1)?, settle_ms: number("--settle-ms", 200)?, later_ms: number("--check-wait", 1500)? as u64, steady: args.iter().any(|a| a == "--steady"), pause_ms: number("--pause-ms", 600)?, ..Settings::default() };
+    let settings = Settings { policy, source_hold: number("--source-hold", 1)?, settle_ms: number("--settle-ms", 200)?, later_ms: number("--check-wait", 1500)? as u64, steady: args.iter().any(|a| a == "--steady"), pause_ms: number("--pause-ms", 600)?, most_ms: number("--most-ms", 10_000)?, ..Settings::default() };
     let lines = std::fs::read_to_string(&data).map_err(|e| format!("{}: {e}", data.display()))?;
     let items: Vec<Item> = lines.lines().take(limit).map(|l| serde_json::from_str(l).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
     if let Some(seconds) = value("--live") {

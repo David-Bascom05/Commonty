@@ -59,9 +59,15 @@ Three ways, from the least to the most work:
   CC BY-SA 4.0). Voices to mix ourselves: AISHELL-3 (Apache-2.0), CN-Celeb
   (CC BY-SA 4.0), LibriSpeech (CC BY 4.0); noise: MUSAN (CC BY 4.0). Not
   usable: MagicData-RAMC (non-commercial, no derivatives).
-- **Order.** First what perfect separation would win: the same recogniser on
-  each person's headset. Then a ready filter on the overlapped moments, on the
-  laptop. Only then training.
+- **What perfect separation would win.** The same recogniser on one person's
+  own headset misses or mishears about 7% of his words where he is talked over
+  for more than half the time, against 59% from the table. Overall errors would
+  fall from 18.7% to roughly 9 to 10%.
+- **More microphones.** The Pixel 9 lists two inputs, the bottom microphones
+  and the back ones. Both offer 48 kHz sound with 3 and with 4 channels side by
+  side (channel index masks 0x7 and 0xf, read from Android's audio policy on
+  the phone). If those are the single microphones, a voice from one side can be
+  kept by its direction, without a model. An app has to record to find out.
 
 ## Who speaks
 

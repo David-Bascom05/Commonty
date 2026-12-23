@@ -72,9 +72,21 @@ pub struct Live {
     /// the longest that words already heard waited with nothing of ours
     /// coming, from the first of them on
     pub longest_wait: f64,
+    /// every translation on the way, so that a wait can be looked into
+    pub steps: Vec<Step>,
     /// words shown while still open, and how many of those were then changed
     pub open: usize,
     pub changed: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Step {
+    pub at: f64,
+    pub segment: u64,
+    pub heard: String,
+    /// solid by then, and what the translator had written after it
+    pub solid: String,
+    pub open: String,
 }
 
 /// `Live`'s `behind`, `solid` and `longest_wait`
@@ -122,11 +134,12 @@ pub fn run<L: Listen, T: Translator + Send>(
     let mut out = Live::default();
     let poisoned = "a thread of the session failed";
     std::thread::scope(|scope| -> Result<(), String> {
-        let translating = scope.spawn(|| -> Result<(Vec<Said>, Vec<f64>, usize, Behind, usize, usize), String> {
+        let translating = scope.spawn(|| -> Result<(Vec<Said>, Vec<f64>, usize, Behind, Vec<Step>, usize, usize), String> {
             let mut interpreter = Interpreter::new(Settings { voice: false, ..settings }, mt);
             let (mut times, mut taken_back) = (Vec::new(), 0);
             let (mut segment, mut place, mut shown) = (u64::MAX, 0, String::new());
             let mut sight = Sight::default();
+            let mut steps = Vec::new();
             // where in the sound each of their words was first heard, and how many of ours answer to them
             let (mut places, mut solid, mut behind): (Vec<f64>, usize, Vec<(f64, f64)>) = Default::default();
             let (mut answered, mut longest_wait, mut waiting_since): (Vec<(f64, usize)>, f64, Option<f64>) = Default::default();
@@ -138,7 +151,7 @@ pub fn run<L: Listen, T: Translator + Send>(
                             break next;
                         }
                         if w.over {
-                            return Ok((said, times, taken_back, (behind, answered, longest_wait), sight.open, sight.changed));
+                            return Ok((said, times, taken_back, (behind, answered, longest_wait), steps, sight.open, sight.changed));
                         }
                         w = more.wait(w).map_err(|_| poisoned)?;
                     }
@@ -160,7 +173,7 @@ pub fn run<L: Listen, T: Translator + Send>(
                 let events = interpreter.take(&phrase)?;
                 let at = now();
                 times.push(at - from);
-                let (had, mut all) = (solid, 0);
+                let (had, mut all, mut open) = (solid, 0, String::new());
                 for event in events {
                     match event {
                         Event::Show { new, .. } => {
@@ -170,6 +183,7 @@ pub fn run<L: Listen, T: Translator + Send>(
                         }
                         Event::Draft { text, whole, .. } => {
                             all = whole;
+                            open.clone_from(&text);
                             sight.show(&format!("{shown}{text}"), at);
                         }
                         Event::Done { source, translation, .. } => {
@@ -182,6 +196,9 @@ pub fn run<L: Listen, T: Translator + Send>(
                         }
                         Event::Heard { .. } | Event::Say { .. } => {}
                     }
+                }
+                if steps.last().is_none_or(|s: &Step| s.heard != phrase.text || s.solid != shown) {
+                    steps.push(Step { at, segment, heard: phrase.text.clone(), solid: shown.clone(), open });
                 }
                 if solid > had && !places.is_empty() {
                     let place = (solid * places.len()).div_ceil(all.max(solid)).clamp(1, places.len()) - 1;
@@ -232,7 +249,7 @@ pub fn run<L: Listen, T: Translator + Send>(
         more.notify_one();
         let done = translating.join().map_err(|_| poisoned)??;
         heard?;
-        (out.said, out.translate, out.taken_back, (out.behind, out.solid, out.longest_wait), out.open, out.changed) = done;
+        (out.said, out.translate, out.taken_back, (out.behind, out.solid, out.longest_wait), out.steps, out.open, out.changed) = done;
         Ok(())
     })?;
     out.skipped = waiting.into_inner().map_err(|_| poisoned)?.skipped;

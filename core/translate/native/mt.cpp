@@ -8,11 +8,13 @@
 // those of decoding one token at a time (proofs/model/Translate/Draft.lean).
 //
 //   mt MODEL.gguf [--threads 4] [--gpu-layers 0] [--plain] [--ahead 8] [--sure 0]
-//      [--piecewise]
+//      [--piecewise [--wait 0]]
 //
 // --plain: no draft, to compare. --ahead: tokens made past the checked draft
 // while the person still talks; 0 for no bound. --sure P: also says how many
 // bytes at the front were each chosen with a probability of P or more.
+// --wait B: added to the score of "nothing more yet" while the person still
+// talks: below 0 it speaks sooner, above 0 it is more careful.
 #include "llama.h"
 #include "nlohmann/json.hpp"
 
@@ -66,8 +68,14 @@ struct Choice {
     float p;
 };
 
-static Choice best(const float * l, int n, bool with_p) {
-    const int at = (int) (std::max_element(l, l + n) - l);
+static Choice best(const float * l, int n, bool with_p, llama_token stop, float wait) {
+    int at = (int) (std::max_element(l, l + n) - l);
+    if (wait > 0 && l[stop] + wait > l[at]) at = stop;
+    if (wait < 0 && at == stop) {
+        const int before = (int) (std::max_element(l, l + stop) - l), after = (int) (std::max_element(l + stop + 1, l + n) - l);
+        const int other = l[before] >= l[after] ? before : after;
+        if (l[other] > l[stop] + wait) at = other;
+    }
     if (!with_p) return {(llama_token) at, 0.0f};
     double sum = 0;
     for (int i = 0; i < n; i++)
@@ -92,6 +100,8 @@ struct Engine {
     llama_batch batch;
     int n_vocab;
     bool probabilities;
+    llama_token stop;
+    float wait; // for the next choices
     tokens held; // what the KV cache holds, in order
 
     // Evaluates `all` past what the cache already holds; returns the model's
@@ -117,7 +127,7 @@ struct Engine {
             for (size_t i = 0; i < n; i++) {
                 if (at + i < first) continue;
                 const float * l = llama_get_logits_ith(ctx, (int) i);
-                choices.push_back(best(l, n_vocab, probabilities));
+                choices.push_back(best(l, n_vocab, probabilities, stop, wait));
             }
         }
         held = all;
@@ -127,7 +137,7 @@ struct Engine {
 
 int main(int argc, char ** argv) {
     int threads = 4, gpu = 0, ahead = 8;
-    float sure = 0;
+    float sure = 0, wait = 0;
     bool plain = false, piecewise = false;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--plain")) plain = true;
@@ -135,6 +145,7 @@ int main(int argc, char ** argv) {
         else if (!strcmp(argv[i], "--threads") && i + 1 < argc) threads = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--gpu-layers") && i + 1 < argc) gpu = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--sure") && i + 1 < argc) sure = (float) atof(argv[++i]);
+        else if (!strcmp(argv[i], "--wait") && i + 1 < argc) wait = (float) atof(argv[++i]);
         else if (!strcmp(argv[i], "--ahead") && i + 1 < argc) ahead = atoi(argv[++i]);
     }
     llama_log_set([](ggml_log_level, const char *, void *) {}, nullptr);
@@ -155,6 +166,8 @@ int main(int argc, char ** argv) {
     e.vocab = llama_model_get_vocab(model);
     e.n_vocab = llama_vocab_n_tokens(e.vocab);
     e.probabilities = sure > 0;
+    e.stop = llama_vocab_eos(e.vocab);
+    e.wait = 0;
     e.batch = llama_batch_init(BATCH, 0, 1);
 
     // So the first requests are not slower: a GPU compiles its programs when a
@@ -179,6 +192,7 @@ int main(int argc, char ** argv) {
             json q = json::parse(line);
             const std::string source = q.at("source"), committed = q.at("committed");
             const bool last = q.value("last", true);
+            e.wait = piecewise && !last ? wait : 0;
             if (piecewise) {
                 const bool goes_on = !pieces.said.empty() && source.compare(0, pieces.source.size(), pieces.source) == 0 && committed == pieces.text;
                 if (!goes_on) {
