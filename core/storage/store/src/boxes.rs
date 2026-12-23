@@ -307,13 +307,28 @@ fn write_whole(
         .map(u64::from_le_bytes)
         .map_err(|_| io::Error::other("no randomness"))?;
     let tmp = tmp_dir.join(format!("{nonce:016x}"));
+    let done = write_and_rename(&tmp, &dest, bytes, faults, flushed);
+    // (a crash, played by `faults`, takes nothing away)
+    if done.is_err() && !faults.is_some_and(|f| f.crashed()) {
+        let _ = fs::remove_file(&tmp);
+    }
+    done?;
+    step(faults)?;
+    if flushed {
+        sync_dir(&dir)?;
+    }
+    Ok(())
+}
+
+fn write_and_rename(tmp: &Path, dest: &Path, bytes: &[u8], faults: Option<&Faults>, flushed: bool) -> io::Result<()> {
+    let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
     step(faults)?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     // readable by this user alone from the first moment: keys go through here
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut f = options.open(&tmp)?;
+    let mut f = options.open(tmp)?;
     let half = bytes.len() / 2;
     step(faults)?;
     f.write_all(&bytes[..half])?;
@@ -325,13 +340,9 @@ fn write_whole(
     }
     drop(f);
     step(faults)?;
-    fs::rename(&tmp, &dest)?;
-    crate::note_change(&dest);
-    crate::note_change(&tmp);
-    step(faults)?;
-    if flushed {
-        sync_dir(&dir)?;
-    }
+    fs::rename(tmp, dest)?;
+    crate::note_change(dest);
+    crate::note_change(tmp);
     Ok(())
 }
 

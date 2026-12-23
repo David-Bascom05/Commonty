@@ -369,10 +369,10 @@ pub struct Client {
     // the catalog as last on the disk, its times places answered aside
     // (`quiet_hash`): a sync that changed only those times does not save
     saved: Option<[u8; 32]>,
-    // a sync took in what the catalog on the disk does not hold yet
-    // (`sync_take`, before `sync_finish`): the next commit saves the whole
-    // catalog, flushed, not a log record on the older one
-    unsaved_intake: bool,
+    // the catalog and the log on the disk do not hold all of this one (a sync
+    // took something in, `sync_take`; a write failed): the next commit saves
+    // the whole catalog, flushed, not a log record on the older one
+    unsaved: bool,
     // the account may only read (closed, or banned with downloads left):
     // the boxes refuse this device's catalog, so a sync takes the others' in
     // without it (nothing is cleaned up for such an account, so nothing
@@ -944,7 +944,7 @@ impl Client {
             left_seen: HashMap::new(),
             health_told: Mutex::new(None),
             saved: None,
-            unsaved_intake: false,
+            unsaved: false,
             reading_only: false,
             local: None,
             cat: cat.into(),
@@ -2528,7 +2528,7 @@ impl Client {
             left_seen: self.left_seen.clone(),
             health_told: Mutex::new(*self.health_told.lock().unwrap_or_else(|e| e.into_inner())),
             saved: self.saved,
-            unsaved_intake: self.unsaved_intake,
+            unsaved: self.unsaved,
             reading_only: true,
             // a read copy commits no recovery and keeps no admission of its own
             recovery_revalidation_failed: self.recovery_revalidation_failed,
@@ -2606,7 +2606,8 @@ impl Client {
             return Err(Error::Refused("a read copy writes nothing".into()));
         }
         self.pending.clear();
-        self.unsaved_intake = false;
+        // until all of it is on the disk
+        self.unsaved = true;
         self.cat.snapshot += 1;
         let plain = self.cat.encode(false);
         let bytes = match &self.local {
@@ -2638,6 +2639,7 @@ impl Client {
         let _ = new;
         self.log_len = head.len() as u64;
         self.saved = Some(quiet_hash(&self.cat));
+        self.unsaved = false;
         Ok(())
     }
 
@@ -2665,7 +2667,10 @@ impl Client {
         // noted before it is on the disk: a change kept is never forgotten
         self.note_write()?;
         let entries = std::mem::take(&mut self.pending);
-        if self.log_len == 0 || self.log_len > LOG_LIMIT || self.unsaved_intake {
+        // a record is added to a log that ends with a whole one: until this
+        // one is on the disk, the next save writes the catalog whole
+        let whole = std::mem::replace(&mut self.unsaved, true);
+        if whole || self.log_len == 0 || self.log_len > LOG_LIMIT {
             return self.save();
         }
         let rec = match &self.local {
@@ -2686,6 +2691,15 @@ impl Client {
         step(self.faults.as_deref())?;
         f.sync_all()?;
         self.log_len += rec.len() as u64;
+        self.unsaved = false;
+        Ok(())
+    }
+
+    // What is in memory on the disk too, before it is answered from
+    fn settle(&mut self) -> Result<(), Error> {
+        if self.unsaved || !self.pending.is_empty() {
+            self.commit_log()?;
+        }
         Ok(())
     }
 
@@ -2744,7 +2758,7 @@ impl Client {
         if self.copy || self.reading_only {
             return Ok(false);
         }
-        if self.unsaved_intake {
+        if self.unsaved {
             self.save()?;
         }
         let mine = format!("index/{:016x}", self.cat.device);
@@ -3511,32 +3525,69 @@ impl Client {
                 return Err(Error::Refused("this account's storage allowance is full".into()));
             }
         }
-        let mut refs = Vec::with_capacity(prepared.len());
-        let mut file: Option<(Hash, File)> = None;
-        let mut touched: Vec<File> = Vec::new();
-        let mut bundles_touched: Vec<Hash> = Vec::new();
-        let mut waiting: usize = self.cat.bundles.values().filter(|b| b.state != BundleState::Stored).map(|b| b.chunks.len()).sum();
-        for p in prepared {
-            refs.push(ChunkRef {
-                id: p.id,
-                len: p.len as u64,
-            });
-            let Some(sealed) = p.sealed else { continue };
-            if self.has_chunk(&p.id) {
-                continue;
+        let refs = prepared.iter().map(|p| ChunkRef { id: p.id, len: p.len as u64 }).collect();
+        let mut new = HashSet::new();
+        let new = prepared.into_iter().filter(|p| p.sealed.is_some() && !self.has_chunk(&p.id) && new.insert(p.id)).collect();
+        self.write_chunks(new)?;
+        Ok(refs)
+    }
+
+    // Sealed chunks into the open bundle, on the disk when this returns Ok.
+    // On an error none of them counts as here, and a bundle it wrote to takes
+    // nothing more: it is as long as its record says, whatever its file holds
+    fn write_chunks(&mut self, new: Vec<pipeline::Prepared>) -> Result<(), Error> {
+        let (mut chunks, mut bundles, logged) = (Vec::new(), Vec::new(), self.pending.len());
+        let done = self.append_to_bundles(new, &mut chunks, &mut bundles);
+        if done.is_err() {
+            for (id, was) in chunks.into_iter().rev() {
+                match was {
+                    Some(loc) => self.cat.chunks.insert(id, loc),
+                    None => self.cat.chunks.remove(&id),
+                };
             }
-            let bundle = self.open_bundle()?;
-            if file.as_ref().map(|f| f.0) != Some(bundle) {
-                if let Some((_, f)) = file.take() {
-                    touched.push(f);
+            for was in bundles {
+                if was.len > 0 {
+                    self.cat.bundles.insert(was.id, BundleRec { state: BundleState::Sealed, ..was });
+                } else {
+                    self.cat.bundles.remove(&was.id);
+                    let _ = fs::remove_file(self.cache_path(&was.id));
                 }
+            }
+            self.pending.truncate(logged);
+            self.unsaved = true;
+        }
+        done
+    }
+
+    // `chunks`, `bundles`: what each was before this changed it
+    fn append_to_bundles(&mut self, new: Vec<pipeline::Prepared>, chunks: &mut Vec<(Hash, Option<ChunkLoc>)>, bundles: &mut Vec<BundleRec>) -> Result<(), Error> {
+        let mut files: Vec<(Hash, File)> = Vec::new();
+        let mut waiting: usize = self.cat.bundles.values().filter(|b| b.state != BundleState::Stored).map(|b| b.chunks.len()).sum();
+        for p in new {
+            let Some(sealed) = p.sealed else { continue };
+            let mut bundle = self.open_bundle()?;
+            while files.last().map(|f| f.0) != Some(bundle) {
+                let rec = self.cat.bundles.get_mut(&bundle).ok_or(Error::Corrupt("open bundle"))?;
+                bundles.push(rec.clone());
                 let f = OpenOptions::new()
                     .create(true)
                     .append(true)
-                    .open(self.cache_path(&bundle))?;
-                file = Some((bundle, f));
+                    .open(self.dir.join("cache").join(hex(&bundle)))?;
+                // a file that does not end where its record says takes nothing
+                if f.metadata()?.len() == rec.len {
+                    files.push((bundle, f));
+                } else {
+                    if rec.len > 0 {
+                        rec.state = BundleState::Sealed;
+                    } else {
+                        self.cat.bundles.remove(&bundle);
+                        let _ = fs::remove_file(self.cache_path(&bundle));
+                    }
+                    self.unsaved = true;
+                    bundle = self.open_bundle()?;
+                }
             }
-            if let Some((_, f)) = file.as_mut() {
+            if let Some((_, f)) = files.last_mut() {
                 f.write_all(&sealed)?;
             }
             let cat = &mut *self.cat;
@@ -3544,16 +3595,14 @@ impl Client {
                 .bundles
                 .get_mut(&bundle)
                 .ok_or(Error::Corrupt("open bundle"))?;
-            cat.chunks.insert(
-                p.id,
-                ChunkLoc {
-                    bundle,
-                    offset: rec.len,
-                    sealed: sealed.len() as u32,
-                    plain: p.len as u32,
-                    key: p.key,
-                },
-            );
+            let loc = ChunkLoc {
+                bundle,
+                offset: rec.len,
+                sealed: sealed.len() as u32,
+                plain: p.len as u32,
+                key: p.key,
+            };
+            chunks.push((p.id, cat.chunks.insert(p.id, loc)));
             rec.len += sealed.len() as u64;
             rec.chunks.push(ChunkRef {
                 id: p.id,
@@ -3564,28 +3613,18 @@ impl Client {
             if rec.len >= BUNDLE_TARGET || rec.chunks.len() >= most {
                 rec.state = BundleState::Sealed;
             }
-            if let Some(loc) = self.cat.chunks.get(&p.id) {
-                self.pending.push(Entry::Chunk(p.id, *loc));
-            }
-            if !bundles_touched.contains(&bundle) {
-                bundles_touched.push(bundle);
-            }
+            self.pending.push(Entry::Chunk(p.id, loc));
         }
         // every bundle touched is logged whole: the version before this one
         // takes a bundle to be as long as its last whole record, and cuts the
         // cache file to that when it opens the folder
-        for b in bundles_touched {
+        for (b, f) in files {
             if let Some(rec) = self.cat.bundles.get(&b) {
                 self.pending.push(Entry::Bundle(Box::new(rec.clone())));
             }
-        }
-        if let Some((_, f)) = file {
-            touched.push(f);
-        }
-        for f in touched {
             f.sync_all()?;
         }
-        Ok(refs)
+        Ok(())
     }
 
     fn manifest_hash(&self, refs: &[ChunkRef]) -> Hash {
@@ -3649,9 +3688,7 @@ impl Client {
         // the same bytes on the same base again (a save given again after a
         // crash): the version already there
         if let Some(v) = self.same_save(path, content, parent, base) {
-            if !self.pending.is_empty() {
-                self.commit_log()?;
-            }
+            self.settle()?;
             return Ok(v);
         }
         self.pending.push(Entry::Manifest(content, refs.clone()));
@@ -3792,6 +3829,7 @@ impl Client {
     }
 
     pub fn delete(&mut self, name: &str) -> Result<(), Error> {
+        self.settle()?;
         let v = self.resolve(name)?.clone();
         self.delete_this(v)
     }
@@ -3801,6 +3839,7 @@ impl Client {
     /// For whoever holds a version from an earlier listing: a conflict copy's
     /// name can pass to another copy once one is gone
     pub fn delete_version(&mut self, path: &str, version: VersionId) -> Result<bool, Error> {
+        self.settle()?;
         let path = clean_path(path)?;
         let Some(v) = self.heads_of(&path).into_iter().find(|v| v.id == version) else {
             return Ok(false);
@@ -4682,6 +4721,7 @@ impl Client {
 
     // deleting for good, which needs the path typed again
     pub fn purge(&mut self, name: &str, confirm: &str) -> Result<usize, Error> {
+        self.settle()?;
         self.note_write()?;
         let path = clean_path(name)?;
         if clean_path(confirm).ok().as_deref() != Some(path.as_str()) {
@@ -5418,7 +5458,7 @@ impl Client {
     pub fn sync_take(&mut self) -> Result<Taken, Error> {
         let mut report = SyncReport::default();
         // an earlier take not finished yet: on the disk before anything is told
-        if self.unsaved_intake {
+        if self.unsaved {
             self.save()?;
         }
         self.refresh_account()?;
@@ -5570,7 +5610,7 @@ impl Client {
         self.rebuild_parents();
         self.sign_changed_keeps();
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
-            self.unsaved_intake = true;
+            self.unsaved = true;
         }
         Ok(Taken { report, listed, left, done: false, rest: rest.then_some((sent, began)) })
     }
@@ -5586,7 +5626,7 @@ impl Client {
         // and are left out of what is told): kept for the next save, not
         // flushed alone. Everything else a sync took in is on the disk
         // before it is told
-        let took_in = self.unsaved_intake || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat)));
+        let took_in = self.unsaved || !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat)));
         if took_in {
             self.save()?;
         }
@@ -5818,9 +5858,13 @@ impl Client {
     // `fresh`: sealed anew under a new key even so (the optional re-encryption).
     fn move_chunk(&mut self, id: &Hash, fresh: bool) -> Result<(), Error> {
         let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
-        let bundle = self.open_bundle()?;
         let (sealed, key) = match loc.key {
-            Some(k) if !fresh => (self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?, k),
+            Some(k) if !fresh => {
+                let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
+                let mut plain = vec![0; loc.plain as usize];
+                crypto::open_chunk(&k, self.ring.naming(), id, &mut sealed.clone(), &mut plain)?;
+                (sealed, k)
+            }
             _ => {
                 let plain = self.read_chunk(&ChunkRef {
                     id: *id,
@@ -5830,36 +5874,7 @@ impl Client {
                 (crypto::seal_chunk(&key, id, &plain)?, key)
             }
         };
-        let mut f = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.cache_path(&bundle))?;
-        f.write_all(&sealed)?;
-        f.sync_all()?;
-        let cat = &mut *self.cat;
-        let rec = cat
-            .bundles
-            .get_mut(&bundle)
-            .ok_or(Error::Corrupt("open bundle"))?;
-        cat.chunks.insert(
-            *id,
-            ChunkLoc {
-                bundle,
-                offset: rec.len,
-                sealed: sealed.len() as u32,
-                plain: loc.plain,
-                key: Some(key),
-            },
-        );
-        rec.len += sealed.len() as u64;
-        rec.chunks.push(ChunkRef {
-            id: *id,
-            len: sealed.len() as u64,
-        });
-        if rec.len >= BUNDLE_TARGET {
-            rec.state = BundleState::Sealed;
-        }
-        Ok(())
+        self.write_chunks(vec![pipeline::Prepared { id: *id, len: loc.plain as usize, sealed: Some(sealed), key: Some(key) }])
     }
 
     // Two rounds: a bundle nothing uses is first marked, and deleted only once
@@ -5885,13 +5900,20 @@ impl Client {
             .collect();
         if !repack.is_empty() {
             let mut moved = Vec::new();
-            for (b, here) in &repack {
+            'bundles: for (b, here) in &repack {
                 self.pin(here);
                 for id in here {
                     if self.cat.chunks.get(id).is_none_or(|l| l.bundle != b.id) {
                         continue;
                     }
-                    self.move_chunk(id, false)?;
+                    match self.move_chunk(id, false) {
+                        // one that does not open stays where it is, and its bundle
+                        Err(e @ (Error::Crypto | Error::Tampered(_))) => {
+                            eprintln!("storage: bundle {} is not repacked: {e}", hex(&b.id[..6]));
+                            continue 'bundles;
+                        }
+                        done => done?,
+                    }
                     moved.push(*id);
                 }
                 report.repacked += 1;
