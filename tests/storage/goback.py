@@ -120,7 +120,8 @@ CUTS = {
     "prepared, nothing handed over": (r"chown -R commonty-retention:commonty-retention /data/storage$", None),
     "half the files handed over": (
         r"chown -R commonty-retention:commonty-retention /data/storage$",
-        "find /data/storage | awk 'NR % 2' | tr '\\n' '\\0' | xargs -0 chown -h commonty-retention:commonty-retention",
+        "n=0; FIND /data/storage -print0 | while IFS= read -r -d '' f; do n=$((n+1)); "
+        'if [ $((n % 2)) = 1 ]; then CHOWN -h commonty-retention:commonty-retention "$f"; fi; done',
     ),
     "handed over, not yet marked": (r"touch /data/storage/\.retention-isolated-v1$", None),
     "marked": (r"chown -R commonty-storage:commonty-storage /data/storage-state$", None),
@@ -134,6 +135,10 @@ for name, (before, first) in CUTS.items():
         cut = f": > /run/cut-here; exec {sleep} 3600"
         at = [i for i, line in enumerate(lines) if re.search(before, line.strip().replace("'", ""))]
         assert at, (name, lines)
+        if first:
+            # the unit's own PATH is short
+            for tool in ("find", "chown"):
+                first = first.replace(tool.upper(), box.succeed(f"readlink -f $(command -v {tool}) | sed 's/coreutils$/{tool}/'").strip())
         lines[at[0]:at[0]] = ([first] if first else []) + [cut]
         box.succeed("cat > /root/cut.sh <<'END'\n" + "\n".join(lines) + "\nEND", "chmod +x /root/cut.sh")
         box.succeed(
