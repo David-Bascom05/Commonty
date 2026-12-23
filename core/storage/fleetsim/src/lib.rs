@@ -286,9 +286,13 @@ struct Budgeted {
 
 impl Budgeted {
     fn call(&self) -> io::Result<bool> {
-        let now = self.link.net.clock.load(Relaxed);
+        // as RemoteStore takes a frame's turn: a rebuild waits out the minute
         if let Some(b) = &self.budget {
-            b.take(Urgency::Background, now).map_err(commonty_storage_net::relay_budget::refusal)?;
+            while let Err(wait) = b.take(Urgency::Background, self.link.net.clock.load(Relaxed)) {
+                if !commonty_storage_net::relay_budget::wait_out(wait) {
+                    return Err(commonty_storage_net::relay_budget::refusal(wait));
+                }
+            }
         }
         self.link.call()
     }
@@ -677,7 +681,9 @@ impl Fleet {
         config.repair_rate = if self.net.cfg.piece > 32 { config.repair_rate / SCALE } else { config.repair_rate };
         let budget = self.net.cfg.relay.then(|| Arc::new(RelayBudget::new(BOX)));
         let stores: Vec<Arc<dyn PieceStore>> = order.iter().map(|&j| self.link(me, j, if j == me { None } else { budget.clone() })).collect();
-        let mut new = Repairer::new(&config, &self.keys[me], stores[0].clone()).unwrap();
+        // the round asks this budget what it may begin, the links take from it
+        let frames = budget.unwrap_or_else(|| Arc::new(RelayBudget::new(BOX)));
+        let mut new = Repairer::new(&config, &self.keys[me], stores[0].clone()).unwrap().with_relay_budget(frames);
         new.stores = stores;
         new.arbiter = Arc::new(Leases { net: self.net.clone(), by: me, table: self.table.clone() });
         new
@@ -791,7 +797,7 @@ impl Fleet {
         use NoUrgent;
         while self.net.clock.load(Relaxed) < next {
             let node = &mut self.nodes[b];
-            node.new.peers = Default::default();
+            node.new.peers.forget();
             let Some((r, pause)) = node.new.urgent_batch() else { break };
             self.rebuilt_urgently += r.rebuilt;
             self.net.clock.fetch_add(pause.as_secs().max(1), Relaxed);
@@ -801,8 +807,9 @@ impl Fleet {
 
     fn new_round(&mut self, b: usize) -> Said {
         let node = &mut self.nodes[b];
-        // what a daemon remembers of its peers for half a minute of real time
-        node.new.peers = Default::default();
+        // the answers a daemon keeps for half a minute of real time; how long
+        // each peer has been silent stays
+        node.new.peers.forget();
         let r = node.new.round();
         Said { waiting: r.waiting, stuck: r.stuck, no_room: r.no_room, bad_pieces: r.bad_pieces, rebuilt: r.rebuilt, removed: r.removed, doubles: counted(&r, "doubles"), unhoused: counted(&r, "unhoused"), held: counted(&r, "held") }
     }
