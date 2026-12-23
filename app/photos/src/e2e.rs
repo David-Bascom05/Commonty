@@ -396,6 +396,45 @@ fn photos_import_ente_with_its_key_and_takeout() {
     assert!(laptop.photos_import_plan("takeout", None).is_err());
 }
 
+// An import cut off by a lock goes on after the unlock, and what came in
+// before it is in its albums; a file already in the library joins the
+// albums of a later import too
+#[cfg(unix)]
+#[test]
+fn photos_an_import_cut_off_keeps_its_albums() {
+    use commonty_photos_import::plan::Found;
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = commonty_app_device::testing::alone(tmp.path());
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    d.photos(&serde_json::json!({ "do": "session" })).unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let found = |i: usize, album: &str| Found { path: src.path().join(format!("{i}.png")), name: format!("{i}.png"), modified: 1_600_000_000, from: "Takeout".into(), albums: vec![album.into()], ..Found::default() };
+    for i in 0..8 { std::fs::write(src.path().join(format!("{i}.png")), format!("photo {i}")).unwrap(); }
+    // the ninth is a pipe: the import waits in its read, eight brought in
+    let pipe = src.path().join("8.png");
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    std::thread::scope(|s| {
+        s.spawn(|| d.photos_import_run((0..9).map(|i| found(i, "Trip")).collect()));
+        // opened once the import reads it
+        let mut open = std::fs::OpenOptions::new().write(true).open(&pipe).unwrap();
+        assert_eq!(d.photos_import_state()["done"], 8);
+        d.lock(Why::Asked);
+        std::io::Write::write_all(&mut open, b"photo 8").unwrap();
+    });
+    d.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
+    // a source that went meanwhile takes no album from what came in
+    std::fs::remove_file(src.path().join("0.png")).unwrap();
+    std::fs::remove_file(&pipe).unwrap();
+    d.photos_resume();
+    let st = d.photos_import_state();
+    assert_eq!((st["running"].as_bool(), st["waiting"].as_u64(), st["failed"].as_u64()), (Some(false), Some(0), Some(1)), "only the pipe is not in: {st}");
+    let count = |name: &str| d.photos(&serde_json::json!({ "do": "albums" })).unwrap().as_array().unwrap().iter().find(|a| a["name"] == name).map(|a| a["count"].clone());
+    assert_eq!(count("Trip"), Some(8.into()));
+    d.photos_import_run((1..4).map(|i| found(i, "Best")).collect());
+    assert_eq!(count("Best"), Some(3.into()));
+}
+
 // Backup from this computer: new photos in a watched folder go up once; a
 // touched file with the same bytes is not sent again; a changed one is; a
 // file still being written waits; a deleted one stays in Photos
