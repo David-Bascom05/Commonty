@@ -1751,7 +1751,8 @@ impl Client {
     // did, and how many came more than an hour after the one before
     fn put_off_long_enough(&self,note:&std::path::Path,limit:u64)->Result<bool,Error> {
         let now=self.now();
-        let old:Vec<u64>=fs::read_to_string(note).unwrap_or_default().split_whitespace().filter_map(|n|n.parse().ok()).collect();
+        // no note is no check put off yet; one that cannot be read is said
+        let old:Vec<u64>=crate::kept::read(note)?.map(|b|String::from_utf8_lossy(&b).split_whitespace().filter_map(|n|n.parse().ok()).collect()).unwrap_or_default();
         let (since,last,gaps)=match old[..] {[since,last,gaps] if since<=now=>(since,last,gaps),_=>(now,now,0)};
         let after_gap=now.saturating_sub(last)>3600;
         let gaps=gaps+u64::from(after_gap);
