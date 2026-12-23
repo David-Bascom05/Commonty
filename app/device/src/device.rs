@@ -614,7 +614,7 @@ impl Device {
     /// in three steps, the client back between them (`with_client_away`):
     /// the catalogs taken in, then saved and told, then the rest; None when
     /// there was no client to take
-    fn sync_steps(&self) -> Option<Result<(), String>> {
+    pub(crate) fn sync_steps(&self) -> Option<Result<(), String>> {
         let before = self.read_copy().ok();
         let out = self.sync_steps_inner();
         if let (Some(before), Ok(after)) = (before, self.read_copy()) {

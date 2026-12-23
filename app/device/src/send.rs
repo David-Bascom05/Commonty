@@ -148,6 +148,14 @@ impl Device {
                             break;
                         }
                     }
+                    // nothing stored yet: a box that refused this account
+                    // takes it from a sync, which the clock's sync loop may
+                    // not run for minutes (never behind the window)
+                    if unstored.is_some_and(|at| at.elapsed() < NEW_FOR) {
+                        if let Some(Err(e)) = commonty_storage_net::relay_budget::background(|| self.sync_steps()) {
+                            eprintln!("sync for a new account: {e}");
+                        }
+                    }
                 }
             }
         }

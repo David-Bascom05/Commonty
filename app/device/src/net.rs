@@ -81,9 +81,14 @@ impl Reach {
         self.noted(f(self.inner.as_ref()), true)
     }
 
-    /// One try now, away or not: any failure counts as away
+    /// One try now, away or not: any failure counts as away, but a box's own
+    /// refusal. That box answers, and takes a new account at the next send
+    /// (it may not have read of it yet): held away, the account never gets
+    /// there
     pub fn probe(&self) -> bool {
-        self.noted(self.inner.free(), false).is_ok()
+        let r = self.inner.free();
+        let refused = r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+        self.noted(r, refused).is_ok()
     }
 
     /// A new network: every box is worth a try again
