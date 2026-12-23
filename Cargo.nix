@@ -333,6 +333,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-ci-public-testing" = rec {
+      packageId = "commonty-ci-public-testing";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-ci-public-testing";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ci-testing" = rec {
       packageId = "commonty-ci-testing";
       build = internal.buildRustCrateWithFeatures {
@@ -7504,23 +7514,19 @@ rec {
         ];
 
       };
-      "commonty-ci-testing" = rec {
-        crateName = "commonty-ci-testing";
+      "commonty-ci-public-testing" = rec {
+        crateName = "commonty-ci-public-testing";
         version = "0.1.0";
         edition = "2021";
         crateBin = [
           {
-            name = "commonty-ci-fixture";
+            name = "commonty-ci-public-fixture";
             path = "src/main.rs";
             requiredFeatures = [ ];
           }
         ];
-        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ci/testing; };
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ci/public-testing; };
         dependencies = [
-          {
-            name = "base64";
-            packageId = "base64 0.22.1";
-          }
           {
             name = "commonty-accounts";
             packageId = "commonty-accounts";
@@ -7544,10 +7550,6 @@ rec {
           {
             name = "commonty-ci-client";
             packageId = "commonty-ci-client";
-          }
-          {
-            name = "commonty-ci-executor";
-            packageId = "commonty-ci-executor";
           }
           {
             name = "commonty-ci-workflow";
@@ -7585,14 +7587,67 @@ rec {
             features = [ "std" "ed25519" "p256" ];
           }
           {
-            name = "tar";
-            packageId = "tar";
-          }
-          {
             name = "ureq";
             packageId = "ureq";
             usesDefaultFeatures = false;
             features = [ "rustls" ];
+          }
+        ];
+
+      };
+      "commonty-ci-testing" = rec {
+        crateName = "commonty-ci-testing";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-ci-fixture";
+            path = "src/main.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/ci/testing; };
+        dependencies = [
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+          }
+          {
+            name = "commonty-ci-client";
+            packageId = "commonty-ci-client";
+          }
+          {
+            name = "commonty-ci-executor";
+            packageId = "commonty-ci-executor";
+          }
+          {
+            name = "commonty-control-worker";
+            packageId = "commonty-control-worker";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "tar";
+            packageId = "tar";
           }
         ];
 

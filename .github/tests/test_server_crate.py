@@ -10,7 +10,7 @@ SERVER = "core/accounts/worker"
 LOCAL = "core/accounts/local"
 # what runs the server: itself, commonty-users-local, and the crates whose
 # binaries stand up a test fleet (nothing shipped depends on them: below)
-RUNS_IT = {SERVER, LOCAL, "core/ci/testing", "core/network/testing"}
+RUNS_IT = {SERVER, LOCAL, "core/ci/public-testing", "core/network/testing"}
 
 
 def manifest(path):

@@ -1,4 +1,4 @@
-{ pkgs, lib, runTests ? false, testing ? false }:
+{ pkgs, lib, runTests ? false, testing ? false, publicTesting ? false }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
   crate = dir: lib.fileset.toSource {
@@ -13,6 +13,7 @@ let
     commonty-ci-executor = crate ./executor;
     commonty-vmm = crate ../vmm;
     commonty-ci-testing = crate ./testing;
+    commonty-ci-public-testing = crate ./public-testing;
     commonty-control-core = crate ../control/core;
     commonty-control-worker = crate ../control/worker;
     commonty-accounts-core = crate ../accounts/core;
@@ -26,4 +27,5 @@ in if runTests then pkgs.linkFarm "commonty-ci-tests" (map
   (name: { inherit name; path = (rust.tested members.${name}).test; })
   [ "commonty-ci-core" "commonty-ci-client" "commonty-ci-workflow" "commonty-ci-executor" "commonty-vmm" ])
 else if testing then members.commonty-ci-testing.build
+else if publicTesting then members.commonty-ci-public-testing.build
 else members.commonty-ci-executor.build // { meta.mainProgram = "commonty-ci-executor"; }

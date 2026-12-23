@@ -10,9 +10,6 @@ name = "commonty-ci-fixture"
 path = "src/main.rs"
 
 [dependencies]
-commonty-accounts-local = { path = "../../accounts/local" }
-commonty-accounts-worker = { path = "../../accounts/worker" }
-commonty-accounts-wire = { path = "../../accounts/wire" }
 commonty-ci-client = { path = "../client" }
 commonty-ci-executor = { path = "../executor" }
 commonty-control-worker = { path = "../../control/worker" }
@@ -23,8 +20,3 @@ hex = "0.4"
 base64 = "0.22"
 tar = "0.4"
 commonty-storage = { path = "../../storage/store" }
-commonty-ci-workflow = { path = "../workflow" }
-commonty-accounts = { path = "../../accounts/client" }
-commonty-accounts-core = { path = "../../accounts/core" }
-ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
-ureq = { version = "3", default-features = false, features = ["rustls"] }

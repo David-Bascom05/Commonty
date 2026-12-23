@@ -1939,17 +1939,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "commonty-ci-testing"
+name = "commonty-ci-public-testing"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-local",
  "commonty-accounts-wire",
  "commonty-accounts-worker",
  "commonty-ci-client",
- "commonty-ci-executor",
  "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-storage",
@@ -1958,8 +1956,23 @@ dependencies = [
  "serde",
  "serde_json",
  "ssh-key",
- "tar",
  "ureq",
+]
+
+[[package]]
+name = "commonty-ci-testing"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "commonty-ci-client",
+ "commonty-ci-executor",
+ "commonty-control-worker",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "tar",
 ]
 
 [[package]]
