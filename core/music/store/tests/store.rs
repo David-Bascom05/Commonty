@@ -1105,3 +1105,21 @@ fn a_library_of_ten_thousand_songs_adds_opens_and_groups_within_bounds() {
     let g = m2.grouped();
     assert!(g.albums.len() >= 1000 && t.elapsed().as_secs() < 5, "reopen and group took {:?}", t.elapsed());
 }
+
+// a box that is away: an add fails in words, leaves no half song behind, and the
+// same add works when the box is back
+#[test]
+fn an_add_while_the_box_is_away_fails_cleanly_and_works_when_it_is_back() {
+    let (d, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let lib = Seen { b: &mem, asked: Mutex::new(vec![]), off: AtomicBool::new(false) };
+    let mut m = own(d.path(), 1);
+    let audio = bytes(5000, 7);
+    lib.off.store(true, Ordering::SeqCst);
+    let r = m.add_file(&lib, &*opener(&audio), &read("Late", "A", "B", None, None), Tags::default(), None, 100);
+    assert!(r.is_err(), "an add with the box away says so");
+    assert_eq!(m.tracks().count(), 0, "no half song is listed");
+    assert_eq!(own(d.path(), 1).tracks().count(), 0, "nor after a restart");
+    lib.off.store(false, Ordering::SeqCst);
+    m.add_file(&lib, &*opener(&audio), &read("Late", "A", "B", None, None), Tags::default(), None, 100).unwrap();
+    assert_eq!(m.tracks().count(), 1);
+}
