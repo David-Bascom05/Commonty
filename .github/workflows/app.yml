@@ -96,6 +96,7 @@ jobs:
           python3 -B .github/tests/test_api.py
           python3 -B .github/tests/test_build_scripts.py
           python3 -B .github/tests/test_macos.py
+          python3 -B .github/tests/test_web.py
       # every crate's api.txt is its public API as the code has it
       # (docs/design/ci.md, Units and their promises)
       - name: Each unit's promised API
@@ -793,6 +794,9 @@ jobs:
   # the AppImage, each in a fresh ubuntu:24.04 (app/clean-linux-video.sh)
   linux-clean:
     needs: [bundle]
+    # said, not left to the default: GitHub skips a job without a condition
+    # when any job before it was skipped, however far back (mac-window)
+    if: ${{ !cancelled() && needs.bundle.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
