@@ -1,0 +1,80 @@
+{
+  "kept": {
+    "0123456789abcdef": {
+      "owner": "0101010101010101010101010101010101010101010101010101010101010101",
+      "name": "runs",
+      "os": "nixos",
+      "image": "commonty/nixos",
+      "res": {
+        "cpuMillis": 1000,
+        "memory": 1073741824
+      },
+      "mine_only": false,
+      "ours": true,
+      "box_id": 4,
+      "box_key": "0707070707070707070707070707070707070707070707070707070707070707",
+      "running": false,
+      "trashed": 0,
+      "root_bytes": 8589934592,
+      "home_bytes": 1073741824,
+      "kind": "computer"
+    },
+    "1123456789abcdef": {
+      "owner": "0101010101010101010101010101010101010101010101010101010101010101",
+      "name": "trashed",
+      "os": "nixos",
+      "image": "commonty/nixos",
+      "res": {
+        "cpuMillis": 1000,
+        "memory": 1073741824
+      },
+      "mine_only": false,
+      "ours": true,
+      "box_id": 4,
+      "box_key": "0707070707070707070707070707070707070707070707070707070707070707",
+      "running": false,
+      "trashed": 1001,
+      "root_bytes": 8589934592,
+      "home_bytes": 1073741824,
+      "kind": "computer"
+    },
+    "2123456789abcdef": {
+      "owner": "0101010101010101010101010101010101010101010101010101010101010101",
+      "name": "failed",
+      "os": "nixos",
+      "image": "commonty/nixos",
+      "res": {
+        "cpuMillis": 1000,
+        "memory": 1073741824
+      },
+      "mine_only": false,
+      "ours": true,
+      "box_id": 4,
+      "box_key": "0707070707070707070707070707070707070707070707070707070707070707",
+      "running": false,
+      "trashed": 0,
+      "failed": "no room",
+      "root_bytes": 8589934592,
+      "home_bytes": 1073741824,
+      "kind": "computer"
+    }
+  },
+  "boxes": {
+    "4": {
+      "seq": 1002000,
+      "waiting": [
+        {
+          "seq": 1001000,
+          "at": 1001,
+          "order": "{\"do\":\"delete\",\"id\":\"1123456789abcdef\"}"
+        },
+        {
+          "seq": 1002000,
+          "at": 1002,
+          "order": "{\"do\":\"stop\",\"id\":\"0123456789abcdef\"}"
+        }
+      ]
+    }
+  },
+  "closed_seen": {}
+}

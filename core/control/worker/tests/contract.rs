@@ -185,3 +185,17 @@ fn an_asker_past_the_ceiling_waits_out_the_minute_and_a_box_is_hinted_once_a_min
     assert!(pace.due(119).is_empty());
     assert_eq!(pace.due(120), vec![("b".to_string(), vec!["compute-v1"])]);
 }
+
+/// The computers as v0.46's controller saved them are read whole, their
+/// waiting orders reach their box, and saving them again adds nothing, so
+/// v0.46 can still read them after a rollback
+#[test]
+fn computers_saved_by_v0_46_are_read_whole() {
+    use commonty_control_worker::compute::Computers;
+    let old = include_str!("fixtures/computers-v0.46.json");
+    let c: Computers = serde_json::from_str(old).unwrap();
+    assert_eq!(c.kept.len(), 3);
+    let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+    assert_eq!(c.answer(4, 0, &"06".repeat(32), 1, 1002, &key).unwrap().len(), 2);
+    assert_eq!(serde_json::to_value(&c).unwrap(), serde_json::from_str::<serde_json::Value>(old).unwrap());
+}
