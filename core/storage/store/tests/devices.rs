@@ -577,6 +577,7 @@ fn a_bundle_written_anew_is_marked_once_the_new_one_is_stored() {
 
 // A file from before chunk keys that fills two bundles, moved until the first
 // is stored: the next flush commits recovery, in a client opened again too
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_move_that_ends_early_is_committed_by_the_next_flush() {
     use commonty_storage::{crypto, stripe::hex};

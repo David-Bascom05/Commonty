@@ -162,8 +162,49 @@ pub trait PieceStore: Send + Sync {
 }
 
 impl DirStore {
+    // protection off: the value itself and nothing beside it, flushed as
+    // strictly as the retained one is
+    fn put_plain(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if crate::retention::commit_namespace(name).is_some() || crate::retention::certificate_namespace(name).is_some() {
+            return Err(crate::protection::refuse());
+        }
+        let dest = self.root.join(name);
+        // the same bytes again: only flushed, as an earlier try may have
+        // stopped before it was
+        let same = at("unchanged", match read_blob(&dest, bytes.len() as u64) {
+            Ok(held) => Ok(held == bytes),
+            Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => Ok(false),
+            Err(e) => Err(e),
+        })?;
+        if same {
+            at("flush", crate::nofollow::open(&dest).and_then(|f| f.sync_all()))?;
+        } else {
+            at("write", atomic_write(&self.root, name, bytes, self.faults.as_deref()))?;
+        }
+        at("flush", crate::retention::sync_parents(&self.root, dest.parent().unwrap_or(&self.root)))
+    }
+
+    fn delete_plain(&self, name: &str) -> io::Result<()> {
+        self.remove_flushed(name)
+    }
+
+    // a name gone, and gone after a power cut: also one found gone, as the
+    // delete before may have failed after it was removed
+    fn remove_flushed(&self, name: &str) -> io::Result<()> {
+        let path = self.root.join(name);
+        match crate::nofollow::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        match sync_dir(path.parent().unwrap_or(&self.root)) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            r => at("flush", r),
+        }
+    }
+
     // the authority's own admission; the pin list is the ledger's from here
     fn commit_local(&self, name: &str, bytes: &[u8], dependencies: crate::retention::Dependencies<'_>) -> io::Result<()> {
+        if !crate::protection::ON { return Err(crate::protection::refuse()); }
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
         {
             let _guard = self.mutations.lock().unwrap_or_else(|e| e.into_inner());
@@ -474,7 +515,9 @@ impl DirStore {
             faults: None,
             offline: AtomicBool::new(false),
         };
-        store.bootstrap_retention()?;
+        if crate::protection::ON {
+            store.bootstrap_retention()?;
+        }
         Ok(store)
     }
 
@@ -550,6 +593,7 @@ impl DirStore {
     }
     pub fn retention_status(&self) -> io::Result<serde_json::Value> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::LifecycleStatus, ""); }
+        if !crate::protection::ON { return Ok(serde_json::json!({"pending": 0, "reclaimed": 0, "warnings": []})); }
         match crate::nofollow::read(&crate::retention::checked(&self.root, ".retained-v1/lifecycle-status")?) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(serde_json::json!({"pending": 0, "reclaimed": 0, "warnings": ["retention cleanup has not yet been checked"]})),
@@ -565,6 +609,7 @@ impl DirStore {
     /// delete or other locking mutations recursively. Network work belongs
     /// outside this boundary; callbacks recheck state before authorizing it.
     pub fn compact_reference_index(&self)->io::Result<()>{self.with_authority_lock(|store|crate::reference_index::ReferenceIndex::open(&crate::reference_index::path(store.root()),true)?.compact())}
+    pub fn finish_purges(&self)->io::Result<usize>{self.with_authority_lock(|store|crate::purge::resume(store.root()))}
     pub fn reconcile_reference_index(&self)->io::Result<bool>{self.with_authority_lock(|store|crate::retention::reconcile_pin_index(store.root()))}
     pub fn with_authority_lock<T>(&self, operation: impl FnOnce(&DirStore) -> io::Result<T>) -> io::Result<T> {
         if !self.writable || self.remote.is_some() {
@@ -711,6 +756,12 @@ impl PieceStore for DirStore {
         if let Some(space) = name.strip_prefix("o/").and_then(|r| r.strip_suffix(crate::purge::NAME)).and_then(|s| s.strip_suffix('/')) {
             return crate::purge::apply(&self.root, Some(space), bytes);
         }
+        if !crate::protection::ON {
+            // the check of the account's chain stays: it refuses a forged or
+            // older account, and keeps no file's bytes
+            at("account check", crate::retention::check_account_put(&self.root, name, bytes))?;
+            return self.put_plain(name, bytes);
+        }
         at("commit check", crate::retention::check_commit_put(&self.root, name, bytes))?;
         at("account check", crate::retention::check_account_put(&self.root, name, bytes))?;
         let pins = at("pins", crate::retention::pins_for_name(&self.root, name))?;
@@ -718,6 +769,9 @@ impl PieceStore for DirStore {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a recovery commitment pins this value"));
         }
         if at("unchanged", crate::retention::captured_unchanged(&self.root,name,bytes))? {
+            // the put before may have failed after its rename, its name not
+            // flushed: Ok is said only of what a power cut leaves
+            at("flush", crate::retention::sync_parents(&self.root, self.root.join(name).parent().unwrap_or(&self.root)))?;
             at("observe", crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(bytes).to_hex().as_str()))?;
             return Ok(());
         }
@@ -775,6 +829,9 @@ impl PieceStore for DirStore {
         self.checked_name(name)?;
         self.up()?;
         if name == MARKER || name == ".retention-isolated-v1" || name.starts_with("tmp/") { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "storage marker is reserved")); }
+        if !crate::protection::ON {
+            return self.delete_plain(name);
+        }
         if crate::retention::commit_namespace(name).is_some() || crate::retention::certificate_namespace(name).is_some() { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recovery commitments and certificates are immutable")); }
         crate::retention::capture_existing(&self.root, name, self.faults.as_deref())?;
         crate::retention_lifecycle::observe_delete(&self.root, name, &self.retention_policy)?;
@@ -799,10 +856,7 @@ impl PieceStore for DirStore {
         }
         // Only remove the live alias. Capture occurred on write (or during
         // bootstrap); no deletion callback is needed to preserve recovery.
-        match crate::nofollow::remove_file(self.root.join(name)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            r => r,
-        }
+        self.remove_flushed(name)
     }
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::List, prefix); }
@@ -859,9 +913,11 @@ impl PieceStore for DirStore {
     }
     fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
         if let Some(remote) = &self.remote { return remote.value(crate::retention_rpc::Op::Protected, namespace); }
+        if !crate::protection::ON { return Ok(false); }
         crate::retention::protected(&self.root, namespace)
     }
     fn latch_protection(&self, namespace: &str) -> io::Result<()> {
+        if !crate::protection::ON { return Err(crate::protection::refuse()); }
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
         if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Latch, namespace), &[]).map(|_| ()); }
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
@@ -931,6 +987,7 @@ impl PieceStore for DirStore {
         crate::retention::receipt(self, name, epoch)
     }
     fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if !crate::protection::ON { return Err(crate::protection::refuse()); }
         if !self.writable { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "read-only recovery source")); }
         if let Some(remote) = &self.remote { return remote.call(remote.request(crate::retention_rpc::Op::Certificate, name), bytes).map(|_| ()); }
         {
@@ -1121,7 +1178,7 @@ impl MemStore {
     /// In-memory model of the retention authority for integration tests.
     pub fn retaining(capacity: u64) -> MemStore {
         let s = Self::new(capacity);
-        s.retention.lock().unwrap_or_else(|e| e.into_inner()).enabled = true;
+        s.retention.lock().unwrap_or_else(|e| e.into_inner()).enabled = crate::protection::ON;
         s
     }
     fn up(&self) -> io::Result<()> {
@@ -1577,6 +1634,7 @@ impl PieceStore for Scoped {
 mod bootstrap_tests {
     use super::*;
     // audit-retention-hardware P2: the one-time capture of an old store restarted from the beginning
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn interrupted_legacy_capture_resumes_after_its_last_checkpoint() {
         let dir = tempfile::tempdir().unwrap();

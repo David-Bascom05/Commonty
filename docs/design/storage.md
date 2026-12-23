@@ -580,6 +580,15 @@ No re-encryption at all:
 
 ## History
 
+**Not in a release yet** (proposed 2026-12-23, for David to decide). Releases
+are built without home-loss protection: no recovery commits, no mark on an
+account, and a box deletes when told, as release 0.46 does. A deleted file
+stays in its owner's history (every version for 30 days, one a day for a year,
+then one a month), and nothing yet stops an unlocked device from purging that.
+Pieces are spread over homes as before, with no guarantee. The switch is
+`protection::ON` in `core/storage/store/src/protection.rs`, compiled in; the
+rules below are what holds once it is turned on, and its tests build with it.
+
 Deletion-recovery requirement agreed 2026-12-12. The implementation and
 validation evidence are tracked in [storage implementation](../internal/storage-implementation.md):
 

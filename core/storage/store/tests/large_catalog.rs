@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 const PHOTOS:usize=50_000;
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn fifty_thousand_photo_catalog_is_protected_and_recoverable_after_home_loss() {
     let started=std::time::Instant::now();
