@@ -43,6 +43,11 @@ pub fn round_json(at: u64, r: &Report) -> Value {
         "scrub_pending": r.scrub_pending,
         "bad_pieces": r.bad_pieces,
         "rebuilt": r.rebuilt,
+        "held": r.held,
+        "silent": r.silent,
+        "silent_homes": r.silent_homes,
+        "unhoused": r.unhoused,
+        "doubles": r.doubles,
     })
 }
 

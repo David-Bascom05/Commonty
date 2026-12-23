@@ -572,7 +572,13 @@ mod tests {
     use crate::boxes::PieceStore;
     use crate::time_evidence::tests::{policy,evidence};
     fn cycle(store:&DirStore,mid:u64)->Status {
-        poll_with(store,|p,n|Ok(evidence(p,n,mid))).unwrap()
+        // as the service does: polled again while accounting is still catching up
+        let mut reclaimed=0;
+        loop {
+            let mut status=poll_with(store,|p,n|Ok(evidence(p,n,mid))).unwrap();
+            reclaimed+=status.reclaimed;status.reclaimed=reclaimed;
+            if !status.reconciliation_pending{return status;}
+        }
     }
     #[test]
     fn authorized_expiry_reclaims_canonical_only_after_last_name() {
@@ -663,14 +669,16 @@ mod tests {
         // given to a file written after the reclaim (lifecycle-status was)
         let payload=fs::File::open(dir.path().join("o/a/one")).unwrap();
         let m=payload.metadata().unwrap();let inode=(m.dev(),m.ino());
-        let charged=|store:&DirStore|store.retained_usage().unwrap().get("o/a").map_or(0,|u|u.payload_bytes);
+        // accounting answers "pending" until its slices are through; each one advances
+        let usage=|store:&DirStore|loop{match store.retained_usage(){Ok(rows)=>break rows,Err(e)=>assert_eq!(e.kind(),io::ErrorKind::WouldBlock,"{e}")}};
+        let charged=|store:&DirStore|usage(store).get("o/a").map_or(0,|u|u.payload_bytes);
         assert!(charged(&store)>=bytes.len() as u64);
         store.delete("o/a/one").unwrap();cycle(&store,1000);
         assert_eq!(cycle(&store,1002+commonty_storage_core::retention::MINIMUM_SECONDS).reclaimed,1);
         let mut found=Vec::new();links_to(dir.path(),inode,&mut found);
         assert!(found.is_empty()&&payload.metadata().unwrap().nlink()==0,"expired payload still linked at {found:?}");
         assert_eq!(charged(&store),0);
-        let system=store.retained_usage().unwrap().get("system").map_or(0,|u|u.payload_bytes+u.metadata_bytes);
+        let system=usage(&store).get("system").map_or(0,|u|u.payload_bytes+u.metadata_bytes);
         assert!(system<bytes.len() as u64,"expired payload moved into system accounting ({system} bytes)");
     }
     // audit-retention-hardware P2: an identical write read the payload six times

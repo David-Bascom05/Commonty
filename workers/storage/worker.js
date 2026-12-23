@@ -1313,7 +1313,7 @@ export class Storage {
       if (!Object.hasOwn(known, key)) return text(403, 'not a box this service knows');
       if (path === 'claim') return this.claim(key, msg);
       if (path === 'commit') return this.commit(key, msg);
-      return this.report(key, msg);
+      return this.report(key, msg, request.headers.get('x-commonty-zone') ?? '');
     }
     if (!(await this.allSigners()).has(key)) return text(403, 'only an owner may ask that');
     // the newest account taken for each owner the caller signs for: a device
@@ -2102,7 +2102,7 @@ export class Storage {
   // A box's repair round: written only when what it says changes, or once a
   // day. Stuck stripes, missing room, and waiting for longer than BEHIND are
   // mailed once each, and their mending once.
-  async report(key, { report }) {
+  async report(key, { report }, zone = '') {
     const fields = ['stripes', 'rebuilt', 'removed', 'bad_pieces', 'waiting', 'stuck', 'no_room', 'lease_refused'];
     if (!report || !fields.every((f) => Number.isSafeInteger(report[f]) && report[f] >= 0)) {
       return text(400, 'not a report');
@@ -2113,9 +2113,17 @@ export class Storage {
     const before = JSON.stringify(s);
     const behindFor = Number(this.env.BEHIND ?? BEHIND);
     s.behindSince = report.waiting > 0 ? (s.behindSince ?? t) : null;
+    // the boxes it hears nothing from, named as the fleet names them
+    const names = new Set(Object.values(await this.boxes()).map((b) => b.name));
+    const quiet = (Array.isArray(report.quiet) ? report.quiet : []).slice(0, 32)
+      .filter((q) => names.has(q?.name) && Number.isSafeInteger(q.since) && q.since > 0 && q.since <= t)
+      .map((q) => `${q.name} has not answered for ${agoWords(t - q.since)}${clockWords(q.since, t, zone)}. `).join('');
+    const unhoused = Number.isSafeInteger(report.unhoused) && report.unhoused > 0;
     const wrong = {
+      unhoused: unhoused && report.stuck === 0
+        ? `${quiet}Your files still open. If another box is lost before this one is back or a new one is added, files are lost. Bring the box back, or add one.` : null,
       stuck: report.stuck > 0 ? `${report.stuck} stripe(s) have too few pieces left to rebuild` : null,
-      room: report.no_room > 0 ? `${report.no_room} piece(s) have nowhere to go: add room` : null,
+      room: report.no_room > 0 ? `${report.no_room} piece(s) have nowhere to go, as the other boxes are full: add room` : null,
       behind: s.behindSince !== null && t - s.behindSince >= behindFor
         ? `${report.waiting} piece(s) waiting for repair since ${new Date(s.behindSince * 1000).toISOString()}` : null,
       damaged: report.bad_pieces > 0 ? `${report.bad_pieces} damaged piece(s) found and thrown away` : null,
@@ -2756,6 +2764,26 @@ export const scaled = (env, caps) => {
   return { minute: caps.minute * k, day: caps.day * k };
 };
 
+export function agoWords(s) {
+  const say = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (s < 7200) return say(Math.floor(s / 60), 'minute');
+  if (s < 172_800) return say(Math.floor(s / 3600), 'hour');
+  return say(Math.floor(s / 86_400), 'day');
+}
+// ", since 8:10 PM" where the reader is, with the day when it was another;
+// nothing when the zone is not known
+export function clockWords(at, t, zone) {
+  if (!zone) return '';
+  try {
+    const f = (s, o) => new Intl.DateTimeFormat('en-US', { timeZone: zone, ...o }).format(new Date(s * 1000)).replace(/\u202f/g, ' ');
+    const day = { month: 'short', day: 'numeric' };
+    const clock = f(at, { hour: 'numeric', minute: '2-digit' });
+    return `, since ${f(at, day) === f(t, day) ? '' : `${f(at, day)}, `}${clock}`;
+  } catch {
+    return '';
+  }
+}
+
 export function budgetRefusal(wait, why, quiet = null) {
   const headers = { 'retry-after': String(Math.max(1, Math.ceil(wait))) };
   if (quiet) headers[BUDGET_HEADER] = `quiet ${quiet.until}`;
@@ -3296,6 +3324,8 @@ export default {
         if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '')) ?? 'unknown';
         // where a bind came from: a box's relay is taken only at that address
         if (path === '/storage/bind') headers['x-commonty-ip'] = request.headers.get('cf-connecting-ip') ?? '';
+        // the time zone a box reports from, for the hours in its mail; not kept
+        if (path === '/storage/report') headers['x-commonty-zone'] = String(request.cf?.timezone ?? '');
         const answer = await store.fetch(`https://storage${path}`, { method: 'POST', headers, body });
         // the fleet's budget, said on every answer while it is quiet
         return withBudget(answer, await fleetQuiet(env));

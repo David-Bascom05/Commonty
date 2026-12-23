@@ -1082,15 +1082,33 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   and a sender whose clock is behind signs again just after it, once.
 - No answer is never a fact about the piece: a read that failed or was refused
   deletes, signs and rebuilds nothing, and is asked again.
-- A box that falls silent: files left with no spare piece are repaired after
-  10 minutes, others after about a day. When it returns, one of the two copies
+- A box that falls silent, two rounds in a row and for 10 minutes: repair then
+  starts, files left with no spare piece first and at once, others after about
+  a day. When most of the other boxes are silent it is more likely this box's
+  own link, and nothing is. How long it then takes until every file has a
+  spare again, for four boxes full of whole 16 MiB bundles, one of them lost
+  (calculated, each box rebuilding its third at once):
+
+  ```
+  stripes a box    one house    between homes, 5 MB/s    Cloudflare relay alone
+  100              seconds      3 minutes                1 day
+  1,000            3 minutes    30 minutes               11 days
+  10,000           half an hour 5 hours                  4 months
+  ```
+
+  In one house the box's own limit does not count for files with no spare, and
+  repair rests as long as it works. Through the Cloudflare relay alone (200
+  frames a day a box) repair is no protection. With no other box to put a
+  piece on (three boxes at 2+1) nothing is rebuilt until one is added or the
+  lost one is back; the files are read from the two left. When it returns, one of the two copies
   of each rebuilt piece is removed, after the owner's devices have signed its
   record again: a device that synced while the box was away does so at its
   next sync, one that did not within an hour of syncing. Which one stays is
   decided by box number, not age. Known fault: if no device looked at
   the stripe's record between the rebuild and the box's return (a sync looks
   at new stripes, at all when a box went or came, and at all once an hour) and
-  the rebuilt copy is on the higher box, both stay, and in a fleet with no box
+  the rebuilt copy is on the higher box, both stay (a later look keeps the
+  lower as well, and the box that came back has no word to drop it by), and in a fleet with no box
   to spare the next box lost finds no room for its piece until it is back
   (`storage-mixed` names it).
 - Repair is throttled so it does not swamp a home connection.
