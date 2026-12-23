@@ -1,0 +1,40 @@
+# Only on this branch, never merged: makes what tests/prebuilt.sh publishes
+name: make-prebuilt
+on:
+  push:
+    branches: [make-prebuilt]
+permissions:
+  contents: read
+jobs:
+  crates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        run: python3 .github/no_live.py
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+            http-connections = 32
+            fallback = true
+      - name: The crates and engines of the VM tests
+        shell: bash
+        run: |
+          set -o pipefail
+          df -h /
+          time bash tests/prebuilt.sh make "$RUNNER_TEMP/out" $(jq -r 'keys[]' .github/vm-times.json) 2>&1 | tail -300
+          ls -l "$RUNNER_TEMP/out"; df -h /
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prebuilt
+          path: |
+            ${{ runner.temp }}/out/prebuilt.json
+            ${{ runner.temp }}/out/crates.tar.part-*
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
