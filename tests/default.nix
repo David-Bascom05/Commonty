@@ -560,6 +560,7 @@ in
         cp ${../workers/storage/local.mjs} storage/local.mjs
         cp ${../workers/storage/fixture.json} storage/fixture.json
         cp ${../workers/storage/worker.test.mjs} storage/worker.test.mjs
+        cp ${../core/storage/store/tests/chains.json} storage/chains.json
         cp ${../workers/unlock/worker.js} unlock/worker.js
         cp ${../workers/unlock/worker.test.mjs} unlock/worker.test.mjs
         cp ${../workers/alerts/worker.js} alerts/worker.js
