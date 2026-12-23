@@ -35,18 +35,20 @@ impl<K: Ord> Marks<K> {
         *m = (*m).max(number);
     }
 
-    /// Another list of the same marks joined in, `most` things at most
-    pub fn join(&mut self, others: impl IntoIterator<Item = (K, u64)>, most: usize) {
+    /// Another list of the same marks joined in, all of it, however long this
+    /// one is already: a mark left out would let an old record pass
+    pub fn join(&mut self, others: impl IntoIterator<Item = (K, u64)>) {
         for (key, number) in others {
-            if self.0.len() < most || self.0.contains_key(&key) {
-                self.raise(key, number);
-            }
+            self.raise(key, number);
         }
     }
 
-    pub fn has(&self, key: &K) -> bool {
-        self.0.contains_key(key)
+    /// Whether a record of `key` may be taken with `most` things remembered:
+    /// a full list takes no new thing, and forgets none for one
+    pub fn room(&self, key: &K, most: usize) -> bool {
+        self.0.len() < most || self.0.contains_key(key)
     }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -102,7 +104,7 @@ mod tests {
         // the marks first, so that what is on the disk is judged by all
         fn read(&mut self) {
             self.blind = false;
-            self.marks.join(self.disk.1.clone().0, 10);
+            self.marks.join(self.disk.1.clone().0);
             self.held = self.held.filter(|h| !self.marks.outdates(&0, *h));
             if let Some(n) = self.disk.0 {
                 self.comes(n);
@@ -169,7 +171,21 @@ mod tests {
         m.raise("a", 1);
         let taken = [None, Some((1, false)), Some((2, true)), Some((2, false))].map(|h| [1, 2, 3].map(|n| m.passes(&"a", n, h)));
         assert_eq!(taken, [[false, true, true], [false, true, true], [false, true, true], [false, false, true]]);
-        m.join([("a", 1), ("b", 5), ("c", 6)], 2);
-        assert!(!m.passes(&"a", 1, None) && m.has(&"b") && !m.has(&"c"));
+    }
+
+    // Others' things came first and filled the list; then the disk is read
+    #[test]
+    fn a_full_list_forgets_nothing_and_takes_nothing_new() {
+        let mut m = Marks::default();
+        for other in 0..4 {
+            assert!(m.room(&other, 4));
+            m.raise(other, 1);
+        }
+        assert!(!m.room(&9, 4) && m.room(&3, 4));
+        m.join([(9, 7), (3, 1), (2, 5)]);
+        assert_eq!(m.len(), 5);
+        assert!(!m.passes(&9, 6, None) && !m.passes(&2, 4, None), "what the disk knew is known");
+        assert!((0..4).all(|k| !m.passes(&k, 0, None)));
+        assert!(!m.room(&10, 4) && m.room(&9, 4));
     }
 }
