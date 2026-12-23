@@ -111,11 +111,10 @@ jobs:
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
-      # A tree is proven for a job when an earlier run of app.yml on main, or
-      # on a queue branch the queue dispatched, ran that job on that very
-      # commit's tree and passed: app-required leaves a
-      # proven-app-<tree>-<job> artifact, and .github/proven.py checks the run
-      # behind it. Nothing but main runs a job's tests again on a tree
+      # A tree is proven for a job when it is one main itself had and an
+      # earlier run of app.yml on main, or on a queue branch the queue
+      # dispatched, ran that job on that very tree and passed: app-required's
+      # "proven <job>" step ran, as GitHub records it (.github/proven.py). Nothing but main runs a job's tests again on a tree
       # proven for it; one proven on Linux alone still runs Windows and
       # the Macs
       - id: proven
@@ -245,36 +244,22 @@ jobs:
             echo "::error title=main is red::app failed on main at $GITHUB_SHA: nothing from this commit can be released"
           fi
           exit "$fail"
-      # what this run tested and passed, for later runs of the same tree
-      - env:
-          TREE: ${{ needs.changes.outputs.tree }}
-        run: echo "$TREE" > "$RUNNER_TEMP/tree"
-      # only a run that tested every unit proves a tree; one that tested
-      # the units a change touched proves nothing for the merge
-      - if: needs.linux.result == 'success' && needs.changes.outputs.linux_proven != 'true' && needs.changes.outputs.full == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: proven-app-${{ needs.changes.outputs.tree }}-linux
-          path: ${{ runner.temp }}/tree
-          retention-days: 90
-      - if: needs.walk.result == 'success' && needs.changes.outputs.walk_proven != 'true' && needs.changes.outputs.full_walk == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: proven-app-${{ needs.changes.outputs.tree }}-walk
-          path: ${{ runner.temp }}/tree
-          retention-days: 90
-      - if: needs.platforms.result == 'success' && needs.changes.outputs.platforms_proven != 'true' && needs.changes.outputs.full == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: proven-app-${{ needs.changes.outputs.tree }}-platforms
-          path: ${{ runner.temp }}/tree
-          retention-days: 90
-      - if: needs.android.result == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: proven-app-${{ needs.changes.outputs.tree }}-android
-          path: ${{ runner.temp }}/tree
-          retention-days: 90
+      # what this run tested and passed, for later runs of the same tree:
+      # GitHub's record that the step ran is what .github/proven.py reads.
+      # Only a run that tested every unit proves a tree: one that tested the
+      # units a change touched proves nothing for the merge
+      - name: proven linux
+        if: needs.linux.result == 'success' && needs.changes.outputs.linux_proven != 'true' && needs.changes.outputs.full == 'true'
+        run: echo "${{ needs.changes.outputs.tree }}"
+      - name: proven walk
+        if: needs.walk.result == 'success' && needs.changes.outputs.walk_proven != 'true' && needs.changes.outputs.full_walk == 'true'
+        run: echo "${{ needs.changes.outputs.tree }}"
+      - name: proven platforms
+        if: needs.platforms.result == 'success' && needs.changes.outputs.platforms_proven != 'true' && needs.changes.outputs.full == 'true'
+        run: echo "${{ needs.changes.outputs.tree }}"
+      - name: proven android
+        if: needs.android.result == 'success'
+        run: echo "${{ needs.changes.outputs.tree }}"
 
   # Main's caches after a merge: each job's and system's newest kept, the
   # ones it replaces deleted, and what no workflow writes any more (the old
@@ -794,6 +779,9 @@ jobs:
   # the AppImage, each in a fresh ubuntu:24.04 (app/clean-linux-video.sh)
   linux-clean:
     needs: [bundle]
+    # said, not left to the default: GitHub skips a job without a condition
+    # when any job before it was skipped, however far back (mac-window)
+    if: ${{ !cancelled() && needs.bundle.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

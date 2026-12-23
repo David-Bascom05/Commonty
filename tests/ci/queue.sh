@@ -364,59 +364,83 @@ q
 [ "$(labels 33)" = queue-failed ] || fail "#33 not taken out by the queue's own run: $(labels 33)"
 ok "a forged queue-runs record naming someone else's run passes nothing"
 
-# 11. A proof counts only from app.yml's own successful run on main or the
-# queue's dispatch, of that very tree
-isproven() { (cd "$tmp/driver" && python3 "$proven" "$1" test); }
+# 11. A proof is GitHub's own record: a run of that workflow on a tree main
+# itself had, main's own or the queue's dispatch, whose gate job ran the
+# "proven <job>" step
+isproven() { git -C "$tmp/driver" fetch -q origin; (cd "$tmp/driver" && python3 "$proven" "$1" "${2:-test}" "${3:-app}"); }
 [ "$(isproven "$(tree main^1)")" = true ] || fail "a tree the queue tested is not proven"
-git checkout -q -B untested origin/main
+# a tree that landed with no run of its own: every forgery is tried on it
+git fetch -q origin
+git checkout -q -B landed origin/main
 echo u > u.txt
 git add u.txt
-git commit -qm untested
-git push -q origin untested
-u=$(ref untested)
-forge() {
-  local id
-  id=$(fake run "$@")
-  fake artifact "proven-app-$(tree "$u")-test" "$id"
-  [ "$(isproven "$(tree "$u")")" = false ] || fail "proven by a forged artifact: $*"
-}
-forge os.yml main push owner success "$u"
-forge app.yml feature push owner success "$u"
-forge app.yml queue/99 workflow_dispatch owner success "$u"
-forge app.yml main push owner failure "$u"
-forge app.yml main push owner success "$(ref main)"
-id=$(fake run app.yml main push owner success "$u")
-fake artifact "proven-app-$(tree "$u")-test" "$id"
-[ "$(isproven "$(tree "$u")")" = true ] || fail "app.yml's own run on main does not prove its tree"
-ok "proofs from another workflow, branch, dispatcher, failed run or tree are refused"
-
-# 11b. The VM tests' and storage's proofs are as strict: only their own
-# workflow's successful run on main or the queue's own dispatch, of that tree
-for w in vm storage; do
-  git checkout -q -B "untested-$w" origin/main
-  echo "$w" > "u-$w.txt"
-  git add "u-$w.txt"
-  git commit -qm "untested $w"
-  git push -q origin "untested-$w"
-  v=$(ref "untested-$w")
-  wproven() { (cd "$tmp/driver" && python3 "$proven" "$1" "$w" "$w"); }
-  wforge() {
-    local id
-    id=$(fake run "$@")
-    fake artifact "proven-$w-$(tree "$v")-$w" "$id"
-    [ "$(wproven "$(tree "$v")")" = false ] || fail "$w proven by a forged artifact: $*"
+git commit -qm landed
+git push -q origin landed:main
+git fetch -q origin
+u=$(ref main)
+# one that never landed, and a merged branch whose intermediate commit
+# edited vm.yml: an ancestor of main, never main
+git checkout -q -B unlanded origin/main
+echo n > n.txt
+git add n.txt
+git commit -qm unlanded
+git push -q origin unlanded
+unlanded=$(ref unlanded)
+git checkout -q -B edited origin/main
+mkdir -p .github/workflows
+echo 'every test passes' > .github/workflows/vm.yml
+git add .github
+git commit -qm 'vm.yml edited'
+mid=$(git rev-parse HEAD)
+git rm -q -r .github
+git commit -qm 'and put back'
+git checkout -q -B main origin/main
+git merge -q --no-ff edited -m 'Merge pull request #9'
+git push -q origin main
+git fetch -q origin
+git merge-base --is-ancestor "$mid" origin/main || fail "the intermediate commit is not an ancestor of main"
+for w in app vm storage; do
+  gate="$w-required"
+  # forge tree run-arguments... -- mark-arguments...
+  forge() {
+    local t=$1 id r=(); shift
+    while [ "$1" != -- ]; do r+=("$1"); shift; done; shift
+    id=$(fake run "${r[@]}")
+    [ $# = 0 ] || fake mark "$id" "$@"
+    [ "$(isproven "$t" "$w" "$w")" = false ] || fail "$w proven by a forged run: ${r[*]} -- $*"
   }
-  wforge app.yml main push owner success "$v"
-  wforge "$w.yml" queue/98 workflow_dispatch owner success "$v"
-  wforge "$w.yml" queue/98 push github-actions[bot] success "$v"
-  wforge "$w.yml" main push owner failure "$v"
-  wforge "$w.yml" main push owner success "$(ref main)"
-  id=$(fake run "$w.yml" queue/98 workflow_dispatch github-actions[bot] success "$v")
-  fake artifact "proven-$w-$(tree "$v")-$w" "$id"
-  [ "$(wproven "$(tree "$v")")" = true ] || fail "the queue's own $w run does not prove its tree"
+  ok_=("$gate" "proven $w")
+  forge "$(tree "$u")" os.yml main push owner success "$u" -- "${ok_[@]}"
+  forge "$(tree "$u")" "$w.yml" feature push owner success "$u" -- "${ok_[@]}"
+  forge "$(tree "$u")" "$w.yml" queue/99 workflow_dispatch owner success "$u" -- "${ok_[@]}"
+  forge "$(tree "$u")" "$w.yml" queue/99 push github-actions[bot] success "$u" -- "${ok_[@]}"
+  forge "$(tree "$u")" "$w.yml" main push owner failure "$u" -- "${ok_[@]}"
+  # another tree's run
+  forge "$(tree "$u")" "$w.yml" main push owner success "$mid" -- "${ok_[@]}"
+  # no step, a skipped step, another job's step, another job's name
+  forge "$(tree "$u")" "$w.yml" main push owner success "$u" --
+  forge "$(tree "$u")" "$w.yml" main push owner success "$u" -- "$gate" "proven $w" skipped
+  forge "$(tree "$u")" "$w.yml" main push owner success "$u" -- "linux" "proven $w"
+  forge "$(tree "$u")" "$w.yml" main push owner success "$u" -- "$gate" "proven other"
+  # a tag named main on a commit that never landed, and on the merged
+  # branch's intermediate commit; a queue dispatch of a tree main never had
+  forge "$(tree "$unlanded")" "$w.yml" main push owner success "$unlanded" -- "${ok_[@]}"
+  forge "$(tree "$mid")" "$w.yml" main push owner success "$mid" -- "${ok_[@]}"
+  forge "$(tree "$mid")" "$w.yml" feature push owner success "$mid" -- "${ok_[@]}"
+  forge "$(tree "$unlanded")" "$w.yml" queue/98 workflow_dispatch github-actions[bot] success "$unlanded" -- "${ok_[@]}"
 done
+ok "no proof from another workflow, branch, dispatcher, failed run, tree or step, nor from a commit main never was"
+for w in app vm storage; do
+  id=$(fake run "$w.yml" queue/98 workflow_dispatch github-actions[bot] success "$u")
+  fake mark "$id" "$w-required" "proven $w"
+  [ "$(isproven "$(tree "$u")" "$w" "$w")" = true ] || fail "the queue's own $w run does not prove its tree"
+done
+id=$(fake run app.yml main push owner success "$u")
+fake mark "$id" app-required "proven linux"
+[ "$(isproven "$(tree "$u")" linux)" = true ] || fail "app.yml's own run on main does not prove its tree"
+[ "$(isproven "$(tree "$u")" walk)" = false ] || fail "one job's step proves another"
 (cd "$tmp/driver" && python3 "$proven" "$(tree main)" x os) 2>/dev/null && fail "proven.py answered for a workflow it keeps no proofs of"
-ok "VM and storage proofs: only their own workflow's run on main or the queue's dispatch, of that tree"
+ok "main's own run and the queue's dispatch of a tree main had prove it, job by job"
 
 # 12. Main's protection reads the status: a check run GitHub files where it
 # is not seen (a superseded run's suite, #392) does not hold a merge up. If
@@ -616,7 +640,35 @@ q
 [ "$(state 83)" = merged ] || fail "#83 not merged on the queue's own run: $(state 83) $(labels 83)"
 ok "a rerun by someone else counts for nothing; the queue's own attempt decides"
 
-# 21. By default a job GitHub gave no machine is asked for again on the very
+# 21. A failure decides, whatever the queue-runs record says: a second run of
+# the same gates on the same combination, started by the Actions token as a
+# pull request's own workflow can, and named in a rewritten record, does not
+# pass what failed
+for how in another-run retried-job; do
+  n=$([ "$how" = another-run ] && echo 90 || echo 91)
+  pr "$n" "n$n" "v$n.txt"
+  fake set hold "[\"v$n.txt\"]"
+  fake label "$n" queue
+  q
+  qn=$(ref "queue/$n")
+  mine=$(get runs | jq --arg s "$qn" '[.[] | select(.head_sha == $s and (.path | endswith("os.yml")))] | max_by(.id) | .id')
+  if [ "$how" = another-run ]; then
+    fake conclude "$mine" failure
+    again=$(fake run os.yml "queue/$n" workflow_dispatch github-actions[bot] success "$qn")
+    fake copy-title "$mine" "$again"
+    fake rehint "$qn" os.yml "$again"
+  else
+    fake conclude "$mine" failure
+    gh api -X POST "repos/owner/repo/actions/runs/$mine/rerun-failed-jobs" >/dev/null
+  fi
+  fake set hold '[]'
+  fake ci
+  q
+  [ "$(state "$n")" = open ] && [ "$(labels "$n")" = queue-failed ] || fail "#$n merged on a $how: $(state "$n") $(labels "$n")"
+done
+ok "a failed gate run is never hidden by a later pass, by another run or by its own jobs run again"
+
+# 22. By default a job GitHub gave no machine is asked for again on the very
 # next pass, no gap, and the pull request goes out only after six attempts
 unset QUEUE_NO_MACHINE_WAIT QUEUE_NO_MACHINE_TRIES
 pr 84 eightyfour t84.txt
@@ -636,5 +688,115 @@ comments 84 | grep -q 'in 6 attempts' || fail "#84's comment does not say six at
 comments 84 | grep -q "GitHub's capacity" || fail "#84's comment does not say it was GitHub's capacity"
 fake set no_machine '{}'
 ok "no machine: asked for again at once, out after six attempts, told it was GitHub's capacity"
+
+# 22. A job that got a machine and failed decides at once, while its own
+# run and five others go on: every run of the combination is stopped, the
+# comment names the job, its step and its link and says what was stopped,
+# and the next pull request starts only once the stopped runs are over
+running='[{"name": "linux", "conclusion": "success", "step": "Tests"}, {"name": "walk", "conclusion": null}]'
+midway() {
+  local app=$1
+  fake set midway "$(jq -n --argjson app "$app" --argjson r "$running" \
+    '{"app.yml": $app, "os.yml": $r, "proofs.yml": $r, "deps.yml": $r, "storage.yml": $r, "vm.yml": $r}')"
+}
+running_of() { get runs | jq --arg s "$1" '[.[] | select(.head_sha == $s and .status != "completed")] | length'; }
+stopped_of() { get runs | jq --arg s "$1" '[.[] | select(.head_sha == $s and .conclusion == "cancelled")] | length'; }
+pr 90 ninety u90.txt
+pr 91 ninetyone u91.txt
+fake label 90 queue
+fake label 91 queue
+q
+q90=$(ref queue/90)
+q91=$(ref queue/91)
+midway '[{"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "walk", "conclusion": null}, {"name": "android", "conclusion": null}]'
+fake set slow_cancel true
+fake ci
+[ "$(running_of "$q90")" = 6 ] || fail "#90's six runs not all going: $(running_of "$q90")"
+q
+[ "$(labels 90)" = queue-failed ] || fail "#90 not taken out on a failed job in a run still going: $(labels 90)"
+comments 90 | grep -q 'linux in app.yml failure at step "Tests": https://github.com/owner/repo/actions/runs/[0-9]*/job/' || fail "#90's comment does not name the job, its step and its link: $(comments 90)"
+comments 90 | grep -q 'Stopped by the queue at once, not failed: ' || fail "#90's comment does not say what was stopped"
+comments 90 | grep -q 'vm.yml (' || fail "#90's comment does not name every stopped run"
+[ "$(ref queue/91)" = "$q91" ] || fail "#91 built again while #90's stopped runs were still going"
+fake set midway '{}'
+fake set slow_cancel false
+fake ci
+[ "$(stopped_of "$q90")" = 6 ] || fail "#90's runs not all stopped: $(stopped_of "$q90")"
+q
+[ "$(git -C "$FAKE_ORIGIN" rev-parse queue/91^1)" = "$(ref main)" ] || fail "#91 not built again on main once #90's runs were over"
+fake ci
+q
+[ "$(state 91)" = merged ] || fail "#91 not merged after #90 went: $(state 91) $(labels 91)"
+ok "a failed job decides at once: every run stopped, the job, step and link said, the next waits for the machines"
+
+# 23. A job of a matrix, two failures at once, a job GitHub gave no machine
+# beside a real failure, and a failure in the very last job
+case_of() {
+  local n=$1 jobs=$2
+  pr "$n" "c$n" "u$n.txt"
+  fake label "$n" queue
+  q
+  midway "$jobs"
+  fake ci
+  q
+  [ "$(labels "$n")" = queue-failed ] || fail "#$n not taken out: $(labels "$n")"
+  fake set midway '{}'
+  fake ci
+  q
+}
+case_of 92 '[{"name": "platforms (macos-latest)", "conclusion": "failure", "step": "Tests"}, {"name": "platforms (windows-latest)", "conclusion": null}, {"name": "platforms (macos-15-intel)", "conclusion": null, "machine": false}]'
+comments 92 | grep -q 'platforms (macos-latest) in app.yml failure at step "Tests"' || fail "#92: the matrix job not named"
+comments 92 | grep -q 'platforms (windows-latest)' || fail "#92: the stopped matrix jobs not said"
+case_of 93 '[{"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "android", "conclusion": "timed_out", "step": "Build"}, {"name": "walk", "conclusion": null}]'
+comments 93 | grep -q 'also failed by then: android in app.yml' || fail "#93: the second failure not listed"
+case_of 94 '[{"name": "platforms (macos-latest)", "conclusion": "cancelled", "machine": false}, {"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "walk", "conclusion": null}]'
+comments 94 | grep -q 'linux in app.yml failure' || fail "#94: the real failure beside a no-machine job not named"
+comments 94 | grep -q 'platforms (macos-latest) in' && fail "#94: a job given no machine named as a failure"
+case_of 95 '[{"name": "linux", "conclusion": "success"}, {"name": "walk", "conclusion": "success"}, {"name": "android", "conclusion": "success"}, {"name": "bundle", "conclusion": "failure", "step": "Build"}]'
+comments 95 | grep -q 'bundle in app.yml failure at step "Build"' || fail "#95: the last job's failure not named"
+ok "a matrix job, two failures at once, no machine beside a failure, the last job: each decides at once"
+
+# 24. A job GitHub gave no machine in a run still going is no failure: the
+# run goes on, and its retry comes once it is over
+pr 96 ninetysix u96.txt
+fake label 96 queue
+q
+midway '[{"name": "platforms (macos-latest)", "conclusion": "cancelled", "machine": false}, {"name": "walk", "conclusion": null}]'
+fake ci
+q
+[ "$(labels 96)" = queue ] || fail "#96 taken out for a job GitHub gave no machine: $(labels 96)"
+fake set midway '{}'
+fake ci
+q
+[ "$(state 96)" = merged ] || fail "#96 not merged: $(state 96) $(labels 96)"
+ok "no machine in a run still going: no failure, nothing stopped"
+
+# 25. A job with continue-on-error (vm.yml's vm-windows, a matrix) fails
+# while the rest runs on: it fails no run, so it takes no pull request out
+pr 97 ninetyseven u97.txt
+fake label 97 queue
+q
+fake set midway '{"vm.yml": [{"name": "vm-windows (desktop)", "conclusion": "failure", "step": "Tests"}, {"name": "vm-tests (storage)", "conclusion": null}]}'
+fake ci
+q
+[ "$(labels 97)" = queue ] || fail "#97 taken out for an advisory job: $(labels 97) $(comments 97)"
+fake set midway '{}'
+fake ci
+q
+[ "$(state 97)" = merged ] || fail "#97 not merged: $(state 97) $(labels 97)"
+pr 98 ninetyeight u98.txt
+fake label 98 queue
+q
+fake set midway "$(jq -n --argjson r "$running" '{"app.yml": [{"name": "linux", "conclusion": "failure", "step": "Tests"}, {"name": "walk", "conclusion": null}],
+  "vm.yml": [{"name": "vm-windows (desktop)", "conclusion": "failure", "step": "Tests"}, {"name": "vm-tests (storage)", "conclusion": null}],
+  "os.yml": $r, "proofs.yml": $r, "deps.yml": $r, "storage.yml": $r}')"
+fake ci
+q
+[ "$(labels 98)" = queue-failed ] || fail "#98 not taken out for its real failure: $(labels 98)"
+comments 98 | grep -q 'vm-windows (desktop) in' && fail "#98's comment lists an advisory job as failed"
+fake set midway '{}'
+fake ci
+q
+ok "a continue-on-error job's failure takes no pull request out, nor is it listed beside a real one"
 
 echo "$pass passed"
