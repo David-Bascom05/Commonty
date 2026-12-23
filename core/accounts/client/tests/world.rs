@@ -25,6 +25,7 @@
 
 use commonty_accounts::transport::{Answer, Transport};
 use commonty_accounts::{Speaker, Users};
+use commonty_accounts_core::access::{keys_for, Kind as Record_, Service as App, Where};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::signin::{self, Change, Step, Way};
 use commonty_accounts_worker::mailside::MailSide;
@@ -129,7 +130,17 @@ fn handle(s: &mut Service, stored: &mut BTreeMap<String, String>, method: &str, 
         stored.remove(k);
     }
     stored.extend(std::mem::take(&mut reply.writes.put));
-    Answer { status: reply.status, body: reply.body.into_bytes() }
+    // glue.rs `page`: a page of an access record's changes is read from
+    // storage (natively the Worker keeps them in memory, which a cold start
+    // has not)
+    let body = match &reply.page {
+        Some(p) => {
+            let changes: Vec<Value> = stored.range(p.start.clone()..p.end.clone()).map(|(_, v)| serde_json::from_str(v).unwrap()).collect();
+            json!({ "record": p.record, "count": p.count, "changes": changes }).to_string()
+        }
+        None => reply.body,
+    };
+    Answer { status: reply.status, body: body.into_bytes() }
 }
 
 #[derive(Clone)]
@@ -1028,6 +1039,224 @@ fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written
     }
     let caught = caught.into_inner();
     assert!(caught >= 5, "two histories were seen in only {caught} sequences");
+}
+
+// ---- organisations, their access records and keys, and the join mailbox ----
+
+#[derive(Clone, Debug)]
+enum Shared {
+    World(Op),
+    // an organisation's name and its access record
+    Found { who: u8, by: u8 },
+    // a grant of one service to a person, or it taken back, by anyone
+    Grant { org: u8, who: u8, by: u8, to: u8, app: u8 },
+    Ungrant { org: u8, who: u8, by: u8, to: u8, app: u8 },
+    // a new device's request or its answer waiting in the mailbox
+    Put { id: u8, body: u8 },
+    Take { id: u8 },
+}
+
+fn shared() -> impl Strategy<Value = Shared> {
+    let (k, a) = (0..4u8, 0..2u8);
+    let who = prop_oneof![3 => Just(0u8), 1 => 0..PEOPLE];
+    prop_oneof![
+        // (no days pass, as the client dates its requests by this machine's clock
+        // and the Worker rightly refuses old ones; no answers lost, which the
+        // first run has)
+        6 => op()
+            .prop_filter("neither", |o| !matches!(o, Op::DaysPass { .. } | Op::LoseNextAnswer))
+            .prop_map(Shared::World),
+        2 => (who.clone(), k.clone()).prop_map(|(who, by)| Shared::Found { who, by }),
+        4 => (k.clone(), who.clone(), k.clone(), 0..PEOPLE, a.clone())
+            .prop_map(|(org, who, by, to, app)| Shared::Grant { org, who, by, to, app }),
+        3 => (k.clone(), who, k.clone(), 0..PEOPLE, a)
+            .prop_map(|(org, who, by, to, app)| Shared::Ungrant { org, who, by, to, app }),
+        2 => (0..3u8, any::<u8>()).prop_map(|(id, body)| Shared::Put { id, body }),
+        2 => (0..3u8).prop_map(|id| Shared::Take { id }),
+    ]
+}
+
+const APPS: [App; 2] = [App::Git, App::Photos];
+
+struct Org {
+    record: Key,
+    founder: usize,
+    granted: BTreeSet<(usize, usize)>,
+    // the highest epoch seen of each service's keys
+    epochs: [u64; 2],
+}
+
+impl World {
+    // whether `k` of person `i` may still change anything
+    fn may_act(&self, st: &commonty_accounts_worker::service::State, i: usize, k: u32) -> bool {
+        let p = &self.people[i];
+        let waiting = signin::find(&st.signin, &p.account)
+            .is_some_and(|a| st.signin.accounts[a].pending.iter().any(|q| q.key == public(k)));
+        !p.removed && !self.dead.contains(&(p.account, k)) && !waiting
+    }
+
+    // a device of person `i`'s that may, when the account is open
+    fn open_device(&self, st: &commonty_accounts_worker::service::State, i: usize) -> Option<u32> {
+        let p = &self.people[i];
+        if !matches!(st.closed(&p.account), commonty_accounts_worker::closing::Status::Open) {
+            return None;
+        }
+        p.devices.iter().copied().find(|d| listed(st, &p.account, &public(*d)) && self.may_act(st, i, *d))
+    }
+
+    // the access record as its founder reads it: who holds keys is who was
+    // granted, and no epoch goes back
+    fn check_org(&self, org: &mut Org) -> Result<(), String> {
+        let st = self.users.state().unwrap();
+        let i = org.founder;
+        let Some(by) = self.open_device(&st, i) else { return Ok(()) };
+        let (a, _) = self
+            .users
+            .access_state(&org.record, &self.people[i].account, &key(by))
+            .map_err(|e| format!("LOCKED OUT of the organisation: {e}"))?;
+        for (j, p) in self.people.iter().enumerate() {
+            if j == i || p.removed {
+                continue;
+            }
+            for (n, app) in APPS.iter().enumerate() {
+                let has = keys_for(&a, &p.account).iter().any(|k| k.at == Where::Service(*app));
+                let granted = org.granted.contains(&(j, n));
+                if has != granted {
+                    return Err(format!("WRONG ACCESS: person {j} {app:?}: granted {granted}, holds keys {has}"));
+                }
+            }
+        }
+        for (n, app) in APPS.iter().enumerate() {
+            let epoch = a.keys.iter().find(|k| k.at == Where::Service(*app)).map_or(0, |k| k.epoch);
+            if epoch < org.epochs[n] {
+                return Err(format!("{app:?}'s keys went back from epoch {} to {epoch}", org.epochs[n]));
+            }
+            org.epochs[n] = epoch;
+        }
+        // a key removed or replaced reads nothing
+        for (account, k) in self.dead.iter().filter(|(account, _)| *account == self.people[i].account) {
+            if self.users.access_state(&org.record, account, &key(*k)).is_ok() {
+                return Err(format!("WRONG ACCESS: key {k}, removed or replaced, reads the record"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn organisations_give_keys_to_those_granted_and_the_mailbox_holds_one_message() {
+    let cases = std::env::var("ACCOUNTS_WORLD_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+    let config = Config { cases, failure_persistence: None, ..Config::default() };
+    let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
+    let mut runner = TestRunner::new_with_rng(config, rng);
+    // founded, granted, taken back, read from the mailbox
+    let done: [AtomicUsize; 4] = Default::default();
+    let did = |n: usize| done[n].fetch_add(1, Ordering::Relaxed);
+    let result = runner.run(&prop::collection::vec(shared(), 1..40), |ops| {
+        let mut w = World::new();
+        assert!(w.run(&Op::Join) && w.run(&Op::Join), "two more people");
+        let mut orgs: Vec<Org> = Vec::new();
+        // the message waiting under each name
+        let mut mail: BTreeMap<u8, u8> = BTreeMap::new();
+        for (step, op) in ops.iter().enumerate() {
+            let fail = |why: String| TestCaseError::fail(format!("step {step} {op:?}: {why}"));
+            match *op {
+                Shared::World(ref op) => {
+                    w.run(op);
+                    // what a removed member was granted is not theirs to check
+                    for o in &mut orgs {
+                        o.granted.retain(|(j, _)| !w.people[*j].removed);
+                    }
+                }
+                Shared::Found { who, by } => {
+                    let (i, by) = w.pick(who, by);
+                    let st = w.users.state().unwrap();
+                    let account = w.people[i].account;
+                    let name = format!("org-{}", orgs.len() + 1);
+                    if let Ok(org) = w.users.found(&account, &key(by), &name) {
+                        if !w.may_act(&st, i, by) {
+                            return Err(fail("WRONG ACCESS: founded by a key that may not".into()));
+                        }
+                        if let Ok(record) = w.users.access_create(&account, &key(by), &org, Record_::Work) {
+                            orgs.push(Org { record, founder: i, granted: BTreeSet::new(), epochs: [0; 2] });
+                            did(0);
+                        }
+                    }
+                }
+                Shared::Grant { org, who, by, to, app } | Shared::Ungrant { org, who, by, to, app } => {
+                    if orgs.is_empty() {
+                        continue;
+                    }
+                    let grant = matches!(op, Shared::Grant { .. });
+                    let n = org as usize % orgs.len();
+                    let (i, by) = w.pick(who, by);
+                    // taking back: mostly one there is
+                    let there = orgs[n].granted.iter().nth(to as usize % orgs[n].granted.len().max(1)).copied();
+                    let (j, app) = match there.filter(|_| !grant) {
+                        Some((j, app)) => (j, app as u8),
+                        None => (w.pick(to, 0).0, app),
+                    };
+                    let st = w.users.state().unwrap();
+                    let founder = orgs[n].founder;
+                    let (account, target) = (w.people[i].account, w.people[j].account);
+                    // the change's place, as its founder sees it
+                    let Some(look) = w.open_device(&st, founder) else { continue };
+                    let Ok((_, next)) = w.users.access_state(&orgs[n].record, &w.people[founder].account, &key(look)) else { continue };
+                    let mut change = json!({ "do": if grant { "grant" } else { "ungrant" }, "who": {"person": hex::encode(target)}, "at": {"service": (["git", "photos"][app as usize])} });
+                    if grant {
+                        change["rung"] = json!("write");
+                    }
+                    if w.users.access_change(&orgs[n].record, next, &account, &key(by), &change).is_ok() {
+                        // the founder; or anyone giving up their own grant
+                        if (i != founder && (grant || i != j)) || !w.may_act(&st, i, by) {
+                            return Err(fail("WRONG ACCESS: the record changed by a key that may not".into()));
+                        }
+                        let held = (j, app as usize);
+                        if grant && j != founder {
+                            orgs[n].granted.insert(held);
+                            did(1);
+                        } else if !grant && orgs[n].granted.remove(&held) {
+                            // taken back: the service's keys move on
+                            let before = orgs[n].epochs[app as usize];
+                            w.check_org(&mut orgs[n]).map_err(fail)?;
+                            if orgs[n].epochs[app as usize] <= before {
+                                return Err(fail(format!("taken back, and the keys stay at epoch {before}")));
+                            }
+                            did(2);
+                        }
+                    }
+                }
+                Shared::Put { id, body } => {
+                    if w.users.mailbox_put(&format!("{id:032x}"), &[body]).is_ok() {
+                        if mail.contains_key(&id) {
+                            return Err(fail("a waiting message was written over".into()));
+                        }
+                        mail.insert(id, body);
+                    }
+                }
+                Shared::Take { id } => {
+                    let got = w.users.mailbox_get(&format!("{id:032x}")).map_err(fail)?;
+                    let want = mail.get(&id).map(|body| vec![*body]);
+                    if got != want {
+                        return Err(fail(format!("put {want:?}, read {got:?}")));
+                    }
+                    if got.is_some() {
+                        did(3);
+                    }
+                }
+            }
+            for o in &mut orgs {
+                w.check_org(o).map_err(fail)?;
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = result {
+        panic!("{e}");
+    }
+    let done: Vec<usize> = done.iter().map(|d| d.load(Ordering::Relaxed)).collect();
+    eprintln!("founded, granted, taken back, read from the mailbox: {done:?}");
+    assert!(done.iter().all(|d| *d >= 10), "a world where these hardly happen tests little of them: {done:?}");
 }
 
 // ---- a log written once, read by every later version ----
