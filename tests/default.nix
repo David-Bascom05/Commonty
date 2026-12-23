@@ -778,6 +778,8 @@ in
 
   # the storage layer's unit, property, crash and simulation tests
   storage = pkgs.callPackage ../core/storage/package.nix { runTests = true; };
+  # released 0.46's boxes and client beside this tree's, on the same disks
+  storage-released = import ./storage/released.nix { inherit pkgs; };
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };
