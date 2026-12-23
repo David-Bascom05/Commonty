@@ -542,6 +542,7 @@ crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: Change
 crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: DiskFull
 crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: NeverUnlocked
 crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: Refused(String)
+crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: Sent
 crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: TooLarge
 crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub enum NotSaved :: TooMuchWaiting
 crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Other
@@ -560,21 +561,31 @@ crate::saves: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Waiting :: pub n
 crate::saves: impl Device
 crate::saves: impl Device :: pub fn saves(&self, app: &'static str) -> Saves
 crate::saves: impl Device :: pub fn saves_waiting(&self) -> Vec<Waiting>
+crate::saves: impl Drop for Busy<'_>
 crate::saves: impl Folder
 crate::saves: impl Folder :: pub fn bytes(&self, c: &Client, app: &str, name: &str, stamp: Stamp) -> Result<Vec<u8>, String>
 crate::saves: impl Folder :: pub fn give(&self, c: &mut Client, all: bool) -> usize
+crate::saves: impl Folder :: pub fn grow(self: &Arc<Self>, app: &str, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
+crate::saves: impl Folder :: pub fn later(self: &Arc<Self>, app: &str, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
+crate::saves: impl Folder :: pub fn look_again(&self)
 crate::saves: impl Folder :: pub fn read(&self, c: &Client, app: &str, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Folder :: pub fn remove(&self, app: &str, name: &str, upto: Stamp) -> Result<(), NotSaved>
-crate::saves: impl Folder :: pub fn save(&self, app: &str, name: &str, bytes: &[u8], on: Option<Stamp>, now: bool) -> Result<Stamp, NotSaved>
-crate::saves: impl Folder :: pub fn settle(&self, most: Duration) -> bool
+crate::saves: impl Folder :: pub fn save(&self, app: &str, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
+crate::saves: impl Folder :: pub fn settle(self: &Arc<Self>, most: Duration) -> bool
 crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>
 crate::saves: impl Kept
 crate::saves: impl Saves
+crate::saves: impl Saves :: pub fn grow(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
+crate::saves: impl Saves :: pub fn later(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved>
+crate::saves: impl Saves :: pub fn names(&self, prefix: &str) -> Result<BTreeSet<String>, String>
 crate::saves: impl Saves :: pub fn read(&self, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Saves :: pub fn read_other(&self, name: &str, stamp: Stamp) -> Result<Vec<u8>, String>
+crate::saves: impl Saves :: pub fn record<T: Mergeable>(&self, name: &str) -> Result<Option<T>, String>
 crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved>
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
-crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
+crate::saves: impl Saves :: pub fn stamp(&self, name: &str) -> Result<Option<Stamp>, String>
+crate::saves: impl Saves :: pub fn update<T: Mergeable>(&self, name: &str, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<T>, String>
+crate::saves: impl Saves :: pub fn update_joined(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
 crate::saves: impl std::fmt::Display for NotSaved
 crate::saves: impl std::fmt::Display for Stamp
@@ -583,10 +594,10 @@ crate::saves: pub const FOLDER: &str
 crate::saves: pub const MOST_BYTES: usize
 crate::saves: pub const MOST_WAITING_BYTES: u64
 crate::saves: pub const MOST_WAITING_NAMES: usize
-crate::saves: pub const PACE: Duration
 crate::saves: pub fn folder(dir: &Path) -> Arc<Folder>
 crate::saves: pub struct Folder
 crate::saves: pub struct Saves
+crate::saves: pub type Outcome = Receiver<Result<(), NotSaved>>
 crate::send: #[derive(Default)] pub struct Sender
 crate::send: #[derive(Default)] pub struct Sender :: pub retry_ms: AtomicU64
 crate::send: impl Device

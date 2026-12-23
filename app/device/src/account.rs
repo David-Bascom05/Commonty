@@ -1012,6 +1012,7 @@ impl Device {
         for folder in [commonty_storage::inbox::INBOX, commonty_storage::inbox::INBOX_HELD, crate::saves::FOLDER] {
             moved = move_all(&old.join(folder), &live.join(folder)).and(moved);
         }
+        crate::saves::folder(&live).look_again();
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
         // what an unlock does behind Home: the boxes reached, a sync
         self.after_unlock();

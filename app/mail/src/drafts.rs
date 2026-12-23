@@ -64,14 +64,13 @@ fn stamp_of(s: &str) -> Result<Stamp, String> {
 
 /// Works locked, offline and during a sync: on this disk when it returns.
 /// `on` is what the window typed it on
-pub(crate) fn save(d: &Device, id: &str, text: &DraftText, on: Option<&str>, now: bool) -> Result<Value, String> {
+pub(crate) fn save(d: &Device, id: &str, text: &DraftText, on: Option<&str>) -> Result<Value, String> {
     for f in &text.files {
         hex_of(&f.hash, 64)?;
     }
     let (name, bytes, on) = (name_of(id)?, encode(text)?, on.map(stamp_of).transpose()?);
     let s = saves(d);
-    let saved = if now { s.save_now(&name, &bytes, on) } else { s.save(&name, &bytes, on) };
-    match saved {
+    match s.save(&name, &bytes, on) {
         Ok(stamp) => Ok(json!({ "stamp": stamp.to_string() })),
         // the window keeps its text as a draft of its own
         Err(NotSaved::Changed) => Ok(json!({ "changed": true })),

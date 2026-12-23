@@ -459,15 +459,13 @@ export const compose = {
     const write = async ({ draft, at }) => {
       // nothing typed yet is no draft
       if (!stamp && blank(draft)) return;
-      const now = mine.hurry || mine.closed || writing !== mine;
-      mine.hurry = false;
       try {
-        let r = await mailDo({ do: "draftSave", id, text: draft, on: stamp, now });
+        let r = await mailDo({ do: "draftSave", id, text: draft, on: stamp });
         if (r.changed) {
           // another window saved it: this text is kept as a draft of its own
           id = newId();
           at.id = id;
-          r = await mailDo({ do: "draftSave", id, text: draft, on: null, now: true });
+          r = await mailDo({ do: "draftSave", id, text: draft, on: null });
           toast("Changed in another window: kept as its own draft");
         }
         stamp = r.stamp;
@@ -483,7 +481,6 @@ export const compose = {
     const keeper = keeps(() => ({ draft: text(), at: place() }), write);
     // the screen goes: saved with no pause
     const atOnce = () => {
-      mine.hurry = true;
       return keeper.now();
     };
     const changed = () => keeper.changed();
@@ -508,7 +505,7 @@ export const compose = {
         return el("div", { className: "other" },
           el("div", { className: "other-head" }, el("b", { text: `Another version, ${when(o.at)}` }),
             act("Open as its own draft", async () => {
-              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null, now: true });
+              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null });
               await gone();
             }),
             act("Delete", gone)),
@@ -598,7 +595,7 @@ export const compose = {
     } }, el("span", { text: "Discard" }));
     const closing = el("button", { type: "button", className: "ghost", onclick: close }, el("span", { text: "Close" }));
 
-    const mine = { keeper, closed: false, failed: false, hurry: false, reload, close, place, atOnce, stamped: () => stamp };
+    const mine = { keeper, closed: false, failed: false, reload, close, place, atOnce, stamped: () => stamp };
     writing = mine;
     if (p.draft) {
       settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {

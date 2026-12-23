@@ -38,7 +38,7 @@ fn two(dir: &Path) -> (Client, Client) {
 
 fn saved(at: &Arc<Folder>, body: &str, on: Option<Stamp>) -> Result<Stamp, NotSaved> {
     let text = DraftText { body: body.into(), ..DraftText::default() };
-    at.save("mail", NAME, &encode(&text).unwrap(), on, true)
+    at.save("mail", NAME, &encode(&text).unwrap(), on)
 }
 
 fn save(c: &Client, body: &str, on: Option<Stamp>) -> Stamp {
@@ -97,9 +97,9 @@ fn nothing_is_saved_before_the_first_unlock_outside_mail_or_past_a_megabyte() {
     let (a, _b) = two(tmp.path());
     let at = folder(a.dir());
     for name in ["files/a", "mail/../a", "mail/", "mail//a", "mail"] {
-        assert!(matches!(at.save("mail", name, b"x", None, true), Err(NotSaved::Refused(_))), "{name}");
+        assert!(matches!(at.save("mail", name, b"x", None), Err(NotSaved::Refused(_))), "{name}");
     }
-    assert_eq!(at.save("mail", NAME, &vec![b'a'; MOST_BYTES + 1], None, true), Err(NotSaved::TooLarge));
+    assert_eq!(at.save("mail", NAME, &vec![b'a'; MOST_BYTES + 1], None), Err(NotSaved::TooLarge));
     assert_eq!(texts(&a), Vec::<String>::new());
 }
 

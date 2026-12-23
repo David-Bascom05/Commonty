@@ -1356,6 +1356,21 @@ impl Device {
         Ok(())
     }
 
+    /// `f` on the client if it is here and free this moment: false, and
+    /// nothing done, while a sync or another call has it, or once locked
+    pub(crate) fn if_home(&self, f: &dyn Fn(&mut Client) -> bool) -> bool {
+        use std::sync::atomic::Ordering;
+        let Ok(mut inner) = self.inner.try_lock() else { return false };
+        if inner.away || self.locking.load(Ordering::SeqCst) > 0 || !inner.lock.is_unlocked() || !commonty_agent::server::request_authorized() {
+            return false;
+        }
+        let epoch = inner.lock.epoch();
+        let Some(c) = inner.client.as_mut() else { return false };
+        let done = f(c);
+        self.views.changed(c, epoch);
+        done
+    }
+
     /// The client itself, for what writes beside the catalog through `&Client`
     /// (boxes' records, the cache): waited for at most WRITE_WAIT while a
     /// sync has it
@@ -2127,12 +2142,11 @@ mod tests {
             }
             println!("\nsync ended: {:?}", c.sync().map(|_| ()));
         }));
-        // the pieces' way out taken, then two texts, the second in its pace
+        // the pieces' way out taken, then two texts, the second on its way to the disk
         std::thread::sleep(std::time::Duration::from_millis(1500));
         let saves = crate::saves::folder(&d.storage_dir());
-        let first = saves.save("mail", "mail/drafts/1", b"one", None, false).unwrap();
-        std::thread::spawn(move || saves.save("mail", "mail/drafts/1", b"one two", Some(first), false));
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        let first = saves.save("mail", "mail/drafts/1", b"one", None).unwrap();
+        saves.later("mail", "mail/drafts/1", b"one two".to_vec(), Some(first)).unwrap();
         d.lock(Why::Asked);
         println!("\nstill here");
     }

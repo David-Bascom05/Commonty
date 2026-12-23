@@ -42,7 +42,7 @@ What an app is given. All of it is in `app/device/src`, on one handle,
 | `hooks::register(name, &service)` | each call comes on a thread of its own; an app that panics or hangs does not hold up the device or the other apps | register once, from `app/tauri/src/services.rs` |
 | `Service::forget` | called at every lock, however it came | end what it runs and drop what it holds outside `memory` before returning; after 10 s (`LOCK_WAIT`) the whole app is ended |
 | the other `Service` hooks: `keep_keys`, `after_unlock`, `after_sync`, `synced`, `shared_changed`, ... | called only within a sitting where they give keys or content; the defaults do nothing | not count on being waited for: 2 s with a person waiting, 10 s behind the window |
-| `device.saves(app)`: `save`, `save_now`, `read`, `remove`, `waiting` (`saves.rs`) | on this device's disk, sealed, when the call returns, locked or not; sent to the boxes later; a text typed on another device at the same time is kept beside it, never overwritten | show "saved" only after `Ok`, and the error otherwise; pass the stamp of the text it was typed on; show `Text::others`; names start with `<app>/`, 1 MiB a text |
+| `device.saves(app)`: `save`, `later`, `grow`, `update`, `record`, `read`, `names`, `remove`, `waiting` (`saves.rs`, `layers-saving.md`) | on this device's disk, sealed, when the call returns (`later` and `grow`: when the outcome is told), locked or not; never waits for a sync, a box or another app; sent to the boxes later; a text typed on another device at the same time is kept beside it, never overwritten | show "saved" only after `Ok`, and the error otherwise; pass the stamp of the text it was typed on; show `Text::others`; names start with `<app>/` or `.commonty/<app>/`, 32 MiB a text |
 | `device.this_sitting()` | the time from an unlock to a lock; `Sitting::now` is false from the first moment of a lock | ask `now` before each step of long work |
 | `device.behind(app, f)` (`sitting.rs`) | a thread for this sitting; not begun while locked | start every thread this way |
 | `sitting.memory(\|t: &mut T\| ..)` | emptied by the lock; work begun before the lock puts nothing back after it | hold everything of a person's there, never in a `static`; do no slow work inside |
@@ -159,7 +159,7 @@ fn a_note_is_typed_locked_and_still_there() {
 
 On the page (`app/web/screens/<app>/`): call the command after each pause in
 typing, keep the stamp it returns for the next call, and leave the text in
-the field, with the error beside it, when the call fails. Call `save_now` when
+the field, with the error beside it, when the call fails. Call it at once when
 the screen is left.
 
 ## Adding an app or a crate

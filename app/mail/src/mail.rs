@@ -430,7 +430,7 @@ impl MailExt for Device {
     fn mail(&self, op: &Mail) -> Result<Value, String> {
         // saving works locked: nothing above this needs the key
         match op {
-            Mail::DraftSave { id, text, on, now } => return crate::drafts::save(self, id, text, on.as_deref(), *now),
+            Mail::DraftSave { id, text, on } => return crate::drafts::save(self, id, text, on.as_deref()),
             Mail::DraftKeepOpen { open } => return crate::drafts::keep_open(&self.dir, open.as_ref()).map(|()| json!({ "ok": true })),
             _ => {}
         }

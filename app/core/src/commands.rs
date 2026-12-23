@@ -508,9 +508,8 @@ pub enum Mail {
     Drafts,
     DraftOpen { id: String },
     /// kept on this device before the answer: works locked and offline
-    /// `on` is what of it the window had when this was typed (none: new);
-    /// `now` when the screen goes (left, hidden, locking), with no pause
-    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String>, #[serde(default)] now: bool },
+    /// `on` is what of it the window had when this was typed (none: new)
+    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String> },
     /// discarded: what `stamp` stands for, on every device
     DraftRemove { draft: DraftRef },
     /// the draft the window has open (and where in it), or none
