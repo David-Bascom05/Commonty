@@ -20,6 +20,7 @@ pub mod homes;
 pub mod inbox;
 pub mod keys;
 pub mod locate;
+pub mod merged;
 pub mod mine;
 pub mod piece;
 pub mod pipeline;
@@ -41,6 +42,7 @@ pub mod stripe;
 pub mod time_evidence;
 
 pub use client::Client;
+pub use commonty_storage_core::index::{Version, VersionId};
 
 #[derive(Debug)]
 pub enum Error {

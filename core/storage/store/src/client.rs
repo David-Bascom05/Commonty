@@ -51,7 +51,7 @@ use commonty_storage_core::ratio::{
     self, effective_ratio, in_folder, ratio_for, valid_ratio, Step,
 };
 use rayon::prelude::*;
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -3329,6 +3329,106 @@ impl Client {
             self.parents.insert(p);
         }
         vs.insert(at, v);
+    }
+
+    /// `data` saved at `path` on `base` (the version it was made from, none
+    /// for a new file), taking the place of the conflict copies in `over`,
+    /// all in one commit: a crash leaves all of it or none. Refused if `base`
+    /// is no longer the path's version or one of `over` is no longer live.
+    /// The deletes of `over` follow the save's id one by one, which is how
+    /// `merged` knows later what the save was made from
+    pub fn put_over(&mut self, path: &str, data: &[u8], base: Option<VersionId>, over: &[VersionId]) -> Result<VersionId, Error> {
+        let path = clean_path(path)?;
+        let live: Vec<VersionId> = self.heads_of(&path).iter().map(|v| v.id).collect();
+        if live.first().copied() != base || over.iter().any(|o| !live.contains(o) || Some(*o) == base) {
+            return Err(Error::Refused(format!("{path} changed while it was being merged")));
+        }
+        let cuts = pipeline::cut(data);
+        let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
+        self.pin(&ids);
+        let prepared = {
+            let known = |id: &Hash| self.has_chunk(id);
+            pipeline::prepare(data, &cuts, &ids, &known)?
+        };
+        let refs = self.append_chunks(prepared)?;
+        let time = self.now();
+        let content = self.manifest_hash(&refs);
+        self.pending.push(Entry::Manifest(content, refs.clone()));
+        self.cat.manifests.insert(content, refs);
+        let id = self.cat.next_id();
+        let mut new = vec![Version {
+            id,
+            path: path.as_bytes().to_vec(),
+            parent: base,
+            content,
+            size: data.len() as u64,
+            time,
+            deleted: false,
+        }];
+        let empty = self.manifest_hash(&[]);
+        if !over.is_empty() {
+            self.pending.push(Entry::Manifest(empty, vec![]));
+            self.cat.manifests.insert(empty, vec![]);
+        }
+        for o in over {
+            new.push(Version {
+                id: self.cat.next_id(),
+                path: path.as_bytes().to_vec(),
+                parent: Some(*o),
+                content: empty,
+                size: 0,
+                time,
+                deleted: true,
+            });
+        }
+        for v in new {
+            self.pending.push(Entry::Version(v.clone()));
+            self.insert_version(v);
+        }
+        self.pending.push(Entry::Seq(self.cat.seq));
+        let done = self.commit_log();
+        self.unpin(&ids);
+        done.map(|()| id)
+    }
+
+    /// The live versions at exactly `path`: the one that holds the name
+    /// first, then its conflict copies
+    pub fn heads_of(&self, path: &str) -> Vec<Version> {
+        let idx = &self.cat.index;
+        let mut heads: Vec<&Version> = idx.versions[self.path_range(path)]
+            .iter()
+            .filter(|v| !v.deleted && !self.parents.contains(&v.id) && !contains_id(&idx.forgotten, &v.id))
+            .collect();
+        heads.sort_by_key(|v| Reverse((v.time, v.id.device, v.id.seq)));
+        heads.into_iter().cloned().collect()
+    }
+
+    /// Every version ever saved at exactly `path`, deletes and versions the
+    /// history rules have since let go included: what was made from what
+    pub fn versions_of(&self, path: &str) -> Vec<Version> {
+        self.cat.index.versions[self.path_range(path)].to_vec()
+    }
+
+    /// Whether the history rules have let a version go: its content may be gone
+    pub fn is_forgotten(&self, id: VersionId) -> bool {
+        contains_id(&self.cat.index.forgotten, &id)
+    }
+
+    /// The paths under `prefix` that were saved and then deleted
+    pub fn deleted_under(&self, prefix: &str) -> BTreeSet<String> {
+        let mut deleted = BTreeSet::new();
+        let mut live = BTreeSet::new();
+        for v in &self.cat.index.versions {
+            if !v.path.starts_with(prefix.as_bytes()) {
+                continue;
+            }
+            if v.deleted {
+                deleted.insert(v.path.as_slice());
+            } else if !self.parents.contains(&v.id) && !contains_id(&self.cat.index.forgotten, &v.id) {
+                live.insert(v.path.as_slice());
+            }
+        }
+        deleted.difference(&live).map(|p| String::from_utf8_lossy(p).into_owned()).collect()
     }
 
     pub fn delete(&mut self, name: &str) -> Result<(), Error> {

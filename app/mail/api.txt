@@ -1,6 +1,8 @@
 # commonty-app-mail: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod mail
 crate: pub mod prelude
+crate::lists: impl Mergeable for List
+crate::lists: impl Mergeable for Training
 crate::mail: impl KeySigner for Signer
 crate::mail: impl MailExt for Device
 crate::mail: pub const FILTER: &str

@@ -30,6 +30,7 @@ crate: pub mod homes
 crate: pub mod inbox
 crate: pub mod keys
 crate: pub mod locate
+crate: pub mod merged
 crate: pub mod mine
 crate: pub mod nofollow
 crate: pub mod outbox
@@ -55,6 +56,7 @@ crate: pub mod spot
 crate: pub mod stripe
 crate: pub mod time_evidence
 crate: pub use client::Client
+crate: pub use commonty_storage_core::index::
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Checkpoint
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Checkpoint :: pub archive: Vec<u8>
 crate::account: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Checkpoint :: pub devices: Vec<Key>
@@ -464,6 +466,7 @@ crate::client: impl Client :: pub fn create_for(dir: &Path, device_name: &str, k
 crate::client: impl Client :: pub fn create_with(dir: &Path, device_name: &str, keys: Keys, device: Arc<dyn DeviceKey>) -> Result<Client, Error>
 crate::client: impl Client :: pub fn create_with_for(dir: &Path, device_name: &str, keys: Keys, device: Arc<dyn DeviceKey>, owner: Key) -> Result<Client, Error>
 crate::client: impl Client :: pub fn delete(&mut self, name: &str) -> Result<(), Error>
+crate::client: impl Client :: pub fn deleted_under(&self, prefix: &str) -> BTreeSet<String>
 crate::client: impl Client :: pub fn device_key(&self) -> Arc<dyn DeviceKey>
 crate::client: impl Client :: pub fn devices(&self) -> Vec<(u64, String, bool, bool)>
 crate::client: impl Client :: pub fn dir(&self) -> &Path
@@ -480,6 +483,7 @@ crate::client: impl Client :: pub fn get(&self, name: &str) -> Result<Vec<u8>, E
 crate::client: impl Client :: pub fn hand_over(&mut self, old: &Keys, new: &Keys, later: bool) -> Result<HandOverReport, Error>
 crate::client: impl Client :: pub fn hand_over_by_device(&mut self, new: &Keys, later: bool) -> Result<HandOverReport, Error>
 crate::client: impl Client :: pub fn hand_over_ready(&mut self, old: &Keys) -> Result<(), Error>
+crate::client: impl Client :: pub fn heads_of(&self, path: &str) -> Vec<Version>
 crate::client: impl Client :: pub fn health(&self) -> Health
 crate::client: impl Client :: pub fn held_at(&self, place: u64) -> u64
 crate::client: impl Client :: pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error>
@@ -491,6 +495,7 @@ crate::client: impl Client :: pub fn init_keys_with(dir: &Path, device_name: &st
 crate::client: impl Client :: pub fn init_new_with(dir:&Path, device_name:&str, device:Arc<dyn DeviceKey>, register:impl FnOnce(&Keys) -> Result<(), Error>) -> Result<(Client, String), Error>
 crate::client: impl Client :: pub fn init_with(dir: &Path, device_name: &str, device: Arc<dyn DeviceKey>) -> Result<(Client, String), Error>
 crate::client: impl Client :: pub fn is_copy(&self) -> bool
+crate::client: impl Client :: pub fn is_forgotten(&self, id: VersionId) -> bool
 crate::client: impl Client :: pub fn is_here(&self, name: &str) -> bool
 crate::client: impl Client :: pub fn is_revoked(&self) -> bool
 crate::client: impl Client :: pub fn kept_bytes(&self) -> u64
@@ -519,6 +524,7 @@ crate::client: impl Client :: pub fn publish(&self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn publish_health(&self) -> usize
 crate::client: impl Client :: pub fn purge(&mut self, name: &str, confirm: &str) -> Result<usize, Error>
 crate::client: impl Client :: pub fn put(&mut self, path: &str, data: &[u8]) -> Result<VersionId, Error>
+crate::client: impl Client :: pub fn put_over(&mut self, path: &str, data: &[u8], base: Option<VersionId>, over: &[VersionId]) -> Result<VersionId, Error>
 crate::client: impl Client :: pub fn put_reader(&mut self, path: &str, mut reader: impl Read) -> Result<VersionId, Error>
 crate::client: impl Client :: pub fn read_chunk(&self, r: &ChunkRef) -> Result<Vec<u8>, Error>
 crate::client: impl Client :: pub fn read_chunk_into(&self, r: &ChunkRef, out: &mut[u8]) -> Result<(), Error>
@@ -566,6 +572,7 @@ crate::client: impl Client :: pub fn take_inbox(&mut self) -> Result<usize, Erro
 crate::client: impl Client :: pub fn take_where(&mut self, seen: Vec<locate::Seen>, named: Vec<locate::Named>) -> Result<(), Error>
 crate::client: impl Client :: pub fn thin_history(&mut self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn unpin(&mut self, ids: &[Hash])
+crate::client: impl Client :: pub fn versions_of(&self, path: &str) -> Vec<Version>
 crate::client: impl Client :: pub fn wanted_ratios(&self) -> HashMap<Hash, (u64, u64)>
 crate::client: impl DeviceKey for RevokedKey
 crate::client: impl JoinRequest
@@ -844,6 +851,19 @@ crate::locate: pub fn locate(seen: &[Seen], named: &[Named], worker: &Key, owner
 crate::locate: pub fn locate_with(seen: &[Seen], named: &[Named], worker: &Key, named_ok: &dyn Fn(&Named) -> bool) -> BTreeMap<u64, (String, String)>
 crate::locate: pub fn where_message(box_key: &Key, region: &str, home: &str, at: u64) -> String
 crate::locate: pub type Key = [u8; 32]
+crate::merged: impl History
+crate::merged: impl<T> Merged<T>
+crate::merged: impl<T> Merged<T> :: pub fn conflicted(&self) -> bool
+crate::merged: pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error>
+crate::merged: pub fn settle<T: Mergeable>(c: &mut Client, path: &str) -> Result<bool, Error>
+crate::merged: pub fn write<T: Mergeable>(c: &mut Client, path: &str, read: &Merged<T>, value: &T) -> Result<VersionId, Error>
+crate::merged: pub struct Merged<T>
+crate::merged: pub struct Merged<T> :: pub unread: usize
+crate::merged: pub struct Merged<T> :: pub value: Option<T>
+crate::merged: pub trait Mergeable: Sized + Clone
+crate::merged: pub trait Mergeable: Sized + Clone :: fn decode(bytes: &[u8]) -> Option<Self>
+crate::merged: pub trait Mergeable: Sized + Clone :: fn encode(&self) -> Vec<u8>
+crate::merged: pub trait Mergeable: Sized + Clone :: fn merge(base: Option<&Self>, a: &Self, b: &Self) -> Self
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine :: pub added: u64
 crate::mine: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Mine :: pub at: u64
