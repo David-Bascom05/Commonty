@@ -107,7 +107,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
     let t = std::time::Instant::now();
-    while !crate::photos::keys_kept(&laptop.dir) {
+    while !crate::photos::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -125,12 +125,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let movies = |d: &str| laptop.movies(&serde_json::json!({ "do": d }));
     assert_eq!(movies("open").unwrap()["films"], serde_json::json!([]));
     laptop.lock(Why::Asked);
-    assert!(!commonty_app_movies::movies::keys_kept(&laptop.dir), "Movies' keys outlived the lock");
+    assert!(!commonty_app_movies::movies::keys_kept(&laptop), "Movies' keys outlived the lock");
     assert!(movies("open").is_err());
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
     let t = std::time::Instant::now();
-    while !commonty_app_movies::movies::keys_kept(&laptop.dir) {
+    while !commonty_app_movies::movies::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Movies keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -191,12 +191,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     // Photos' keys kept from the unlock (never the device key) go at a lock,
     // and reads with them
     let t = std::time::Instant::now();
-    while !crate::photos::keys_kept(&laptop.dir) {
+    while !crate::photos::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     laptop.lock(Why::Asked);
-    assert!(!crate::photos::keys_kept(&laptop.dir), "the keys outlived the lock");
+    assert!(!crate::photos::keys_kept(&laptop), "the keys outlived the lock");
     assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err());
     crate::photos::close_library(&laptop);
     assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err(), "nothing opens Photos while locked");
@@ -264,7 +264,7 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
     let t = std::time::Instant::now();
-    while !crate::photos::keys_kept(&laptop.dir) {
+    while !crate::photos::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }

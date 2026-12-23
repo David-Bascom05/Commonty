@@ -321,7 +321,7 @@ Account creation is David's. Once, in a browser:
   the handle asked of the storage Worker when the FCM token is new
   (`feed::push_handle`, kept in `feed-push.json`), the emulator walk's FCM
   wake while locked, and the app test of a change on one device on another
-  within a second (`net.rs`). FCM needs fleet.json `fcm` (projectId, appId,
+  by its signal alone (`net.rs`). FCM needs fleet.json `fcm` (projectId, appId,
   apiKey, senderId) from David's Firebase project and the Worker's
   `FCM_SERVICE_ACCOUNT` (Setting up FCM, above).
 - Handoff, 2026-12-10, after #174, #175 and #183 merged. Left to do, in

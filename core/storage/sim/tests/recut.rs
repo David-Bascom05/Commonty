@@ -241,9 +241,8 @@ fn a_file_saved_with_a_box_off_and_cut_anew_elsewhere_opens_everywhere() {
         println!("{kind} (seed {seed}), cut down: {why}\n  {}", steps.join("\n  "));
     }
     assert!(failed.is_empty(), "{} of {} schedules; seeds {:?}", failed.len(), seeds.len(), failed.iter().take(8).map(|f| f.1).collect::<Vec<_>>());
-    // Not fixed (files-drive; recut-reads fixes it): a device opens a file
-    // another one cut anew only once it has synced
-    assert!(one.is_some() || stale > 0, "no longer as found. Fixed? Make this assert_eq!(stale, 0)");
+    // a device opens a file another one cut anew without syncing first
+    assert_eq!(stale, 0, "a file opened only after a sync, first seed {first:?}");
     // the world it is about was reached
     assert!(one.is_some() || cut > 0, "no stripe was ever cut anew");
 }

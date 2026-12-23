@@ -55,8 +55,13 @@ impl Default for Boxes {
 }
 
 fn files(dir: &Path, out: &mut Vec<PathBuf>) {
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = e.path();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(e) => panic!("{}: {e}", dir.display()),
+    };
+    for e in entries {
+        let path = e.expect("a directory entry").path();
         if path.is_dir() {
             files(&path, out);
         } else {

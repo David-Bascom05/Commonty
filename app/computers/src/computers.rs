@@ -7,7 +7,7 @@
 use crate::prelude::*;
 use commonty_app_device::control::Control;
 use commonty_app_device::device::Device;
-use commonty_app_device::sitting::{Held, Sitting};
+use commonty_app_device::sitting::{Held, OfSitting, Sitting};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use commonty_storage::keys::DeviceKey;
@@ -417,10 +417,9 @@ impl ComputersExt for Device {
     // the device key for the controller: the one kept for this sitting,
     // so a sync holding the client never holds up the page
     fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String> {
-        let kept = KEYS.lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned();
-        match (kept, self.session()) {
-            (Some((at, k)), Some(now)) if at == now => Ok(k),
-            _ => self.with_client(|c| Ok(c.device_key())),
+        match self.this_sitting().and_then(|s| s.memory(|k: &mut KeptKey| k.0.clone())).flatten() {
+            Some(k) => Ok(k),
+            None => self.with_client(|c| Ok(c.device_key())),
         }
     }
 
@@ -518,10 +517,7 @@ impl ComputersExt for Device {
     // the list kept on the device, with only the key kept for this sitting:
     // never waits on the client
     fn computers_kept(&self, username: &str) -> Option<Value> {
-        let (at, key) = KEYS.lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned()?;
-        if self.session() != Some(at) {
-            return None;
-        }
+        let key = self.this_sitting()?.memory(|k: &mut KeptKey| k.0.clone())??;
         let sealed = std::fs::read(self.dir.join(KEPT_LIST)).ok()?;
         let plain = Zeroizing::new(key.unseal(&sealed).ok()?);
         let v: Value = serde_json::from_slice(&plain).ok()?;
@@ -770,25 +766,21 @@ pub fn paced_list(list: &Held<Paced>, still: impl Fn() -> Option<u64>, who: &str
     }
 }
 
-/// The device keys kept for the sitting, by device folder, as Photos' and
-/// Movies' keys are: the controller asked without the client
-static KEYS: std::sync::Mutex<BTreeMap<std::path::PathBuf, KeptKey>> = std::sync::Mutex::new(BTreeMap::new());
-
-// the sitting it was kept in, and the key
-type KeptKey = (u64, std::sync::Arc<dyn DeviceKey>);
-
-/// Unlocked: the device key kept for the sitting
-pub fn keep_key(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64) {
-    KEYS.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), (epoch, c.device_key()));
+/// The device key kept for the sitting, as Photos' and Movies' keys are: the
+/// controller asked without the client
+#[derive(Default)]
+struct KeptKey(Option<std::sync::Arc<dyn DeviceKey>>);
+impl OfSitting for KeptKey {
+    const APP: &'static str = "computers";
 }
 
-/// Locked, by any way: the kept key goes, and the list of computers
-pub fn forget(dir: &std::path::Path, ended: u64) {
-    let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
-    if keys.get(dir).is_some_and(|(at, _)| *at <= ended) {
-        keys.remove(dir);
-    }
-    drop(keys);
+/// Unlocked: the device key kept for the sitting
+pub fn keep_key(sitting: &Sitting, c: &commonty_storage::client::Client) {
+    sitting.memory(|k: &mut KeptKey| k.0 = Some(c.device_key()));
+}
+
+/// Locked, by any way: the list of computers goes
+pub fn forget(ended: u64) {
     LIST.forget(ended);
 }
 

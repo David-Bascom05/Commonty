@@ -51,7 +51,6 @@ crate::agent_kept: pub trait Keep :: fn stored(&self) -> Result<Option<u64>, Str
 crate::agent_kept: pub type MacKey = Zeroizing<[u8; 32]>
 crate::agent_kept: pub type Sealed = (MacKey, u64)
 crate::agenttest: impl T
-crate::agenttest: impl commonty_git::order::Order for Ordered
 crate::agenttest: pub fn device(dir: &Path) -> Device
 crate::agenttest: pub fn on() -> bool
 crate::agenttest: pub fn run(app: tauri::AppHandle)

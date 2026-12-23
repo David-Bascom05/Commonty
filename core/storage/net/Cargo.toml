@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# storage's protection.rs, for the tests of the protection itself
+home-loss-protection = ["commonty-storage/home-loss-protection"]
+
 [dependencies]
 commonty-storage = { path = "../store" }
 commonty-storage-core = { path = "../core" }

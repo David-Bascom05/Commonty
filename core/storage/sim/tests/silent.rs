@@ -55,6 +55,7 @@ fn a_box_that_does_not_serve_its_copy_is_not_signed_away() {
 // Not fixed (main with #478): the device places a piece again, at once, for a
 // box that answers nothing at all, not even how much room it has
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "needs home-loss protection, which places the piece: off in this build")]
 fn a_silent_box_has_its_piece_placed_again_at_once() {
     still(
         Kind::CopiedFromSilent,
@@ -65,6 +66,7 @@ fn a_silent_box_has_its_piece_placed_again_at_once() {
 // Not fixed (main with #478): the same for a box that does say how much room
 // it has, when reads and its retention authority do not answer
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "needs home-loss protection, which places the piece: off in this build")]
 fn a_box_busy_behind_its_authority_has_its_piece_placed_again_at_once() {
     still(
         Kind::Copied,

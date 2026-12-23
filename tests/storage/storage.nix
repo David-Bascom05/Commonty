@@ -18,7 +18,9 @@
   # /etc/next/bin/switch-to-configuration
   older ? [ ],
   # all boxes in the first home, finding each other only by what the storage
-  # Worker and the boxes say, at the relay's real caps
+  # Worker and the boxes say, on a network as a house's is: they reach each
+  # other directly. The Worker's caps on the relay are the real ones; a box's
+  # own (relay_budget.rs) are not in this test, whose relay is plain http
   flat ? false,
   # seconds between reads of the signed boxes list, an hour as on a box when
   # null (transport.md); 60 is the least either release takes
@@ -236,8 +238,26 @@ let
         (if old then "${released}/os/base/disks/release.nix" else ../../os/base/disks/release.nix)
         (address b.ip b.home)
         {
+          # flat, a network as a house's is: a box names its address on the way
+          # out (service.rs, lan_addrs), here the network the boxes share. Else
+          # it names the emulator's own card, 10.0.2.15 on every machine: each
+          # that dials it reaches itself, and everything goes by the relay. Nor
+          # an IPv6 address of the documentation range, which the test network
+          # gives and no house has: 0.46 refuses a box's whole list for one
+          config.networking.interfaces.eth1.ipv6.addresses = lib.mkIf flat (lib.mkForce [ ]);
+          config.networking.interfaces.eth1.ipv4.routes = lib.mkIf flat [
+            {
+              address = "192.0.2.0";
+              prefixLength = 24;
+              options.scope = "link";
+            }
+          ];
+        }
+        {
           # one name for the box in both its releases
           config.networking.hostName = lib.mkIf (older != [ ]) (lib.mkOverride 40 name);
+          # the test framework leaves switch-to-configuration out of a machine
+          config.system.switch.enable = lib.mkIf (older != [ ]) true;
         }
         (lib.optionalAttrs old {
           environment.etc.next.source = nodes."${name}next".system.build.toplevel;

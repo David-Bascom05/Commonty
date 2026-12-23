@@ -11,8 +11,8 @@ pub mod movies_convert;
 
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
+use commonty_app_device::sitting::Sitting;
 use commonty_storage::client::Client;
-use std::path::Path;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -24,11 +24,11 @@ pub mod prelude {
 struct Movies;
 
 impl Service for Movies {
-    fn keep_keys(&self, dir: &Path, client: &Client, epoch: u64) {
-        movies::keep_keys(dir, client, epoch);
+    fn keep_keys(&self, sitting: &Sitting, client: &Client) {
+        movies::keep_keys(sitting, client);
     }
-    fn forget(&self, device: &Device, ended: u64) {
-        movies::forget(device, ended);
+    fn forget(&self, _: &Device, _: u64) {
+        movies::forget();
     }
     fn held(&self, device: &Device) -> u64 {
         movies::recent_held(device)

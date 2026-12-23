@@ -465,4 +465,7 @@ client itself and drop the mirror. Every place, outside tests (line numbers):
 and this one at random, several saves unsent (`SIM_STEPS` for longer runs).
 `tests/recut.rs` saves with one of three boxes off, lets any device cut the
 file anew later, and opens every file on every device after every step: no file
-may be lost. Today some open only after that device syncs.
+may be lost, and each opens without that device syncing first.
+
+The faults that need the device to place a box's piece again run only with the
+`home-loss-protection` feature, as that protection is off without it.

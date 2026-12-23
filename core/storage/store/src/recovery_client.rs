@@ -650,6 +650,8 @@ impl Client {
     // and unknown writes wait as protected ones do. The chain kept only ever moves forward
     // (refresh_account, Account::replaces), so an older unmarked one never wins.
     pub fn protection_state(&self) -> Result<Protection, Error> {
+        // off: not asked of any box, so none away holds anything up
+        if !crate::protection::ON { return Ok(Protection::BestEffort); }
         if self.dir.join(POLICY).exists() { return Ok(Protection::Established); }
         if self.account.protected() {
             self.latch_local()?;
@@ -703,7 +705,7 @@ impl Client {
     /// keep retention, counts as protected
     pub fn holds_safely(&self) -> bool {
         if self.waiting_uploads() > 0 { return false; }
-        let protected = self.account.protected() || match self.protection_state() {
+        let protected = (crate::protection::ON && self.account.protected()) || match self.protection_state() {
             Ok(Protection::Established) => true,
             Ok(Protection::BestEffort) => false,
             _ => self.stores.values().any(|s| s.retention_capability().unwrap_or(false)),
@@ -731,6 +733,7 @@ impl Client {
     }
 
     pub(super) fn latch_local(&self) -> Result<(), Error> {
+        if !crate::protection::ON { return Ok(()); }
         if !self.dir.join(POLICY).exists() {atomic_write(&self.dir, POLICY, b"commonty home-loss policy v1\n", self.faults.as_deref())?;}
         Ok(())
     }
@@ -1073,8 +1076,8 @@ impl Client {
             // but the spread wins over the old record: it may let go the very
             // copy that now goes to another house, and the record signed below
             // keeps that one, so its box does not drop it
-            if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){next_holders=spread;}
-            if !commonty_storage_core::durable::survives_home_loss(&next_holders,&eligible,k,m){return Err(Error::Refused("retained encoding needs more independent capacity".into()));}
+            if !commonty_storage_core::durable::survives_home_loss(&next_holders,eligible,k,m){next_holders=spread;}
+            if !commonty_storage_core::durable::survives_home_loss(&next_holders,eligible,k,m){return Err(Error::Refused("retained encoding needs more independent capacity".into()));}
             let mut next=st.clone();next.rev=st.rev.checked_add(1).ok_or(Error::Corrupt("stripe revision exhausted"))?;
             next.holders=next_holders;next.sign(self.device.as_ref());
             // a verified copy already there (pinned, or written for another
@@ -1341,7 +1344,7 @@ impl Client {
         Ok(found)
     }
     pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error> {
-        if self.account.links.is_empty(){return Ok(self.protection_status());}
+        if !crate::protection::ON || self.account.links.is_empty(){return Ok(self.protection_status());}
         // the account says so before anything is hashed or staged, so this
         // commit carries the marked account and the next rereads nothing
         self.mark_when_protecting()?;
@@ -1760,6 +1763,7 @@ impl Client {
     // taken in is told. The first sync after a gap is a person's catch-up and
     // puts off still, unless five such have passed.
     pub(super) fn verify_recovery_if_due(&self,took_in:bool)->Result<(),Error> {
+        if !crate::protection::ON {return Ok(());}
         const DAY:u64=86_400;
         const WEEK:u64=7*DAY;
         // A diagnostic failure stays visible but is retried at most hourly.
@@ -1889,6 +1893,7 @@ mod resource_tests {
     // a commit in the journal is never asked of the boxes again: every pass
     // asked every box for every commit, most of a device's catch-up
     // (storage-speed-net)
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn journaled_commits_are_not_read_from_the_boxes_again() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"journal").unwrap();
@@ -1905,6 +1910,7 @@ mod resource_tests {
         assert_eq!(reads,0,"journaled commits read from the boxes again");
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn signed_history_index_is_rebuilt_after_tampering_and_never_masks_scrub_corruption() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"index").unwrap();
@@ -1922,6 +1928,7 @@ mod resource_tests {
         assert!(!client.protection_status().current_protected);
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn plaintext_sampling_resumes_a_bounded_cycle_without_early_success() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"plaintext cursor").unwrap();
@@ -1932,6 +1939,7 @@ mod resource_tests {
         let second=client.verify_recovery_sample(40).unwrap();assert!(second.success);assert!(!second.pending);assert_eq!(second.checked_versions,8);assert_eq!(second.last_success,100);
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn ciphertext_scrub_resumes_without_reporting_partial_success() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"cursor").unwrap();
@@ -1973,6 +1981,7 @@ mod resource_tests {
         assert!(checked>75_000,"{checked} objects verified");
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn failed_verification_is_visible_without_retrying_each_sync() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"retry").unwrap();

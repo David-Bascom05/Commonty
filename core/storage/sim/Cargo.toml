@@ -7,6 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+# the device's placement of a box's pieces again (tests/silent.rs)
+home-loss-protection = ["commonty-storage/home-loss-protection"]
+
 [dependencies]
 commonty-storage-core = { path = "../core" }
 commonty-storage = { path = "../store" }
