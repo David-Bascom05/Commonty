@@ -354,11 +354,7 @@ impl Device {
         let began = Instant::now();
         let out = loop {
             if writes.now().done >= target {
-                break if self.with_client(|c| Ok(c.staying())).is_ok_and(|n| n > staying) {
-                    Err("a part of what was saved here is damaged, and is not on your boxes".into())
-                } else {
-                    Ok(())
-                };
+                break self.none_stayed(staying);
             }
             if self.sender.failures.load(Ordering::SeqCst) != failures {
                 break Err(self.sender.status().error.unwrap_or_else(|| "saved here, waiting for a box".into()));
@@ -377,6 +373,16 @@ impl Device {
         };
         self.sender.hurry.fetch_sub(1, Ordering::SeqCst);
         out
+    }
+
+    // what send_now answers once nothing waits: whether more bundles stay here
+    // than when it began. From the sender's own count, set in the hold that
+    // sets one apart, so a lock in between hides none
+    pub(crate) fn none_stayed(&self, before: usize) -> Result<(), String> {
+        if self.sender.status().staying > before {
+            return Err("a part of what was saved here is damaged, and is not on your boxes".into());
+        }
+        Ok(())
     }
 
     /// Before the window closes or the app quits: what waits is sent first,
