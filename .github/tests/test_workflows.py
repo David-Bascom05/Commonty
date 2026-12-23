@@ -205,6 +205,20 @@ def triggers(text):
 NOT_CACHE_BUILD = "!(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))"
 
 
+class CiWindows(unittest.TestCase):
+    def test_os_checks_core_ci_for_windows_when_the_change_reaches_it(self):
+        js = jobs((WORKFLOWS / "os.yml").read_text())
+        job = js["ci-windows"]
+        self.assertIn("if: needs.changes.outputs.ci_windows == 'true'", job)
+        self.assertIn("targets: x86_64-pc-windows-gnu", job)
+        for crate in ("commonty-ci-executor", "commonty-ci-client", "commonty-ci-core", "commonty-ci-workflow"):
+            self.assertIn(f"-p {crate}", job)
+        self.assertIn("cargo check --locked --target x86_64-pc-windows-gnu", job)
+        # the gate counts it; a skip passes as for the other jobs
+        self.assertIn("needs: [changes, boxes, cargo-nix, checks, rust-checks, ci-windows]", js["os-required"])
+        self.assertIn("ci_windows: ${{ steps.changes.outputs.ci_windows }}", js["changes"])
+
+
 class MainRunsNoCI(unittest.TestCase):
     """Main runs no CI, only CD (David, 2026-12-22): the merge queue tested
     the tree main becomes, and main builds only the caches its runs read
