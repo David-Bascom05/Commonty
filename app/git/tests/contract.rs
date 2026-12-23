@@ -28,3 +28,10 @@ fn git_registers_once_with_the_device() {
     let n = commonty_app_device::hooks::services().into_iter().filter(|(n, _)| *n == "git").count();
     assert_eq!(n, 1);
 }
+
+#[test]
+fn the_git_site_is_the_fleets_without_a_trailing_slash() {
+    let site = commonty_app_git::local::site();
+    assert!(site.starts_with("https://"), "{site}");
+    assert!(!site.ends_with('/'));
+}

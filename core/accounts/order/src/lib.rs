@@ -7,6 +7,8 @@
 // missed the repository going private writes nothing in the clear, however
 // many boxes are away. Modelled in proofs/model/Git/Lfs.lean (`Step.plainOrdered`).
 
+pub mod name;
+
 pub type Hash = [u8; 32];
 
 pub const PLACE_CONTEXT: &[u8] = b"commonty git visibility place v1\0";

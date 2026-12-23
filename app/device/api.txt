@@ -14,7 +14,6 @@ crate: pub mod crash
 crate: pub mod device
 crate: pub mod devkey
 crate: pub mod feed
-crate: pub mod gitlocal
 crate: pub mod guest_words
 crate: pub mod hooks
 crate: pub mod net
@@ -133,6 +132,9 @@ crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> R
 crate::boxes: impl Device :: pub fn storage_usage(&self) -> Result<Usage, String>
 crate::boxes: pub fn seen(c: &Client) -> Vec<BoxSeen>
 crate::boxes: pub fn settle(c: &mut Client)
+crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added
+crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added :: pub box_key: String
+crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added :: pub seed: String
 crate::control: #[derive(Serialize)] pub struct AdminBox
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub key: String
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub lifecycle: String
@@ -152,25 +154,25 @@ crate::control: impl Control :: pub fn call_envelope(&self, signer: &dyn Fn(&[u8
 crate::control: impl Control :: pub fn call_with(&self, signer: &dyn Fn(&[u8]) -> [u8; 64], subject: &str, op: &str, payload: &dyn Fn(&str) -> Result<String, String>) -> Result<String, String>
 crate::control: impl Control :: pub fn from_fleet() -> Result<Control, String>
 crate::control: impl Device
+crate::control: impl Device :: pub fn added(&self) -> Result<Vec<Added>, String>
 crate::control: impl Device :: pub fn admin_boxes(&self) -> Result<serde_json::Value, String>
 crate::control: impl Device :: pub fn admin_boxes_kept(&self) -> Result<serde_json::Value, String>
 crate::control: impl Device :: pub fn admin_remove_box(&self, box_key: &str) -> Result<(), String>
-crate::control: impl Device :: pub fn ask_runner_owners(&self)
 crate::control: impl Device :: pub fn change_box(&self, box_key: &str, change: &str) -> Result<JoinedBox, String>
-crate::control: impl Device :: pub fn ci_tick(&self, scan: bool) -> Result<(), String>
 crate::control: impl Device :: pub fn claim_box(&self, code: &str) -> Result<JoinedBox, String>
 crate::control: impl Device :: pub fn claim_pinned(&self) -> Result<Vec<String>, String>
-crate::control: impl Device :: pub fn collect_private_jobs(&self) -> Result<serde_json::Value, String>
 crate::control: impl Device :: pub fn complete_claims(&self) -> Result<Vec<String>, String>
+crate::control: impl Device :: pub fn device_signer(&self) -> Result<(std::sync::Arc<dyn commonty_storage::keys::DeviceKey>, String), String>
 crate::control: impl Device :: pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String>
 crate::control: impl Device :: pub fn make_claim_ticket(&self) -> Result<String, String>
+crate::control: impl Device :: pub fn owner_call(&self, control: &Control, a: &Added, op: &str, body: String) -> Result<String, String>
 crate::control: impl Device :: pub fn publish_admin_key(&self) -> Result<String, String>
-crate::control: impl Device :: pub fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>
 crate::control: impl Device :: pub fn seal_to_old_boxes(&self) -> Result<Vec<String>, String>
-crate::control: impl Offer
-crate::control: pub fn ci_done()
-crate::control: pub fn ci_due(now: u64) -> bool
+crate::control: pub static PENDING_LOCK: std::sync::Mutex<()>
 crate::control: pub struct Control
+crate::control: pub struct Control :: pub epoch: u64
+crate::control: pub struct Control :: pub fleet: String
+crate::control: pub struct Control :: pub key: String
 crate::crash: #[cfg(any(target_os = "android", test))] pub fn java_report(v: &Value) -> Option<Report>
 crate::crash: impl Out
 crate::crash: pub fn command(device: &Device, action: &Value) -> Result<Value, String>
@@ -330,8 +332,6 @@ crate::feed: impl Pending :: pub fn services(&self) -> Vec<&'static str>
 crate::feed: pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace>
 crate::feed: pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String
 crate::feed: pub fn space_id(prefix: &str) -> [u8; 32]
-crate::gitlocal: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
-crate::gitlocal: pub fn site() -> String
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
@@ -600,11 +600,9 @@ crate::send: impl Sender
 crate::send: impl Sender :: pub fn status(&self) -> Uploads
 crate::send: pub const BEFORE_CLOSE: Duration
 crate::shared: impl Device
+crate::shared: impl Device :: pub fn create_shared_namespace(&self, record:&str, service:&str) -> Result<Namespace, String>
 crate::shared: impl Device :: pub fn queue_shared_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_choices(&self, record: &str) -> Result<Vec<serde_json::Value>, String>
-crate::shared: impl Device :: pub fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
-crate::shared: impl Device :: pub fn shared_git_agent(&self, owner_name: &str, request: commonty_agent::proto::Request, input: Option<&std::path::Path>, confirm: &mut dyn FnMut(commonty_agent::proto::Risk) -> Result<bool, String>) -> Result<commonty_agent::server::Reply, String>
-crate::shared: impl Device :: pub fn shared_git_route(&self, record: &str, action: commonty_git::app::Action) -> Result<serde_json::Value, String>
 crate::shared: impl Device :: pub fn shared_maintenance(&self) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_namespaces(&self, record: &str, service: commonty_accounts_core::access::Service) -> Result<Vec<Namespace>, String>
 crate::shared: impl Device :: pub fn shared_save_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>

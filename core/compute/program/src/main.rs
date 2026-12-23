@@ -11,7 +11,7 @@
 //!   start SOCKET MAC... the waiting VM's NICs, their links at 3, 4..., then
 //!                       the guest let run, as its user
 use commonty_compute_box::host::{lock, work_as, Config, Host, Job};
-use commonty_compute_box::games::{self, Games};
+use commonty_games_box::{self as games, Games};
 use commonty_compute_box::now;
 use commonty_compute_box::order::Order;
 use commonty_compute_box::qmp::{pipe_main, start_main};

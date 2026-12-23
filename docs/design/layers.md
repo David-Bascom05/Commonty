@@ -213,7 +213,8 @@ that means harm.
 - **The checks can be passed by.** Threads and statics are found by how they
   are usually written: one started by a library, or a `thread_local!`, is
   not seen.
-- **What is still wrong** is listed, each with what ends it: 8 dependencies
-  (`STILL_WRONG`), among them box and Worker programs that are built with an
-  app's code; and the threads and statics in `THREADS` and `KEEPS`, a few of
-  which outlive a lock.
+- **What is still wrong** would be listed, each with what ends it: 0 dependencies
+  (`STILL_WRONG`); and the threads and statics in `THREADS` and `KEEPS` are, a
+  few of which outlive a lock. Those two look at the apps' crates and the
+  window only: a thread or a static in a crate of core is not seen, the
+  cache of pictures and the running of ffmpeg among them.

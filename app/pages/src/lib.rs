@@ -1,5 +1,5 @@
 //! Pages (docs/design/pages.md): the window's `pages` command. The rules are
-//! app-core's `pages.rs` (tested there against a map); this is storage and
+//! `pages.rs` (tested there against a map); this is storage and
 //! this device's disk under them.
 //!
 //! Every edit is made durable on this device before the window's call
@@ -13,8 +13,13 @@
 //! write one path; every sync reads what the others wrote, checking each
 //! before it is taken. Choices (Settings, Pages) are one small file, the
 //! later write standing
-use commonty_app_core::pages::{Objects, Pages};
-use commonty_app_core::pages_boxes::{Boxes, Disk};
+pub mod pages;
+pub mod pages_boxes;
+pub mod pages_md;
+pub mod pages_pdf;
+
+use crate::pages::{Objects, Pages};
+use crate::pages_boxes::{Boxes, Disk};
 use commonty_app_device::device::Device;
 use commonty_storage::keys::Key;
 use commonty_storage::Client;

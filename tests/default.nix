@@ -1025,7 +1025,7 @@ in
       shipped = [
         "commonty"
         "commonty-ci-executor"
-        "commonty-compute-box"
+        "commonty-compute-program"
         "commonty-control-agent"
         "commonty-git-box"
         "commonty-mail-box"

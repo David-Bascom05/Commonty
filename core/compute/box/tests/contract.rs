@@ -1,10 +1,9 @@
 //! commonty-compute-box promises: a computer order is taken only when the
 //! pinned controller signed it for this box, past the last one taken, with
-//! settings, user and keys checked; disks only grow; game files open only in
-//! their place; what reaches QEMU and qemu-img is checked first.
+//! settings, user and keys checked; disks only grow; what reaches QEMU and
+//! qemu-img is checked first.
 
 use commonty_compute_box::computer::{Computer, Os, Where, GIB, OVERHEAD};
-use commonty_compute_box::games::{check_piece, open, seal, PIECE};
 use commonty_compute_box::host::{disk_ok, free_uid};
 use commonty_compute_box::order::{bare_keys, check_keys, check_user, verify, Order, Pins, OPERATION};
 use commonty_compute_box::qemu::nic;
@@ -121,30 +120,6 @@ fn a_resize_keeps_the_computer_and_its_os_and_disks_only_grow() {
     assert!(c.resize(&Computer { id: "fedcba9876543210".into(), ..settings() }).is_err());
     assert_eq!(c.needs().memory, GIB + OVERHEAD);
     assert_eq!(c.needs().cpu_millis, 1000);
-}
-
-#[test]
-fn a_sealed_game_file_opens_only_with_its_key_in_its_place() {
-    let key = [3u8; 32];
-    let sealed = seal(&key, b"server-1/game.json", b"{\"world\":1}");
-    assert_eq!(open(&key, b"server-1/game.json", &sealed).unwrap(), b"{\"world\":1}");
-    assert!(open(&key, b"server-2/game.json", &sealed).is_err());
-    assert!(open(&[4u8; 32], b"server-1/game.json", &sealed).is_err());
-    assert!(open(&key, b"server-1/game.json", &sealed[..30]).is_err());
-}
-
-#[test]
-fn a_backup_piece_is_taken_only_whole_and_the_total_never_changes() {
-    let b64 = |n: usize| commonty_compute_box::qmp::b64(&vec![7u8; n]);
-    let total = PIECE + 10;
-    let mut seen = None;
-    let (bytes, last) = check_piece(&json!({"total": total, "bytes_b64": b64(PIECE as usize), "end": false}), 0, &mut seen).unwrap();
-    assert_eq!((bytes.len() as u64, last), (PIECE, false));
-    assert!(check_piece(&json!({"total": total, "bytes_b64": b64(10), "end": true}), PIECE, &mut seen).unwrap().1);
-    assert!(check_piece(&json!({"total": total + 1, "bytes_b64": b64(10), "end": true}), PIECE, &mut seen).is_err());
-    let mut fresh = None;
-    assert!(check_piece(&json!({"total": total, "bytes_b64": b64(5), "end": false}), 0, &mut fresh).is_err());
-    assert!(check_piece(&json!({"total": 3u64 << 30, "bytes_b64": b64(1), "end": false}), 0, &mut None).is_err());
 }
 
 #[test]

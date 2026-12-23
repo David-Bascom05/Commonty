@@ -1,4 +1,4 @@
-use commonty_git_core::name::{is_branch, ref_ok, repo_key, repo_ok, same_repo, topic_ok};
+use commonty_accounts_order::name::{is_branch, ref_ok, repo_key, repo_ok, same_repo, topic_ok};
 use proptest::prelude::*;
 
 #[test]

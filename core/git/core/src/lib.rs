@@ -23,7 +23,7 @@
 pub mod collab;
 pub mod glob;
 pub mod lfs;
-pub mod name;
+pub use commonty_accounts_order::name;
 pub mod protect;
 pub mod queue;
 pub mod rules;

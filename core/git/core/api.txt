@@ -2,7 +2,6 @@
 crate: pub mod collab
 crate: pub mod glob
 crate: pub mod lfs
-crate: pub mod name
 crate: pub mod protect
 crate: pub mod queue
 crate: pub mod rules
@@ -10,6 +9,7 @@ crate: pub mod stack
 crate: pub mod tips
 crate: pub mod wire
 crate: pub use commonty_accounts_order as visibility
+crate: pub use commonty_accounts_order::name
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Issue = 0
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Pull = 1
@@ -244,19 +244,8 @@ crate::glob: pub fn fold(name: &[u8]) -> Vec<u8>
 crate::glob: pub fn matches(pat: &[u8], s: &[u8]) -> bool
 crate::lfs: pub const MOST_OBJECT: u64
 crate::lfs: pub const MOST_POINTER: usize
-crate::lfs: pub fn oid_ok(s: &[u8]) -> bool
 crate::lfs: pub fn pointer(s: &[u8]) -> Option<(usize, u64)>
-crate::name: pub const MOST_REF: usize
-crate::name: pub const MOST_REPO: usize
-crate::name: pub const MOST_TOPIC: usize
-crate::name: pub fn branch_ok(s: &[u8]) -> bool
-crate::name: pub fn is_branch(s: &[u8]) -> bool
-crate::name: pub fn key(s: &[u8]) -> Vec<u8>
-crate::name: pub fn ref_ok(s: &[u8]) -> bool
-crate::name: pub fn repo_key(s: &str) -> String
-crate::name: pub fn repo_ok(s: &[u8]) -> bool
-crate::name: pub fn same_repo(a: &str, b: &str) -> bool
-crate::name: pub fn topic_ok(s: &[u8]) -> bool
+crate::lfs: pub use commonty_accounts_order::name::oid_ok
 crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Enforcement
 crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Enforcement :: Active = 1
 crate::protect: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Enforcement :: Disabled = 0

@@ -605,9 +605,6 @@ impl Device {
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         self.send_users_pending();
-        // who owns a check's runner: the controller says, signed, when asked
-        // (branch protection's "a machine the author doesn't own")
-        self.ask_runner_owners();
         // the order of git repositories' records, at the users service (hooks.rs)
         crate::hooks::users_ready(self);
         // the fleet owner's app takes the pinned boxes nobody owns yet
@@ -1081,8 +1078,6 @@ impl Device {
         self.lost.forget(ended);
         // where Photos' and Movies' files are, with their keys
         crate::plans::forget(&self.dir);
-        // the users service's way for git held this device's key
-        commonty_git::order::forget(ended);
     }
 
     // what runs for a sitting, stopped at any lock

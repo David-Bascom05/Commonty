@@ -7,10 +7,17 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
-commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
+# the engine behind our types, and what the window's `pages` command does with it (pages.rs)
+commonty-pages-engine = { path = "../../core/pages/engine" }
+commonty-pages-core = { path = "../../core/pages/core" }
 commonty-storage = { path = "../../core/storage/store" }
+base64 = "0.22"
+getrandom = "0.2"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 
 [dev-dependencies]
+ed25519-dalek = "2"
 tempfile = "3"

@@ -1403,7 +1403,7 @@ dependencies = [
 name = "commonty-agent"
 version = "0.1.0"
 dependencies = [
- "commonty-git-core",
+ "commonty-accounts-order",
  "libc",
  "serde",
  "serde_json",
@@ -1540,10 +1540,6 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
- "commonty-pages-core",
- "commonty-pages-engine",
- "commonty-storage",
- "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "hex",
  "mail-builder",
@@ -1554,7 +1550,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
  "zeroize",
 ]
 
@@ -1573,11 +1568,8 @@ dependencies = [
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-keystore",
- "commonty-ci-client",
- "commonty-ci-workflow",
  "commonty-control-worker",
  "commonty-feed",
- "commonty-git",
  "commonty-held",
  "commonty-network",
  "commonty-storage",
@@ -1640,9 +1632,13 @@ version = "0.1.0"
 dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-agent",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-ci-client",
  "commonty-ci-workflow",
+ "commonty-control-worker",
  "commonty-git",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -1652,6 +1648,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]
@@ -1772,10 +1769,16 @@ dependencies = [
 name = "commonty-app-pages"
 version = "0.1.0"
 dependencies = [
- "commonty-app-core",
+ "base64 0.22.1",
  "commonty-app-device",
+ "commonty-pages-core",
+ "commonty-pages-engine",
  "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -1943,19 +1946,15 @@ dependencies = [
 name = "commonty-compute-box"
 version = "0.1.0"
 dependencies = [
- "chacha20poly1305",
  "commonty-accounts-worker",
  "commonty-compute-core",
  "commonty-control-worker",
- "commonty-games-core",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "hex",
- "hkdf 0.12.4",
  "libc",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "ssh-key",
 ]
 
@@ -1965,6 +1964,17 @@ version = "0.1.0"
 dependencies = [
  "commonty-accounts-core",
  "proptest",
+ "serde_json",
+]
+
+[[package]]
+name = "commonty-compute-program"
+version = "0.1.0"
+dependencies = [
+ "commonty-compute-box",
+ "commonty-compute-core",
+ "commonty-control-worker",
+ "commonty-games-box",
  "serde_json",
 ]
 
@@ -2070,6 +2080,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-games-box"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "commonty-compute-box",
+ "commonty-games-core",
+ "hex",
+ "hkdf 0.12.4",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

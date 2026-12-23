@@ -14,28 +14,7 @@ import units  # noqa: E402
 
 # Wrong today, and what takes each away. This list only gets shorter: never add
 # to it, and delete a line with the change that ends its dependency
-STILL_WRONG = {
-    # the boxes' and the Workers' programs
-    ("core/compute/box", "core/games/core", "ships"):
-        "a game becomes a spec the box is handed, its catalogue and settings the app's",
-    ("core/control/worker", "core/ci/core", "ships"):
-        "oidc's Facts and may_mint move to core/control/core",
-    # the app's own core
-    ("app/agent", "core/git/core", "ships"):
-        "name and oid_ok checks move down; Git's requests become Git's",
-    ("app/core", "core/pages/core", "ships"):
-        "pages.rs and pages_sync.rs move to app/pages (batch 4, #462)",
-    ("app/core", "core/pages/engine", "ships"):
-        "with them (batch 4, #462)",
-    ("app/device", "core/git/remote", "ships"):
-        "control.rs's CI jobs and shared.rs's repositories move to app/git",
-    ("app/device", "core/ci/client", "ships"):
-        "with control.rs's CI jobs",
-    ("app/device", "core/ci/workflow", "ships"):
-        "with control.rs's CI jobs",
-    # one app and another
-    # only tests
-}
+STILL_WRONG = {}
 
 
 def said(edges):
@@ -132,7 +111,7 @@ KEEPS = {
     "app/games/src/games.rs": (["C", "G"], "C no: the catalogue; G: a Held inside"),
     "app/movies/src/movies_cast.rs": (["C", "P"], "the cast and the pairings"),
     "app/movies/src/movies_convert.rs": (["M"], "the numbers of the account's boxes"),
-    "core/git/remote/src/order.rs": (["ORDER"], "emptied by the device"),
+    "core/git/remote/src/order.rs": (["ORDER"], "the way to the users Worker"),
     # what stays after a lock
     "core/git/remote/src/app.rs": (["LISTED", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
                                    "yes: PUSHES and MOVED, the names of repositories pushed to; the others are emptied or hold no name"),

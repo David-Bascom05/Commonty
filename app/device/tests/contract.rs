@@ -54,13 +54,6 @@ fn services_are_called_once_each_in_the_order_registered() {
 }
 
 #[test]
-fn the_git_site_is_the_fleets_without_a_trailing_slash() {
-    let site = commonty_app_device::gitlocal::site();
-    assert!(site.starts_with("https://"), "{site}");
-    assert!(!site.ends_with('/'));
-}
-
-#[test]
 fn a_part_of_a_video_says_where_it_starts_and_the_whole_length() {
     let p = commonty_app_device::played::Played { bytes: vec![1, 2, 3], start: 10, total: 100 };
     assert_eq!(p.start + p.bytes.len() as u64, 13);

@@ -17,7 +17,6 @@ pub mod device;
 pub mod devkey;
 pub mod feed;
 pub mod guest_words;
-pub mod gitlocal;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
 pub mod instance;

@@ -2,8 +2,8 @@
 // in-memory boxes, a second device joined by the first's approval): a page
 // written on one device is on the other, which never opened Pages, and what
 // cannot be taken is said, not dropped in silence
-use commonty_app_core::pages::Pages;
-use commonty_app_core::pages_boxes::Boxes;
+use commonty_app_pages::pages::Pages;
+use commonty_app_pages::pages_boxes::Boxes;
 use commonty_storage::boxes::MemStore;
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};

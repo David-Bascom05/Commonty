@@ -199,3 +199,22 @@ pub fn branch_ok(s: &[u8]) -> bool {
     full.extend_from_slice(s);
     ref_ok(&full)
 }
+
+fn hex_lower(b: u8) -> bool {
+    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')
+}
+
+// a large file's name (git-lfs): 64 lowercase hex
+pub fn oid_ok(s: &[u8]) -> bool {
+    if s.len() != 64 {
+        return false;
+    }
+    let mut i = 0;
+    while i < 64 {
+        if !hex_lower(s[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}

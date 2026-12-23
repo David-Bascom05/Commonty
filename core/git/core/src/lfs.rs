@@ -8,28 +8,11 @@ pub const MOST_OBJECT: u64 = 5_000_000_000;
 // git-lfs writes pointers well under this, and reads nothing larger as one
 pub const MOST_POINTER: usize = 1024;
 
+pub use commonty_accounts_order::name::oid_ok;
+
 const VERSION: &[u8] = b"version https://git-lfs.github.com/spec/v1\n";
 const OID: &[u8] = b"oid sha256:";
 const SIZE: &[u8] = b"size ";
-
-fn hex_lower(b: u8) -> bool {
-    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')
-}
-
-// an object's name: 64 lowercase hex
-pub fn oid_ok(s: &[u8]) -> bool {
-    if s.len() != 64 {
-        return false;
-    }
-    let mut i = 0;
-    while i < 64 {
-        if !hex_lower(s[i]) {
-            return false;
-        }
-        i += 1;
-    }
-    true
-}
 
 fn starts_with(s: &[u8], at: usize, p: &[u8]) -> bool {
     if at + p.len() > s.len() {

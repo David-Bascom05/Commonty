@@ -18,7 +18,7 @@ pub fn action(v: Value) -> Result<Action, String> {
     serde_json::from_value(v).map_err(|e| format!("not a git action: {e}"))
 }
 
-pub use commonty_app_device::gitlocal::{local, site};
+pub use crate::local::{local, site};
 
 // every git folder of this device: the member's own and each shared space's
 fn git_dirs(device: &Device) -> Vec<std::path::PathBuf> {

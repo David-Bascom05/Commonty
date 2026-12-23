@@ -1,14 +1,13 @@
 //! The member's repositories on this device, as `commonty_git::app` reads
-//! them; the device's control and shared spaces read them too (Git's own
-//! is commonty-app-git)
-use crate::device::Device;
+//! them
+use commonty_app_device::device::Device;
 use commonty_git::app::Local;
 use serde_json::Value;
 use std::path::Path;
 
 /// The git site (fleet.json `gitUrl`)
 pub fn site() -> String {
-    let fleet: Value = serde_json::from_str(crate::signin::FLEET).unwrap_or_default();
+    let fleet: Value = serde_json::from_str(commonty_app_device::signin::FLEET).unwrap_or_default();
     fleet["gitUrl"].as_str().unwrap_or("https://git.commonty.org").trim_end_matches('/').to_string()
 }
 

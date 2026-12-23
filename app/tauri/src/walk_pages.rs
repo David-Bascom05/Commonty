@@ -3,7 +3,7 @@
 //! database, a page in a shared space. Storage is not here: the walk is the
 //! window's own screens. A few walk-only actions say what the window sent
 //! (`walk_sent`) and make the sidebar's "could not be taken" notice appear
-use commonty_app_core::pages::Pages;
+use commonty_app_pages::pages::Pages;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;

@@ -27,6 +27,8 @@ LAYERS = {
     "core/accounts/core": RULES,
     "core/accounts/guests": RULES,
     "core/control/core": RULES,
+    # what CI may do, the controller's rule for its sign-in tokens too
+    "core/ci/core": RULES,
     "core/compute/core": RULES,
     "core/updates/core": RULES,
     "core/storage": CORE,
@@ -51,6 +53,8 @@ LAYERS = {
     "app/updater": DEVICE,
     "app/org": DEVICE,
     "app/tauri": SHELL,
+    # the box's program for computers, with the games on them
+    "core/compute/program": SHELL,
     # every app's Monty tools, put together for the window
     "core/monty/all": SHELL,
     "core/accounts/mailtest": TESTS,

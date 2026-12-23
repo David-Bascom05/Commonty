@@ -20,6 +20,8 @@ let
     (rust.workspace {
       commonty-compute-core = crate ./core;
       commonty-compute-box = crate ./box;
+      commonty-compute-program = crate ./program;
+      commonty-games-box = crate ../games/box;
       commonty-accounts-core = crate ../accounts/core;
       commonty-games-core = crate ../games/core;
     }).workspaceMembers;
@@ -34,7 +36,8 @@ if runTests then
       [
         "commonty-compute-core"
         "commonty-compute-box"
+        "commonty-compute-program"
       ]
   )
 else
-  members.commonty-compute-box.build // { meta.mainProgram = "commonty-compute-box"; }
+  members.commonty-compute-program.build // { meta.mainProgram = "commonty-compute-box"; }

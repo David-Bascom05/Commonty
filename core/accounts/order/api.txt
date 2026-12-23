@@ -30,4 +30,17 @@ crate: pub fn order_first(migrated: bool, whole: bool) -> bool
 crate: pub fn place_bytes(fleet: &Hash, account: &Hash, repo: &Hash, h: &Head) -> Vec<u8>
 crate: pub fn read_bytes(fleet: &Hash, account: &Hash, repo: &Hash, nonce: &Hash, time: u64) -> Vec<u8>
 crate: pub fn view_bytes(fleet: &Hash, account: &Hash, repo: &Hash, head: Option<&Head>, migrated: bool, nonce: &Hash, at: u64) -> Vec<u8>
+crate: pub mod name
 crate: pub type Hash = [u8; 32]
+crate::name: pub const MOST_REF: usize
+crate::name: pub const MOST_REPO: usize
+crate::name: pub const MOST_TOPIC: usize
+crate::name: pub fn branch_ok(s: &[u8]) -> bool
+crate::name: pub fn is_branch(s: &[u8]) -> bool
+crate::name: pub fn key(s: &[u8]) -> Vec<u8>
+crate::name: pub fn oid_ok(s: &[u8]) -> bool
+crate::name: pub fn ref_ok(s: &[u8]) -> bool
+crate::name: pub fn repo_key(s: &str) -> String
+crate::name: pub fn repo_ok(s: &[u8]) -> bool
+crate::name: pub fn same_repo(a: &str, b: &str) -> bool
+crate::name: pub fn topic_ok(s: &[u8]) -> bool
