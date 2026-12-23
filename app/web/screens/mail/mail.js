@@ -414,12 +414,20 @@ function reply() {
 }
 
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-const same = (a, b) => JSON.stringify(Object.entries(a ?? {}).sort()) === JSON.stringify(Object.entries(b ?? {}).sort());
 
 // the draft the window has open
 let writing = null;
+// the last save of the screen left, waited for before a draft is read again
+let settling = Promise.resolve();
+// what was typed and is not saved yet: said until it is
+let banner = null;
+function unsaved(why) {
+  banner?.remove();
+  banner = why === null ? null : el("div", { className: "mail-unsaved", role: "alert", text: `This draft is not saved yet (${why}). Trying again…` });
+  if (banner) document.body.append(banner);
+}
 // hidden, or closing: what was typed is saved at once
-const flush = () => writing?.keeper.now();
+const flush = () => writing?.atOnce();
 document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
 window.addEventListener("pagehide", flush);
 window.addEventListener("commonty-closing", flush);
@@ -429,7 +437,7 @@ export const compose = {
   service: "Mail",
   sub: true,
   render(p) {
-    const id = p.draft ?? newId();
+    let id = p.draft ?? newId();
     const to = el("input", { id: "compose-to", ariaLabel: "To (a member)", autocomplete: "off", spellcheck: false, value: p.to ?? "", autofocus: !p.to && !p.draft });
     const subject = el("input", { id: "compose-subject", ariaLabel: "Subject", autocomplete: "off", value: p.subject ?? "" });
     const body = el("textarea", { id: "compose-body", ariaLabel: "Message", autofocus: Boolean(p.to) });
@@ -439,7 +447,7 @@ export const compose = {
     const confirm = el("div", { className: "confirm", hidden: true });
     const say = (text, tone = "warn") => { problem.tone = tone; problem.text = text; problem.hidden = false; };
     // the draft's files, and what of the draft this window has
-    let files = [], stamp = null, pushing = 0;
+    let files = [], stamp = null;
 
     const text = () => ({ to: to.value, subject: subject.value, body: body.value, files });
     const blank = (t) => !t.to.trim() && !t.subject.trim() && !t.body.trim() && !t.files.length;
@@ -448,29 +456,36 @@ export const compose = {
       const a = [to, subject, body].includes(document.activeElement) ? document.activeElement : body;
       return { id, field: a.id, start: a.selectionStart, end: a.selectionEnd, top: body.scrollTop };
     };
-    const push = () => {
-      clearTimeout(pushing);
-      pushing = setTimeout(() => mailDo({ do: "draftPush" }).catch(() => {}), 3000);
-    };
     const write = async ({ draft, at }) => {
       // nothing typed yet is no draft
       if (!stamp && blank(draft)) return;
+      const now = mine.hurry || mine.closed || writing !== mine;
+      mine.hurry = false;
       try {
-        let r = await mailDo({ do: "draftSave", id, text: draft, on: stamp });
+        let r = await mailDo({ do: "draftSave", id, text: draft, on: stamp, now });
         if (r.changed) {
-          // another window saved it: keep this text beside that one
-          r = await mailDo({ do: "draftSave", id, text: draft, on: {} });
-          setTimeout(reload, 0);
+          // another window saved it: this text is kept as a draft of its own
+          id = newId();
+          at.id = id;
+          r = await mailDo({ do: "draftSave", id, text: draft, on: null, now: true });
+          toast("Changed in another window: kept as its own draft");
         }
         stamp = r.stamp;
-        problem.hidden = true;
+        mine.failed = false;
+        unsaved(null);
         await mailDo({ do: "draftKeepOpen", open: at });
-        push();
       } catch (e) {
-        say(String(e));
+        mine.failed = true;
+        unsaved(String(e));
+        if (!mine.closed) keeper.changed();
       }
     };
     const keeper = keeps(() => ({ draft: text(), at: place() }), write);
+    // the screen goes: saved with no pause
+    const atOnce = () => {
+      mine.hurry = true;
+      return keeper.now();
+    };
     const changed = () => keeper.changed();
     for (const f of [to, subject, body]) f.addEventListener("input", changed);
 
@@ -488,12 +503,12 @@ export const compose = {
       others.replaceChildren(...list.map((o) => {
         const gone = () => mailDo({ do: "draftRemove", draft: { id, stamp: o.stamp } });
         const act = (label, run) => el("c-button", { label, size: "tiny", variant: "secondary", onclick: async () => {
-          try { await run(); push(); await reload(); } catch (e) { fail(e); }
+          try { await run(); await reload(); } catch (e) { fail(e); }
         } });
         return el("div", { className: "other" },
           el("div", { className: "other-head" }, el("b", { text: `Another version, ${when(o.at)}` }),
             act("Open as its own draft", async () => {
-              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null });
+              await mailDo({ do: "draftSave", id: newId(), text: { to: o.to, subject: o.subject, body: o.body, files: o.files }, on: null, now: true });
               await gone();
             }),
             act("Delete", gone)),
@@ -517,7 +532,7 @@ export const compose = {
         await done();
         return;
       }
-      if (!same(d.stamp, stamp)) show(d);
+      if (d.stamp !== stamp) show(d);
       drawOthers(d.others ?? []);
     };
 
@@ -525,12 +540,14 @@ export const compose = {
     const done = async () => {
       mine.closed = true;
       await keeper.stop();
+      unsaved(null);
       await forgetOpen();
       go("mail");
     };
     const close = async () => {
-      await keeper.now();
-      await done();
+      await atOnce();
+      // not saved: the screen stays, and says why
+      if (!mine.failed) await done();
     };
 
     const send = el("button", { type: "button", className: "send", text: "Send" });
@@ -539,7 +556,7 @@ export const compose = {
       confirm.hidden = true;
       send.disabled = true;
       try {
-        await keeper.now();
+        await atOnce();
         const message = { do: "send", to: to.value.trim(), subject: subject.value, body: body.value, confirm: confirmed, files, draft: stamp && { id, stamp } };
         const sent = await mailDo(message);
         // an alias: only the mail service says whose it is, so the sender confirms
@@ -551,7 +568,6 @@ export const compose = {
         }
         if (sent.ok) {
           toast(sent.notKept ? `Sent. The copy in Sent was not kept: ${sent.notKept}` : "Sent", sent.notKept ? "error" : "");
-          push();
           await done();
         }
       } catch (e) {
@@ -576,16 +592,16 @@ export const compose = {
       mine.closed = true;
       await keeper.stop();
       try {
-        if (stamp) { await mailDo({ do: "draftRemove", draft: { id, stamp } }); push(); }
+        if (stamp) await mailDo({ do: "draftRemove", draft: { id, stamp } });
       } catch (e) { mine.closed = false; fail(e); return; }
       await done();
     } }, el("span", { text: "Discard" }));
     const closing = el("button", { type: "button", className: "ghost", onclick: close }, el("span", { text: "Close" }));
 
-    const mine = { id, keeper, closed: false, reload, close, place, push, stamped: () => stamp };
+    const mine = { keeper, closed: false, failed: false, hurry: false, reload, close, place, atOnce, stamped: () => stamp };
     writing = mine;
     if (p.draft) {
-      mailDo({ do: "draftOpen", id }).then(async (d) => {
+      settling.then(() => mailDo({ do: "draftOpen", id })).then(async (d) => {
         if (mine.closed || writing !== mine) return;
         // sent or discarded since: nothing to come back to
         if (!d) { await done(); return; }
@@ -618,14 +634,12 @@ export const compose = {
     writing = null;
     if (!mine || mine.closed) return;
     const at = mine.place();
-    mine.keeper.now().then(async () => {
-      if (!mine.stamped()) return;
-      await mailDo({ do: "draftKeepOpen", open: at });
-      mine.push();
+    settling = mine.atOnce().then(async () => {
+      if (mine.stamped()) await mailDo({ do: "draftKeepOpen", open: at });
     }).catch(() => {});
   },
   // the lock button: saved before the app locks
-  flush: () => writing?.keeper.now(),
+  flush: () => writing?.atOnce(),
   changed(services) {
     if (services.includes("mail")) writing?.reload();
   },

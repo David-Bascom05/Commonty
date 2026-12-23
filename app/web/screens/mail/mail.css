@@ -118,6 +118,7 @@
 .other-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
 .other-head b { margin-right: auto; }
 .other-text { margin-top: 8px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
+.mail-unsaved { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; max-width: min(560px, 90vw); padding: 10px 16px; border-radius: var(--r); background: var(--danger, #b3261e); color: #fff; font: 600 14px var(--sans); }
 .msg .versions { font-size: 13px; color: var(--ink-2); }
 
 /* addresses */

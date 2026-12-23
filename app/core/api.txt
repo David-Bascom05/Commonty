@@ -119,9 +119,8 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftKeepOpen { open: Option<serde_json::Value> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftLastOpen
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftOpen { id: String }
-crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftPush
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftRemove { draft: DraftRef }
-crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftSave { id: String, text: DraftText, on: Option<std::collections::BTreeMap<String, u64>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: DraftSave { id: String, text: DraftText, on: Option<String>, now: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Drafts
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Label { id: String, label: String, on: bool }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: List { filter: MailFilter }
@@ -173,7 +172,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Stop
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub struct DraftRef
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub struct DraftRef :: pub id: String
-crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub struct DraftRef :: pub stamp: std::collections::BTreeMap<String, u64>
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub struct DraftRef :: pub stamp: String
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias :: pub on: bool

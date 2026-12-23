@@ -1,24 +1,37 @@
 //! Mail's drafts (docs/design/email.md, Drafts): one saved name a draft,
 //! `mail/drafts/<id>`, holding who it is to, the subject, the text and the
-//! list of attached files; each attached file is kept once, by the hash of
-//! its bytes. A draft changed on two devices holds both texts until the
-//! person removes one.
-use crate::saves::{write_whole, NotSaved, Saves, Stamp};
+//! list of attached files, saved through core's one way to save
+//! (commonty_app_device::saves). Each attached file is kept once in storage,
+//! by the hash of its bytes. A draft changed on two devices holds both texts
+//! until the person removes one.
 use commonty_app_core::commands::{DraftFile, DraftText};
 use commonty_app_core::message::{self, Attached};
 use commonty_app_device::device::Device;
-use commonty_storage::client::Client;
-use commonty_storage::keys::seal_to;
+use commonty_app_device::saves::{NotSaved, Saves, Stamp};
+use commonty_storage::boxes::atomic_write;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const NAMES: &str = "mail/drafts/";
-// the attached files in storage, and on this device
+// the attached files in storage
 const STORED: &str = "mail/drafts-files/";
+// the draft the window has open, in the app's folder
+const OPEN: &str = "mail-open.json";
 
-pub(crate) fn saves(app: &Path) -> Saves {
-    Saves::new(app, "mail")
+/// A draft as it is saved
+#[derive(Serialize, Deserialize)]
+struct Draft {
+    #[serde(flatten)]
+    text: DraftText,
+    /// when it was typed (seconds)
+    #[serde(default)]
+    at: u64,
+}
+
+fn saves(d: &Device) -> Saves {
+    d.saves("mail")
 }
 
 // a draft's and a file's names come from the window: nothing but these
@@ -32,59 +45,74 @@ fn name_of(id: &str) -> Result<String, String> {
     Ok(format!("{NAMES}{}", hex_of(id, 32)?))
 }
 
-fn decode(text: &str) -> Option<DraftText> {
-    serde_json::from_str(text).ok()
+fn encode(text: &DraftText) -> Result<Vec<u8>, String> {
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    serde_json::to_vec(&Draft { text: text.clone(), at }).map_err(|e| e.to_string())
+}
+
+fn decode(bytes: &[u8]) -> Option<Draft> {
+    serde_json::from_slice(bytes).ok()
 }
 
 fn empty(d: &DraftText) -> bool {
     d.to.trim().is_empty() && d.subject.trim().is_empty() && d.body.trim().is_empty() && d.files.is_empty()
 }
 
-fn local_file(app: &Path, hash: &str) -> PathBuf {
-    app.join("saves").join("mail-files").join(format!("{hash}.sealed"))
+fn stamp_of(s: &str) -> Result<Stamp, String> {
+    s.parse()
 }
 
 /// Works locked, offline and during a sync: on this disk when it returns.
 /// `on` is what the window typed it on
-pub(crate) fn save(d: &Device, id: &str, text: &DraftText, on: Option<&Stamp>) -> Result<Value, String> {
+pub(crate) fn save(d: &Device, id: &str, text: &DraftText, on: Option<&str>, now: bool) -> Result<Value, String> {
     for f in &text.files {
         hex_of(&f.hash, 64)?;
     }
-    let bytes = serde_json::to_vec(text).map_err(|e| e.to_string())?;
-    // locked, the keys kept at the unlock serve
-    let _ = d.with_client(|c| {
-        crate::saves::keep_keys(&d.dir, c);
-        Ok(())
-    });
-    match saves(&d.dir).save_now(&name_of(id)?, &bytes, on) {
-        Ok(stamp) => Ok(json!({ "stamp": stamp })),
-        // the window reads it again and shows both
+    let (name, bytes, on) = (name_of(id)?, encode(text)?, on.map(stamp_of).transpose()?);
+    let s = saves(d);
+    let saved = if now { s.save_now(&name, &bytes, on) } else { s.save(&name, &bytes, on) };
+    match saved {
+        Ok(stamp) => Ok(json!({ "stamp": stamp.to_string() })),
+        // the window keeps its text as a draft of its own
         Err(NotSaved::Changed) => Ok(json!({ "changed": true })),
         Err(e) => Err(e.to_string()),
     }
 }
 
+// the names of the drafts there are. Core's saves list none: what waits to be
+// sent, and what storage has. This function alone knows that
+fn names(d: &Device) -> Result<BTreeSet<String>, String> {
+    let mut names: BTreeSet<String> = saves(d).waiting().into_iter().filter_map(|w| w.name).collect();
+    names.extend(d.read_copy()?.list().into_iter().map(|l| l.path));
+    names.retain(|n| n.strip_prefix(NAMES).is_some_and(|id| hex_of(id, 32).is_ok()));
+    Ok(names)
+}
+
+// every text of a draft, the one that is the draft first; one that cannot be
+// read now is left for a later look
+fn texts(s: &Saves, name: &str) -> Vec<(Draft, Stamp, u64)> {
+    let Ok(Some(read)) = s.read(name) else { return vec![] };
+    let first = decode(&read.bytes).map(|t| {
+        let at = t.at;
+        (t, read.stamp, at)
+    });
+    let others = read.others.iter().filter_map(|o| Some((decode(&s.read_other(name, o.stamp).ok()?)?, o.stamp, o.at)));
+    first.into_iter().chain(others).collect()
+}
+
 /// Every draft, the newest first
 pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
-    let s = saves(&d.dir);
-    let all = d.with_client(|c| {
-        let mut all = Vec::new();
-        for name in s.names(c, NAMES)? {
-            // one that cannot be read now is left for a later look
-            if let Ok(texts) = s.peek(c, &name) {
-                all.push((name, texts));
-            }
-        }
-        Ok(all)
-    })?;
+    let s = saves(d);
     let mut rows = Vec::new();
-    for (name, texts) in all {
-        let Some((text, stamp)) = texts.first() else { continue };
-        let Some(t) = decode(text).filter(|t| !empty(t) || texts.len() > 1) else { continue };
-        let at = stamp.values().max().copied().unwrap_or(0) / 1000;
-        rows.push((at, json!({
+    for name in names(d)? {
+        let all = texts(&s, &name);
+        let Some((t, _, _)) = all.first() else { continue };
+        if empty(&t.text) && all.len() == 1 {
+            continue;
+        }
+        rows.push((t.at, json!({
             "id": name.strip_prefix(NAMES).unwrap_or_default(),
-            "to": t.to, "subject": t.subject, "at": at, "files": t.files.len(), "versions": texts.len(),
+            "to": t.text.to, "subject": t.text.subject, "at": t.at, "files": t.text.files.len(), "versions": all.len(),
         })));
     }
     rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
@@ -92,23 +120,24 @@ pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
 }
 
 // a text as the window shows it
-fn shown(text: &str, stamp: &Stamp) -> Result<Value, String> {
-    let t = decode(text).ok_or("this draft cannot be read by this version")?;
-    Ok(json!({ "to": t.to, "subject": t.subject, "body": t.body, "files": t.files, "stamp": stamp }))
+fn shown(t: &DraftText, stamp: Stamp) -> Value {
+    json!({ "to": t.to, "subject": t.subject, "body": t.body, "files": t.files, "stamp": stamp.to_string() })
 }
 
 /// The draft as the window opens it, another device's text beside it; none
 /// once it was sent or discarded
 pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
     let name = name_of(id)?;
-    let Some(read) = d.with_client(|c| saves(&d.dir).read(c, &name))? else { return Ok(Value::Null) };
-    let mut out = shown(&read.text, &read.stamp)?;
+    let s = saves(d);
+    let Some(read) = s.read(&name)? else { return Ok(Value::Null) };
+    let unread = || "this draft cannot be read by this version".to_string();
+    let mut out = shown(&decode(&read.bytes).ok_or_else(unread)?.text, read.stamp);
     out["id"] = id.into();
     out["others"] = read
         .others
         .iter()
         .map(|o| {
-            let mut v = shown(&o.text, &o.stamp)?;
+            let mut v = shown(&decode(&s.read_other(&name, o.stamp)?).ok_or_else(unread)?.text, o.stamp);
             v["at"] = o.at.into();
             Ok(v)
         })
@@ -119,22 +148,18 @@ pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
 
 /// Sent, discarded or one version let go, everywhere: what `stamp` stands
 /// for; a newer save stays
-pub(crate) fn remove(d: &Device, id: &str, stamp: &Stamp) -> Result<(), String> {
+pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
     let name = name_of(id)?;
-    let s = saves(&d.dir);
-    let files = |c: &Client, n: &str| -> Result<Vec<String>, String> { Ok(s.peek(c, n)?.iter().filter_map(|(t, _)| decode(t)).flat_map(|t| t.files).map(|f| f.hash).collect()) };
-    let gone: BTreeSet<String> = d.with_client(|c| {
-        let had = files(c, &name)?;
-        s.remove(c, &name, stamp)?;
-        // its files go too, unless another draft has them
-        let mut kept = BTreeSet::new();
-        for n in s.names(c, NAMES)? {
-            kept.extend(files(c, &n)?);
-        }
-        Ok(had.into_iter().filter(|h| !kept.contains(h)).collect())
-    })?;
-    for hash in gone {
-        let _ = std::fs::remove_file(local_file(&d.dir, &hash));
+    let s = saves(d);
+    let files = |n: &str| texts(&s, n).into_iter().flat_map(|t| t.0.text.files).map(|f| f.hash);
+    let had: BTreeSet<String> = files(&name).collect();
+    s.remove(&name, stamp_of(stamp)?).map_err(|e| e.to_string())?;
+    if had.is_empty() {
+        return Ok(());
+    }
+    // its files go too, unless a draft still names them
+    let kept: BTreeSet<String> = names(d)?.iter().flat_map(|n| files(n)).collect();
+    for hash in had.difference(&kept).filter(|h| hex_of(h, 64).is_ok()) {
         let stored = format!("{STORED}{hash}");
         if d.file_exists(&stored)? {
             d.with_client_mut(|c| c.delete(&stored).map(drop).map_err(|e| e.to_string()))?;
@@ -143,28 +168,30 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &Stamp) -> Result<(), String> 
     Ok(())
 }
 
-/// A picked file kept on this device, for a draft to name
+// Core's saves take 1 MB and no files: these two functions alone keep a
+// draft's attached files
+
+/// A picked file kept in storage, for a draft to name
 pub(crate) fn keep_file(d: &Device, name: &str, bytes: &[u8]) -> Result<DraftFile, String> {
     let hash = blake3::hash(bytes).to_hex().to_string();
-    let key = d.with_client(|c| Ok(c.device_key()))?;
-    let sealed = seal_to(&key.seal_public(), bytes).map_err(|e| e.to_string())?;
-    write_whole(&local_file(&d.dir, &hash), &sealed).map_err(|e| NotSaved::from(e).to_string())?;
+    let stored = format!("{STORED}{hash}");
+    if !d.file_exists(&stored)? {
+        d.with_client_mut(|c| {
+            c.put(&stored, bytes).map_err(|e| e.to_string())?;
+            c.save().map_err(|e| e.to_string())
+        })?;
+    }
     let name = message::safe_file_name(name);
     Ok(DraftFile { mime: message::mime_for(&name).into(), size: bytes.len() as u64, name, hash })
 }
 
-/// An attached file's bytes, from this device or storage
+/// An attached file's bytes
 fn bytes_of(d: &Device, hash: &str) -> Result<Vec<u8>, String> {
     let hash = hex_of(hash, 64)?;
-    let file = local_file(&d.dir, hash);
-    let key = d.with_client(|c| Ok(c.device_key()))?;
-    let bytes = match std::fs::read(&file).ok().and_then(|b| key.unseal(&b).ok()) {
-        Some(b) => b,
-        None => d.get_file(&format!("{STORED}{hash}")).map_err(|e| {
-            eprintln!("mail: an attached file is not here: {e}");
-            "an attached file has not reached this device yet".to_string()
-        })?,
-    };
+    let bytes = d.get_file(&format!("{STORED}{hash}")).map_err(|e| {
+        eprintln!("mail: an attached file is not here: {e}");
+        "an attached file has not reached this device yet".to_string()
+    })?;
     (blake3::hash(&bytes).to_hex().as_str() == hash).then_some(bytes).ok_or_else(|| "an attached file was changed".to_string())
 }
 
@@ -179,35 +206,12 @@ pub(crate) fn attached(d: &Device, files: &[DraftFile]) -> Result<Vec<Attached>,
         .collect()
 }
 
-/// What this device saved goes to storage, and what others saved comes in
-pub(crate) fn push(app: &Path, c: &mut Client) -> Result<(), String> {
-    crate::saves::keep_keys(app, c);
-    let s = saves(app);
-    // the files first: a draft names none that is not there
-    let key = c.device_key();
-    let mut put = false;
-    for hash in s.texts_here(c).iter().filter_map(|t| decode(t)).flat_map(|t| t.files).map(|f| f.hash) {
-        let stored = format!("{STORED}{hash}");
-        if hex_of(&hash, 64).is_err() || c.resolve(&stored).is_ok() {
-            continue;
-        }
-        let Some(bytes) = std::fs::read(local_file(app, &hash)).ok().and_then(|b| key.unseal(&b).ok()) else { continue };
-        c.put(&stored, &bytes).map_err(|e| e.to_string())?;
-        put = true;
-    }
-    if put {
-        c.save().map_err(|e| e.to_string())?;
-    }
-    s.push(c)
-}
-
 /// The draft the window has open, and where in it: opened again after a lock
 /// or a restart. None once the person leaves it
 pub(crate) fn keep_open(app: &Path, open: Option<&Value>) -> Result<(), String> {
-    let file = app.join("saves").join("mail-open.json");
     match open {
-        Some(v) => write_whole(&file, v.to_string().as_bytes()).map_err(|e| NotSaved::from(e).to_string()),
-        None => match std::fs::remove_file(file) {
+        Some(v) => atomic_write(app, OPEN, v.to_string().as_bytes(), None).map_err(|e| e.to_string()),
+        None => match std::fs::remove_file(app.join(OPEN)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
             _ => Ok(()),
         },
@@ -215,8 +219,8 @@ pub(crate) fn keep_open(app: &Path, open: Option<&Value>) -> Result<(), String> 
 }
 
 pub(crate) fn last_open(app: &Path) -> Value {
-    std::fs::read(app.join("saves").join("mail-open.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(Value::Null)
+    std::fs::read(app.join(OPEN)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
 }
+
+#[cfg(test)]
+mod tests;

@@ -483,12 +483,11 @@ pub enum Mail {
     Drafts,
     DraftOpen { id: String },
     /// kept on this device before the answer: works locked and offline
-    /// `on` is what of it the window had when this was typed (none: new)
-    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<std::collections::BTreeMap<String, u64>> },
+    /// `on` is what of it the window had when this was typed (none: new);
+    /// `now` when the screen goes (left, hidden, locking), with no pause
+    DraftSave { id: String, text: DraftText, #[serde(default)] on: Option<String>, #[serde(default)] now: bool },
     /// discarded: what `stamp` stands for, on every device
     DraftRemove { draft: DraftRef },
-    /// what was saved, on to the other devices
-    DraftPush,
     /// the draft the window has open (and where in it), or none
     DraftKeepOpen { open: Option<serde_json::Value> },
     DraftLastOpen,
@@ -526,7 +525,7 @@ pub struct DraftFile {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct DraftRef {
     pub id: String,
-    pub stamp: std::collections::BTreeMap<String, u64>,
+    pub stamp: String,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -723,7 +722,7 @@ mod tests {
         let s: Mail = serde_json::from_str(r#"{"do":"save","id":"x","index":2}"#).unwrap();
         assert_eq!(s, Mail::Save { id: "x".into(), index: 2 });
         // the window names no file: attaching takes nothing but the request
-        assert_eq!(serde_json::from_str::<Mail>(r#"{"do":"attach"}"#).unwrap(), Mail::Attach);
+        assert_eq!(serde_json::from_str::<Mail>(r#"{"do":"attach"}"#).unwrap(), Mail::Attach { files: vec![] });
         let o: Mail = serde_json::from_str(r#"{"do":"openLink","id":"x","index":0}"#).unwrap();
         assert_eq!(o, Mail::OpenLink { id: "x".into(), index: 0 });
         let i: Admin = serde_json::from_str(r#"{"do":"invite","email":"a@b.c"}"#).unwrap();

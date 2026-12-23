@@ -286,7 +286,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     // written as a draft, then sent: the draft goes with the message
     let draft_id = "0123456789abcdef0123456789abcdef".to_string();
     let text = DraftText { to: "bob".into(), subject: "Der Bericht für dich".into(), body: "attached".into(), files: attached.clone() };
-    let saved = ann.mail(&Mail::DraftSave { id: draft_id.clone(), text: text.clone(), on: None }).unwrap();
+    let saved = ann.mail(&Mail::DraftSave { id: draft_id.clone(), text: text.clone(), on: None, now: true }).unwrap();
     assert_eq!(ann.mail(&Mail::Drafts).unwrap()[0]["files"], 2);
     let stamp = serde_json::from_value(saved["stamp"].clone()).unwrap();
     ann.mail(&Mail::Send { to: text.to, subject: text.subject, body: text.body, confirm: None, files: attached, draft: Some(DraftRef { id: draft_id.clone(), stamp }) })
@@ -666,7 +666,7 @@ fn a_draft_is_saved_while_locked_and_is_there_after_the_unlock() {
     let (ann, _) = &w.member("ann");
     let id = "00112233445566778899aabbccddeeff".to_string();
     let text = |body: &str| DraftText { to: "bob".into(), body: body.into(), ..DraftText::default() };
-    let save = |body: &str, on: Value| ann.mail(&Mail::DraftSave { id: id.clone(), text: text(body), on: serde_json::from_value(on).unwrap() }).unwrap();
+    let save = |body: &str, on: Value| ann.mail(&Mail::DraftSave { id: id.clone(), text: text(body), on: serde_json::from_value(on).unwrap(), now: true }).unwrap();
     let first = save("half a sen", Value::Null);
     ann.mail(&Mail::DraftKeepOpen { open: Some(json!({ "id": id, "field": "body", "at": 10 })) }).unwrap();
     ann.lock(Why::Asked);

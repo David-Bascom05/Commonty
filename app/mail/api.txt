@@ -36,32 +36,3 @@ crate::mail: pub trait MailExt :: fn send_plain(&self, to: &str, subject: &str, 
 crate::mail: pub trait MailExt :: fn take_in_mail(&self) -> Result<usize, String>
 crate::mail: pub trait MailExt :: fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String>
 crate::prelude: pub use crate::mail::MailExt
-crate::saves: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Other
-crate::saves: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Other :: pub at: u64
-crate::saves: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Other :: pub stamp: Stamp
-crate::saves: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Other :: pub text: String
-crate::saves: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Text
-crate::saves: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Text :: pub others: Vec<Other>
-crate::saves: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Text :: pub stamp: Stamp
-crate::saves: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Text :: pub text: String
-crate::saves: #[derive(Debug, PartialEq, Eq)] pub enum NotSaved
-crate::saves: #[derive(Debug, PartialEq, Eq)] pub enum NotSaved :: Changed
-crate::saves: #[derive(Debug, PartialEq, Eq)] pub enum NotSaved :: DiskFull
-crate::saves: #[derive(Debug, PartialEq, Eq)] pub enum NotSaved :: NeverUnlocked
-crate::saves: #[derive(Debug, PartialEq, Eq)] pub enum NotSaved :: Refused(String)
-crate::saves: #[derive(Debug, PartialEq, Eq)] pub enum NotSaved :: TooLarge
-crate::saves: impl From<std::io::Error> for NotSaved
-crate::saves: impl Mergeable for Record
-crate::saves: impl Record
-crate::saves: impl Saves
-crate::saves: impl Saves :: pub fn names(&self, c: &Client, prefix: &str) -> Result<Vec<String>, String>
-crate::saves: impl Saves :: pub fn new(app: &Path, service: &'static str) -> Saves
-crate::saves: impl Saves :: pub fn peek(&self, c: &Client, name: &str) -> Result<Vec<(String, Stamp)>, String>
-crate::saves: impl Saves :: pub fn push(&self, c: &mut Client) -> Result<(), String>
-crate::saves: impl Saves :: pub fn read(&self, c: &Client, name: &str) -> Result<Option<Text>, String>
-crate::saves: impl Saves :: pub fn remove(&self, c: &Client, name: &str, upto: &Stamp) -> Result<(), String>
-crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<&Stamp>) -> Result<Stamp, NotSaved>
-crate::saves: impl Saves :: pub fn texts_here(&self, c: &Client) -> Vec<String>
-crate::saves: impl std::fmt::Display for NotSaved
-crate::saves: pub const MOST: usize
-crate::saves: pub type Stamp = BTreeMap<String, u64>

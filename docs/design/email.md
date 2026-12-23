@@ -124,10 +124,12 @@ the other is shown beside it until the person deletes it or opens it as a
 draft of its own. Sending or discarding takes away only what was seen: text
 typed elsewhere since stays.
 
-The saving itself takes the shape of core's `saves` call (save, read, remove),
-in one module (`app/mail/src/saves.rs`) until that call replaces it.
+Saving is core's one way to save (`device.saves("mail")`, layers.md), which
+takes no files: an attached file goes into storage when it is picked
+(`mail/drafts-files/<hash>`), and goes when no draft names it. While a save
+fails, the screen says so and tries again until it is saved.
 
-Threats, each with a test (`app/mail/src/saves/tests.rs`,
+Threats, each with a test (`app/mail/src/drafts/tests.rs`,
 `app/mail/src/e2e_mail.rs`):
 
 - the app locks while the person types: the last words are saved, and there

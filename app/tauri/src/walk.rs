@@ -670,7 +670,7 @@ fn mail(action: Value) -> Result<Value, String> {
         "draftOpen" => Ok(drafts().iter().find(|(id, _)| action["id"] == id.as_str()).map_or(Value::Null, |(id, text)| {
             let mut v = text.clone();
             v["id"] = json!(id);
-            v["stamp"] = json!({ "walk.0": 1 });
+            v["stamp"] = json!("1");
             v["others"] = json!([]);
             v
         })),
@@ -679,7 +679,7 @@ fn mail(action: Value) -> Result<Value, String> {
             let mut all = drafts();
             all.retain(|(i, _)| *i != id);
             all.push((id, action["text"].clone()));
-            Ok(json!({ "stamp": { "walk.0": 1 } }))
+            Ok(json!({ "stamp": "1" }))
         }
         "draftRemove" => {
             drafts().retain(|(id, _)| action["draft"]["id"] != id.as_str());
