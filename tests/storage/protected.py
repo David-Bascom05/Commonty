@@ -3,6 +3,13 @@
 # home gone the policy holds: a new device sees the boxes' latch, reads
 # everything, and a save waits for a protected commit instead of landing
 # best effort.
+#
+# How the three homes are known here: from the owner's pins (protect-home, in
+# device below) and nothing else. The Worker signs regions only, and these
+# boxes are in three networks that meet only through the relay, so no box ever
+# sees another directly and all three are in the shared unknown home
+# (docs/design/addresses.md, Homes). Protection counts the pins, which
+# override whatever is observed.
 import json
 from typing import Any, cast
 
@@ -58,8 +65,10 @@ cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connec
 
 with subtest("a recovered account with no latch on any box is best effort"):
     device("/root/.local/share/commonty-storage")
+    # each box up, in the region the Worker signed, and in no home it named
+    lines = "\\|".join(f"box {n} ({pinned[b['home']]} / unknown): up" for n, b in boxes.items())
     laptop.wait_until_succeeds(
-        "commonty-storage status 2>&1 | tee /dev/stderr | grep -c 'box [ab][12] ([^/]* / worker:.*): up' | grep -qx 3",
+        f"commonty-storage status 2>&1 | tee /dev/stderr | grep -c '{lines}' | grep -qx 3",
         timeout=120,
     )
     assert "BEST EFFORT" in laptop.succeed("commonty-storage status")
