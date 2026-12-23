@@ -80,6 +80,7 @@ let
     ./git/build.rs
     ./computers/build.rs
     ./games/build.rs
+    ./passwords/build.rs
     ./updater/build.rs
     ./tauri/tauri.conf.json
     ./tauri/capabilities
@@ -91,6 +92,8 @@ let
     ../fleet/fleet.json
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
+    # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
+    ../core/passwords/pages
     # the Ente fixtures the Photos import's end-to-end test reads
     ../core/photos/import/tests
   ];
