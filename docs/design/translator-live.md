@@ -34,7 +34,10 @@ repository; taking either in is David's decision. Part of the live translator
   off by itself. Ten minutes of the talk, live on a laptop: 204 pieces became
   118, those under 5 characters 69 became 5, and the translation went from
   COMET 66.8 to 70.6 (+3.8, 95% range +1.9 to +6.1) and BLEU 19.2 to 23.5, for
-  20 ms more delay. Before this, half the hearing errors had not made the
+  20 ms more delay. On the phone the same: 201 pieces became 116, COMET 66.5
+  became 70.8 (+4.2, +2.5 to +6.2); a word's translation is solid 1.01 s after
+  it is written instead of 0.95 s, 1.83 s instead of 1.52 s for the slowest
+  tenth. Before this, half the hearing errors had not made the
   translation any better (COMET 66.0 with the sound cut and uncut). The
   yardstick is the same translator's work on whole sentences of the true
   transcript, not a person's.
@@ -63,6 +66,9 @@ computing free; the delay is a word said to its translation solid:
   shows 0.11 s after it is written instead of 0.59 s on a laptop. It learned
   from single sentences. The yardstick here is today's model's own work, which
   favours today's rule by an unknown part.
+- A second one, rewarded for longer and without AliMeeting, is no better: into
+  English 81.8 and 3.15 at 1.00 s, on the talk COMET 61.8. While it was
+  rewarded it learned to speak earlier, not better.
 - **AliMeeting is not needed for it.** Trained without it, before the reward
   stage: 82.2 at 1.17 s against 80.6 at 1.02 s, and 87.5 against 87.2 at
   1.61 s.
@@ -93,7 +99,9 @@ laptop GPU with the same layout):
   which its file is smaller. On 60 sentences each way it costs little or
   nothing (whole sentences: COMET 86.7 against 86.5 into English, 90.2 against
   90.3 into Mandarin; MetricX, lower is better, 1.49 against 1.46 and 1.30
-  against 1.27; live, 1.97 against 1.84 and 2.50 against 2.22).
+  against 1.27; live, 1.97 against 1.84 and 2.50 against 2.22). Ten minutes of
+  talk live on the phone: COMET 70.9 against 70.8, a step 308 ms instead of
+  348, solid after 0.95 s instead of 1.01 s.
 - There is no draft model to leave out: the draft is the last translation. A
   context of 256 tokens saves 48 MB.
 - Weights read from the mapped file instead of a copy: the phone's driver
