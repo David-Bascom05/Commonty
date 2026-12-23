@@ -507,7 +507,10 @@ corrected statement.
    (`unordered_keeps_lose_piece`). The fix: a copy only gives way to a higher place. Then the
    highest copy never goes but by a failure, whatever is signed or replayed (`keeps_copy`).
    The cost: which of two copies stays is decided by place number, not age, and a copy above
-   the one the owner keeps waits for the next record.
+   the one the owner keeps waits for the next record. No record frees it
+   while the owner keeps to the lower copy it kept before (client.rs,
+   `sign_keep`), as it does with no device syncing while the lower box was
+   away: both copies stay, a known fault (docs/design/storage.md).
 
 11. **Resolved (security review, 2026-12-03).** A box that missed a revoke could take a link
    the revoked device signed off the old head, and then refuse the revoke. Boxes take a chain

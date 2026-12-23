@@ -386,12 +386,51 @@ test('a box of 0.46 is not held to the budget it does not know, up to its own ca
   assert.ok(RELAY_OLD.minute > 10 * RELAY_FROM.minute);
   for (let i = 0; i < RELAY_OLD.minute; i += 1) assert.equal(relayCountOld(env, 'old', t), null);
   assert.equal(relayCountOld(env, 'old', t).status, 429);
-  const mailbox = env.MAILBOX.get('cc'.repeat(32));
-  const frame = () => mailbox.fetch('https://mailbox/send', { method: 'POST', headers: { 'x-commonty-relayed': 'old', 'x-commonty-relay-from': 'older' }, body: new Uint8Array(8) });
+  const mailbox = env.MAILBOX.get(boxA.pub);
+  const { frame } = await sealRequest({ op: OP.list, name: `o/${owner.pub}/stripes/`, to: unhex(boxA.pub) }, boxB.sign, unhex(boxB.pub));
   later(60 - (now() % 60));
   const said = [];
-  for (let i = 0; i <= RELAY_OLD.minute; i += 1) said.push((await frame()).status);
-  assert.deepEqual([said.filter((x) => x === 502).length, said.at(-1)], [RELAY_OLD.minute, 429], 'let through to a box not connected, then refused');
+  for (let i = 0; i <= RELAY_OLD.minute; i += 1) {
+    said.push((await mailbox.fetch('https://mailbox/send', { method: 'POST', headers: { 'x-commonty-relayed': 'old', 'x-commonty-relay-from': 'older' }, body: frame })).status);
+  }
+  assert.deepEqual([said.filter((x) => x === 200).length, said.at(-1)], [RELAY_OLD.minute, 429], 'at the mailbox too');
+});
+
+// Of the relay frames of boxes of 0.46 in storage-mixed, 96 in 100 went to the
+// box that was off: they spend nothing of what reaches the boxes that are up,
+// and ask its mailbox once in a few seconds
+test('frames of a box of 0.46 to a box that is off are answered from memory and not counted', async () => {
+  const { RELAY_OFF, RELAY_OFF_ASKS, RELAY_OFF_LONG, RELAY_OLD, relayOff, relayCountsFor } = await import('./worker.js');
+  const { env, send } = await olderBoxes();
+  const mailbox = env.MAILBOX.get(boxA.pub);
+  const real = mailbox.fetch;
+  let asked = 0;
+  let off = true;
+  mailbox.fetch = async (url, init) => {
+    asked += 1;
+    return off ? new Response('that box is not connected', { status: 502 }) : real(url, init);
+  };
+  later(60 - (now() % 60));
+  for (let i = 0; i < 2 * RELAY_OLD.minute; i += 1) assert.equal(await send(boxB), 502);
+  assert.equal(asked, 1, 'one ask in RELAY_OFF seconds');
+  // back: seen within RELAY_OFF, and the whole minute's caps are there
+  off = false;
+  assert.equal(await send(boxB), 502);
+  later(RELAY_OFF);
+  for (let i = 0; i < RELAY_OLD.minute; i += 1) assert.equal(await send(boxB), 200, `frame ${i}`);
+  assert.equal(await send(boxB), 429);
+  // off all day: asked less often past the day's count
+  const holds = relayCountsFor(env).off;
+  for (let i = 0; i < RELAY_OFF_ASKS; i += 1) relayOff(holds, 'x', now());
+  assert.equal(holds.get('x').until - now(), RELAY_OFF);
+  relayOff(holds, 'x', now());
+  assert.equal(holds.get('x').until - now(), RELAY_OFF_LONG);
+  // the mailbox itself counts none of them either
+  const empty = env.MAILBOX.get('cc'.repeat(32));
+  for (let i = 0; i <= RELAY_OLD.minute; i += 1) {
+    const r = await empty.fetch('https://mailbox/send', { method: 'POST', headers: { 'x-commonty-relayed': 'old', 'x-commonty-relay-from': 'older' }, body: new Uint8Array(8) });
+    assert.equal(r.status, 502);
+  }
 });
 
 const REPORT = { stripes: 0, rebuilt: 0, removed: 0, bad_pieces: 0, waiting: 0, stuck: 0, no_room: 0, lease_refused: 0 };

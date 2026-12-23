@@ -1088,7 +1088,9 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   decided by box number, not age. Known fault: if no device synced while the
   box was away and the rebuilt copy is on the higher box, both stay, and in a
   fleet with no box to spare the next box lost finds no room for its piece
-  until it is back (`storage-mixed` names it).
+  until it is back (`storage-mixed` names it). The same if a device that
+  reaches only boxes with an old record signs the old choice under the newest
+  record's number. No piece is lost by either.
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
   boxes to prove they hold random pieces, grants the repair leases, and raises

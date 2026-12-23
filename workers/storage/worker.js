@@ -1088,6 +1088,7 @@ export class Mailbox {
       // service's own spot checks are paced by their alarm): the box's relay
       // budget first, before the frame is read or sent on
       const counted = request.headers.get(RELAYED_HEADER);
+      if (counted === 'old' && !this.ctx.getWebSockets().length) return this.send(new Uint8Array());
       if (counted) {
         const from = request.headers.get(RELAY_FROM_HEADER) ?? '';
         const reserved = request.headers.get(RELAY_CLASS_HEADER) === 'reserved';
@@ -2727,6 +2728,15 @@ export const RELAY_QUIET_FROM = { minute: 2, day: 30 };
 // with the code for 0.46
 export const RELAY_OLD = { minute: 300, day: 10000 };
 export const RELAY_OLD_WARN = 7 * 86400;
+// Most of what such a box sends goes to a box that is off, a frame for each
+// piece it held, every round: those are not counted above, or they would
+// spend what it needs to reach the boxes that are up. The mailbox says it has
+// no box, and the Worker answers so itself for RELAY_OFF seconds, short, as
+// a box that just came back looks off meanwhile. A mailbox asked in vain more
+// than RELAY_OFF_ASKS times a day is asked once in RELAY_OFF_LONG
+export const RELAY_OFF = 5;
+export const RELAY_OFF_LONG = 60;
+export const RELAY_OFF_ASKS = 2000;
 export const RELAY_SAVE_EVERY = 10;
 export const BUDGET_HEADER = 'x-commonty-budget';
 export const URGENT_HEADER = 'x-commonty-urgent';
@@ -2812,7 +2822,7 @@ const relayCounts = new WeakMap();
 export function relayCountsFor(env) {
   let c = relayCounts.get(env);
   if (!c) {
-    c = { senders: new Map(), holds: new Map() };
+    c = { senders: new Map(), holds: new Map(), off: new Map() };
     relayCounts.set(env, c);
   }
   return c;
@@ -2890,6 +2900,24 @@ async function reservedSender(env, from) {
 export function relayCount(env, from, quiet, t = now()) {
   const wait = relayTake(relayCountsFor(env).senders, `${quiet ? 'quiet:' : ''}${from}`, scaled(env, quiet ? RELAY_QUIET_FROM : RELAY_FROM), t);
   return wait > 0 ? budgetRefusal(wait, 'your relay budget is spent', quiet) : null;
+}
+
+// a frame to a box that is off, given back to the caps of its sender
+function relayUncountOld(env, from) {
+  const c = relayCountsFor(env).senders.get(`old:${from}`);
+  if (c) {
+    c.nm = Math.max(0, c.nm - 1);
+    c.nd = Math.max(0, c.nd - 1);
+  }
+}
+
+// a box whose mailbox had no socket: answered for from here a while. Boxes
+// of the fleet only (sending), so one entry a box
+export function relayOff(off, box, t = now()) {
+  const d = Math.floor(t / 86400);
+  const was = off.get(box);
+  const asked = was?.d === d ? was.asked + 1 : 1;
+  off.set(box, { d, asked, until: t + (asked > RELAY_OFF_ASKS ? RELAY_OFF_LONG : RELAY_OFF) });
 }
 
 // when boxes of 0.46 stop having caps of their own, in seconds: past already
@@ -3252,6 +3280,8 @@ export default {
         if (!(await knownSender(env, peeked.from))) return text(403, 'not a signed request for a box of the fleet');
         const old = mayBeOld && t < oldUntil(env) && Object.hasOwn(await fleetBoxes(env, peeked.from), peeked.from);
         if (gated && !old) return gated;
+        const off = relayCountsFor(env).off;
+        if (old && (off.get(box)?.until ?? 0) > t) return text(502, 'that box is not connected');
         const over = old ? relayCountOld(env, peeked.from, t) : relayCount(env, peeked.from, quiet, t);
         if (over) return over;
         const reserved = await reservedSender(env, peeked.from);
@@ -3264,6 +3294,10 @@ export default {
           [RELAY_CLASS_HEADER]: reserved ? 'reserved' : 'member',
         };
         const answer = await object(env.MAILBOX, box).fetch('https://mailbox/send', { method: 'POST', headers, body: frame });
+        if (old && answer.status === 502) {
+          relayUncountOld(env, peeked.from);
+          relayOff(off, box, t);
+        }
         if (answer.status === 429 && answer.headers.get(SPENT_HEADER) === 'box') relayHold(relayCountsFor(env).holds, box, t + (Number(answer.headers.get('retry-after')) || 60), t);
         return withBudget(answer, quiet);
       }

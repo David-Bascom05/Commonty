@@ -209,9 +209,21 @@ A box of 0.46 knows no budget, and takes a refusal for a lost piece, which it
 rebuilds at once and asks about again: held to these caps it would rebuild
 what nobody lost, round after round. So a box of the fleet that says nothing
 of urgency, as every later sender does, has a cap of its own. This gives up
-part of what the caps were made for: such a box on a bad day (2026-12-20) can
-spend 10,000 requests, a tenth of the free plan's day, and three of them
-nearly a third. A box that once knew the budget and keeps silent now gets the
+part of what the caps were made for. The caps bound the Durable Object
+requests: 10,000 a day for such a box, a tenth of the free plan's day, and
+three of them nearly a third. They do not bound its Worker requests, since a
+refused frame is one too and 0.46 sends on: a round asks about every stripe,
+so with a box off, or one reached only through the relay, a box of 0.46 with
+a thousand stripes can spend the plan's day of Worker requests in hours, as
+the live fleet of 0.46 can today. Only updating it ends that.
+
+Most such frames go to a box that is off (96 in 100 in `storage-mixed`). They
+are not counted against the 10,000: the Worker answers for a box that is off
+from its own memory, for 5 seconds after asking its mailbox, and for a minute
+once it asked 2,000 times in a day (`RELAY_OFF`). For so long a box that came
+back still looks off to boxes of 0.46.
+
+A box that once knew the budget and keeps silent now gets the
 same, as boxes go back to 0.46 by themselves when an update fails. It ends for
 all at `RELAY_OLD_UNTIL` (fleet/workers.json): from a week before it, a mail
 each day names the boxes that do not know the budget, and after it any box
