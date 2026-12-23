@@ -7,7 +7,7 @@
 //!
 //! A record is its box's own word, so a box passing on another's can only
 //! withhold it or pass an older one: the newest that checks out wins.
-use crate::arbiter::{addr_ok, addrs_message, relay_message, relay_ok, FleetBox, RelayRecord, RELAY_FRESH};
+use crate::arbiter::{addr_ok, addrs_message, addrs_shape, relay_message, relay_ok, FleetBox, RelayRecord, RELAY_FRESH};
 use crate::wire::{hex, now, Key};
 use commonty_transport::RelaySpec;
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -42,7 +42,8 @@ pub fn vouch_message(key: &Key, spec: &str, at: u64) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
     pub key: Key,
-    // where it answers directly; none in what a guest is told
+    // where it answers directly, whole as it signed it, to hand on; none in
+    // what a guest is told. To be used, only what `reachable` gives
     pub addrs: Vec<String>,
     pub addrs_at: u64,
     pub addrs_sig: Option<[u8; 64]>,
@@ -123,7 +124,7 @@ impl Record {
         let key: Key = unhex(v["key"].as_str()?)?.try_into().ok()?;
         let direct = (|| {
             let addrs: Vec<String> = v["addrs"].as_array()?.iter().map(|a| a.as_str().map(str::to_string)).collect::<Option<_>>()?;
-            if addrs.len() > 4 || !addrs.iter().all(|a| addr_ok(a)) {
+            if !addrs_shape(&addrs) || !(addrs.is_empty() || addrs.iter().any(|a| addr_ok(a))) {
                 return None;
             }
             let at = v["addrs_at"].as_u64()?;
@@ -159,6 +160,11 @@ impl Record {
             None => (Vec::new(), 0, None),
         };
         Some(Record { key, addrs, addrs_at, addrs_sig, relay })
+    }
+
+    // its addresses this node takes, which alone it may dial
+    pub fn reachable(&self) -> Vec<String> {
+        self.addrs.iter().filter(|a| addr_ok(a)).cloned().collect()
     }
 
     // the relay as the boxes list used to carry it
@@ -269,7 +275,7 @@ impl Book {
         for b in boxes {
             if let Some(r) = self.records.get(&b.key).and_then(|r| r.current(t)) {
                 if r.addrs_sig.is_some() {
-                    b.addrs = r.addrs.clone();
+                    b.addrs = r.reachable();
                 }
                 if r.relay.is_some() {
                     b.relay = r.relay_record();
@@ -396,6 +402,39 @@ mod tests {
         let guest = book.for_guest().to_json();
         let r = Record::from_json(&guest["records"][0], &wk, t).unwrap();
         assert!(r.addrs.is_empty() && r.relay.is_some());
+    }
+
+    // An address this node does not take (a test network's, 2026-12-23) says
+    // nothing of the others the box signed: those are used, that one never,
+    // and the list is handed on whole, as signed
+    #[test]
+    fn threat_one_odd_address_neither_cuts_a_box_off_nor_is_dialed() {
+        let worker = SigningKey::from_bytes(&[1; 32]);
+        let wk = worker.verifying_key().to_bytes();
+        let boxk = SigningKey::from_bytes(&[2; 32]);
+        let key = boxk.verifying_key().to_bytes();
+        let t = now();
+        let odd = ["http://10.1.0.11:7480", "http://[2001:db8:1::1]:7480", "http://127.0.0.1:7480", "udp://10.1.0.11:7481"];
+        let mut book = Book::default();
+        book.take(Record::from_json(&record(&boxk, &worker, t, &odd, None), &wk, t).unwrap());
+        // passed on twice, it still checks out
+        for _ in 0..2 {
+            book = Book::parse(&serde_json::to_vec(&book.to_json()).unwrap(), &wk);
+        }
+        assert_eq!(book.records[&key].addrs, odd);
+        let good = vec!["http://10.1.0.11:7480", "udp://10.1.0.11:7481"];
+        assert_eq!(book.records[&key].reachable(), good);
+        let mut boxes = vec![FleetBox { name: "b".into(), key, at: 1, tpm_sig: None, addrs: vec![], relay: None }];
+        book.apply(&mut boxes);
+        assert_eq!(boxes[0].addrs, good, "what repair dials");
+        // from an old Worker's list the same
+        let (legacy, _) = crate::arbiter::legacy_reach(&record(&boxk, &worker, t, &odd, None), &key);
+        assert_eq!(legacy, good);
+        // a list one signature would fit two readings of, one too long, or
+        // five: refused whole
+        for bad in [&["http://10.1.0.11:7480,http://10.1.0.12:7480"][..], &["http://10.1.0.11:7480", &"x".repeat(65)], &["http://10.1.0.11:7480"; 5]] {
+            assert!(Record::from_json(&record(&boxk, &worker, t, bad, None), &wk, t).is_none(), "{bad:?}");
+        }
     }
 
     #[test]

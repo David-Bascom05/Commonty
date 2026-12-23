@@ -299,11 +299,11 @@ fn with_book(
     let mut r = [0u8; 8];
     let _ = getrandom::getrandom(&mut r);
     let seed = u64::from_le_bytes(r);
-    order.sort_by_key(|&i| (book.records.get(&boxes[i].key).is_none_or(|x| x.addrs.is_empty()), (i as u64).wrapping_mul(seed | 1).rotate_left(17)));
+    order.sort_by_key(|&i| (book.records.get(&boxes[i].key).is_none_or(|x| x.reachable().is_empty()), (i as u64).wrapping_mul(seed | 1).rotate_left(17)));
     let mut heard = None;
     for i in order.into_iter().take(3) {
         let b = &boxes[i];
-        let addrs = book.records.get(&b.key).map(|x| x.addrs.clone()).unwrap_or_default();
+        let addrs = book.records.get(&b.key).map(|x| x.reachable()).unwrap_or_default();
         let store = commonty_storage_net::remote::RemoteStore::new(
             b.key,
             signer.clone(),

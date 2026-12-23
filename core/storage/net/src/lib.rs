@@ -6,6 +6,7 @@
 
 pub mod arbiter;
 pub mod backoff;
+pub mod book_asks;
 pub mod closed;
 pub mod compute_now;
 pub mod game;

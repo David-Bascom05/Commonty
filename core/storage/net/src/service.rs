@@ -611,19 +611,30 @@ impl Repairer {
     // already says how, else through the Cloudflare relay, sealed. Returns
     // how many records were newer.
     pub fn pull_book(&self) -> usize {
+        self.pull_book_at(now(), true)
+    }
+
+    // An hour's round of it at `t`, or between two only from the boxes whose
+    // time to be asked again has come (book_asks.rs)
+    pub fn pull_book_at(&self, t: u64, round: bool) -> usize {
         let (Some(listed), Ok(Some(worker))) = (&self.listed, self.cfg.worker_key()) else {
             return 0;
         };
         let me = self.own_key.verifying_key().to_bytes();
-        let mut others: Vec<_> = listed.boxes().into_iter().filter(|b| b.key != me).collect();
-        let mut taken = 0;
-        for _ in 0..2 {
-            if others.is_empty() {
-                break;
+        let boxes: Vec<_> = listed.boxes().into_iter().filter(|b| b.key != me).collect();
+        let keys: Vec<Key> = boxes.iter().map(|b| b.key).collect();
+        let ask = {
+            let mut asks = listed.asks();
+            if round {
+                asks.round(&keys)
+            } else {
+                asks.know(&keys, &listed.missing(&me), t);
+                asks.due(t)
             }
-            let mut r = [0u8; 8];
-            let _ = getrandom::getrandom(&mut r);
-            let b = others.swap_remove((u64::from_le_bytes(r) % others.len() as u64) as usize);
+        };
+        let mut taken = 0;
+        for key in ask {
+            let Some(b) = boxes.iter().find(|b| b.key == key) else { continue };
             let routes = routes_to(&self.cfg, self.link.is_some(), &b.key, &b.addrs);
             // first contact may go through the Cloudflare relay: urgent, as
             // the book is what takes this box's traffic off it
@@ -632,11 +643,30 @@ impl Repairer {
                 store = store.with_link(l.clone());
             }
             match crate::reach::ask(&store, &worker) {
-                Ok(book) => taken += listed.take_book(book),
-                Err(e) => eprintln!("reach book: not from {}: {e}", b.name),
+                Ok(book) => {
+                    taken += listed.take_book(book);
+                    // one whose own record does not count (its clock is days
+                    // off) is not asked every few seconds for it
+                    if listed.missing(&me).contains(&key) {
+                        listed.asks().failed(key, t);
+                    } else {
+                        listed.asks().answered(&key);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => listed.asks().held_back(key, t),
+                Err(e) => {
+                    eprintln!("reach book: not from {}: {e}", b.name);
+                    listed.asks().failed(key, t);
+                }
             }
         }
+        listed.asks().know(&keys, &listed.missing(&me), t);
         taken
+    }
+
+    // when the next box is to be asked again, if any is
+    pub fn book_next(&self) -> Option<u64> {
+        self.listed.as_ref()?.asks().next()
     }
 
     // tells the Worker which network key is this box's, once it takes it,
@@ -928,23 +958,31 @@ pub fn lan_addrs(listen: &str) -> Vec<String> {
         s.connect(to).ok()?;
         Some(s.local_addr().ok()?.ip())
     };
-    let mut out = Vec::new();
-    if let Some(IpAddr::V4(ip)) = source("0.0.0.0:0", "192.0.2.1:9") {
-        if !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() {
-            out.push(format!("http://{ip}:{port}"));
-        }
-    }
-    if let Some(IpAddr::V6(ip)) = source("[::]:0", "[2001:db8::1]:9") {
-        let link_local = (ip.segments()[0] & 0xffc0) == 0xfe80;
-        if !ip.is_loopback() && !ip.is_unspecified() && !link_local {
-            out.push(format!("http://[{ip}]:{port}"));
-        }
-    }
-    out
+    let found = [source("0.0.0.0:0", "192.0.2.1:9"), source("[::]:0", "[2001:db8::1]:9")];
+    found.into_iter().flatten().filter(|ip| others_take(*ip)).map(|ip| format!("http://{}", std::net::SocketAddr::new(ip, port))).collect()
+}
+
+// An address the others refuse is not signed: a box or app of 0.46 refuses
+// the whole list for one, the good ones too, and all it asks this box then
+// goes through the Cloudflare relay
+fn others_take(ip: std::net::IpAddr) -> bool {
+    crate::arbiter::addr_ok(&format!("http://{}", std::net::SocketAddr::new(ip, crate::arbiter::PIECE_PORT)))
 }
 
 #[cfg(test)]
 mod lan_tests {
+    // a NixOS test network's IPv6 (storage-mixed-direct, 2026-12-23)
+    #[test]
+    fn a_box_signs_no_address_the_others_refuse() {
+        let takes = |ip: &str| super::others_take(ip.parse().unwrap());
+        for good in ["192.168.1.20", "10.1.0.11", "100.64.0.9", "2a00:1450:4001:80b::1", "fd00::20"] {
+            assert!(takes(good), "{good}");
+        }
+        for bad in ["2001:db8:1::1", "192.0.2.7", "127.0.0.1", "169.254.1.1", "::1", "fe80::1", "0.0.0.0"] {
+            assert!(!takes(bad), "{bad}");
+        }
+    }
+
     #[test]
     fn a_box_names_only_addresses_on_its_port() {
         let http = vec!["http://192.168.1.20:7480".to_string()];

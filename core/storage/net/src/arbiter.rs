@@ -403,6 +403,15 @@ pub fn addr_ok(a: &str) -> bool {
     }
 }
 
+// An address list as a box may sign it: four at most, each short, none with
+// what would let one signature read as two lists. An address this node does
+// not take (addr_ok) is left out where the list is used, not a reason to
+// refuse it: one odd address (a VPN's, a carrier's, a newer release's kind)
+// cut a box off from all the others (2026-12-23)
+pub fn addrs_shape(addrs: &[String]) -> bool {
+    addrs.len() <= 4 && addrs.iter().all(|a| !a.is_empty() && a.len() <= 64 && a.bytes().all(|c| c.is_ascii_graphic() && c != b','))
+}
+
 // One of the fleet's boxes as the Worker signed it; `tpm_sig` the TPM's own
 // signature over the binding (tpm.rs), for whoever holds the box's TPM key;
 // `addrs` where it answers directly and `relay` its relay, as the box itself
@@ -471,7 +480,7 @@ pub fn legacy_reach(e: &Value, key: &Key) -> (Vec<String>, Option<RelayRecord>) 
     };
     let addrs = (|| {
         let addrs: Vec<String> = e["addrs"].as_array()?.iter().map(|a| a.as_str().map(str::to_string)).collect::<Option<_>>()?;
-        if addrs.is_empty() || addrs.len() > 4 || !addrs.iter().all(|a| addr_ok(a)) {
+        if addrs.is_empty() || !addrs_shape(&addrs) {
             return None;
         }
         let at = e["addrs_at"].as_u64()?;
@@ -480,6 +489,7 @@ pub fn legacy_reach(e: &Value, key: &Key) -> (Vec<String>, Option<RelayRecord>) 
         (now().saturating_sub(at) < crate::reach::ADDRS_FRESH && at <= now().saturating_add(crate::reach::AHEAD)).then_some(addrs)
     })()
     .unwrap_or_default();
+    let addrs = addrs.into_iter().filter(|a| addr_ok(a)).collect();
     (addrs, None)
 }
 
