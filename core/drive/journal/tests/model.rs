@@ -1305,7 +1305,7 @@ fn all_failures(seeds: u64, steps: usize, fault: Fault) -> BTreeMap<&'static str
     for (seed, cause) in found {
         let e = out.entry(cause).or_insert((0, seed, usize::MAX, String::new()));
         e.0 += 1;
-        if e.0 <= 20 {
+        if e.0 <= 5 {
             let short = shrink(ops_of(seed, steps), fault, seed, cause);
             if short.len() < e.2 {
                 (e.1, e.2, e.3) = (seed, short.len(), run(&short, fault, seed, true).map(|f| f.message).unwrap_or_default());
