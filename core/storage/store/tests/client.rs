@@ -1469,3 +1469,63 @@ fn deleted_files_still_count_against_the_allowance_while_retained() {
     assert_eq!(w.c.kept_bytes(), kept, "a deleted file's retained bytes left the count");
     assert!(w.c.put("b.bin", &data(2_000_000, 22)).is_err(), "deleting made room past the allowance");
 }
+
+// A file another device has listed but not finished sending must not stop
+// everything else from being protected: it is on its way, said as such, and
+// covered by itself once it arrives (found on a first device that never
+// reached "protected": "recovery chunk missing").
+#[test]
+fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
+    use commonty_storage::boxes::MemStore;
+    use commonty_storage::locate::box_place;
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    let t = tempfile::TempDir::new().unwrap();
+    let keys: Vec<[u8; 32]> = (1..=3u8).map(|i| [i; 32]).collect();
+    let boxes: Vec<Arc<MemStore>> = keys.iter().map(|_| Arc::new(MemStore::retaining(8 << 20))).collect();
+    let homes: BTreeMap<[u8; 32], String> = keys.iter().copied().zip(["obs:aa", "obs:bb", "obs:cc"].map(String::from)).collect();
+    let attach = |c: &mut Client| {
+        for (i, k) in keys.iter().enumerate() {
+            c.attach(box_place(k), "unknown", "unknown", &format!("box{i}"), boxes[i].clone());
+        }
+        c.set_worker_key([5; 32]).unwrap();
+        c.set_observed_homes(homes.clone()).unwrap();
+    };
+    let (mut phone, key) = Client::init(&t.path().join("phone"), "phone").unwrap();
+    attach(&mut phone);
+    phone.put("notes/a", b"one").unwrap();
+    phone.sync().unwrap();
+    assert!(phone.commit_recovery().unwrap().current_protected);
+    let mut laptop = Client::recover(&t.path().join("laptop"), "laptop", &key).unwrap();
+    attach(&mut laptop);
+    laptop.sync().unwrap();
+    // a file too big for the boxes: listed, its pieces never there
+    let mut noise = vec![0u8; 48 << 20];
+    blake3::Hasher::new().update(b"noise").finalize_xof().fill(&mut noise);
+    laptop.put("films/big", &noise).unwrap();
+    let report = laptop.sync().unwrap();
+    assert!(laptop.waiting_uploads() > 0, "{report:?}");
+    phone.sync().unwrap();
+    assert!(phone.list().iter().any(|e| e.name == "films/big"), "listed on the phone");
+    phone.put("notes/b", b"two").unwrap();
+    phone.sync().unwrap();
+    let status = phone.commit_recovery().unwrap();
+    assert_eq!(status.on_their_way, 1, "{status:?}");
+    assert!(status.current_protected && status.pending, "the rest is protected, not all of it: {status:?}");
+    // the rest is committed: another device restores it
+    let mut tablet = Client::recover(&t.path().join("tablet"), "tablet", &key).unwrap();
+    attach(&mut tablet);
+    tablet.sync().unwrap();
+    assert_eq!(tablet.get("notes/b").unwrap(), b"two");
+    // there is room now: it arrives, and is covered with no one asking
+    for b in &boxes {
+        b.capacity.store(1 << 30, std::sync::atomic::Ordering::SeqCst);
+    }
+    while laptop.waiting_uploads() > 0 {
+        laptop.sync().unwrap();
+    }
+    laptop.sync().unwrap();
+    phone.sync().unwrap();
+    let status = phone.commit_recovery().unwrap();
+    assert!(status.on_their_way == 0 && status.current_protected && !status.pending, "{status:?}");
+}

@@ -4619,6 +4619,9 @@ impl Client {
         }
         let commit = self.commit_recovery();
         let mark = match &commit {
+            // what arrives changes nothing of this device's own: every flush
+            // tries again until it has
+            Ok(p) if p.on_their_way > 0 => format!("{} waiting", self.cat.seq),
             Ok(p) if p.current_protected => format!("{} ok", self.cat.seq),
             Ok(_) => format!("{} best-effort {now}", self.cat.seq),
             Err(_) => format!("{} failed {now}", self.cat.seq),
@@ -4627,6 +4630,7 @@ impl Client {
             report.warnings.push(format!("the recovery commit's outcome was not noted ({e}): the next flush commits again"));
         }
         match commit {
+            Ok(protection) if protection.on_their_way > 0 => {}
             Ok(protection) if protection.current_protected => {},
             Ok(_) => report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into()),
             Err(e) => report.warnings.push(format!("RECOVERY COMMIT PENDING: {e}; uploaded pieces are not a protected save")),
@@ -5841,6 +5845,11 @@ impl Client {
             warnings.push("BEST EFFORT: personal-file home-loss protection for data, recovery metadata and keys is not yet verified".into());
         } else if !protection.current_protected {
             warnings.push("PROTECTED POLICY: new changes remain pending a verified immutable recovery commitment; existing protection is not downgraded".into());
+        }
+        match protection.on_their_way {
+            0 => {}
+            1 => warnings.push("ON ITS WAY: 1 file from another device has not arrived yet; it is protected once it does".into()),
+            n => warnings.push(format!("ON ITS WAY: {n} files from another device have not arrived yet; they are protected once they do")),
         }
         let verification=self.recovery_verification_status();
         if stored>0 && (verification.last_success==0 || self.now()<verification.last_success

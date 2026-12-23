@@ -15,10 +15,20 @@ pub enum Protection {
     Established,
 }
 
+// whether some of a file's chunks have no place known yet: its device listed
+// it before sending it (a shared catalog names every file, and only the
+// places of chunks already stored)
+fn coming(manifests: &HashMap<Hash, Vec<ChunkRef>>, chunks: &HashMap<Hash, ChunkLoc>, content: &Hash) -> bool {
+    manifests.get(content).is_some_and(|refs| refs.iter().any(|r| !chunks.contains_key(&r.id)))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct ProtectionStatus {
     pub established: bool,
     pub current_protected: bool,
+    /// files another device has listed and not finished sending: the rest is
+    /// protected without them, and they once they arrive
+    pub on_their_way: usize,
     pub pending: bool,
     pub granted_bytes:u64,
     pub charged_bytes:u64,
@@ -670,7 +680,7 @@ impl Client {
             Ok(Protection::BestEffort) => false,
             _ => self.stores.values().any(|s| s.retention_capability().unwrap_or(false)),
         };
-        !protected || self.protection_status().current_protected
+        !protected || { let s = self.protection_status(); s.current_protected && s.on_their_way == 0 }
     }
 
     pub fn protection_status(&self) -> ProtectionStatus {
@@ -688,7 +698,8 @@ impl Client {
                 _=>capacity_unavailable+=1,
             }
         }
-        ProtectionStatus { established, current_protected, pending: !current_protected,granted_bytes,charged_bytes,capacity_unavailable }
+        let on_their_way = self.cat.index.versions.iter().filter(|v| !v.deleted && coming(&self.cat.manifests, &self.cat.chunks, &v.content)).count();
+        ProtectionStatus { established, current_protected, on_their_way, pending: !current_protected || on_their_way > 0,granted_bytes,charged_bytes,capacity_unavailable }
     }
 
     pub(super) fn latch_local(&self) -> Result<(), Error> {
@@ -1331,6 +1342,12 @@ impl Client {
             }
         }
         let mut snapshot = Snapshot { catalog:(*self.cat).clone(),ring:self.ring.clone(),account:self.account.clone(),auxiliary:self.recovery_auxiliary()? };
+        // a file listed by a device that has not finished sending it has
+        // nothing here to hold on to yet: the rest is committed without it,
+        // and it is covered by the commit after it arrives
+        let catalog = &mut snapshot.catalog;
+        let (manifests, chunks) = (&catalog.manifests, &catalog.chunks);
+        catalog.index.versions.retain(|v| v.deleted || !coming(manifests, chunks, &v.content));
         if protect { self.repair_recovery(&mut snapshot,&places)?; }
         let current_state=snapshot_state(&snapshot)?;
         let existing=records.iter().find(|r|r.envelope.protected==protect && r.state==current_state).map(Record::bytes).transpose()?;
