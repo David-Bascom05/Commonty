@@ -203,6 +203,18 @@ Built:
   order, and a box's asking (`Asked`). No box program runs them yet, and the
   app does not call them.
 
+**Open: how the serving box gets pieces it does not hold.** A chunk is three
+pieces on different boxes, and a box gives a shared space's pieces only to a
+request signed with that space's reader key (`core/storage/net/src/shared.rs`).
+A list of openers alone therefore serves only where one box, asked unsigned,
+has two pieces: in the tests' memory boxes, not on a fleet. Two ways:
+
+- The list also carries the reader key's seed (proposed). It fetches the
+  space's sealed pieces and opens none; the openers open the current files
+  only. It changes with the key set, so a removal means publishing again.
+- Publishing copies the public files to the serving box, and the box holds no
+  key at all. It costs the files' size again in storage.
+
 Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
 the device making the public list; a box running any
 of it; the report path and automatic checks; s3fs; the link-speed budget, on
