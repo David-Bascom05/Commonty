@@ -72,8 +72,11 @@ impl Drop for Folder {
         if let Some((_, holds)) = held.get_mut(&self.0) {
             *holds -= 1;
             if *holds == 0 {
-                // closed under the map's lock: the next hold finds it free
-                held.remove(&self.0);
+                // let go and closed under the map's lock: the next hold finds
+                // it free
+                if let Some((file, _)) = held.remove(&self.0) {
+                    unlock(&file);
+                }
             }
         }
     }
@@ -87,6 +90,21 @@ fn try_lock(file: &File) -> io::Result<bool> {
         Err(e) if e == rustix::io::Errno::WOULDBLOCK => Ok(false),
         Err(e) => Err(e.into()),
     }
+}
+
+// Let go by itself, not by closing the file: a program this one is starting
+// has a copy of it for a moment (from fork to exec), and with it the lock
+#[cfg(unix)]
+fn unlock(file: &File) {
+    let _ = rustix::fs::flock(file, rustix::fs::FlockOperation::Unlock);
+}
+
+// Windows lets go of a closed file's locks when it comes to it
+#[cfg(windows)]
+fn unlock(file: &File) {
+    use std::os::windows::io::AsRawHandle;
+    // SAFETY: the file owns this valid handle; the byte is the one locked
+    unsafe { windows_sys::Win32::Storage::FileSystem::UnlockFile(file.as_raw_handle(), 0, 0, 1, 0) };
 }
 
 #[cfg(windows)]
@@ -109,6 +127,49 @@ fn try_lock(file: &File) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::{DeviceKey, FileDeviceKey, Key, KeySigner};
+    use std::sync::Arc;
+
+    // a part of a client that asks, as it goes, whether the folder is still held
+    struct Asks(FileDeviceKey, PathBuf, Arc<Mutex<Vec<bool>>>);
+
+    impl KeySigner for Asks {
+        fn public(&self) -> Key {
+            self.0.public()
+        }
+        fn sign(&self, message: &[u8]) -> [u8; 64] {
+            self.0.sign(message)
+        }
+    }
+
+    impl DeviceKey for Asks {
+        fn seal_public(&self) -> Key {
+            self.0.seal_public()
+        }
+        fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, Error> {
+            self.0.unseal(sealed)
+        }
+    }
+
+    impl Drop for Asks {
+        fn drop(&mut self) {
+            // opened anew, so refused as another program would be
+            let free = try_lock(&File::open(self.1.join(LOCK)).unwrap()).unwrap();
+            self.2.lock().unwrap_or_else(|e| e.into_inner()).push(!free);
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn the_folder_is_the_last_of_a_client_to_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, held) = (tmp.path().join("device"), Arc::new(Mutex::new(Vec::new())));
+        let key = Arc::new(Asks(FileDeviceKey::from_secret([7; 32]), dir.clone(), held.clone()));
+        let keys = crate::keys::Keys::from_master([9; 32]);
+        drop(crate::Client::create_with(&dir, "laptop", keys, key).unwrap());
+        assert_eq!(*held.lock().unwrap(), [true]);
+        assert!(try_lock(&File::open(dir.join(LOCK)).unwrap()).unwrap(), "free once the client is gone");
+    }
 
     #[test]
     fn only_another_programs_lock_refuses_a_folder() {

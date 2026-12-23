@@ -309,6 +309,59 @@ impl Installed {
     }
 }
 
+/// As many files as Cloud Hypervisor opens beneath a disk (its
+/// MAX_NESTING_DEPTH), one of them the image itself
+const LAYERS_BENEATH: usize = 9;
+
+/// The files a qcow2 image is over, nearest first: Cloud Hypervisor opens
+/// each, and its Landlock rules allow only what is named to it (the full
+/// Ubuntu image is a layer a build stage). Each must be in the Nix store or
+/// the image's own folder, whatever a header says
+fn backing_chain(image: &Path) -> Result<Vec<PathBuf>, String> {
+    let folder = image.parent().ok_or("an image without a folder")?;
+    let folder = folder.canonicalize().map_err(|e| format!("{}: {e}", folder.display()))?;
+    let (mut beneath, mut at) = (Vec::new(), image.to_path_buf());
+    while let Some(name) = backing_name(&at)? {
+        if beneath.len() == LAYERS_BENEATH {
+            return Err("the image has more layers than Cloud Hypervisor opens".into());
+        }
+        // a relative name is beside the file that names it
+        at = at.parent().unwrap_or(Path::new("/")).join(name);
+        let file = at.canonicalize().map_err(|e| format!("{}: {e}", at.display()))?;
+        if !file.starts_with("/nix/store") && !file.starts_with(&folder) {
+            return Err(format!("{} is beneath the image, outside the store and the image's folder", file.display()));
+        }
+        beneath.push(file);
+    }
+    Ok(beneath)
+}
+
+/// What a qcow2 file's header says it is over; None for one over nothing, and
+/// for a raw file
+fn backing_name(path: &Path) -> Result<Option<String>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let why = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut file = std::fs::File::open(path).map_err(why)?;
+    let mut head = Vec::new();
+    Read::by_ref(&mut file).take(20).read_to_end(&mut head).map_err(why)?;
+    if head.len() < 20 || head[..4] != *b"QFI\xfb" {
+        return Ok(None);
+    }
+    let offset = u64::from_be_bytes(head[8..16].try_into().expect("eight bytes"));
+    let length = u32::from_be_bytes(head[16..20].try_into().expect("four bytes"));
+    if offset == 0 || length == 0 {
+        return Ok(None);
+    }
+    // qcow2's own limit on the name
+    if length > 1023 {
+        return Err(format!("{}: an odd backing file name", path.display()));
+    }
+    let mut name = vec![0; length as usize];
+    file.seek(SeekFrom::Start(offset)).map_err(why)?;
+    file.read_exact(&mut name).map_err(why)?;
+    String::from_utf8(name).map(Some).map_err(|_| format!("{}: an odd backing file name", path.display()))
+}
+
 /// The job's cache overlay as one more disk of a QEMU Linux guest
 #[cfg(target_os = "linux")]
 pub fn attach_cache(command: &mut Command, overlay: &Path) -> Result<(), String> {
@@ -359,6 +412,7 @@ impl Installed {
         }
         let installed = self.cloud_hypervisor.as_ref().ok_or("this box has no Cloud Hypervisor")?;
         let outbound = input.network == Network::Outbound;
+        let beneath = backing_chain(&chosen.path)?;
         let mut machine = ch::Machine {
             firmware: &installed.firmware,
             cpus: input.requirements.cpu_millis.div_ceil(1000),
@@ -373,7 +427,8 @@ impl Installed {
             net: outbound.then_some(ch::Net { socket: net, mac: "52:54:00:12:34:56" }),
             vsock: Some(ch::Vsock { cid: GUEST_CID, socket: vsock }),
             serial: None,
-            reads: vec![&chosen.path],
+            // the image and every layer beneath it, each only read
+            reads: std::iter::once(chosen.path.as_path()).chain(beneath.iter().map(PathBuf::as_path)).collect(),
             api: None,
             balloon: false,
         };
@@ -675,12 +730,15 @@ mod tests {
             }))
             .unwrap()
         };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("image.qcow2");
+        std::fs::write(&file, "no layers beneath").unwrap();
         let installed = |os: Os, engines: Vec<Engine>, ch: bool| Installed {
             qemu: "/qemu".into(),
             qemu_img: "/qemu-img".into(),
             images: BTreeMap::from([(
                 "e".repeat(64),
-                Image { path: "/image.qcow2".into(), os, architecture: Architecture::X86_64, firmware: None, virtual_size: 1 << 20, name: None, previous: false, engines },
+                Image { path: file.clone(), os, architecture: Architecture::X86_64, firmware: None, virtual_size: 1 << 20, name: None, previous: false, engines },
             )]),
             host_os: Os::Linux,
             host_architecture: Architecture::X86_64,
@@ -710,7 +768,7 @@ mod tests {
         commonty_vmm::ch::check(&a, false, false).unwrap();
         let all = a.join(" ");
         assert!(!all.contains("--net") && all.contains("--serial null") && all.contains("--console off"), "{all}");
-        assert!(all.contains("--landlock-rules path=/image.qcow2,access=r") && all.contains("serial=cmtci-request") && all.contains("cid=3"), "{all}");
+        assert!(all.contains(&format!("--landlock-rules path={},access=r", file.display())) && all.contains("serial=cmtci-request") && all.contains("cid=3"), "{all}");
         assert!(all.contains("nested=off") && all.contains("size=768M"), "{all}");
         let out = i.launch_ch(&input("Outbound", "Linux"), &e, &p("disk"), &p("request.disk"), &p("source"), &p("vsock.sock"), &p("net.sock"), Some((&p("cache"), &p("base")))).unwrap();
         let all = args(&out.vm).join(" ");
@@ -720,11 +778,75 @@ mod tests {
         // a job's disk on Cloud Hypervisor is a plain overlay (its dataset is
         // encrypted, disks.rs); on QEMU, encrypted by QEMU
         let d = args(&i.create_disk(&input("None", "Linux"), &e, &p("disk"), &p("key"), 1 << 20).unwrap()).join(" ");
-        assert!(!d.contains("encrypt") && d.contains("-b /image.qcow2"), "{d}");
+        assert!(!d.contains("encrypt") && d.contains(&format!("-b {}", file.display())), "{d}");
         let q = installed(Os::Linux, commonty_vmm::qemu_only(), true);
         let d = args(&q.create_disk(&input("None", "Linux"), &e, &p("disk"), &p("key"), 1 << 20).unwrap()).join(" ");
         assert!(d.contains("encrypt.format=luks"), "{d}");
         assert!(q.launch_ch(&input("None", "Linux"), &e, &p("disk"), &p("r"), &p("s"), &p("v"), &p("n"), None).is_err());
         assert!(i.launch_ch(&input("None", "Linux"), &e, &p("disk,x"), &p("r"), &p("s"), &p("v"), &p("n"), None).is_err());
+    }
+
+    /// A qcow2 header naming what it is over, as far as the walk reads
+    fn layer(at: &Path, over: Option<&str>) {
+        let mut b = b"QFI\xfb\0\0\0\x03".to_vec();
+        b.extend(over.map_or(0u64, |_| 32).to_be_bytes());
+        b.extend(over.map_or(0u32, |n| n.len() as u32).to_be_bytes());
+        b.resize(32, 0);
+        b.extend(over.unwrap_or("").as_bytes());
+        std::fs::write(at, b).unwrap();
+    }
+
+    // every layer of an image is named to Landlock, for reading and nothing
+    // more; one that lies elsewhere stops the launch
+    #[test]
+    fn cloud_hypervisor_reads_every_layer_of_an_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let images = dir.path().canonicalize().unwrap().join("images");
+        std::fs::create_dir(&images).unwrap();
+        let at = |n: &str| images.join(n);
+        // three beneath the top one, named whole and beside
+        layer(&at("base"), None);
+        layer(&at("one"), Some("base"));
+        layer(&at("two"), Some(at("one").to_str().unwrap()));
+        layer(&at("top.qcow2"), Some("two"));
+        std::os::unix::fs::symlink(at("top.qcow2"), at("image.qcow2")).unwrap();
+        assert_eq!(backing_chain(&at("image.qcow2")).unwrap(), [at("two"), at("one"), at("base")]);
+        let installed: Installed = serde_json::from_value(serde_json::json!({
+            "qemu": "/qemu", "qemu_img": "/qemu-img",
+            "images": { "e".repeat(64): { "path": at("image.qcow2"), "os": "Linux", "architecture": "X86_64",
+                "virtual_size": 1, "engines": ["cloud-hypervisor"] } },
+            "host_os": "Linux", "host_architecture": "X86_64", "apple_hardware": false,
+            "maximum_cpu_millis": 1000, "maximum_memory_bytes": 1u64 << 30, "maximum_scratch_bytes": 1u64 << 30,
+            "cloud_hypervisor": { "binary": "/ch", "firmware": "/fw", "passt": "/passt" },
+        }))
+        .unwrap();
+        let input: Input = serde_json::from_value(serde_json::json!({
+            "version": 1, "job": "a".repeat(64), "source": "b".repeat(64), "revision": "c".repeat(40),
+            "workflow": ".github/workflows/ci.yml", "workflow_digest": "d".repeat(64), "job_name": "test",
+            "engine_revision": commonty_ci_client::ENGINE_REV,
+            "target": {"os": "Linux", "architecture": "X86_64", "image": "e".repeat(64), "entitlements": []},
+            "requirements": {"cpu_millis": 1000, "memory_bytes": 1073741824, "scratch_bytes": 1073741824, "named": []},
+            "timeout_seconds": 60, "private": false, "deployment": false, "fork": false,
+            "network": "None", "effect": "Unknown", "event": "push", "branch": "main", "secrets": []
+        }))
+        .unwrap();
+        let launch = || {
+            let p = |s: &str| PathBuf::from(format!("/run/x/{s}"));
+            installed.launch_ch(&input, &"e".repeat(64), &p("disk"), &p("request"), &p("source"), &p("vsock"), &p("net"), None)
+        };
+        let vm = launch().unwrap().vm;
+        let args: Vec<String> = vm.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        commonty_vmm::ch::check(&args, false, false).unwrap();
+        let rules: Vec<&str> = args.windows(2).filter(|w| w[0] == "--landlock-rules").map(|w| w[1].as_str()).collect();
+        let want: Vec<String> = ["image.qcow2", "two", "one", "base"].iter().map(|n| format!("path={},access=r", at(n).display())).collect();
+        assert_eq!(rules, want);
+        // a layer outside the store and the folder, one that is gone, a loop
+        layer(&dir.path().join("elsewhere"), None);
+        layer(&at("one"), Some("../elsewhere"));
+        assert!(launch().err().unwrap().contains("outside the store"));
+        layer(&at("one"), Some("gone"));
+        assert!(launch().is_err());
+        layer(&at("one"), Some("two"));
+        assert!(launch().err().unwrap().contains("more layers"));
     }
 }

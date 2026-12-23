@@ -237,6 +237,12 @@ pub fn notify_mail(count: usize) {
     }
 }
 
+/// The app closes itself for good: its window leaves the recent apps, then
+/// the process ends as when the system ends one, with no word of a crash
+pub fn leave() {
+    let _ = call("leave", "");
+}
+
 /// An update checked against the release key: the system's installer asks
 /// the person to confirm it when the app is in front
 pub fn offer_update(apk: &std::path::Path) -> Result<(), String> {
