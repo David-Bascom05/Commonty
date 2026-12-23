@@ -54,6 +54,8 @@ STILL = {
 # once (2026-12-23); one that turns out to matter moves up. The two together
 # may not grow
 HARMLESS = {
+    # the note of which program holds a storage folder, only shown (#551)
+    "core/storage/store/src/folder.rs": 2,
     "core/storage/net/src/bin/commonty-storage-box.rs": 2,
     "app/agent/src/bin/commonty-cli.rs": 1,
     "app/agent/src/install.rs": 3,

@@ -374,6 +374,8 @@ impl Api {
                 }
                 // the folders, the items and their files: one write
                 buffered.flush().map_err(|e| format!("the import could not be saved: {e}"))?;
+                // the versions they were saved as: the next edits are made on them
+                o.vault.reread(store.as_ref());
                 json!({ "added": added, "files": files, "failed": failed.iter().take(20).collect::<Vec<_>>(), "failedCount": failed.len() })
             }
             Some("export") => {
@@ -599,12 +601,17 @@ impl Api {
         let mut i = self.inner();
         let Some(o) = i.open.as_mut() else { return };
         let Ok(mut fresh) = Vault::load(o.store.as_ref()) else { return };
-        let same = fresh.items == o.vault.items && fresh.folders == o.vault.folders && fresh.copies.len() == o.vault.copies.len();
+        let same = fresh.items == o.vault.items && fresh.folders == o.vault.folders && fresh.copies.keys().eq(o.vault.copies.keys());
+        // the same to every app, perhaps by a newer version (saved again
+        // elsewhere): the next edit is made on that one
+        if same && fresh.same_versions(&o.vault) {
+            return;
+        }
+        fresh.revision = if same { o.vault.revision } else { now_ms().max(o.vault.revision + 1) };
+        o.vault = fresh;
         if same {
             return;
         }
-        fresh.revision = now_ms().max(o.vault.revision + 1);
-        o.vault = fresh;
         let user = o.keys.user.clone();
         drop(i);
         self.hub.sync_vault(&user);
