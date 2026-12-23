@@ -146,6 +146,19 @@ impl PieceStore for Liar {
     fn free(&self) -> io::Result<u64> {
         Ok(1 << 40)
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 // Security 2: a lying box cannot make an honest box delete its pieces, and no
@@ -480,6 +493,19 @@ impl PieceStore for Hooked {
     fn free(&self) -> io::Result<u64> {
         self.inner.free()
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 // A lying Worker, pieces 0 and 1 of a 2+1 stripe. Each piece i is at its
@@ -1377,6 +1403,19 @@ impl PieceStore for Refuses {
     fn free(&self) -> io::Result<u64> {
         self.inner.free()
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
 }
 
 #[test]

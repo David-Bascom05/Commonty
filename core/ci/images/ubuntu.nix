@@ -81,7 +81,7 @@ let
       export PATH=/tmp/usrmerge:$PATH
     '';
   };
-  root = vm.runInLinuxImage (pkgs.stdenv.mkDerivation {
+  root = vm.runInLinuxImage (pkgs.stdenv.mkDerivation ({
     name = "ubuntu-slim-root";
     diskImage = disk;
     diskImageFormat = "qcow2";
@@ -137,7 +137,11 @@ let
         -all-time 0 -mkfs-time 0 -no-exports -no-xattrs \
         -e nix proc sys dev tmp build run
     '';
-  });
+  }
+  # the build VM has one CPU unless asked: mksquashfs then compresses the root
+  # on one. A VM test's build asks (core/test-build); what a box builds is as
+  # it was
+  // lib.optionalAttrs (pkgs ? commontyTestBuild) { enableParallelBuilding = true; }));
   # the engine, inside the Ubuntu root: the store, the executor's files and
   # the job's directory bound in at the same paths
   enter = pkgs.writeShellScript "ubuntu-enter" ''

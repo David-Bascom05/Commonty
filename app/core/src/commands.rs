@@ -17,6 +17,7 @@ pub const COMMANDS: &[&str] = &[
     "sign_in",
     "manage",
     "mail",
+    "monty",
     "set_setting",
     "my_boxes",
     "rename_box",
@@ -29,22 +30,30 @@ pub const COMMANDS: &[&str] = &[
     "control",
     "git",
     "scan_code",
+    "opened_code",
     "org",
     "agent",
     "photos",
     "movies",
+    "pages",
     "apps",
     "games",
     "guests",
     "network",
     "computers",
     "crash",
+    "passwords",
 ];
 
-/// A code read from a new device's screen, as the approving device would
-/// type it: letters, digits and dashes, nothing else reaches the window
+/// Where a signed-in device's QR code leads: the code is after the `#`, which
+/// no server is ever sent
+pub const ADD_LINK: &str = "https://commonty.org/add#";
+
+/// A code read from another device's screen, or the link holding one, as it
+/// would be typed: letters, digits and dashes, nothing else reaches the window
 pub fn scanned_code(text: &str) -> Option<String> {
     let t = text.trim();
+    let t = t.strip_prefix(ADD_LINK).or_else(|| t.strip_prefix("commonty://add#")).unwrap_or(t);
     (!t.is_empty() && t.len() <= 64 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
         .then(|| t.to_ascii_uppercase())
 }
@@ -130,6 +139,8 @@ pub struct Uploads {
     pub waiting: usize,
     /// the last upload's error, until one goes up
     pub error: Option<String>,
+    /// nothing of this account is on a box yet, and has not been for a while
+    pub unstored: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -236,9 +247,32 @@ pub struct Holding {
 /// type, and the same as a QR code (rows of dark and light modules)
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Joining {
+    /// the account's name, once known
     pub name: String,
+    /// the code this device shows; empty when it took another device's
     pub code: String,
     pub qr: Vec<String>,
+    /// the digits to compare with the other device's screen, once both have them
+    pub check: Option<String>,
+}
+
+/// The signed-in device's side of adding one (accounts.md, Adding a device)
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Adding {
+    /// "waiting" (no device has asked), "asking" (one has, not yet ready),
+    /// "ready" (approve or not), "expired" or "added"
+    pub state: String,
+    /// this device's code and its QR code, when it shows one
+    pub code: String,
+    pub qr: Vec<String>,
+    /// who is asking: the name it gives itself, and its kind in words
+    pub name: String,
+    pub kind: String,
+    /// the digits both screens show
+    pub check: Option<String>,
+    /// an older app asks: there are no digits
+    pub older: bool,
 }
 
 /// What a sign-in step gives back to show
@@ -257,6 +291,8 @@ pub struct Step {
     pub pending: Option<String>,
     /// the groups of the recovery key to type back, counted from 1
     pub check: Option<Vec<u8>>,
+    /// adding a device, on the device already in
+    pub adding: Option<Adding>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -339,8 +375,13 @@ pub enum SignIn {
     Guest { display: String, pin: Option<Zeroizing<String>> },
     /// a new device of an account: a code (and QR code) for a device already in
     Join { name: String, pin: Option<Zeroizing<String>> },
+    /// a new device, no username typed: with the code a signed-in device
+    /// shows (scanned or typed), or without one, showing its own
+    Add { code: Option<String>, pin: Option<Zeroizing<String>> },
     /// whether the device already in approved it yet
     Poll { pin: Option<Zeroizing<String>> },
+    /// a new device gives up joining
+    Stop,
     /// everything else lost: the recovery key alone
     Recovery { name: String, key: Zeroizing<String>, pin: Option<Zeroizing<String>> },
     SecurityKey { name: String, pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
@@ -356,6 +397,16 @@ pub enum SignIn {
 pub enum Manage {
     /// a new device's code, typed or scanned: the decision is made here
     Approve { code: String },
+    /// Add a device: a code for the new device to scan or type
+    Offer,
+    /// or the code the new device shows, typed or scanned here
+    Read { code: String },
+    /// who is asking now
+    Watch,
+    /// yes: the device shown is let in
+    Allow,
+    /// no, or the screen is left: the code is given up
+    Deny,
     /// a lost or stolen device or way in, cut off at the boxes and the users service
     Revoke { key: String, pin: Option<Zeroizing<String>> },
     AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> },
@@ -407,8 +458,11 @@ pub enum Manage {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "do", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Mail {
-    /// what the boxes hold is taken in first, then the list
+    /// the list as this device has it, waiting for nothing
     List { filter: MailFilter },
+    /// what the boxes hold, taken in, and the addresses asked for again: the
+    /// screen calls it behind the list it has drawn
+    TakeIn,
     Open { id: String },
     Mark { id: String, read: Option<bool>, spam: Option<bool> },
     Label { id: String, label: String, on: bool },
@@ -583,11 +637,15 @@ mod tests {
     #[test]
     fn permissions_are_named_as_tauri_names_them() {
         assert_eq!(permission("list_things"), "allow-list-things");
-        assert_eq!(COMMANDS.len(), 31);
+        assert_eq!(COMMANDS.len(), 34);
+        assert!(COMMANDS.contains(&"monty"));
+        assert!(COMMANDS.contains(&"opened_code"));
         assert!(COMMANDS.contains(&"guests"));
         assert!(COMMANDS.contains(&"crash"));
+        assert!(COMMANDS.contains(&"passwords"));
         assert!(COMMANDS.contains(&"computers"));
         assert!(COMMANDS.contains(&"movies"));
+        assert!(COMMANDS.contains(&"pages"));
         assert!(COMMANDS.contains(&"apps"));
         assert!(COMMANDS.contains(&"games"));
         assert!(COMMANDS.contains(&"control"));

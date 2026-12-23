@@ -23,9 +23,18 @@ class Stale(unittest.TestCase):
         old = c("cargo-Linux-X64-linux-test-1.92.0-aaaa-sha1", "2026-12-20T01:00:00Z", 2)
         other = c("cargo-Linux-X64-linux-walk-1.92.0-aaaa-sha1", "2026-12-20T01:00:00Z", 3)
         lock = c("cargo-Linux-X64-linux-test-1.92.0-bbbb-sha0", "2026-12-19T01:00:00Z", 4)
-        mac = c("cargo-macOS-ARM64-platforms-1.92.0-aaaa-sha1", "2026-12-20T01:00:00Z", 5)
+        mac = c("cargo-macOS26-ARM64-platforms-1.92.0-aaaa-sha1", "2026-12-20T01:00:00Z", 5)
         doomed = {x["id"] for x in cache.stale([new, old, other, lock, mac])}
         self.assertEqual(doomed, {2, 4})
+
+    def test_each_mac_image_keeps_its_own_and_unnamed_ones_go(self):
+        # a build against one Xcode's SDK never restores into another image
+        m26 = c("cargo-macOS26-ARM64-platforms-1.92.0-aaaa-sha2", "2026-12-22T02:00:00Z", 1)
+        m15 = c("cargo-macOS15-ARM64-platforms-1.92.0-aaaa-sha1", "2026-12-22T01:00:00Z", 2)
+        intel = c("cargo-macOS15-X64-platforms-1.92.0-aaaa-sha1", "2026-12-22T01:00:00Z", 3)
+        unnamed = c("cargo-macOS-ARM64-platforms-1.92.0-aaaa-sha9", "2026-12-22T03:00:00Z", 4)
+        self.assertNotEqual(cache.family(m26["key"]), cache.family(m15["key"]))
+        self.assertEqual({x["id"] for x in cache.stale([m26, m15, intel, unnamed])}, {4})
 
     def test_what_no_workflow_writes_goes(self):
         caches = [c("v0-rust-deps-nodebug-steps-test-Linux-x64-178d34f1-081812ed", "2026-12-20T00:00:00Z", 1),

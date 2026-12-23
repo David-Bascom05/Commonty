@@ -1,0 +1,22 @@
+[package]
+name = "commonty-monty-docs"
+description = "Monty's docs knowledge: the help bundle, its chunks, the on-device index and docs.search (docs/design/monty.md, Docs knowledge)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+commonty-monty-api = { path = "../api" }
+commonty-monty = { path = ".." }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "commonty-monty-docs-bundle"
+path = "src/bin/commonty-monty-docs-bundle.rs"

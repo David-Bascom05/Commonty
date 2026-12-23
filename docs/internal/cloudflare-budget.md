@@ -313,6 +313,28 @@ Worker requests hit first, at about 209 members and 84 boxes; the largest
 parts then are mail (one request per hold operation), the boxes' alerts and
 the relay.
 
+### Shared content rows (users object), the worst member
+
+Rows of things never saved are bounded per account (shared-content.md, rule
+10). One member's client doing its worst, a day:
+
+```
+rows stored            32 reader or reference rows, and one list row
+rows written           768 new rows (32 pushed out an hour), each the row, the
+                       list and the row it pushes out: about 2,300 (2.3%)
+rows read              34 by a cold object asked at the bound; after that
+                       from memory
+```
+
+Rewriting one row over and over is bounded by the 1200 asks an hour, counted
+in memory: 28,800 rows written a day (29%), as before the bound.
+
+The sweep runs inside a content request, at most once a day, and adds no
+requests. It reads every head, reader, reference and list row (100 members
+with 100 shared things each: about 30,000 rows, 0.6% of rows read) and writes
+one row besides what it removes. A cold object reads one row to see whether
+it is due.
+
 ## What is still over
 
 These are the test's `PENDING` list, each held to its target until fixed;

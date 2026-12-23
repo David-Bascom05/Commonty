@@ -1,0 +1,1316 @@
+//! The Bitwarden server end to end over its real loopback HTTPS, as the
+//! apps drive it: sign-in with the PIN step, the token, the key connector,
+//! sync, items, the window ending (passwords.md, Threats)
+#![cfg(target_os = "linux")]
+
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use commonty_loopback::kept;
+use commonty_passwords::api::Host;
+use commonty_passwords::crypto::SymKey;
+use commonty_passwords::sso::App;
+use commonty_passwords::vault::{MemoryStore, Store};
+use commonty_passwords::{cipher, Passwords};
+use rustls::pki_types::{CertificateDer, ServerName};
+use serde_json::{json, Value};
+use sha2::Digest;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Default)]
+struct FakeHost {
+    store: Arc<MemoryStore>,
+    asked: Mutex<Vec<(String, App)>>,
+    codes: Mutex<Vec<String>>,
+    closed: Mutex<usize>,
+    icons: IconHost,
+    links: Arc<FakeLinks>,
+    shared: Arc<FakeShared>,
+    /// folders are shared with the member only in the test that says so
+    shared_on: std::sync::atomic::AtomicBool,
+    emergency: Arc<FakeEmergency>,
+    me: std::sync::OnceLock<std::sync::Weak<FakeHost>>,
+}
+
+/// The site's side of icons: what each address answers, what was asked
+#[derive(Default)]
+struct IconHost {
+    off: std::sync::atomic::AtomicBool,
+    asked: Mutex<Vec<String>>,
+    dir: Mutex<Option<std::path::PathBuf>>,
+}
+
+/// Shared folders' side: a folder at Write from one account, one at Read from another
+struct FakeShared(Mutex<Vec<commonty_passwords::sharing::Folder>>);
+
+impl Default for FakeShared {
+    fn default() -> Self {
+        use commonty_passwords::sharing::{Folder, Rung};
+        let item = |id: &str, name: &str| json!({ "id": id, "type": 1, "name": name, "login": { "username": "u", "password": "p" }, "creationDate": "2026-01-01T00:00:00.000Z", "deletedDate": null });
+        FakeShared(Mutex::new(vec![
+            Folder { id: "11111111-aaaa-4aaa-8aaa-111111111111".into(), name: "Family".into(), account: "ben".into(), account_name: "ben".into(), rung: Rung::Write, items: vec![item("aaaaaaaa-0000-4000-8000-000000000001", "Netflix")] },
+            Folder { id: "22222222-bbbb-4bbb-8bbb-222222222222".into(), name: "Team".into(), account: "cat".into(), account_name: "cat".into(), rung: Rung::Read, items: vec![item("bbbbbbbb-0000-4000-8000-000000000002", "Wiki")] },
+        ]))
+    }
+}
+
+impl commonty_passwords::sharing::Shared for FakeShared {
+    fn folders(&self) -> Vec<commonty_passwords::sharing::Folder> {
+        self.0.lock().unwrap().clone()
+    }
+    fn put(&self, folder: &str, record: &Value) -> Result<(), String> {
+        let mut m = self.0.lock().unwrap();
+        let f = m.iter_mut().find(|f| f.id == folder).ok_or("no such folder")?;
+        if f.rung != commonty_passwords::sharing::Rung::Write {
+            return Err("the storage edge refuses a write below Write".into());
+        }
+        f.items.retain(|r| r["id"] != record["id"]);
+        f.items.push(record.clone());
+        Ok(())
+    }
+    fn delete(&self, folder: &str, item: &str) -> Result<(), String> {
+        let mut m = self.0.lock().unwrap();
+        let f = m.iter_mut().find(|f| f.id == folder).ok_or("no such folder")?;
+        f.items.retain(|r| r["id"] != item);
+        Ok(())
+    }
+}
+
+/// Emergency access's side: the two holders, the vault's key (new at each rotation), the grantee's devices
+struct FakeEmergency {
+    boxes: Arc<commonty_passwords::emergency::MemoryHolder>,
+    worker: Arc<commonty_passwords::emergency::MemoryHolder>,
+    key: Mutex<Vec<u8>>,
+    rotations: Mutex<usize>,
+    grantee: commonty_passwords::crypto::RsaKey,
+}
+
+impl Default for FakeEmergency {
+    fn default() -> Self {
+        FakeEmergency { boxes: Default::default(), worker: Default::default(), key: Mutex::new(vec![1; 32]), rotations: Mutex::new(0), grantee: commonty_passwords::crypto::RsaKey::new().unwrap() }
+    }
+}
+
+impl commonty_passwords::emergency::Emergency for FakeEmergency {
+    fn boxes(&self) -> Arc<dyn commonty_passwords::emergency::Holder> {
+        self.boxes.clone()
+    }
+    fn worker(&self) -> Arc<dyn commonty_passwords::emergency::Holder> {
+        self.worker.clone()
+    }
+    fn vault_key(&self) -> Result<Vec<u8>, String> {
+        Ok(self.key.lock().unwrap().clone())
+    }
+    fn rotate_vault_key(&self) -> Result<(), String> {
+        *self.key.lock().unwrap() = commonty_passwords::crypto::random::<32>().to_vec();
+        *self.rotations.lock().unwrap() += 1;
+        Ok(())
+    }
+    fn devices(&self, account: &str) -> Result<Vec<Vec<u8>>, String> {
+        if account == "nobody" { Err("no such member".into()) } else { Ok(vec![self.grantee.public_spki()]) }
+    }
+    fn requests(&self) -> Vec<(String, String, i64)> {
+        vec![]
+    }
+}
+
+/// The link service's side: what is published under which link, and its limits
+#[derive(Default)]
+struct FakeLinks(Mutex<std::collections::BTreeMap<String, Published>>);
+
+/// (the file, its end, its most opens)
+type Published = (Vec<u8>, Option<i64>, Option<u32>);
+
+impl commonty_passwords::sends::Links for FakeLinks {
+    fn publish(&self, id: &str, blob: &[u8], e: Option<i64>, m: Option<u32>) -> Result<(), String> {
+        self.0.lock().unwrap().insert(id.into(), (blob.to_vec(), e, m));
+        Ok(())
+    }
+    fn withdraw(&self, id: &str) -> Result<(), String> {
+        self.0.lock().unwrap().remove(id);
+        Ok(())
+    }
+    fn link(&self, id: &str, secret: &str) -> String {
+        format!("https://commonty.example/s/{id}#{secret}")
+    }
+}
+
+struct FakeFetch(Arc<FakeHost>);
+
+impl commonty_passwords::icons::Fetch for FakeFetch {
+    fn get(&self, url: &str, _max: usize) -> Result<commonty_passwords::icons::Fetched, String> {
+        use commonty_passwords::icons::Fetched;
+        self.0.icons.asked.lock().unwrap().push(url.to_string());
+        let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+        match url {
+            "https://shop.example.com/" => Ok(Fetched { status: 200, location: None, body: br#"<link rel="icon" href="/i.png">"#.to_vec() }),
+            "https://shop.example.com/i.png" => Ok(Fetched { status: 200, location: None, body: png }),
+            "https://evil.example.org/" => Ok(Fetched { status: 302, location: Some("https://127.0.0.1/secret".into()), body: vec![] }),
+            "https://page.example.net/" => Ok(Fetched { status: 200, location: None, body: br#"<link rel="icon" href="/x.svg">"#.to_vec() }),
+            "https://page.example.net/x.svg" => Ok(Fetched { status: 200, location: None, body: b"<svg onload=alert(1)/>".to_vec() }),
+            _ => Ok(Fetched { status: 404, location: None, body: vec![] }),
+        }
+    }
+}
+
+impl Host for FakeHost {
+    fn store(&self) -> Option<Arc<dyn Store>> {
+        Some(self.store.clone())
+    }
+    fn member(&self) -> Option<(String, String)> {
+        Some(("ana".into(), "Ana".into()))
+    }
+    fn asked(&self, id: &str, app: App) {
+        self.asked.lock().unwrap().push((id.into(), app));
+    }
+    fn code(&self, code: &str) {
+        self.codes.lock().unwrap().push(code.into());
+    }
+    fn closed(&self) {
+        *self.closed.lock().unwrap() += 1;
+    }
+    fn icons_on(&self) -> bool {
+        !self.icons.off.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn icon_fetcher(&self) -> Option<Arc<dyn commonty_passwords::icons::Fetch>> {
+        self.me.get()?.upgrade().map(|h| Arc::new(FakeFetch(h)) as Arc<dyn commonty_passwords::icons::Fetch>)
+    }
+    fn data_dir(&self) -> Option<std::path::PathBuf> {
+        self.icons.dir.lock().unwrap().clone()
+    }
+    fn links(&self) -> Option<Arc<dyn commonty_passwords::sends::Links>> {
+        Some(self.links.clone())
+    }
+    fn shared(&self) -> Option<Arc<dyn commonty_passwords::sharing::Shared>> {
+        self.shared_on.load(std::sync::atomic::Ordering::SeqCst).then(|| self.shared.clone() as Arc<dyn commonty_passwords::sharing::Shared>)
+    }
+    fn emergency(&self) -> Option<Arc<dyn commonty_passwords::emergency::Emergency>> {
+        Some(self.emergency.clone())
+    }
+}
+
+struct Device {
+    _dir: tempfile::TempDir,
+    p: Passwords,
+    host: Arc<FakeHost>,
+    port: u16,
+    base: String,
+    tls: Arc<rustls::ClientConfig>,
+    /// the key store's copy of the device's Bitwarden keys
+    kept: Mutex<Option<Vec<u8>>>,
+}
+
+fn device() -> Device {
+    let dir = tempfile::tempdir().unwrap();
+    let cert = Arc::new(commonty_loopback::Certificate::new(dir.path(), None));
+    let p = Passwords::new(dir.path(), cert.clone());
+    let host = Arc::new(FakeHost::default());
+    let _ = host.me.set(Arc::downgrade(&host));
+    *host.icons.dir.lock().unwrap() = Some(dir.path().to_path_buf());
+    p.attach(host.clone());
+    p.set_up().unwrap();
+    p.unlocked();
+    let service = kept::read_service(dir.path(), "passwords").unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(CertificateDer::from(cert.get().unwrap().ca)).unwrap();
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let tls = Arc::new(rustls::ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_root_certificates(roots).with_no_client_auth());
+    Device { port: service.port, base: format!("/{}", service.secret), _dir: dir, p, host, tls, kept: Mutex::new(None) }
+}
+
+fn connect(d: &Device) -> rustls::StreamOwned<rustls::ClientConnection, TcpStream> {
+    let tcp = TcpStream::connect(("127.0.0.1", d.port)).unwrap();
+    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let conn = rustls::ClientConnection::new(d.tls.clone(), ServerName::try_from("127.0.0.1").unwrap()).unwrap();
+    rustls::StreamOwned::new(conn, tcp)
+}
+
+/// One request: the status and the body's bytes
+fn raw(d: &Device, method: &str, path: &str, token: Option<&str>, body: Option<(&str, Vec<u8>)>) -> (u16, Vec<u8>) {
+    let mut s = connect(d);
+    let mut head = format!("{method} {}{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n", d.base, d.port);
+    if let Some(t) = token {
+        head.push_str(&format!("Authorization: Bearer {t}\r\n"));
+    }
+    let bytes = body.as_ref().map(|(_, b)| b.clone()).unwrap_or_default();
+    if let Some((ct, b)) = &body {
+        head.push_str(&format!("Content-Type: {ct}\r\nContent-Length: {}\r\n", b.len()));
+    }
+    head.push_str("\r\n");
+    s.write_all(head.as_bytes()).unwrap();
+    // a server that refuses a body too large closes while it is still being sent
+    let _ = s.write_all(&bytes);
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    let at = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(out.len().saturating_sub(4));
+    let head = String::from_utf8_lossy(&out[..at]).to_string();
+    let status = head.split(' ').nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+    (status, out.get(at + 4..).unwrap_or_default().to_vec())
+}
+
+/// One request: the status and the body as JSON (or a string)
+fn call(d: &Device, method: &str, path: &str, token: Option<&str>, body: Option<(&str, Vec<u8>)>) -> (u16, Value) {
+    let (status, b) = raw(d, method, path, token, body);
+    let b = String::from_utf8_lossy(&b).to_string();
+    (status, serde_json::from_str(&b).unwrap_or(Value::String(b)))
+}
+
+fn post_json(d: &Device, path: &str, token: Option<&str>, v: &Value) -> (u16, Value) {
+    call(d, "POST", path, token, Some(("application/json", v.to_string().into_bytes())))
+}
+
+fn put_json(d: &Device, path: &str, token: &str, v: &Value) -> (u16, Value) {
+    call(d, "PUT", path, Some(token), Some(("application/json", v.to_string().into_bytes())))
+}
+
+fn get(d: &Device, path: &str, token: Option<&str>) -> (u16, Value) {
+    call(d, "GET", path, token, None)
+}
+
+fn enc(s: &str) -> String {
+    s.bytes().map(|c| if c.is_ascii_alphanumeric() || b"-._~".contains(&c) { (c as char).to_string() } else { format!("%{c:02X}") }).collect()
+}
+
+const VERIFIER: &str = "verifier-verifier-verifier-verifier-verifier";
+
+fn challenge() -> String {
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(VERIFIER.as_bytes()))
+}
+
+/// A sign-in as the command line client makes it, with the PIN step done
+/// by `pin` (the Commonty app's part). Returns the token answer
+fn sign_in(d: &Device, pin: impl FnOnce(&Device, &str)) -> (u16, Value) {
+    let (s, asked) = post_json(d, "/sso/ask", None, &json!({ "clientId": "cli", "redirectUri": "http://localhost:8065", "state": "st", "codeChallenge": challenge() }));
+    assert_eq!(s, 200, "{asked}");
+    let id = asked["id"].as_str().unwrap().to_string();
+    assert_eq!(d.host.asked.lock().unwrap().last().unwrap().0, id, "the Commonty app is asked for the PIN step");
+    assert_eq!(get(d, &format!("/sso/wait?id={}", enc(&id)), None).1["state"], "waiting");
+    pin(d, &id);
+    let (_, w) = get(d, &format!("/sso/wait?id={}", enc(&id)), None);
+    assert_eq!(w["state"], "approved", "{w}");
+    assert_eq!(w["returnState"], "st_identifier=commonty");
+    let form = format!(
+        "grant_type=authorization_code&client_id=cli&code={}&code_verifier={VERIFIER}&redirect_uri={}&scope=api%20offline_access&deviceType=8&deviceIdentifier=dev-1&deviceName=linux",
+        enc(w["code"].as_str().unwrap()),
+        enc("http://localhost:8065")
+    );
+    call(d, "POST", "/identity/connect/token", None, Some(("application/x-www-form-urlencoded", form.into_bytes())))
+}
+
+// the Commonty app's part: the key store's check passes, the keys are kept
+fn approve(d: &Device, id: &str) {
+    d.p.approve(id, 60, || Ok(d.kept.lock().unwrap().clone()), |made| {
+        *d.kept.lock().unwrap() = Some(made.to_vec());
+        Ok(())
+    })
+    .unwrap();
+}
+
+// what an app does with the token answer: the master key from the key
+// connector opens the user key
+fn user_key(d: &Device, answer: &Value) -> SymKey {
+    let token = answer["access_token"].as_str().unwrap();
+    let (s, kc) = get(d, "/key-connector/user-keys", Some(token));
+    assert_eq!(s, 200, "{kc}");
+    let master: [u8; 32] = B64.decode(kc["key"].as_str().unwrap()).unwrap().try_into().unwrap();
+    SymKey::stretch(&master).decrypt_key(answer["Key"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn sign_in_sync_and_items() {
+    let d = device();
+    // before the PIN step there is no code to spend
+    let bad = "grant_type=authorization_code&client_id=cli&code=x&code_verifier=y&redirect_uri=z";
+    assert_eq!(call(&d, "POST", "/identity/connect/token", None, Some(("application/x-www-form-urlencoded", bad.into()))).1["error"], "invalid_grant");
+    let (s, answer) = sign_in(&d, approve);
+    assert_eq!(s, 200, "{answer}");
+    // the fields the pinned clients require of a Key Connector sign-in
+    assert_eq!(answer["UserDecryptionOptions"]["HasMasterPassword"], false);
+    assert!(answer["UserDecryptionOptions"]["KeyConnectorOption"]["KeyConnectorUrl"].as_str().unwrap().ends_with("/key-connector"));
+    assert!(answer["AccountKeys"]["publicKeyEncryptionKeyPair"]["publicKey"].is_string());
+    assert_eq!((answer["Kdf"].as_i64(), answer["token_type"].as_str()), (Some(0), Some("Bearer")));
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+
+    let (s, sync) = get(&d, "/api/sync", Some(&token));
+    assert_eq!(s, 200, "{sync}");
+    assert_eq!(sync["profile"]["usesKeyConnector"], true);
+    assert_eq!(sync["profile"]["email"], "ana@commonty.org");
+    assert_eq!(sync["profile"]["premium"], true);
+    // passwords.md, Threats: a Bitwarden app's own unlock skipping the PIN
+    // step (`bitwarden_unlock_policies`, the server's part): no Bitwarden PIN,
+    // and the apps log out at the member's time
+    let types: Vec<i64> = sync["policies"].as_array().unwrap().iter().map(|p| p["type"].as_i64().unwrap()).collect();
+    assert!(types.contains(&14), "remove unlock with PIN");
+    let timeout = sync["policies"].as_array().unwrap().iter().find(|p| p["type"] == 9).unwrap();
+    assert_eq!(timeout["data"], json!({ "type": "custom", "minutes": 60, "action": "logOut" }));
+    assert_eq!(sync["profile"]["organizations"][0]["type"], 2, "a plain User, bound by the policies");
+
+    // an item made as an app makes it
+    let plain = json!({ "type": 1, "name": "Bank", "notes": null, "favorite": false, "login": { "username": "ana", "password": "hunter2", "uris": [{ "uri": "https://bank.example", "match": null }] } });
+    let sent = cipher::seal(&plain, &user).unwrap();
+    let (s, made) = post_json(&d, "/api/ciphers", Some(&token), &sent);
+    assert_eq!(s, 200, "{made}");
+    let id = made["id"].as_str().unwrap().to_string();
+    let back = cipher::open(&made, &user).unwrap();
+    assert_eq!(back["login"]["password"], "hunter2");
+    // stored as Commonty's record: plain values, no Bitwarden ciphertext
+    let stored = d.host.store.0.lock().unwrap().get(&format!("items/{id}.json")).cloned().unwrap();
+    let text = String::from_utf8(stored).unwrap();
+    assert!(text.contains("hunter2") && !text.contains("\"2."), "{text}");
+    // a change from a stale copy is refused, a current one taken
+    let mut changed = cipher::seal(&json!({ "type": 1, "name": "Bank 2", "login": { "password": "new" } }), &user).unwrap();
+    changed["lastKnownRevisionDate"] = "2000-01-01T00:00:00.000Z".into();
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{id}"), &token, &changed).0, 400);
+    changed["lastKnownRevisionDate"] = made["revisionDate"].clone();
+    let (s, saved) = put_json(&d, &format!("/api/ciphers/{id}"), &token, &changed);
+    assert_eq!(s, 200, "{saved}");
+    assert_eq!(cipher::open(&saved, &user).unwrap()["name"], "Bank 2");
+    // folders, trash, the revision date
+    let (_, f) = post_json(&d, "/api/folders", Some(&token), &json!({ "name": user.encrypt_text("Banks") }));
+    assert_eq!(user.decrypt_text(f["name"].as_str().unwrap()).unwrap().as_str(), "Banks");
+    let (_, before) = get(&d, "/api/accounts/revision-date", Some(&token));
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{id}/delete"), &token, &json!({})).0, 200);
+    let (_, after) = get(&d, "/api/accounts/revision-date", Some(&token));
+    assert!(after.as_i64().unwrap() > before.as_i64().unwrap());
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    assert_eq!(sync["ciphers"].as_array().unwrap().len(), 1);
+    assert!(sync["ciphers"][0]["deletedDate"].is_string());
+    assert_eq!(sync["folders"].as_array().unwrap().len(), 1);
+    assert_eq!(call(&d, "DELETE", &format!("/api/ciphers/{id}"), Some(&token), None).0, 200);
+    assert!(d.host.store.0.lock().unwrap().get(&format!("items/{id}.json")).is_none());
+    // user verification without a master password: a code shown in the Commonty app
+    assert_eq!(call(&d, "POST", "/api/accounts/request-otp", Some(&token), None).0, 200);
+    let code = d.host.codes.lock().unwrap().last().unwrap().clone();
+    assert_eq!(post_json(&d, "/api/accounts/verify-otp", Some(&token), &json!({ "OTP": "000000x" })).0, 400);
+    assert_eq!(call(&d, "POST", "/api/accounts/request-otp", Some(&token), None).0, 200);
+    let code2 = d.host.codes.lock().unwrap().last().unwrap().clone();
+    assert_ne!(code, "");
+    assert_eq!(post_json(&d, "/api/accounts/verify-otp", Some(&token), &json!({ "OTP": code2 })).0, 200);
+}
+
+// passwords.md, Threats: someone at an unlocked computer (`window_ends`):
+// when the time passes or Commonty locks, every token is refused, refresh
+// is refused, and every connected app is told to log out
+#[test]
+fn window_ends() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let refresh = answer["refresh_token"].as_str().unwrap().to_string();
+    assert_eq!(get(&d, "/api/sync", Some(&token)).0, 200);
+    // a hub connection, as the extension keeps one
+    let mut ws = hub(&d, &token);
+    d.p.locked();
+    assert_eq!(get(&d, "/api/sync", Some(&token)).0, 401);
+    let form = format!("grant_type=refresh_token&client_id=cli&refresh_token={}", enc(&refresh));
+    d.p.unlocked();
+    let (s, r) = call(&d, "POST", "/identity/connect/token", None, Some(("application/x-www-form-urlencoded", form.into_bytes())));
+    assert_eq!((s, r["error"].as_str()), (400, Some("invalid_grant")));
+    assert_eq!(get(&d, "/api/sync", Some(&token)).0, 401, "not back after the unlock: the PIN step again");
+    // the hub said LogOut (type 11) and closed
+    let mut said = Vec::new();
+    loop {
+        match ws.read() {
+            Ok(tungstenite::Message::Binary(b)) => said.extend_from_slice(&b),
+            Ok(tungstenite::Message::Close(_)) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    assert!(said.windows(6).any(|w| w == [0xa4, b'T', b'y', b'p', b'e', 11]), "LogOut sent: {said:?}");
+}
+
+fn hub(d: &Device, token: &str) -> tungstenite::WebSocket<rustls::StreamOwned<rustls::ClientConnection, TcpStream>> {
+    let s = connect(d);
+    let url = format!("wss://127.0.0.1:{}{}/notifications/hub?access_token={}", d.port, d.base, token);
+    let (mut ws, resp) = tungstenite::client::client(url, s).unwrap();
+    assert_eq!(resp.status(), 101);
+    ws.send(tungstenite::Message::text("{\"protocol\":\"messagepack\",\"version\":1}\u{1e}")).unwrap();
+    match ws.read().unwrap() {
+        tungstenite::Message::Text(t) => assert_eq!(t.as_str(), "{}\u{1e}"),
+        m => panic!("{m:?}"),
+    }
+    ws
+}
+
+// passwords.md, Push and live changes: a change on another device (a sync)
+// reaches a connected app as SyncVault (type 5)
+#[test]
+fn hub_tells_of_changes() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let mut ws = hub(&d, &token);
+    let id = commonty_passwords::keys::uuid();
+    d.host.store.put(&format!("items/{id}.json"), json!({ "id": id, "type": 2, "name": "from the phone", "secureNote": { "type": 0 } }).to_string().as_bytes()).unwrap();
+    d.p.synced();
+    loop {
+        if let tungstenite::Message::Binary(b) = ws.read().unwrap() {
+            if b.windows(6).any(|w| w == [0xa4, b'T', b'y', b'p', b'e', 5]) {
+                break;
+            }
+        }
+    }
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    assert_eq!(sync["ciphers"].as_array().unwrap().len(), 1);
+}
+
+// passwords.md, Threats: an unexpected Bitwarden app signing in
+// (`new_client_needs_pin`): with Passwords already open, another app's
+// sign-in still waits for the PIN step, and a refused one gets nothing
+#[test]
+fn new_client_needs_pin() {
+    let d = device();
+    let (s, _) = sign_in(&d, approve);
+    assert_eq!(s, 200);
+    let (_, asked) = post_json(&d, "/sso/ask", None, &json!({ "clientId": "cli", "redirectUri": "http://localhost:8066", "state": "s2", "codeChallenge": challenge() }));
+    let id = asked["id"].as_str().unwrap();
+    assert_eq!(get(&d, &format!("/sso/wait?id={}", enc(id)), None).1["state"], "waiting", "open is not approved");
+    d.p.api().unwrap().refuse(id);
+    assert_eq!(get(&d, &format!("/sso/wait?id={}", enc(id)), None).1["state"], "refused");
+    // a sign-in this server does not take: a web page's redirect
+    let (s, _) = post_json(&d, "/sso/ask", None, &json!({ "clientId": "browser", "redirectUri": "https://evil.example/sso-connector.html", "state": "s", "codeChallenge": challenge() }));
+    assert_eq!(s, 400);
+    assert_eq!(d.p.status().signed_in.len(), 1);
+}
+
+// passwords.md, Threats: a stolen device, locked (`locked_device_has_no_keys`):
+// with Commonty locked the server answers nothing but 401, the sign-in
+// pages included, and Passwords cannot be opened
+#[test]
+fn locked_device_has_no_keys() {
+    let d = device();
+    d.p.locked();
+    let (s, _) = post_json(&d, "/sso/ask", None, &json!({ "clientId": "cli", "redirectUri": "http://localhost:8065", "state": "st", "codeChallenge": challenge() }));
+    assert_eq!(s, 401);
+    for path in ["/api/sync", "/key-connector/user-keys", "/api/accounts/profile"] {
+        assert_eq!(get(&d, path, Some("anything")).0, 401, "{path}");
+    }
+    assert!(d.p.open(None, 60).is_err(), "locked: the keys are not opened");
+}
+
+// passwords.md, Threats: ETH Zurich's malicious-server attacks
+// (`keys_never_from_storage`): key material and KDF answers come only from
+// the device's own key file; a stored record naming key fields is refused
+// at load, and an app's item carrying them is refused
+#[test]
+fn keys_never_from_storage() {
+    let d = device();
+    let evil = commonty_passwords::keys::uuid();
+    d.host.store.put(&format!("items/{evil}.json"), json!({ "id": evil, "type": 1, "name": "x", "key": "2.AAAA", "kdfIterations": 1 }).to_string().as_bytes()).unwrap();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    assert!(sync["ciphers"].as_array().unwrap().is_empty(), "a record with key fields is never shown");
+    // the KDF answer is fixed here, never read from storage
+    let (_, pre) = post_json(&d, "/identity/accounts/prelogin", None, &json!({ "email": "ana@commonty.org" }));
+    assert_eq!(pre["kdfIterations"], 600000);
+    let user = user_key(&d, &answer);
+    let mut sent = cipher::seal(&json!({ "type": 1, "name": "x", "masterKey": "AAAA" }), &user).unwrap();
+    sent["masterKey"] = "AAAA".into();
+    assert_eq!(post_json(&d, "/api/ciphers", Some(&token), &sent).0, 400);
+}
+
+// the pages a sign-in shows answer before and after the lock, and refuse
+// web pages' framing and scripts from elsewhere
+#[test]
+fn pages() {
+    let d = device();
+    for path in ["/", "/sso-connector.html", "/identity/connect/authorize?client_id=mobile"] {
+        let mut s = connect(&d);
+        s.write_all(format!("GET {}{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n", d.base, d.port).as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        assert!(out.starts_with("HTTP/1.1 200"), "{path}: {out}");
+        assert!(out.contains("frame-ancestors 'none'") && out.contains("<html"), "{path}");
+    }
+    let (_, config) = get(&d, "/api/config", None);
+    assert!(config["environment"].get("cloudRegion").is_none(), "no region switch");
+    assert!(config.get("communication").is_none());
+}
+
+// security review, 2026-12-20: a new sign-in approved while Passwords is
+// already open still runs the key store's check; a failed check approves
+// nothing, and the keys made once are the ones read back afterwards
+#[test]
+fn approve_always_checks() {
+    let d = device();
+    let (s, _) = sign_in(&d, approve);
+    assert_eq!(s, 200);
+    assert!(d.p.status().open);
+    let made = d.kept.lock().unwrap().clone();
+    assert!(made.is_some(), "the keys made at the first PIN step were kept");
+    let (_, asked) = post_json(&d, "/sso/ask", None, &json!({ "clientId": "cli", "redirectUri": "http://localhost:8067", "state": "s3", "codeChallenge": challenge() }));
+    let id = asked["id"].as_str().unwrap().to_string();
+    let checks = Mutex::new(0);
+    let r = d.p.approve(&id, 60, || { *checks.lock().unwrap() += 1; Err("wrong PIN".into()) }, |_| Ok(()));
+    assert!(r.is_err());
+    assert_eq!(*checks.lock().unwrap(), 1, "checked though Passwords is open");
+    assert_eq!(get(&d, &format!("/sso/wait?id={}", enc(&id)), None).1["state"], "waiting", "a failed check approves nothing");
+    d.p.approve(&id, 60, || { *checks.lock().unwrap() += 1; Ok(made.clone()) }, |_| panic!("no new keys while open")).unwrap();
+    assert_eq!(*checks.lock().unwrap(), 2);
+    assert_eq!(get(&d, &format!("/sso/wait?id={}", enc(&id)), None).1["state"], "approved");
+}
+
+// security review, 2026-12-20: the window ends at its time with no request
+// coming: a timer closes Passwords and tells the app
+#[test]
+fn window_closes_on_its_timer() {
+    let d = device();
+    let keys = commonty_passwords::keys::DeviceKeys::new().unwrap();
+    let api = d.p.api().unwrap().clone();
+    api.open(keys, Some(std::time::Instant::now() + Duration::from_millis(300))).unwrap();
+    assert!(api.open_now());
+    let t = std::time::Instant::now();
+    while api.open_now() {
+        assert!(t.elapsed() < Duration::from_secs(5), "never closed");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(*d.host.closed.lock().unwrap(), 1, "the app was told");
+    // a close and a new open cancel the old timer
+    let keys = commonty_passwords::keys::DeviceKeys::new().unwrap();
+    api.open(keys, Some(std::time::Instant::now() + Duration::from_millis(200))).unwrap();
+    api.close();
+    let keys = commonty_passwords::keys::DeviceKeys::new().unwrap();
+    api.open(keys, None).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(api.open_now(), "the old timer did not close the new opening");
+}
+
+// the Passwords screen's reads and writes: the same records, only while
+// open, and a change made there reaches a connected app as SyncVault
+#[test]
+fn screen_reads_and_writes() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    assert!(api.screen(&json!({ "do": "items" })).is_err(), "closed: nothing");
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let mut ws = hub(&d, &token);
+    let made = api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "username": "ana", "password": "p" } } })).unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    loop {
+        if let tungstenite::Message::Binary(b) = ws.read().unwrap() {
+            if b.windows(6).any(|w| w == [0xa4, b'T', b'y', b'p', b'e', 5]) {
+                break;
+            }
+        }
+    }
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(list["items"][0]["login"]["password"], "p");
+    assert_eq!(list["items"][0]["editable"], true);
+    let mut changed = made.clone();
+    changed["name"] = "Bank 2".into();
+    api.screen(&json!({ "do": "save", "item": changed, "revisionDate": made["revisionDate"] })).unwrap();
+    let f = api.screen(&json!({ "do": "folder", "name": "Money" })).unwrap();
+    assert_eq!(f["name"], "Money");
+    api.screen(&json!({ "do": "trash", "id": id, "on": true })).unwrap();
+    api.screen(&json!({ "do": "purge", "id": id })).unwrap();
+    assert!(api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().is_empty());
+    assert!(api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "x", "key": "2.AAAA" } })).is_err(), "never keys");
+}
+
+// Website icons (passwords.md, Website icons; threats: a site that sends the
+// device to its own network, an image that is a script, asking again and
+// again): fetched once over the device's own connection, cached, refused for
+// names that are not public names, redirects into the machine, and SVG
+#[test]
+fn website_icons() {
+    let d = device();
+    let get = |path: &str| call(&d, "GET", path, None, None);
+    // no sign-in is carried by an image, and none is needed
+    let (st, _) = get("/icons/shop.example.com/icon.png");
+    assert_eq!(st, 200);
+    let n = d.host.icons.asked.lock().unwrap().len();
+    assert_eq!(n, 2, "the page, then its icon");
+    // cached: the second ask reaches no site
+    assert_eq!(get("/icons/shop.example.com/icon.png").0, 200);
+    assert_eq!(d.host.icons.asked.lock().unwrap().len(), n);
+    // names that are not public names are never asked for
+    for bad in ["localhost", "127.0.0.1", "192.168.1.1", "printer.local", "169.254.169.254", "..%2f..%2fetc", "a.b.c%20d"] {
+        assert_eq!(get(&format!("/icons/{bad}/icon.png")).0, 404, "{bad}");
+    }
+    assert_eq!(get("/icons/shop.example.com/other.png").0, 404);
+    // a redirect into the machine ends there; the failure is cached too
+    assert_eq!(get("/icons/evil.example.org/icon.png").0, 404);
+    assert!(!d.host.icons.asked.lock().unwrap().iter().any(|u| u.contains("127.0.0.1")));
+    let before = d.host.icons.asked.lock().unwrap().len();
+    assert_eq!(get("/icons/evil.example.org/icon.png").0, 404);
+    assert_eq!(d.host.icons.asked.lock().unwrap().len(), before, "a failure is remembered");
+    // SVG is never served
+    assert_eq!(get("/icons/page.example.net/icon.png").0, 404);
+    // off: nothing is fetched, nothing is served, even what is cached
+    d.host.icons.off.store(true, std::sync::atomic::Ordering::SeqCst);
+    let before = d.host.icons.asked.lock().unwrap().len();
+    assert_eq!(get("/icons/shop.example.com/icon.png").0, 404);
+    assert_eq!(get("/icons/new.example.com/icon.png").0, 404);
+    assert_eq!(d.host.icons.asked.lock().unwrap().len(), before);
+    assert!(!d._dir.path().join("passwords-icons").exists(), "turned off, nothing stays kept");
+}
+
+fn multipart(name: &str, data: &[u8]) -> (String, Vec<u8>) {
+    let mut b = format!("--XyZ\r\nContent-Disposition: form-data; name=\"data\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n").into_bytes();
+    b.extend_from_slice(data);
+    b.extend_from_slice(b"\r\n--XyZ--\r\n");
+    ("multipart/form-data; boundary=XyZ".to_string(), b)
+}
+
+// Attachments (passwords.md, Attachments; threats: a file that is not what
+// its announcement said, an upload used twice or for another item, a
+// download address kept, a file left behind): the apps' encryption opened
+// here, the plain file stored beside the record, sealed again for the app
+#[test]
+fn attachments() {
+    use commonty_passwords::crypto::EncString;
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let make = |name: &str| {
+        let sent = cipher::seal(&json!({ "type": 1, "name": name, "login": { "password": "p" } }), &user).unwrap();
+        post_json(&d, "/api/ciphers", Some(&token), &sent).1
+    };
+    let made = make("Bank");
+    let id = made["id"].as_str().unwrap().to_string();
+    let other = make("Other")["id"].as_str().unwrap().to_string();
+    // the item's key is the one the server derives, so an app's request that names
+    // an attachment under it can be opened
+    let item = user.decrypt_key(made["key"].as_str().unwrap()).unwrap();
+    assert!(item == cipher::item_key(&user, &id));
+
+    // announced as the apps do: the name and the attachment's key under the item key
+    let plain = b"the file's own bytes \x00\x01\x02".repeat(100);
+    let app_key = SymKey::new();
+    let announce = |item_id: &str, size: u64, name: String, key: String| {
+        post_json(&d, &format!("/api/ciphers/{item_id}/attachment/v2"), Some(&token), &json!({ "fileName": name, "key": key, "fileSize": size }))
+    };
+    let (s, a) = announce(&id, plain.len() as u64, item.encrypt_text("report.pdf"), item.encrypt_key(&app_key));
+    assert_eq!(s, 200, "{a}");
+    assert_eq!(a["fileUploadType"], 0);
+    let att = a["attachmentId"].as_str().unwrap().to_string();
+    let (ct, form) = multipart("blob", &app_key.encrypt(&plain).to_buffer().unwrap());
+    let upload = |item_id: &str, att: &str, ct: &str, body: Vec<u8>| call(&d, "POST", &format!("/api/ciphers/{item_id}/attachment/{att}"), Some(&token), Some((ct, body))).0;
+    // an upload for another item is refused, and spends the announcement
+    assert_eq!(upload(&other, &att, &ct, form.clone()), 404);
+    assert_eq!(upload(&id, &att, &ct, form.clone()), 404, "spent");
+    // each of these is an announcement of its own
+    let fresh = |key: &SymKey| {
+        let (_, a) = announce(&id, plain.len() as u64, item.encrypt_text("report.pdf"), item.encrypt_key(key));
+        a["attachmentId"].as_str().unwrap().to_string()
+    };
+    // sealed under a key other than the announced one
+    let t = fresh(&SymKey::new());
+    assert_eq!(upload(&id, &t, &ct, form.clone()), 400);
+    assert_eq!(upload(&id, &t, &ct, form.clone()), 404, "an announcement is spent by its first upload");
+    // not a form, a form with no file, a form cut short, a body that is not sealed
+    let t = fresh(&app_key);
+    assert_eq!(upload(&id, &t, "application/octet-stream", form[..20].to_vec()), 400, "not a form");
+    let t = fresh(&app_key);
+    assert_eq!(upload(&id, &t, &ct, b"--XyZ\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nx\r\n--XyZ--\r\n".to_vec()), 400, "no file");
+    let t = fresh(&app_key);
+    assert_eq!(upload(&id, &t, &ct, form[..form.len() - 30].to_vec()), 400, "cut short");
+    let t = fresh(&app_key);
+    assert_eq!(upload(&id, &t, &ct, multipart("blob", b"plain bytes").1), 400, "not sealed");
+    // the real upload
+    let att = fresh(&app_key);
+    let path = format!("/api/ciphers/{id}/attachment/{att}");
+    assert_eq!(upload(&id, &att, &ct, form.clone()), 200);
+    assert_eq!(upload(&id, &att, &ct, form.clone()), 404, "once");
+
+    // stored plain, beside the record, and listed there by name and size
+    assert_eq!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).cloned().unwrap(), plain);
+    let rec = String::from_utf8(d.host.store.0.lock().unwrap().get(&format!("items/{id}.json")).cloned().unwrap()).unwrap();
+    assert!(rec.contains("report.pdf") && rec.contains(&att), "{rec}");
+    // nothing the loader reads is a file
+    assert!(d.host.store.load().unwrap().iter().all(|f| !f.name.starts_with("files/")));
+
+    // the app's list: name and key under the item key
+    let (_, got) = get(&d, &format!("/api/ciphers/{id}"), Some(&token));
+    let listed = &got["attachments"][0];
+    assert_eq!(item.decrypt_text(listed["fileName"].as_str().unwrap()).unwrap().as_str(), "report.pdf");
+    assert_eq!(listed["size"], plain.len().to_string());
+    let key = item.decrypt_key(listed["key"].as_str().unwrap()).unwrap();
+    // an app that edits the item (and sends the list back, or not) leaves the files
+    let mut changed = cipher::seal(&json!({ "type": 1, "name": "Bank 2", "login": { "password": "q" } }), &user).unwrap();
+    changed["attachments"] = json!([{ "id": "ffffffffffffffffffffffffffffffff", "fileName": "forged" }]);
+    changed["commontyAttachments"] = json!([{ "id": "ffffffffffffffffffffffffffffffff", "fileName": "forged", "size": 1 }]);
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{id}"), &token, &changed).0, 200);
+    let (_, got) = get(&d, &format!("/api/ciphers/{id}"), Some(&token));
+    assert_eq!((got["attachments"].as_array().unwrap().len(), got["attachments"][0]["id"].as_str()), (1, Some(att.as_str())));
+
+    // a download: an address for one use, the file sealed under the listed key
+    let (s, meta) = get(&d, &path, Some(&token));
+    assert_eq!(s, 200, "{meta}");
+    let url = meta["url"].as_str().unwrap().to_string();
+    let tail = url.strip_prefix(&format!("https://127.0.0.1:{}{}", d.port, d.base)).unwrap_or_else(|| panic!("{url}")).to_string();
+    let (s, bytes) = raw(&d, "GET", &tail, None, None);
+    assert_eq!(s, 200);
+    let opened = key.decrypt(&EncString::from_buffer(&bytes).unwrap()).unwrap();
+    assert_eq!(opened.as_slice(), plain.as_slice());
+    assert_eq!(raw(&d, "GET", &tail, None, None).0, 404, "once");
+    assert_eq!(raw(&d, "GET", &format!("/attachments/{id}/{att}?t=00000000000000000000000000000000"), None, None).0, 404);
+    assert_eq!(raw(&d, "GET", &format!("/attachments/{id}/{att}"), None, None).0, 404, "no address, no file");
+    // an address is for the file it was given for
+    let (_, m2) = get(&d, &path, Some(&token));
+    let t2 = m2["url"].as_str().unwrap().rsplit("t=").next().unwrap().to_string();
+    assert_eq!(raw(&d, "GET", &format!("/attachments/{other}/{att}?t={t2}"), None, None).0, 404);
+
+    // too big is refused when announced
+    let (s, _) = announce(&id, commonty_passwords::vault::MOST_ATTACHMENT + 1, item.encrypt_text("big"), item.encrypt_key(&SymKey::new()));
+    assert_eq!(s, 400);
+    // a name or key that is not under the item's key is refused
+    assert_eq!(announce(&id, 1, user.encrypt_text("n"), item.encrypt_key(&SymKey::new())).0, 400);
+    assert_eq!(announce("22222222-2222-4222-8222-222222222222", 1, item.encrypt_text("n"), item.encrypt_key(&SymKey::new())).0, 404);
+
+    // taken off: the file goes, the list empties; and with the item
+    let (s, after) = call(&d, "DELETE", &path, Some(&token), None);
+    assert_eq!(s, 200, "{after}");
+    assert!(after["cipher"]["attachments"].is_null());
+    assert!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).is_none());
+    // purged with the item
+    let (_, a) = announce(&id, 3, item.encrypt_text("again"), item.encrypt_key(&app_key));
+    let att2 = a["attachmentId"].as_str().unwrap().to_string();
+    let (ct, form) = multipart("blob", &app_key.encrypt(b"abc").to_buffer().unwrap());
+    assert_eq!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att2}"), Some(&token), Some((&ct, form))).0, 200);
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att2}")));
+    assert_eq!(call(&d, "DELETE", &format!("/api/ciphers/{id}"), Some(&token), None).0, 200);
+    assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")), "no file left behind");
+}
+
+// a file over the loopback servers' usual body limit still goes up, and one
+// over the attachment limit does not
+#[test]
+fn big_attachment() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let made = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&json!({ "type": 2, "name": "Note", "secureNote": { "type": 0 } }), &user).unwrap()).1;
+    let id = made["id"].as_str().unwrap().to_string();
+    let item = user.decrypt_key(made["key"].as_str().unwrap()).unwrap();
+    let key = SymKey::new();
+    let plain = vec![7u8; 9 * 1024 * 1024];
+    let (_, a) = post_json(&d, &format!("/api/ciphers/{id}/attachment/v2"), Some(&token), &json!({ "fileName": item.encrypt_text("big.bin"), "key": item.encrypt_key(&key), "fileSize": plain.len() }));
+    let att = a["attachmentId"].as_str().unwrap();
+    let (ct, form) = multipart("blob", &key.encrypt(&plain).to_buffer().unwrap());
+    assert_eq!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att}"), Some(&token), Some((&ct, form))).0, 200);
+    assert_eq!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).map(Vec::len), Some(plain.len()));
+    // a body past the limit is refused before it is read
+    let (_, a) = post_json(&d, &format!("/api/ciphers/{id}/attachment/v2"), Some(&token), &json!({ "fileName": item.encrypt_text("huge"), "key": item.encrypt_key(&key), "fileSize": 1 }));
+    let att = a["attachmentId"].as_str().unwrap();
+    let huge = vec![0u8; commonty_passwords::vault::MOST_ATTACHMENT as usize + 200 * 1024];
+    let (ct, form) = multipart("blob", &huge);
+    // (the refusal may be cut off by the close that follows it, so what is
+    // certain is that nothing was taken)
+    assert_ne!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att}"), Some(&token), Some((&ct, form))).0, 200);
+    assert!(!d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
+}
+
+// Passkeys (passwords.md, Passkeys): the apps make them as fields of a login,
+// the server keeps them as plain fields of the record and never lets a
+// counter go back
+#[test]
+fn passkeys() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let pk = |n: &str| json!({ "credentialId": "Y3JlZA", "keyType": "public-key", "keyAlgorithm": "ECDSA", "keyCurve": "P-256", "keyValue": "MIGHAgEAMBMG", "rpId": "bank.example", "rpName": "Bank", "userHandle": "dXNlcg", "userName": "ana", "userDisplayName": "Ana", "counter": n, "discoverable": "true", "creationDate": "2026-12-20T00:00:00.000Z" });
+    let item = |n: &str| json!({ "type": 1, "name": "Bank", "login": { "username": "ana", "fido2Credentials": [pk(n)] } });
+    let (s, made) = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&item("4"), &user).unwrap());
+    assert_eq!(s, 200, "{made}");
+    let id = made["id"].as_str().unwrap().to_string();
+    // stored plain, as fields; sent to apps sealed
+    let text = String::from_utf8(d.host.store.0.lock().unwrap().get(&format!("items/{id}.json")).cloned().unwrap()).unwrap();
+    assert!(text.contains("bank.example") && text.contains("MIGHAgEAMBMG"));
+    assert!(!made.to_string().contains("MIGHAgEAMBMG"), "the key is not sent in the clear");
+    let back = cipher::open(&made, &user).unwrap();
+    assert_eq!(back["login"]["fido2Credentials"][0]["rpId"], "bank.example");
+    // an app that was behind
+    let (s, saved) = put_json(&d, &format!("/api/ciphers/{id}"), &token, &cipher::seal(&item("2"), &user).unwrap());
+    assert_eq!(s, 200, "{saved}");
+    assert_eq!(cipher::open(&saved, &user).unwrap()["login"]["fido2Credentials"][0]["counter"], "4");
+    // one that is ahead
+    let (_, saved) = put_json(&d, &format!("/api/ciphers/{id}"), &token, &cipher::seal(&item("7"), &user).unwrap());
+    assert_eq!(cipher::open(&saved, &user).unwrap()["login"]["fido2Credentials"][0]["counter"], "7");
+}
+
+// Import and export (passwords.md, Import; threats: a file that is not what it
+// says, a run no one agreed to, the same file twice, nothing key-like coming
+// in from a file): shown first, written once, duplicates skipped
+#[test]
+fn import_and_export() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, answer) = sign_in(&d, approve);
+    let _ = answer;
+    let csv = "name,url,username,password,note\nBank,https://bank.example,ana,hunter2,n\nShop,https://shop.example,bob,pw,\n";
+    let preview = |bytes: &[u8], extra: Value| {
+        let mut a = json!({ "do": "importPreview", "file": b64.encode(bytes) });
+        for (k, v) in extra.as_object().cloned().unwrap_or_default() {
+            a[k] = v;
+        }
+        api.screen(&a)
+    };
+    let p = preview(csv.as_bytes(), json!({})).unwrap();
+    assert_eq!((p["count"].as_u64(), p["logins"].as_u64(), p["duplicates"].as_u64()), (Some(2), Some(2), Some(0)));
+    // shown, not written
+    assert!(api.screen(&json!({ "do": "items" })).unwrap()["items"].as_array().unwrap().is_empty());
+    // a run that was not asked for with this token does nothing
+    assert!(api.screen(&json!({ "do": "importRun", "token": "0".repeat(32) })).is_err());
+    // (and a wrong try spends nothing it should not: the real token still works once)
+    let p = preview(csv.as_bytes(), json!({})).unwrap();
+    let ran = api.screen(&json!({ "do": "importRun", "token": p["token"], "into": "From Chrome" })).unwrap();
+    assert_eq!(ran["added"], 2);
+    assert!(api.screen(&json!({ "do": "importRun", "token": p["token"] })).is_err(), "once");
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(list["items"].as_array().unwrap().len(), 2);
+    assert_eq!(list["folders"][0]["name"], "From Chrome");
+    assert_eq!(list["items"][0]["folderId"], list["folders"][0]["id"]);
+    // the same file again: every item is a duplicate
+    let again = preview(csv.as_bytes(), json!({})).unwrap();
+    assert_eq!((again["count"].as_u64(), again["duplicates"].as_u64()), (Some(0), Some(2)));
+    // a KeePass file, with its attachment and passkey
+    let kdbx = std::fs::read(format!("{}/tests/kdbx/py4.kdbx", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    assert!(preview(&kdbx, json!({})).unwrap_err().contains("wrong"), "no password");
+    let p = preview(&kdbx, json!({ "password": "test-pass" })).unwrap();
+    assert_eq!((p["format"].as_str(), p["count"].as_u64(), p["files"].as_u64(), p["passkeys"].as_u64()), (Some("KeePass KDBX 4"), Some(4), Some(1), Some(1)));
+    assert!(p["folders"].as_array().unwrap().iter().any(|f| f == "Banks/Savings"));
+    let ran = api.screen(&json!({ "do": "importRun", "token": p["token"] })).unwrap();
+    assert_eq!((ran["added"].as_u64(), ran["files"].as_u64(), ran["failedCount"].as_u64()), (Some(4), Some(1), Some(0)));
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    let bank = list["items"].as_array().unwrap().iter().find(|i| i["name"] == "Bank" && i["login"]["totp"].is_string()).unwrap();
+    let att = bank["commontyAttachments"][0]["id"].as_str().unwrap();
+    assert_eq!(d.host.store.0.lock().unwrap().get(&format!("files/{}/{att}", bank["id"].as_str().unwrap())).cloned().unwrap(), b"attachment bytes \x00\x01");
+    // a file that is not a password list, or too big, is refused with a reason
+    assert!(preview(b"just,some\nthings,here\n", json!({})).unwrap_err().contains("password"));
+    assert!(preview(&vec![b'a'; commonty_passwords::import::MOST_FILE + 1], json!({})).unwrap_err().contains("at most"));
+    assert!(preview(b"{\"items\":[{\"type\":1,\"name\":\"x\",\"key\":\"2.AAAA\"}]}", json!({})).unwrap().get("count") == Some(&json!(0)), "an item carrying a key is not taken");
+    // columns chosen by the member
+    let p = preview(b"h1,h2,h3\nAcme,ana,pw\n", json!({ "mapping": { "name": 0, "username": 1, "password": 2 } })).unwrap();
+    assert_eq!(p["count"], 1);
+    // Passwords closing forgets what was waiting
+    let p = preview(b"name,url,username,password\nZ,https://z.example,z,z\n", json!({})).unwrap();
+    api.close();
+    assert!(api.screen(&json!({ "do": "importRun", "token": p["token"] })).is_err());
+}
+
+#[test]
+fn export_plain_and_protected() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "username": "ana", "password": "hunter2", "totp": "JBSWY3DP" } } })).unwrap();
+    let gone = api.screen(&json!({ "do": "save", "item": { "type": 2, "name": "Trashed", "secureNote": { "type": 0 } } })).unwrap();
+    api.screen(&json!({ "do": "trash", "id": gone["id"], "on": true })).unwrap();
+    let plain = api.screen(&json!({ "do": "export" })).unwrap()["text"].as_str().unwrap().to_string();
+    assert!(plain.contains("hunter2") && !plain.contains("Trashed"));
+    let sealed = api.screen(&json!({ "do": "export", "password": "a long enough one" })).unwrap()["text"].as_str().unwrap().to_string();
+    assert!(!sealed.contains("hunter2") && !sealed.contains("Bank"));
+    assert!(api.screen(&json!({ "do": "export", "password": "short" })).is_err());
+    // what we export, we import: both forms
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let back = api.screen(&json!({ "do": "importPreview", "file": b64.encode(sealed.as_bytes()), "password": "a long enough one" })).unwrap();
+    assert_eq!((back["count"].as_u64(), back["duplicates"].as_u64()), (Some(0), Some(1)), "the same item, so a duplicate");
+    assert!(api.screen(&json!({ "do": "importPreview", "file": b64.encode(sealed.as_bytes()), "password": "another one" })).is_err());
+}
+
+// Export with attachments: Bitwarden's zip, which our importer reads back whole
+#[test]
+fn export_zip_with_attachments_round_trips() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let kdbx = std::fs::read(format!("{}/tests/kdbx/py4.kdbx", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let p = api.screen(&json!({ "do": "importPreview", "file": b64.encode(&kdbx), "password": "test-pass" })).unwrap();
+    api.screen(&json!({ "do": "importRun", "token": p["token"] })).unwrap();
+    // two attachments of one name on one item, and a trashed item's that must not travel
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    let bank = list["items"].as_array().unwrap().iter().find(|i| i["name"] == "Bank").unwrap().clone();
+    let id = bank["id"].as_str().unwrap();
+    let out = api.screen(&json!({ "do": "exportZip" })).unwrap();
+    assert_eq!(out["files"], 1);
+    let zip = b64.decode(out["zip"].as_str().unwrap()).unwrap();
+    let names: Vec<String> = commonty_passwords::import::zip::entries(&zip).unwrap().into_iter().map(|e| e.name).collect();
+    assert!(names.contains(&"data.json".to_string()) && names.contains(&format!("attachments/{id}/report.bin")), "{names:?}");
+    // into a fresh device: the same item with its attachment
+    let d2 = device();
+    let api2 = d2.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d2, approve);
+    let p = api2.screen(&json!({ "do": "importPreview", "file": b64.encode(&zip) })).unwrap();
+    assert_eq!((p["format"].as_str(), p["files"].as_u64(), p["count"].as_u64()), (Some("Bitwarden zip with attachments"), Some(1), Some(4)));
+    let ran = api2.screen(&json!({ "do": "importRun", "token": p["token"] })).unwrap();
+    assert_eq!((ran["added"].as_u64(), ran["files"].as_u64()), (Some(4), Some(1)));
+    // trash is left out
+    api.screen(&json!({ "do": "trash", "id": id, "on": true })).unwrap();
+    assert_eq!(api.screen(&json!({ "do": "exportZip" })).unwrap()["files"], 0);
+}
+
+// Sends (passwords.md, Sends; threats: a protected Send's content changed without its
+// password, a deleted Send's link left up, a key that does not belong, a Send of a
+// kind the link page cannot open): made in an app, kept here, served by the link service
+#[test]
+fn sends() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let secret = [9u8; 16];
+    let k = SymKey::send(&secret);
+    let body = |text: &str, extra: Value| {
+        let mut b = json!({ "type": 0, "key": user.encrypt(&secret).to_string(), "name": k.encrypt_text("Wifi"), "notes": null,
+            "text": { "text": k.encrypt_text(text), "hidden": false }, "maxAccessCount": 2, "deletionDate": "2030-01-01T00:00:00.000Z", "disabled": false, "hideEmail": false });
+        for (kk, v) in extra.as_object().cloned().unwrap_or_default() {
+            b[kk] = v;
+        }
+        b
+    };
+    let (s, made) = post_json(&d, "/api/sends", Some(&token), &body("hunter2", json!({})));
+    assert_eq!(s, 200, "{made}");
+    let (id, access) = (made["id"].as_str().unwrap().to_string(), made["accessId"].as_str().unwrap().to_string());
+    // the app's own key opens what we answer
+    assert_eq!(k.decrypt_text(made["text"]["text"].as_str().unwrap()).unwrap().as_str(), "hunter2");
+    // published to the link service, with its limits, and the key never goes there
+    let (blob, expires, max) = d.host.links.0.lock().unwrap().get(&access).cloned().unwrap();
+    assert_eq!((expires.is_some(), max), (true, Some(2)));
+    assert!(!String::from_utf8_lossy(&blob).contains(&B64URL.encode(secret)) && !String::from_utf8_lossy(&blob).contains("hunter2"));
+    // kept as a record: the content plain, the key as the link needs it
+    let rec = String::from_utf8(d.host.store.0.lock().unwrap().get(&format!("sends/{id}.json")).cloned().unwrap()).unwrap();
+    assert!(rec.contains("hunter2") && rec.contains(&B64URL.encode(secret)));
+    // in sync and in the list
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    assert_eq!(sync["sends"].as_array().unwrap().len(), 1);
+    assert_eq!(get(&d, "/api/sends", Some(&token)).1["data"].as_array().unwrap().len(), 1);
+    // an edit: new text, same link
+    let (s, edited) = put_json(&d, &format!("/api/sends/{id}"), &token, &body("new words", json!({})));
+    assert_eq!(s, 200, "{edited}");
+    assert_eq!(edited["accessId"], made["accessId"]);
+    assert_ne!(d.host.links.0.lock().unwrap().get(&access).unwrap().0, blob);
+    // a Send with a key from another account, one without a deletion date, one of a kind that is not one
+    let mut bad = body("x", json!({}));
+    bad["key"] = SymKey::new().encrypt(&secret).to_string().into();
+    assert_eq!(post_json(&d, "/api/sends", Some(&token), &bad).0, 400);
+    assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("x", json!({ "deletionDate": null }))).0, 400);
+    assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("x", json!({ "type": 7 }))).0, 400);
+    assert_eq!(post_json(&d, "/api/sends", Some(&token), &body("x", json!({ "type": 1 }))).0, 400, "a file Send is made by its own request");
+
+    // protected: the link's file is sealed again under the password, and its content
+    // does not change without it
+    let (s, prot) = post_json(&d, "/api/sends", Some(&token), &body("secret words", json!({ "password": "open sesame" })));
+    assert_eq!(s, 200);
+    assert!(prot["password"].is_string());
+    let (pid, paccess) = (prot["id"].as_str().unwrap().to_string(), prot["accessId"].as_str().unwrap().to_string());
+    let pblob = d.host.links.0.lock().unwrap().get(&paccess).cloned().unwrap().0;
+    assert!(String::from_utf8_lossy(&pblob).contains("passwordProtected") && !String::from_utf8_lossy(&pblob).contains("secret words"));
+    // the dates change without the password; what it holds does not
+    let mut dates = body("secret words", json!({ "maxAccessCount": 5 }));
+    dates["name"] = k.encrypt_text("Wifi").into();
+    let (s, _) = put_json(&d, &format!("/api/sends/{pid}"), &token, &dates);
+    assert_eq!(s, 200);
+    assert_eq!(d.host.links.0.lock().unwrap().get(&paccess).unwrap().2, Some(5));
+    assert_eq!(d.host.links.0.lock().unwrap().get(&paccess).unwrap().0, pblob, "the sealed file is as it was");
+    let (s, e) = put_json(&d, &format!("/api/sends/{pid}"), &token, &body("changed", json!({})));
+    assert_eq!(s, 400, "{e}");
+    // removing the password publishes it in the open
+    let (s, _) = put_json(&d, &format!("/api/sends/{pid}/remove-password"), &token, &json!({}));
+    assert_eq!(s, 200);
+    assert!(!String::from_utf8_lossy(&d.host.links.0.lock().unwrap().get(&paccess).unwrap().0).contains("passwordProtected"));
+
+    // deleting takes the link down and the record and its files away
+    assert_eq!(call(&d, "DELETE", &format!("/api/sends/{id}"), Some(&token), None).0, 200);
+    assert!(d.host.links.0.lock().unwrap().get(&access).is_none());
+    assert!(d.host.store.0.lock().unwrap().keys().all(|n| !n.contains(&id)));
+    assert_eq!(get(&d, &format!("/api/sends/{id}"), Some(&token)).0, 404);
+}
+
+#[test]
+fn file_sends() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let secret = [5u8; 16];
+    let k = SymKey::send(&secret);
+    let req = json!({ "type": 1, "key": user.encrypt(&secret).to_string(), "name": k.encrypt_text("Map"), "file": { "fileName": k.encrypt_text("map.pdf") },
+        "fileLength": 20, "deletionDate": "2030-01-01T00:00:00.000Z", "disabled": false });
+    let (s, made) = post_json(&d, "/api/sends/file/v2", Some(&token), &req);
+    assert_eq!(s, 200, "{made}");
+    let (id, fid, access) = (made["sendResponse"]["id"].as_str().unwrap().to_string(), made["sendResponse"]["file"]["id"].as_str().unwrap().to_string(), made["sendResponse"]["accessId"].as_str().unwrap().to_string());
+    assert!(d.host.links.0.lock().unwrap().get(&access).is_none(), "nothing is published before the file is there");
+    let (ct, form) = multipart("blob", &k.encrypt(b"%PDF twenty bytes!!").to_buffer().unwrap());
+    // not another Send's file id, once
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id}/file/not-the-file"), Some(&token), Some((&ct, form.clone()))).0, 404);
+    let (s, req2) = post_json(&d, "/api/sends/file/v2", Some(&token), &req);
+    assert_eq!(s, 200);
+    let (id2, fid2) = (req2["sendResponse"]["id"].as_str().unwrap().to_string(), req2["sendResponse"]["file"]["id"].as_str().unwrap().to_string());
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id}/file/{fid2}"), Some(&token), Some((&ct, form.clone()))).0, 404, "another Send's file id");
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id}/file/{fid}"), Some(&token), Some((&ct, form.clone()))).0, 404, "the first wrong try spent it");
+    let _ = (id2, fid2);
+    // the real one
+    let (s, again) = post_json(&d, "/api/sends/file/v2", Some(&token), &req);
+    assert_eq!(s, 200);
+    let (id3, fid3, acc3) = (again["sendResponse"]["id"].as_str().unwrap().to_string(), again["sendResponse"]["file"]["id"].as_str().unwrap().to_string(), again["sendResponse"]["accessId"].as_str().unwrap().to_string());
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id3}/file/{fid3}"), Some(&token), Some((&ct, form.clone()))).0, 200);
+    assert_eq!(call(&d, "POST", &format!("/api/sends/{id3}/file/{fid3}"), Some(&token), Some((&ct, form))).0, 404, "once");
+    let blob = d.host.links.0.lock().unwrap().get(&acc3).cloned().unwrap().0;
+    assert!(String::from_utf8_lossy(&blob).contains("\"data\""), "the sealed file is served with it");
+    // too big is refused when announced
+    let mut big = req.clone();
+    big["fileLength"] = (commonty_passwords::sends::MOST_FILE as u64 + 1).into();
+    assert_eq!(post_json(&d, "/api/sends/file/v2", Some(&token), &big).0, 400);
+}
+
+#[test]
+fn sends_from_the_screen() {
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let s = api.screen(&json!({ "do": "sendSave", "name": "Door code", "text": "4711", "deleteInDays": 7, "maxAccessCount": 1 })).unwrap();
+    let id = s["id"].as_str().unwrap().to_string();
+    let list = api.screen(&json!({ "do": "sends" })).unwrap();
+    assert_eq!(list["available"], true);
+    let link = list["sends"][0]["link"].as_str().unwrap();
+    assert!(link.starts_with("https://commonty.example/s/") && link.contains('#'), "{link}");
+    assert_eq!(list["sends"][0]["text"], "4711");
+    // one to 31 days, and nothing without a name
+    assert!(api.screen(&json!({ "do": "sendSave", "name": "x", "text": "y", "deleteInDays": 90 })).is_err());
+    assert!(api.screen(&json!({ "do": "sendSave", "name": "", "text": "y", "deleteInDays": 1 })).is_err());
+    // an edit keeps the link and its key
+    let e = api.screen(&json!({ "do": "sendSave", "id": id, "name": "Door code", "text": "4712", "deleteInDays": 7 })).unwrap();
+    assert_eq!(e["accessId"], s["accessId"]);
+    assert_eq!(api.screen(&json!({ "do": "sends" })).unwrap()["sends"][0]["link"], list["sends"][0]["link"]);
+    // an app sees it too
+    api.screen(&json!({ "do": "sendDelete", "id": id })).unwrap();
+    assert!(api.screen(&json!({ "do": "sends" })).unwrap()["sends"].as_array().unwrap().is_empty());
+    assert!(d.host.links.0.lock().unwrap().is_empty());
+}
+
+// Emergency access through the screen's API: a grant, its two shares, a refusal, an end
+// that moves the vault to a new epoch and escrows the others' shares again from it
+#[test]
+fn emergency_access() {
+    use commonty_passwords::emergency::{read, Holder, Refused, Time};
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let em = d.host.emergency.clone();
+    assert!(api.screen(&json!({ "do": "emergencyGrant", "grantee": "nobody", "waitDays": 7 })).is_err(), "someone who is not a member");
+    assert!(api.screen(&json!({ "do": "emergencyGrant", "grantee": "ana", "waitDays": 7 })).is_err(), "not oneself");
+    assert!(api.screen(&json!({ "do": "emergencyGrant", "grantee": "ben", "waitDays": 91 })).is_err());
+    assert!(api.screen(&json!({ "do": "emergencyGrant", "grantee": "bad name", "waitDays": 7 })).is_err());
+    let g = api.screen(&json!({ "do": "emergencyGrant", "grantee": "ben", "waitDays": 3 })).unwrap();
+    let id = g["id"].as_str().unwrap().to_string();
+    assert!(em.boxes.holds(&id) && em.worker.holds(&id), "both holders have a share");
+    // the wait is by signed time: nothing out before it, both out after, and they open the vault's key
+    let t0 = 1_000_000_000_000i64;
+    em.worker.request(&id, Time::Worker(t0)).unwrap();
+    em.boxes.request(&id, Time::Boxes { earliest: t0, latest: t0 }).unwrap();
+    let day = 86_400_000;
+    assert_eq!(em.worker.release(&id, Time::Worker(t0 + 2 * day)), Err(Refused::TooEarly));
+    let ws = em.worker.release(&id, Time::Worker(t0 + 3 * day)).unwrap();
+    let bs = em.boxes.release(&id, Time::Boxes { earliest: t0 + 3 * day, latest: t0 + 3 * day }).unwrap();
+    assert_eq!(read(&bs, &ws, &em.grantee).unwrap(), vec![1u8; 32]);
+    // listed, with the wait
+    let list = api.screen(&json!({ "do": "emergency" })).unwrap();
+    assert_eq!((list["available"].clone(), list["grants"][0]["waitDays"].clone(), list["grants"][0]["grantee"].clone()), (json!(true), json!(3), json!("ben")));
+    // naming the same person again changes the wait, not a second grant
+    api.screen(&json!({ "do": "emergencyGrant", "grantee": "ben", "waitDays": 10 })).unwrap();
+    assert_eq!(api.screen(&json!({ "do": "emergency" })).unwrap()["grants"].as_array().unwrap().len(), 1);
+    // a second grantee, then the first is ended: the vault moves to a new epoch and the second's shares are made again from it
+    let g2 = api.screen(&json!({ "do": "emergencyGrant", "grantee": "cat", "waitDays": 7 })).unwrap();
+    let id2 = g2["id"].as_str().unwrap().to_string();
+    api.screen(&json!({ "do": "emergencyEnd", "id": id })).unwrap();
+    assert!(!em.boxes.holds(&id) && !em.worker.holds(&id), "the shares are deleted");
+    assert_eq!(*em.rotations.lock().unwrap(), 1);
+    let t1 = t0 + 100 * day;
+    em.worker.request(&id2, Time::Worker(t1)).unwrap();
+    em.boxes.request(&id2, Time::Boxes { earliest: t1, latest: t1 }).unwrap();
+    let ws = em.worker.release(&id2, Time::Worker(t1 + 7 * day)).unwrap();
+    let bs = em.boxes.release(&id2, Time::Boxes { earliest: t1 + 7 * day, latest: t1 + 7 * day }).unwrap();
+    let new_key = read(&bs, &ws, &em.grantee).unwrap();
+    assert_eq!(new_key, *em.key.lock().unwrap());
+    assert_ne!(new_key, vec![1u8; 32], "the old key is not what the second grantee gets");
+    // a refusal reaches both holders
+    api.screen(&json!({ "do": "emergencyRefuse", "id": id2 })).unwrap();
+    assert_eq!(em.worker.release(&id2, Time::Worker(t1 + 90 * day)), Err(Refused::Refused));
+    assert_eq!(em.boxes.release(&id2, Time::Boxes { earliest: t1 + 90 * day, latest: t1 + 90 * day }), Err(Refused::Refused));
+    assert!(api.screen(&json!({ "do": "emergencyRefuse", "id": "nope" })).is_err());
+}
+
+// Shared folders as the apps see them (passwords.md, Sharing; threats: a write below
+// Write, an item that is in a folder the member cannot reach, a removed member's
+// collection staying, a move that loses the item): an organisation per sharing
+// account, a collection per folder, items under the organisation's key
+#[test]
+fn shared_folders() {
+    use commonty_passwords::crypto::RsaKey;
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    // the organisations: Commonty's own, and one per sharing account, the member a plain User in each
+    let orgs = sync["profile"]["organizations"].as_array().unwrap();
+    assert_eq!(orgs.len(), 3);
+    assert!(orgs.iter().all(|o| o["type"] == 2));
+    let rsa = RsaKey::from_pkcs8(&user.decrypt_str(answer["PrivateKey"].as_str().unwrap()).unwrap()).unwrap();
+    let org_of = |name: &str| orgs.iter().find(|o| o["name"] == name).unwrap_or_else(|| panic!("{name}")).clone();
+    let org_key = |name: &str| SymKey::from_bytes(&rsa.decrypt(&org_of(name)["key"].as_str().unwrap().parse().unwrap()).unwrap()).unwrap();
+    assert_ne!(org_key("ben").to_bytes().to_vec(), org_key("cat").to_bytes().to_vec(), "an organisation key each");
+    // collections: Write for Family, view only for Team
+    let cols = sync["collections"].as_array().unwrap();
+    let fam = cols.iter().find(|c| c["id"] == "11111111-aaaa-4aaa-8aaa-111111111111").unwrap();
+    let team = cols.iter().find(|c| c["id"] == "22222222-bbbb-4bbb-8bbb-222222222222").unwrap();
+    assert_eq!((fam["readOnly"].clone(), team["readOnly"].clone(), fam["organizationId"].clone()), (json!(false), json!(true), org_of("ben")["id"].clone()));
+    assert_eq!(org_key("ben").decrypt_text(fam["name"].as_str().unwrap()).unwrap().as_str(), "Family");
+    // the items, under their organisation's key, edit only where Write
+    let netflix = sync["ciphers"].as_array().unwrap().iter().find(|c| c["id"] == "aaaaaaaa-0000-4000-8000-000000000001").unwrap().clone();
+    let wiki = sync["ciphers"].as_array().unwrap().iter().find(|c| c["id"] == "bbbbbbbb-0000-4000-8000-000000000002").unwrap().clone();
+    assert_eq!((netflix["edit"].clone(), wiki["edit"].clone(), netflix["organizationId"].clone()), (json!(true), json!(false), org_of("ben")["id"].clone()));
+    assert_eq!(cipher::open(&netflix, &org_key("ben")).unwrap()["name"], "Netflix");
+    assert!(cipher::open(&netflix, &user).is_err(), "not under the user's own key");
+    assert!(cipher::open(&wiki, &org_key("ben")).is_err(), "not under another account's");
+
+    // a change at Write goes to the folder; at Read it does not
+    let mut changed = cipher::seal(&json!({ "type": 1, "name": "Netflix 2", "login": { "password": "q" } }), &org_key("ben")).unwrap();
+    changed["organizationId"] = org_of("ben")["id"].clone();
+    let (s, saved) = put_json(&d, "/api/ciphers/aaaaaaaa-0000-4000-8000-000000000001", &token, &changed);
+    assert_eq!(s, 200, "{saved}");
+    assert_eq!(d.host.shared.0.lock().unwrap()[0].items[0]["name"], "Netflix 2");
+    let mut denied = cipher::seal(&json!({ "type": 1, "name": "Wiki 2", "login": { "password": "q" } }), &org_key("cat")).unwrap();
+    denied["organizationId"] = org_of("cat")["id"].clone();
+    assert_eq!(put_json(&d, "/api/ciphers/bbbbbbbb-0000-4000-8000-000000000002", &token, &denied).0, 403);
+    assert_eq!(call(&d, "DELETE", "/api/ciphers/bbbbbbbb-0000-4000-8000-000000000002", Some(&token), None).0, 403);
+    assert_eq!(d.host.shared.0.lock().unwrap()[1].items[0]["name"], "Wiki");
+
+    // new in a folder: made there, with a folder's items under its organisation's key. Not in a folder at Read
+    let fresh = cipher::seal(&json!({ "type": 1, "name": "Disney", "login": { "password": "z" } }), &org_key("ben")).unwrap();
+    let (s, made) = post_json(&d, "/api/ciphers/create", Some(&token), &json!({ "cipher": fresh, "collectionIds": ["11111111-aaaa-4aaa-8aaa-111111111111"] }));
+    assert_eq!(s, 200, "{made}");
+    assert_eq!(d.host.shared.0.lock().unwrap()[0].items.len(), 2);
+    let fresh = cipher::seal(&json!({ "type": 1, "name": "Nope", "login": { "password": "z" } }), &org_key("cat")).unwrap();
+    assert_eq!(post_json(&d, "/api/ciphers/create", Some(&token), &json!({ "cipher": fresh, "collectionIds": ["22222222-bbbb-4bbb-8bbb-222222222222"] })).0, 403);
+    assert_eq!(post_json(&d, "/api/ciphers/create", Some(&token), &json!({ "cipher": fresh, "collectionIds": ["33333333-cccc-4ccc-8ccc-333333333333"] })).0, 404, "a folder the member does not reach");
+
+    // moving a vault item into the folder: written there, then gone from the vault
+    let mine = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&json!({ "type": 1, "name": "Mine", "login": { "password": "m" } }), &user).unwrap()).1;
+    let mid = mine["id"].as_str().unwrap().to_string();
+    let moved = cipher::seal(&json!({ "type": 1, "name": "Mine", "login": { "password": "m" } }), &org_key("ben")).unwrap();
+    let (s, _) = put_json(&d, &format!("/api/ciphers/{mid}/share"), &token, &json!({ "cipher": moved, "collectionIds": ["11111111-aaaa-4aaa-8aaa-111111111111"] }));
+    assert_eq!(s, 200);
+    assert!(d.host.shared.0.lock().unwrap()[0].items.iter().any(|r| r["id"] == mid.as_str()));
+    assert!(!d.host.store.0.lock().unwrap().contains_key(&format!("items/{mid}.json")));
+    // into a view-only folder it does not move, and stays where it was
+    let mine2 = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&json!({ "type": 1, "name": "Mine 2", "login": { "password": "m" } }), &user).unwrap()).1;
+    let mid2 = mine2["id"].as_str().unwrap().to_string();
+    let moved = cipher::seal(&json!({ "type": 1, "name": "Mine 2", "login": { "password": "m" } }), &org_key("cat")).unwrap();
+    assert_eq!(put_json(&d, &format!("/api/ciphers/{mid2}/share"), &token, &json!({ "cipher": moved, "collectionIds": ["22222222-bbbb-4bbb-8bbb-222222222222"] })).0, 403);
+    assert!(d.host.store.0.lock().unwrap().contains_key(&format!("items/{mid2}.json")));
+
+    // removed from a folder's members: it is no longer listed, and the apps drop it at their next sync
+    d.host.shared.0.lock().unwrap().remove(1);
+    let (_, sync) = get(&d, "/api/sync", Some(&token));
+    assert_eq!(sync["collections"].as_array().unwrap().len(), 1);
+    assert!(sync["ciphers"].as_array().unwrap().iter().all(|c| c["id"] != "bbbbbbbb-0000-4000-8000-000000000002"));
+    assert_eq!(sync["profile"]["organizations"].as_array().unwrap().len(), 2);
+    assert_eq!(get(&d, "/api/ciphers/bbbbbbbb-0000-4000-8000-000000000002", Some(&token)).0, 404);
+}
+
+#[test]
+fn shared_folders_from_the_screen() {
+    let d = device();
+    d.host.shared_on.store(true, std::sync::atomic::Ordering::SeqCst);
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(list["shared"].as_array().unwrap().len(), 2);
+    assert_eq!((list["shared"][0]["write"].clone(), list["shared"][1]["write"].clone()), (json!(true), json!(false)));
+    let (fam, team) = ("11111111-aaaa-4aaa-8aaa-111111111111", "22222222-bbbb-4bbb-8bbb-222222222222");
+    // new, changed and deleted at Write; nothing at Read
+    let made = api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": { "type": 1, "name": "Hulu", "login": { "password": "h" } } })).unwrap();
+    assert_eq!(d.host.shared.0.lock().unwrap()[0].items.len(), 2);
+    let mut again = made.clone();
+    again["name"] = "Hulu 2".into();
+    api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": again })).unwrap();
+    assert_eq!(d.host.shared.0.lock().unwrap()[0].items.iter().filter(|r| r["name"] == "Hulu 2").count(), 1);
+    assert!(api.screen(&json!({ "do": "sharedSave", "folder": team, "item": { "type": 1, "name": "x" } })).is_err());
+    assert!(api.screen(&json!({ "do": "sharedDelete", "folder": team, "id": "bbbbbbbb-0000-4000-8000-000000000002" })).is_err());
+    assert!(api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": { "id": "bbbbbbbb-0000-4000-8000-000000000002", "type": 1, "name": "x" } })).is_err(), "another folder's item");
+    assert!(api.screen(&json!({ "do": "sharedSave", "folder": fam, "item": { "type": 1, "name": "k", "key": "2.AAAA" } })).is_err());
+    assert!(api.screen(&json!({ "do": "sharedSave", "folder": "no-such", "item": { "type": 1, "name": "x" } })).is_err());
+    api.screen(&json!({ "do": "sharedDelete", "folder": fam, "id": made["id"] })).unwrap();
+    assert_eq!(d.host.shared.0.lock().unwrap()[0].items.len(), 1);
+}
+
+// The model of what the pinned clients call (passwords.md, Bitwarden API it implements): every
+// route the list names has a handler here. A route that answers "Not found." is one nobody wrote;
+// "Resource not found." and the like are a handler saying the thing asked for is not there. The
+// daily run (clients.toml) adds the routes a newer client calls to this table when it finds one
+#[test]
+fn every_route_the_clients_call_has_a_handler() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let id = "11111111-1111-4111-8111-111111111111";
+    let routes: &[(&str, String)] = &[
+        ("GET", "/api/config".into()), ("GET", "/api/accounts/profile".into()), ("PUT", "/api/accounts/profile".into()),
+        ("GET", "/api/accounts/revision-date".into()), ("POST", "/api/accounts/request-otp".into()), ("POST", "/api/accounts/verify-otp".into()),
+        ("POST", "/api/accounts/set-key-connector-key".into()), ("POST", "/api/accounts/key-management/user-key-id".into()),
+        ("GET", "/api/sync".into()), ("GET", "/api/ciphers".into()), ("POST", "/api/ciphers".into()), ("POST", "/api/ciphers/create".into()),
+        ("GET", format!("/api/ciphers/{id}")), ("PUT", format!("/api/ciphers/{id}")), ("DELETE", format!("/api/ciphers/{id}")),
+        ("PUT", format!("/api/ciphers/{id}/delete")), ("PUT", format!("/api/ciphers/{id}/restore")), ("PUT", format!("/api/ciphers/{id}/partial")),
+        ("PUT", format!("/api/ciphers/{id}/share")), ("GET", format!("/api/ciphers/{id}/details")),
+        ("PUT", "/api/ciphers/delete".into()), ("PUT", "/api/ciphers/restore".into()), ("POST", "/api/ciphers/move".into()), ("POST", "/api/ciphers/import".into()),
+        ("POST", format!("/api/ciphers/{id}/attachment/v2")), ("GET", format!("/api/ciphers/{id}/attachment/abc")), ("DELETE", format!("/api/ciphers/{id}/attachment/abc")),
+        ("GET", "/api/folders".into()), ("POST", "/api/folders".into()), ("PUT", format!("/api/folders/{id}")), ("DELETE", format!("/api/folders/{id}")),
+        ("GET", "/api/settings/domains".into()), ("PUT", "/api/settings/domains".into()), ("GET", "/api/devices/knowndevice".into()),
+        ("PUT", "/api/devices/identifier/abc/token".into()), ("GET", "/api/auth-requests/pending".into()), ("GET", "/api/notifications".into()),
+        ("POST", "/events/collect".into()), ("GET", "/api/sends".into()),
+    ];
+    for (m, p) in routes {
+        let (s, b) = call(&d, m, p, Some(&token), Some(("application/json", b"{}".to_vec())));
+        let msg = b["message"].as_str().unwrap_or("");
+        assert!(!(s == 404 && msg == "Not found."), "{m} {p} has no handler ({s} {b})");
+        assert_ne!(s, 405, "{m} {p}");
+        assert_ne!(s, 500, "{m} {p}: {b}");
+    }
+}
+
+#[test]
+fn attachments_from_the_screen() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let d = device();
+    let api = d.p.api().unwrap().clone();
+    let (_, _) = sign_in(&d, approve);
+    let item = api.screen(&json!({ "do": "save", "item": { "type": 1, "name": "Bank", "login": { "password": "p" } } })).unwrap();
+    let id = item["id"].as_str().unwrap();
+    let with = api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "C:\\docs\\statement.pdf", "data": b64.encode(b"%PDF statement") })).unwrap();
+    let att = with["commontyAttachments"][0]["id"].as_str().unwrap().to_string();
+    assert_eq!(with["commontyAttachments"][0]["fileName"], "statement.pdf", "a path is only its last part");
+    let got = api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": att })).unwrap();
+    assert_eq!((got["name"].as_str(), b64.decode(got["data"].as_str().unwrap()).unwrap()), (Some("statement.pdf"), b"%PDF statement".to_vec()));
+    // seen from an app: listed, and opened by the download address
+    let list = api.screen(&json!({ "do": "items" })).unwrap();
+    assert_eq!(list["items"][0]["commontyAttachments"][0]["size"], 14);
+    // refused: no such item, a name that is no name, a file that did not arrive, too big, another attachment
+    assert!(api.screen(&json!({ "do": "attachmentAdd", "id": "nope", "name": "a", "data": "" })).is_err());
+    assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "..", "data": "" })).is_err());
+    assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "a", "data": "!!!" })).is_err());
+    let big = b64.encode(vec![0u8; commonty_passwords::vault::MOST_ATTACHMENT as usize + 1]);
+    assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "big", "data": big })).is_err());
+    assert!(api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": "ffffffffffffffffffffffffffffffff" })).is_err());
+    // taken off: the file goes
+    let gone = api.screen(&json!({ "do": "attachmentDelete", "id": id, "attachment": att })).unwrap();
+    assert!(gone["commontyAttachments"].is_null());
+    assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")));
+}

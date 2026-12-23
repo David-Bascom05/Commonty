@@ -111,8 +111,8 @@ let
     ./web
     ./isolation
     ../fleet/fleet.json
-    # the world the Map draws with no planet on the fleet (tauri/map/VENDOR)
-    ./tauri/map
+    # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
+    ./photos/map
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
   ];
@@ -305,6 +305,8 @@ let
         mkdir -p $out
         find app/build/outputs/apk -name '*.apk' -exec cp {} $out/commonty.apk \;
         test -f $out/commonty.apk
+        # Tauri's default icon nowhere in it
+        ${pkgs.python3}/bin/python3 -B ${./logo}/scan.py --built $out
       '';
       meta.sourceProvenance = with lib.sourceTypes; [
         fromSource

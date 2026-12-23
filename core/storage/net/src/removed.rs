@@ -175,6 +175,10 @@ pub struct UsersLog {
     // when it was last fetched, and how long a fetch stands
     fetched: Mutex<Option<std::time::Instant>>,
     every: Duration,
+    early: Mutex<Early>,
+    early_floor: Duration,
+    // the next fetch asks past the Worker's kept answers
+    fresh: std::sync::atomic::AtomicBool,
     agent: ureq::Agent,
     // after a failed read, nothing is asked until the wait is out: every
     // request's check, the roots, removals and purges all come here
@@ -193,6 +197,19 @@ pub struct UsersLog {
 enum From {
     Worker,
     Copy { at: u64, moved: bool },
+}
+
+// A name the log does not hold yet (a member who just signed up) reads it
+// sooner than `every`. Anyone can send a box a name it does not know, so such
+// reads are few: none within EARLY_FLOOR of the last read, EARLY_BURST saved
+// up, then one each EARLY_REFILL
+const EARLY_FLOOR: Duration = Duration::from_secs(5);
+const EARLY_BURST: u32 = 6;
+const EARLY_REFILL: Duration = Duration::from_secs(60);
+
+struct Early {
+    left: u32,
+    refilled: std::time::Instant,
 }
 
 // how old the boxes' copy may be for taking chains at the roots it holds
@@ -220,6 +237,9 @@ impl UsersLog {
             read_at: Mutex::new(None),
             fetched: Mutex::new(None),
             every: Duration::from_secs(LOG_EVERY),
+            early: Mutex::new(Early { left: EARLY_BURST, refilled: std::time::Instant::now() }),
+            early_floor: EARLY_FLOOR,
+            fresh: Default::default(),
             agent,
             backoff: crate::backoff::Backoff::new(),
             clock: crate::wire::now,
@@ -273,9 +293,38 @@ impl UsersLog {
         self
     }
 
+    /// How soon after a read a name not known may ask again (tests)
+    pub fn early_floor(mut self, floor: Duration) -> UsersLog {
+        self.early_floor = floor;
+        self
+    }
+
+    // The next read goes to the Worker, within the bounds above. Never waits:
+    // a read under way is new enough
+    fn read_sooner(&self) {
+        let Ok(mut fetched) = self.fetched.try_lock() else { return };
+        if !fetched.is_some_and(|t| t.elapsed() >= self.early_floor) {
+            return;
+        }
+        let mut early = self.early.lock().unwrap_or_else(|e| e.into_inner());
+        let gained = (early.refilled.elapsed().as_nanos() / EARLY_REFILL.as_nanos()) as u32;
+        if gained > 0 {
+            early.left = early.left.saturating_add(gained).min(EARLY_BURST);
+            early.refilled = std::time::Instant::now();
+        }
+        if early.left > 0 {
+            early.left -= 1;
+            *fetched = None;
+            self.fresh.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
     // a page, or why not and the Retry-After given
     fn page(&self, from: usize) -> Result<(Vec<Record>, u64), Failed> {
-        let url = format!("{}/v1/log?from={from}&limit={PAGE}", self.base);
+        let mut url = format!("{}/v1/log?from={from}&limit={PAGE}", self.base);
+        if self.fresh.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            url.push_str("&fresh=1");
+        }
         let mut r = self.agent.get(&url).call().map_err(|e| (format!("the users service: {e}"), None))?;
         let status = r.status().as_u16();
         let after = crate::backoff::retry_after(&r);
@@ -298,6 +347,19 @@ impl UsersLog {
     // the roots of every removed account, from the whole log checked
     pub fn removed(&self) -> Result<Vec<Key>, String> {
         self.checked().map(|st| removed_roots(&st))
+    }
+
+    /// Every account not removed, from the checked log: (account, storage
+    /// name), what a box needs to take each member's mail into their space
+    pub fn members(&self) -> Result<Vec<(Key, Key)>, String> {
+        self.checked().map(|st| {
+            st.signin
+                .accounts
+                .iter()
+                .filter(|a| !commonty_accounts_core::log::is_removed(&st.names, &a.account))
+                .map(|a| (a.account, a.storage))
+                .collect()
+        })
     }
 
     // the whole log, fetched from where the last fetch ended and checked on
@@ -457,9 +519,14 @@ pub trait RootSource: Send + Sync {
     fn allows(&self, _storage: &Key, _purpose: Purpose, _now: u64) -> Result<bool, String> {
         Err("this root source cannot verify operation policy".into())
     }
+    /// A name not known was asked about: read again sooner, if the source may
+    fn sooner(&self) {}
 }
 
 impl RootSource for UsersLog {
+    fn sooner(&self) {
+        self.read_sooner()
+    }
     fn allows(&self, storage: &Key, purpose: Purpose, now: u64) -> Result<bool, String> {
         UsersLog::allows(self, storage, purpose, now)
     }
@@ -660,6 +727,7 @@ impl RootGate {
                 }
             }
         }
+        self.source.sooner();
         // As in `refresh`, ask about no account. The original root may
         // already be in `gone` after recovery, which would short-circuit
         // `check(storage, storage)` before reading current membership.
@@ -947,6 +1015,49 @@ mod tests {
         // a copy holding proof of a fork: never read
         let l = log(Copy(Some((records, head)), true));
         assert!(l.checked_state().is_err() && l.roots().is_err());
+    }
+
+    // A member who signed up after the box last read the log is served at
+    // once, not up to `every` later; strangers' names cause only a few reads
+    #[test]
+    fn a_new_member_is_served_without_waiting_for_the_next_read() {
+        use std::io::{Read, Write};
+        let (u, fleet, admins) = a_log();
+        let storage = commonty_accounts_core::signin::find(&u.state().unwrap().signin, &commonty_accounts::Speaker::public(&ed25519_dalek::SigningKey::from_bytes(&[1; 32])))
+            .map(|i| u.state().unwrap().signin.accounts[i].storage)
+            .unwrap();
+        // the users service: nothing in its log until the sign-up is published
+        let served = std::sync::Arc::new(Mutex::new(Vec::<Record>::new()));
+        let asked = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (log, seen) = (served.clone(), asked.clone());
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                let Ok(mut c) = c else { continue };
+                let mut buf = [0u8; 4096];
+                let n = c.read(&mut buf).unwrap_or(0);
+                let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or_default().to_string();
+                let from: usize = line.split("from=").nth(1).and_then(|r| r.split('&').next()?.parse().ok()).unwrap_or(0);
+                seen.lock().unwrap().push(line);
+                let all = log.lock().unwrap().clone();
+                let body = serde_json::json!({ "entries": all.get(from..).unwrap_or_default(), "count": all.len() }).to_string();
+                let _ = write!(c, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let now = crate::wire::now();
+        let gate = RootGate::new(Box::new(UsersLog::new(&base, fleet, admins).early_floor(Duration::ZERO)), LOG_EVERY);
+        assert!(!gate.member(&storage, now));
+        *served.lock().unwrap() = u.records();
+        assert!(gate.member(&storage, now + RETRY), "the new member waits for the box's next read");
+        assert!(asked.lock().unwrap().last().unwrap().contains("fresh=1"), "past the service's kept answers");
+        // names nobody has, one every few seconds for ten minutes
+        let before = asked.lock().unwrap().len();
+        for i in 0..200u64 {
+            assert!(!gate.member(&[i as u8; 32], now + 10 + i * 3));
+        }
+        let reads = asked.lock().unwrap().len() - before;
+        assert!(reads <= EARLY_BURST as usize + 1, "strangers made the box read {reads} times");
     }
 
     struct Table(std::sync::Arc<std::sync::Mutex<Option<BTreeMap<Key, Key>>>>);

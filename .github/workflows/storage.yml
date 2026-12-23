@@ -1,5 +1,7 @@
-# Storage checks in the merge queue's runs and on every push to main. One of the workflows
-# the release tools require to have passed (docs/design/repository-ci.md).
+# Storage checks in the merge queue's runs. One of the workflows the release
+# tools require to have passed (docs/design/repository-ci.md). On main it runs
+# no test: it only builds the dependency cache the queue's runs read, and only
+# when that cache's key is new (main runs no CI, docs/design/ci.md).
 name: storage
 # the merge queue's runs carry their base in their name, which the queue
 # checks (.github/queue.py); every other run keeps GitHub's own name
@@ -47,6 +49,7 @@ jobs:
         run: python3 .github/changes.py "$BASE" "$HEAD"
 
   coverage:
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,12 +71,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.base == ''
         run: python3 .github/storage/coverage.py --require-complete
 
-  # skipped only in a queue run that does not touch storage: a push to
-  # main (what the release tools count) and a dispatch by hand have
-  # changes.py plan everything
+  # skipped in a queue run that does not touch storage; a dispatch by hand
+  # has changes.py plan everything. Never on main
   tests:
     needs: changes
-    if: needs.changes.outputs.storage == 'true'
+    if: needs.changes.outputs.storage == 'true' && github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -86,11 +88,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: 1.100.1
+      # main's dependency cache (the cache jobs below), restored only
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: storage-feedback
-          cache-on-failure: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: false
       # a test binary still running after 15 minutes is hung (the
       # slowest takes about 5): every thread's stack is printed, then it fails
       - name: Storage core, store and network tests
@@ -112,8 +114,53 @@ jobs:
       - name: Storage scale tests
         run: cargo test --release --locked -p commonty-storage --test scale_pins --test scale_usage -- --ignored --nocapture
 
+  # main's dependency cache for the tests above: looked up first, and built
+  # (tests compiled, none run) and saved only when its key is new
+  cache-lookup:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      hit: ${{ steps.lookup.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+      - id: lookup
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: storage-feedback
+          lookup-only: true
+          save-if: false
+
+  cache:
+    needs: cache-lookup
+    if: github.ref == 'refs/heads/main' && needs.cache-lookup.outputs.hit != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: storage-feedback
+          save-if: true
+      - name: The tests built, none run
+        run: |
+          cargo test --no-run --locked -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport
+          cargo test --no-run --release --locked -p commonty-storage --test scale_pins --test scale_usage
+
   storage-required:
-    if: always()
+    if: always() && github.ref != 'refs/heads/main'
     needs: [changes, coverage, tests]
     runs-on: ubuntu-24.04
     steps:
@@ -122,7 +169,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           COVERAGE: ${{ needs.coverage.result }}
           TESTS: ${{ needs.tests.result }}
-          # the merge queue's run: main runs everything
+          # the merge queue's run (this job never runs on main)
           PR: ${{ github.ref != 'refs/heads/main' }}
         run: |
           echo "changes: $CHANGES, coverage: $COVERAGE, tests: $TESTS"

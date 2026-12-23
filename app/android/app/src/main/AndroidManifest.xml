@@ -37,6 +37,21 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- a code read by a camera app (accounts.md, Adding a device); the
+                 code is after the #, which no server is sent -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="commonty.org" android:path="/add" />
+            </intent-filter>
+            <!-- the same from the /add page, where the link did not open the app -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="commonty" android:host="add" />
+            </intent-filter>
         </activity>
         <service
             android:name=".UnlockedService"
