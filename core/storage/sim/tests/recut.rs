@@ -241,6 +241,8 @@ fn a_file_saved_with_a_box_off_and_cut_anew_elsewhere_opens_everywhere() {
         println!("{kind} (seed {seed}), cut down: {why}\n  {}", steps.join("\n  "));
     }
     assert!(failed.is_empty(), "{} of {} schedules; seeds {:?}", failed.len(), seeds.len(), failed.iter().take(8).map(|f| f.1).collect::<Vec<_>>());
+    // and a shape another device replaced is found without a sync
+    assert_eq!(stale, 0, "a file opened only after syncing, first at seed {first:?}");
     // the world it is about was reached
     assert!(one.is_some() || cut > 0, "no stripe was ever cut anew");
 }
