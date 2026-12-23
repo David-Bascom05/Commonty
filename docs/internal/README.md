@@ -42,6 +42,10 @@ Code, tests and OS use the same areas.
     what, chipping in, auto-stop). `mods`: Modrinth and Thunderstore,
     read and fetched. `runner`: `commonty-game-runner`, what
     runs inside a game server's VM; `guest.nix` is that VM's image.
+  - `monty/`: `api` (`commonty-monty-api`: what an app publishes to Monty,
+    the manifest, state and index shapes, the validators, the contract kit, the
+    device's index and its shortlist; no model, no network).
+    [Monty](../design/monty.md), [make your app known](../design/monty-app-guide.md).
   - `rust.nix`: how Nix builds the workspace.
 - `app/`: the app (Tauri 2), crates in the same workspace: `core` (pure:
   releases, locking, the window's commands, the config audit), `keystore`
@@ -120,8 +124,11 @@ on GitHub's runners, and its `vm-required` job is a required check
 | `games`            | Game servers' rules, and the runner's unit tests |
 | `games-guest`      | A game server's VM image evaluates            |
 | `games-vm`         | The runner in a VM: a stand-in game installed, run, saved, stopped |
+| `transport-copies` | Copies in different homes with no Worker or controller, a site up through any front door while a copy's box is stopped, copies beating with the Cloudflare relay blocked |
 | `network`          | Private networks: rules, names, router, in-app stack |
 | `network-vm`       | A member's network across two homes: VMs, a database standby, a guest, a stranger, a removed member |
+| `monty-api`        | Monty's registration crate: manifest, state, index, validators, contract kit |
+| `monty-ui`         | The screens' side: `data-monty` control marks and the state hook |
 | `cargo-nix`        | `Cargo.nix` matches `Cargo.lock`              |
 | `proofs-current`   | The proofs were extracted from the Rust in this tree |
 | `storage-config`   | A box stores only when fleet, facts and secrets say so |

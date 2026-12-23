@@ -152,6 +152,14 @@ fn a_guest_result_is_taken_only_whole_within_capacity_and_matching_its_digests()
     lying.log = guest::stream_hash(&b"other"[..]).unwrap();
     assert!(guest::receive(&stream(&artifacts, &log, &lying)[..], scratch().path(), 1 << 20).is_err());
     assert!(guest::receive(&b"NOTMAGIC"[..], scratch().path(), 1 << 20).is_err());
+
+    // a failed step is told ahead of the result, once
+    let early = [&guest::FAILING[..], &wire].concat();
+    let mut told = 0;
+    assert_eq!(guest::receive_telling(&early[..], scratch().path(), 1 << 20, &mut || told += 1).unwrap(), report);
+    assert_eq!(told, 1);
+    let twice = [&guest::FAILING[..], &early].concat();
+    assert!(guest::receive(&twice[..], scratch().path(), 1 << 20).is_err());
 }
 
 #[test]
@@ -174,4 +182,12 @@ fn an_atomic_write_leaves_the_whole_new_bytes() {
     atomic_write(&path, b"first version, longer").unwrap();
     atomic_write(&path, b"second").unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), b"second");
+}
+
+#[test]
+fn a_box_publishes_its_machine_less_the_hosts_part() {
+    let c = commonty_ci_executor::transport::capacity(16, "MemTotal:       65536000 kB\nMemFree: 1 kB\n", None);
+    assert_eq!((c.cpu_millis, c.memory_bytes, c.jobs), (16000, 65536000 * 1024 - (4 << 30), 4));
+    let unknown = commonty_ci_executor::transport::capacity(2, "", Some(0));
+    assert_eq!((unknown.memory_bytes, unknown.jobs), (0, 1));
 }

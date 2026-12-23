@@ -27,6 +27,11 @@ const INVITES: &[u8] = b"commonty network invites v1\0";
 /// accounts one invite list names, at most (commonty-network's MOST_INVITED)
 const MOST_INVITED: usize = 1000;
 
+/// Why a start is refused when its own box cannot run it: the app then
+/// moves it (`move`), so these words are read by it
+pub const BOX_FULL: &str = "its box has no room for it now";
+pub const BOX_GONE: &str = "its box is not running servers now";
+
 /// What a member asks for (the app's Start on a game)
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -248,13 +253,20 @@ impl Computers {
     /// owner's free allowance and the one-elsewhere rule. Their own box
     /// first, then the most memory free.
     pub fn choose_game<'a>(&self, owner: &str, ask: &GameAsk, boxes: &'a [Candidate], policy: &Policy) -> Result<&'a Candidate, String> {
-        let mine_only = ask.place == "myHardwareOnly";
-        let need = Res { cpu_millis: ask.cpu_millis, memory: ask.memory + OVERHEAD };
+        self.place_game(owner, ask.res(), ask.place == "myHardwareOnly", None, Res::default(), boxes, policy)
+    }
+
+    /// `choose_game` for a server of `res`; `this` is one kept already (left
+    /// out of what is running and given `chips`), never put where it is
+    #[allow(clippy::too_many_arguments)]
+    fn place_game<'a>(&self, owner: &str, res: Res, mine_only: bool, this: Option<(&str, u64)>, chips: Res, boxes: &'a [Candidate], policy: &Policy) -> Result<&'a Candidate, String> {
+        let except = this.map(|(id, _)| id);
+        let need = Res { cpu_millis: res.cpu_millis, memory: res.memory + OVERHEAD };
         let mut best: Option<(&Candidate, bool, u64)> = None;
         let mut why = "no box hosts game servers yet".to_string();
         for b in boxes {
             let Some(cap) = b.capacity() else { continue };
-            if !b.active {
+            if !b.active || this.is_some_and(|(_, at)| at == b.id) {
                 continue;
             }
             if !(b.ours || (!mine_only && b.genuine)) {
@@ -272,12 +284,12 @@ impl Computers {
                 why = "no box that may run it has room for it now".into();
                 continue;
             }
-            if mine_only && b.ours && !self.pin_ok(b, cap, ask.res(), None, policy) {
+            if mine_only && b.ours && !self.pin_ok(b, cap, res, except, policy) {
                 why = "your boxes keep their fleet share: no room for more on My hardware only".into();
                 continue;
             }
             if !b.ours {
-                if let Err(e) = self.elsewhere_ok(owner, ask.res(), Res::default(), None, policy) {
+                if let Err(e) = self.elsewhere_ok(owner, res, chips, except, policy) {
                     why = e;
                     continue;
                 }
@@ -357,6 +369,8 @@ impl Computers {
             invites_seen: 0,
             resizing: None,
             resize_failed: false,
+            left: Vec::new(),
+            keys: ask.ssh_keys.clone(),
         };
         let settings = Self::game_settings(&ask.id, &k, &me);
         self.push(on.id, &on.key, serde_json::json!({ "do": "create", "settings": settings, "user": LOGIN, "ssh_keys": ask.ssh_keys }), now)?;
@@ -411,13 +425,16 @@ impl Computers {
     /// Whether `k` (as it would be) may run on its box now: room there
     /// beside the rest, and on other people's boxes the allowance
     fn admit_game(&self, id: &str, k: &Kept, boxes: &[Candidate], policy: &Policy) -> Result<(), String> {
+        if !boxes.iter().any(|b| b.id == k.box_id && b.active) {
+            return Err(BOX_GONE.into());
+        }
         if let Some(cap) = boxes.iter().find(|b| b.id == k.box_id).and_then(Candidate::capacity) {
             let mut used = self.running_on(k.box_id);
             if let Some(old) = self.kept.get(id).filter(|o| o.running && o.trashed == 0) {
                 used = used.less(Res { cpu_millis: old.held().cpu_millis, memory: old.held().memory + OVERHEAD });
             }
             if !used.add(Res { cpu_millis: k.held().cpu_millis, memory: k.held().memory + OVERHEAD }).within(cap) {
-                return Err("its box has no room for it now".into());
+                return Err(BOX_FULL.into());
             }
         }
         if !k.ours {
@@ -483,15 +500,61 @@ impl Computers {
                 self.kept.insert(id.to_string(), to.clone());
                 return Ok(to);
             }
+            "move" => return self.move_game(id, &k, member, boxes, policy, now),
             "start" | "stop" | "restart" | "delete" | "restore" | "purge" => {}
-            _ => return Err("start, stop, restart, resize, delete, restore or purge".into()),
+            _ => return Err("start, stop, restart, resize, move, delete, restore or purge".into()),
         }
         let mut k = self.change_kind(owner, id, what, KIND_GAME, now)?;
+        if what == "purge" {
+            // and the disks it left on other boxes
+            for (b, key) in k.left.clone() {
+                self.push_anyway(b, &key, serde_json::json!({ "do": "purge", "id": id }), now);
+            }
+        }
         if what == "delete" && !k.chips.is_empty() {
             k.chips.clear();
             self.kept.insert(id.to_string(), k.clone());
         }
         Ok(k)
+    }
+
+    /// A stopped server placed again, on a box other than its own that has
+    /// room, and started there: its id, name and address stay. The box it
+    /// leaves puts its disks in Trash (kept until the server is deleted for
+    /// good), so it never runs the server again; one it comes back to takes
+    /// its disks out. What the new box holds of the world is what the
+    /// owner's app puts there
+    fn move_game(&mut self, id: &str, k: &Kept, member: &str, boxes: &[Candidate], policy: &Policy, now: u64) -> Result<Kept, String> {
+        if k.trashed != 0 || k.purging {
+            return Err("that server is in Trash".into());
+        }
+        let active = boxes.iter().any(|b| b.id == k.box_id && b.active);
+        if k.running || (active && ["stop", "start", "create", "resize"].iter().any(|w| self.game_order_waits(k, id, w, now))) {
+            return Err("stop it first: it moves while it is off".into());
+        }
+        let on = self.place_game(&k.owner, k.res, k.mine_only, Some((id, k.box_id)), chipped(k), boxes, policy)?.clone();
+        let mut to = Kept { box_id: on.id, box_key: on.key.clone(), ours: on.ours, running: true, unmade: false, failed: String::new(), resize_failed: false, ..k.clone() };
+        let back = to.left.iter().any(|(b, _)| *b == on.id);
+        to.left.retain(|(b, _)| *b != on.id);
+        // no refused clean-up of that box's disks may come after they are
+        // the server's again
+        if let Some(o) = self.boxes.get_mut(&on.id.to_string()) {
+            o.waiting.retain(|w| !(w.retry && w.order.contains(&format!("\"{id}\""))));
+        }
+        if !k.unmade {
+            to.left.push((k.box_id, k.box_key.clone()));
+            self.push_anyway(k.box_id, &k.box_key, serde_json::json!({ "do": "delete", "id": id }), now);
+        }
+        let settings = Self::game_settings(id, &to, &crate::compute::label(member));
+        if back {
+            self.push(on.id, &on.key, serde_json::json!({ "do": "restore", "id": id }), now)?;
+            self.push(on.id, &on.key, serde_json::json!({ "do": "resize", "settings": settings }), now)?;
+        } else {
+            self.push(on.id, &on.key, serde_json::json!({ "do": "create", "settings": settings, "user": LOGIN, "ssh_keys": k.keys }), now)?;
+        }
+        self.push(on.id, &on.key, serde_json::json!({ "do": "start", "id": id }), now)?;
+        self.kept.insert(id.to_string(), to.clone());
+        Ok(to)
     }
 
     /// Member `giver` sets what they give the game server `thing` to
@@ -801,6 +864,166 @@ mod tests {
         assert!(c.kept["0123456789abcdef"].running);
         assert_eq!(c.games_elsewhere(&hex::encode(A), None), 1);
         assert!(c.choose_game(&hex::encode(A), &ask("1123456789abcdef", "two"), std::slice::from_ref(&fleet), &p).is_err());
+    }
+
+    // a stopped server whose box cannot run it moves to one that can, its id
+    // and name kept; the box it leaves puts its disks in Trash and keeps
+    // them until the server is deleted for good
+    #[test]
+    fn a_stopped_server_moves_to_a_box_with_room() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let (one, two) = (cand(5, true, true), cand(6, true, true));
+        let boxes = [one.clone(), two.clone()];
+        let id = "0123456789abcdef";
+        c.create_game(&A, "alice", &ask(id, "craft"), &one, 100).unwrap();
+        let change = |c: &mut Computers, what: &str, boxes: &[Candidate], now| c.change_game(&A, "alice", id, what, None, boxes, &p, now);
+        assert!(change(&mut c, "move", &boxes, 101).unwrap_err().contains("stop it first"), "running");
+        ack(&mut c, 5);
+        change(&mut c, "stop", &boxes, 102).unwrap();
+        assert!(change(&mut c, "move", &boxes, 103).unwrap_err().contains("stop it first"), "its stop on the way");
+        ack(&mut c, 5);
+        // its own box full or gone: the start says so, in the words the app reads
+        let mut full = one.clone();
+        full.capabilities = vec!["compute".into(), "compute-cpu:16000".into(), "compute-memory:1024".into()];
+        assert_eq!(change(&mut c, "start", &[full.clone(), two.clone()], 104).unwrap_err(), BOX_FULL);
+        assert_eq!(change(&mut c, "start", std::slice::from_ref(&two), 104).unwrap_err(), BOX_GONE);
+        // nowhere else to go: refused, and nothing changed
+        let before = c.kept[id].clone();
+        assert!(change(&mut c, "move", std::slice::from_ref(&one), 105).is_err());
+        assert_eq!(c.kept[id], before);
+        let k = change(&mut c, "move", &[full.clone(), two.clone()], 106).unwrap();
+        assert_eq!((k.box_id, k.running, k.name.as_str()), (6, true, "craft"));
+        assert_eq!(k.left, [(5, one.key.clone())]);
+        let did = |c: &Computers, b| orders(c, b, 0).iter().map(|(_, v)| v["do"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(did(&c, 5), ["delete"]);
+        assert_eq!(did(&c, 6), ["create", "start"]);
+        let made = &orders(&c, 6, 0)[0].1;
+        assert_eq!((made["settings"]["id"].as_str(), made["ssh_keys"][0].as_str()), (Some(id), Some(SSH)));
+        // back to the box it left: its disks come out of Trash, not made anew
+        ack(&mut c, 5);
+        ack(&mut c, 6);
+        change(&mut c, "stop", &boxes, 107).unwrap();
+        ack(&mut c, 6);
+        let k = change(&mut c, "move", &boxes, 108).unwrap();
+        assert_eq!((k.box_id, k.left.clone()), (5, vec![(6, two.key.clone())]));
+        assert_eq!(did(&c, 5), ["restore", "resize", "start"]);
+        // deleted for good: the disks left behind go too
+        ack(&mut c, 5);
+        ack(&mut c, 6);
+        change(&mut c, "delete", &boxes, 109).unwrap();
+        ack(&mut c, 5);
+        change(&mut c, "purge", &boxes, 110).unwrap();
+        assert_eq!((did(&c, 5), did(&c, 6)), (vec!["purge".to_string()], vec!["purge".to_string()]));
+    }
+
+    // the disks a moved server left are closed, purged and banned with it,
+    // and no order for them is lost before their box takes it
+    #[test]
+    fn a_moved_server_s_left_disks_go_with_its_account() {
+        use commonty_accounts_worker::closing::CLOSE_SECONDS;
+        let p = Policy::default();
+        let (one, two) = (cand(5, true, true), cand(6, true, true));
+        let boxes = [one.clone(), two.clone()];
+        let id = "0123456789abcdef";
+        let moved = || {
+            let mut c = Computers::default();
+            c.create_game(&A, "alice", &ask(id, "craft"), &one, 100).unwrap();
+            ack(&mut c, 5);
+            c.change_game(&A, "alice", id, "stop", None, &boxes, &p, 101).unwrap();
+            ack(&mut c, 5);
+            c.change_game(&A, "alice", id, "move", None, &boxes, &p, 102).unwrap();
+            c
+        };
+        let did = |c: &Computers, b| orders(c, b, 0).iter().map(|(_, v)| (v["do"].as_str().unwrap().to_string(), v["closing"] == true || v["closed"] == true)).collect::<Vec<_>>();
+        let of = |what: &str, flag| (what.to_string(), flag);
+
+        // the box left has not fetched its delete yet: it is still waiting
+        let mut c = moved();
+        c.forget(103 + crate::compute::WAIT);
+        assert_eq!(did(&c, 5), [of("delete", false)]);
+
+        // closed: the box left notes the close once, and is purged after the
+        // server's own box is
+        c.close_owner(&A, 7, 200);
+        c.close_owner(&A, 7, 201);
+        assert_eq!(did(&c, 5), [of("delete", false), of("delete", true)]);
+        ack(&mut c, 5);
+        ack(&mut c, 6);
+        assert_eq!(c.purge_owner(&A, 200 + CLOSE_SECONDS), 1);
+        ack(&mut c, 6);
+        assert_eq!((c.kept[id].box_id, c.kept[id].left.len()), (5, 0), "kept until the box left is purged too");
+        assert_eq!(c.purge_owner(&A, 201 + CLOSE_SECONDS), 1);
+        assert_eq!(did(&c, 5), [of("purge", true)]);
+        ack(&mut c, 5);
+        assert!(c.kept.is_empty());
+
+        // banned: every box's at once, waiting past the server's own purge
+        let mut c = moved();
+        ack(&mut c, 6);
+        c.purge_banned(&A, 200);
+        ack(&mut c, 6);
+        assert!(c.kept.is_empty());
+        c.forget(200 + crate::compute::WAIT);
+        assert_eq!(did(&c, 5), [of("delete", false), of("purge", false)]);
+    }
+
+    // a box a server left that refuses a clean-up is asked again, later,
+    // until it takes it; and never once the server is back on it
+    #[test]
+    fn a_refused_clean_up_of_a_left_box_is_asked_again() {
+        use crate::compute::{Done, RETRY};
+        let p = Policy::default();
+        let (one, two) = (cand(5, true, true), cand(6, true, true));
+        let boxes = [one.clone(), two.clone()];
+        let id = "0123456789abcdef";
+        let mut c = Computers::default();
+        c.create_game(&A, "alice", &ask(id, "craft"), &one, 100).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "stop", None, &boxes, &p, 101).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "move", None, &boxes, &p, 102).unwrap();
+        ack(&mut c, 6);
+        let refuse = |c: &mut Computers, b, why: &str| {
+            let done: Vec<Done> = orders(c, b, 0).iter().map(|(s, _)| Done { seq: *s, error: Some(why.into()), unknown: false }).collect();
+            c.outcomes(b, &done).unwrap();
+        };
+        let first = orders(&c, 5, 0)[0].0;
+        refuse(&mut c, 5, "the box is busy");
+        c.forget(102 + RETRY - 1);
+        assert_eq!(orders(&c, 5, first).len(), 0, "not at once");
+        c.forget(102 + RETRY);
+        assert_eq!(orders(&c, 5, first).len(), 1, "numbered anew, so it is taken again");
+        // nothing there to do: not asked again
+        refuse(&mut c, 5, "no computer 0123456789abcdef on this box");
+        assert!(orders(&c, 5, 0).is_empty());
+
+        // refused, then the server comes back before the retry: dropped
+        c.change_game(&A, "alice", id, "stop", None, &boxes, &p, 103).unwrap();
+        ack(&mut c, 6);
+        c.change_game(&A, "alice", id, "move", None, &boxes, &p, 104).unwrap();
+        ack(&mut c, 5);
+        refuse(&mut c, 6, "the box is busy");
+        c.change_game(&A, "alice", id, "stop", None, &boxes, &p, 105).unwrap();
+        ack(&mut c, 5);
+        c.change_game(&A, "alice", id, "move", None, &boxes, &p, 106).unwrap();
+        c.forget(106 + RETRY);
+        let kinds: Vec<String> = orders(&c, 6, 0).iter().map(|(_, v)| v["do"].as_str().unwrap().into()).collect();
+        assert!(!kinds.contains(&"delete".to_string()), "{kinds:?}");
+    }
+
+    // what each box that may run a game has free, which the app holds a
+    // game's need against before anything is made
+    #[test]
+    fn free_room_is_told_box_by_box() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let (one, two) = (cand(5, true, true), cand(6, true, true));
+        c.create_game(&A, "alice", &ask("0123456789abcdef", "craft"), &one, 100).unwrap();
+        let boxes = [one, two];
+        let free = c.rooms(&hex::encode(A), false, crate::compute::GAMES_OS, &boxes, &p);
+        assert_eq!(free.len(), 2);
+        assert_eq!(free.iter().map(|(r, _)| r.memory).collect::<Vec<_>>(), [62 * GIB - OVERHEAD - OVERHEAD, 64 * GIB - OVERHEAD]);
     }
 
     #[test]

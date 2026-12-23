@@ -148,7 +148,9 @@ impl T {
         self.agent().asked().len()
     }
 
-    // the question is up, in the window, and the person answers it there
+    // the question is up, in the window, and the person answers it there. A
+    // dialog already answered may still be on the page, saying the same words
+    // as the next one: it is marked, and never clicked again
     fn answer(&self, words: &str, allow: bool) {
         let t = Instant::now();
         while self.question().as_deref() != Some(words) {
@@ -161,8 +163,8 @@ impl T {
         self.eval(&format!(
             "(async () => {{ for (let i = 0; i < 600; i++) {{\
                const d = document.getElementById('agent-ask');\
-               if (d && d.querySelector('.words')?.textContent === {words:?}) {{\
-                 const b = [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === {label:?} && !x.disabled); if (b) {{ b.click(); return; }} }}\
+               if (d && !d.dataset.answered && d.querySelector('.words')?.textContent === {words:?}) {{\
+                 const b = [...d.querySelectorAll('button')].find((x) => x.textContent.trim() === {label:?} && !x.disabled); if (b) {{ d.dataset.answered = '1'; b.click(); return; }} }}\
                await new Promise((r) => setTimeout(r, 100)); }} }})();",
             label = if allow { "Allow" } else { "Deny" }
         ));
@@ -306,7 +308,7 @@ fn steps(t: &T) {
         fail("a command answered before Developer settings was on".into());
     }
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidenav button", "Developer settings");
+    t.click("c-sidebar button", "Developer settings");
     t.click(".tab.developer c-toggle button", "");
     t.typed("#again input", PIN);
     t.click(".flow c-button button", "Turn on");
@@ -416,7 +418,7 @@ fn steps(t: &T) {
     }
     let p = t.sh("set -e; commonty photos import pic.jpg; id=$(commonty photos list | head -n 1 | cut -c1-64); commonty photos get $id back.jpg; cmp pic.jpg back.jpg; echo same");
     // the new question's own dialog: the last one may still be leaving the page
-    t.eval("(async () => { const old = document.getElementById('agent-ask'); for (let i = 0; i < 600; i++) { const d = document.getElementById('agent-ask'); const l = d && d !== old && [...d.querySelectorAll('.ask-choice label')].find((x) => x.textContent.trim() === 'Read and add'); if (l) { l.click(); return; } await new Promise((r) => setTimeout(r, 100)); } })();");
+    t.eval("(async () => { for (let i = 0; i < 600; i++) { const d = document.getElementById('agent-ask'); const l = d && !d.dataset.answered && [...d.querySelectorAll('.ask-choice label')].find((x) => x.textContent.trim() === 'Read and add'); if (l) { l.click(); return; } await new Promise((r) => setTimeout(r, 100)); } })();");
     t.answer(&format!("{} wants to use Photos", t.term()), true);
     let out = t.finish("a photo imported, listed and fetched back by a program allowed to add", p, true);
     if !out.contains("1 added") || !out.contains("same") {
@@ -512,7 +514,7 @@ fn steps(t: &T) {
         t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true && p["last"].as_u64().is_some_and(|l| l >= since))
     });
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidenav button", "Developer settings");
+    t.click("c-sidebar button", "Developer settings");
     t.click(&format!(".tab.developer c-row.program[data-key='{key}'] .act"), "Stop");
     t.wait("Stop in Developer settings", 60, || {
         !t.agent().state(&t.app)["programs"].as_array().into_iter().flatten().any(|p| p["key"] == key.as_str() && p["allowed"] == true)
@@ -582,7 +584,7 @@ fn steps(t: &T) {
 
     // turned off: the commands are gone, and nothing answers
     t.eval("document.getElementById('header').dispatchEvent(new CustomEvent('settings'));");
-    t.click("c-sidenav button", "Developer settings");
+    t.click("c-sidebar button", "Developer settings");
     t.click(".tab.developer c-toggle button", "");
     t.wait("turned off; the commands taken away", 60, || !t.device().settings().developer && !bin.join("commonty").exists());
     if commonty_agent::ipc::connect(&commonty_agent::ipc::default_address().unwrap_or_default()).is_ok() {

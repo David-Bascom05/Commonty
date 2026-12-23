@@ -197,7 +197,7 @@ fn sign_up_publishes_the_directory_and_notices_reach_confirmed_addresses() {
     u.hold(&ik, "ann").unwrap();
     let root = Keys::generate().unwrap();
     let phone_key = FileDeviceKey::from_secret([7; 32]);
-    let client = Client::init_keys_with(&tmp.path().join("phone"), "phone", &root, Arc::new(FileDeviceKey::from_secret([7; 32]))).unwrap();
+    let client = Client::init_keys_with(&tmp.path().join("phone"), "phone", &root, Arc::new(FileDeviceKey::from_secret([7; 32])), commonty_storage::FleetConfig::TOOL).unwrap();
     let phone = Dev(phone_key);
     let ann = u.sign_up(&ik, "ann", root.signer(), &phone, None).unwrap();
     let (gen, keys) = client.ring().current();

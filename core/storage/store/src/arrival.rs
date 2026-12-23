@@ -27,9 +27,12 @@ pub(super) struct Coming {
 
 impl Client {
     // whether every chunk of `v` can be had: in a bundle this device knows
-    // (its own, or one stored on the boxes), or kept here
+    // (its own, or one stored on the boxes), or kept here. This device's own
+    // saves are never on their way: one whose bundle was lost here says so
+    // when read
     fn arrived(&self, v: &Version) -> bool {
         v.deleted
+            || v.id.device == self.cat.device
             || self.cat.manifests.get(&v.content).is_some_and(|refs| {
                 refs.iter().all(|r| {
                     self.cat.chunks.get(&r.id).is_some_and(|l| self.cat.bundles.contains_key(&l.bundle)) || self.dir.join(KEEP).join(hex(&r.id)).exists()
@@ -88,5 +91,24 @@ impl Client {
         let v = self.resolve(name)?;
         let path = String::from_utf8_lossy(&v.path).into_owned();
         Ok(Read { bytes: self.read_version(v)?, newer_coming: self.on_its_way(&path) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // a bundle this device lost (a failed log append) is an error on its own
+    // file, not a wait for another device
+    #[test]
+    fn a_save_of_this_device_is_never_on_its_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut c, _) = Client::init(&dir.path().join("c"), "laptop").unwrap();
+        c.put("a.txt", b"mine").unwrap();
+        c.cat.bundles.clear();
+        c.find_coming();
+        assert!(c.list().iter().any(|l| l.path == "a.txt"), "hidden");
+        assert!(!c.on_its_way("a.txt"));
+        assert!(!matches!(c.get("a.txt"), Err(Error::OnItsWay(_))));
     }
 }

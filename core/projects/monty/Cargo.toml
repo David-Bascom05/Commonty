@@ -1,0 +1,10 @@
+[package]
+name = "commonty-projects-monty"
+description = "What Projects publishes to Monty: places, controls, actions, routines, the screen's state and the index of issues, projects and teams (docs/design/monty-w7.md). No model, no network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.85"
+
+[dependencies]
+commonty-monty-api = { path = "../../monty/api" }

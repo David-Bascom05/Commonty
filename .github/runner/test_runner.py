@@ -31,7 +31,11 @@ def triggers(text):
 
 
 class Workflows(unittest.TestCase):
-    def test_only_own_branches_and_dispatches_reach_the_kvm_runner(self):
+    # Since #311 (2026-12-17) the VM tests run on GitHub's own runners, and
+    # no job reaches this runner: these scripts set one up again should the
+    # VM tests come back to a box of ours. A job that names it must be one
+    # no fork can start
+    def test_no_job_reaches_the_kvm_runner_and_one_that_did_would_be_guarded(self):
         reached = []
         for path in sorted(WORKFLOWS.glob("*.yml")):
             text = path.read_text()
@@ -47,18 +51,24 @@ class Workflows(unittest.TestCase):
                     self.assertIn(f"if: {FORK_GUARD}", body, f"{path.name}:{job} lacks the fork guard")
                 else:
                     self.assertEqual(on.strip(), "workflow_dispatch:" + on.split("workflow_dispatch:", 1)[1], path.name)
-        self.assertEqual(reached, ["check.yml:check", "vm.yml:vm"])
+        self.assertEqual(reached, [])
 
-    def test_vm_required_fails_for_forks_and_for_anything_but_success(self):
+    # vm.yml as it is now: dispatched only (the merge queue's runs and runs by
+    # hand; no pull request, so no fork), on GitHub's runners, and its gate
+    # fails for anything but every test passed
+    def test_vm_required_fails_for_anything_but_every_test_passed(self):
         text = (WORKFLOWS / "vm.yml").read_text()
+        on = triggers(text)
+        self.assertTrue(on.strip().startswith("workflow_dispatch:"), on)
+        self.assertNotIn("pull_request", on)
+        self.assertNotIn("push", on)
         required = jobs(text)["vm-required"]
         self.assertIn("if: always()", required)
-        self.assertIn("needs: [list, vm]", required)
+        self.assertIn("needs: [changes, vm]", required)
+        self.assertIn('test "$CHANGES" = success', required)
         self.assertIn('test "$VM" = success', required)
-        self.assertIn('test "$LIST" = success', required)
-        self.assertIn('if [ "$FORK" = true ]', required)
-        self.assertIn("runs-on: [self-hosted, linux, kvm]", jobs(text)["vm"])
-        self.assertIn("max-parallel: 1", jobs(text)["vm"])
+        self.assertIn('if [ -n "$missing" ]; then echo "::error::no passed job for: $missing"; exit 1; fi', required)
+        self.assertIn("runs-on: ubuntu-24.04", jobs(text)["vm"])
 
     def test_a_vm_test_is_never_advisory_or_inconclusive(self):
         for name in ["check.yml", "vm.yml"]:

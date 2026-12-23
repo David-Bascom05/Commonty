@@ -13,6 +13,7 @@
     "allow-sign-in",
     "allow-manage",
     "allow-mail",
+    "allow-monty",
     "allow-set-setting",
     "allow-my-boxes",
     "allow-rename-box",
@@ -25,16 +26,20 @@
     "allow-control",
     "allow-git",
     "allow-scan-code",
+    "allow-opened-code",
     "allow-org",
     "allow-agent",
     "allow-photos",
     "allow-movies",
+    "allow-pages",
     "allow-apps",
     "allow-games",
     "allow-guests",
     "allow-network",
     "allow-computers",
     "allow-crash",
-    "allow-backups"
+    "allow-backups",
+    "allow-drive",
+    "allow-passwords"
   ]
 }

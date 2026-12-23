@@ -81,9 +81,14 @@ impl Reach {
         self.noted(f(self.inner.as_ref()), true)
     }
 
-    /// One try now, away or not: any failure counts as away
+    /// One try now, away or not: any failure counts as away, but a box's own
+    /// refusal. That box answers, and takes a new account at the next send
+    /// (it may not have read of it yet): held away, the account never gets
+    /// there
     pub fn probe(&self) -> bool {
-        self.noted(self.inner.free(), false).is_ok()
+        let r = self.inner.free();
+        let refused = r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+        self.noted(r, refused).is_ok()
     }
 
     /// A new network: every box is worth a try again
@@ -117,6 +122,60 @@ impl PieceStore for Reach {
     fn space(&self) -> io::Result<(u64, u64)> {
         self.call(|s| s.space())
     }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        self.call(|s| s.list_page(prefix, after, limit))
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.call(|s| s.disks())
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        self.call(|s| s.takes_checkpoints())
+    }
+    fn retention_capability(&self) -> io::Result<bool> {
+        self.call(|s| s.retention_capability())
+    }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], deps: &[(String, [u8; 32])]) -> io::Result<()> {
+        self.call(|s| s.commit_recovery(name, bytes, deps))
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> io::Result<()> {
+        self.call(|s| s.commit_recovery_listed(name, bytes, list))
+    }
+    fn retention_protected(&self, ns: &str) -> io::Result<bool> {
+        self.call(|s| s.retention_protected(ns))
+    }
+    fn latch_protection(&self, ns: &str) -> io::Result<()> {
+        self.call(|s| s.latch_protection(ns))
+    }
+    fn protection_receipt(&self, ns: &str) -> io::Result<Vec<u8>> {
+        self.call(|s| s.protection_receipt(ns))
+    }
+    fn authority_key(&self) -> io::Result<[u8; 32]> {
+        self.call(|s| s.authority_key())
+    }
+    fn shared_challenge(&self, ns: &str) -> io::Result<[u8; 32]> {
+        self.call(|s| s.shared_challenge(ns))
+    }
+    fn authorize_shared(&self, ns: &str, commit: [u8; 32], auth: &[u8]) -> io::Result<()> {
+        self.call(|s| s.authorize_shared(ns, commit, auth))
+    }
+    fn retirement_proof(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.call(|s| s.retirement_proof(name))
+    }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
+        self.call(|s| s.recovery_receipt(name, epoch))
+    }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.call(|s| s.admit_recovery_certificate(name, bytes))
+    }
+    fn reserve_capacity(&self, ns: &str, desired: u64) -> io::Result<u64> {
+        self.call(|s| s.reserve_capacity(ns, desired))
+    }
+    fn capacity_grant(&self, ns: &str) -> io::Result<u64> {
+        self.call(|s| s.capacity_grant(ns))
+    }
+    fn charged_usage(&self, ns: &str) -> io::Result<u64> {
+        self.call(|s| s.charged_usage(ns))
+    }
 }
 
 // a Worker being told of the account: done only once it took it
@@ -147,6 +206,8 @@ pub struct Net {
     reached: Mutex<Reached>,
     // when the fleet's boxes were last taken from the storage Worker
     learned: Mutex<Option<Instant>>,
+    // times in a row that no box gave its reach book
+    unheard: std::sync::atomic::AtomicU32,
     // the transport, while the app is unlocked: its node key is the device
     // key, so it goes when the app locks
     transport: Mutex<TransportState>,
@@ -234,6 +295,11 @@ fn feed_addr(routes: &[Route], key: &Key, via: &[String]) -> Option<commonty_tra
 
 /// how often a device that knows boxes asks for the fleet's again
 const LEARN_EVERY: Duration = Duration::from_secs(60 * 60);
+// no box gave its reach book yet, so no home is known: a box refuses a device
+// until the device's first sync has put the account on it, so it is asked
+// again with the next syncs, then less often
+const UNHEARD_AT_ONCE: u32 = 3;
+const UNHEARD_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// The fleet's boxes as the storage Worker at `url` signed them with `key`
 /// (docs/design/storage.md, Placement), as catalog records reached through it
@@ -611,12 +677,25 @@ impl Net {
         let (Some(url), Some(key)) = (url, key) else { return 0 };
         let knows = c.cat.boxes.iter().any(|b| parse_spec(&b.path).is_some());
         let mut last = self.learned.lock().unwrap_or_else(|e| e.into_inner());
-        if knows && last.is_some_and(|t| t.elapsed() < LEARN_EVERY) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let unheard = self.unheard.load(SeqCst);
+        let wait = match unheard {
+            0 => LEARN_EVERY,
+            n if n < UNHEARD_AT_ONCE => Duration::ZERO,
+            _ => UNHEARD_EVERY,
+        };
+        if knows && last.is_some_and(|t| t.elapsed() < wait) {
             return 0;
         }
         match fleet_and_relays(url, key, Some(c.access().signer.clone())) {
             Ok((records, relays)) => {
                 *last = Some(Instant::now());
+                let heard = BOOK.lock().unwrap_or_else(|e| e.into_inner()).get(url).is_some_and(|b| !b.homes.is_empty() || !b.records.is_empty());
+                if heard || records.is_empty() {
+                    self.unheard.store(0, SeqCst);
+                } else {
+                    self.unheard.fetch_add(1, SeqCst);
+                }
                 self.take_relays(relays);
                 records
                     .into_iter()
@@ -644,6 +723,51 @@ impl Net {
         })
     }
 
+    /// A member's always-on service placed from this device (docs/design/
+    /// addresses.md, Copies across homes): from the boxes' reach book, the
+    /// choice signed with the device key, handed to each box named over the
+    /// transport or a shared network and never the Cloudflare relay; a box
+    /// that is not the member's is paid with allowance tokens (`tokens`).
+    /// Fewer than two homes for a service that wants two is said by the
+    /// caller from `homes_used` ("reduced redundancy: every copy in one home").
+    // no page places an always-on service yet (sites and databases are
+    // not built): this is the device's side of it, with Device::take_tokens
+    pub fn place_service(
+        &self,
+        c: &Client,
+        ask: &commonty_storage_net::copies::Ask,
+        gen: u64,
+        held: &[Key],
+        tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>,
+    ) -> Result<(commonty_storage_net::copies::Placement, usize), String> {
+        use commonty_storage_net::copies::{place_member, Reached};
+        let base = relay(c).ok_or("no storage service known to this device")?;
+        let book = {
+            let held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
+            held.get(&base).or_else(|| held.get(base.trim_end_matches('/'))).cloned().unwrap_or_default()
+        };
+        let reached: Vec<Reached> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(key, routes)| Reached { key, routes }).collect();
+        let keys: Vec<Key> = reached.iter().map(|r| r.key).collect();
+        let mine: std::collections::BTreeSet<Key> = keys.iter().copied().collect();
+        let link = self.link().map(|(link, boxes)| {
+            for k in &keys {
+                boxes.set(NodeKey(*k), Peer { kind: Kind::Box, name: hex::encode(&k[..8]), owner: String::new() });
+            }
+            link
+        });
+        let p = place_member(c.device_key(), c.owner(), ask, gen, &book, &reached, &keys, &mine, held, link, tokens)?;
+        let homes = book.homes_of(&keys, &keys, commonty_storage_net::wire::now());
+        let used = commonty_storage::homes::homes_used(&p.boxes, &homes);
+        Ok((p, used))
+    }
+
+    /// Whether any box answered this device when last tried: none is
+    /// offline, and a read of what is not on the device fails at once
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub fn answering_any(&self) -> bool {
+        self.reached().1.values().any(|r| !r.is_away())
+    }
+
     /// Whether the box at `place` answered this device when last tried
     pub fn answering(&self, place: u64) -> bool {
         self.reached().1.get(&place).is_some_and(|r| !r.is_away())
@@ -662,13 +786,29 @@ impl Net {
             return;
         }
         let Some(base) = relay(c) else { return };
-        match Worker::new(&base, c.device_key()).where_now() {
-            Ok((seen, named)) => {
-                if let Err(e) = c.take_where(seen, named) {
-                    eprintln!("where the boxes are: {e}");
-                }
+        // regions from the Worker; homes and the owners' names from the
+        // boxes' reach book (docs/design/addresses.md, Homes)
+        let book = {
+            let held = BOOK.lock().unwrap_or_else(|e| e.into_inner());
+            held.get(&base).or_else(|| held.get(base.trim_end_matches('/'))).cloned().unwrap_or_default()
+        };
+        // the owner's own boxes, which are also the observers it trusts: a
+        // box outside them vouches for no one's home
+        let keys: Vec<Key> = c.cat.boxes.iter().filter_map(|b| parse_spec(&b.path)).map(|(k, _)| k).collect();
+        let seen = match Worker::new(&base, c.device_key()).where_now() {
+            Ok((seen, _)) => seen,
+            Err(e) => {
+                eprintln!("where the boxes are, not heard: {e}");
+                Vec::new()
             }
-            Err(e) => eprintln!("where the boxes are, not heard: {e}"),
+        };
+        if let Err(e) = c.take_where(seen, book.named.clone()) {
+            eprintln!("where the boxes are: {e}");
+        }
+        if !book.homes.is_empty() {
+            if let Err(e) = c.set_observed_homes(book.homes_of(&keys, &keys, commonty_storage_net::wire::now())) {
+                eprintln!("the boxes' homes: {e}");
+            }
         }
     }
 }
@@ -826,7 +966,7 @@ mod tests {
         drop(old);
         let store = FileStore::new(tmp.path().join("keys"));
         let device: Arc<dyn DeviceKey> = Arc::new(HeldKey::load(&store, Some("123456")).unwrap());
-        let mut c = Client::open_with(&app_dir, device.clone()).unwrap();
+        let mut c = Client::open_with(&app_dir, device.clone(), commonty_storage::FleetConfig::app(None)).unwrap();
         let net = Net::default();
         assert_eq!(net.connect(&mut c), 1);
         c.sync().unwrap();
@@ -889,7 +1029,7 @@ mod tests {
         let held = HeldKey::load(&store, Some("123456")).unwrap();
         let secret = held.transport_secret();
         let device: Arc<dyn DeviceKey> = Arc::new(held);
-        let mut c = Client::open_with(&app_dir, device.clone()).unwrap();
+        let mut c = Client::open_with(&app_dir, device.clone(), commonty_storage::FleetConfig::app(None)).unwrap();
         let net = Net::default();
         net.start_transport(&secret, &[], 0);
         net.connect(&mut c);
@@ -959,7 +1099,7 @@ mod tests {
         let held = HeldKey::load(&FileStore::new(tmp.path().join("keys")), Some("123456")).unwrap();
         let secret = held.transport_secret();
         let device: Arc<dyn DeviceKey> = Arc::new(held);
-        let mut phone = Client::open_with(&app_dir, device).unwrap();
+        let mut phone = Client::open_with(&app_dir, device, commonty_storage::FleetConfig::app(None)).unwrap();
         let net = Net::default();
         net.start_transport(&secret, &[], 0);
         net.connect(&mut phone);
@@ -1177,7 +1317,7 @@ mod tests {
             if !addrs.is_empty() {
                 let sig: [u8; 64] = hex::decode(e["addrs_sig"].as_str().unwrap()).unwrap().try_into().unwrap();
                 let mut book = Book::default();
-                book.take(Record { key, addrs, addrs_at: e["addrs_at"].as_u64().unwrap(), addrs_sig: Some(sig), relay: None });
+                book.take(Record { key, addrs, addrs_at: e["addrs_at"].as_u64().unwrap(), addrs_sig: Some(sig), relay: None, room: None });
                 BOOK.lock().unwrap().insert(url.clone(), book);
             }
             url
@@ -1282,6 +1422,19 @@ mod reach_tests {
         fn free(&self) -> io::Result<u64> {
             self.answer().map(|_| 1)
         }
+        fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+            commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+        }
+        fn space(&self) -> io::Result<(u64, u64)> {
+            self.free().map(|f| (f, 0))
+        }
+        fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+            Ok(vec![])
+        }
+        fn takes_checkpoints(&self) -> io::Result<bool> {
+            Ok(true)
+        }
+        commonty_storage::no_retention!();
     }
 
     fn fake(fail: Option<io::ErrorKind>) -> (Arc<Fake>, Reach) {

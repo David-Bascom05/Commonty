@@ -1,6 +1,7 @@
 //! The Commonty app (docs/design/app.md): a window that runs only the app's
 //! own pages and asks the app for a few narrow things
 mod agent;
+mod monty;
 mod agent_kept;
 mod agenttest;
 mod background;
@@ -20,9 +21,13 @@ mod webdata;
 mod walk_org;
 mod walk_games;
 mod walk_computers;
+mod walk_passwords;
+mod walk_pages;
 mod walk_crash;
 mod walk_backups;
 mod backups;
+mod drive;
+mod drive_notes;
 mod walk_movies;
 
 // the device and the services, each a crate of its own (services.rs), by
@@ -71,6 +76,7 @@ fn handler() -> Handler {
         commands::sign_in,
         commands::manage,
         commands::mail,
+        commands::monty,
         commands::set_setting,
         commands::my_boxes,
         commands::rename_box,
@@ -83,17 +89,21 @@ fn handler() -> Handler {
         commands::control,
         commands::git,
         commands::scan_code,
+        commands::opened_code,
         commands::org,
         commands::games,
         commands::guests,
         commands::photos,
         commands::movies,
+        commands::pages,
         commands::apps,
         commands::agent,
         commands::network,
         commands::computers,
         commands::crash,
         commands::backups,
+        commands::drive,
+        commands::passwords,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -348,8 +358,13 @@ pub fn run() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
+            // Passwords' server, where it was set up and turned on (passwords.md)
+            commonty_app_passwords::passwords::start(&app.state::<Device>(), Arc::new(services::PasswordsShell(app.handle().clone())));
             app.manage(agent::Agent::default());
+            app.manage(monty::Monty::default());
             agent::start(app.handle());
+            // ~/Commonty in the file manager, where this system has its layer
+            drive::start(app.handle());
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests

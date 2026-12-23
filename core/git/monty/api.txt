@@ -1,0 +1,43 @@
+# commonty-git-monty: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl GitMonty
+crate: impl GitMonty :: pub fn new(screen: Option<GitScreen>, repos: Vec<Repo>) -> GitMonty
+crate: impl IndexProvider for GitMonty
+crate: impl MontyApp for GitMonty
+crate: pub const VERSION: u32
+crate: pub fn manifest() -> Manifest
+crate: pub fn request_set() -> RequestSet
+crate: pub fn requests() -> Vec<(&'static str, Effect)>
+crate: pub mod data
+crate: pub struct GitMonty
+crate: pub struct GitMonty :: pub repos: Vec<Repo>
+crate: pub struct GitMonty :: pub screen: Option<GitScreen>
+crate: pub use data::
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub enum RepoOwner
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub enum RepoOwner :: Member
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub enum RepoOwner :: Other
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GitScreen
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GitScreen :: pub branch: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GitScreen :: pub commits: Vec<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GitScreen :: pub description: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GitScreen :: pub place: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GitScreen :: pub public: Option<bool>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GitScreen :: pub repo: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GitScreen :: pub selected: Vec<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct GitScreen :: pub title: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub branches: Vec<(String, String)>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub description: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub issues: Vec<(u64, String, bool)>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub name: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub owner: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub owner_kind: RepoOwner
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub public: bool
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub pulls: Vec<(u64, String, bool)>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub space: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub topics: Vec<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Repo :: pub updated: u64
+crate::data: impl GitScreen
+crate::data: impl GitScreen :: pub fn state(&self) -> AppState
+crate::data: impl Repo
+crate::data: impl Repo :: pub fn path(&self) -> String
+crate::data: pub fn items(repos: &[Repo], space: &str) -> Vec<IndexItem>

@@ -1,0 +1,108 @@
+// The CI parts of a repository's pages (docs/design/ci.md): a run still going,
+// a run's summary, and, in the member's own settings, the secrets jobs may be
+// given and what a failed job does to the others. A summary is whatever a
+// job wrote: drawn by kit/markdown.js, which never reads markup, without links
+"use strict";
+
+import { el } from "../../kit/dom.js";
+import { markdown } from "../../kit/markdown.js";
+
+export function ciData(call, wrote) {
+  return {
+    runSummary: (r, run) => call({ do: "runSummary", repo: r, run }),
+    secrets: (r) => call({ do: "secrets", repo: r }),
+    setSecret: (r, name, value, branches, workflows) => wrote(call({ do: "secretSet", repo: r, name, value, branches, workflows })),
+    deleteSecret: (r, name) => wrote(call({ do: "secretDelete", repo: r, name })),
+    onFailure: (r, choice) => call({ do: "onFailure", repo: r, choice: choice ?? null }),
+  };
+}
+
+// a run not yet over: it has no record to read or delete
+export function liveRun(run, commitLink) {
+  const failed = run.conclusion !== "running";
+  return el("div", { className: "rrow" },
+    el("div", { className: "what" },
+      el("span", { className: "head" }, el("c-badge", { text: failed ? "Failed" : "Running", tone: failed ? "red" : "blue" }),
+        run.job ? el("b", { text: run.job }) : null, el("span", { className: "wf mono", text: run.workflow, title: run.workflow })),
+      el("span", { className: "by" }, commitLink, failed && run.conclusion !== "failed" ? el("span", { text: run.conclusion.replace(/^failed, /, "") }) : null)));
+}
+
+// a button that shows the summary under the run, and hides it again
+export function summaryOf(p, host, run) {
+  if (!(run.outputs ?? []).some((o) => o.name === "summary.md")) return [];
+  const body = el("div", { className: "md run-summary", hidden: true });
+  const button = el("button", { type: "button", className: "out", text: "Summary", ariaExpanded: "false", onclick: async () => {
+    if (body.childNodes.length) body.hidden = !body.hidden;
+    else {
+      button.disabled = true;
+      try { body.append(markdown((await host.data.runSummary(p.repo, run.run)).text, { link: () => null })); body.hidden = false; }
+      catch (e) { host.fail(e); }
+      finally { button.disabled = false; }
+    }
+    button.ariaExpanded = String(!body.hidden);
+  } });
+  return [el("div", { className: "outs" }, button), body];
+}
+
+const list = (text) => text.split(",").map((s) => s.trim()).filter(Boolean);
+const field = (label, input) => el("label", {}, el("span", { className: "label", text: label }), input);
+const text = (props) => el("input", { autocomplete: "off", spellcheck: false, ...props });
+
+function secretsCard(p, host) {
+  const rows = el("div", { className: "rrows" }, el("span", { className: "note", text: "Loading" }));
+  const name = text({ ariaLabel: "Secret name", placeholder: "DEPLOY_TOKEN", className: "mono" });
+  const value = el("textarea", { ariaLabel: "Secret value", rows: 2, autocomplete: "off", spellcheck: false, className: "mono secret" });
+  const branches = text({ ariaLabel: "Branches", placeholder: "any branch" });
+  const workflows = text({ ariaLabel: "Workflows", placeholder: "any workflow" });
+  const said = el("span", { className: "said", role: "alert" });
+  const save = el("button", { type: "submit", className: "gbtn primary", text: "Save secret" });
+  let all = [];
+  const draw = () => rows.replaceChildren(...(all.length ? all.map((s) => {
+    const remove = el("button", { type: "button", className: "gbtn", text: "Delete", onclick: async () => {
+      if (remove.textContent === "Delete") { remove.textContent = `Delete ${s.name}?`; remove.classList.add("danger"); return; }
+      remove.disabled = true;
+      try { await host.data.deleteSecret(p.repo, s.name); all = all.filter((x) => x !== s); host.toast("Secret deleted"); draw(); }
+      catch (e) { host.fail(e); remove.disabled = false; }
+    } });
+    const only = [s.branches?.length ? `branches ${s.branches.join(", ")}` : "", s.workflows?.length ? `workflows ${s.workflows.join(", ")}` : ""].filter(Boolean).join("; ");
+    return el("div", { className: "rrow" }, el("div", { className: "what" }, el("span", { className: "head" }, el("b", { className: "mono", text: s.name })),
+      el("span", { className: "by" }, el("span", { text: only || "any branch and workflow" }))), remove);
+  }) : [el("span", { className: "note", text: "No secrets" })]));
+  const form = el("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    said.textContent = "";
+    save.disabled = true;
+    try {
+      const made = { name: name.value.trim(), branches: list(branches.value), workflows: list(workflows.value) };
+      await host.data.setSecret(p.repo, made.name, value.value, made.branches, made.workflows);
+      value.value = ""; name.value = ""; branches.value = ""; workflows.value = "";
+      all = [...all.filter((x) => x.name !== made.name), made].sort((a, b) => a.name.localeCompare(b.name));
+      host.toast(`Saved ${made.name}`);
+      draw();
+    } catch (err) { said.textContent = String(err); }
+    finally { save.disabled = false; }
+  } }, field("Name", name), field("Value", value), field("Only on these branches", branches), field("Only for these workflows", workflows),
+    el("div", { className: "buttons" }, save), said);
+  host.data.secrets(p.repo).then((s) => { all = s; draw(); }).catch((e) => rows.replaceChildren(el("span", { className: "note", text: String(e) })));
+  return el("section", { className: "card set ci-secrets" }, el("h2", { text: "CI secrets" }),
+    el("p", { className: "note", text: "Given to jobs on your own boxes, never to a pull request from someone else. A value cannot be read back." }), rows, form);
+}
+
+function onFailureCard(p, host) {
+  const select = el("select", { ariaLabel: "When a job fails", disabled: true },
+    el("option", { value: "default", text: "Finish the others; stop them in the merge queue" }),
+    el("option", { value: "finish", text: "Finish the others" }),
+    el("option", { value: "stop", text: "Stop the others" }));
+  let kept = "default";
+  select.addEventListener("change", async () => {
+    select.disabled = true;
+    try { await host.data.onFailure(p.repo, select.value); kept = select.value; host.toast("Saved"); }
+    catch (e) { select.value = kept; host.fail(e); }
+    finally { select.disabled = false; }
+  });
+  host.data.onFailure(p.repo).then((r) => { kept = r.onFailure ?? "default"; select.value = kept; select.disabled = false; }).catch((e) => host.fail(e));
+  return el("section", { className: "card set inline" }, el("div", { className: "grow-row ci-fails" }, el("h2", { text: "When a job fails" }),
+    el("p", { className: "note", text: "A workflow that says otherwise is followed." })), select);
+}
+
+export const ciSettings = (p, host) => [secretsCard(p, host), onFailureCard(p, host)];

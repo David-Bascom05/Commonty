@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 pub struct Written {
     /// counts every write of this sitting
     pub count: u64,
+    /// every write up to this number is on the boxes and told
+    pub done: u64,
     /// the first write not yet sent, and the latest one
     pub first: Option<Instant>,
     pub last: Option<Instant>,
@@ -41,6 +43,7 @@ impl Writes {
     /// Everything up to the write numbered `count` is sent
     pub(crate) fn sent(&self, count: u64) -> bool {
         let mut at = self.at.lock().unwrap_or_else(|e| e.into_inner());
+        at.done = at.done.max(count);
         if at.count != count {
             // written meanwhile: the next send's burst starts with the latest
             at.first = at.last;

@@ -137,6 +137,57 @@ pub fn restore(kept: &[u8], codecs: &[&dyn Codec]) -> Result<Vec<u8>, String> {
     Ok(original)
 }
 
+/// An original read by range from its kept form (files-drive.md, What
+/// storage needs for it), where `read(at, len)` gives the kept form's
+/// bytes: as it came, the same bytes past the header; kept streamable, the
+/// media read where it moved and the original's index rebuilt in memory, so
+/// a range reads only what covers it; any other codec (Lepton) decoded
+/// whole once, checked against its hash, and served from memory.
+pub struct Original {
+    len: u64,
+    how: How,
+}
+
+enum How {
+    Stored,
+    Streamed(crate::mp4::Layout),
+    Whole(Vec<u8>),
+}
+
+impl Original {
+    pub fn open(read: &mut crate::mp4::ReadAt, kept_len: u64, codecs: &[&dyn Codec]) -> Result<Original, String> {
+        let (id, len) = head(&read(0, HEAD as u64)?)?;
+        let body = kept_len.checked_sub(HEAD as u64).ok_or("not a kept photo")?;
+        let how = match id {
+            STORED if body == len => How::Stored,
+            STORED => return Err("the kept photo does not rebuild its original".into()),
+            crate::mp4::ID => {
+                let l = crate::mp4::layout(&mut |at, n| read(HEAD as u64 + at, n), body)?;
+                if l.len() != len { return Err("the kept photo does not rebuild its original".into()); }
+                How::Streamed(l)
+            }
+            _ => How::Whole(restore(&read(0, kept_len)?, codecs)?),
+        };
+        Ok(Original { len, how })
+    }
+
+    /// The original's length.
+    pub fn len(&self) -> u64 { self.len }
+
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+
+    /// The original's bytes from `start`, at most `len` of them: fewer at its end.
+    pub fn read(&self, read: &mut crate::mp4::ReadAt, start: u64, len: u64) -> Result<Vec<u8>, String> {
+        let end = start.saturating_add(len).min(self.len);
+        if start >= end { return Ok(Vec::new()); }
+        match &self.how {
+            How::Stored => read(HEAD as u64 + start, end - start),
+            How::Streamed(l) => l.read(&mut |at, n| read(HEAD as u64 + at, n), start, end),
+            How::Whole(b) => Ok(b[start as usize..end as usize].to_vec()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

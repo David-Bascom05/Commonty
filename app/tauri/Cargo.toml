@@ -29,9 +29,11 @@ commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
 commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }
+commonty-app-pages = { path = "../pages" }
 commonty-app-mail = { path = "../mail" }
 commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
+commonty-app-passwords = { path = "../passwords" }
 commonty-app-games = { path = "../games" }
 commonty-app-updater = { path = "../updater" }
 # signing in: the users service, its log checked here
@@ -79,11 +81,14 @@ commonty-storage-net = { path = "../../core/storage/net" }
 commonty-transport = { path = "../../core/transport" }
 # the live change feed (docs/design/feed.md)
 commonty-feed = { path = "../../core/feed" }
+commonty-drive = { path = "../../core/drive" }
 # the private networks (docs/design/compute.md, Networking)
 commonty-network = { path = "../../core/network" }
 commonty-accounts-guests = { path = "../../core/accounts/guests" }
 # the walk's game servers stand in for the real ones (walk_games.rs)
 commonty-games-core = { path = "../../core/games/core" }
+commonty-monty = { path = "../../core/monty" }
+commonty-monty-all = { path = "../../core/monty/all" }
 # its fallback socket at the storage Worker, when no box answers
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -115,6 +120,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # logind: the session locking, the computer going to sleep
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+# the Files drive at ~/Commonty: FUSE in Rust, mounted through the system's
+# fusermount3 without libfuse (docs/design/files-drive.md, Dependencies)
+fuser = { version = "0.23", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # the session's lock notification

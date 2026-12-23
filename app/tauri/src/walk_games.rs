@@ -15,6 +15,8 @@ const ME: [u8; 32] = [1; 32];
 const SAM: [u8; 32] = [2; 32];
 const ANA: [u8; 32] = [3; 32];
 const HOME: [u8; 32] = [9; 32];
+/// the box a moved server lands on
+const ATTIC: [u8; 32] = [8; 32];
 
 struct Server {
     game: String,
@@ -53,7 +55,7 @@ fn server(game: &str, players: &[&str], mods: Vec<Value>) -> Server {
 fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
     json!({
         "id": id, "name": name, "game": game, "cpuMillis": 2000, "memory": memory_mib << 20, "running": true, "trashed": 0,
-        "box": "home1", "boxKey": hex::encode(HOME), "ours": false, "unmade": false, "purging": false, "failed": "", "pending": null,
+        "rootBytes": 8u64 << 30, "homeBytes": 24u64 << 30, "box": "home1", "boxKey": hex::encode(HOME), "ours": false, "unmade": false, "purging": false, "failed": "", "pending": null,
         "address": format!("{name}.david.internal"), "thing": commonty_accounts_guests::game_thing(&ME, name),
         "chipIns": [{ "account": hex::encode(ANA), "cpuMillis": 0, "memory": 2048u64 << 20 }],
         "chipped": { "cpuMillis": 0, "memory": 2048u64 << 20 },
@@ -110,7 +112,9 @@ impl Source for Stand {
     fn controller(&self, op: &str, p: &Value) -> Result<Value, String> {
         let mut w = world();
         match op {
-            "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips, "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
+            "games" => Ok(json!({ "games": w.games, "chippedIn": w.chips, "offered": true,
+                // room for most games, none for the largest
+                "fits": { "any": [{ "cpuMillis": 4000, "memory": 6u64 << 30 }], "mine": [{ "cpuMillis": 4000, "memory": 6u64 << 30 }] }, "elsewhere": { "running": 1, "most": 1, "free": { "cpuMillis": 2000, "memory": 4096u64 << 20 } } })),
             "game-create" => {
                 let id = p["id"].as_str().unwrap_or_default();
                 let name = p["name"].as_str().unwrap_or_default();
@@ -129,7 +133,17 @@ impl Source for Stand {
                 let id = p["id"].as_str().unwrap_or_default();
                 let what = p["do"].as_str().unwrap_or_default();
                 let e = w.games.iter_mut().find(|g| g["id"] == id).ok_or("no game server of yours by that id")?;
+                // the first box has no room to start Midgard again
+                if what == "start" && e["name"] == "midgard" && e["boxKey"] == hex::encode(HOME) {
+                    return Err("not-changed: its box has no room for it now".into());
+                }
                 match what {
+                    "resize" => e["memory"] = p["memory"].clone(),
+                    "move" => {
+                        e["boxKey"] = json!(hex::encode(ATTIC));
+                        e["box"] = json!("attic");
+                        e["running"] = json!(true);
+                    }
                     "start" | "restart" | "restore" => {
                         e["running"] = json!(true);
                         e["trashed"] = json!(0);
@@ -162,7 +176,7 @@ impl Source for Stand {
     }
 
     fn ask(&self, carrier: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
-        if *carrier != HOME {
+        if *carrier != HOME && *carrier != ATTIC {
             return Err("not the walk's box".into());
         }
         let mut w = world();
@@ -407,5 +421,18 @@ mod tests {
         assert_eq!((full["address"].as_str().unwrap(), full["port"].as_u64().unwrap()), ("terraria.david.internal", 7777));
         let c = games(&json!({ "do": "console", "id": "00000000000000a1", "after": 0 })).unwrap();
         assert_eq!(c["lines"].as_array().unwrap().len(), 2);
+        // no box has room for the largest: said, and nothing made
+        let room = games(&json!({ "do": "room", "game": "satisfactory" })).unwrap();
+        assert!(room["any"].as_str().unwrap().contains("12 GB"), "{room}");
+        assert!(games(&json!({ "do": "create", "game": "satisfactory", "settings": {} })).unwrap_err().contains("No box has room"));
+        // its box full: a start offers the move, saying what comes along;
+        // moved, it runs on the other box with its latest world
+        games(&json!({ "do": "stop", "id": "00000000000000a1" })).unwrap();
+        let offer = games(&json!({ "do": "start", "id": "00000000000000a1" })).unwrap();
+        assert_eq!((offer["move"].as_bool(), offer["why"].as_str()), (Some(true), Some("its box has no room for it now")), "{offer}");
+        assert!(offer["at"].as_u64().unwrap() > 0);
+        games(&json!({ "do": "move", "id": "00000000000000a1" })).unwrap();
+        let p = games(&json!({ "do": "server", "id": "00000000000000a1" })).unwrap();
+        assert_eq!((p["box"].as_str(), p["moving"].as_bool(), p["rollFailed"].as_str()), (Some("attic"), Some(false), None), "{p}");
     }
 }

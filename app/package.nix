@@ -8,6 +8,8 @@
   pkgs,
   rustPlatform,
   wrapGAppsHook3,
+  makeDesktopItem,
+  copyDesktopItems,
   pkg-config,
   openssl,
   tpm2-tss,
@@ -24,6 +26,9 @@
   cacert,
   # the check: every crate's tests, and the configuration audit
   runTests ? false,
+  # the games harness instead of the app (app/games/tests/fleet_e2e.rs), for
+  # the games-fleet VM test
+  fleetE2e ? false,
   # the admin's command, for the sign-in test from end to end
   commonty ? null,
   openssh,
@@ -83,6 +88,7 @@ let
     ./git/build.rs
     ./computers/build.rs
     ./games/build.rs
+    ./passwords/build.rs
     ./updater/build.rs
     ./tauri/tauri.conf.json
     ./tauri/capabilities
@@ -94,6 +100,8 @@ let
     ../fleet/fleet.json
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts
+    # Passwords' two sign-in pages, compiled in (core/passwords api.rs)
+    ../core/passwords/pages
     # the Ente fixtures the Photos import's end-to-end test reads
     ../core/photos/import/tests
   ];
@@ -129,11 +137,15 @@ let
       "-p"
       "commonty-app-movies"
       "-p"
+      "commonty-app-pages"
+      "-p"
       "commonty-app-mail"
       "-p"
       "commonty-app-git"
       "-p"
       "commonty-app-computers"
+      "-p"
+      "commonty-app-passwords"
       "-p"
       "commonty-app-games"
       "-p"
@@ -165,6 +177,7 @@ let
     nativeBuildInputs = [
       pkg-config
       wrapGAppsHook3
+      copyDesktopItems
     ];
     buildInputs = [
       openssl
@@ -180,7 +193,22 @@ let
       gst_all_1.gst-plugins-bad
       gst_all_1.gst-libav
     ];
+    # the launcher's entry and its icons, under the app's own name: an older
+    # package's "commonty" icons would hide ones named so
+    desktopItems = [
+      (makeDesktopItem {
+        name = "org.commonty.app";
+        desktopName = "Commonty";
+        exec = "commonty-app";
+        icon = "org.commonty.app";
+        startupWMClass = "commonty-app";
+      })
+    ];
     postInstall = ''
+      mkdir -p $out/share/icons
+      cp -r app/tauri/icons/linux/hicolor $out/share/icons/
+      # Tauri's default icon nowhere in them
+      ${pkgs.python3}/bin/python3 -B ${./logo}/scan.py --built $out/share/icons
       mkdir -p $out/lib/commonty
       for c in commonty-cli git-remote-commonty git-lfs-commonty; do
         mv $out/bin/$c $out/lib/commonty/
@@ -195,7 +223,23 @@ let
     meta.mainProgram = "commonty-app";
   };
 in
-if runTests then
+if fleetE2e then
+  app.overrideAttrs (_: {
+    pname = "commonty-games-fleet-e2e";
+    buildPhase = ''
+      runHook preBuild
+      cargo test --profile quick --offline -p commonty-app-games --test fleet_e2e --no-run
+      runHook postBuild
+    '';
+    installPhase = ''
+      install -Dm755 "$(find target -type f -executable -name 'fleet_e2e-*' | head -1)" $out/bin/fleet_e2e
+    '';
+    doCheck = false;
+    dontWrapGApps = true;
+    postInstall = "";
+    meta.mainProgram = "fleet_e2e";
+  })
+else if runTests then
   pkgs.linkFarm "commonty-app-tests" [
     {
       name = "core";

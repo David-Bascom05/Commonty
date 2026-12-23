@@ -8,7 +8,7 @@
 use crate::device::Device;
 use commonty_app_core::commands::Uploads;
 use commonty_storage::writes::Writes;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -33,8 +33,12 @@ pub const BEFORE_CLOSE: Duration = Duration::from_secs(5);
 pub struct Sender {
     running: AtomicBool,
     status: Mutex<Uploads>,
-    /// closing: no gathering pause
-    hurry: AtomicBool,
+    /// calls of `send_now` waiting: no gathering pause while there are any
+    hurry: AtomicUsize,
+    /// calls made, to cut short the pause after a failed send
+    asked: AtomicU64,
+    /// sends that failed
+    failures: AtomicU64,
     /// the first wait after a send that failed, in ms (0: core's, doubling
     /// from there as a box away is asked again); tests shorten it
     pub retry_ms: AtomicU64,
@@ -107,6 +111,7 @@ impl Device {
                 continue;
             }
             self.gather(&writes, not_before);
+            let asked = self.sender.asked.load(Ordering::SeqCst);
             let began = Instant::now();
             match self.send_round(&writes, &mut failed) {
                 Ok(true) => {
@@ -126,6 +131,7 @@ impl Device {
                     eprintln!("upload: {e}");
                     self.upload_log(&e);
                     self.sender.set(|s| s.error = Some(e.clone()));
+                    self.sender.failures.fetch_add(1, Ordering::SeqCst);
                     wait = commonty_app_core::sync::next_wait(wait);
                     let short = self.sender.retry_ms.load(Ordering::SeqCst);
                     let mut pause = if short > 0 { Duration::from_millis(short) } else { Duration::from_secs(wait) };
@@ -135,11 +141,19 @@ impl Device {
                     let began = Instant::now();
                     // cut short once a Worker takes the account: what was
                     // refused goes now
-                    while began.elapsed() < pause && !crate::hooks::stopping() {
+                    while began.elapsed() < pause && !crate::hooks::stopping() && self.sender.asked.load(Ordering::SeqCst) == asked {
                         std::thread::sleep(pause.min(Duration::from_millis(200)));
                         if self.tell_due() {
                             wait = 0;
                             break;
+                        }
+                    }
+                    // nothing stored yet: a box that refused this account
+                    // takes it from a sync, which the clock's sync loop may
+                    // not run for minutes (never behind the window)
+                    if unstored.is_some_and(|at| at.elapsed() < NEW_FOR) {
+                        if let Some(Err(e)) = commonty_storage_net::relay_budget::background(|| self.sync_steps()) {
+                            eprintln!("sync for a new account: {e}");
                         }
                     }
                 }
@@ -158,7 +172,7 @@ impl Device {
 
     // the pause that makes a burst one send
     fn gather(&self, writes: &Writes, not_before: Instant) {
-        while !self.sender.hurry.load(Ordering::SeqCst) && !crate::hooks::stopping() {
+        while self.sender.hurry.load(Ordering::SeqCst) == 0 && !crate::hooks::stopping() {
             let w = writes.now();
             let due = match (w.first, w.last) {
                 (Some(first), Some(last)) => (last + GATHER).min(first + MOST),
@@ -222,21 +236,58 @@ impl Device {
         }
     }
 
+    /// Send what was written now, and return once it is stored: everything
+    /// saved on this device before the call is on the boxes and the other
+    /// devices told. For whoever must know (a backup, an import, a lock or
+    /// quit). No gathering pause, and a pause after a failed send is cut
+    /// short. Err says why not: a send failed, the device locked, or `most`
+    /// passed. Nothing is dropped then: the sender goes on with it.
+    ///
+    /// Blocks: never call it on the window's thread, nor while holding the
+    /// client (`with_client`), which the sender needs
+    pub fn send_now(&self, most: Duration) -> Result<(), String> {
+        let (writes, target) = self.with_client_mut_bg(|c| {
+            c.ask_send().map_err(|e| e.to_string())?;
+            let writes = c.writes();
+            let target = writes.now().count;
+            Ok((writes, target))
+        })?;
+        let failures = self.sender.failures.load(Ordering::SeqCst);
+        self.sender.hurry.fetch_add(1, Ordering::SeqCst);
+        self.sender.asked.fetch_add(1, Ordering::SeqCst);
+        let began = Instant::now();
+        let out = loop {
+            if writes.now().done >= target {
+                break Ok(());
+            }
+            if self.sender.failures.load(Ordering::SeqCst) != failures {
+                break Err(self.sender.status().error.unwrap_or_else(|| "saved here, waiting for a box".into()));
+            }
+            if let Err(e) = self.with_client(|_| Ok(())) {
+                break Err(e);
+            }
+            // the sender is started with the unlock: given a moment
+            if !self.uploading() && began.elapsed() > Duration::from_millis(500) {
+                break Err("saved here: nothing is sending".into());
+            }
+            if began.elapsed() >= most {
+                break Err("saved here, still being sent".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        self.sender.hurry.fetch_sub(1, Ordering::SeqCst);
+        out
+    }
+
     /// Before the window closes or the app quits: what waits is sent first,
     /// for at most `most`. Nothing is dropped: what did not go stays, and is
     /// sent after the next unlock. False when something still waits
     pub fn send_before_close(&self, most: Duration) -> bool {
         let unsent = || self.with_client(|c| Ok(c.unsent())).unwrap_or(false);
-        if !unsent() {
-            return true;
-        }
-        self.sender.hurry.store(true, Ordering::SeqCst);
-        let began = Instant::now();
         // with the last send failed (offline) there is nothing to wait for
-        while unsent() && self.uploading() && self.sender.status().error.is_none() && began.elapsed() < most {
-            std::thread::sleep(Duration::from_millis(50));
+        if !unsent() || self.sender.status().error.is_some() {
+            return !unsent();
         }
-        self.sender.hurry.store(false, Ordering::SeqCst);
-        !unsent()
+        self.send_now(most).is_ok()
     }
 }

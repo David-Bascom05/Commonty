@@ -31,6 +31,17 @@ const DIAL: Duration = Duration::from_secs(10);
 pub const QUEUE: usize = 1024;
 /// a record passed on is not passed on again within this, whoever sends it
 pub const FORWARDED_FOR: Duration = Duration::from_secs(600);
+/// a linked box asks the other for everything again (records it could take
+/// only after what it lacks, `Carry::take_from`): first after this, the wait
+/// doubling while asking brings nothing new, up to AGAIN_MOST; back to this
+/// only once a take from that box after asking kept something. An answer is
+/// every record held, sent at most once in AGAIN_EVERY per link
+pub const AGAIN_EVERY: Duration = Duration::from_secs(5);
+pub const AGAIN_MOST: Duration = Duration::from_secs(3600);
+/// a box whose link closes this soon after it is first asked again on it
+/// does not know `Again` (an older release): it is not asked for OLD_FOR
+pub const AGAIN_OLD_WITHIN: Duration = Duration::from_secs(10);
+pub const AGAIN_OLD_FOR: Duration = Duration::from_secs(86_400);
 const MOST_FORWARDED: usize = 50_000;
 
 // One session's outgoing frames: never more than QUEUE wait
@@ -87,6 +98,13 @@ pub trait Carry: Send + Sync + 'static {
     /// records that came from a device, another box or this box's own
     /// programs: the ones it kept (checked, newer than what it held)
     fn take(&self, recs: Vec<Vec<u8>>) -> Vec<Vec<u8>>;
+    /// the same, from that key (a device or another box), so what it holds
+    /// for a sender is bounded per sender; and whether records came in this
+    /// batch that it can take only after what it lacks and could not hold:
+    /// the boxes are asked for everything again (`Frame::Again`)
+    fn take_from(&self, recs: Vec<Vec<u8>>, _from: &Key) -> (Vec<Vec<u8>>, bool) {
+        (self.take(recs), false)
+    }
     /// everything kept, for another box
     fn all(&self) -> Vec<Vec<u8>>;
     /// what one device may be sent
@@ -138,6 +156,68 @@ struct Parked {
 struct Link {
     tx: Out,
     interest: HashSet<SpaceId>,
+    // when this box first asked it for everything again on this link
+    // (AGAIN_OLD_WITHIN)
+    first_asked: Option<Instant>,
+    // when this box last sent it everything again, and whether it is to
+    // once AGAIN_EVERY has passed
+    served: Option<Instant>,
+    serve_due: bool,
+}
+
+/// Asking one linked box for everything again, by its key, so it outlives
+/// the link: the wait doubles while asking brings nothing new, and goes back
+/// to AGAIN_EVERY only when a take from that box after asking kept
+/// something. A device's record, or this box's own, makes it due but never
+/// shortens the wait.
+#[derive(Clone, Debug)]
+pub struct Asking {
+    wait: Duration,
+    next: Option<Instant>,
+    asked: bool,
+    due: bool,
+    old_until: Option<Instant>,
+}
+
+impl Default for Asking {
+    fn default() -> Self {
+        Asking { wait: AGAIN_EVERY, next: None, asked: false, due: false, old_until: None }
+    }
+}
+
+impl Asking {
+    /// a record from it, or one this box could not take, wants everything again
+    pub fn want(&mut self) {
+        self.due = true;
+    }
+    /// a take from it kept something: after asking, the wait starts over
+    pub fn kept(&mut self) {
+        if self.asked {
+            self.asked = false;
+            self.wait = AGAIN_EVERY;
+            self.next = None;
+        }
+    }
+    /// whether to send `Again` now; if so it is counted as sent
+    pub fn ask(&mut self, now: Instant) -> bool {
+        if !self.due || self.old_until.is_some_and(|t| now < t) || self.next.is_some_and(|t| now < t) {
+            return false;
+        }
+        self.due = false;
+        self.asked = true;
+        self.next = Some(now + self.wait);
+        self.wait = (self.wait * 2).min(AGAIN_MOST);
+        true
+    }
+    /// its link closed: soon after the first `Again` on it, an older box
+    pub fn closed(&mut self, first_asked: Option<Instant>, now: Instant) {
+        if first_asked.is_some_and(|t| now.duration_since(t) < AGAIN_OLD_WITHIN) {
+            self.old_until = Some(now + AGAIN_OLD_FOR);
+        }
+    }
+    pub fn is_old(&self, now: Instant) -> bool {
+        self.old_until.is_some_and(|t| now < t)
+    }
 }
 
 #[derive(Default)]
@@ -149,6 +229,8 @@ struct State {
     seen: HashMap<[u8; 16], Instant>,
     // records passed on to the linked boxes, by their hash
     forwarded: HashMap<[u8; 32], Instant>,
+    // asking each linked box for everything again, by its key
+    asking: HashMap<NodeKey, Asking>,
     next: u64,
 }
 
@@ -161,6 +243,9 @@ pub struct Hub {
     parked_file: Option<PathBuf>,
     interest_changed: tokio::sync::Notify,
     carry: std::sync::OnceLock<Arc<dyn Carry>>,
+    /// box links made, and `Again` sent, since it started: for tests and logs
+    pub links_made: std::sync::atomic::AtomicU64,
+    pub asked_again: std::sync::atomic::AtomicU64,
 }
 
 /// what a signal goes out to, found under the lock and sent outside it
@@ -181,6 +266,8 @@ impl Hub {
             parked_file,
             interest_changed: tokio::sync::Notify::new(),
             carry: std::sync::OnceLock::new(),
+            links_made: Default::default(),
+            asked_again: Default::default(),
         };
         hub.load_parked();
         Arc::new(hub)
@@ -204,18 +291,51 @@ impl Hub {
     /// box: the ones kept go to every linked box and to each follower that
     /// may have them. Blocking: the records are checked here.
     pub fn offer(&self, recs: Vec<Vec<u8>>) -> usize {
-        self.offer_from(recs, None)
+        self.offer_from(recs, None, None)
+    }
+
+    // records a device sent: held for it, if early, within its own share
+    fn offer_device(&self, recs: Vec<Vec<u8>>, device: Key) -> usize {
+        self.offer_from(recs, None, Some(device))
     }
 
     // The same, from the link `from`: what is kept goes to every other
     // link, and a record passed on lately is not passed on again, so boxes
     // never send each other the same records round and round
-    fn offer_from(&self, recs: Vec<Vec<u8>>, from: Option<u64>) -> usize {
+    fn offer_from(&self, recs: Vec<Vec<u8>>, from: Option<u64>, device: Option<Key>) -> usize {
         let Some(carry) = self.carry.get() else { return 0 };
         if recs.is_empty() {
             return 0;
         }
-        let kept = carry.take(recs);
+        let link_key = from.and_then(|id| self.st().links.get(&id).map(|(k, _)| *k));
+        let (kept, again) = match link_key.map(|k| k.0).or(device) {
+            Some(k) => carry.take_from(recs, &k),
+            None => carry.take_from(recs, &[0; 32]),
+        };
+        {
+            // records that came before what they need and could not be held:
+            // the box that sent them, or every linked box when a device or
+            // this box's own sent them, is asked for everything again, each
+            // within its own wait; only that box's own record shortens it
+            let mut st = self.st();
+            if let Some(k) = link_key {
+                let a = st.asking.entry(k).or_default();
+                if !kept.is_empty() {
+                    a.kept();
+                }
+                if again {
+                    a.want();
+                }
+            } else if again {
+                let linked: Vec<NodeKey> = st.links.values().map(|(k, _)| *k).collect();
+                for k in linked {
+                    st.asking.entry(k).or_default().want();
+                }
+            }
+        }
+        if again {
+            self.ask_due();
+        }
         if kept.is_empty() {
             return 0;
         }
@@ -618,7 +738,8 @@ impl Hub {
                         break;
                     }
                     let hub = self.clone();
-                    let _ = tokio::task::spawn_blocking(move || hub.offer(recs)).await;
+                    let device = conn.key().0;
+                    let _ = tokio::task::spawn_blocking(move || hub.offer_device(recs, device)).await;
                     continue;
                 }
                 _ => break,
@@ -757,7 +878,8 @@ impl Hub {
             let mut st = self.st();
             st.next += 1;
             let id = st.next;
-            st.links.insert(id, (conn.key(), Link { tx: tx.clone(), interest: HashSet::new() }));
+            self.links_made.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            st.links.insert(id, (conn.key(), Link { tx: tx.clone(), interest: HashSet::new(), first_asked: None, served: None, serve_due: false }));
             id
         };
         let writer = tokio::spawn(async move {
@@ -769,14 +891,29 @@ impl Hub {
         });
         let (spaces, present) = self.interest();
         let _ = tx.send(Frame::Interest { spaces, present });
-        if let Some(carry) = self.carry.get().cloned() {
-            let recs = tokio::task::spawn_blocking(move || carry.all()).await.unwrap_or_default();
-            for f in wire::record_frames(recs) {
-                if !tx.send(f) {
-                    break;
+        self.send_all(&tx).await;
+        // what was asked again inside AGAIN_EVERY goes once it has passed
+        let ticker = {
+            let hub = self.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(AGAIN_EVERY).await;
+                    let serve = {
+                        let mut st = hub.st();
+                        let Some((_, l)) = st.links.get_mut(&id) else { break };
+                        let serve = l.serve_due && l.served.is_none_or(|t| t.elapsed() >= AGAIN_EVERY);
+                        if serve {
+                            (l.serve_due, l.served) = (false, Some(Instant::now()));
+                        }
+                        serve.then(|| l.tx.clone())
+                    };
+                    hub.ask_due();
+                    if let Some(tx) = serve {
+                        hub.send_all(&tx).await;
+                    }
                 }
-            }
-        }
+            })
+        };
         while let Ok(frame) = wire::read(&mut rx_half).await {
             match frame {
                 Frame::Interest { spaces, present } => {
@@ -802,14 +939,73 @@ impl Hub {
                 }
                 Frame::Records(recs) => {
                     let hub = self.clone();
-                    let _ = tokio::task::spawn_blocking(move || hub.offer_from(recs, Some(id))).await;
+                    let _ = tokio::task::spawn_blocking(move || hub.offer_from(recs, Some(id), None)).await;
+                }
+                // the other box could not take some records yet: every
+                // record held, in order, at most once in AGAIN_EVERY
+                Frame::Again => {
+                    let now = {
+                        let mut st = self.st();
+                        match st.links.get_mut(&id) {
+                            Some((_, l)) if l.served.is_none_or(|t| t.elapsed() >= AGAIN_EVERY) => {
+                                l.served = Some(Instant::now());
+                                true
+                            }
+                            Some((_, l)) => {
+                                l.serve_due = true;
+                                false
+                            }
+                            None => false,
+                        }
+                    };
+                    if now {
+                        self.send_all(&tx).await;
+                    }
                 }
                 _ => break,
             }
         }
-        self.st().links.remove(&id);
+        ticker.abort();
+        {
+            // a link closed right after it was first asked again: an older box
+            let mut st = self.st();
+            if let Some((k, l)) = st.links.remove(&id) {
+                st.asking.entry(k).or_default().closed(l.first_asked, Instant::now());
+            }
+        }
         writer.abort();
         conn.close("done");
+    }
+
+    // every record held, to one linked box, in the order it is taken in
+    async fn send_all(&self, tx: &Out) {
+        let Some(carry) = self.carry.get().cloned() else { return };
+        let recs = tokio::task::spawn_blocking(move || carry.all()).await.unwrap_or_default();
+        for f in wire::record_frames(recs) {
+            if !tx.send(f) {
+                break;
+            }
+        }
+    }
+
+    // each linked box due to be asked for everything again, whose wait has
+    // passed and that knows `Again`: asked on one of its links
+    fn ask_due(&self) {
+        let now = Instant::now();
+        let mut st = self.st();
+        let State { links, asking, .. } = &mut *st;
+        let mut done: HashSet<NodeKey> = HashSet::new();
+        for (k, l) in links.values_mut() {
+            if done.contains(k) {
+                continue;
+            }
+            if asking.entry(*k).or_default().ask(now) {
+                done.insert(*k);
+                l.first_asked.get_or_insert(now);
+                self.asked_again.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let _ = l.tx.send(Frame::Again);
+            }
+        }
     }
 
     /// Keeps a link to each of the fleet's other boxes while this box has
@@ -959,5 +1155,74 @@ mod tests {
         assert_eq!(q.wants.len(), 2);
         assert_eq!(q.wants[1].reader, Some([5; 32]));
         assert!(parse_parked("zz").is_none());
+    }
+
+    // A record that stays early for good (an account the log will never
+    // count) settles down: over a day, wanted again at every take and
+    // nothing ever kept, the box is asked a few dozen times, not every 5 s
+    #[test]
+    fn asking_again_for_a_record_early_for_good_settles_down() {
+        let start = Instant::now();
+        let mut a = Asking::default();
+        let mut asked = 0;
+        let mut t = start;
+        while t < start + Duration::from_secs(86_400) {
+            // a take every second from that box, each wanting it again
+            a.want();
+            if a.ask(t) {
+                asked += 1;
+            }
+            t += Duration::from_secs(1);
+        }
+        // 5 s doubling to an hour is 10 asks, then one an hour
+        assert!(asked <= 40, "{asked} times in a day");
+        assert!(asked >= 20, "{asked}: still asked now and then");
+        // a take after asking that kept something: the wait starts over
+        a.kept();
+        a.want();
+        assert!(a.ask(t));
+        a.want();
+        assert!(!a.ask(t + Duration::from_secs(4)));
+        assert!(a.ask(t + AGAIN_EVERY));
+    }
+
+    // A record a device sent, or this box's own, makes asking due but never
+    // shortens the wait: `want` alone after asking keeps the doubled wait
+    #[test]
+    fn a_device_cannot_make_boxes_send_everything_at_will() {
+        let mut a = Asking::default();
+        let t = Instant::now();
+        a.want();
+        assert!(a.ask(t));
+        a.want();
+        assert!(a.ask(t + AGAIN_EVERY));
+        // the wait is 10 s now; devices wanting it at every second change nothing
+        for s in 1..10 {
+            a.want();
+            assert!(!a.ask(t + AGAIN_EVERY + Duration::from_secs(s)));
+        }
+        assert!(a.ask(t + AGAIN_EVERY + Duration::from_secs(10)));
+    }
+
+    // A box that closes its link right after it is first asked again does not
+    // know `Again`: it is not asked again for a day, so the two keep a link
+    #[test]
+    fn an_older_box_is_not_asked_again() {
+        let mut a = Asking::default();
+        let t = Instant::now();
+        a.want();
+        assert!(a.ask(t));
+        a.closed(Some(t), t + Duration::from_secs(1));
+        assert!(a.is_old(t + Duration::from_secs(2)));
+        for h in 0..23 {
+            a.want();
+            assert!(!a.ask(t + Duration::from_secs(3600 * h + 2)));
+        }
+        // a link that closes long after it was asked is no sign of an older box
+        let mut b = Asking::default();
+        b.want();
+        assert!(b.ask(t));
+        b.closed(Some(t), t + AGAIN_OLD_WITHIN + Duration::from_secs(1));
+        assert!(!b.is_old(t + AGAIN_OLD_WITHIN + Duration::from_secs(2)));
     }
 }

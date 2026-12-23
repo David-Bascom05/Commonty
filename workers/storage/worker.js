@@ -22,7 +22,7 @@
 // BOXES (JSON: box name
 // to {tpm}: its TPM key, as in boxes/<name>.key), WORKER_SEED and WORKER_KEY (this service's own Ed25519
 // key, hex: it signs receipts, spot checks and where boxes are), HOME_SECRET
-// (keys the hash that tells a box's address again without keeping it; WORKER_SEED's
+// (keys the slot ration's in-memory count of a sender's address; WORKER_SEED's
 // hash when unset), FROM and TO (mail), CHECK_EVERY and BEHIND (seconds, for tests),
 // MINE_MOST (how many "this box is mine" slots), MINE_PER_ADDRESS (new slots
 // a day from one IPv4 address or IPv6 /56), MINE_NEW and MINE_IDLE
@@ -45,15 +45,17 @@
 // slots by random id. Anyone may list them; nothing here says whose they are
 // or which box each names.
 //
-// Where boxes are (docs/design/storage.md, Placement): a box's region is where
-// Cloudflare sees its address, and boxes seen at one address are one home.
-// Neither is the box's to say: the service signs both, and devices and boxes
-// place pieces by what it signed.
+// Where boxes are (docs/design/storage.md, Placement): a box's region is
+// where Cloudflare sees its connection, signed here; homes are the boxes'
+// own to work out from what they see of each other, and nothing here keeps
+// an address or knows which boxes share a home (docs/design/addresses.md).
 
 import { signedByBox } from '../unlock/worker.js';
 
 const SKEW = 120;
 const LEASE_FOR = 600;
+// how long after a rebuild a claim that has not seen it is refused (claim)
+const SEEN_WITHIN = 3600;
 // a signed connect is good for this long, and once
 const CONNECT_SKEW = 30;
 const CHECK_EVERY = 4 * 60 * 60;
@@ -96,6 +98,10 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const now = () => Math.floor(Date.now() / 1000);
 const text = (status, body = '') => new Response(body, { status });
+// the box a frame was for is away (not connected, gone, no answer): said
+// apart from the relay's own failures, so a box backs off that box alone
+// and not the whole relay (core/storage/net/src/remote.rs, RELAY)
+const away = (status, body) => new Response(body, { status, headers: { 'x-commonty-away': '1' } });
 const json = (value) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 const fresh = (at) => Number.isInteger(at) && Math.abs(now() - at) <= SKEW;
 
@@ -901,23 +907,37 @@ export function replacesAccount(nextWhole, oldWhole, logRoot = null) {
   return byRoot && common >= pinnedOf(old) && common < next.links.length && next.links.length > old.links.length;
 }
 
-// A repair receipt (storage/store/src/repair.rs, Receipt)
-// v2 names the owner whose space the piece is in, so one owner's receipt
-// cannot stand for another's piece
-export function receiptMessage(owner, { bundle, k, m, piece }, place, gen) {
-  return new Writer().raw(encoder.encode('commonty storage receipt v2\0')).raw(unhex(owner)).raw(bundle)
-    .u32(k).u32(m).u64(piece).u64(place).u64(gen).done();
+// A repair receipt (storage/store/src/repair.rs, Receipt). v3 names the
+// owner and the piece's id only (repair::piece_id, from its signed
+// fingerprint): this service never learns which pieces belong together
+// (docs/design/addresses.md, Repair)
+export function receiptMessage(owner, lease, place, gen) {
+  // a lease a box of 0.46 named by its stripe is answered as it reads it
+  if (lease.bundle) {
+    const { bundle, k, m, piece } = lease;
+    return new Writer().raw(encoder.encode('commonty storage receipt v2\0')).raw(unhex(owner)).raw(bundle)
+      .u32(k).u32(m).u64(piece).u64(place).u64(gen).done();
+  }
+  const { id } = lease;
+  return new Writer().raw(encoder.encode('commonty storage receipt v3\0')).raw(unhex(owner)).raw(id)
+    .u64(place).u64(gen).done();
 }
 
-// "<bundle hex>.<k>-<m>.<piece>", numbers written one way only (no leading
-// zeros), so one piece has one key
-const LEASE = /^([0-9a-f]{64})\.(0|[1-9]\d{0,2})-(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/;
+// a piece's id, 64 hex digits: all a lease names
+const LEASE = /^[0-9a-f]{64}$/;
+// a piece as boxes of 0.46 name it, "<bundle hex>.<k>-<m>.<piece>", numbers
+// written one way only (no leading zeros), so one piece has one key. Taken
+// while any box of that release is about (docs/design/addresses.md, Mixed
+// releases): its repair never waits for its update
+const STRIPE_LEASE = /^([0-9a-f]{64})\.(0|[1-9]\d{0,2})-(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/;
 export function parseLease(name) {
-  const p = LEASE.exec(String(name));
-  if (!p) return null;
-  const [k, m, piece] = [Number(p[2]), Number(p[3]), Number(p[4])];
+  const p = String(name);
+  if (LEASE.test(p)) return { id: unhex(p), key: p };
+  const s = STRIPE_LEASE.exec(p);
+  if (!s) return null;
+  const [k, m, piece] = [Number(s[2]), Number(s[3]), Number(s[4])];
   if (k < 1 || k + m > 255 || piece >= k + m) return null;
-  return { bundle: unhex(p[1]), k, m, piece, key: `${p[1]}.${k}-${m}.${piece}` };
+  return { bundle: unhex(s[1]), k, m, piece, key: `${s[1]}.${k}-${m}.${piece}` };
 }
 
 // a u64 written the one way the boxes write it: digits, no leading zero,
@@ -1185,7 +1205,7 @@ export class Mailbox {
 
   async send(frame) {
     const [socket] = this.ctx.getWebSockets();
-    if (!socket) return text(502, 'that box is not connected');
+    if (!socket) return away(502, 'that box is not connected');
     const id = this.next;
     this.next = (this.next % 0xffffffff) + 1;
     const head = new Uint8Array(4);
@@ -1204,10 +1224,10 @@ export class Mailbox {
       socket.send(join(head, frame));
     } catch {
       this.waiting.delete(id);
-      return text(502, 'that box went away');
+      return away(502, 'that box went away');
     }
     const bytes = await answer;
-    return bytes ? new Response(bytes) : text(504, 'that box did not answer');
+    return bytes ? new Response(bytes) : away(504, 'that box did not answer');
   }
 
   webSocketMessage(socket, message) {
@@ -1304,7 +1324,8 @@ export class Storage {
     // adds itself to this one, not to an older one a box in another home holds
     if (path === 'account-now') return json(await this.accountsFor(key));
     if (path === 'status') return json(await this.status(key));
-    if (path === 'home') return this.nameHome(key, msg);
+    // owners name homes on the boxes now (Op::Home), never here
+    if (path === 'home') return text(410, 'homes are named on the boxes');
     if (path === 'mine-clear') return this.mineClear(key, msg);
     // fleet-wide spot checks: the fleet's owner's alone, as clearing slots
     // and naming homes are; a member asks only about their own storage
@@ -1483,7 +1504,7 @@ export class Storage {
       const stored = await this.storage.get(this.accountRow(o));
       for (const d of [...(stored?.devices ?? []), stored?.root ?? o]) await this.storage.delete(`hw:${d}`);
       await this.dropAccount(o);
-      for (const prefix of [`lease:${o}:`, `keeprev:${o}:`]) {
+      for (const prefix of [`lease:${o}:`]) {
         for (const [k] of await this.storage.list({ prefix })) await this.storage.delete(k);
       }
       await this.storage.put(`purged:${o}`, policy.revision);
@@ -1865,7 +1886,7 @@ export class Storage {
   }
 
   // this address's ration today, MINE_PER_ADDRESS new slots (an IPv4
-  // address, or an IPv6 /56, one place as for homes); nothing counts everyone together, so one
+  // address, or an IPv6 /56); nothing counts everyone together, so one
   // sender cannot spend the others'. Counted in memory only: no address,
   // keyed or not, is written, so an evicted object starts the day again
   async mineRation(from) {
@@ -1984,10 +2005,14 @@ export class Storage {
     }
     // rows from when rations were written: none is written now
     for (const [k] of await this.storage.list({ prefix: 'minerate:' })) await this.storage.delete(k);
-    // boxes' addresses and relays, kept before boxes told them themselves
-    // (docs/design/addresses.md, Migration)
-    for (const prefix of ['addrs:', 'relay:']) {
+    // boxes' addresses and relays, kept before boxes told them themselves,
+    // and the owners' names for homes, now named on the boxes; a box's
+    // keyed address beside its region goes (docs/design/addresses.md, Migration)
+    for (const prefix of ['addrs:', 'relay:', 'named:']) {
       for (const [k] of await this.storage.list({ prefix })) await this.storage.delete(k);
+    }
+    for (const [k, r] of await this.storage.list({ prefix: 'where:' })) {
+      if (Object.hasOwn(r, 'addr') || Object.hasOwn(r, 'home')) await this.storage.put(k, { region: r.region, at: r.at ?? r.seen ?? 0 });
     }
     await this.live();
   }
@@ -2009,24 +2034,26 @@ export class Storage {
     if (!l || to === null || !Number.isSafeInteger(seenGen) || seenGen < 0 || !o) {
       return text(400, 'not a lease');
     }
-    if (String(to) === (await this.boxes())[key]?.place) return json({ granted: false });
-    // the owner is the one whose space the stripe is in: the claiming box
-    // serves that owner's signed record of it, or no lease
-    const named = `${this.space(o)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
-    // the claimant's disk keeps the record: the one whose place it names
-    // (boxes from before disks do not say, and claim for disk 0)
+    // never onto any disk of the claimant: a repairer holds a sibling. Which
+    // stripe the piece is of, and whether the claimant holds it, are the
+    // boxes' to check: this service sees the piece's id alone
     const mine = (await this.boxes())[key]?.place;
-    let disk = 0;
-    for (let d = 1; mine && by !== undefined && d < MAX_DISKS; d += 1) {
-      if (diskPlace(mine, d) === String(canonU64(by))) disk = d;
+    if (!mine) return json({ granted: false });
+    for (let d = 0; d < MAX_DISKS; d += 1) {
+      if (diskPlace(mine, d) === String(to)) return json({ granted: false });
     }
-    const st = await this.record(key, named, o, disk).catch(() => null);
-    if (!st || l.piece >= st.k + st.m) return json({ granted: false });
+    void by;
     const place = String(to);
     lease = `${o}:${l.key}`;
     const t = now();
     const e = (await this.storage.get(`lease:${lease}`)) ?? { holder: key, until: 0, target: place, gen: null, grants: [], owner: o };
-    if (e.gen !== null && e.gen > seenGen) return json({ granted: false });
+    // a rebuild the claimant has not seen: refused while its view may just
+    // be behind. Leases named by id and by stripe (0.46) count apart, and a
+    // box of 0.46 writes its own count into the list, so one that still has
+    // not seen the last rebuild after SEEN_WITHIN never will: its claim
+    // stands, or the piece would never be rebuilt again
+    const last = e.grants.at(-1)?.at ?? 0;
+    if (e.gen !== null && e.gen > seenGen && t < last + SEEN_WITHIN) return json({ granted: false });
     if (e.holder !== key && t < e.until) return json({ granted: false });
     e.holder = key;
     e.until = t + LEASE_FOR;
@@ -2039,10 +2066,15 @@ export class Storage {
 
   // LocalArbiter::commit: the lease holder, in time. The receipt names the
   // target bound at the claim and the next generation: nothing the box says.
-  async commit(key, { lease, owner }) {
+  // The committing box says the rebuilt piece's Merkle root and length:
+  // kept with the lease, for the spot checks of the copy by its id
+  async commit(key, { lease, owner, root, piece_len: pieceLen }) {
     const l = parseLease(lease);
     const o = await this.leaseOwner(owner);
-    if (!l || !o) return text(400, 'not a commit');
+    const len = canonU64(pieceLen ?? '0');
+    if (!l || !o || len === null || len > (1n << 40n) || (root !== undefined && !/^[0-9a-f]{64}$/.test(String(root)))) {
+      return text(400, 'not a commit');
+    }
     lease = `${o}:${l.key}`;
     const t = now();
     const e = await this.storage.get(`lease:${lease}`);
@@ -2050,6 +2082,10 @@ export class Storage {
     const gen = (e.gen ?? 0) + 1;
     e.until = 0;
     e.gen = gen;
+    if (root !== undefined) {
+      e.root = String(root);
+      e.pieceLen = String(len);
+    }
     // a lease claimed before claims kept their target apart has it in `target`
     e.target = e.claimed ?? e.target;
     delete e.claimed;
@@ -2121,13 +2157,15 @@ export class Storage {
     return openAnswer(new Uint8Array(await answer.arrayBuffer()), unhex(boxKey), id);
   }
 
-  // A check never trusts a holder list: half the time it picks a rebuild this
-  // service committed (the receipt names the box), otherwise a record a box
-  // serves, which it keeps only while it holds pieces of that stripe. The box
-  // must then prove every piece it says it has, and have at least one.
+  // A check names a piece by its id and a disk place, never a stripe
+  // (docs/design/addresses.md, Repair): it picks a rebuild this service
+  // committed, whose box and disk the lease bound and whose Merkle root the
+  // committing box said, and asks that box to prove one block of it. Checks
+  // that need the stripe's record, its sibling pieces and holders, are the
+  // boxes' own: each repair round reads a random block of the siblings'
+  // copies against the owner-signed fingerprints (repair.rs, block_ok).
   // The disks of a box this service knows hold data, whatever the box says:
-  // disk 0, and each disk a rebuild was granted onto. The audit picks among
-  // these, so a box cannot steer it to its good disks
+  // disk 0, and each disk a rebuild was granted onto.
   async disksHolding(box, known) {
     const places = diskPlaces(known);
     const out = new Set([0]);
@@ -2139,117 +2177,29 @@ export class Storage {
   }
 
   async checkOne(known, places, pick) {
-    if (pick(2) === 0) {
-      const r = await this.checkCommitted(places, pick);
-      if (r) return r;
-    }
-    return this.checkServed(known, pick);
-  }
-
-  // The record a box serves under `name`, if it is that stripe's (its bundle
-  // and ratio are the name's, in that owner's space) and signed for the owner
-  async record(box, name, owner, disk = 0) {
-    const m = name.match(/^o\/([0-9a-f]{64})\/stripes\/([0-9a-f]{64})\.(\d+)-(\d+)$/);
-    if (!m || m[1] !== owner) return null;
-    const rec = await this.ask(box, OP.get, name, 0, 0, disk);
-    if (rec.status !== 0) return null;
-    try {
-      const st = decodeStripe(rec.body);
-      if (hex(st.bundle) !== m[2] || String(st.k) !== m[3] || String(st.m) !== m[4]) return null;
-      if (await stripeValid(st, await this.signers(owner))) return st;
-      // signed by a device this service has not heard of yet: the box's
-      // account may be newer
-      const a = await this.ask(box, OP.get, `${this.space(owner)}account`, 0, 0, disk);
-      if (a.status === 0) await this.takeAccount(hex(a.body));
-      return (await stripeValid(st, await this.signers(owner))) ? st : null;
-    } catch {
-      return null;
-    }
-  }
-
-  async spot(box, name, st, piece, pick, disk = 0) {
-    const leaf = pick(blocksIn(st));
-    const a = await this.ask(box, OP.spot, name, piece, leaf, disk);
-    if (a.status === 1) return null;
-    return a.status === 0 && checkSpot(st, piece, leaf, a.body);
+    return this.checkCommitted(places, pick);
   }
 
   async checkCommitted(places, pick) {
     const committed = [...(await this.storage.list({ prefix: 'lease:' }))]
-      .filter(([, e]) => e.gen !== null && places.has(e.target));
+      .filter(([, e]) => e.gen !== null && places.has(e.target) && /^[0-9a-f]{64}$/.test(e.root ?? ''));
     if (!committed.length) return null;
     const [key, e] = committed[pick(committed.length)];
-    // the lease's owner, kept when it was granted: only its records count
     const owner = key.slice(6, 6 + 64);
     const l = parseLease(key.slice(6 + 65));
     if (!l || !(await this.owners()).includes(owner)) return null;
-    // the box, and which of its disks the piece was rebuilt onto
     const { key: box, disk } = places.get(e.target);
-    const why = `could not prove it holds piece ${l.piece} of ${hex(l.bundle).slice(0, 12)}, rebuilt onto it`;
-    // the owner has since kept the piece elsewhere: the box may have dropped
-    // it, and its record with it
-    if (await this.movedAway(box, l, e, owner, disk)) return null;
-    const name = `${this.space(owner)}stripes/${hex(l.bundle)}.${l.k}-${l.m}`;
-    const st = await this.record(box, name, owner, disk);
-    if (!st) return { box, ok: false, why };
-    const ok = (await this.spot(box, name, st, l.piece, pick, disk)) === true;
+    const st = { roots: [unhex(e.root)], pieceLen: Number(e.pieceLen ?? 0) };
+    const why = `could not prove it holds piece ${l.key.slice(0, 12)}${disk ? ` on disk ${disk}` : ''}, rebuilt onto it`;
+    const leaf = pick(Math.max(1, Math.ceil(st.pieceLen / BLOCK)));
+    const a = await this.ask(box, OP.spot, `${this.space(owner)}ids/${l.key}`, 0, leaf, disk);
+    // the box no longer keeps it: the owner moved it, which only the boxes
+    // can tell (the keep record names the stripe); not counted either way
+    if (a.status === 1) return null;
+    // a box of 0.46 knows no piece by its id ("bad"): nothing to count
+    if (a.status === 3) return null;
+    const ok = a.status === 0 && checkSpot(st, 0, leaf, a.body);
     return { box, ok, why: ok ? '' : why };
-  }
-
-  // The owner kept the piece elsewhere after this rebuild: the box serves an
-  // owner-signed keep record whose device had seen this very rebuild (the
-  // receipt's generation, which this service gave out last), no older than
-  // any keep record seen for the stripe, that does not keep the piece there.
-  // The challenged box chooses what it serves, so a record signed before the
-  // rebuild, whatever the device's clock said, moves nothing; nor does one
-  // claiming a generation this service never gave.
-  async movedAway(box, l, e, owner, disk = 0) {
-    if (!Number.isSafeInteger(e.gen)) return false;
-    const stripe = `${hex(l.bundle)}.${l.k}-${l.m}`;
-    const a = await this.ask(box, OP.get, `${this.space(owner)}keep/${stripe}`, 0, 0, disk);
-    if (a.status !== 0) return false;
-    let kp;
-    try {
-      kp = decodeKeep(a.body);
-    } catch {
-      return false;
-    }
-    const same = hex(kp.bundle) === hex(l.bundle) && kp.k === l.k && kp.m === l.m;
-    if (!same || !(await keepValid(kp, await this.signers(owner)))) return false;
-    const seen = BigInt((await this.storage.get(`keeprev:${owner}:${stripe}`)) ?? '0');
-    if (kp.rev < seen) return false;
-    if (kp.rev > seen) await this.storage.put(`keeprev:${owner}:${stripe}`, String(kp.rev));
-    if (kp.seen[l.piece] !== e.gen) return false;
-    return !kp.kept.some((x) => x.piece === l.piece && x.place === String(e.target));
-  }
-
-  async checkServed(known, pick) {
-    const keys = Object.keys(known);
-    const box = keys[pick(keys.length)];
-    // every owner the boxes serve is checked, one at random each time
-    const owners = await this.owners();
-    const owner = owners[pick(owners.length)];
-    // one of the disks known to hold data, chosen here: one the box says is
-    // down or not there fails the check, never skips it
-    const disks = await this.disksHolding(box, known);
-    const disk = disks[pick(disks.length)];
-    const list = await this.ask(box, OP.list, `${this.space(owner)}stripes/`, 0, 0, disk);
-    if (disk !== 0 && list.status !== 0) return { box, ok: false, why: `disk ${disk}, which holds rebuilt pieces, did not answer` };
-    if (list.status !== 0) return null;
-    const names = decoder.decode(list.body).split('\n').filter(Boolean);
-    if (!names.length) return null;
-    const name = names[pick(names.length)];
-    const st = await this.record(box, name, owner, disk);
-    if (!st) return { box, ok: false, why: 'served a record the owner did not sign' };
-    const short = hex(st.bundle).slice(0, 12);
-    let held = 0;
-    for (let piece = 0; piece < st.k + st.m; piece += 1) {
-      const ok = await this.spot(box, name, st, piece, pick, disk);
-      if (ok === false) return { box, ok: false, why: `could not prove it holds piece ${piece} of ${short}` };
-      if (ok) held += 1;
-    }
-    if (!held) return { box, ok: false, why: `keeps the record of ${short} but none of its pieces` };
-    return { box, ok: true, why: '' };
   }
 
   async checkRound(count) {
@@ -2289,56 +2239,35 @@ export class Storage {
     return results;
   }
 
-  // a box connected: where it is now (seeBox), written for the boxes that changed
-  async seen({ box, region, addr }) {
+  // a box connected: its region now, written when it changed or once a
+  // day. Nothing about its address or its home is kept: homes are the
+  // boxes' to work out (docs/design/addresses.md, Homes)
+  async seen({ box, region }) {
     if (!HEX64.test(box ?? '') || !(await this.knows(box))) return text(403, 'not a box this service knows');
-    const all = {};
-    for (const [k, r] of await this.storage.list({ prefix: 'where:' })) all[k.slice(6)] = r;
-    const changed = seeBox(all, box, String(region), typeof addr === 'string' ? addr : null, now());
-    for (const [k, r] of Object.entries(changed)) await this.storage.put(`where:${k}`, r);
-    return json({ ok: true });
-  }
-
-  // The fleet's owner names a box's home itself: signed by one of its devices
-  // over homeMessage, kept for devices to check against the account. The
-  // newest wins (label_at: the device's clock, in milliseconds); an empty
-  // name hands the box back to its address.
-  async nameHome(key, msg) {
-    if (!(await this.signers()).has(key)) return text(403, 'only the fleet\'s owner names homes');
-    const { box, home, sig } = msg;
-    const at = msg.label_at;
-    if (!HEX64.test(box ?? '') || !(await this.knows(box))) return text(400, 'not a box this service knows');
-    if (typeof home !== 'string' || (home !== '' && !LABEL.test(home)) || !Number.isSafeInteger(at) || typeof sig !== 'string') {
-      return text(400, 'a home is up to 63 printable characters');
+    const r = String(region);
+    const old = await this.storage.get(`where:${box}`);
+    const t = now();
+    if (!old || old.region !== r || Object.hasOwn(old, 'addr') || t - (old.at ?? 0) >= REFRESH) {
+      await this.storage.put(`where:${box}`, { region: r, at: t });
     }
-    if (!(await verify(unhex(key), encoder.encode(homeMessage(box, home, at)), unhex(sig)))) return text(403, 'not signed by that key');
-    const old = await this.storage.get(`named:${box}`);
-    if (old && old.at >= at) return text(409, 'not newer than the name here');
-    await this.storage.put(`named:${box}`, { box, home, at, signer: key, sig });
     return json({ ok: true });
   }
 
-  // Where each box is, signed: the region and home this service saw, and the
-  // owner's own names for homes as its device signed them. A box's own word
-  // is in none of it. `full` is for the fleet's owner and boxes. Another
-  // owner the boxes serve places its own pieces on them, so it gets the
-  // signed regions and homes (opaque ids) it spreads by, but not the fleet
-  // owner's names for homes nor which of its devices signed them.
-  async where(full) {
+  // Where each box is, signed: the region this service saw. The home it
+  // signs is always the unknown one: the boxes' own statements say homes,
+  // never this service, which is never told which boxes share one.
+  async where() {
     const sign = await signer(this.env);
     const known = await this.boxes();
     const statements = [];
     for (const [k, r] of await this.storage.list({ prefix: 'where:' })) {
       const box = k.slice(6);
       if (!Object.hasOwn(known, box)) continue;
-      // as of its last change: a home changed by a housemate's connect is newer too
       const at = r.at ?? r.seen;
-      const sig = await sign(encoder.encode(whereMessage(box, r.region, r.home, at)));
-      statements.push({ box, region: r.region, home: r.home, at, sig: hex(sig) });
+      const sig = await sign(encoder.encode(whereMessage(box, r.region, UNKNOWN_HOME, at)));
+      statements.push({ box, region: r.region, home: UNKNOWN_HOME, at, sig: hex(sig) });
     }
-    const named = [];
-    if (full) for (const [, n] of await this.storage.list({ prefix: 'named:' })) if (Object.hasOwn(known, n.box)) named.push(n);
-    return { statements, named };
+    return { statements, named: [] };
   }
 
   // What the caller may see: its own owner's leases and account; the boxes'
@@ -2396,8 +2325,6 @@ export function regionOf(cf) {
   return `${continent}-US-${STATE_REGION[state] ?? 'other'}`;
 }
 
-// The address, kept only as a keyed hash: enough to tell it again, not to
-// read it back. The key is HOME_SECRET, or derived from WORKER_SEED.
 // The part of an address that is the house's: an IPv4 address whole; for
 // IPv6, its /56. Providers delegate a home a prefix (a /56 most often, some a
 // /48 or a /64) and every device in it, a box too, takes addresses inside it
@@ -2437,6 +2364,9 @@ export function houseOf(ip, v6 = 14) {
   return `v6:${hex16.slice(0, v6)}`;
 }
 
+// The address as a keyed hash, for the slot ration in memory (mineRation):
+// enough to tell it again, never written. The key is HOME_SECRET, or derived
+// from WORKER_SEED.
 export async function addressTag(env, ip, v6 = 14) {
   const house = houseOf(ip, v6);
   if (!house) return null;
@@ -2533,70 +2463,18 @@ export function sameIp(a, b) {
 }
 export const boxMessage = (name, key, at) => `commonty storage box v1\n${name}\n${key}\n${at}`;
 // what an owner's device signs to name a box's home itself
-export const homeMessage = (box, home, at) => `commonty storage home v1\n${box}\n${home}\n${at}`;
-const LABEL = /^[\x21-\x7e][\x20-\x7e]{0,62}$/;
-
-// A box that proved its key is seen: its region and address go to the fleet's
-// object. The address itself is dropped here.
-export async function locate(box, cf, ip, env) {
+// A box that proved its key is seen: its region goes to the fleet's object.
+// Its address is not passed on in any form.
+export async function locate(box, cf, env) {
   const region = regionOf(cf);
-  const addr = await addressTag(env, ip);
   await env.STORAGE.get(env.STORAGE.idFromName('fleet')).fetch('https://storage/internal/seen', {
     method: 'POST',
-    body: JSON.stringify({ box, region, addr }),
+    body: JSON.stringify({ box, region }),
   });
 }
 
-// The home most of `recs` are in, leaving out `not`; ties to the smaller id
-function mostHome(recs, not) {
-  const n = new Map();
-  for (const r of recs) if (r.home && r.home !== not && r.home !== UNKNOWN_HOME) n.set(r.home, (n.get(r.home) ?? 0) + 1);
-  let best = null;
-  for (const [h, c] of n) if (best === null || c > n.get(best) || (c === n.get(best) && h < best)) best = h;
-  return best;
-}
-const freshHome = () => hex(crypto.getRandomValues(new Uint8Array(16)));
-// no address heard: the one home shared by every box not known to be apart
-// (as devices count a box with nothing signed), never a home of its own
+// the home every box's statement names: homes are the boxes' to say
 export const UNKNOWN_HOME = 'unknown';
-
-// Homes from addresses. A box joins the home of the boxes at its address. A
-// box that comes from a new address keeps its home (its housemates may move
-// with it, and reconnect later); it leaves only when a housemate that stayed
-// is seen at the old address after the move. So homes only ever merge too
-// much, never split wrongly: carrier-grade NAT can make two houses one
-// home, which spreads less, never more than is true.
-export function seeBox(all, box, region, addr, t) {
-  const changed = {};
-  const others = Object.entries(all).filter(([k]) => k !== box).map(([k, r]) => ({ key: k, ...r }));
-  const me = all[box];
-  if (!addr) {
-    // no address heard: the region, and the unknown home until one is
-    changed[box] = { region, addr: null, since: t, seen: t, at: t, home: UNKNOWN_HOME };
-    return changed;
-  }
-  const atAddr = others.filter((r) => r.addr === addr);
-  if (!me) {
-    changed[box] = { region, addr, since: t, seen: t, at: t, home: mostHome(atAddr) ?? freshHome() };
-    return changed;
-  }
-  if (me.addr === addr && me.home !== UNKNOWN_HOME) {
-    changed[box] = { ...me, region, seen: t, at: t };
-    // housemates that moved off this address since: they left this home
-    const moved = others.filter((r) => r.home === me.home && r.addr && r.addr !== addr && r.since > me.since);
-    for (const a of new Set(moved.map((r) => r.addr))) {
-      const there = others.filter((r) => r.addr === a);
-      const home = mostHome(there, me.home) ?? freshHome();
-      for (const r of there) if (r.home === me.home) changed[r.key] = { ...all[r.key], home, at: t };
-    }
-    return changed;
-  }
-  // a new address: the home of the boxes there, or its own (a new one when
-  // it had none)
-  const own = me.home === UNKNOWN_HOME ? freshHome() : me.home;
-  changed[box] = { region, addr, since: t, seen: t, at: t, home: mostHome(atAddr) ?? own };
-  return changed;
-}
 
 // a box proves its key to open its own end of the relay
 export async function connecting(url, env) {
@@ -3137,7 +3015,7 @@ export default {
         const box = await connecting(url, env);
         if (!box) return text(403, 'not a box this service knows');
         try {
-          await locate(box, request.cf, request.headers.get('cf-connecting-ip'), env);
+          await locate(box, request.cf, env);
         } catch (error) {
           console.error(error.stack ?? String(error));
         }
@@ -3224,7 +3102,7 @@ export default {
           return answer;
         }
         const body = decoder.decode(raw);
-        // new record slots are counted per IPv4 address or IPv6 /56 (a keyed hash, as homes are)
+        // new record slots are counted per IPv4 address or IPv6 /56 (a keyed hash, in memory only)
         const headers = {};
         if (path === '/storage/mine-put') headers['x-commonty-from'] = (await addressTag(env, request.headers.get('cf-connecting-ip') ?? '')) ?? 'unknown';
         // where a bind came from: a box's relay is taken only at that address

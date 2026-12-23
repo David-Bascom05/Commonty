@@ -323,7 +323,7 @@ impl World {
             for &i in live {
                 let silence = |_: u64| if lost { u64::MAX } else { 0 };
                 let throttle = Throttle::new(0);
-                let helpers = Helpers {
+                let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
                     arbiter: &self.arbiter,
                     throttle: &throttle,
                     now: now(),
@@ -764,13 +764,7 @@ fn boxes_cannot_delete_or_plant_and_rebuilt_pieces_wait_for_their_record() {
     assert_eq!(send(&stripe, st.encode()).status, Status::Refused);
 
     // a receipt only the arbiter signed is taken, and never an older one
-    let lease = Lease {
-        owner: w.keys.owner(),
-        bundle,
-        k,
-        m,
-        piece: 0,
-    };
+    let lease = Lease::of(w.keys.owner(), &st, 0).unwrap();
     let rname = receipt_name(&bundle, k, m, 0);
     // `gen` commits in a fresh table: the receipt for that generation
     let real = |seed: u8, gen: u64| {
@@ -1344,7 +1338,7 @@ fn a_rebuild_larger_than_the_burst_goes_through_in_parts() {
         rounds += 1;
         let t = start + rounds * 30;
         for &i in &live {
-            let helpers = Helpers {
+            let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY,
                 arbiter: &w.arbiter,
                 throttle: &throttle,
                 now: t,
@@ -2918,6 +2912,19 @@ fn a_box_opens_each_chunk_of_a_conversion_once() {
         fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
         fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
         fn free(&self) -> std::io::Result<u64> { self.0.free() }
+        fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+            commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+        }
+        fn space(&self) -> std::io::Result<(u64, u64)> {
+            self.free().map(|f| (f, 0))
+        }
+        fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+            Ok(vec![])
+        }
+        fn takes_checkpoints(&self) -> std::io::Result<bool> {
+            Ok(true)
+        }
+        commonty_storage::no_retention!();
     }
     let w = World::new(3);
     let mut c = w.device("phone");
@@ -3109,7 +3116,7 @@ fn own_pieces_are_read_in_full_in_turn_and_bad_headers_at_once() {
     c.sync().unwrap();
     let round = |i: usize, full: FullCheck, t: u64| {
         let throttle = Throttle::new(0);
-        let helpers = Helpers { arbiter: &w.arbiter, throttle: &throttle, now: t, full, quiet: &commonty_storage::repair::Quiet::default() };
+        let helpers = Helpers { spots: commonty_storage::repair::SPOT_EVERY, arbiter: &w.arbiter, throttle: &throttle, now: t, full, quiet: &commonty_storage::repair::Quiet::default() };
         let signers = commonty_storage_net::service::signers_in(w.boxes[i].store.as_ref(), &w.keys.owner());
         run_box(&w.fleet(i), i, &signers, &|_| 0, &helpers)
     };
@@ -3224,7 +3231,7 @@ fn recovery_operations_preserve_authenticated_scope_on_the_wire() {
     let _scenario = scenario_resources();
     use commonty_storage::{recovery, recovery_certificate::Receipt};
     let w=World::new(1);
-    let client=Client::init_keys_with(&w.dir.path().join("recovery-device"),"device",&w.keys,Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([81;32]))).unwrap();
+    let client=Client::init_keys_with(&w.dir.path().join("recovery-device"),"device",&w.keys,Arc::new(commonty_storage::keys::FileDeviceKey::from_secret([81;32])), commonty_storage::FleetConfig::TOOL).unwrap();
     let remote=w.space(0,Arc::new(owner_signer(&w.keys)));
     assert!(remote.retention_capability().unwrap(),"network forwards the separate retention authority capability");
     let authority=remote.authority_key().unwrap();
@@ -3374,6 +3381,7 @@ fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
         addrs_at: at,
         addrs_sig: Some(KeySigner::sign(&b1.key, addrs_message(&k1, at, &addrs).as_bytes())),
         relay: None,
+        room: None,
     });
     assert_eq!(listed.take_book(book.clone()), 1);
     // a member's device and another box of the list hear it
@@ -3406,6 +3414,89 @@ fn the_reach_book_goes_to_boxes_and_members_only_and_boxes_pull_it() {
     assert_eq!(r.pull_book(), 0, "nothing newer the second time");
     // the list now carries where box 1 answers, from the book
     assert_eq!(own.boxes().iter().find(|b| b.key == k1).unwrap().addrs, addrs);
+}
+
+// An owner's name for a box's home goes to the boxes (Op::Home), never the
+// Worker: taken only from a device of the fleet's owner, as an opaque label,
+// not dated ahead; a device then hears only its own owner's names
+#[test]
+fn only_the_fleet_owners_devices_name_homes_on_the_boxes() {
+    use commonty_storage::locate::{home_message, Named};
+    use commonty_storage_net::reach;
+    let (w, listed) = World::listed(2);
+    let owner = owner_signer(&w.keys);
+    let b1 = w.boxes[1].key.verifying_key().to_bytes();
+    let label = commonty_storage::homes::label(&[7; 32], "garage");
+    let name = |by: &SigningKey, home: &str, at: u64| Named {
+        box_key: b1,
+        home: home.into(),
+        at,
+        signer: by.verifying_key().to_bytes(),
+        sig: KeySigner::sign(by, home_message(&b1, home, at).as_bytes()),
+    };
+    let tell = |by: &SigningKey, n: &Named| {
+        let body = serde_json::to_vec(&reach::named_json(n)).unwrap();
+        w.remote(0, by).call(Op::Home, "", 0, 0, body).unwrap().status
+    };
+    let at = now() * 1000;
+    // the box keeps names only once it knows whose count (the box binary sets it)
+    let server = w.boxes[0].server.clone();
+    listed.set_names_ok(Arc::new(move |n| server.fleet_named_ok(n)));
+    assert_eq!(tell(&owner, &name(&owner, &label, at)), Status::Ok);
+    assert_eq!(listed.homes().1.len(), 1);
+    // a stranger, another box, a name signed by someone else, dated ahead, or
+    // the name itself rather than its label: refused
+    assert_eq!(tell(&key(77), &name(&key(77), &label, at)), Status::Refused);
+    assert_eq!(tell(&w.boxes[1].key, &name(&w.boxes[1].key, &label, at)), Status::Refused);
+    assert_eq!(tell(&owner, &name(&key(77), &label, at)), Status::Bad);
+    assert_eq!(tell(&owner, &name(&owner, &label, (now() + 3600) * 1000)), Status::Bad);
+    assert_eq!(tell(&owner, &name(&owner, "garage", at + 1)), Status::Bad);
+    assert_eq!(listed.homes().1.len(), 1);
+    // the owner's device hears it; what crosses carries no name, only the label
+    let book = reach::ask(&w.remote(0, &owner), &key(99).verifying_key().to_bytes()).unwrap();
+    assert_eq!(book.named.len(), 1);
+    assert!(!serde_json::to_string(&book.to_json()).unwrap().contains("garage"));
+}
+
+// A box counts as seen (for homes) only by a request it truly took: for
+// this box, fresh, from a box of the list; never a replay, one meant for
+// another box, a stranger's or a member's device's, or the users log anyone
+// may read
+#[test]
+fn only_requests_a_box_took_count_as_seeing_their_sender() {
+    use commonty_storage_net::wire::Request;
+    let w = World::new(2);
+    let me = w.boxes[0].key.verifying_key().to_bytes();
+    let other = w.boxes[1].key.verifying_key().to_bytes();
+    let peer = &w.boxes[1].key;
+    let frame = |op: Op, name: &str, to: [u8; 32], by: &SigningKey| Request::new(op, name, 0, 0, to, vec![]).seal(by, now()).unwrap();
+    let seen = |f: &[u8]| w.boxes[0].server.handle_seen(f).1;
+    let f = frame(Op::Free, "", me, peer);
+    assert_eq!(seen(&f), Some(other), "a request taken");
+    // the same frame again: a replay, refused as stale
+    assert_eq!(seen(&f), None, "a replay counted");
+    // meant for another box
+    assert_eq!(seen(&frame(Op::Free, "", other, peer)), None);
+    // a stranger's, and a member's device's: no box of the list
+    assert_eq!(seen(&frame(Op::Get, &o("x"), me, &key(77))), None);
+    assert_eq!(seen(&frame(Op::Free, "", me, &owner_signer(&w.keys))), None);
+    // the users log, served to anyone before the checks
+    assert_eq!(seen(&frame(Op::Get, commonty_storage_net::server::USERS_LOG, me, peer)), None);
+}
+
+// a name from an owner this box no longer serves counts for nothing
+#[test]
+fn a_removed_owners_names_count_for_nothing() {
+    use commonty_storage::locate::{home_message, Named};
+    let w = World::new(1);
+    let owner = owner_signer(&w.keys);
+    let b = w.boxes[0].key.verifying_key().to_bytes();
+    let at = now() * 1000;
+    let home = "ab".repeat(16);
+    let n = Named { box_key: b, home: home.clone(), at, signer: owner.verifying_key().to_bytes(), sig: KeySigner::sign(&owner, home_message(&b, &home, at).as_bytes()) };
+    assert!(w.boxes[0].server.fleet_named_ok(&n));
+    w.boxes[0].removed.note(&[w.keys.owner()], now()).unwrap();
+    assert!(!w.boxes[0].server.fleet_named_ok(&n));
 }
 
 // A Cloudflare relay stand-in for every box of the World: each frame counted

@@ -152,7 +152,7 @@ fn main() {
     let other_name = ob.list("stripes/").unwrap()[0].clone();
     let mut ost = Stripe::decode(&ob.get(&other_name).unwrap()).unwrap();
     ost.sign(other.signer());
-    let other_lease = format!("{}.{}-{}.0", hex(&ost.bundle), ost.k, ost.m);
+    let other_lease = hex(&Lease::of(other.owner(), &ost, 0).unwrap().id);
     let device_seed = |d: &str| {
         let secret: [u8; 32] = std::fs::read(dir.path().join(d).join("device-key"))
             .unwrap()
@@ -180,13 +180,7 @@ fn main() {
     let answer = Answer::ok(spot_body(&ans)).seal(&boxkey, &id);
 
     let arb = LocalArbiter::from_seed([42; 32]);
-    let lease = Lease {
-        owner: keys.owner(),
-        bundle: st.bundle,
-        k: st.k,
-        m: st.m,
-        piece: 1,
-    };
+    let lease = Lease::of(keys.owner(), &st, 1).unwrap();
     assert!(arb.claim(&lease, 1, 12_345_678_901_234_567_890, 0, 0));
     let receipt = arb.commit(&lease, 1, 0).unwrap();
 
@@ -214,11 +208,13 @@ fn main() {
                      "other_seed": device_seed("other"),
                      "other_stripe": { "name": other_name, "record": hex(&ost.encode()), "lease": other_lease } },
         "stripe": { "name": name, "record": hex(&record), "piece": piece, "leaf": leaf,
+                    "id": hex(&commonty_storage::repair::piece_id(&st.fingerprints[piece as usize])),
+                    "root": hex(&st.roots[piece as usize]), "piece_len": st.piece_len.to_string(),
                     "spot": hex(&spot_body(&ans)), "blocks": spot::blocks_in(&st),
                     "spots": (0..spot::blocks_in(&st)).map(|l| hex(&spot_body(&spot::answer(store.as_ref(), &st, piece, l).unwrap()))).collect::<Vec<_>>() },
         "request": { "frame": hex(&frame), "id": hex(&id), "caller": hex(&caller.verifying_key().to_bytes()),
                      "box": hex(&boxkey.verifying_key().to_bytes()), "answer": hex(&answer) },
-        "receipt": { "seed": hex(&[42; 32]), "key": hex(&arb.key()), "lease": format!("{}.{}-{}.1", hex(&st.bundle), st.k, st.m),
+        "receipt": { "seed": hex(&[42; 32]), "key": hex(&arb.key()), "lease": hex(&lease.id), "root": hex(&lease.root), "piece_len": lease.piece_len.to_string(),
                      "place": "12345678901234567890", "gen": receipt.gen, "bytes": hex(&receipt.encode()),
                      "name": receipt_name(&st.bundle, st.k, st.m, 1) },
     });

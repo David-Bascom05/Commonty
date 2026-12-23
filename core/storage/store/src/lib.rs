@@ -8,6 +8,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_mut, unreachable_code))]
 
 pub mod account;
+pub mod adding;
 pub mod boxes;
 pub mod catalog;
 pub mod cli;
@@ -20,6 +21,7 @@ pub mod homes;
 pub mod inbox;
 pub mod keys;
 pub mod locate;
+pub mod merged;
 pub mod mine;
 pub mod piece;
 pub mod pipeline;
@@ -37,10 +39,13 @@ pub mod retention;
 pub mod retention_rpc;
 pub mod shared;
 pub mod spot;
+pub mod staging;
 pub mod stripe;
 pub mod time_evidence;
 
 pub use client::Client;
+pub use client::FleetConfig;
+pub use commonty_storage_core::index::{Version, VersionId};
 
 #[derive(Debug)]
 pub enum Error {

@@ -1346,3 +1346,43 @@ test('a closed account: told when and until; erased: one last notice, then the a
   assert.equal(sent.at(-1).subject, 'Your Commonty account was erased');
   assert.deepEqual(calls.filter(([, method]) => method === 'DELETE').map(([url]) => url), ['https://cf.invalid/accounts/acct/email/routing/addresses/abc123']);
 });
+
+const fetchers = async (env, boxes) => (await call(env, annPhone, 'fetchers', { account: ANN, boxes }))[1];
+const live = (box, at = 1) => ({ key: box.pub, at, removed: false });
+const removed = (box, at) => ({ key: box.pub, at, removed: true });
+
+test('two devices with different views of the boxes come to one list, and a removed box never comes back from a stale one', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  // set by hand before: the first list a device sends does not cut it off
+  assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, keys: [annBox.pub] }))[0], 200);
+  assert.deepEqual((await fetchers(env, [live(annBox2)])).fetchers, [annBox.pub, annBox2.pub]);
+  assert.deepEqual((await fetchers(env, [live(annBox2), removed(annBox, 5)])).fetchers, [annBox2.pub]);
+  // the other device has not heard of the removal
+  assert.deepEqual((await fetchers(env, [live(annBox), live(annBox2)])).fetchers, [annBox2.pub]);
+  assert.equal((await call(env, annBox, 'list', { account: ANN }))[0], 403);
+  // nor does a list by hand bring it back
+  await call(env, annPhone, 'fetchers', { account: ANN, keys: [annBox.pub, annBox2.pub] });
+  assert.equal((await call(env, annBox, 'list', { account: ANN }))[0], 403);
+  // added again, later: named again
+  assert.deepEqual((await fetchers(env, [live(annBox, 9)])).fetchers, [annBox2.pub, annBox.pub]);
+  // reading changes nothing
+  assert.deepEqual((await fetchers(env, [])).fetchers, [annBox2.pub, annBox.pub]);
+});
+
+test('a removal closes the box\'s socket at once, and past sixteen boxes the named ones stay', async () => {
+  const { env } = service();
+  await publish(env, ANN_AND_BOB());
+  await fetchers(env, [live(annBox)]);
+  assert.ok((await watch(env, annBox)).upgraded);
+  const [socket] = env.HOLD.get(ANN).sockets.map((x) => x.ws);
+  await fetchers(env, [removed(annBox, 2)]);
+  assert.ok(socket.closed);
+  await fetchers(env, [live(annBox2)]);
+  const many = Array.from({ length: 20 }, (_, i) => ({ key: (i + 1).toString(16).padStart(64, '0'), at: 1, removed: false }));
+  const answer = await fetchers(env, many);
+  assert.equal(answer.fetchers.length, 16);
+  assert.equal(answer.left, 5);
+  assert.equal(answer.fetchers[0], annBox2.pub);
+  assert.equal((await call(env, annPhone, 'fetchers', { account: ANN, boxes: [{ key: 'x', at: 1, removed: false }] }))[0], 400);
+});
