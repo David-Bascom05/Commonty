@@ -263,4 +263,43 @@ mod tests {
         assert_eq!(r["tree"][0]["title"], "Trip plan");
         assert_eq!(pages.handle(&json!({ "do": "read", "page": r["tree"][0]["id"] })).unwrap()["blocks"][0]["text"], "tickets, hotel");
     }
+
+    // both devices have a page, both are locked and unlocked through the app's own path (the
+    // sync at unlock opens what was kept): the page list is there again on both
+    #[test]
+    fn the_page_list_is_there_again_on_both_devices_after_a_lock() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        let (app_a, app_b) = (tmp.path().join("laptop-app"), tmp.path().join("phone-app"));
+        let mut make = |c: &mut Client, app: &std::path::Path, title: &str| -> Open {
+            let mut o = open_with(app.join("pages"), c);
+            let page = id(&o.pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
+            o.pages.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": title }] })).unwrap();
+            let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
+            o.pages.after_edit(&mut disk, 1_000).unwrap();
+            o
+        };
+        let (oa, ob) = (make(&mut a, &app_a, "From the laptop"), make(&mut b, &app_b, "From the phone"));
+        // locked before anything left either device
+        close(oa);
+        close(ob);
+        // unlocked: each device's sync opens what it kept and sends it; the boxes sync between
+        let (mut sa, mut sb) = (None, None);
+        sync_open(&mut sa, &app_a, &mut a);
+        a.sync().unwrap();
+        b.sync().unwrap();
+        sync_open(&mut sb, &app_b, &mut b);
+        b.sync().unwrap();
+        a.sync().unwrap();
+        sync_open(&mut sa, &app_a, &mut a);
+        sync_open(&mut sb, &app_b, &mut b);
+        let titles = |o: &mut Option<Open>| -> Vec<String> {
+            let mut t: Vec<String> = o.as_mut().unwrap().pages.handle(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap().to_string()).collect();
+            t.sort();
+            t
+        };
+        let want = vec!["From the laptop".to_string(), "From the phone".to_string()];
+        assert_eq!(titles(&mut sa), want);
+        assert_eq!(titles(&mut sb), want);
+    }
 }

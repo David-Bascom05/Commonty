@@ -110,3 +110,54 @@ fn what_cannot_be_taken_is_said() {
     let open: Value = pb.handle(&json!({ "do": "open" })).unwrap();
     assert!(open["problems"].as_array().is_some_and(|p| p.len() >= 2), "{open}");
 }
+
+// both devices have a page, both are locked and unlocked (their sync at unlock in between): the
+// page list is there again on both, with both pages
+#[test]
+fn the_page_list_is_there_again_on_both_devices_after_a_lock() {
+    let tmp = TempDir::new().unwrap();
+    let (mut a, mut b) = two_devices(tmp.path());
+    let (da, db) = (tmp.path().join("laptop-pages"), tmp.path().join("phone-pages"));
+    let mut pa = Pages::new(a.device_key().public());
+    let mut pb = Pages::new(b.device_key().public());
+    let mut make = |p: &mut Pages, c: &mut Client, dir: &Path, title: &str| {
+        let page = p.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": title }] })).unwrap();
+        run(c, dir, |o| p.after_edit(o, 1_000)).unwrap();
+    };
+    make(&mut pa, &mut a, &da, "From the laptop");
+    make(&mut pb, &mut b, &db, "From the phone");
+    // each is locked before anything left it (or after part of it did)
+    run(&mut a, &da, |o| pa.flush_if_due(o, 1_000_000, true)).unwrap();
+    a.sync().unwrap();
+    run(&mut a, &da, |o| pa.save(o, true)).unwrap();
+    run(&mut b, &db, |o| pb.save(o, true)).unwrap();
+    drop((pa, pb));
+    // unlocked again, in turn: each reads what it kept, then storage, then sends, and the boxes are synced between
+    let titles = |p: &mut Pages| -> Vec<String> {
+        let mut t: Vec<String> = p.handle(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().iter().map(|n| n["title"].as_str().unwrap().to_string()).collect();
+        t.sort();
+        t
+    };
+    let mut again = |c: &mut Client, dir: &Path| {
+        let mut p = Pages::new(c.device_key().public());
+        assert!(run(c, dir, |o| p.restore(o)).unwrap(), "what was kept is there");
+        run(c, dir, |o| p.pull(o)).unwrap();
+        run(c, dir, |o| p.push(o)).unwrap();
+        p
+    };
+    b.sync().unwrap();
+    let mut pb = again(&mut b, &db);
+    b.sync().unwrap();
+    a.sync().unwrap();
+    let mut pa = again(&mut a, &da);
+    a.sync().unwrap();
+    b.sync().unwrap();
+    // a second round, as the next sync brings the rest
+    run(&mut b, &db, |o| pb.pull(o)).unwrap();
+    run(&mut a, &da, |o| pa.pull(o)).unwrap();
+    let want = vec!["From the laptop".to_string(), "From the phone".to_string()];
+    assert_eq!(titles(&mut pa), want, "the laptop: {:?}", pa.problems());
+    assert_eq!(titles(&mut pb), want, "the phone: {:?}", pb.problems());
+    assert!(pa.problems().is_empty() && pb.problems().is_empty(), "{:?} {:?}", pa.problems(), pb.problems());
+}
