@@ -2,11 +2,15 @@
 # The rules of .github/actions/cargo-cache/cache.py: which caches main's
 # caches job deletes, and how file times come back after a restore.
 # Run: python3 -B .github/tests/test_cache.py
+import contextlib
+import io
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "actions", "cargo-cache"))
@@ -112,6 +116,28 @@ class Said(unittest.TestCase):
             for name in ("syn-aaaa", "syn-bbbb", "serde-cccc"):
                 built(name, later)
             self.assertIn("compiled 2 crates (3 builds of them)", self.run_cache(d, "report", "target").stderr)
+
+
+class Grow(unittest.TestCase):
+    def restored(self, ref, matched):
+        with tempfile.TemporaryDirectory() as d:
+            here = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs("target/debug")
+                pathlib.Path("target/debug/old-crate").write_text("x")
+                with mock.patch.dict(os.environ, {"GITHUB_REF": ref}), contextlib.redirect_stderr(io.StringIO()), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    cache.restore("target", matched, "cargo-a-lock1-src2", "cargo-a-lock1-")
+                return os.path.exists("target/debug/old-crate")
+            finally:
+                os.chdir(here)
+
+    def test_main_never_saves_one_lock_file_s_build_on_top_of_another_s(self):
+        self.assertFalse(self.restored("refs/heads/main", "cargo-a-lock0-src1"))
+        self.assertTrue(self.restored("refs/heads/main", "cargo-a-lock1-src1"))
+        # a queue run saves nothing: it builds on whatever is nearest
+        self.assertTrue(self.restored("refs/heads/queue/7", "cargo-a-lock0-src1"))
 
 
 class Prune(unittest.TestCase):
