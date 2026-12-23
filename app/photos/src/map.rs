@@ -76,17 +76,7 @@ fn reader(device: &Device, file: &str) -> Result<Arc<Reader>, String> {
     let (boxes, key) = device.with_client(|c| {
         let boxes = boxes_of(c);
         // the cache's key, sealed to this device's key
-        let device_key = c.device_key();
-        let sealed = dir.join("key.sealed");
-        let key: [u8; 32] = match std::fs::read(&sealed) {
-            Ok(b) => device_key.unseal(&b).map_err(|e| e.to_string())?.try_into().map_err(|_| "a damaged map key")?,
-            Err(_) => {
-                let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
-                let s = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
-                commonty_storage::boxes::atomic_write(&dir, "key.sealed", &s, None).map_err(|e| e.to_string())?;
-                k
-            }
-        };
+        let key = commonty_storage::keys::key_in(&dir, c.device_key().as_ref()).map_err(|e| e.to_string())?;
         Ok((boxes, key))
     })?;
     let admins = admins();

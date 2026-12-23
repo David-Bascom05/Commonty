@@ -66,19 +66,7 @@ static OPENING: Mutex<()> = Mutex::new(());
 // this device's Photos cache key, sealed to its device key: made the first time
 fn cache_key(dir: &std::path::Path, device_key: &dyn commonty_storage::keys::DeviceKey) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let sealed = dir.join("key.sealed");
-    Ok(zeroize::Zeroizing::new(match std::fs::read(&sealed) {
-        Ok(b) => {
-            let open = zeroize::Zeroizing::new(device_key.unseal(&b).map_err(|e| e.to_string())?);
-            open.as_slice().try_into().map_err(|_| "a damaged photos key")?
-        }
-        Err(_) => {
-            let k: [u8; 32] = commonty_storage::crypto::random_bytes().map_err(|e| e.to_string())?;
-            let s = commonty_storage::keys::seal_to(&device_key.seal_public(), &k).map_err(|e| e.to_string())?;
-            commonty_storage::boxes::atomic_write(dir, "key.sealed", &s, None).map_err(|e| e.to_string())?;
-            k
-        }
-    }))
+    commonty_storage::keys::key_in(dir, device_key).map_err(|e| e.to_string())
 }
 
 /// At an unlock, for the sitting `epoch`: Photos' keys made ready on a

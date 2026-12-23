@@ -27,6 +27,26 @@ pub trait DeviceKey: KeySigner {
     fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, Error>;
 }
 
+/// The key of what a service keeps on this device in `dir`, sealed to the
+/// device's own: made the first time, and only then. One that cannot be read
+/// or opened is an error, since all in `dir` is under it
+pub fn key_in(dir: &std::path::Path, device: &dyn DeviceKey) -> Result<zeroize::Zeroizing<Key>, Error> {
+    let at = dir.join("key.sealed");
+    let open = |b: &[u8]| {
+        let plain = zeroize::Zeroizing::new(device.unseal(b).ok()?);
+        Key::try_from(plain.as_slice()).ok().map(zeroize::Zeroizing::new)
+    };
+    if let Some(k) = crate::kept::read_twice(&at, open)? {
+        return Ok(k);
+    }
+    let k = zeroize::Zeroizing::new(crate::crypto::random_bytes::<32>()?);
+    let sealed = seal_to(&device.seal_public(), &k[..])?;
+    // an earlier release reads the one, without a hash
+    crate::kept::write(&at, &sealed)?;
+    crate::kept::write_twice(&at, &sealed)?;
+    Ok(k)
+}
+
 // A device key kept in a file (`device-key`, 32 bytes, readable by the
 // device alone): the X25519 secret, and the Ed25519 key derived from it.
 pub struct FileDeviceKey {
@@ -550,5 +570,41 @@ mod tests {
         typo[at] = if typo[at] == 'A' { 'B' } else { 'A' };
         let typo: String = typo.into_iter().collect();
         assert!(Keys::from_recovery(&typo).is_err());
+    }
+}
+
+#[cfg(test)]
+mod key_in_tests {
+    use super::*;
+
+    // All a service keeps here is under its key: no error, and no damage to
+    // one file, makes another in its place
+    #[test]
+    fn a_key_that_does_not_read_is_never_made_again() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let device = FileDeviceKey::from_secret([7; 32]);
+        let k = key_in(dir.path(), &device).unwrap();
+        let at = dir.path().join("key.sealed");
+        let twins = crate::kept::twins(&at);
+        let held = std::fs::read(&twins[0]).unwrap();
+        for bad in crate::kept::every_damage(&held).step_by(7) {
+            for t in &twins {
+                std::fs::write(t, &bad).unwrap();
+                assert_eq!(*key_in(dir.path(), &device).unwrap(), *k);
+            }
+            twins.iter().for_each(|t| std::fs::write(t, &bad).unwrap());
+            assert!(key_in(dir.path(), &device).is_err());
+            twins.iter().for_each(|t| std::fs::write(t, &held).unwrap());
+        }
+        // another device's key opens nothing, and changes nothing
+        assert!(key_in(dir.path(), &FileDeviceKey::from_secret([8; 32])).is_err());
+        assert_eq!(*key_in(dir.path(), &device).unwrap(), *k);
+        // an earlier release's one file is taken over; one not to be read is an error
+        let old = tempfile::TempDir::new().unwrap();
+        std::fs::copy(&at, old.path().join("key.sealed")).unwrap();
+        assert_eq!(*key_in(old.path(), &device).unwrap(), *k);
+        let third = tempfile::TempDir::new().unwrap();
+        std::fs::create_dir(third.path().join("key.sealed")).unwrap();
+        assert!(key_in(third.path(), &device).is_err());
     }
 }

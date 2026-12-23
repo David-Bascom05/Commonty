@@ -539,8 +539,8 @@ impl Photos {
 
     /// This device's own small records (its backup's folders and what it has
     /// sent), sealed on its disk with the rest, never in storage.
-    pub fn local(&self, name: &str) -> Option<Vec<u8>> { self.disk.get(&format!("local/{name}")) }
-    pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.put(&format!("local/{name}"), bytes) }
+    pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String> { self.disk.kept(&format!("local/{name}")) }
+    pub fn put_local(&self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.keep(&format!("local/{name}"), bytes) }
 
     fn writable(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {

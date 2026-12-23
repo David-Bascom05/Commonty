@@ -57,7 +57,8 @@ impl PhotosBackupExt for Device {
     fn backup_state(&self) -> Result<State, String> {
         let p = crate::photos::library_of(self)?;
         let lib = p.read().unwrap_or_else(|e| e.into_inner());
-        Ok(lib.local("backup").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+        let Some(b) = lib.local("backup")? else { return Ok(State::default()) };
+        serde_json::from_slice(&b).map_err(|e| format!("this device's backup folders do not read: {e}"))
     }
     fn backup_save(&self, s: &State) -> Result<(), String> {
         let p = crate::photos::library_of(self)?;
@@ -100,7 +101,10 @@ impl PhotosBackupExt for Device {
     /// there are none or a pass is already going.
     fn photos_backup_pass(&self, now: i64) {
         if self.photos_unlocked().is_err() || !crate::photos::used_here(self) { return; }
-        let Ok(mut s) = self.backup_state() else { return };
+        let mut s = match self.backup_state() {
+            Ok(s) => s,
+            Err(e) => return eprintln!("photos: no backup now: {e}"),
+        };
         if s.folders.is_empty() { return; }
         {
             let mut r = running().lock().unwrap_or_else(|e| e.into_inner());

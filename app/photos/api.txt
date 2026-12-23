@@ -126,7 +126,7 @@ crate::photos_import: impl PhotosImportExt for Device
 crate::photos_import: pub trait PhotosImportExt
 crate::photos_import: pub trait PhotosImportExt :: #[cfg(not(target_os = "android"))] fn photos_import_picked(&self, what: &str, paths: Vec<PathBuf>) -> Value
 crate::photos_import: pub trait PhotosImportExt :: fn already_in(&self, f: &Pending) -> bool
-crate::photos_import: pub trait PhotosImportExt :: fn pending_read(&self) -> Vec<Pending>
+crate::photos_import: pub trait PhotosImportExt :: fn pending_read(&self) -> Result<Vec<Pending>, String>
 crate::photos_import: pub trait PhotosImportExt :: fn pending_write(&self, list: &[Pending])
 crate::photos_import: pub trait PhotosImportExt :: fn photos_import_clear(&self) -> Value
 crate::photos_import: pub trait PhotosImportExt :: fn photos_import_failed(&self, why: &str)
