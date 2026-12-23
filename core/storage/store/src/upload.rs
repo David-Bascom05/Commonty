@@ -371,6 +371,11 @@ impl Client {
         if self.cat.strays.iter().filter(|x| p.wrote(x)).count() != p.chosen.len() {
             return Err(Error::Refused("the pieces of an upload were cleaned up before it was done: it is sent again".into()));
         }
+        // a move makes no version, which a flush goes by: said before a place
+        // changes, for a move that ends before its last upload
+        if p.keep.is_some() {
+            self.commit_again()?;
+        }
         self.cat.strays.retain(|x| !p.wrote(x));
         if let Some(mut kept) = kept {
             kept.0 = None;

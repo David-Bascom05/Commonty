@@ -2971,12 +2971,17 @@ impl Client {
             if self.cat.seq == 0 {
                 return Ok(());
             }
-            match fs::remove_file(self.dir.join(FLUSH_COMMITTED)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
-            }
+            self.commit_again()?;
         }
         Ok(())
+    }
+
+    // The next flush commits recovery, whatever the last commit found
+    fn commit_again(&self) -> Result<(), Error> {
+        match fs::remove_file(self.dir.join(FLUSH_COMMITTED)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     // the opaque label for this owner's own name of a home (homes::label),
