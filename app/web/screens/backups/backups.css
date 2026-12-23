@@ -251,3 +251,6 @@
   .bk .browse, .bk .msgs, .bk .cols2, .bk .bars { grid-template-columns: minmax(0, 1fr); }
   .bk .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* a folder that is backed up is ticked */
+.bk .frow.chosen .icon:first-child, .bk .disks .d .icon:first-child { color: var(--green); }

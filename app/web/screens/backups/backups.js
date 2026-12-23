@@ -178,7 +178,7 @@ function sizePanel() {
   const pct = (x) => `${Math.max(0, Math.min(100, (x / Math.max(1, z.limit)) * 100)).toFixed(2)}%`;
   const fig = (k, v, cls = "") => el("div", { className: `fig ${cls}` }, el("span", { className: "k", text: k }), el("span", { className: "v", text: v }));
   return el("div", { className: "panel" }, head,
-    el("div", { className: "disks" }, ...z.folders.map((f) => el("span", { className: "d" }, icon("folder"), el("span", { className: "nm", text: f }), el("span", { className: "what", text: "Folder" })))),
+    el("div", { className: "disks" }, ...z.folders.map((f) => el("span", { className: "d" }, icon("check", 16), icon("folder"), el("span", { className: "nm", text: f }), el("span", { className: "what", text: "Folder" })))),
     z.fullDiskAccess ? notice("warn", `${z.unreadable} items could not be read. Give Commonty Full Disk Access in System Settings, Privacy & Security, then try again.`) : null,
     el("div", { className: "figs" }, fig("Used", fmt(z.used)), fig("Likely stored", fmt(z.likely)), fig(`Of your ${fmt(z.limit)}`, fmt(z.takes)),
       fig(short ? "Short by" : "Left after", fmt(short ? z.short : z.leftAfter), short ? "short" : "")),
@@ -324,7 +324,7 @@ function foldersTab(d) {
   return [
     el("div", { className: "sect-head" }, el("h2", { className: "sect-title", text: "Folders" }),
       d.here ? el("span", { className: "buttons" }, btn("Add folders", addFolders, { variant: "secondary", icon: "plus" }), btn("Back up now", sizeFirst, { disabled: running() })) : null),
-    el("div", { className: "card" }, ...list.map((p) => el("div", { className: "frow" }, icon("folder"), el("span", { className: "p", text: p }), el("span", { className: "sz", text: sizes.get(p) ?? "" }),
+    el("div", { className: "card" }, ...list.map((p) => el("div", { className: "frow chosen" }, icon("check", 16), icon("folder"), el("span", { className: "p", text: p }), el("span", { className: "sz", text: sizes.get(p) ?? "" }),
       d.here ? act("Remove", () => setting(d, { removeFolder: p })) : null)),
     list.length ? null : el("p", { className: "empty", text: d.here ? "No folders yet: nothing is backed up until you choose which folders." : "No folders yet." })),
   ];
