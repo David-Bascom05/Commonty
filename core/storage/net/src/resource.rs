@@ -129,7 +129,13 @@ pub type PeerObservation = (Said<u64>, Said<Vec<DiskSaid>>);
 pub struct PeerCache(std::sync::Mutex<std::collections::HashMap<(crate::wire::Key, [u8; 32]), PeerSlot>>);
 type PeerSlot = Arc<std::sync::Mutex<Option<(std::time::Instant, PeerObservation)>>>;
 impl PeerCache {
-    pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), fetch: impl FnOnce() -> PeerObservation) -> PeerObservation {
+    /// What a box said, or that it did not answer, stands this long for the
+    /// other disks' rounds
+    pub const HOLD: Duration = Duration::from_secs(30);
+
+    /// `hold` runs on the clock silence is counted on (BoxConfig::time_scale):
+    /// a box is not away here longer than its silence says
+    pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), hold: Duration, fetch: impl FnOnce() -> PeerObservation) -> PeerObservation {
         let entry = {
             let mut peers = self.0.lock().unwrap_or_else(|e| e.into_inner());
             if peers.len() >= 1024 && !peers.contains_key(&key) {
@@ -139,7 +145,7 @@ impl PeerCache {
         };
         let mut cached = entry.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((at, value)) = &*cached {
-            if at.elapsed() < Duration::from_secs(30) { return value.clone(); }
+            if at.elapsed() < hold { return value.clone(); }
         }
         let value = fetch();
         *cached = Some((std::time::Instant::now(), value.clone()));
@@ -189,11 +195,11 @@ mod tests {
         // Eight disk repairers of one daemon asking the same peer at once.
         let cache = PeerCache::default();
         std::thread::scope(|s| for _ in 0..8 {
-            s.spawn(|| cache.observe(key, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); (Said::Is(5), Said::Silent) }));
+            s.spawn(|| cache.observe(key, PeerCache::HOLD, || { fetched.fetch_add(1, Ordering::SeqCst); std::thread::sleep(Duration::from_millis(20)); (Said::Is(5), Said::Silent) }));
         });
         assert_eq!(fetched.load(Ordering::SeqCst), 1, "fleet polling multiplied by disk count");
-        assert_eq!(cache.observe(key, || unreachable!()).0, Said::Is(5));
-        assert_eq!(PeerCache::default().observe(key, || (Said::Silent, Said::Silent)).0, Said::Silent, "another daemon's cache is its own");
+        assert_eq!(cache.observe(key, PeerCache::HOLD, || unreachable!()).0, Said::Is(5));
+        assert_eq!(PeerCache::default().observe(key, PeerCache::HOLD, || (Said::Silent, Said::Silent)).0, Said::Silent, "another daemon's cache is its own");
     }
     #[test]
     fn fleet_polling_has_fixed_worker_width_and_keeps_order() {
