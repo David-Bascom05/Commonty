@@ -346,7 +346,7 @@ fn check_android<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     Ok(format!("{listed} is ready to install"))
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, desktop))]
 mod self_update;
 
 #[cfg(test)]
