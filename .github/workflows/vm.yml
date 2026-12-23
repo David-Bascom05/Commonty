@@ -31,7 +31,36 @@ jobs:
   # and the other workflows do not), the tests' names, read from the source,
   # and what to compare with. The workflows' own tests run once a queue run,
   # in os.yml
+  # how long each test's job took in vm.yml's last five runs, the longest of
+  # its successful ones, as GitHub records them: for the order only. It checks
+  # nothing out, so the token never meets a change's code
+  times:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    outputs:
+      times: ${{ steps.times.outputs.times }}
+    steps:
+      - id: times
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/vm.yml/runs?status=completed&per_page=5" --jq '.workflow_runs[].id') || runs=
+          for r in $runs; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$r/jobs?per_page=100" --jq '.jobs[]' || true
+          done | jq -cs "$(cat <<'JQ'
+          [ .[] | select(.conclusion == "success" and (.name | test("^vm \\(.+\\)$")) and .started_at and .completed_at)
+            | {key: (.name | capture("^vm \\((?<t>.+)\\)$").t), value: ((.completed_at | fromdate) - (.started_at | fromdate))} ]
+          | group_by(.key) | map({key: .[0].key, value: (map(.value) | max)}) | from_entries
+          JQ
+          )" > times.json || echo '{}' > times.json
+          echo "times=$(cat times.json)" | tee -a "$GITHUB_OUTPUT"
+
   changes:
+    needs: times
+    # a run without times goes on in the file's order
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     outputs:
       vm: ${{ steps.changes.outputs.vm }}
@@ -64,6 +93,7 @@ jobs:
       # main's. Empty, and every test runs, for anything else
       - id: list
         env:
+          VM_TIMES: ${{ needs.times.outputs.times }}
           QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
         run: |
           set -euo pipefail
@@ -89,9 +119,12 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      # ten of the account's twenty jobs (the most seen at once in the run
-      # history, 2026-12-21/22): the queue run's other workflows keep the rest
-      max-parallel: 10
+      # sixteen of the account's twenty jobs. The queue dispatches vm.yml last
+      # (queue.py, GATES), so the other workflows' first jobs are queued
+      # before these and start first; four machines stay for the jobs that
+      # come after theirs. At ten, ten machines stood idle once the app's
+      # jobs were done (#508: 42 tests of 15 to 25 minutes, 75 to 90 minutes)
+      max-parallel: 16
       matrix:
         check: ${{ fromJSON(needs.changes.outputs.checks) }}
     steps:
