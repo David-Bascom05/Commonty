@@ -810,9 +810,11 @@ impl Device {
     /// doubles, until the users service has answered since `before` or this
     /// sitting ends. Another read's answer is not one about this device: it
     /// is judged here before the asking ends. A device then found removed
-    /// locks. True once it answered, when the
-    /// window is to read the account again
-    pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool {
+    /// locks. True once it answered, when the window is to read the account
+    /// again. Still unanswered after the first wait, the services are asked
+    /// at once and `offline` is told what changed, apart from the loop that
+    /// syncs
+    pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration), offline: &dyn Fn(bool)) -> bool {
         if self.bound().is_none_or(|b| b.joining) {
             return false;
         }
@@ -824,6 +826,11 @@ impl Device {
             pause(wait);
             if self.session() != Some(sitting) {
                 return false;
+            }
+            if wait == ASK_AGAIN_FIRST && self.users_answered() <= before {
+                if let Some(down) = self.check_online() {
+                    offline(down);
+                }
             }
             if let Ok(key) = self.with_client(|c| Ok(c.device_key())) {
                 let judged = match self.judge_standing(key.as_ref()) {

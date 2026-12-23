@@ -96,7 +96,8 @@ unlock_app "back after an hour"
 $adb reverse --remove "tcp:$port"
 unlock_phone
 unlock_app "with the service gone"
-most=120 until_ok "saying it is offline" says "Offline. Showing" || { dump >&2; log >&2; exit 1; }
+# said within seconds of an unlock nothing answered (online.rs)
+most=15 until_ok "saying it is offline" says "Offline. Showing" || { dump >&2; log >&2; exit 1; }
 at_home || { say "after: offline, something left Home"; dump >&2; exit 1; }
 say "after: offline said, and nothing left Home"
 reach
