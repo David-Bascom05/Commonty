@@ -38,8 +38,8 @@ owner's device.
   and may be shed when memory runs short (os.md, Memory and hangs): restarted
   with backoff, and while one box's are down the others serve the site.
   Nothing is lost: private repositories live in storage.
-- `commonty-git` sees only what it serves: it reads the store through the
-  retention socket, and the key folder, the other sockets and the box's
+- `commonty-git` has a user of its own and sees only what it serves: it reads
+  the store through the retention socket, and the key folder, the other sockets and the box's
   secrets are hidden from it (the `git-reach` VM test).
 
 ## Public and private

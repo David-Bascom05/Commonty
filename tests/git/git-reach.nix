@@ -11,10 +11,12 @@ let
     export PATH=${lib.makeBinPath [ pkgs.coreutils pkgs.util-linux pkgs.bash pkgs.socat ]}
     says() { if "''${@:2}" >/dev/null 2>&1; then echo "$1: reached"; else echo "$1: refused"; fi; }
     pid=$(cat /run/storage-pid)
-    says user test "$(id -un)" = commonty-storage
+    says storage-user test "$(id -un)" = commonty-storage
     says key head -c 32 ${key}
     says key-by-proc head -c 32 "/proc/$pid/root${key}"
     says environ head -c 1 "/proc/$pid/environ"
+    says state ls /var/lib/commonty-storage-state
+    says signal kill -0 "$pid"
     says feed sh -c 'echo x | socat -u - UNIX-SENDTO:/run/commonty-feed/sock'
     says attach socat -u /dev/null UNIX-CONNECT:/run/commonty-network/attach.sock
     says secret cat /run/secrets/test
@@ -55,6 +57,7 @@ in
         usersNamesKey = "01" + lib.strings.replicate 31 "00";
         adminKeys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBl/ayPhbIUyxqvIOPrNXqeJvgx2spIDNAOb+os9No1h" ];
         keyFile = key;
+        stateDir = "/var/lib/commonty-storage-state";
         # its capability changes what the checks see
         publicRelay.enable = false;
       };
@@ -65,15 +68,21 @@ in
         site = null;
         tunnel = false;
         namesFile = "/etc/names";
-        stateDir = "/var/lib/commonty-git";
+        stateDir = "/var/lib/git-served";
+        movedFrom = "/var/lib/git-before";
       };
       # as sops leaves a secret of the storage user's
       systemd.tmpfiles.rules = [
         "d /run/secrets 0751 root root -"
         "f /run/secrets/test 0400 commonty-storage commonty-storage - x"
+        # what the service kept while it ran as the storage server's user
+        "d /var/lib/git-before 0700 commonty-storage commonty-storage -"
+        "f /var/lib/git-before/kept-before 0600 commonty-storage commonty-storage - kept"
       ];
       systemd.services.git-reach = program asGit;
-      systemd.services.git-open = program (removeAttrs asGit [ "InaccessiblePaths" "PrivateUsers" ]);
+      systemd.services.git-open = program (
+        removeAttrs asGit [ "InaccessiblePaths" "PrivateUsers" ] // { User = "commonty-storage"; Group = "commonty-storage"; }
+      );
       environment.systemPackages = [ pkgs.curl ];
     };
 }
