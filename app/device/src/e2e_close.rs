@@ -24,7 +24,7 @@ use commonty_accounts_worker::service::Service;
 use commonty_app_core::commands::{Manage, SignIn};
 use commonty_app_core::lock::Why;
 use commonty_app_keystore::FileStore;
-use commonty_storage::boxes::{owner_prefix, DirStore};
+use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::keys::Keys;
 use commonty_storage::time_evidence::{fake, Evidence, Policy};

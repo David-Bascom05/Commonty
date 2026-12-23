@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-or-later"
 
+[features]
+# storage's protection.rs, for the tests of the protection itself
+home-loss-protection = ["commonty-storage/home-loss-protection"]
+
 [dependencies]
 anyhow = "1"
 base64 = "0.22"

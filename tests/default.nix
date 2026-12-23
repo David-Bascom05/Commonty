@@ -50,6 +50,15 @@ let
     "movies/convert-vm" = "a conversion reaches no other";
   };
   testPkgs = pkgs.extend (import ../core/test-build);
+  # home-loss protection is off in what ships (core/storage/store/src/
+  # protection.rs): the tests of the protection itself run machines built with
+  # it, and prove nothing of a release until it is turned on
+  protected = [
+    "storage/retention"
+    "storage/protected"
+    "storage/expiry"
+  ];
+  withProtection = p: p.extend (_: _: { commontyHomeLossProtection = true; });
   # whether a test script holds something to a time
   timed = text: builtins.length (builtins.split "assert (took|worst) <" text) > 1;
   # the flake's packages a test's machines take, as flake.nix makes them, from
@@ -85,10 +94,13 @@ let
     let
       asShipped = build == "shipped" || (build == null && shipped ? "${area}/${name}");
       text = builtins.concatStringsSep "" (map builtins.readFile (helpers ++ [ ./${area}/${script}.py ]));
+      protects = builtins.elem "${area}/${name}" protected;
+      from = if asShipped then pkgs else testPkgs;
+      machines = if protects then withProtection from else from;
     in
     # a time budget is measured against what ships
     assert asShipped || build == "test" || !(timed text) || throw "${area}/${name} asserts a time: list it in `shipped`";
-    (if asShipped then pkgs else testPkgs).testers.runNixOSTest (
+    machines.testers.runNixOSTest (
       { config, ... }:
       {
         inherit name;
@@ -97,7 +109,13 @@ let
         imports = [
           (import ./${area}/${name}.nix {
             inherit inputs;
-            self = if asShipped then self else testSelf;
+            self =
+              if protects then
+                self // { packages = self.packages // { ${system} = packagesFrom machines; }; }
+              else if asShipped then
+                self
+              else
+                testSelf;
           })
         ];
         # a test's VMs have no hardware for firmware or microcode, and no one
@@ -790,6 +808,10 @@ in
 
   # the storage layer's unit, property, crash and simulation tests
   storage = pkgs.callPackage ../core/storage/package.nix { runTests = true; };
+  # the same with home-loss protection, which a release does not have yet
+  storage-with-protection = (withProtection pkgs).callPackage ../core/storage/package.nix {
+    runTests = true;
+  };
   # released 0.46's boxes and client beside this tree's, on the same disks
   storage-released = import ./storage/released.nix { inherit pkgs; };
   # the speed targets one machine can measure, each against a yardstick
