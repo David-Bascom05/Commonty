@@ -567,7 +567,10 @@ impl Keeper {
             return Err(Refused::Early);
         };
         if a.root() != w.root {
-            return Err(Refused::Forged);
+            // handed over from the root the log holds: the recovery key was
+            // replaced and the log here is behind. Kept once it says so
+            let ahead = (0..a.links.len()).any(|i| a.root_at(i) == w.root);
+            return Err(if ahead { Refused::Early } else { Refused::Forged });
         }
         match h.chains.get(&a.owner) {
             // the chain held already is nothing new: kept, it would be
@@ -916,8 +919,9 @@ impl Keeper {
         if let Some((_, _, r)) = &h.guests {
             out.push(r.encode());
         }
-        out.extend(h.invites.values().map(|(_, r)| r.encode()));
+        // placements first: a list stands only for a server placed
         out.extend(h.placements.values().map(|(_, s)| Rec::Placement(s.clone()).encode()));
+        out.extend(h.invites.values().map(|(_, r)| r.encode()));
         out
     }
 
@@ -981,17 +985,17 @@ impl Keeper {
         if let (true, Some((_, _, r))) = (game || guest, &h.guests) {
             out.push(r.encode());
         }
-        for (list, r) in h.invites.values() {
-            if mine.iter().any(|n| n.kind == crate::rules::Kind::Game && n.id == crate::addr::NetId::of("game", list.thing.as_bytes())) {
-                out.push(r.encode());
-            }
-        }
         for (p, s) in h.placements.values() {
             let on = mine.iter().any(|n| n.nodes.iter().any(|x| x.hosted && x.name == p.name && hex::encode(x.carrier.0) == p.carrier));
             // a tombstone of one of its own things, or its organisations':
             // what it held of that thing goes at once
             if on || (p.gone && owners.contains(&p.owner)) {
                 out.push(Rec::Placement(s.clone()).encode());
+            }
+        }
+        for (list, r) in h.invites.values() {
+            if mine.iter().any(|n| n.kind == crate::rules::Kind::Game && n.id == crate::addr::NetId::of("game", list.thing.as_bytes())) {
+                out.push(r.encode());
             }
         }
         out

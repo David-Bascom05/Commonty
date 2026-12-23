@@ -7009,7 +7009,7 @@ rec {
           {
             name = "tokio";
             packageId = "tokio";
-            features = [ "rt-multi-thread" "macros" "net" "sync" "time" "io-util" ];
+            features = [ "rt-multi-thread" "macros" "net" "sync" "time" "io-util" "test-util" ];
           }
         ];
 
