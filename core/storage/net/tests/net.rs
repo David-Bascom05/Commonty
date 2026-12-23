@@ -4065,12 +4065,21 @@ fn a_boxs_notes_to_itself_are_written_by_no_other() {
 }
 
 // The store's own no reaches the asker as one, not as a disk that failed: a
-// recovery commitment is not deleted
+// recovery commitment is not deleted. A build without home-loss protection
+// (commonty_storage::protection) makes no commitment; the no its store still
+// says is the account check's, here another owner's account under this one's name
 #[test]
 fn what_a_boxs_store_refuses_is_refused() {
     let w = World::new(1);
     let owner = w.space(0, Arc::new(owner_signer(&w.keys)));
-    let why = owner.delete(&format!("{}{}", commonty_storage::recovery::PREFIX, "0".repeat(64))).unwrap_err();
+    let why = if commonty_storage::protection::ON {
+        owner.delete(&format!("{}{}", commonty_storage::recovery::PREFIX, "0".repeat(64))).unwrap_err()
+    } else {
+        let other = World::new(1);
+        other.device("other").sync().unwrap();
+        let theirs = other.boxes[0].store.get(commonty_storage::account::ACCOUNT).unwrap();
+        owner.put(commonty_storage::account::ACCOUNT, &theirs).unwrap_err()
+    };
     assert_eq!(why.kind(), std::io::ErrorKind::PermissionDenied, "{why}");
 }
 
