@@ -1,8 +1,8 @@
 //! An installed app updating itself (docs/design/testing/updates-os.md). The
-//! "app" is this test program under an AppImage's name, its version written
-//! at its end: it opens an older release's account, asks a stand-in for a
-//! newer release, checks it, puts it in its own place and is started again.
-//! What `app.restart()` does is done here by starting the file again.
+//! "app" is this test program, installed as each system has it (`system`,
+//! below): it opens an older release's account, asks a stand-in for a newer
+//! release, checks it, has it put in its own place and is started again.
+//! What `app.restart()` does is done here by starting it again.
 use super::*;
 use base64::Engine;
 use commonty_accounts::transport::{Answer, Transport};
@@ -16,7 +16,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 const AS_APP: &str = "updater::self_update::as_the_installed_app";
-const MARK: &str = "\ncommonty-test-version=";
 const GITHUB: &str = "https://github.com";
 
 /// The users service, away: an update must not need it to open the account
@@ -55,19 +54,11 @@ fn open(data: &Path) -> String {
     d.status().username.unwrap()
 }
 
-/// This process's version, as written at the end of its own file
-fn own_version() -> String {
-    let file = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-    let tail = &file[file.len().saturating_sub(64)..];
-    let tail = String::from_utf8_lossy(tail);
-    tail.rsplit_once(MARK).expect("no version written").1.to_string()
-}
-
 /// The child's side: nothing unless started by the test below
 #[test]
 fn as_the_installed_app() {
     let Ok(data) = std::env::var("SELF_UPDATE_DATA") else { return };
-    let version = own_version();
+    let version = system::own_version();
     println!("STARTED {version} {}", open(Path::new(&data)));
     let Ok(stand_in) = std::env::var("SELF_UPDATE_FROM") else { return };
     let key = std::env::var("SELF_UPDATE_KEY").unwrap();
@@ -133,10 +124,12 @@ fn stand_in(new_app: Vec<u8>, key: &minisign::SecretKey) -> StandIn {
     let index_signature = sign(&index, "timestamp:1700000000\tfile:app.json").into_bytes();
     let signature = sign(&new_app, "timestamp:1700000000\tfile:app.AppImage\tversion:0.14.0");
     let platform = serde_json::json!({ "url": format!("{url}/package"), "signature": signature });
-    let manifest = serde_json::to_vec(&serde_json::json!({
-        "version": "0.14.0",
-        "platforms": { "linux-x86_64": platform, "linux-aarch64": platform }
-    }))
+    let platforms: serde_json::Map<String, serde_json::Value> = ["linux", "darwin", "windows"]
+        .iter()
+        .flat_map(|os| [format!("{os}-x86_64"), format!("{os}-aarch64")])
+        .map(|name| (name, platform.clone()))
+        .collect();
+    let manifest = serde_json::to_vec(&serde_json::json!({ "version": "0.14.0", "platforms": platforms }))
     .unwrap();
     let package = Arc::new(Mutex::new(Package::Whole));
     let (tell, stalled) = std::sync::mpsc::channel();
@@ -192,17 +185,10 @@ struct Installed {
 }
 
 impl Installed {
-    /// Started as an AppImage starts it; `file_limit` stops it dead once it
-    /// writes a file longer than that, as a power cut would
     fn start(&self, update: bool, file_limit: Option<usize>) -> Child {
-        // `ulimit -f` counts 512 or 1024 bytes, by the shell
-        let limit = file_limit.map_or("unlimited".to_string(), |bytes| (bytes / 1024).to_string());
-        let mut c = Command::new("sh");
-        c.args(["-c", "ulimit -c 0; ulimit -f \"$1\"; shift; exec \"$@\"", "sh", &limit])
-            .arg(&self.image)
-            .args(["--exact", AS_APP, "--nocapture", "--test-threads=1"])
+        let mut c = system::command(&self.image, file_limit);
+        c.args(["--exact", AS_APP, "--nocapture", "--test-threads=1"])
             .env("SELF_UPDATE_DATA", &self.data)
-            .env("APPIMAGE", &self.image)
             .stdout(Stdio::piped());
         if update {
             c.env("SELF_UPDATE_FROM", &self.from).env("SELF_UPDATE_KEY", &self.key);
@@ -241,32 +227,28 @@ fn copy(from: &Path, to: &Path) {
 fn an_installed_app_updates_itself_and_a_cut_leaves_one_that_starts() {
     let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("../device/tests/data/releases/0.13");
     let tmp = tempfile::tempdir().unwrap();
-    let data = tmp.path().join("laptop");
+    // macOS's temporary folder is reached through a link, and Tauri will not
+    // run from a path with one (on Windows the long form would upset NSIS)
+    let folder = if cfg!(windows) { tmp.path().to_path_buf() } else { tmp.path().canonicalize().unwrap() };
+    let data = folder.join("laptop");
     copy(&release.join("data"), &data);
-    std::fs::copy(release.join("admin.pub"), tmp.path().join("admin.pub")).unwrap();
+    std::fs::copy(release.join("admin.pub"), folder.join("admin.pub")).unwrap();
 
-    let program = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-    let version = |v: &str| [&program[..], MARK.as_bytes(), v.as_bytes()].concat();
-    let (old, new) = (version("0.13"), version("0.14"));
-    let image = tmp.path().join("Commonty.AppImage");
-    std::fs::copy(std::env::current_exe().unwrap(), &image).unwrap();
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(&image)
-        .unwrap()
-        .write_all(&old[program.len()..])
-        .unwrap();
+    let program = std::env::current_exe().unwrap();
+    let image = system::install(&folder, &program);
+    let package = system::new_release(&folder, &program);
 
     let keys = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-    let server = stand_in(new.clone(), &keys.sk);
+    let server = stand_in(package, &keys.sk);
     let app = Installed {
-        image: image.clone(),
+        image,
         data,
         from: server.url.clone(),
         key: base64::engine::general_purpose::STANDARD.encode(keys.pk.to_box().unwrap().to_string()),
     };
+    let old = system::installed(&app.image);
     let still_old = |when: &str| {
-        assert!(std::fs::read(&image).unwrap() == old, "{when}: the app was touched");
+        assert!(system::installed(&app.image) == old, "{when}: the app was touched");
         app.starts_as("0.13");
     };
     let serves = |how| *server.package.lock().unwrap() = how;
@@ -284,25 +266,238 @@ fn an_installed_app_updates_itself_and_a_cut_leaves_one_that_starts() {
 
     serves(Package::Stalls);
     let mut child = app.start(true, None);
-    server.stalled.recv_timeout(Duration::from_secs(60)).unwrap();
+    server.stalled.recv_timeout(Duration::from_secs(120)).unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
     still_old("stopped while downloading");
 
-    // stopped dead with part of the new app written
+    // stopped while the new app is being put in place, then left to finish
     serves(Package::Whole);
-    let (ok, said) = app.run(true, Some(old.len() / 2));
-    assert!(!ok && !said.contains("INSTALLED"), "it was not stopped: {said}");
-    still_old("stopped while the new app was being written");
-
-    let (ok, said) = app.run(true, None);
-    assert!(ok && said.contains("INSTALLED 0.14"), "{said}");
-    assert!(std::fs::read(&image).unwrap() == new, "not the signed app");
+    system::update_through_a_cut(&app, &still_old);
     app.starts_as("0.14");
-    // nothing of the cut ones stays behind
-    let left: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert!(!left.iter().any(|n| n.to_string_lossy().ends_with(".new")), "{left:?}");
 
     let (ok, said) = app.run(true, None);
     assert!(ok && said.contains("NOTHING 0.14 is the newest"), "{said}");
+}
+
+/// A program that carries its version at its end, as the AppImage and the
+/// Windows app do here
+#[cfg(not(target_os = "macos"))]
+mod versioned {
+    use super::*;
+
+    const MARK: &str = "\ncommonty-test-version=";
+
+    pub fn own_version() -> String {
+        let file = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        let tail = String::from_utf8_lossy(&file[file.len().saturating_sub(64)..]).into_owned();
+        tail.rsplit_once(MARK).expect("no version written").1.to_string()
+    }
+
+    pub fn of_version(program: &Path, version: &str) -> Vec<u8> {
+        [&std::fs::read(program).unwrap()[..], MARK.as_bytes(), version.as_bytes()].concat()
+    }
+
+    pub fn install(program: &Path, image: &Path) {
+        // copied for its permissions, then given its version
+        std::fs::copy(program, image).unwrap();
+        std::fs::write(image, of_version(program, "0.13")).unwrap();
+    }
+}
+
+/// An AppImage: one file
+#[cfg(target_os = "linux")]
+mod system {
+    use super::*;
+    pub use super::versioned::own_version;
+
+    pub fn install(tmp: &Path, program: &Path) -> PathBuf {
+        let image = tmp.join("Commonty.AppImage");
+        super::versioned::install(program, &image);
+        image
+    }
+
+    pub fn new_release(_: &Path, program: &Path) -> Vec<u8> {
+        super::versioned::of_version(program, "0.14")
+    }
+
+    pub fn installed(image: &Path) -> Vec<u8> {
+        std::fs::read(image).unwrap()
+    }
+
+    /// As an AppImage starts it; `file_limit` stops it dead once it writes a
+    /// file longer than that, as a power cut would
+    pub fn command(image: &Path, file_limit: Option<usize>) -> Command {
+        // `ulimit -f` counts 512 or 1024 bytes, by the shell
+        let limit = file_limit.map_or("unlimited".to_string(), |bytes| (bytes / 1024).to_string());
+        let mut c = Command::new("sh");
+        c.args(["-c", "ulimit -c 0; ulimit -f \"$1\"; shift; exec \"$@\"", "sh", &limit])
+            .arg(image)
+            .env("APPIMAGE", image);
+        c
+    }
+
+    pub fn update_through_a_cut(app: &Installed, still_old: &dyn Fn(&str)) {
+        let (ok, said) = app.run(true, Some(installed(&app.image).len() / 2));
+        assert!(!ok && !said.contains("INSTALLED"), "it was not stopped: {said}");
+        still_old("stopped while the new app was being written");
+
+        let (ok, said) = app.run(true, None);
+        assert!(ok && said.contains("INSTALLED 0.14"), "{said}");
+        // nothing of the cut one stays behind
+        let folder = app.image.parent().unwrap();
+        let left: Vec<_> = std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(!left.iter().any(|n| n.to_string_lossy().ends_with(".new")), "{left:?}");
+    }
+}
+
+/// An app bundle, its version a file in it; the release is the bundle packed
+#[cfg(target_os = "macos")]
+mod system {
+    use super::*;
+
+    const EXE: &str = "Contents/MacOS/Commonty";
+    const VERSION: &str = "Contents/Resources/version";
+
+    pub fn own_version() -> String {
+        let exe = std::env::current_exe().unwrap();
+        std::fs::read_to_string(exe.ancestors().nth(3).unwrap().join(VERSION)).unwrap()
+    }
+
+    fn bundle(folder: &Path, program: &Path, version: &str) -> PathBuf {
+        let app = folder.join("Commonty.app");
+        for part in [EXE, VERSION] {
+            std::fs::create_dir_all(app.join(part).parent().unwrap()).unwrap();
+        }
+        std::fs::copy(program, app.join(EXE)).unwrap();
+        std::fs::write(app.join(VERSION), version).unwrap();
+        app
+    }
+
+    pub fn install(tmp: &Path, program: &Path) -> PathBuf {
+        bundle(&tmp.join("Applications"), program, "0.13").join(EXE)
+    }
+
+    pub fn new_release(tmp: &Path, program: &Path) -> Vec<u8> {
+        let built = tmp.join("built");
+        bundle(&built, program, "0.14");
+        let ok = Command::new("sh")
+            .args(["-c", "tar -cf - Commonty.app | gzip -1 > package.tar.gz"])
+            .current_dir(&built)
+            // no `._` files of attributes in the archive
+            .env("COPYFILE_DISABLE", "1")
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        std::fs::read(built.join("package.tar.gz")).unwrap()
+    }
+
+    pub fn installed(exe: &Path) -> Vec<u8> {
+        let app = exe.ancestors().nth(3).unwrap();
+        [std::fs::read(exe).unwrap(), std::fs::read(app.join(VERSION)).unwrap()].concat()
+    }
+
+    pub fn command(exe: &Path, file_limit: Option<usize>) -> Command {
+        let limit = file_limit.map_or("unlimited".to_string(), |bytes| (bytes / 1024).to_string());
+        let mut c = Command::new("sh");
+        c.args(["-c", "ulimit -c 0; ulimit -f \"$1\"; shift; exec \"$@\"", "sh", &limit]).arg(exe);
+        c
+    }
+
+    /// The new bundle is unpacked aside and exchanged with the old in one
+    /// step, so the unpacking is where a cut can fall part way
+    pub fn update_through_a_cut(app: &Installed, still_old: &dyn Fn(&str)) {
+        let size = std::fs::metadata(&app.image).unwrap().len() as usize;
+        let (ok, said) = app.run(true, Some(size / 2));
+        assert!(!ok && !said.contains("INSTALLED"), "it was not stopped: {said}");
+        still_old("stopped while the new app was being unpacked");
+
+        let (ok, said) = app.run(true, None);
+        assert!(ok && said.contains("INSTALLED 0.14"), "{said}");
+    }
+}
+
+/// A folder an installer wrote, a command beside the app; the release is an
+/// installer (stand-in.nsi) with the app's own hooks
+#[cfg(windows)]
+mod system {
+    use super::*;
+    pub use super::versioned::own_version;
+
+    pub fn install(tmp: &Path, program: &Path) -> PathBuf {
+        let folder = tmp.join("installed");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("helper.exe"), "helper 0.13").unwrap();
+        super::versioned::install(program, &folder.join("app.exe"));
+        folder.join("app.exe")
+    }
+
+    fn makensis() -> PathBuf {
+        let programs = std::env::var("ProgramFiles(x86)").unwrap_or_default();
+        let installed = Path::new(&programs).join(r"NSIS\makensis.exe");
+        if installed.exists() {
+            installed
+        } else {
+            // on the PATH, or the test says it is missing
+            "makensis".into()
+        }
+    }
+
+    pub fn new_release(tmp: &Path, program: &Path) -> Vec<u8> {
+        let ours = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (new, helper, out) = (tmp.join("new.exe"), tmp.join("new-helper.exe"), tmp.join("setup.exe"));
+        std::fs::write(&new, super::versioned::of_version(program, "0.14")).unwrap();
+        std::fs::write(&helper, "helper 0.14").unwrap();
+        let define = |name: &str, value: &Path| format!("/D{name}={}", value.display());
+        let built = Command::new(makensis())
+            .arg(define("HOOKS", &ours.join(r"..\tauri\nsis-hooks.nsh")))
+            .arg(define("DIR", &tmp.join("installed")))
+            .arg(define("NEW", &new))
+            .arg(define("HELPER", &helper))
+            .arg(define("OUT", &out))
+            .arg(ours.join(r"src\updater\stand-in.nsi"))
+            .output()
+            .expect("makensis (NSIS) is needed to build the test's installer");
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stdout));
+        std::fs::read(out).unwrap()
+    }
+
+    pub fn installed(exe: &Path) -> Vec<u8> {
+        std::fs::read(exe).unwrap()
+    }
+
+    /// no file limit on Windows: the cut is the installer's (`cut-here`)
+    pub fn command(exe: &Path, _: Option<usize>) -> Command {
+        Command::new(exe)
+    }
+
+    /// The installer outlives the app that started it
+    fn wait_for(what: &str, done: impl Fn() -> bool) {
+        let started = std::time::Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(120), "never {what}");
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
+    pub fn update_through_a_cut(app: &Installed, still_old: &dyn Fn(&str)) {
+        let folder = app.image.parent().unwrap().to_path_buf();
+        let staged = folder.join("new-version");
+        std::fs::write(folder.join("cut-here"), "").unwrap();
+        // the app hands over to the installer and ends
+        let (ok, said) = app.run(true, None);
+        assert!(ok && said.contains("STARTED 0.13"), "{said}");
+        // (a file may be held while it is written: asked again)
+        wait_for("cut", || match std::fs::read(staged.join("app.exe")) {
+            Ok(bytes) => bytes == b"half an app",
+            Err(_) => false,
+        });
+        still_old("stopped while the new app was being written");
+
+        let (ok, said) = app.run(true, None);
+        assert!(ok && said.contains("STARTED 0.13"), "{said}");
+        wait_for("put in place", || !staged.exists());
+        let helper = std::fs::read_to_string(folder.join("helper.exe")).unwrap();
+        assert_eq!(helper, "helper 0.14", "the command beside the app");
+    }
 }

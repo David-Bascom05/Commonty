@@ -701,6 +701,13 @@ jobs:
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # -D warnings: this step runs in test mode only
           cargo clippy "${p[@]}" --all-targets -- $DENY
+      # the updater's test builds a stand-in installer, and windows-latest has
+      # no NSIS
+      - name: NSIS
+        if: runner.os == 'Windows' && env.MODE == 'test' && env.CARGO_CACHE_FRESH != 'true'
+        shell: bash
+        run: |
+          [ -e "/c/Program Files (x86)/NSIS/makensis.exe" ] || choco install nsis --version=3.10 -y --no-progress
       # the window, the bundled commands, the test agent and (the Macs) the
       # admin's command for the sign-in test
       - name: The app and its commands
