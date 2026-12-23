@@ -271,7 +271,7 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let (mut a, mut b) = two_devices(tmp.path());
         let (app_a, app_b) = (tmp.path().join("laptop-app"), tmp.path().join("phone-app"));
-        let mut make = |c: &mut Client, app: &std::path::Path, title: &str| -> Open {
+        let make = |c: &mut Client, app: &std::path::Path, title: &str| -> Open {
             let mut o = open_with(app.join("pages"), c);
             let page = id(&o.pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
             o.pages.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": title }] })).unwrap();
