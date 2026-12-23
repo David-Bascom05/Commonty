@@ -86,6 +86,7 @@ impl World {
             now: 2_000_000,
             full: FullCheck::ALWAYS,
             quiet: &self.quiet,
+            frames: &commonty_storage::repair::Unmetered,
         };
         run_box(fleet, place as usize - 1, &self.owner, &|p| self.silent.get(&p).copied().unwrap_or(0), &h)
     }

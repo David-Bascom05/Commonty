@@ -8,7 +8,8 @@
 # and removes one, whose pieces of theirs move to the other boxes. Then a box
 # whose storage is killed again and again, as for memory: left down, the files
 # read from the others, and it comes back whole. Then an admin removes the
-# second member: refused at once, retained despite the grace. Last, the recovery
+# second member: refused at once, retained despite the grace (erased after it
+# without home-loss protection). Last, the recovery
 # key replaced.
 import json
 import re
@@ -642,10 +643,18 @@ with subtest("an admin removes a member: refused at once, nothing erased without
 
     # Past the old grace nothing is erased either. Even a terminal account
     # purge is not evidence of expiry of the mandatory storage retention.
+    # A build without home-loss protection (src/protection.rs) keeps no
+    # retention: past the grace each box erases the removed member's space,
+    # all of it and nothing else, as release 0.46 did
     import time
     time.sleep(65)  # the boxes' old grace (removedGrace, storage.nix) and a little
+    if a1.execute("test -d /data/storage/.retained-v1")[0] == 0:
+        for n in named:
+            assert space(n, other) == held_theirs[n], n
+    else:
+        until("every box erases the removed member's space",
+              lambda: all(not space(n, other).strip() for n in named), timeout=120)
     for n, m in named.items():
-        assert space(n, other) == held_theirs[n], n
         # the members an admin removed, in the server's own state (stateDir)
         m.succeed(f"grep -q {other} /data/storage-state/removed.json")
     laptop.fail(f"{after} commonty-storage sync && {after} commonty-storage get theirs /tmp/refused")
