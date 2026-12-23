@@ -1,6 +1,6 @@
 # Saving, for an app
 
-A section of `layers.md`, in a file of its own until that page takes it in.
+The Saving section of [layers.md](layers.md).
 
 Whatever can hold the only copy of a person's data is core, never an app. An
 app saves through `Device::saves("<app>")` (`app/device/src/saves.rs`), and

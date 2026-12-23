@@ -1331,8 +1331,8 @@ impl Device {
         }
         let epoch = inner.lock.epoch();
         if let Some(c) = inner.client.as_mut() {
+            // on the disk with it, in the log: the whole catalog is not written
             c.put(name, bytes).map_err(|e| e.to_string())?;
-            c.save().map_err(|e| e.to_string())?;
             self.views.changed(c, epoch);
             return Ok(());
         }
@@ -1344,10 +1344,7 @@ impl Device {
         // the client, waited for one step at most
         if !crate::reads::deferrable(name) {
             drop(inner);
-            return self.with_client_mut(|c| {
-                c.put(name, bytes).map_err(|e| e.to_string())?;
-                c.save().map_err(|e| e.to_string())
-            });
+            return self.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()));
         }
         let saved = inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string());
         self.note_unread();
@@ -1477,7 +1474,6 @@ impl Device {
             let epoch = inner.lock.epoch();
             if let Some(c) = inner.client.as_mut() {
                 c.put(path, bytes).map_err(|e| e.to_string())?;
-                c.save().map_err(|e| e.to_string())?;
                 self.views.changed(c, epoch);
                 return Ok(());
             }

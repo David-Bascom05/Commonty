@@ -4,6 +4,7 @@
 # STILL_WRONG. Run: python3 -B .github/tests/test_layers.py
 import glob
 import os
+import re
 import sys
 import unittest
 
@@ -76,10 +77,14 @@ THREADS = {
     # the lock itself ends them
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
+    "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
     # told to stop, and a moment more: to be moved to `behind`
     "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
+    "core/storage/ffmpeg/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
+    "core/storage/ffmpeg/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
+    "core/storage/media/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
     "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
@@ -105,6 +110,8 @@ KEEPS = {
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
+    "core/storage/ffmpeg/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
+    "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
     # emptied by the app's own `forget`
     "app/computers/src/computers.rs": (["LIST"], "a Held"),
@@ -137,6 +144,12 @@ class Threads(unittest.TestCase):
         self.assertEqual(new, {}, "keep it in the device's memory (`Sitting::memory`, app/device/src/sitting.rs), so that a lock drops it: docs/design/layers.md, The gate")
         gone = {f: left for f, n in named.items() if (left := [x for x in n if x not in found.get(f, [])])}
         self.assertEqual(gone, {}, "fewer now: say so in KEEPS")
+
+    def test_the_window_alone_ends_the_app(self):
+        # an app that called these would stop the sending of everybody's saves
+        shell_only = re.compile(r"\bhooks::(?:stop|on_unclean)\b|\bhooks::\{[^}]*\b(?:stop|on_unclean)\b")
+        seen = layers.sources(lambda text: shell_only.findall(text))
+        self.assertEqual(sorted(seen), ["app/tauri/src/testexit.rs"], f"only the window ends the app: {Page.PAGE}")
 
     def test_every_static_that_holds_something_is_seen(self):
         for line in ("static A: Mutex<u8> = x;", "    static M: std::sync::OnceLock<HashMap<u8, u8>> = x;", "pub(crate) static mut B: RefCell<u8> = x;",
@@ -193,6 +206,7 @@ WRITES = {
     "app/mail/src/lists.rs": (3, 0, "no: the last list read, and a repair's mark; mail held here is in storage"),
     "app/mail/src/fetchers.rs": (1, 0, "no: what the mail service was told"),
     "app/games/src/games_covers.rs": (2, 0, "no: pictures"),
+    "core/storage/media/src/cache.rs": (4, 0, "no: pictures, made again"),
     "app/photos/src/map.rs": (2, 0, "no: public map files"),
     "app/photos/src/photos_mend.rs": (2, 0, "no: what a pass tried already"),
     "core/passwords/src/icons.rs": (1, 0, "no: sites' icons"),

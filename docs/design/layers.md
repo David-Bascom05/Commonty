@@ -1,6 +1,39 @@
 # The wall between core and the apps
 
+**What we want to defend against is bugs, so that an app can't break core.**
+The wall is for the honest mistakes of our own apps: a lost only copy, a hang,
+a full disk, a wrong name. It is no defence against an app that means harm, and
+promises no secrecy between apps: it must stay easy to connect them. What comes
+from outside (mail, files, web pages, other members, boxes) is never trusted,
+in core or in an app.
+
 For whoever builds an app and has never seen core.
+
+## What a mistake costs
+
+"Not covered yet" is a promise nobody has kept so far: do not lean on it. The
+tests are in `app/device`: `src/device.rs` where nothing else is said.
+
+| An app may | What core does | The test |
+|---|---|---|
+| panic in a hook | leaves it out; the device and the other apps go on | `a_service_that_panics_changes_nothing_for_the_device` |
+| panic with the client or its memory in hand | takes the client back; the memory stays as it was | `the_client_comes_back_from_work_that_panics`; `memory_that_panics_holds_no_lock_up` (`tests/gate.rs`) |
+| hang in a hook | waits 2 s with a person waiting, 10 s behind the window, then goes on without it | `a_service_that_never_returns_holds_nothing_up` |
+| hang in `forget` | after 10 s ends the whole app, saves on the disk first, and says why at the next start | the same test, and `closed_for_a_lock_that_did_not_finish_nothing_is_lost_and_it_is_said` |
+| hold a call open: a long change to storage | reads, saves and memory go on for every app | `reads_and_saves_wait_for_no_change_under_way` (`tests/gate.rs`) |
+| the same, for the others' changes, a sync and the lock | they wait until it ends | not covered yet |
+| hang in `behind` past a lock | asks it to forget once more when it ends; until then it runs on | not covered yet |
+| loop on `save` | writes each, one at a time; with `later`, the newest text only | `typing_never_waits_and_what_is_typed_meanwhile_is_one_write` (`src/saves.rs`) |
+| loop until a hook's line is full | drops the oldest call, never the `forget` | `a_full_line_never_loses_what_the_lock_asked` |
+| loop on `behind` | starts a thread each time | not covered yet |
+| save far too much, or under a wrong name | refuses past 32 MiB a text, 256 MiB or 100,000 names an app, outside `<app>/`, and for a name no app has | `an_app_has_its_own_names_and_a_bound`, `removals_wait_within_the_bound_too` (`src/saves.rs`); `a_name_no_app_has_saves_nothing` (`tests/gate.rs`) |
+| write far too much by `with_client_mut` | takes it | not covered yet |
+| take another app's name | fails every test of the two; in a release leaves the second out | `services_are_called_once_each_in_the_order_registered` (`tests/contract.rs`) |
+| forget to give something back | nothing to give back: the client and the memory are lent for one closure | by its form |
+| keep something after a lock, in the device's memory | drops it at the lock, and lets nothing back in | `what_an_app_holds_is_dropped_by_the_lock_itself`, `the_lock_waits_until_it_is_dropped` (`src/sitting.rs`) |
+| the same, in a `static` or a thread of its own | CI refuses it | `.github/tests/test_layers.py` |
+| the same, in a copy it took out of the memory | nothing | not covered yet |
+| stop the sending of everybody's saves (`hooks::stop`) | CI refuses it outside the window | `.github/tests/test_layers.py` |
 
 ## The wall
 
@@ -16,8 +49,8 @@ screen.
 - Core never depends on an app, and one app never on another. What two of
   them need goes down, into core or a crate below both.
 - So apps can change fast, and a mistake in one costs that app's screen, not
-  the data and not the other apps. How far that is true today: the last
-  section.
+  the data and not the other apps. How far that is true today: the table
+  above.
 
 Each crate has a layer (`.github/layers.py`); it uses only layers below it,
 or its own:
@@ -30,39 +63,51 @@ or its own:
 | an app, by its name | `app/mail` and `core/mail`; `app/photos` and `core/photos`; ... |
 | shell | the window, `app/tauri`: it alone knows every app |
 
-Test fleets stand outside: only tests use them.
+Test fleets stand outside: only tests use them. Git and its CI count as one
+app, `git`, for now: as two, four dependencies between them would be wrong.
 
 ## The gate
 
 What an app is given. All of it is in `app/device/src`, on one handle,
-`Device`, which is cheap to clone.
+`Device`, which is cheap to clone. The aim: nothing an app calls while someone
+is using it ever waits for anything but this device's own disk.
 
-| Given | Core promises | The app must |
-|---|---|---|
-| `hooks::register(name, &service)` | each call comes on a thread of its own; an app that panics or hangs does not hold up the device or the other apps | register once, from `app/tauri/src/services.rs` |
-| `Service::forget` | called at every lock, however it came | end what it runs and drop what it holds outside `memory` before returning; after 10 s (`LOCK_WAIT`) the whole app is ended |
-| the other `Service` hooks: `keep_keys`, `after_unlock`, `after_sync`, `synced`, `shared_changed`, ... | called only within a sitting where they give keys or content; the defaults do nothing | not count on being waited for: 2 s with a person waiting, 10 s behind the window |
-| `device.saves(app)`: `save`, `later`, `grow`, `update`, `record`, `read`, `names`, `remove`, `waiting` (`saves.rs`, `layers-saving.md`) | on this device's disk, sealed, when the call returns (`later` and `grow`: when the outcome is told), locked or not; never waits for a sync, a box or another app; sent to the boxes later; a text typed on another device at the same time is kept beside it, never overwritten | show "saved" only after `Ok`, and the error otherwise; pass the stamp of the text it was typed on; show `Text::others`; names start with `<app>/` or `.commonty/<app>/`, 32 MiB a text |
-| `device.this_sitting()` | the time from an unlock to a lock; `Sitting::now` is false from the first moment of a lock | ask `now` before each step of long work |
-| `device.behind(app, f)` (`sitting.rs`) | a thread for this sitting; not begun while locked | start every thread this way |
-| `sitting.memory(\|t: &mut T\| ..)` | emptied by the lock; work begun before the lock puts nothing back after it | hold everything of a person's there, never in a `static`; do no slow work inside |
-| `with_client`, `get_file`, `view` (`device.rs`) | storage as it was after the last change; never waits for a sync; "locked" while locked | expect a file that is on no reachable box: `get_file` gives up after 15 s |
-| `with_client_mut`, `save_file` | a change to storage; waits at most 5 s for a sync, then says busy | not use them for what a person typed: that is `saves` |
-| the feed: `synced`, `shared_changed`; on the page, `changed(services)` | called when another device or a box changed something | read again; it is a hint, and may come twice or late |
-| a command of its own: `app/tauri/src/commands.rs` | only the app's window can call it | call `device.activity()`, check what it is given, return errors in words a person can read |
+| Given | Core promises | The app must | Can it wait, and on what |
+|---|---|---|---|
+| `hooks::register(name, &service)` | each call comes on a thread of its own | register once, from `app/tauri/src/services.rs` | never |
+| `Service::forget` | called at every lock, however it came | end what it runs and drop what it holds outside `memory` before returning | the lock waits for the app, 10 s at most |
+| the other `Service` hooks: `keep_keys`, `after_unlock`, `synced`, `shared_changed`, ... | called only within a sitting where they give keys or content; the defaults do nothing | not count on being waited for | the device waits for the app, 2 s or 10 s at most |
+| `saves(app)`: `save`, `update`, `remove` (`saves.rs`) | on this device's disk, sealed, when it returns | see Saving | the disk |
+| `later`, `grow` | the same, once the outcome is told | show "saved" only then | never |
+| `read`, `record`, `names`, `waiting` | the newest text, sent or not | show `Text::others` | the disk; `read` of a text that is not on this device: the boxes, 15 s at most |
+| `this_sitting`, `Sitting::now` | the time from an unlock to a lock; false from the first moment of a lock | ask `now` before each step of long work | never |
+| `device.behind(app, f)` (`sitting.rs`) | a thread for this sitting; not begun while locked | start every thread this way | never |
+| `sitting.memory(\|t: &mut T\| ..)` | emptied by the lock; nothing is put back after it | hold everything of a person's there, never in a `static` | only for the app's own other use of the same `T`: do no slow work inside |
+| `with_client`, `read_copy` | storage as it was after the last change | expect "locked" while locked | never by itself; what is read inside may wait for the boxes |
+| `get_file`, `view` | the same, one file's bytes | expect a file that is on no reachable box | the disk; for a file not on this device the boxes, 15 s at most |
+| `plans::read` | a part of a large file, opened where it goes: no copy made, no lock held | ask for parts, not for a film | the disk, or the boxes |
+| `with_client_mut`, `save_file` | a change to storage, on the disk when it returns | not use them for what a person typed: that is `saves` | **another app's change, until it ends**, and a sync for 5 s, then it says busy |
+| `with_client_mut_bg` with `put_reader` | a large file taken in | call it behind the window only | a sync; and **every other change waits for it, for the whole of a film** |
+| on the page, `changed(services)` | called when another device or a box changed something | read again; it may come twice or late | never |
+| a command of its own: `app/tauri/src/commands.rs` | only the app's window can call it | call `device.activity()`, check what it is given, return errors in words a person can read | |
+
+What is in bold is not as it should be. `app/device/tests/gate.rs` measures each
+call beside the same work done directly, with 1 and 8 apps, idle and during a
+sync, and holds the bytes read, written and copied. `--nocapture` prints the
+times.
 
 An app that is a library of `core/`, used by boxes too, holds what it keeps
 of a sitting in a `Held` (`core/held`), and empties it in its `forget`.
 
-`saves` is new: Mail, Pages and the other apps still save in ways of their
-own, and are being moved to it. A new app starts with it.
+`saves` is new: Mail and Pages use it; the other apps still save in ways of
+their own, and are being moved to it. A new app starts with it.
 
 ## Using it
 
-A whole app: it saves what is typed, counts its words behind the window,
-forgets at the lock, and shows what the boxes do not have yet. This is
-`app/device/src/example_app.rs`, which runs with the device's tests; CI
-fails when the page shows anything else.
+A whole app: it saves what is typed, counts its words behind the window, shows
+a draft of Mail's, forgets at the lock, and shows what the boxes do not have
+yet. This is `app/device/src/example_app.rs`, which runs with the device's
+tests; CI fails when the page shows anything else.
 
 ```rust
 use commonty_app_core::lock::Why;
@@ -71,16 +116,19 @@ use commonty_app_device::hooks::{self, Service};
 use commonty_app_device::saves::Stamp;
 use commonty_app_device::sitting::OfSitting;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 const APP: &str = "notes";
 const NOTE: &str = "notes/today";
+const DRAFT: &str = "mail/drafts/1";
 
 /// What Notes holds of a sitting: the device drops it at the lock
 #[derive(Default)]
-struct Counted {
+struct Shown {
     words: Option<usize>,
+    draft: Option<String>,
 }
-impl OfSitting for Counted {
+impl OfSitting for Shown {
     const APP: &'static str = APP;
 }
 
@@ -88,6 +136,12 @@ struct Notes;
 impl Service for Notes {
     // nothing is held outside the device's memory
     fn forget(&self, _: &Device, _ended: u64) {}
+    // Mail's things came from another device: read again when next asked
+    fn synced(&self, device: &Device, services: &BTreeSet<&'static str>) {
+        if let Some(sitting) = device.this_sitting().filter(|_| services.contains("mail")) {
+            let _ = sitting.memory(|s: &mut Shown| s.draft = None);
+        }
+    }
 }
 
 /// Called by app/tauri/src/services.rs before the window starts
@@ -113,13 +167,24 @@ fn notes(device: &Device, action: &Value) -> Result<Value, String> {
             device.behind(APP, move |sitting| {
                 let words = text.split_whitespace().count();
                 // None: locked meanwhile, and nothing is put back
-                let _ = sitting.memory(|c: &mut Counted| c.words = Some(words));
+                let _ = sitting.memory(|s: &mut Shown| s.words = Some(words));
             });
             Ok(json!({ "stamp": stamp.to_string() }))
         }
         Some("words") => {
             let sitting = device.this_sitting().ok_or("locked")?;
-            Ok(json!(sitting.memory(|c: &mut Counted| c.words).ok_or("locked")?))
+            Ok(json!(sitting.memory(|s: &mut Shown| s.words).ok_or("locked")?))
+        }
+        // another app's thing, asked for in that app's name, and where it opens
+        Some("draft") => {
+            let sitting = device.this_sitting().ok_or("locked")?;
+            let mut text = sitting.memory(|s: &mut Shown| s.draft.clone()).ok_or("locked")?;
+            if text.is_none() {
+                // read with no memory held, then kept for this sitting
+                text = device.saves("mail").read(DRAFT)?.map(|t| String::from_utf8_lossy(&t.bytes).into_owned());
+                sitting.memory(|s: &mut Shown| s.draft = text.clone()).ok_or("locked")?;
+            }
+            Ok(json!({ "text": text, "link": { "screen": "mail", "params": { "draft": DRAFT } } }))
         }
         // locked too, without the names then
         Some("waiting") => Ok(json!(saves.waiting().iter().map(|w| json!({ "name": w.name, "bytes": w.bytes })).collect::<Vec<_>>())),
@@ -162,6 +227,36 @@ typing, keep the stamp it returns for the next call, and leave the text in
 the field, with the error beside it, when the call fails. Call it at once when
 the screen is left.
 
+## Saving
+
+An app saves through `device.saves("<app>")`, and keeps no journal, queue or
+draft file of its own. Which call, what each promises, conflicts and limits:
+[layers-saving.md](layers-saving.md).
+
+## Connecting apps
+
+Apps connect through core, never by using each other's crates. `Notes` above
+does all three with a draft of Mail's:
+
+- **Read.** Every app can read every file of the account by its name:
+  `device.saves("mail").read(name)` for a text, sent or not, `get_file` for
+  another file, `with_client(|c| c.list())` for the names. How an app writes a
+  file belongs to that app: put the type both read into a crate of `core/`.
+- **Link.** Give the page a screen and its parameters; it calls
+  `go(screen, params)` (`app/web/app.js`). An app turned off shows Home.
+- **React.** `Service::synced(device, services)` names the apps whose files a
+  sync brought; on the page, `changed(services)`.
+
+Three things are awkward today. The smallest call that would end each:
+
+- Nothing tells an app what another changed on this same device. The calls that
+  change a file (`save`, `save_file`, `with_client_mut`) would end with the same
+  `hooks::synced(device, services_of(name))` that a sync ends with.
+- `services_of` (`reads.rs`) knows the folders of Mail, Photos, Movies and Git;
+  any other is "files". It would give the name's first folder.
+- What parameters a screen takes is written nowhere. `link(name)`, one function
+  a screen exports, would say which screen and parameters open a file.
+
 ## Adding an app or a crate
 
 1. The crate: `app/<name>` for the app on the device, `core/<name>/...` for
@@ -195,26 +290,17 @@ drawn, and only get shorter. If nothing above fits, ask David.
 
 ## What the wall does not do today
 
-The checks above read source and manifests. They stop mistakes, not an app
-that means harm.
+Beside what the first table calls not covered:
 
-- **One process.** Every app runs inside the window's process, with all its
-  rights. An app that crashes it (a stack overflow, a fault in a C library,
-  memory used up) or keeps every core busy takes the others and the device
-  with it. A panic does not, in a hook or in `behind`.
-- **The handle is not narrowed.** Any app can call all of `Device`: read,
-  change and delete any file of the account, and lock it. `saves` refuses
-  names outside the folder it is asked for, but an app can ask for another
-  app's.
-- **The disk and the network are open.** An app can read and write the
-  person's files and connect anywhere.
-- **One page.** All screens are one web page: the script of one can change
-  another's and call every app's command.
-- **The checks can be passed by.** Threads and statics are found by how they
-  are usually written: one started by a library, or a `thread_local!`, is
-  not seen.
+- **One process.** Every app runs inside the window's process. One that crashes
+  it (a stack overflow, a fault in a C library, memory used up) or keeps every
+  core busy takes the others and the device with it.
+- **The handle is not narrowed.** Any app can call all of `Device`, and read,
+  change and delete any file of the account. That is meant: see Connecting apps.
+- **The checks read source.** Threads and statics are found by how they are
+  usually written: one started by a library, or a `thread_local!`, is not seen.
 - **What is still wrong** would be listed, each with what ends it: 0 dependencies
   (`STILL_WRONG`); and the threads and statics in `THREADS` and `KEEPS` are, a
-  few of which outlive a lock. Those two look at the apps' crates and the
-  window only: a thread or a static in a crate of core is not seen, the
-  cache of pictures and the running of ffmpeg among them.
+  few of which outlive a lock. Those two look at the apps' crates, the window,
+  and the two crates of core that run ffmpeg and keep pictures in the window; a
+  thread or a static in another crate of core is not seen.

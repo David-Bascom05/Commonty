@@ -120,6 +120,9 @@ def now():
 
 
 WINDOW = "app/tauri"
+# crates of core that run in the window's process with a person's pictures and
+# films, moved there from Photos and Movies: looked at as those are
+WATCHED = ("core/storage/ffmpeg", "core/storage/media")
 # every way a thread, or a task that outlives its caller, is started
 # (thread::scope ends with its caller)
 STARTS = re.compile(r"thread::spawn\b|thread::Builder\b|\bspawn_blocking\b|async_runtime::spawn\b|tokio::spawn\b|task::spawn\b"
@@ -163,14 +166,14 @@ CLIENT = re.compile(r"\.with_client_(?:mut|mut_bg|lent|away)\b|\.with_shared(?:_
 
 
 def in_window(ships, layer_of=layer):
-    """The apps' crates that run in the app's process, and the window's"""
+    """The apps' crates that run in the app's process, the window's, and WATCHED"""
     seen, todo = set(), [WINDOW]
     while todo:
         d = todo.pop()
         if d not in seen:
             seen.add(d)
             todo += ships.get(d, [])
-    return sorted(d for d in seen if ORDER.get(layer_of(d), APP) >= APP)
+    return sorted(d for d in seen if ORDER.get(layer_of(d), APP) >= APP or d in WATCHED)
 
 
 def sources(see, root=units.ROOT, dirs=None):
