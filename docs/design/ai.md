@@ -1248,14 +1248,37 @@ Built (first pull request):
   OpenAI-compatible endpoint on the loopback (Linux first), each request's
   user checked with the kernel.
 
+Built beyond the first pull request (pieces of the second and third, in
+their crates, tested, not yet wired into the app):
+
+- `core/ai/core`: the connector library as data (only what works is
+  listed; a choice never widens an entry's limit); `keep` (a saved file
+  that cannot be read is never an empty one, nothing is written over it,
+  copies from two devices merge, a removed provider key stays removed);
+  search results from a box as untrusted data and "Check this source";
+  the `ai` service's requests as one bounded set, with answering a
+  session's asks refused to programs.
+- `core/ai/box`: the queue (classes, fairness, abuse limits, the owner's
+  cap, slot pinning), the fixed request shape, the owner's sharing file
+  (none shares all, an unreadable one shares nothing), judging a probe.
+- `core/ai/agent`: the loop with the rules judging every call at the
+  agent's edge, pause and resume for unattended asks, queued asks (answered
+  once, silence is a refusal, notifications name nothing), the session
+  folder with Read and Edit (links out of it reach nothing), shell command
+  judging, the Run and Net tools, tool sets as one toolbox.
+- `core/ai/sdk`: Python and JavaScript clients over the agent socket's
+  frames, with no key to paste.
+
 Not yet:
 
 - Models on this device and the member's other devices: they wait for
   Dictation's linked llama.cpp and `commonty/ai/1`; until then a chat runs
   with a provider key.
-- Boxes, the search service, allowance tokens and the controller's part
-  (the second pull request); the agent, its sandboxes and the SDK (the
-  third).
+- Boxes as running services (the front over the transport,
+  `os/services/ai`, model download), the search box itself, allowance
+  tokens and the controller's part (the second pull request); the agent's
+  `ai` service on the socket, its OS sandboxes, cloud sessions,
+  `commonty code` and the Rust SDK (the third).
 - Voice: hearing and the neural voice come with Dictation's runtime.
 - Connectors to other apps (MCP), running code, making images and skills:
   not built, and not shown anywhere in the app until each works.
