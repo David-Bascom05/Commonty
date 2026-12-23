@@ -48,6 +48,10 @@ pub struct Workspace {
     /// the person's own file: subscriptions, inbox, settings (notify.rs)
     pub personal: crate::notify::Personal,
     pub personal_file: Box<dyn crate::notify::PersonalFile>,
+    /// the file could not be read: it is left as it is, never written over
+    pub(crate) personal_unread: bool,
+    /// a change the file has not taken yet
+    pub(crate) personal_unsaved: bool,
     pub(crate) seen: HashMap<String, crate::notify::Seen>,
     /// preview notes this device's changes call for, for the feed to seal
     pub outbox: Vec<crate::notify::Preview>,
@@ -77,7 +81,7 @@ impl Workspace {
         Workspace {
             me: me.into(), device: device.into(), teams: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None),
             git: Arc::new(crate::links::NoGit), library: Arc::new(crate::links::NoLibrary), personal: Default::default(),
-            personal_file: Box::new(crate::notify::MemoryFile::default()), seen: HashMap::new(), outbox: vec![],
+            personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), outbox: vec![],
         }
     }
 

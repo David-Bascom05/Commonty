@@ -162,7 +162,7 @@ fn subscriptions_private() {
         assert!(!records.contains(word), "{word} in the team's records");
     }
     // it is all in bob's own file, which reads back whole
-    let file = p.bob.personal_file.load().expect("saved");
+    let file = p.bob.personal_file.load().expect("readable").expect("saved");
     let back = Personal::from_bytes(&file).unwrap();
     assert!(back.subscribed(&a));
     assert!(back.state[&n].read);

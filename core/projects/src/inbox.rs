@@ -32,21 +32,21 @@ impl Workspace {
                 for id in ids {
                     self.personal.state.entry(id).or_default().read = true;
                 }
-                self.save_personal();
+                self.save_personal()?;
                 Ok(self.inbox(now, false))
             }
             "subscribe" => {
                 let id = s(a, "issue");
                 self.find(&id)?;
                 self.personal.set_sub(&id, on(a), now);
-                self.save_personal();
+                self.save_personal()?;
                 Ok(json!({ "subscribed": self.personal.subscribed(&id) }))
             }
             "subscribeProject" => {
                 let id = s(a, "project");
                 self.project_at(&id)?;
                 self.personal.set_project_sub(&id, on(a), now);
-                self.save_personal();
+                self.save_personal()?;
                 Ok(json!({}))
             }
             "mute" => self.mute(a, now),
@@ -55,7 +55,7 @@ impl Workspace {
                 let reach: Reach = serde_json::from_value(a.get("reach").cloned().unwrap_or(Value::Null)).map_err(|_| "off, inbox or popup")?;
                 self.personal.settings.reach.insert(kind, reach);
                 self.personal.settings.at = now;
-                self.save_personal();
+                self.save_personal()?;
                 Ok(self.notify_settings())
             }
             "notifySettings" => Ok(self.notify_settings()),
@@ -115,17 +115,49 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn save_personal(&mut self) {
+    /// Written to where the file is kept; Err (and nothing shown as saved)
+    /// when it could not be, or when the file on hand could not be read and
+    /// so must not be written over. A change that could not be written is
+    /// tried again at the next notice
+    pub(crate) fn save_personal(&mut self) -> Result<(), String> {
+        if self.personal_unread {
+            return Err("your notification file could not be read, so it is left as it is".into());
+        }
         let b = self.personal.to_bytes();
-        self.personal_file.save(b);
+        match self.personal_file.save(b) {
+            Ok(()) => {
+                self.personal_unsaved = false;
+                Ok(())
+            }
+            Err(e) => {
+                self.personal_unsaved = true;
+                Err(e)
+            }
+        }
     }
 
     /// The person's file read back from where it is kept
     pub fn load_personal(&mut self) -> Result<(), String> {
-        if let Some(b) = self.personal_file.load() {
-            self.personal = crate::notify::Personal::from_bytes(&b)?;
+        let read = self.personal_file.load().and_then(|b| match b {
+            Some(b) => crate::notify::Personal::from_bytes(&b).map(Some),
+            None => Ok(None),
+        });
+        match read {
+            Ok(Some(p)) => {
+                self.personal = p;
+                self.personal_unread = false;
+                Ok(())
+            }
+            Ok(None) => {
+                self.personal_unread = false;
+                Ok(())
+            }
+            Err(e) => {
+                // never taken as empty and written over
+                self.personal_unread = true;
+                Err(e)
+            }
         }
-        Ok(())
     }
 
     fn project_at(&self, id: &str) -> Result<usize, String> {
@@ -143,8 +175,8 @@ impl Workspace {
             crate::notify::scan(&e.team, &me, seen, &mut self.personal);
             changed |= self.personal.inbox.len() != before || self.personal.subs.len() != subs;
         }
-        if changed {
-            self.save_personal();
+        if changed || self.personal_unsaved {
+            let _ = self.save_personal();
         }
     }
 
@@ -234,7 +266,7 @@ impl Workspace {
                 _ => return Err("read, unread, archive, unarchive, snooze or unsnooze".into()),
             }
         }
-        self.save_personal();
+        self.save_personal()?;
         Ok(self.inbox(now, a.get("archived").and_then(|x| x.as_bool()).unwrap_or(false)))
     }
 
@@ -265,7 +297,7 @@ impl Workspace {
             }
         }
         st.at = now;
-        self.save_personal();
+        self.save_personal()?;
         Ok(self.notify_settings())
     }
 

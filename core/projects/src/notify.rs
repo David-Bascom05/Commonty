@@ -279,19 +279,24 @@ impl Personal {
 /// Where the personal file is kept: a sealed file in personal storage, once
 /// the store is on Pages' engine; in memory until then
 pub trait PersonalFile: Send {
-    fn load(&self) -> Option<Vec<u8>>;
-    fn save(&mut self, bytes: Vec<u8>);
+    /// Ok(None): there is no file yet. A file that could not be read is an
+    /// Err, never None: it is not taken as empty and written over
+    fn load(&self) -> Result<Option<Vec<u8>>, String>;
+    /// Ok only once the bytes are where they are kept (on the disk): nothing
+    /// is shown as saved before that
+    fn save(&mut self, bytes: Vec<u8>) -> Result<(), String>;
 }
 
 #[derive(Default)]
 pub struct MemoryFile(pub Option<Vec<u8>>);
 
 impl PersonalFile for MemoryFile {
-    fn load(&self) -> Option<Vec<u8>> {
-        self.0.clone()
+    fn load(&self) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.0.clone())
     }
-    fn save(&mut self, bytes: Vec<u8>) {
+    fn save(&mut self, bytes: Vec<u8>) -> Result<(), String> {
         self.0 = Some(bytes);
+        Ok(())
     }
 }
 

@@ -484,8 +484,8 @@ crate::notify: pub const MAX_NOTES: usize
 crate::notify: pub fn previews(team: &Team, changes: &[Change], writer: &str, label: &dyn Fn(&crate::model::Issue) -> String) -> Vec<Preview>
 crate::notify: pub fn scan(team: &Team, me: &str, seen: &mut Seen, p: &mut Personal) -> Vec<Note>
 crate::notify: pub trait PersonalFile: Send
-crate::notify: pub trait PersonalFile: Send :: fn load(&self) -> Option<Vec<u8>>
-crate::notify: pub trait PersonalFile: Send :: fn save(&mut self, bytes: Vec<u8>)
+crate::notify: pub trait PersonalFile: Send :: fn load(&self) -> Result<Option<Vec<u8>>, String>
+crate::notify: pub trait PersonalFile: Send :: fn save(&mut self, bytes: Vec<u8>) -> Result<(), String>
 crate::numbers: #[derive(Debug, Clone, Default, Serialize, Deserialize)] pub struct Keeper
 crate::numbers: #[derive(Debug, Clone, Default, Serialize, Deserialize)] pub struct Keeper :: pub blocks: Vec<Block>
 crate::numbers: #[derive(Debug, Clone, Default, Serialize, Deserialize)] pub struct Keeper :: pub used: BTreeSet<u64>
