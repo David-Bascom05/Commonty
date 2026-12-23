@@ -43,6 +43,8 @@ pub fn agreement(a: &[String], b: &[String]) -> usize {
 pub struct Committer {
     committed: Vec<String>,
     previous: Vec<String>,
+    /// for each place after `committed`: in how many translations it had a word
+    seen: Vec<usize>,
 }
 
 impl Committer {
@@ -56,11 +58,15 @@ impl Committer {
     pub fn offer(&mut self, policy: Policy, hypothesis: &str, source_units: usize, sure_units: usize, last: bool) -> String {
         let units = text::units(hypothesis);
         let have = self.committed.len();
+        self.seen.resize(units.len().saturating_sub(have), 0);
+        self.seen.iter_mut().for_each(|n| *n += 1);
+        // waiting on past the third made the slowest tenth late
+        let waited = have + self.seen.iter().take_while(|n| **n >= 3).count();
         let upto = if last {
             units.len()
         } else {
             match policy {
-                Policy::Agree => agreement(&units, &self.previous),
+                Policy::Agree => agreement(&units, &self.previous).max(waited),
                 Policy::Sure => agreement(&units, &self.previous).max(sure_units),
                 Policy::Hold(n) => units.len().saturating_sub(n),
                 Policy::WaitK(k) => units.len().min(source_units.saturating_sub(k)),
@@ -70,6 +76,7 @@ impl Committer {
         let new: String = units.get(have..upto).map(|u| u.concat()).unwrap_or_default();
         if upto > have && upto <= units.len() {
             self.committed.extend_from_slice(&units[have..upto]);
+            self.seen.drain(..upto - have);
         }
         self.previous = units;
         new
