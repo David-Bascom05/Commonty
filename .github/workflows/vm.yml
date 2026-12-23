@@ -19,6 +19,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # our own build cache's address, asked first and briefly
+  # (docs/design/build-cache.md); empty, as until it is set, GitHub's copies
+  COMMONTY_CACHE: ${{ vars.COMMONTY_CACHE }}
+
 # a queue branch built again replaces its older run; no other run waits for one
 concurrency:
   group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}

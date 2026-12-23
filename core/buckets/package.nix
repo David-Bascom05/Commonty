@@ -7,6 +7,8 @@
   forBox ? false,
   # the command-line client, commonty-s3
   forCli ? false,
+  # the box's program that keeps a bucket of its own (os/services/build-cache)
+  forCache ? false,
 }:
 let
   rust = import ../rust.nix { inherit pkgs lib; };
@@ -36,6 +38,8 @@ if runTests then
   ]
 else if forBox then
   members.commonty-buckets-files.build.overrideAttrs { meta.mainProgram = "commonty-bucket-box"; }
+else if forCache then
+  members.commonty-buckets.build.overrideAttrs { meta.mainProgram = "commonty-s3-box"; }
 else if forCli then
   members.commonty-buckets.build.overrideAttrs { meta.mainProgram = "commonty-s3"; }
 else
