@@ -30,6 +30,8 @@ use commonty_storage::keys::{DeviceKey, FileDeviceKey, KeySigner, Keys};
 use commonty_storage_net::remote::{parse_spec, RemoteStore};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
+use commonty_app_core::lock::Why;
 use zeroize::Zeroizing;
 
 /// a replaced recovery key's users-service step, kept until the service takes it
@@ -79,6 +81,11 @@ pub enum Pending {
 pub const USERS_LOG_FILE: &str = "users-log.jsonl";
 
 const USERS_PENDING: &str = "users-pending.json";
+
+// asking the users service again after an unlock it did not answer: soon, then
+// half as often each time (each try is a request: cloudflare-budget.md)
+const ASK_AGAIN_FIRST: Duration = Duration::from_secs(2);
+const ASK_AGAIN_MOST: Duration = Duration::from_secs(5 * 60);
 
 fn read_pending_steps(dir: &Path) -> Vec<commonty_accounts_worker::wire::Signed> {
     std::fs::read(dir.join(USERS_PENDING)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
@@ -258,7 +265,7 @@ impl Device {
     /// no more than its declared storage
     pub(crate) fn declared(&self) -> Option<commonty_accounts_worker::declared::Declared> {
         let account = self.bound()?.key()?;
-        let st = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let st = self.last_known()?;
         if st.declared.declared_ever(&account) && st.declared.of(&account).is_none() {
             // ended: nothing more, as a removed account
             return None;
@@ -266,11 +273,20 @@ impl Device {
         st.declared.of(&account).cloned()
     }
 
+    /// The users log as last checked: this run's, else the one kept on this
+    /// device (offline is a normal state: a question that failed or has not
+    /// been answered yet never reads as \"there is none\"). For showing;
+    /// what decides something asks `fresh_state`
+    fn last_known(&self) -> Option<State> {
+        let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        seen.or_else(|| self.users().ok().map(|u| u.display_state().0))
+    }
+
     /// The account as the checked log last showed it, for the window
     pub fn account_view(&self) -> Option<AccountView> {
         let b = self.bound().filter(|b| !b.joining)?;
         let account = b.key()?;
-        let st = self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+        let st = self.last_known()?;
         let i = rules::find(&st.signin, &account)?;
         let me = self
             .with_client(|c| Ok(c.device_key().public()))
@@ -732,6 +748,48 @@ impl Device {
             }
         }
         Ok(())
+    }
+
+    /// How many reads the users service has answered: taken before an
+    /// unlock, for `confirm_standing`
+    pub fn users_answered(&self) -> u64 {
+        self.users().map(|u| u.answered()).unwrap_or(0)
+    }
+
+    /// Behind an unlock: the users service asked again, after a wait that
+    /// doubles, until it has answered since `before` or this sitting ends. A
+    /// device it then says was removed locks. True once it answered, when the
+    /// window is to read the account again
+    pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool {
+        if self.bound().is_none_or(|b| b.joining) {
+            return false;
+        }
+        let Some(sitting) = self.session() else {
+            return false;
+        };
+        let mut wait = ASK_AGAIN_FIRST;
+        loop {
+            pause(wait);
+            if self.session() != Some(sitting) {
+                return false;
+            }
+            // the unlock's own question, or a sync's, answered meanwhile
+            if self.users_answered() > before {
+                return true;
+            }
+            if let Ok(key) = self.with_client(|c| Ok(c.device_key())) {
+                if let Err(e) = self.check_standing(key.as_ref()) {
+                    eprintln!("{e}");
+                    self.lock(Why::Asked);
+                    return false;
+                }
+                if self.users_answered() > before {
+                    self.content_allowed_again();
+                    return true;
+                }
+            }
+            wait = (wait * 2).min(ASK_AGAIN_MOST);
+        }
     }
 
     /// A removal of a vouched way asked by the recovery key or an unvouched
@@ -2071,18 +2129,11 @@ impl Device {
 
     /// what a box does for this account: its hold's mail kept in the
     /// account's space on the box at `dir`
-    pub fn test_box_fetch(&self, dir: &Path) -> usize {
+    /// A box of the test's own key takes this member's mail into `dir`, as
+    /// the device's own key does in `test_box_fetch`
+    pub fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String> {
         let account = self.bound().and_then(|b| b.key()).unwrap();
-        let (owner, key) = self.with_client(|c| Ok((c.owner(), c.device_key()))).unwrap();
-        struct K(Arc<dyn DeviceKey>);
-        impl KeySigner for K {
-            fn public(&self) -> Key {
-                self.0.public()
-            }
-            fn sign(&self, m: &[u8]) -> [u8; 64] {
-                self.0.sign(m)
-            }
-        }
+        let owner = self.with_client(|c| Ok(c.owner())).unwrap();
         // a box keeps each owner's blobs under o/<owner>/; this test's boxes
         // are folders the devices use as that owner's space directly
         struct Space(DirStore, String);
@@ -2110,11 +2161,23 @@ impl Device {
                 self.0.free()
             }
         }
-        let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), Box::new(K(key)));
+        let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), box_key);
         let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));
-        commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None)
-            .unwrap()
-            .stored
+        commonty_mail_box::round(&hold, &hex::encode(account), &hex::encode(owner), &store, None).map(|r| r.stored)
+    }
+
+    pub fn test_box_fetch(&self, dir: &Path) -> usize {
+        let key = self.with_client(|c| Ok(c.device_key())).unwrap();
+        struct K(Arc<dyn DeviceKey>);
+        impl KeySigner for K {
+            fn public(&self) -> Key {
+                self.0.public()
+            }
+            fn sign(&self, m: &[u8]) -> [u8; 64] {
+                self.0.sign(m)
+            }
+        }
+        self.test_box_fetch_as(dir, Box::new(K(key))).unwrap()
     }
 }
 

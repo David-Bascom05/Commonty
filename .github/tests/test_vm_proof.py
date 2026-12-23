@@ -1,12 +1,14 @@
-"""vm.yml's gate on a proven tree, and the order its tests start in.
+"""vm.yml's gate, and the order its tests start in.
 
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
 """
 
 import importlib.util
+import json
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -26,40 +28,36 @@ def gate_script():
 
 
 class Gate(unittest.TestCase):
-    def gate(self, **env):
-        base = {"CHANGES": "success", "NEEDED": "true", "PROVEN": "false", "BASE_PROVEN": "false",
-                "TREE": "t" * 40, "MAIN": "false", "LIST": "success", "VM": "success"}
+    def gate(self, passed=("a", "b"), **env):
+        base = {"CHANGES": "success", "NEEDED": "true", "VM": "success", "TOTAL": '["a","b"]',
+                "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
         with tempfile.TemporaryDirectory() as d:
-            out = os.path.join(d, "out")
-            open(out, "w").close()
+            gh = pathlib.Path(d, "gh")
+            gh.write_text("#!/bin/sh\nprintf '%s' \"$PASSED\"\n")
+            gh.chmod(0o755)
             r = subprocess.run(["bash", "-e", "-c", gate_script()], capture_output=True, text=True,
-                               env={**os.environ, **base, **env, "GITHUB_OUTPUT": out, "RUNNER_TEMP": d})
-            proved = "prove=true" in open(out).read()
-        return r.returncode == 0, proved
+                               env={**os.environ, **base, "PASSED": "".join(f"vm ({c})\n" for c in passed), **env,
+                                    "PATH": f"{d}{os.pathsep}{os.environ['PATH']}"})
+        return r.returncode == 0
 
-    def test_main_on_a_proven_tree_passes_without_running_and_proves_nothing_new(self):
-        self.assertEqual(self.gate(MAIN="true", PROVEN="true", VM="skipped"), (True, False))
+    def test_every_test_needs_a_job_that_passed(self):
+        self.assertTrue(self.gate())
+        self.assertFalse(self.gate(passed=("a",)))
+        self.assertFalse(self.gate(passed=()))
+        # a name is the whole of it
+        self.assertFalse(self.gate(passed=("a", "bb")))
+        for result in ("failure", "cancelled", "skipped"):
+            self.assertFalse(self.gate(VM=result), result)
 
-    def test_a_merge_the_queue_did_not_test_runs_everything_on_main(self):
-        self.assertEqual(self.gate(MAIN="true", PROVEN="false", VM="skipped")[0], False)
-        self.assertEqual(self.gate(MAIN="true", PROVEN="false", VM="success"), (True, True))
-        self.assertEqual(self.gate(MAIN="true", PROVEN="false", VM="failure")[0], False)
+    def test_no_list_is_no_pass(self):
+        for total in ("", "[]", "nonsense"):
+            self.assertFalse(self.gate(TOTAL=total), total)
 
-    def test_only_main_may_pass_on_a_proof(self):
-        self.assertEqual(self.gate(MAIN="false", PROVEN="true", VM="skipped")[0], False)
-
-    def test_the_queue_proves_what_it_ran(self):
-        self.assertEqual(self.gate(), (True, True))
-        self.assertEqual(self.gate(VM="failure")[0], False)
-        self.assertEqual(self.gate(VM="cancelled")[0], False)
-        self.assertEqual(self.gate(LIST="failure", VM="skipped")[0], False)
-
-    def test_a_change_no_vm_test_reads_proves_its_tree_only_on_a_proven_base(self):
-        self.assertEqual(self.gate(NEEDED="false", LIST="skipped", VM="skipped"), (True, False))
-        self.assertEqual(self.gate(NEEDED="false", LIST="skipped", VM="skipped", BASE_PROVEN="true"), (True, True))
+    def test_a_change_no_vm_test_reads(self):
+        self.assertTrue(self.gate(NEEDED="false", VM="skipped", passed=(), TOTAL=""))
 
     def test_a_failed_changes_job_fails(self):
-        self.assertEqual(self.gate(CHANGES="failure")[0], False)
+        self.assertFalse(self.gate(CHANGES="failure"))
 
 
 class Order(unittest.TestCase):
@@ -76,6 +74,20 @@ class Order(unittest.TestCase):
 
     def test_no_times_keeps_the_order(self):
         self.assertEqual(self.m.order(["x", "a", "m"], {}), ["x", "a", "m"])
+
+    def test_every_vm_test_once_in_the_file_s_order(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_"))}
+        out = dict(line.split("=", 1) for line in subprocess.run(
+            [sys.executable, "-I", str(GITHUB / "vm-order.py")], capture_output=True, text=True, env=env,
+            check=True).stdout.splitlines())
+        checks, windows = json.loads(out["checks"]), json.loads(out["windows"])
+        read = self.m.checks((GITHUB.parent / "tests/default.nix").read_text())
+        self.assertEqual(sorted(checks + windows), sorted(n for n, vm in read.items() if vm))
+        self.assertEqual(len(set(checks)), len(checks))
+        times = json.loads((GITHUB / "vm-times.json").read_text())
+        self.assertEqual(checks, self.m.order(sorted(checks, key=list(read).index), times))
+        # a name that is no test any more goes from the file
+        self.assertLessEqual(set(times), set(checks))
 
 
 if __name__ == "__main__":

@@ -42,10 +42,22 @@ pub trait Service: Sync + Send {
     }
     /// The account's boxes changed (one added, removed or settled)
     fn boxes_changed(&self) {}
+    /// The account's boxes as this device has them, after a sync and after
+    /// a removal: each one's key, when it was last added or removed, and
+    /// whether it is removed
+    fn boxes_known(&self, _device: &Device, _boxes: &[BoxSeen]) {}
     /// A newer version of the app ready to install, by its number
     fn update_ready(&self) -> Option<String> {
         None
     }
+}
+
+/// One of the account's boxes, as `Service::boxes_known` hears of it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxSeen {
+    pub key: [u8; 32],
+    pub at: u64,
+    pub removed: bool,
 }
 
 static SERVICES: RwLock<Vec<(&'static str, &'static dyn Service)>> = RwLock::new(Vec::new());
@@ -103,6 +115,10 @@ pub fn take_in_mail(device: &Device) -> Result<(), String> {
 
 pub fn boxes_changed() {
     services().into_iter().for_each(|(_, s)| s.boxes_changed());
+}
+
+pub fn boxes_known(device: &Device, boxes: &[BoxSeen]) {
+    services().into_iter().for_each(|(_, s)| s.boxes_known(device, boxes));
 }
 
 pub fn update_ready() -> Option<String> {

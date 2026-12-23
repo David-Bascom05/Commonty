@@ -28,6 +28,8 @@ pub trait Shell: Send + Sync + 'static {
     fn periodic(&self) -> bool {
         true
     }
+    /// The account's state, known only after the unlock answered
+    fn account(&self) {}
     /// Once every tick, for what only the app's window does
     fn ticked(&self) {}
     fn online(&self, _offline: bool) {}
@@ -80,7 +82,15 @@ pub fn unlock(shell: &Arc<dyn Shell>, pin: Option<&str>) -> Result<(), String> {
         });
         rx.recv_timeout(STANDING_WAIT).unwrap_or(Ok(()))
     };
+    let before = shell.device().users_answered();
     shell.device().unlock_now(pin, &standing)?;
+    // not answered yet: asked again, and the window told once it is
+    let s = shell.clone();
+    std::thread::spawn(move || {
+        if s.device().confirm_standing(before, &std::thread::sleep) {
+            s.account();
+        }
+    });
     // the boxes, behind Home
     let s = shell.clone();
     std::thread::spawn(move || s.device().after_unlock());

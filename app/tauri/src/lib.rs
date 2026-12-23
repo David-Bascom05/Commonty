@@ -211,6 +211,9 @@ impl commonty_app_device::run::Shell for AppShell {
             }
         }
     }
+    fn account(&self) {
+        tell::account(&self.0);
+    }
     fn online(&self, offline: bool) {
         tell::online(&self.0, offline);
     }

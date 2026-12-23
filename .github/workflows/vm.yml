@@ -6,9 +6,9 @@ name: vm
 # checks (.github/queue.py); every other run keeps GitHub's own name
 run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
 
+# No run on main and none at night (David, 2026-12-22): the merge queue's run
+# and a run by hand are all there is
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       base:
@@ -19,186 +19,86 @@ on:
 permissions:
   contents: read
 
-# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main and
-# dispatches each keep their own run to the end
+# A merge queue branch built again (queue/<n>) replaces its older run. Every
+# other dispatch keeps its own run to the end
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
-  # whether the change reaches a VM test (.github/changes.py): the notes, the
-  # proofs and the other workflows do not; main runs everything
+  # in seconds and without nix, so a test starts within a minute: whether the
+  # change reaches a VM test at all (.github/changes.py: the notes, the proofs
+  # and the other workflows do not), the tests' names, read from the source,
+  # and what to compare with. The workflows' own tests run once a queue run,
+  # in os.yml
   changes:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      # the artifacts and runs behind a proof (.github/proven.py)
-      actions: read
     outputs:
       vm: ${{ steps.changes.outputs.vm }}
-      tree: ${{ steps.proven.outputs.tree }}
-      proven: ${{ steps.proven.outputs.proven }}
-      base_proven: ${{ steps.proven.outputs.base_proven }}
+      base: ${{ steps.list.outputs.base }}
+      checks: ${{ steps.list.outputs.checks }}
+      windows: ${{ steps.list.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      # the workflows' own rules and the merge queue's logic, on every run:
-      # cheap, and a change to any workflow is checked here whatever the VM
-      # tests need
-      - name: The workflows
-        run: python3 -m unittest discover -s .github/tests -p 'test_*.py'
-      - name: The merge queue
-        run: bash tests/ci/queue.sh
       - id: changes
         env:
           BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
           CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
           HEAD: ${{ github.sha }}
         run: python3 -B .github/changes.py "$BASE" "$HEAD"
-      # Main does not run again what the merge queue just passed: a tree
-      # proven for the VM tests (a proven-vm-<tree>-vm artifact from vm.yml's
-      # own successful run on main or the queue's dispatch of that very
-      # tree, .github/proven.py) is not tested again on main. A merge the queue
-      # did not test has no proof, and main runs everything. A queue run
-      # whose change no VM test reads proves its tree only when the main it
-      # is built on was proven
-      - id: proven
-        env:
-          GH_TOKEN: ${{ github.token }}
-          # a push to main, or the queue's dispatch on main after merging (a
-          # base); a dispatch by hand on main runs everything
-          MAIN: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.base != '') }}
-          QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
-          NEEDED: ${{ steps.changes.outputs.vm }}
-          BASE: ${{ inputs.base }}
-        run: |
-          tree=$(git rev-parse 'HEAD^{tree}')
-          proven=false base_proven=false
-          if [ "$MAIN" = true ]; then
-            proven=$(python3 .github/proven.py "$tree" vm vm)
-          elif [ "$QUEUE" = true ] && [ "$NEEDED" != true ]; then
-            base_proven=$(python3 .github/proven.py "$(git rev-parse "$BASE^{tree}")" vm vm)
-          fi
-          echo "tree $tree: proven $proven, its base proven $base_proven"
-          { echo "tree=$tree"; echo "proven=$proven"; echo "base_proven=$base_proven"; } >> "$GITHUB_OUTPUT"
-
-  list:
-    needs: changes
-    if: needs.changes.outputs.vm == 'true'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      # the last runs' times, for the order (.github/vm-order.py)
-      actions: read
-    outputs:
-      checks: ${{ steps.list.outputs.checks }}
-      windows: ${{ steps.list.outputs.windows }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # base: main's head, for a queue run of a change whose .github is
+      # main's. Empty, and every test runs, for anything else
       - id: list
-        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
         run: |
           set -euo pipefail
-          # a NixOS test has a driver; nothing else of a check is evaluated
-          # (a name can fail to evaluate where the attribute set does not)
-          checks=$(nix eval --json .#checks.x86_64-linux --apply \
-            'cs: builtins.filter (n: cs.${n} ? driverInteractive) (builtins.attrNames cs)')
-          echo "$checks" | jq -r '.[]'
-          [ "$(echo "$checks" | jq length)" -gt 0 ] || { echo "::error::no VM tests found"; exit 1; }
-          # the Windows guest tests run in vm-windows, outside vm-required,
-          # until their guest no longer hangs in its firmware on GitHub's
-          # Xeon 6975P-C runners (docs/design/repository-ci.md, VM tests)
-          windows=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows"))]')
-          checks=$(echo "$checks" | jq -c '[.[] | select(startswith("ci-vm-windows") | not)]')
-          [ "$(echo "$windows" | jq length)" -gt 0 ] || { echo "::error::no Windows VM tests found"; exit 1; }
-          # the longest first, so the slowest never starts last
-          checks=$(GH_TOKEN="$GH_TOKEN" python3 .github/vm-order.py "$checks")
-          echo "checks=$checks" >> "$GITHUB_OUTPUT"
-          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          base=""
+          if [ "$QUEUE" = true ]; then
+            git fetch -q origin main
+            if git diff --quiet origin/main HEAD -- .github; then
+              base=$(git rev-parse origin/main)
+            else
+              echo "this change's .github is not main's: every test runs"
+            fi
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          python3 -B .github/vm-order.py | tee -a "$GITHUB_OUTPUT"
 
+  # one job a test, at once, the longest first. Each evaluates its own test at
+  # main's head and at the change: the same drv ends green without a build
   vm:
-    needs: [changes, list]
-    # main does not test again what the merge queue proved on this very tree
-    if: needs.changes.outputs.proven != 'true'
+    name: vm (${{ matrix.check }})
+    needs: changes
+    if: needs.changes.outputs.vm == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      # ten at a time of the account's twenty jobs (the most seen at once in
-      # the run history, 2026-12-21/22): one queue run's app, os, proofs and
-      # storage jobs and main's beside it keep the other ten. Three was the
-      # cap when dozens of pull request runs competed; the whole matrix at
-      # once took every runner and the other workflows waited behind it
+      # ten of the account's twenty jobs (the most seen at once in the run
+      # history, 2026-12-21/22): the queue run's other workflows keep the rest
       max-parallel: 10
       matrix:
-        check: ${{ fromJSON(needs.list.outputs.checks) }}
+        check: ${{ fromJSON(needs.changes.outputs.checks) }}
     steps:
-      - name: The machine
-        run: |
-          grep -m1 '^model name' /proc/cpuinfo
-          nproc; free -g; df -h / /mnt
-          ls -l /dev/kvm
-          cat /sys/module/kvm_*/parameters/nested || true
-      - name: KVM for the build users
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: ./.github/actions/vm-test
         with:
-          extra_nix_config: |
-            system-features = nixos-test benchmark big-parallel kvm
-            http-connections = 32
-      # a test whose box is a container (tests/lib/box-container.nix) runs
-      # its driver as root here, so the box's VMs are two levels deep; the
-      # driver keeps the machines' state (a container's root) under
-      # XDG_RUNTIME_DIR, the runner's small tmpfs unless set
-      - id: kind
-        env:
-          CHECK: ${{ matrix.check }}
-        run: |
-          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
-      - name: The host of a box container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          sudo modprobe zfs
-          cat /sys/module/zfs/version
-          sudo mkdir -p /var/lib/commonty-test-zfs
-          sudo apt-get install -y -qq systemd-container
-      - name: The test's machines
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
-      - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
-        if: steps.kind.outputs.container != 'true'
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
-      - name: ${{ matrix.check }}, the box a container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
-          time sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
-            systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
-      - if: always()
-        run: df -h /
+          check: ${{ matrix.check }}
+          base: ${{ needs.changes.outputs.base }}
 
   vm-windows:
-    needs: list
+    needs: changes
     # not on the merge queue's runs: the queue waits for a whole run, and a
-    # hung Windows guest would hold it for hours
-    if: ${{ !startsWith(github.ref, 'refs/heads/queue/') }}
+    # hung Windows guest would hold it for hours. A run by hand runs them,
+    # and nothing ever leaves them out
+    if: needs.changes.outputs.vm == 'true' && !startsWith(github.ref, 'refs/heads/queue/')
     runs-on: ubuntu-24.04
     # its failure shows on the run's page but does not fail the run
     continue-on-error: true
@@ -208,99 +108,40 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        check: ${{ fromJSON(needs.list.outputs.windows) }}
+        check: ${{ fromJSON(needs.changes.outputs.windows) }}
     steps:
-      - name: The machine
-        run: |
-          grep -m1 '^model name' /proc/cpuinfo
-          nproc; free -g; df -h / /mnt
-          ls -l /dev/kvm
-          cat /sys/module/kvm_*/parameters/nested || true
-      - name: KVM for the build users
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: ./.github/actions/vm-test
         with:
-          extra_nix_config: |
-            system-features = nixos-test benchmark big-parallel kvm
-            http-connections = 32
-      # a test whose box is a container (tests/lib/box-container.nix) runs
-      # its driver as root here, so the box's VMs are two levels deep; the
-      # driver keeps the machines' state (a container's root) under
-      # XDG_RUNTIME_DIR, the runner's small tmpfs unless set
-      - id: kind
-        env:
-          CHECK: ${{ matrix.check }}
-        run: |
-          echo "container=$(nix eval ".#checks.x86_64-linux.$CHECK" --apply 'c: c ? config && c.config.containers != { }')" >> "$GITHUB_OUTPUT"
-      - name: The host of a box container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          sudo modprobe zfs
-          cat /sys/module/zfs/version
-          sudo mkdir -p /var/lib/commonty-test-zfs
-          sudo apt-get install -y -qq systemd-container
-      - name: The test's machines
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK.driver" -L -o "$RUNNER_TEMP/driver"
-      - name: nix build .#checks.x86_64-linux.${{ matrix.check }}
-        if: steps.kind.outputs.container != 'true'
-        env:
-          CHECK: ${{ matrix.check }}
-        run: time nix build ".#checks.x86_64-linux.$CHECK" -L --no-link
-      - name: ${{ matrix.check }}, the box a container
-        if: steps.kind.outputs.container == 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/run" "$RUNNER_TEMP/out" && cd "$RUNNER_TEMP/run"
-          time sudo env LOGFILE=/dev/null TMPDIR="$RUNNER_TEMP" XDG_RUNTIME_DIR="$RUNNER_TEMP" \
-            systemd-run --scope --quiet -p Delegate=yes "$RUNNER_TEMP/driver/bin/nixos-test-driver" -o "$RUNNER_TEMP/out"
-      - if: always()
-        run: df -h /
+          check: ${{ matrix.check }}
 
+  # every test has a job of its own that passed: it ran, or it is main's
   vm-required:
     if: always()
-    needs: [changes, list, vm]
+    needs: [changes, vm]
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
     steps:
       - env:
+          GH_TOKEN: ${{ github.token }}
           CHANGES: ${{ needs.changes.result }}
           NEEDED: ${{ needs.changes.outputs.vm }}
-          PROVEN: ${{ needs.changes.outputs.proven }}
-          BASE_PROVEN: ${{ needs.changes.outputs.base_proven }}
-          TREE: ${{ needs.changes.outputs.tree }}
-          MAIN: ${{ github.ref == 'refs/heads/main' }}
-          LIST: ${{ needs.list.result }}
           VM: ${{ needs.vm.result }}
+          TOTAL: ${{ needs.changes.outputs.checks }}
         run: |
-          echo "changes: $CHANGES (VM tests needed: $NEEDED, tree proven: $PROVEN), list: $LIST, vm: $VM"
+          echo "changes: $CHANGES (VM tests needed: $NEEDED), vm: $VM"
           test "$CHANGES" = success
-          # what this run passed, for later runs of the same tree
-          proof() { echo "$TREE" > "$RUNNER_TEMP/tree"; echo "prove=true" >> "$GITHUB_OUTPUT"; }
-          # a change no VM test reads passes the queue's gate; main runs
-          # every VM test
-          if [ "$NEEDED" != true ] && [ "$MAIN" != true ]; then
+          if [ "$NEEDED" != true ]; then
             echo "no VM test reads this change"
-            if [ "$BASE_PROVEN" = true ]; then proof; fi
-            exit 0
-          fi
-          test "$LIST" = success
-          # main, on a tree the merge queue's own run passed: nothing again
-          if [ "$MAIN" = true ] && [ "$PROVEN" = true ] && [ "$VM" = skipped ]; then
-            echo "every VM test passed on this tree in the merge queue's run (.github/proven.py)"
             exit 0
           fi
           test "$VM" = success
-          proof
-        id: gate
-      - if: steps.gate.outputs.prove == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: proven-vm-${{ needs.changes.outputs.tree }}-vm
-          path: ${{ runner.temp }}/tree
-          retention-days: 90
+          passed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "success") | .name')
+          missing=$(jq -rn --argjson total "$TOTAL" --arg passed "$passed" \
+            '($passed | split("\n")) as $p | $total[] | select("vm (\(.))" as $n | $p | index($n) | not)')
+          [ "$(jq length <<<"$TOTAL")" -gt 0 ]
+          if [ -n "$missing" ]; then echo "::error::no passed job for: $missing"; exit 1; fi

@@ -18,9 +18,9 @@ pub mod prelude {
 /// the updater
 pub fn register() {
     commonty_app_photos::register();
+    commonty_app_mail::register();
     commonty_app_movies::register();
     commonty_app_computers::register();
-    commonty_app_mail::register();
     commonty_app_git::register();
     commonty_app_games::register();
     commonty_app_updater::register();

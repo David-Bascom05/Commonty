@@ -538,6 +538,7 @@ crate::removed: impl UsersLog :: pub fn checked_state(&self) -> Result<State, St
 crate::removed: impl UsersLog :: pub fn clock(mut self, clock: fn() -> u64) -> UsersLog
 crate::removed: impl UsersLog :: pub fn closures(&self) -> Result<Vec<crate::closed::Closed>, String>
 crate::removed: impl UsersLog :: pub fn every(mut self, seconds: u64) -> UsersLog
+crate::removed: impl UsersLog :: pub fn members(&self) -> Result<Vec<(Key, Key)>, String>
 crate::removed: impl UsersLog :: pub fn new(base: &str, owner: Key, admins: Vec<String>) -> UsersLog
 crate::removed: impl UsersLog :: pub fn purges(&self) -> Result<Vec<PurgeDecision>, String>
 crate::removed: impl UsersLog :: pub fn removed(&self) -> Result<Vec<Key>, String>
