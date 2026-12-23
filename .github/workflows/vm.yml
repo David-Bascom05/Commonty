@@ -17,6 +17,10 @@ on:
   # account's twenty jobs; the queue keeps twelve meanwhile
   schedule:
     - cron: "23 22 * * *"
+    # and once in the evening, after the day's merges: what a queue run may
+    # leave out is what the newest run passed, so the night's queue has a
+    # fresh list. Added 2026-12-23 with releases held; a release night moves it
+    - cron: "33 2 * * *"
   workflow_dispatch:
     inputs:
       base:
