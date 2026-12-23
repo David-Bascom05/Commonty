@@ -10,6 +10,7 @@
 use crate::prelude::*;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::signin::{Speak, Users};
+use commonty_app_device::trust;
 use commonty_accounts_core::access::{
     act, allows, belongs, level, role_of, rung_level, sections, Access, Grant, Kind, Op, Refused, Rung, Service,
     Where, Who as AWho,
@@ -175,10 +176,6 @@ fn summary(grants: &[Value]) -> Option<String> {
     Some(if grants.len() > 1 { format!("{first} +{}", grants.len() - 1) } else { first })
 }
 
-fn title_of(kind: Kind, name: &str) -> String {
-    if kind == Kind::Family { "Family".into() } else { name.to_string() }
-}
-
 fn storage_name(s: StorageMode) -> &'static str {
     match s {
         StorageMode::Shared => "shared",
@@ -211,7 +208,7 @@ pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
         "id": hex::encode(id),
         "name": name,
         "kind": kind_name(a.kind),
-        "title": title_of(a.kind, name),
+        "title": name,
         "role": role_of(a, me).map(role_name),
         "grantsOnly": role_of(a, me).is_none(),
         "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
@@ -241,7 +238,7 @@ pub fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value {
 /// One organisation as the window shows it to `me`. Someone with grants
 /// only is given what they were granted and nothing of anyone else
 pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value {
-    let title = title_of(a.kind, name);
+    let title = name.to_string();
     let username = |k: &Key| (names.name_of)(k).unwrap_or_else(|| hex::encode(&k[..4]));
     let mine_role = role_of(a, me);
     let rungs: Vec<(String, u8)> = std::iter::once(("everything".to_string(), rung_level(a, me, &Where::Everything)))
@@ -595,10 +592,10 @@ impl Records for Live<'_> {
 pub trait OrgExt {
     fn org(&self, action: &Org) -> Result<Value, String>;
     fn org_with(&self, action: &Org, users: &Users, account: Key, me: Arc<dyn DeviceKey>) -> Result<Value, String>;
-    fn org_pins(&self) -> Pins;
-    fn save_org_pins(&self, pins: &Pins);
-    fn load_access_seen(&self, users: &Users);
-    fn save_access_seen(&self, users: &Users);
+    fn org_pins(&self) -> Result<Pins, String>;
+    fn save_org_pins(&self, pins: &Pins) -> Result<(), String>;
+    fn load_access_seen(&self, users: &Users) -> Result<(), String>;
+    fn save_access_seen(&self, users: &Users) -> Result<(), String>;
 }
 
 impl OrgExt for Device {
@@ -609,10 +606,16 @@ impl OrgExt for Device {
         let account = self.account_key()?;
         let users = self.users()?;
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
-        self.load_access_seen(&users);
+        self.load_access_seen(&users)?;
         let out = self.org_with(action, &users, account, me);
-        self.save_access_seen(&users);
+        // what was read stands only once it is remembered; a change made at
+        // the users service is made, whatever this disk says
+        let kept = self.save_access_seen(&users);
         let mut value = out?;
+        match kept {
+            Err(e) if value.is_object() => value["syncError"] = json!(e),
+            other => other?,
+        }
         if value["things"].is_array() {
             let id = value["id"].as_str().ok_or("the organisation has no record")?.to_owned();
             if !matches!(action, Org::Read { .. }) {
@@ -646,7 +649,7 @@ impl OrgExt for Device {
                 let listed = users.access_mine(&account, &Speak(me.as_ref()), now())?;
                 // organisations only, one record each: the one this device
                 // first saw for it, never another the Worker lists later
-                let pins = self.org_pins();
+                let pins = self.org_pins()?;
                 let mut wanted: Vec<(Key, Key)> = Vec::new();
                 for l in &listed {
                     let org = names_log::account_of(&st.names.accounts, &l.whose)
@@ -693,7 +696,7 @@ impl OrgExt for Device {
                         shown.then(|| summary_view(id, &named(whose), &r.access, &account))
                     })
                     .collect();
-                self.save_org_pins(&pins);
+                self.save_org_pins(&pins)?;
                 list.extend(refused);
                 Ok(json!(list))
             }
@@ -706,9 +709,9 @@ impl OrgExt for Device {
             Org::Read { id } => {
                 let id = hex_key(id)?;
                 let r = live.read(&id)?;
-                let mut pins = self.org_pins();
+                let mut pins = self.org_pins()?;
                 pin(&mut pins, &r.whose, &id)?;
-                self.save_org_pins(&pins);
+                self.save_org_pins(&pins)?;
                 Ok(view(&id, &named(&r.whose), &r.access, &account, &names))
             }
             Org::Found { name, kind } => {
@@ -724,9 +727,9 @@ impl OrgExt for Device {
                 };
                 let id = users.access_create(&account, &Speak(me.as_ref()), &org, kind)?;
                 let r = live.read(&id)?;
-                let mut pins = self.org_pins();
+                let mut pins = self.org_pins()?;
                 pin(&mut pins, &org, &id)?;
-                self.save_org_pins(&pins);
+                self.save_org_pins(&pins)?;
                 Ok(view(&id, name, &r.access, &account, &names))
             }
             _ => {
@@ -739,35 +742,28 @@ impl OrgExt for Device {
     }
 
     // which record is each organisation's, as this device first saw it
-    fn org_pins(&self) -> Pins {
-        let Ok(b) = std::fs::read(self.dir.join("access-orgs.json")) else {
-            return Pins::new();
-        };
-        let v: Vec<(String, String)> = serde_json::from_slice(&b).unwrap_or_default();
-        v.into_iter().filter_map(|(w, r)| Some((hex_key(&w).ok()?, hex_key(&r).ok()?))).collect()
+    fn org_pins(&self) -> Result<Pins, String> {
+        let row = |(w, r): (String, String)| Some((hex_key(&w).ok()?, hex_key(&r).ok()?));
+        Ok(trust::read(&self.dir, trust::ORGS, row)?.into_iter().collect())
     }
 
-    fn save_org_pins(&self, pins: &Pins) {
+    fn save_org_pins(&self, pins: &Pins) -> Result<(), String> {
         let v: Vec<(String, String)> = pins.iter().map(|(w, r)| (hex::encode(w), hex::encode(r))).collect();
-        let _ = std::fs::write(self.dir.join("access-orgs.json"), serde_json::to_vec(&v).unwrap_or_default());
+        trust::write(&self.dir, trust::ORGS, &v)
     }
 
     // the newest access records seen, kept in the app's data folder, so a
     // Worker cannot show this device an older or another history after a restart
-    fn load_access_seen(&self, users: &Users) {
-        let Ok(b) = std::fs::read(self.dir.join("access-seen.json")) else {
-            return;
-        };
-        let v: Vec<(String, u64, String)> = serde_json::from_slice(&b).unwrap_or_default();
-        let kept: Vec<(Key, u64, String)> =
-            v.into_iter().filter_map(|(k, n, h)| hex_key(&k).ok().map(|k| (k, n, h))).collect();
-        users.remember_access(&kept);
+    fn load_access_seen(&self, users: &Users) -> Result<(), String> {
+        let row = |(k, n, h): (String, u64, String)| Some((hex_key(&k).ok()?, n, h));
+        users.remember_access(&trust::read(&self.dir, trust::ACCESS_SEEN, row)?);
+        Ok(())
     }
 
-    fn save_access_seen(&self, users: &Users) {
+    fn save_access_seen(&self, users: &Users) -> Result<(), String> {
         let v: Vec<(String, u64, String)> =
             users.access_seen().into_iter().map(|(k, n, h)| (hex::encode(k), n, h)).collect();
-        let _ = std::fs::write(self.dir.join("access-seen.json"), serde_json::to_vec(&v).unwrap_or_default());
+        trust::write(&self.dir, trust::ACCESS_SEEN, &v)
     }
 }
 
@@ -884,9 +880,9 @@ mod tests {
         assert!(run(json!({ "do": "add", "id": id, "username": "sam", "role": "member" })).is_err());
         assert!(run(json!({ "do": "grant", "id": id, "who": { "person": hex::encode(SAM) }, "rung": "read", "at": "everything" })).is_err());
         assert!(!belongs(&mem.read(&ID).unwrap().access, &SAM));
-        // a family: titled Family, storage shared, a leaver's things go
-        let v = view(&ID, "bascoms", &mem.read(&ID).unwrap().access, &DAVID, &names);
-        assert_eq!((v["title"].as_str(), v["settings"]["storage"].as_str(), v["settings"]["leaving"].as_str()), (Some("Family"), Some("shared"), Some("go")));
+        // a family: titled by its name, storage shared, a leaver's things go
+        let v = view(&ID, "ourfamily", &mem.read(&ID).unwrap().access, &DAVID, &names);
+        assert_eq!((v["title"].as_str(), v["settings"]["storage"].as_str(), v["settings"]["leaving"].as_str()), (Some("ourfamily"), Some("shared"), Some("go")));
     }
 
     // acme with sam a member, ravi with a Git grant, and a team with sam in it
@@ -1063,9 +1059,9 @@ mod tests {
         // a remembered space one no longer belongs to: one's own
         assert_eq!(spaces("david", &[], Some(&id))["current"], Value::Null);
         // families before the rest
-        let fam = summary_view(&[8; 32], "bascoms", &new_access(DAVID, Kind::Family, now()), &DAVID);
+        let fam = summary_view(&[8; 32], "ourfamily", &new_access(DAVID, Kind::Family, now()), &DAVID);
         let s = spaces("david", &[summary_view(&ID, "acme", &a, &DAVID), fam], None);
-        assert_eq!(s["spaces"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect::<Vec<_>>(), ["david", "Family", "acme"]);
+        assert_eq!(s["spaces"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect::<Vec<_>>(), ["david", "ourfamily", "acme"]);
     }
 
     #[test]

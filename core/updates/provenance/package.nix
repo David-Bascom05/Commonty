@@ -13,6 +13,7 @@ let
         fileset = lib.fileset.unions [
           ./Cargo.toml
           ./src
+          ./tests
         ];
       };
     }).workspaceMembers;

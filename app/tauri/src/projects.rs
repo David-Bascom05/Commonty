@@ -131,7 +131,7 @@ pub fn forget() {
 struct Hooks;
 
 impl commonty_app_device::hooks::Service for Hooks {
-    fn forget(&self, _device: &commonty_app_device::device::Device) {
+    fn forget(&self, _device: &commonty_app_device::device::Device, _ended: u64) {
         forget();
     }
 }

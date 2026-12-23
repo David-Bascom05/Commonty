@@ -39,6 +39,7 @@ let
     };
   install = program "commonty-install-key" ./install.sh;
   enrol = program "commonty-enrol" ./enrol.sh;
+  poolKey = program "commonty-pool-key" ./pool-key.sh;
   atBoot = pkgs.writeShellScript "commonty-unlock" (
     "set -euo pipefail\n"
     + lib.toShellVars (
@@ -82,6 +83,12 @@ in
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ install ];
+
+    # a data disk plugged in after boot is unlocked as at boot (../back.sh),
+    # one user of the TPM at a time
+    commonty.disks.back.keyCommand = "${pkgs.writeShellScript "commonty-pool-key-tpm" ''
+      exec ${config.commonty.tpm.run} ${lib.getExe poolKey} "$@"
+    ''}";
 
     # the system pool's key comes from the unlock below, never from a prompt of
     # ZFS's own; a data pool, opened after boot, from the file the unlock leaves

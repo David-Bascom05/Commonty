@@ -38,7 +38,7 @@ server proposals are not current requirements.
 | Path | Enforcement actually present | Limit to preserve in descriptions |
 | --- | --- | --- |
 | App code delivery | [Tauri config](../../app/tauri/tauri.conf.json) bundles local web assets, opens `index.html`, enables isolation, restricts script sources and requires signed update versions. [Capabilities](../../app/tauri/capabilities/main.json) name only the main window and listed commands. | This is not a remote website decrypting private data. A signature establishes approved code provenance, not absence of bugs. |
-| App input boundary | [Audit](../../app/core/src/audit.rs) rejects remote capabilities, unexpected CSP/configuration and unsafe mail-frame patterns. [Isolation hook](../../app/isolation/index.js) restricts command names; [Git adapter](../../app/tauri/src/git.rs) validates action arguments before library calls. | Tauri isolation is not a substitute for checking each Rust command. |
+| App input boundary | [Audit](../../app/core/src/audit.rs) rejects remote capabilities, unexpected CSP/configuration and unsafe mail-frame patterns. [Isolation hook](../../app/isolation/index.js) restricts command names; [Git adapter](../../app/git/src/git.rs) validates action arguments before library calls. | Tauri isolation is not a substitute for checking each Rust command. |
 | Rendering | [Markdown renderer](../../app/web/kit/markdown.js) constructs DOM/text, restricts link schemes and drops source HTML; [mail frame test](../../app/tauri/src/frametest.rs) exercises hostile HTML, attempted network loads and forged messages in the app engine. | Static configuration and browser tests are not a proof of the entire renderer or WebView. |
 | Account authority | [Wire verification](../../core/accounts/worker/src/wire.rs), [log replay](../../core/accounts/worker/src/service.rs) and [client](../../core/accounts/client/src/users.rs) verify signed records, chain positions and authorization rules from pinned fleet/admin keys. The Worker does not simply declare someone an admin. | Valid signed history is not by itself proof that a served history is the newest or identical for every client. |
 | Storage confidentiality/integrity | [Crypto](../../core/storage/store/src/crypto.rs) uses authenticated encryption bound to chunk identity. [Stripe](../../core/storage/store/src/stripe.rs) authenticates piece fingerprints and Merkle roots with an authorized account signer. [Piece reader](../../core/storage/store/src/piece.rs) checks headers and blocks against those expectations. | A box signature identifies a response; the owner-authenticated checks establish data integrity. |
@@ -93,7 +93,7 @@ exfiltration exploit or insist on replacing the chosen app architecture.
 
 [app_offer](../../app/core/src/release.rs) verifies the signed index and
 requires a newer version than the running one. The index has no expiry;
-[the updater](../../app/tauri/src/updater.rs) reports the running version as
+[the updater](../../app/updater/src/updater.rs) reports the running version as
 newest when no newer offer is returned. A distributor withholding releases
 can keep serving an authentic older index; this is distinct from installing
 unsigned code or downgrading an installed app.

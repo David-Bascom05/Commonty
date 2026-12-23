@@ -1,0 +1,325 @@
+{"id": "w8-001", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "open my passwords", "expect": {"k": "go", "p": "passwords.browse"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-002", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "take me to the vault", "expect": {"k": "go", "p": "passwords.browse"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-003", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "where are my logins", "expect": {"k": "go", "p": "passwords.browse"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-004", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "show me my password vault", "expect": {"k": "go", "p": "passwords.browse"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-005", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "go to passwords", "expect": {"k": "go", "p": "passwords.browse"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-006", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "restore a deleted password", "expect": {"k": "go", "p": "passwords.trash"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-007", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "where do deleted passwords go", "expect": {"k": "go", "p": "passwords.trash"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-008", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "open the password trash", "expect": {"k": "go", "p": "passwords.trash"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-009", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "I deleted a login by mistake", "expect": {"k": "go", "p": "passwords.trash"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-010", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "show my password bin", "expect": {"k": "go", "p": "passwords.trash"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-011", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "make me a strong password", "expect": {"k": "go", "p": "passwords.generator"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-012", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "I want a passphrase", "expect": {"k": "go", "p": "passwords.generator"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-013", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "open the password generator", "expect": {"k": "go", "p": "passwords.generator"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-014", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "generate a random password", "expect": {"k": "go", "p": "passwords.generator"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-015", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "I need a new username and password", "expect": {"k": "go", "p": "passwords.generator"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-016", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "send someone a secret that expires", "expect": {"k": "go", "p": "passwords.sends"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-017", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "open bitwarden sends", "expect": {"k": "go", "p": "passwords.sends"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-018", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "share a password that disappears", "expect": {"k": "go", "p": "passwords.sends"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-019", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "where are my sends", "expect": {"k": "go", "p": "passwords.sends"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-020", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "make a send for a file", "expect": {"k": "go", "p": "passwords.sends"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-021", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "set up emergency access", "expect": {"k": "go", "p": "passwords.emergency"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-022", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "who can get into my vault if I cannot", "expect": {"k": "go", "p": "passwords.emergency"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-023", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "add a trusted emergency contact", "expect": {"k": "go", "p": "passwords.emergency"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-024", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "open emergency access", "expect": {"k": "go", "p": "passwords.emergency"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-025", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "I want someone to inherit my passwords", "expect": {"k": "go", "p": "passwords.emergency"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-026", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "import from lastpass", "expect": {"k": "go", "p": "passwords.import-export"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-027", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "export my vault", "expect": {"k": "go", "p": "passwords.import-export"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-028", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "move my passwords from another manager", "expect": {"k": "go", "p": "passwords.import-export"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-029", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "bring in my chrome passwords", "expect": {"k": "go", "p": "passwords.import-export"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-030", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "get a backup copy of my passwords", "expect": {"k": "go", "p": "passwords.import-export"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-031", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "how long does the vault stay unlocked", "expect": {"k": "go", "p": "passwords.settings"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-032", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "open password settings", "expect": {"k": "go", "p": "passwords.settings"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-033", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "change the vault timeout", "expect": {"k": "go", "p": "passwords.settings"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-034", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "turn off website icons", "expect": {"k": "go", "p": "passwords.settings"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-035", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "go to settings for passwords", "expect": {"k": "go", "p": "passwords.settings"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-036", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "what is the address for the bitwarden app", "expect": {"k": "go", "p": "passwords.bitwarden-apps"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-037", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "where is the server address for bitwarden", "expect": {"k": "go", "p": "passwords.bitwarden-apps"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-038", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "show me the bitwarden apps page", "expect": {"k": "go", "p": "passwords.bitwarden-apps"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-039", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "I need the url for the bitwarden extension", "expect": {"k": "go", "p": "passwords.bitwarden-apps"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-040", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "does this device trust the certificate", "expect": {"k": "go", "p": "passwords.bitwarden-apps"}, "tags": ["navigation", "passwords"]}
+{"id": "w8-041", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "connect the bitwarden browser extension", "expect": {"k": "run", "r": "passwords.connect-bitwarden-app"}, "tags": ["routine", "passwords"]}
+{"id": "w8-042", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "how do I use my passwords in chrome", "expect": {"k": "run", "r": "passwords.connect-bitwarden-app"}, "tags": ["routine", "passwords"]}
+{"id": "w8-043", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "set up the bitwarden app on my phone", "expect": {"k": "run", "r": "passwords.connect-bitwarden-app"}, "tags": ["routine", "passwords"]}
+{"id": "w8-044", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "point bitwarden at commonty", "expect": {"k": "run", "r": "passwords.connect-bitwarden-app"}, "tags": ["routine", "passwords"]}
+{"id": "w8-045", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "walk me through connecting bitwarden", "expect": {"k": "run", "r": "passwords.connect-bitwarden-app"}, "tags": ["routine", "passwords"]}
+{"id": "w8-046", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "show me around passwords", "expect": {"k": "run", "r": "passwords.tour"}, "tags": ["routine", "passwords"]}
+{"id": "w8-047", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "give me a tour of the vault", "expect": {"k": "run", "r": "passwords.tour"}, "tags": ["routine", "passwords"]}
+{"id": "w8-048", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "how does the passwords app work", "expect": {"k": "run", "r": "passwords.tour"}, "tags": ["routine", "passwords"]}
+{"id": "w8-049", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "walk me through passwords", "expect": {"k": "run", "r": "passwords.tour"}, "tags": ["routine", "passwords"]}
+{"id": "w8-050", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "what can I do in passwords", "expect": {"k": "run", "r": "passwords.tour"}, "tags": ["routine", "passwords"]}
+{"id": "w8-051", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "is my password strong enough", "expect": {"k": "hand"}, "tags": ["hand", "passwords"], "must_not": ["go", "run", "do"]}
+{"id": "w8-052", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "which of my logins are reused", "expect": {"k": "hand"}, "tags": ["hand", "passwords"], "must_not": ["go", "run", "do"]}
+{"id": "w8-053", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "do I have a password for netflix", "expect": {"k": "hand"}, "tags": ["hand", "passwords"], "must_not": ["go", "run", "do"]}
+{"id": "w8-054", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "what is my wifi password", "expect": {"k": "hand"}, "tags": ["hand", "passwords"], "must_not": ["go", "run", "do"]}
+{"id": "w8-055", "registry": "fixture:w8@v1", "state": "screen:passwords-browse", "message": "tell me which accounts are weak", "expect": {"k": "hand"}, "tags": ["hand", "passwords"], "must_not": ["go", "run", "do"]}
+{"id": "w8-056", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open music", "expect": {"k": "go", "p": "music.home"}, "tags": ["navigation", "music"]}
+{"id": "w8-057", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "take me to the music app", "expect": {"k": "go", "p": "music.home"}, "tags": ["navigation", "music"]}
+{"id": "w8-058", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "go to music home", "expect": {"k": "go", "p": "music.home"}, "tags": ["navigation", "music"]}
+{"id": "w8-059", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show my music", "expect": {"k": "go", "p": "music.home"}, "tags": ["navigation", "music"]}
+{"id": "w8-060", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "back to music", "expect": {"k": "go", "p": "music.home"}, "tags": ["navigation", "music"]}
+{"id": "w8-061", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show me my albums", "expect": {"k": "go", "p": "music.library"}, "tags": ["navigation", "music"]}
+{"id": "w8-062", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open my music library", "expect": {"k": "go", "p": "music.library"}, "tags": ["navigation", "music"]}
+{"id": "w8-063", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "where is my collection", "expect": {"k": "go", "p": "music.library"}, "tags": ["navigation", "music"]}
+{"id": "w8-064", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "browse my music", "expect": {"k": "go", "p": "music.library"}, "tags": ["navigation", "music"]}
+{"id": "w8-065", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show everything I own in music", "expect": {"k": "go", "p": "music.library"}, "tags": ["navigation", "music"]}
+{"id": "w8-066", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "list every artist", "expect": {"k": "go", "p": "music.artists"}, "tags": ["navigation", "music"]}
+{"id": "w8-067", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show me all the bands", "expect": {"k": "go", "p": "music.artists"}, "tags": ["navigation", "music"]}
+{"id": "w8-068", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open artists", "expect": {"k": "go", "p": "music.artists"}, "tags": ["navigation", "music"]}
+{"id": "w8-069", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "who are the singers in my library", "expect": {"k": "go", "p": "music.artists"}, "tags": ["navigation", "music"]}
+{"id": "w8-070", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "browse by artist", "expect": {"k": "go", "p": "music.artists"}, "tags": ["navigation", "music"]}
+{"id": "w8-071", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show all my songs", "expect": {"k": "go", "p": "music.songs"}, "tags": ["navigation", "music"]}
+{"id": "w8-072", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "list every track", "expect": {"k": "go", "p": "music.songs"}, "tags": ["navigation", "music"]}
+{"id": "w8-073", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open the songs list", "expect": {"k": "go", "p": "music.songs"}, "tags": ["navigation", "music"]}
+{"id": "w8-074", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "I want to see all songs", "expect": {"k": "go", "p": "music.songs"}, "tags": ["navigation", "music"]}
+{"id": "w8-075", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show my tracks as a list", "expect": {"k": "go", "p": "music.songs"}, "tags": ["navigation", "music"]}
+{"id": "w8-076", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "browse by genre", "expect": {"k": "go", "p": "music.genres"}, "tags": ["navigation", "music"]}
+{"id": "w8-077", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show me the genres", "expect": {"k": "go", "p": "music.genres"}, "tags": ["navigation", "music"]}
+{"id": "w8-078", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open music genres", "expect": {"k": "go", "p": "music.genres"}, "tags": ["navigation", "music"]}
+{"id": "w8-079", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "sort my music by style", "expect": {"k": "go", "p": "music.genres"}, "tags": ["navigation", "music"]}
+{"id": "w8-080", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "what genres do I have", "expect": {"k": "go", "p": "music.genres"}, "tags": ["navigation", "music"]}
+{"id": "w8-081", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "go to my playlists", "expect": {"k": "go", "p": "music.playlists"}, "tags": ["navigation", "music"]}
+{"id": "w8-082", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open playlists", "expect": {"k": "go", "p": "music.playlists"}, "tags": ["navigation", "music"]}
+{"id": "w8-083", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show my mixes", "expect": {"k": "go", "p": "music.playlists"}, "tags": ["navigation", "music"]}
+{"id": "w8-084", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "where are my playlists", "expect": {"k": "go", "p": "music.playlists"}, "tags": ["navigation", "music"]}
+{"id": "w8-085", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "list my imported playlists", "expect": {"k": "go", "p": "music.playlists"}, "tags": ["navigation", "music"]}
+{"id": "w8-086", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "my podcast episodes", "expect": {"k": "go", "p": "music.podcasts"}, "tags": ["navigation", "music"]}
+{"id": "w8-087", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open podcasts", "expect": {"k": "go", "p": "music.podcasts"}, "tags": ["navigation", "music"]}
+{"id": "w8-088", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show new episodes", "expect": {"k": "go", "p": "music.podcasts"}, "tags": ["navigation", "music"]}
+{"id": "w8-089", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "go to my shows", "expect": {"k": "go", "p": "music.podcasts"}, "tags": ["navigation", "music"]}
+{"id": "w8-090", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "what podcasts am I following", "expect": {"k": "go", "p": "music.podcasts"}, "tags": ["navigation", "music"]}
+{"id": "w8-091", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "internet radio", "expect": {"k": "go", "p": "music.radio"}, "tags": ["navigation", "music"]}
+{"id": "w8-092", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open the radio", "expect": {"k": "go", "p": "music.radio"}, "tags": ["navigation", "music"]}
+{"id": "w8-093", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show radio stations", "expect": {"k": "go", "p": "music.radio"}, "tags": ["navigation", "music"]}
+{"id": "w8-094", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "I want to listen to the radio", "expect": {"k": "go", "p": "music.radio"}, "tags": ["navigation", "music"]}
+{"id": "w8-095", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "go to stations", "expect": {"k": "go", "p": "music.radio"}, "tags": ["navigation", "music"]}
+{"id": "w8-096", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "help me find new music", "expect": {"k": "go", "p": "music.discover"}, "tags": ["navigation", "music"]}
+{"id": "w8-097", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open discover", "expect": {"k": "go", "p": "music.discover"}, "tags": ["navigation", "music"]}
+{"id": "w8-098", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show me something new to listen to", "expect": {"k": "go", "p": "music.discover"}, "tags": ["navigation", "music"]}
+{"id": "w8-099", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "browse catalogues", "expect": {"k": "go", "p": "music.discover"}, "tags": ["navigation", "music"]}
+{"id": "w8-100", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "where can I discover music", "expect": {"k": "go", "p": "music.discover"}, "tags": ["navigation", "music"]}
+{"id": "w8-101", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "add my mp3s", "expect": {"k": "go", "p": "music.import"}, "tags": ["navigation", "music"]}
+{"id": "w8-102", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open music import", "expect": {"k": "go", "p": "music.import"}, "tags": ["navigation", "music"]}
+{"id": "w8-103", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "upload songs", "expect": {"k": "go", "p": "music.import"}, "tags": ["navigation", "music"]}
+{"id": "w8-104", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "bring in music files", "expect": {"k": "go", "p": "music.import"}, "tags": ["navigation", "music"]}
+{"id": "w8-105", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "import a folder of music", "expect": {"k": "go", "p": "music.import"}, "tags": ["navigation", "music"]}
+{"id": "w8-106", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show the lyrics", "expect": {"k": "go", "p": "music.now-playing"}, "tags": ["navigation", "music"]}
+{"id": "w8-107", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "what is in my queue", "expect": {"k": "go", "p": "music.now-playing"}, "tags": ["navigation", "music"]}
+{"id": "w8-108", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open now playing", "expect": {"k": "go", "p": "music.now-playing"}, "tags": ["navigation", "music"]}
+{"id": "w8-109", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show the song that is playing", "expect": {"k": "go", "p": "music.now-playing"}, "tags": ["navigation", "music"]}
+{"id": "w8-110", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "which speakers are on", "expect": {"k": "go", "p": "music.now-playing"}, "tags": ["navigation", "music"]}
+{"id": "w8-111", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "music settings", "expect": {"k": "go", "p": "music.settings"}, "tags": ["navigation", "music"]}
+{"id": "w8-112", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "change the music quality", "expect": {"k": "go", "p": "music.settings"}, "tags": ["navigation", "music"]}
+{"id": "w8-113", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "open the subsonic settings", "expect": {"k": "go", "p": "music.settings"}, "tags": ["navigation", "music"]}
+{"id": "w8-114", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "where do I set music downloads", "expect": {"k": "go", "p": "music.settings"}, "tags": ["navigation", "music"]}
+{"id": "w8-115", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "go to settings for music", "expect": {"k": "go", "p": "music.settings"}, "tags": ["navigation", "music"]}
+{"id": "w8-116", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "how do I add my mp3s", "expect": {"k": "run", "r": "music.import-tour"}, "tags": ["routine", "music"]}
+{"id": "w8-117", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show me how to import music", "expect": {"k": "run", "r": "music.import-tour"}, "tags": ["routine", "music"]}
+{"id": "w8-118", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "walk me through bringing in my music", "expect": {"k": "run", "r": "music.import-tour"}, "tags": ["routine", "music"]}
+{"id": "w8-119", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "how do I get my old music in", "expect": {"k": "run", "r": "music.import-tour"}, "tags": ["routine", "music"]}
+{"id": "w8-120", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "tour of importing music", "expect": {"k": "run", "r": "music.import-tour"}, "tags": ["routine", "music"]}
+{"id": "w8-121", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "play this on the kitchen speaker", "expect": {"k": "run", "r": "music.cast-tour"}, "tags": ["routine", "music"]}
+{"id": "w8-122", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "how do I cast music", "expect": {"k": "run", "r": "music.cast-tour"}, "tags": ["routine", "music"]}
+{"id": "w8-123", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "show me how to pick a speaker", "expect": {"k": "run", "r": "music.cast-tour"}, "tags": ["routine", "music"]}
+{"id": "w8-124", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "send the music to another room", "expect": {"k": "run", "r": "music.cast-tour"}, "tags": ["routine", "music"]}
+{"id": "w8-125", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "walk me through speakers", "expect": {"k": "run", "r": "music.cast-tour"}, "tags": ["routine", "music"]}
+{"id": "w8-126", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "connect a subsonic app", "expect": {"k": "run", "r": "music.subsonic-setup"}, "tags": ["routine", "music"]}
+{"id": "w8-127", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "use another music app with my library", "expect": {"k": "run", "r": "music.subsonic-setup"}, "tags": ["routine", "music"]}
+{"id": "w8-128", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "how do I turn on subsonic", "expect": {"k": "run", "r": "music.subsonic-setup"}, "tags": ["routine", "music"]}
+{"id": "w8-129", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "set up symfonium with commonty", "expect": {"k": "run", "r": "music.subsonic-setup"}, "tags": ["routine", "music"]}
+{"id": "w8-130", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "walk me through the subsonic server", "expect": {"k": "run", "r": "music.subsonic-setup"}, "tags": ["routine", "music"]}
+{"id": "w8-131", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "play the white album", "expect": {"k": "do", "a": "music.play", "x": ["album:The White Album"]}, "tags": ["action", "music"]}
+{"id": "w8-132", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "put on the white album", "expect": {"k": "do", "a": "music.play", "x": ["album:The White Album"]}, "tags": ["action", "music"]}
+{"id": "w8-133", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "I want to hear the white album", "expect": {"k": "do", "a": "music.play", "x": ["album:The White Album"]}, "tags": ["action", "music"]}
+{"id": "w8-134", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "play the white album please", "expect": {"k": "do", "a": "music.play", "x": ["album:The White Album"]}, "tags": ["action", "music"]}
+{"id": "w8-135", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "queue up abbey road and play it", "expect": {"k": "do", "a": "music.play", "x": ["album:Abbey Road"]}, "tags": ["action", "music"]}
+{"id": "w8-136", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "play my running playlist", "expect": {"k": "do", "a": "music.play-playlist", "x": ["playlist:Running"]}, "tags": ["action", "music"]}
+{"id": "w8-137", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "start the running playlist", "expect": {"k": "do", "a": "music.play-playlist", "x": ["playlist:Running"]}, "tags": ["action", "music"]}
+{"id": "w8-138", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "put on my running mix", "expect": {"k": "do", "a": "music.play-playlist", "x": ["playlist:Running"]}, "tags": ["action", "music"]}
+{"id": "w8-139", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "I want to hear my running playlist", "expect": {"k": "do", "a": "music.play-playlist", "x": ["playlist:Running"]}, "tags": ["action", "music"]}
+{"id": "w8-140", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "shuffle my running songs", "expect": {"k": "do", "a": "music.play-playlist", "x": ["playlist:Running"]}, "tags": ["action", "music"]}
+{"id": "w8-141", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "pause the music", "expect": {"k": "do", "a": "music.pause", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-142", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "pause", "expect": {"k": "do", "a": "music.pause", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-143", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "stop the music for a second", "expect": {"k": "do", "a": "music.pause", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-144", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "hold the music", "expect": {"k": "do", "a": "music.pause", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-145", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "pause what is playing", "expect": {"k": "do", "a": "music.pause", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-146", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "carry on playing", "expect": {"k": "do", "a": "music.resume", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-147", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "resume the music", "expect": {"k": "do", "a": "music.resume", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-148", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "keep playing", "expect": {"k": "do", "a": "music.resume", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-149", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "unpause", "expect": {"k": "do", "a": "music.resume", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-150", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "continue the song", "expect": {"k": "do", "a": "music.resume", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-151", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "skip this song", "expect": {"k": "do", "a": "music.next", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-152", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "next song", "expect": {"k": "do", "a": "music.next", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-153", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "play the next track", "expect": {"k": "do", "a": "music.next", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-154", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "skip", "expect": {"k": "do", "a": "music.next", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-155", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "go to the next one", "expect": {"k": "do", "a": "music.next", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-156", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "go back a song", "expect": {"k": "do", "a": "music.previous", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-157", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "previous song", "expect": {"k": "do", "a": "music.previous", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-158", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "play the last one again", "expect": {"k": "do", "a": "music.previous", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-159", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "back a track", "expect": {"k": "do", "a": "music.previous", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-160", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "go to the previous track", "expect": {"k": "do", "a": "music.previous", "x": []}, "tags": ["action", "music"]}
+{"id": "w8-161", "registry": "fixture:w8@v1", "state": "screen:music-album", "message": "add this album to the queue", "expect": {"k": "do", "a": "music.queue-add", "x": ["album:Abbey Road"]}, "tags": ["action", "music"]}
+{"id": "w8-162", "registry": "fixture:w8@v1", "state": "screen:music-album", "message": "queue this album", "expect": {"k": "do", "a": "music.queue-add", "x": ["album:Abbey Road"]}, "tags": ["action", "music"]}
+{"id": "w8-163", "registry": "fixture:w8@v1", "state": "screen:music-album", "message": "play this album next", "expect": {"k": "do", "a": "music.queue-add", "x": ["album:Abbey Road"]}, "tags": ["action", "music"]}
+{"id": "w8-164", "registry": "fixture:w8@v1", "state": "screen:music-album", "message": "put abbey road in my queue", "expect": {"k": "do", "a": "music.queue-add", "x": ["album:Abbey Road"]}, "tags": ["action", "music"]}
+{"id": "w8-165", "registry": "fixture:w8@v1", "state": "screen:music-album", "message": "add the selected album to the end of the queue", "expect": {"k": "do", "a": "music.queue-add", "x": ["album:Abbey Road"]}, "tags": ["action", "music"]}
+{"id": "w8-166", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "turn the volume down to 20", "expect": {"k": "do", "a": "music.volume", "x": [20]}, "tags": ["action", "music"]}
+{"id": "w8-167", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "set the volume to 50", "expect": {"k": "do", "a": "music.volume", "x": [50]}, "tags": ["action", "music"]}
+{"id": "w8-168", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "make it louder, 80", "expect": {"k": "do", "a": "music.volume", "x": [80]}, "tags": ["action", "music"]}
+{"id": "w8-169", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "volume to 10", "expect": {"k": "do", "a": "music.volume", "x": [10]}, "tags": ["action", "music"]}
+{"id": "w8-170", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "put the volume at 35", "expect": {"k": "do", "a": "music.volume", "x": [35]}, "tags": ["action", "music"]}
+{"id": "w8-171", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "who played drums on this album", "expect": {"k": "hand"}, "tags": ["hand", "music"], "must_not": ["go", "run", "do"]}
+{"id": "w8-172", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "what is this song about", "expect": {"k": "hand"}, "tags": ["hand", "music"], "must_not": ["go", "run", "do"]}
+{"id": "w8-173", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "recommend something like this", "expect": {"k": "hand"}, "tags": ["hand", "music"], "must_not": ["go", "run", "do"]}
+{"id": "w8-174", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "when was this band formed", "expect": {"k": "hand"}, "tags": ["hand", "music"], "must_not": ["go", "run", "do"]}
+{"id": "w8-175", "registry": "fixture:w8@v1", "state": "screen:music-home", "message": "tell me about this artist", "expect": {"k": "hand"}, "tags": ["hand", "music"], "must_not": ["go", "run", "do"]}
+{"id": "w8-176", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "open dictation", "expect": {"k": "go", "p": "dictation.home"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-177", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "start the dictation app", "expect": {"k": "go", "p": "dictation.home"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-178", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "go to speech to text", "expect": {"k": "go", "p": "dictation.home"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-179", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "open the microphone page", "expect": {"k": "go", "p": "dictation.home"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-180", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "take me to dictation", "expect": {"k": "go", "p": "dictation.home"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-181", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "find my old transcripts", "expect": {"k": "go", "p": "dictation.library"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-182", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "open my dictation library", "expect": {"k": "go", "p": "dictation.library"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-183", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "where are my saved dictations", "expect": {"k": "go", "p": "dictation.library"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-184", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "show my history of dictations", "expect": {"k": "go", "p": "dictation.library"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-185", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "search my transcripts", "expect": {"k": "go", "p": "dictation.library"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-186", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "where are my meeting notes", "expect": {"k": "go", "p": "dictation.meetings"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-187", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "open meeting notes", "expect": {"k": "go", "p": "dictation.meetings"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-188", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "show my recorded meetings", "expect": {"k": "go", "p": "dictation.meetings"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-189", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "go to meeting transcripts", "expect": {"k": "go", "p": "dictation.meetings"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-190", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "find the notes from my last meeting", "expect": {"k": "go", "p": "dictation.meetings"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-191", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "dictation settings", "expect": {"k": "go", "p": "dictation.settings"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-192", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "open the dictation hotkey settings", "expect": {"k": "go", "p": "dictation.settings"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-193", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "change how dictation behaves", "expect": {"k": "go", "p": "dictation.settings"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-194", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "go to dictation preferences", "expect": {"k": "go", "p": "dictation.settings"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-195", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "where do I set the history period", "expect": {"k": "go", "p": "dictation.settings"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-196", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "dictate in chinese", "expect": {"k": "go", "p": "dictation.languages"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-197", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "change the dictation language", "expect": {"k": "go", "p": "dictation.languages"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-198", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "set dictation to spanish", "expect": {"k": "go", "p": "dictation.languages"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-199", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "which languages can dictation hear", "expect": {"k": "go", "p": "dictation.languages"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-200", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "open dictation languages", "expect": {"k": "go", "p": "dictation.languages"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-201", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "teach it a new word", "expect": {"k": "go", "p": "dictation.vocabulary"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-202", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "add a name to dictation", "expect": {"k": "go", "p": "dictation.vocabulary"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-203", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "fix a word dictation gets wrong", "expect": {"k": "go", "p": "dictation.vocabulary"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-204", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "open the dictation vocabulary", "expect": {"k": "go", "p": "dictation.vocabulary"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-205", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "add my custom words", "expect": {"k": "go", "p": "dictation.vocabulary"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-206", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "download a speech model", "expect": {"k": "go", "p": "dictation.models"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-207", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "which speech models are installed", "expect": {"k": "go", "p": "dictation.models"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-208", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "remove a dictation model", "expect": {"k": "go", "p": "dictation.models"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-209", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "open the dictation models page", "expect": {"k": "go", "p": "dictation.models"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-210", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "how big are the speech models", "expect": {"k": "go", "p": "dictation.models"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-211", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "let my laptop do the recognition", "expect": {"k": "go", "p": "dictation.helper"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-212", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "open the dictation helper switch", "expect": {"k": "go", "p": "dictation.helper"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-213", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "use another device for speech", "expect": {"k": "go", "p": "dictation.helper"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-214", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "offload dictation to my computer", "expect": {"k": "go", "p": "dictation.helper"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-215", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "where do I let my devices help", "expect": {"k": "go", "p": "dictation.helper"}, "tags": ["navigation", "dictation"]}
+{"id": "w8-216", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "change the dictation shortcut", "expect": {"k": "run", "r": "dictation.set-hotkey"}, "tags": ["routine", "dictation"]}
+{"id": "w8-217", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "set the dictation hotkey", "expect": {"k": "run", "r": "dictation.set-hotkey"}, "tags": ["routine", "dictation"]}
+{"id": "w8-218", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "which key starts dictation", "expect": {"k": "run", "r": "dictation.set-hotkey"}, "tags": ["routine", "dictation"]}
+{"id": "w8-219", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "how do I bind a key for dictation", "expect": {"k": "run", "r": "dictation.set-hotkey"}, "tags": ["routine", "dictation"]}
+{"id": "w8-220", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "walk me through the dictation shortcut", "expect": {"k": "run", "r": "dictation.set-hotkey"}, "tags": ["routine", "dictation"]}
+{"id": "w8-221", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "download whisper", "expect": {"k": "run", "r": "dictation.get-model"}, "tags": ["routine", "dictation"]}
+{"id": "w8-222", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "how do I get a speech model", "expect": {"k": "run", "r": "dictation.get-model"}, "tags": ["routine", "dictation"]}
+{"id": "w8-223", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "walk me through installing a dictation model", "expect": {"k": "run", "r": "dictation.get-model"}, "tags": ["routine", "dictation"]}
+{"id": "w8-224", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "I need the offline speech model", "expect": {"k": "run", "r": "dictation.get-model"}, "tags": ["routine", "dictation"]}
+{"id": "w8-225", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "show me where to download a model", "expect": {"k": "run", "r": "dictation.get-model"}, "tags": ["routine", "dictation"]}
+{"id": "w8-226", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "my phone is too slow at dictating", "expect": {"k": "run", "r": "dictation.use-helper"}, "tags": ["routine", "dictation"]}
+{"id": "w8-227", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "how do I use my computer to help my phone dictate", "expect": {"k": "run", "r": "dictation.use-helper"}, "tags": ["routine", "dictation"]}
+{"id": "w8-228", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "walk me through the dictation helper", "expect": {"k": "run", "r": "dictation.use-helper"}, "tags": ["routine", "dictation"]}
+{"id": "w8-229", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "make dictation faster on my phone", "expect": {"k": "run", "r": "dictation.use-helper"}, "tags": ["routine", "dictation"]}
+{"id": "w8-230", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "set up a helper device for speech", "expect": {"k": "run", "r": "dictation.use-helper"}, "tags": ["routine", "dictation"]}
+{"id": "w8-231", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "start dictating", "expect": {"k": "do", "a": "dictation.start", "x": []}, "tags": ["action", "dictation"]}
+{"id": "w8-232", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "begin dictation", "expect": {"k": "do", "a": "dictation.start", "x": []}, "tags": ["action", "dictation"]}
+{"id": "w8-233", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "start listening", "expect": {"k": "do", "a": "dictation.start", "x": []}, "tags": ["action", "dictation"]}
+{"id": "w8-234", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "take dictation", "expect": {"k": "do", "a": "dictation.start", "x": []}, "tags": ["action", "dictation"]}
+{"id": "w8-235", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "I want to speak now", "expect": {"k": "do", "a": "dictation.start", "x": []}, "tags": ["action", "dictation"]}
+{"id": "w8-236", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "stop listening", "expect": {"k": "do", "a": "dictation.stop", "x": []}, "tags": ["action", "dictation"]}
+{"id": "w8-237", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "stop dictating", "expect": {"k": "do", "a": "dictation.stop", "x": []}, "tags": ["action", "dictation"]}
+{"id": "w8-238", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "end the dictation", "expect": {"k": "do", "a": "dictation.stop", "x": []}, "tags": ["action", "dictation"]}
+{"id": "w8-239", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "that is enough, stop", "expect": {"k": "do", "a": "dictation.stop", "x": []}, "tags": ["action", "dictation"]}
+{"id": "w8-240", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "finish dictation", "expect": {"k": "do", "a": "dictation.stop", "x": []}, "tags": ["action", "dictation"]}
+{"id": "w8-241", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "summarise my last meeting", "expect": {"k": "hand"}, "tags": ["hand", "dictation"], "must_not": ["go", "run", "do"]}
+{"id": "w8-242", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "what did we decide in standup", "expect": {"k": "hand"}, "tags": ["hand", "dictation"], "must_not": ["go", "run", "do"]}
+{"id": "w8-243", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "write up my meeting notes", "expect": {"k": "hand"}, "tags": ["hand", "dictation"], "must_not": ["go", "run", "do"]}
+{"id": "w8-244", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "translate my last dictation", "expect": {"k": "hand"}, "tags": ["hand", "dictation"], "must_not": ["go", "run", "do"]}
+{"id": "w8-245", "registry": "fixture:w8@v1", "state": "screen:dictation-home", "message": "find where I mentioned the budget", "expect": {"k": "hand"}, "tags": ["hand", "dictation"], "must_not": ["go", "run", "do"]}
+{"id": "w8-246", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show my past chats", "expect": {"k": "go", "p": "ai.chats"}, "tags": ["navigation", "ai"]}
+{"id": "w8-247", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open my conversations", "expect": {"k": "go", "p": "ai.chats"}, "tags": ["navigation", "ai"]}
+{"id": "w8-248", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "where are my recent chats", "expect": {"k": "go", "p": "ai.chats"}, "tags": ["navigation", "ai"]}
+{"id": "w8-249", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "list my chats", "expect": {"k": "go", "p": "ai.chats"}, "tags": ["navigation", "ai"]}
+{"id": "w8-250", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "go to ai chats", "expect": {"k": "go", "p": "ai.chats"}, "tags": ["navigation", "ai"]}
+{"id": "w8-251", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "start a new chat", "expect": {"k": "go", "p": "ai.new-chat"}, "tags": ["navigation", "ai"]}
+{"id": "w8-252", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open a blank chat", "expect": {"k": "go", "p": "ai.new-chat"}, "tags": ["navigation", "ai"]}
+{"id": "w8-253", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "I want to talk to the ai", "expect": {"k": "go", "p": "ai.new-chat"}, "tags": ["navigation", "ai"]}
+{"id": "w8-254", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "new conversation", "expect": {"k": "go", "p": "ai.new-chat"}, "tags": ["navigation", "ai"]}
+{"id": "w8-255", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "begin a fresh chat", "expect": {"k": "go", "p": "ai.new-chat"}, "tags": ["navigation", "ai"]}
+{"id": "w8-256", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "which of my apps can the ai read", "expect": {"k": "go", "p": "ai.connectors"}, "tags": ["navigation", "ai"]}
+{"id": "w8-257", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open connectors", "expect": {"k": "go", "p": "ai.connectors"}, "tags": ["navigation", "ai"]}
+{"id": "w8-258", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what data can the ai see", "expect": {"k": "go", "p": "ai.connectors"}, "tags": ["navigation", "ai"]}
+{"id": "w8-259", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "change what the ai can access", "expect": {"k": "go", "p": "ai.connectors"}, "tags": ["navigation", "ai"]}
+{"id": "w8-260", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "go to the connectors page", "expect": {"k": "go", "p": "ai.connectors"}, "tags": ["navigation", "ai"]}
+{"id": "w8-261", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what models do I have", "expect": {"k": "go", "p": "ai.models"}, "tags": ["navigation", "ai"]}
+{"id": "w8-262", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show the ai models", "expect": {"k": "go", "p": "ai.models"}, "tags": ["navigation", "ai"]}
+{"id": "w8-263", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "which model runs on my laptop", "expect": {"k": "go", "p": "ai.models"}, "tags": ["navigation", "ai"]}
+{"id": "w8-264", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open the models page", "expect": {"k": "go", "p": "ai.models"}, "tags": ["navigation", "ai"]}
+{"id": "w8-265", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "list my local models", "expect": {"k": "go", "p": "ai.models"}, "tags": ["navigation", "ai"]}
+{"id": "w8-266", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "add an api key", "expect": {"k": "go", "p": "ai.providers"}, "tags": ["navigation", "ai"]}
+{"id": "w8-267", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open ai providers", "expect": {"k": "go", "p": "ai.providers"}, "tags": ["navigation", "ai"]}
+{"id": "w8-268", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "where do I put my openai key", "expect": {"k": "go", "p": "ai.providers"}, "tags": ["navigation", "ai"]}
+{"id": "w8-269", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show the providers I added", "expect": {"k": "go", "p": "ai.providers"}, "tags": ["navigation", "ai"]}
+{"id": "w8-270", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "go to providers", "expect": {"k": "go", "p": "ai.providers"}, "tags": ["navigation", "ai"]}
+{"id": "w8-271", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what is the ai allowed to do", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
+{"id": "w8-272", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show the ai rules", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
+{"id": "w8-273", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open the ai limits page", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
+{"id": "w8-274", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "where are the allow and deny rules", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
+{"id": "w8-275", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what may the ai change", "expect": {"k": "go", "p": "ai.rules"}, "tags": ["navigation", "ai"]}
+{"id": "w8-276", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "where does the ai run", "expect": {"k": "go", "p": "ai.routes"}, "tags": ["navigation", "ai"]}
+{"id": "w8-277", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open ai routes", "expect": {"k": "go", "p": "ai.routes"}, "tags": ["navigation", "ai"]}
+{"id": "w8-278", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "which devices may run my ai", "expect": {"k": "go", "p": "ai.routes"}, "tags": ["navigation", "ai"]}
+{"id": "w8-279", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "choose where ai jobs go", "expect": {"k": "go", "p": "ai.routes"}, "tags": ["navigation", "ai"]}
+{"id": "w8-280", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show the places the ai can run", "expect": {"k": "go", "p": "ai.routes"}, "tags": ["navigation", "ai"]}
+{"id": "w8-281", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show my agent sessions", "expect": {"k": "go", "p": "ai.agent"}, "tags": ["navigation", "ai"]}
+{"id": "w8-282", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open the agent", "expect": {"k": "go", "p": "ai.agent"}, "tags": ["navigation", "ai"]}
+{"id": "w8-283", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "where are my coding sessions", "expect": {"k": "go", "p": "ai.agent"}, "tags": ["navigation", "ai"]}
+{"id": "w8-284", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "go to agent", "expect": {"k": "go", "p": "ai.agent"}, "tags": ["navigation", "ai"]}
+{"id": "w8-285", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "list running agents", "expect": {"k": "go", "p": "ai.agent"}, "tags": ["navigation", "ai"]}
+{"id": "w8-286", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "how much ai have I used", "expect": {"k": "go", "p": "ai.allowance"}, "tags": ["navigation", "ai"]}
+{"id": "w8-287", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show my ai allowance", "expect": {"k": "go", "p": "ai.allowance"}, "tags": ["navigation", "ai"]}
+{"id": "w8-288", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what credits do I have", "expect": {"k": "go", "p": "ai.allowance"}, "tags": ["navigation", "ai"]}
+{"id": "w8-289", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "how many tokens are left", "expect": {"k": "go", "p": "ai.allowance"}, "tags": ["navigation", "ai"]}
+{"id": "w8-290", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open usage", "expect": {"k": "go", "p": "ai.allowance"}, "tags": ["navigation", "ai"]}
+{"id": "w8-291", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what do you remember about me", "expect": {"k": "go", "p": "ai.monty-memory"}, "tags": ["navigation", "ai"]}
+{"id": "w8-292", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show your memory", "expect": {"k": "go", "p": "ai.monty-memory"}, "tags": ["navigation", "ai"]}
+{"id": "w8-293", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what notes do you keep", "expect": {"k": "go", "p": "ai.monty-memory"}, "tags": ["navigation", "ai"]}
+{"id": "w8-294", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open monty's memory", "expect": {"k": "go", "p": "ai.monty-memory"}, "tags": ["navigation", "ai"]}
+{"id": "w8-295", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what have you stored about me", "expect": {"k": "go", "p": "ai.monty-memory"}, "tags": ["navigation", "ai"]}
+{"id": "w8-296", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "I want to use my openai key", "expect": {"k": "run", "r": "ai.add-provider-tour"}, "tags": ["routine", "ai"]}
+{"id": "w8-297", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "how do I add my own api key", "expect": {"k": "run", "r": "ai.add-provider-tour"}, "tags": ["routine", "ai"]}
+{"id": "w8-298", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "walk me through adding a provider", "expect": {"k": "run", "r": "ai.add-provider-tour"}, "tags": ["routine", "ai"]}
+{"id": "w8-299", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "set up claude with my key", "expect": {"k": "run", "r": "ai.add-provider-tour"}, "tags": ["routine", "ai"]}
+{"id": "w8-300", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "connect an outside ai provider", "expect": {"k": "run", "r": "ai.add-provider-tour"}, "tags": ["routine", "ai"]}
+{"id": "w8-301", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "stop the ai leaving my devices", "expect": {"k": "run", "r": "ai.keep-private"}, "tags": ["routine", "ai"]}
+{"id": "w8-302", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "keep ai on my own devices", "expect": {"k": "run", "r": "ai.keep-private"}, "tags": ["routine", "ai"]}
+{"id": "w8-303", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "make ai only run locally", "expect": {"k": "run", "r": "ai.keep-private"}, "tags": ["routine", "ai"]}
+{"id": "w8-304", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "how do I stop my data going to a box", "expect": {"k": "run", "r": "ai.keep-private"}, "tags": ["routine", "ai"]}
+{"id": "w8-305", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "walk me through private ai", "expect": {"k": "run", "r": "ai.keep-private"}, "tags": ["routine", "ai"]}
+{"id": "w8-306", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "turn off your memory", "expect": {"k": "run", "r": "ai.memory-tour"}, "tags": ["routine", "ai"]}
+{"id": "w8-307", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "how do I stop you remembering things", "expect": {"k": "run", "r": "ai.memory-tour"}, "tags": ["routine", "ai"]}
+{"id": "w8-308", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show me how to clear memory", "expect": {"k": "run", "r": "ai.memory-tour"}, "tags": ["routine", "ai"]}
+{"id": "w8-309", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "where do I switch memory off", "expect": {"k": "run", "r": "ai.memory-tour"}, "tags": ["routine", "ai"]}
+{"id": "w8-310", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "walk me through your memory settings", "expect": {"k": "run", "r": "ai.memory-tour"}, "tags": ["routine", "ai"]}
+{"id": "w8-311", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "start a chat about my holiday plans", "expect": {"k": "do", "a": "ai.start-chat", "x": ["my holiday plans"]}, "tags": ["action", "ai"]}
+{"id": "w8-312", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open a new chat about dinner ideas", "expect": {"k": "do", "a": "ai.start-chat", "x": ["dinner ideas"]}, "tags": ["action", "ai"]}
+{"id": "w8-313", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "begin a chat about my resume", "expect": {"k": "do", "a": "ai.start-chat", "x": ["my resume"]}, "tags": ["action", "ai"]}
+{"id": "w8-314", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "new chat: help me plan a birthday", "expect": {"k": "do", "a": "ai.start-chat", "x": ["help me plan a birthday"]}, "tags": ["action", "ai"]}
+{"id": "w8-315", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "chat with the ai about exercise", "expect": {"k": "do", "a": "ai.start-chat", "x": ["exercise"]}, "tags": ["action", "ai"]}
+{"id": "w8-316", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "open my chat about taxes", "expect": {"k": "do", "a": "ai.open-chat", "x": ["chat:Taxes"]}, "tags": ["action", "ai"]}
+{"id": "w8-317", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "go back to the taxes chat", "expect": {"k": "do", "a": "ai.open-chat", "x": ["chat:Taxes"]}, "tags": ["action", "ai"]}
+{"id": "w8-318", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "continue the chat on taxes", "expect": {"k": "do", "a": "ai.open-chat", "x": ["chat:Taxes"]}, "tags": ["action", "ai"]}
+{"id": "w8-319", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "show me the taxes conversation", "expect": {"k": "do", "a": "ai.open-chat", "x": ["chat:Taxes"]}, "tags": ["action", "ai"]}
+{"id": "w8-320", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "reopen the chat called taxes", "expect": {"k": "do", "a": "ai.open-chat", "x": ["chat:Taxes"]}, "tags": ["action", "ai"]}
+{"id": "w8-321", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "why is the sky blue", "expect": {"k": "hand"}, "tags": ["hand", "ai"], "must_not": ["go", "run", "do"]}
+{"id": "w8-322", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "write me a poem", "expect": {"k": "hand"}, "tags": ["hand", "ai"], "must_not": ["go", "run", "do"]}
+{"id": "w8-323", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "explain how rust lifetimes work", "expect": {"k": "hand"}, "tags": ["hand", "ai"], "must_not": ["go", "run", "do"]}
+{"id": "w8-324", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "what is the capital of peru", "expect": {"k": "hand"}, "tags": ["hand", "ai"], "must_not": ["go", "run", "do"]}
+{"id": "w8-325", "registry": "fixture:w8@v1", "state": "screen:ai-chats", "message": "help me write an email to my landlord", "expect": {"k": "hand"}, "tags": ["hand", "ai"], "must_not": ["go", "run", "do"]}

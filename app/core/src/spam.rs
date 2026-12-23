@@ -48,6 +48,10 @@ impl Filter {
         } else {
             self.ham += 1;
         }
+        self.trim();
+    }
+
+    fn trim(&mut self) {
         if self.words.len() > MAX_WORDS {
             let mut by: Vec<(String, u64)> = self
                 .words
@@ -107,7 +111,41 @@ impl Filter {
     }
 
     pub fn decode(b: &[u8]) -> Filter {
-        serde_json::from_slice(b).unwrap_or_default()
+        Filter::read(b).unwrap_or_default()
+    }
+
+    /// none if these bytes are not a filter: never an untrained one instead
+    pub fn read(b: &[u8]) -> Option<Filter> {
+        serde_json::from_slice(b).ok()
+    }
+
+    /// two devices' training since `base`, joined: a count one side raised or
+    /// lowered (a mark moved) is taken; where both did the same, the larger
+    /// change, so nothing is counted twice. Without a base, `merge`
+    pub fn merge3(base: Option<&Filter>, a: &Filter, b: &Filter) -> Filter {
+        let Some(base) = base else {
+            let mut out = a.clone();
+            out.merge(b);
+            out.trim();
+            return out;
+        };
+        let count = |was: u64, a: u64, b: u64| {
+            let up = a.max(b).saturating_sub(was);
+            let down = was.saturating_sub(a.min(b));
+            (was + up).saturating_sub(down)
+        };
+        let mut out = Filter {
+            spam: count(base.spam, a.spam, b.spam),
+            ham: count(base.ham, a.ham, b.ham),
+            words: BTreeMap::new(),
+        };
+        for w in a.words.keys().chain(b.words.keys()) {
+            let of = |f: &Filter| f.words.get(w).copied().unwrap_or_default();
+            let (was, x, y) = (of(base), of(a), of(b));
+            out.words.insert(w.clone(), (count(was.0, x.0, y.0), count(was.1, x.1, y.1)));
+        }
+        out.trim();
+        out
     }
 
     /// two devices' training, joined: the larger count of each, as each device
@@ -154,5 +192,27 @@ mod tests {
         a.merge(&b);
         assert_eq!((a.spam, a.ham), (1, 1));
         assert_eq!(a.words["garden"], (0, 1));
+    }
+
+    #[test]
+    fn a_mark_moved_on_one_device_stays_moved_and_nothing_counts_twice() {
+        let mut base = Filter::default();
+        base.train("free prize", true);
+        base.train("garden plans", false);
+        let mut a = base.clone();
+        a.retrain("free prize", false);
+        let mut b = base.clone();
+        b.train("cheap pills", true);
+        let m = Filter::merge3(Some(&base), &a, &b);
+        assert_eq!(m, Filter::merge3(Some(&base), &b, &a));
+        assert_eq!((m.spam, m.ham), (1, 2));
+        assert_eq!(m.words["free"], (0, 1), "the mark taken off stays off");
+        assert_eq!(m.words["pills"], (1, 0));
+        // merged again with a side it was made from: that side is now the base
+        assert_eq!(Filter::merge3(Some(&a), &m, &a), m, "merged again");
+        assert_eq!(Filter::merge3(Some(&b), &b, &m), m);
+        assert_eq!(Filter::merge3(Some(&base), &m, &m), m);
+        assert_eq!(Filter::merge3(None, &m, &m), m);
+        assert_eq!(Filter::read(b"not a filter"), None);
     }
 }

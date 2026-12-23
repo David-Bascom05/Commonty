@@ -282,7 +282,16 @@ export function warm() {
     const cols = Math.max(3, Math.floor(innerWidth / (innerWidth < 600 ? 110 : 180)));
     const rows = Math.ceil(innerHeight / (innerWidth < 600 ? 110 : 180)) + 1;
     const px = tilePx(Math.floor((innerWidth - 4 * (cols - 1)) / cols));
-    for (const e of (o.first?.entries ?? []).slice(0, cols * rows)) if (e.tile !== false) tilePicture(tileUrl(e.id), px);
+    const first = (o.first?.entries ?? []).slice(0, cols * rows);
+    for (const e of first) if (e.tile !== false) tilePicture(tileUrl(e.id), px);
+    // and what the first opening would otherwise load on the page's own
+    // thread, from disk: the words for dates (a month's heading) and the
+    // window's media engine, by readying the first video on screen as the
+    // grid would (readyVideos). After a moment, so Home draws first
+    monthName(202001);
+    const video = first.find((e) => e.media === 1);
+    const at = base;
+    if (video) setTimeout(() => { if (base === at) readyVideos([video.id]); }, 500);
   }, () => { warmedAt = -Infinity; });
 }
 
@@ -328,7 +337,7 @@ const VIEWS = [
   { key: "map", label: "Map", icon: "globe" },
   { key: "hidden", label: "Hidden", icon: "lock" },
   { key: "trash", label: "Trash", icon: "trash" },
-  { key: "import", label: "Import", icon: "down" },
+  { key: "import", label: "Import", icon: "down", monty: "photos.import-tab" },
   { key: "settings", label: "Backup and Trash", icon: "upload" },
 ];
 
@@ -388,7 +397,7 @@ function hiddenAsk(nav) {
 }
 
 export function side(at) {
-  const nav = el("c-sidenav", { className: "ph-nav" });
+  const nav = el("c-sidenav", { className: "ph-nav", dataset: { monty: "photos.nav" } });
   nav.tabs = VIEWS;
   nav.active = at;
   nav.addEventListener("change", async (e) => {
@@ -417,9 +426,9 @@ export const photos = {
     scroller.append(sizer);
     const title = { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view];
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
-      try { const r = await invoke("photos", { action: { do: "add" } }); forgetMonths(); toast(`${r.filter((x) => x.id).length} added`); go("photos", { view }); } catch (e) { fail(e); }
+      try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(`${r.filter((x) => x.id).length} added`); go("photos", { view }); } catch (e) { fail(e); }
     } });
-    const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", onclick: async () => {
+    const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: async () => {
       try { await invoke("photos", { action: { do: "emptyTrash" } }); forgetMonths(); go("photos", { view }); } catch (e) { fail(e); }
     } }) : null;
     const count = el("span", { className: "ph-count" });
@@ -677,6 +686,23 @@ export const photos = {
       });
     };
     open();
+    // another device's photos: read again and drawn in place, where the grid
+    // was scrolled to
+    photos.changed = (services) => {
+      if (!services.includes("photos") || left) return;
+      forgetMonths();
+      const top = scroller.scrollTop;
+      again = setTimeout(() => {
+        invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
+          if (left) return;
+          opens.set(view, o);
+          shown = "";
+          show(o);
+          scroller.scrollTop = top;
+          drawSoon();
+        }, (e) => console.info("photos: read again", e));
+      }, 0);
+    };
     // an import under way: its progress in the head, and the grid read
     // again as photos arrive
     let watching = 0;
@@ -1250,6 +1276,7 @@ export const photoSettings = {
         el("button", { type: "button", className: "ph-btn primary", text: "Add a folder", onclick: () => ask("backupAdd") }),
         el("button", { type: "button", className: "ph-btn", text: "Back up now", onclick: () => ask("backupNow") })));
     backup.classList.add("wide", "fill");
+    backup.dataset.monty = "photos.backup-panel";
     return el("div", { className: "ph-page ph-full" }, side("settings"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Backup and Trash" })),
       el("div", { className: "ph-cards backup" }, backup,

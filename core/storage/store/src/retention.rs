@@ -1048,7 +1048,7 @@ mod canonical_resource_tests {
     #[cfg(target_os="linux")]
     fn sweep_fixture()->(tempfile::TempDir,DirStore,String,PathBuf,PathBuf){
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();let names=dir.path().join(DIRECTORY).join("names");fs::create_dir_all(&names).unwrap();
-        let mut last=PathBuf::new();for i in 0..300{let name=format!("o/test/pieces/{i}");last=names.join(blake3::hash(name.as_bytes()).to_hex().to_string());fs::create_dir(&last).unwrap();fs::write(last.join("name"),name).unwrap();}
+        let mut last=PathBuf::new();for i in 0..300{let name=format!("o/test/pieces/{i}");last=names.join(blake3::hash(name.as_bytes()).to_hex().as_str());fs::create_dir(&last).unwrap();fs::write(last.join("name"),name).unwrap();}
         let digest=blake3::hash(b"canonical").to_hex().to_string();let objects=dir.path().join(DIRECTORY).join("objects");fs::create_dir_all(&objects).unwrap();let object=objects.join(&digest);fs::write(&object,b"canonical").unwrap();
         for _ in 0..1000{if store.reconcile_accounting().unwrap(){break;}}(dir,store,digest,object,last)
     }
@@ -1128,7 +1128,7 @@ mod canonical_resource_tests {
         // sweep answers "pending" (the capture changed) or "kept" (alias found)
         for later in [false,true] {
             let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();let names=dir.path().join(DIRECTORY).join("names");fs::create_dir_all(&names).unwrap();
-            for i in 0..300{let name=format!("o/test/pieces/{i}");let at=names.join(blake3::hash(name.as_bytes()).to_hex().to_string());fs::create_dir(&at).unwrap();fs::write(at.join("name"),name).unwrap();}
+            for i in 0..300{let name=format!("o/test/pieces/{i}");let at=names.join(blake3::hash(name.as_bytes()).to_hex().as_str());fs::create_dir(&at).unwrap();fs::write(at.join("name"),name).unwrap();}
             let mut order=crate::nofollow::read_dir(&names).unwrap().map(|e|e.unwrap().path());
             let alias_dir=if later {order.last().unwrap()} else {order.next().unwrap()};
             let digest=blake3::hash(b"canonical").to_hex().to_string();let objects=dir.path().join(DIRECTORY).join("objects");fs::create_dir_all(&objects).unwrap();let object=objects.join(&digest);fs::write(&object,b"canonical").unwrap();

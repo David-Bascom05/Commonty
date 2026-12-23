@@ -1,0 +1,19 @@
+[package]
+name = "commonty-pages-engine"
+description = "The merge engine behind Commonty Pages (Loro, pinned): pages as block trees with rich text, databases with movable rows, the sidebar's page tree, and the only crate that names the engine (docs/design/pages.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-pages-core = { path = "../core" }
+blake3 = "1"
+# approved by David 2026-12-20; exact version, read before every bump
+loro = "=1.21.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+ed25519-dalek = "2"
+proptest = "1"

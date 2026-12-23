@@ -1,6 +1,7 @@
 use commonty_storage::{Client,keys::Keys,recovery::{self,Envelope},boxes::{MemStore,PieceStore}};
 use std::{collections::BTreeMap,sync::Arc};
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn chunked_catalog_authenticates_order_and_requires_every_chunk() {
     let dir=tempfile::tempdir().unwrap();let (mut client,secret)=Client::init(dir.path(),"chunks").unwrap();
@@ -20,7 +21,7 @@ fn chunked_catalog_authenticates_order_and_requires_every_chunk() {
         let path=disk.path().join(name);std::fs::create_dir_all(path.parent().unwrap()).unwrap();std::fs::write(path,bytes).unwrap();
     }
     let root_name=recovery::name(&root);
-    let pin_path=disk.path().join(".retained-v1/pins").join(blake3::hash(root_name.as_bytes()).to_hex().to_string());
+    let pin_path=disk.path().join(".retained-v1/pins").join(blake3::hash(root_name.as_bytes()).to_hex().as_str());
     std::fs::create_dir_all(pin_path.parent().unwrap()).unwrap();
     let mut pins=commonty_storage::retention::Pins{name:root_name.clone(),digest:blake3::hash(&root).to_hex().to_string(),dependencies:envelope.metadata_dependencies()};
     std::fs::write(&pin_path,serde_json::to_vec(&pins).unwrap()).unwrap();
@@ -40,6 +41,7 @@ fn chunked_catalog_authenticates_order_and_requires_every_chunk() {
     assert!(Envelope::open_recovery(&root,&key).is_err());
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn large_catalog_is_admitted_with_chunk_pins_on_independent_homes() {
     let dir=tempfile::tempdir().unwrap();let (mut client,secret)=Client::init(dir.path(),"chunks").unwrap();
@@ -74,6 +76,7 @@ fn streaming_catalog_hash_preserves_existing_acknowledgement_identity() {
 }
 
 // a refused admission leaves none of the pages it staged
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_rejected_admission_leaves_no_pages() {
     let dir=tempfile::tempdir().unwrap();let (client,_)=Client::init(dir.path(),"refused").unwrap();

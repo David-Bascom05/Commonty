@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# recovery commits, certificates, the account's mark and a box's 90 days
+# (src/protection.rs): off in a release until David turns it on
+home-loss-protection = []
+
 [dependencies]
 commonty-storage-core = { path = "../core" }
 blake3 = "1"

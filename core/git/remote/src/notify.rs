@@ -214,10 +214,20 @@ pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value {
         all.extend(events_of(&owner, &shown, &h.fold, &me, &local.username, watch));
     }
     all.sort_by_key(|e| std::cmp::Reverse(e.time));
-    let unread = all.iter().filter(|e| e.time > kept.read).count();
+    // the runs that failed, the moment they did (this device sends the jobs)
+    let failed = crate::dispatch::Queue::at(&local.dir).runs().notices();
+    let unread = all.iter().filter(|e| e.time > kept.read).count() + failed.iter().filter(|f| f.at > kept.read).count();
     all.truncate(most);
     let who = |k: &Key| by_names.get(k).cloned().unwrap_or_else(|| format!("member {}", &crate::record::hex(k)[..8]));
-    json!({
+    let mut items: Vec<Value> = failed
+        .iter()
+        .map(|f| json!({
+            "owner": local.username, "repo": f.repo, "number": 0, "pull": false, "title": f.workflow,
+            "what": "ci failed", "by": "CI", "time": f.at, "text": format!("failed: {}", f.job), "why": "yours",
+            "unread": f.at > kept.read, "commit": f.commit,
+        }))
+        .collect();
+    let mut out = json!({
         "unread": unread,
         "read": kept.read,
         "items": all.iter().map(|e| json!({
@@ -225,7 +235,14 @@ pub fn list(c: &mut dyn Storage, local: &Local, most: usize) -> Value {
             "what": e.what, "by": who(&e.by), "time": e.time, "text": e.text, "why": e.why,
             "unread": e.time > kept.read,
         })).collect::<Vec<_>>(),
-    })
+    });
+    if let Some(all) = out["items"].as_array_mut() {
+        items.append(all);
+        items.sort_by_key(|i| std::cmp::Reverse(i["time"].as_u64()));
+        items.truncate(most);
+        *all = items;
+    }
+    out
 }
 
 /// Everything up to `upto` read

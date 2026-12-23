@@ -43,6 +43,8 @@ pub fn round_json(at: u64, r: &Report) -> Value {
         "scrub_pending": r.scrub_pending,
         "bad_pieces": r.bad_pieces,
         "rebuilt": r.rebuilt,
+        "behind": r.behind,
+        "relay_only": r.relay_only,
     })
 }
 
@@ -52,6 +54,15 @@ pub fn save_round(cfg: &BoxConfig, at: u64, r: &Report) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, round_json(at, r).to_string())?;
     std::fs::rename(&tmp, &path)
+}
+
+// repair behind, and why when boxes can be reached by the Cloudflare relay
+// alone, which carries few pieces a day (relay_budget.rs)
+pub fn behind_words(behind: usize, by_relay: &[&str]) -> String {
+    match by_relay {
+        [] => format!("{behind} piece(s) of boxes gone not rebuilt yet"),
+        by => format!("{behind} piece(s) of boxes gone not rebuilt yet: only the relay reaches {}, a few pieces a day", by.join(", ")),
+    }
 }
 
 fn num(v: &Value, k: &str) -> u64 {
@@ -112,6 +123,11 @@ pub fn status(
             "{no_room} piece(s) have no box with room to be rebuilt on"
         ));
     }
+    let behind = round.as_ref().map_or(0, |r| num(r, "behind"));
+    if behind > 0 {
+        let by: Vec<&str> = round.iter().flat_map(|r| r["relay_only"].as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
+        alerts.push(behind_words(behind as usize, &by));
+    }
     if under > 0 {
         alerts.push(format!("{under} file(s) stored below their ratio"));
     }
@@ -145,12 +161,32 @@ pub fn status(
     if cfg.peers.is_empty() && listed_others == 0 {
         alerts.push(ONE_COPY.into());
     }
+    // copies across homes (copies.rs): a service of this box's short of its
+    // copies or with every copy in one home, as the box itself works it out
+    if let Some(dir) = cfg.key_file.parent() {
+        let copies: Value = std::fs::read(dir.join(crate::replica::STATUS))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let placement = &copies["placement"];
+        for f in placement["fleet"].as_array().into_iter().flatten().filter(|f| f["runs"] == json!(true)) {
+            if let Some(why) = f["reduced"].as_str() {
+                alerts.push(format!("{}: {why}", f["name"].as_str().unwrap_or("a service")));
+            }
+        }
+        for m in placement["member"].as_array().into_iter().flatten() {
+            if let Some(why) = m["reduced"].as_str() {
+                alerts.push(format!("a member's service: {why}"));
+            }
+        }
+    }
     json!({
         "box": cfg.name,
         "at": t,
         "round": round,
         "missing_pieces": missing,
         "unplaceable_pieces": no_room,
+        "behind_pieces": behind,
         "under_target_files": under,
         "history_bytes": history,
         "history_share": share,

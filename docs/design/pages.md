@@ -1,0 +1,750 @@
+# Pages
+
+Status: designed 2026-12-20 from David's product decisions (below). David
+approved Loro as the merge engine and quick-xml as a direct dependency the
+same day. Only one crate depends on the engine. What is built is listed at
+the end; open questions are near the end.
+
+This page covers Pages: a member's notes, documents, wikis and databases,
+written alone or together, on any device, online or not, to replace Notion.
+It sits on storage (storage.md) for the bytes and keys, shared content
+(shared-content.md) and accounts (accounts.md, Access) for sharing, the live
+change feed (feed.md) for co-editing, and the app (app.md) for the screens.
+
+## Decided (David, 2026-12-20)
+
+- The name is Pages. Full Notion-style: a block editor with slash commands
+  and drag handles; nested pages; databases with table, board, calendar,
+  gallery, timeline and list views, relations, rollups and formulas in a
+  small formula language of our own; templates; comments; page history.
+- Members create pages. Guests see only pages shared with them.
+- Permissions are per page and inherited by sub-pages; a page can be shared
+  further or restricted. Levels: view, comment, edit, full. Restricting a
+  sub-page must really hide it under end-to-end encryption.
+- The sidebar's top level: Private, one section per family or organisation
+  space, and Shared with me.
+- A page (optionally with its sub-pages) can be published to the public web
+  through Commonty's public links.
+- Embeds of Commonty Files and Photos. @mentions and assigning notify
+  people.
+- Not in version one: calendar sync, reminders, AI.
+- Export to Markdown, HTML and PDF. Pages do not appear in the Files drive.
+- Import from a Notion export, Markdown folders (Obsidian, Logseq), .docx,
+  Apple Notes, Evernote and OneNote.
+- Android and desktop from the start.
+
+## Goals
+
+- No box, relay or Worker reads a page, a title, a property, a comment or
+  who mentioned whom. Every merge happens on the members' devices.
+- Typing, opening a page and switching views are instant (app.md; David's
+  rule for every front end): a page opens from what the device holds, the
+  network behind it.
+- Two people typing in one paragraph see each other within a second on one
+  network and two across homes (feed.md, What it must show).
+- Editing offline for weeks merges without losing a keystroke, and without
+  "conflicted copy" pages.
+- A 10,000-row database scrolls, sorts and filters without a stutter on a
+  mid-range Android phone.
+
+## Merge engine
+
+Every merge happens on devices: boxes store sealed blobs and cannot merge,
+so the engine has to be a CRDT whose updates merge in any order, any number
+of times, with no server deciding anything. This is security- and
+data-loss-critical code (a merge bug loses or corrupts what people wrote,
+and every update is parsed from another device), so it is one of the few
+places David's rule allows a library (feedback: libraries only for security
+or data-loss-critical code; each one approved by David).
+
+### Candidates
+
+Measured or read on 2026-12-20; commit counts are the last twelve months on
+the main repository.
+
+```
+                 yrs (Yjs in Rust)     Loro                   Automerge
+version          0.28.2 (2026-11-19)   1.21.2 (2026-12-19)    0.13.0 (Rust; JS 3.x)
+licence          MIT                   MIT                    MIT
+crates.io dl     5.9 M (2.6 M recent)  1.7 M (1.0 M recent)   1.0 M (0.4 M recent)
+stars            2.2 k (Yjs 23 k)      6.4 k                  6.8 k
+commits / 12 mo  ~180, 166 by one      ~350, 231 by one       ~530, spread over
+                 person (Horusiath)    person (zxch3n)        4-5 people (Ink & Switch)
+bus factor       1 (Yjs JS: 1)         1, a funded company    best: a lab with staff
+users            AppFlowy, Proton      Marimo, Latch.bio and  Ink & Switch's own tools,
+                 Docs (Yjs, E2EE),     smaller apps; fewest   Patchwork, several
+                 JupyterLab, AFFiNE    in production          local-first apps
+                 (y-octo); the most
+text CRDT        YATA                  Fugue / Event Graph    RGA
+                                       Walker
+rich text        format items in the   Peritext-style marks   Peritext marks with
+                 sequence; Quill-like  with expand rules per  expand rules; block
+                 deltas                key                    markers in text
+movable list     no (removed)          yes (MovableList)      no (delete + insert)
+movable tree     no                    yes (Kleppmann move,   no
+                                       fractional order)
+out of order,    yes (pending store)   yes (pending)          yes (queued changes)
+repeated
+history          gc drops deleted      full history,          full history always,
+                 text; versions need   checkout any version,  no garbage collection
+                 gc off                shallow snapshots
+                                       trim it
+undo             UndoManager           UndoManager            none built in
+signed changes   no                    no                     Ed25519 per change
+                                                              (new, keyhive work)
+editor bindings  ProseMirror, TipTap,  ProseMirror, CodeMirror ProseMirror, CodeMirror
+                 Lexical, Quill,       (loro-prosemirror)
+                 BlockNote, Monaco
+web side         Yjs (JS) or ywasm     loro-crdt (WASM)       @automerge/automerge
+                                                              (WASM)
+```
+
+Looked at and ruled out:
+
+- diamond-types: the fastest text CRDT (the Event Graph Walker paper's own
+  code), but text only, its last release is 1.0.0 from 2022, ISC, one
+  author. Its ideas are already in Loro.
+- cola: positions only (we would store the text ourselves), text only, last
+  release 2023, one author.
+- json-joy: a good JSON CRDT with Peritext, but TypeScript only (no Rust;
+  merging would move into the window) and one author with 1,400 of the
+  year's commits.
+- y-octo: AFFiNE's Yjs-compatible Rust engine, MIT, in production at
+  AFFiNE, 0.5. Same model and limits as yrs (no moves), fewer users of the
+  crate itself; a fallback if yrs stalled, not a better choice.
+- Collabs, cr-sqlite, Electric, Triplit, Ditto: TypeScript only, stalled,
+  server-centred or proprietary.
+
+### Benchmarks
+
+Throwaway Rust programs (kept outside the repository), one process per
+engine and test, release build, on the laptop (AMD Ryzen 7 8745HX, Linux, through
+`lapcap`'s 6 GB scope); memory is live heap from a counting allocator. The
+text is the automerge-paper editing trace (josephg/editing-traces: 259,778
+single edits that write a 104,852-character LaTeX paper), applied one edit
+per transaction or commit, as an editor would. Phones are about 3 to 5 times
+slower single-threaded than this laptop; divide time budgets accordingly.
+
+Text: the 104,852-character paper typed edit by edit.
+
+```
+                                   Loro         yrs              Automerge
+apply 259,778 edits                176-179 ms   3.6-3.8 s        2.4-2.5 s
+heap after                         1.2 MB       2.1 MB           38.6 MB
+snapshot, full history             223 KB       294 KB (gc off)  126 KB
+snapshot, state only               62 KB        218 KB (gc on)   (none: always
+                                   (shallow)    156 KB v2         full history)
+load snapshot and read the text    0.3 ms       2.9 ms           310 ms, 238 MB peak
+  ... one change per 100 edits     -            -                96 ms, 29 MB peak
+replay every update from nothing   4.8 ms       -                -
+one edit's update                  95 B         16 B             131 B
+1,000 edits as one update          10.0 KB      11.0 KB merged   128.9 KB
+```
+
+Concurrent offline editing: the finished paper on two devices, 5,000
+random edits on each (70% inserts of 1 to 8 letters, 30% deletes), then
+each takes the other's.
+
+```
+                                   Loro         yrs              Automerge
+merge 5,000 remote edits           16.8 ms      16.2 ms          129.9 ms
+size of those 5,000 edits          49.7 KB      68.5 KB          561.7 KB
+converged                          yes          yes              yes
+```
+
+Delivery through storage: the first 20,000 edits cut into 200 updates,
+delivered shuffled with every update twice.
+
+```
+                                   Loro         yrs              Automerge
+400 deliveries applied             2.5 ms       5.5 ms           1,136 ms
+same text as the writer            yes          yes, none        yes, no missing
+                                                pending          dependencies
+```
+
+A database: 10,000 rows of 8 properties; row order as Loro's movable list,
+and as a fractional order key per row for yrs and Automerge (they have no
+move). Then 500 moves and 500 property edits on each of two devices, and
+the same row moved to two places at once.
+
+```
+                                   Loro         yrs              Automerge
+create                             77-86 ms     59-70 ms         899-927 ms
+snapshot                           1,391 KB     9,956 KB         203 KB
+                                   (892 KB      (9,432 KB v2)
+                                   shallow)
+load and read the order            2.4 ms*      62-72 ms         90-96 ms
+heap after load                    2.3 MB*      53.6 MB          19.3 MB
+merge the other device's 1,000     43-53 ms     12-15 ms         51-53 ms
+size of those 1,000                11.4 KB      415.6 KB         481.7 KB
+rows in order afterwards           10,000       10,000           10,000
+                                   unique       unique           unique
+```
+
+\* Loro loads lazily: the rows' maps are decoded when first read.
+
+Pages as a tree: 910 pages three deep. Device A moves page X under Y
+while device B moves Y under X; then 300 random moves on each device.
+
+```
+                                   Loro                 yrs / Automerge
+                                   (movable tree)       (parent per page in a map)
+the two-way move                   910 of 910 pages     728 of 910 still reach the
+                                   under the root       root: X, Y and their 180
+                                                        sub-pages form a loop and
+                                                        vanish from the sidebar
+300 + 300 random moves             910 of 910, 1.0 ms   487 of 910 reach the root
+                                   to merge             (Automerge; each move was
+                                                        checked locally first)
+```
+
+Moving one row in a list without a move operation (Automerge, delete and
+insert, two devices moving r00000 at once) leaves it twice: `r00001 r00002
+r00003 r00000 r00004 r00000`.
+
+Typing at the same place at once, "abcd" on one device and "wxyz" on the
+other:
+
+```
+                                   Loro         yrs          Automerge
+forward, both between X and Y      XabcdwxyzY   XabcdwxyzY   XwxyzabcdY
+backward (each letter at the       dcbazyxw     dcbazyxw     zdycxbwa
+front, as when typing before a                               (interleaved
+word)                                                        letter by letter)
+```
+
+Formatting "hello world" on two devices at once:
+
+```
+case                               Loro              yrs                Automerge
+bold 0-5 || "!!" inserted at 5     "hello" bold,     same               same
+                                   "!!" plain
+bold 0-7 || bold 4-11              all bold          "orld" NOT bold:   all bold
+                                                     the second bold
+                                                     is partly lost
+bold all || unbold 3-8 and         all bold (the     all bold           only "hel" and
+"big " inserted at 6               later bold wins)                     "rld" bold (the
+                                                                        unbold wins)
+link a || link b, same range       link b            link b             link b
+bold 0-5 || 3-8 replaced by "p"    "help" bold       "hel" bold         "help" bold
+```
+
+Every case converged on all three. Undo (Loro's undo manager): after a
+remote edit, undo takes back only the local "world" and leaves the other
+device's ">> ".
+
+### What the numbers and tests say
+
+- Moves decide it. Notion is pages in pages and rows dragged about. Loro
+  is the only one of the three that moves a page or a row without ever
+  duplicating it or losing it in a loop. With yrs or Automerge we would
+  write the move operation ourselves, on top of the CRDT, and the measured
+  loop (180 pages gone from the sidebar after one pair of moves) shows what
+  a naive version does.
+- Text is a wash between Loro and yrs, both far ahead of Automerge on
+  memory and load time. Automerge keeps every change forever and in memory:
+  38.6 MB of heap for one paper, and 310 ms with a 238 MB peak to open it,
+  which a phone would feel. Batching changes (one per flush) brings the
+  open down to 96 ms, still thirty times Loro's.
+- Automerge interleaves backward typing letter by letter, a known RGA
+  anomaly that Fugue (Loro) avoids. yrs lost part of a concurrent bold.
+- Size on the wire: Loro and yrs send tens of bytes per keystroke; yrs's
+  "diff since a state vector" carries the whole delete set (11 KB a time
+  here), so updates must be taken from each transaction, not diffed. yrs
+  stores maps of maps very loosely (10 MB for the database, seven times
+  Loro, fifty times Automerge).
+- All three merge out-of-order and repeated updates correctly, which is
+  what storage delivery needs.
+- History: Loro keeps full history and can trim it (shallow snapshots, a
+  62 KB state for the paper against 223 KB with history), check out any
+  version and has an undo manager. yrs must turn garbage collection off to
+  keep versions. Automerge never forgets and has no undo.
+- Cost: Loro brings 29 crates we do not have; yrs 2; Automerge 4 (New
+  libraries for approval, below). Loro is also the youngest in production.
+
+### Recommendation: Loro (approved by David, 2026-12-20)
+
+Loro (MIT, 1.21), pinned, behind `core/pages/engine`. It is the only candidate with every
+structure Pages needs built in and tested by its authors: rich text with
+Peritext-style marks and a Fugue text order that does not interleave, a
+movable list for rows, a movable tree for pages and blocks, shallow
+snapshots so new devices and phones load state without history, version
+checkout for page history, and an undo manager. It was the fastest or near
+it on every measure, with the least memory, and it merges updates in any
+order, repeatedly, which is how storage delivers them.
+
+Runner-up: yrs. The most used (Yjs's model, behind Proton Docs' end-to-end
+encrypted editor, JupyterLab and AFFiNE) and the lightest dependency (2
+crates), but no moves of any kind, so we would write and prove a move CRDT
+ourselves, plus a measured formatting anomaly, a 10 MB database snapshot
+and versions only with garbage collection off. Automerge is the healthiest
+project (several funded maintainers, signed changes coming from its keyhive
+work) but its memory and load times on large documents, the backward
+interleaving, no moves and no undo rule it out for Pages today.
+
+Risks, and what meets them:
+
+- Bus factor: most of Loro is one author's work (231 of its last year's
+  commits), backed by a small company. We pin exact versions, read every
+  update before taking it, and keep the engine behind `core/pages/engine`,
+  so a fork or a switch to yrs changes one crate; our own storage format
+  is the signed update and snapshot envelope, never Loro's file layout
+  alone.
+- 29 new crates, several from Loro's authors. cargo-deny checks them; the
+  list is below for David.
+- Young in production: fewer users have found its bugs. Our own fuzz
+  target feeds mangled updates to it (T6), and convergence tests of our
+  own (T10, T11, T12) run in CI on every pull request.
+- Format changes between Loro versions: Loro promises its 1.x encoding is
+  stable; a version bump is tested against stored fixtures of every
+  document kind before it ships.
+- Untrusted input: every update comes from another member's device. Updates
+  are signed, size-limited, imported into a fork first and swapped in only
+  when the import succeeds (T6).
+
+## How Pages uses the engine
+
+- One crate names the engine: `core/pages/engine`. Everything else (the
+  app, storage layout, keys, the window) talks to its own types: a `Doc`
+  with blocks, rich text, maps, a movable list and a movable tree; an
+  `Update` (opaque bytes plus the version range it covers); a `Version`
+  (a version vector); a `Snapshot`. Swapping engines means rewriting that
+  crate and a converter, not Pages.
+- What the rest of the design needs from any engine: updates that merge in
+  any order and any number of times; a version vector to say what a device
+  has; a snapshot to load without replaying; rich text with marks; maps; a
+  list and a tree whose moves never duplicate. Loro has all of these. With
+  yrs or Automerge the crate would add the move operations itself (a
+  Kleppmann move log over a map, its own Lamport clock), which is most of
+  why they rank lower.
+- Engine merging runs in Rust in the app, never in the window: the
+  window's content policy allows no WebAssembly (`script-src 'self'`,
+  tauri.conf.json), and the keys never reach the window anyway (app.md).
+  The window sends edits as small commands and gets back what changed
+  (Editor, below).
+- Peer IDs are not random: each device's peer ID in a document is the first
+  8 bytes of `BLAKE3-derive_key("commonty pages peer v1", device key ||
+  document id)`. One app instance owns each document on a device, so a
+  device never runs two sessions of one document at once. A device takes
+  an update only when every change in it carries the peer ID of the device
+  that signed it (Threats, T5).
+
+## Documents
+
+- A page is one document: a movable tree of blocks, each block a map
+  (type, its properties) holding one rich text where it has text. Turning
+  a paragraph into a toggle or a heading changes its type; dragging a block
+  is a tree move, so two people dragging the same block leave it in one
+  place, and dragging a block into its own child is refused by the tree.
+- A database is one document: its schema, its views, a map from row ID to
+  that row's property values, and the manual row order as a movable list.
+  A row is also a page: its body is its own page document, made the first
+  time someone writes in it, so opening a table reads one document, not ten
+  thousand.
+- A space section's sidebar is one document per permission boundary
+  (Permissions and keys): a movable tree of the pages in it, with each
+  page's title and icon kept there too, so the sidebar draws from one
+  document.
+- Comments are one document per page (Comments), apart from the page, so
+  that people with comment access can write them without being able to
+  write the page.
+- Rich text marks and how they grow when typing at their edge: bold,
+  italic, underline, strikethrough and colour grow after; code, links,
+  mentions and inline dates do not grow. Mentions, dates and inline page
+  links are single atoms in the text with their target in the mark.
+
+## Storage and sync
+
+- Each document's updates are stored in its namespace, one object per
+  flush: `pages/<doc>/u/<device>/<seq>`, `<doc>` and `<device>` keyed
+  hashes so a box learns neither. Each object is sealed with a file key
+  wrapped under the epoch key (storage.md, Key hierarchy), padded to its
+  Padmé length, and carries, inside the seal, a header signed by the
+  device: document, device, sequence number, the version range the update
+  covers (read from the engine's blob header) and the access position it
+  was written at.
+- A device flushes after 2 seconds without typing, at most every 10
+  seconds while typing, and when the page closes or the app goes to the
+  background. Each flush is a storage write and a feed signal (feed.md).
+- Live co-editing goes faster than storage. A new feed frame, `live`,
+  carries a sealed update or a cursor (at most 16 KB) from a device to its
+  box, which passes it to the followers of that space it already lets read
+  (the same check as a signal, feed.md, Following) and to the boxes
+  interested in that space, which pass it to their own followers; nothing
+  is stored and a lost frame costs nothing, since the same edits reach
+  storage at the next flush. A device that receives an update whose
+  dependencies it lacks keeps it pending (the engine does) and reads
+  storage for the gap.
+- Compaction. Once a document has more than 200 update objects or 1 MB of
+  them, a device with edit access writes a snapshot,
+  `pages/<doc>/s/<version>`, signed with the version vector it covers.
+  The update objects it covers are deleted 30 days later, so devices that
+  were offline and devices checking the snapshot (Threats, T7) still have
+  them. Deleting covered objects with Write, rather than Owner, is a
+  change to storage's delete tickets (shared-content.md, Who reads and
+  writes, rule 6): a ticket class that deletes only objects a newer signed
+  snapshot covers.
+- A new device reads the newest snapshot and the updates after it. Phones
+  read a snapshot without history (Loro's shallow snapshot) unless the
+  person opens page history.
+- Page history is engine-independent: at the end of each editing session
+  (10 minutes with no edit) a device stores a version, the page's state as
+  a snapshot, kept by storage's history policy (every version for 30 days,
+  one a day for a year, one a month after; storage.md, History). Restoring
+  a version is a new edit that changes the page back to it, so it merges
+  like any other. The engine's own operation history is trimmed to 30
+  days (a shallow snapshot), so a page that is edited for years does not
+  grow for years.
+
+## Permissions and keys
+
+The levels are the access ladder (accounts.md, Access): view is Read,
+comment is Comment, edit is Write, full access is Manage; the space's owner
+keeps Owner.
+
+- A permission boundary is a page whose access differs from its parent's,
+  and every top-level page in a section. Each boundary is one
+  shared-content namespace (shared-content.md) with its own access record
+  thing, MLS key set, epochs and reader key. Every page under a boundary
+  that has no boundary of its own lives in that namespace, under its keys:
+  a sub-page that only inherits costs nothing.
+- Inheriting. A boundary's thing names its parent boundary; whoever
+  reaches the parent with a rung reaches the child with it, unless the
+  child is restricted. This is a Pages rule in the access record (a
+  `parent` on a Pages thing, checked by the users Worker and every device
+  as grants are), since a grant on one thing otherwise reaches nothing else
+  (accounts.md, Access).
+- Sharing a sub-page further (adding someone to it alone) makes it a
+  boundary: a new namespace, its people the parent's plus the new ones, its
+  sub-tree's documents copied in as snapshots and deleted from the parent's
+  namespace. The new person gets keys to that namespace only.
+- Restricting a sub-page makes it a boundary that does not inherit: its
+  people are only those listed. Its documents move the same way, and the
+  parent's sidebar document stops listing it: the restricted page names its
+  parent inside its own namespace, and only devices that can open it put
+  it in the sidebar. Someone with only the parent sees no title, no icon
+  and no gap where it was. Content written after the restriction is under
+  keys they never had. What they read before stays read, and an old sealed
+  copy plus an old key could still open on a box that kept the deleted
+  objects and colludes with them: the same accepted risk as any revoke
+  (storage.md, Key hierarchy, Revoking).
+- Moving a page into another boundary or space is that same copy and
+  delete, never a tree move; edits made offline to the old copy are taken
+  into the new one when their device next syncs (the old namespace keeps a
+  signed forward pointer for 30 days).
+- Writes are checked twice. A box takes a write only with a ticket
+  (shared-content.md, rule 6); comment access gets a ticket only for
+  `pages/<doc>/c/` objects, a second change to rule 6. Every device takes
+  an update to a page, database or sidebar document only from a signer
+  with Write at the update's access position, and to a comments document
+  from Comment up.
+- Guests are given view, comment or edit on pages shared with them and
+  find them under Shared with me. A guest creates nothing (accounts.md,
+  Access): devices refuse a new page, a new database row or a new
+  boundary signed by a guest's device, and guests' edits count to the
+  page owner's storage.
+- The sidebar's top level: Private is the person's own pages, in their
+  personal storage until one is shared; each family or organisation space
+  has its section; Shared with me lists boundaries others granted to the
+  person (namespace discovery, shared-content.md), grouped by who shared
+  them.
+
+## Databases
+
+- Property types: title, text, number, select, multi-select, status, date
+  (with an end and a time), person, files and media (Files and Photos
+  references), checkbox, URL, email, phone, formula, relation, rollup,
+  created time and by, last edited time and by, and an ID with a prefix.
+- Views are table, board (grouped by a select, status or person), list,
+  gallery (a cover from the page or a property), calendar and timeline (a
+  date property, or two). Each view keeps its own filters, sorts, grouping,
+  visible properties and widths in the database document; manual order is
+  the movable list, per group on boards.
+- Views are computed on the device from an index kept in memory: 10,000
+  rows filtered and sorted within one frame (16 ms) on a laptop and four
+  on a phone, the walk measuring it.
+- Relations hold page IDs, in any database and any boundary. A two-way
+  relation writes both sides; where the person cannot edit the other
+  side, only theirs. Rollups and relation cells are computed from the rows
+  the device can open; a row it cannot open shows as "No access", never
+  its title.
+- Formulas are our own small language: literals, `prop("Name")`,
+  arithmetic, comparisons, `if`, `and`, `or`, `not`, text, number and date
+  functions (`dateAdd`, `dateBetween`, `formatDate`, `now`), and list
+  functions over relations (`map`, `filter`, `sum`, `length`). No loops and
+  no recursion; a formula that names another formula is evaluated in
+  order with cycles refused; each cell stops after 10,000 steps. The parser
+  takes other members' input and is fuzzed.
+- Templates are pages or rows marked as templates in their database or
+  section; using one copies its blocks and properties as a new page.
+
+## Editor
+
+We write our own (David's rule: UI is ours; and the alternatives would own
+the document model in JavaScript).
+
+- Notion's shape makes it tractable: a page is a list of blocks, each with
+  one short run of rich text. The hard parts of general rich text editors
+  (nested inline structure, schemas, tables of paragraphs) mostly fall
+  away.
+- Each block with text is a `contenteditable` element from the kit. Input
+  comes from `beforeinput` (`insertText`, `deleteContentBackward`,
+  `insertParagraph`, `formatBold`, `insertFromPaste` and the rest), turned
+  into edits applied to the window's mirror of the page at once and sent to
+  Rust in one `pages` command per animation frame. Rust applies them to the
+  engine and answers with the canonical change; remote changes come as a
+  `pages-changed` event and patch only the blocks they touch.
+- Composition (IME and Android keyboards such as Gboard, which rewrite the
+  word being typed) is the risk: during composition the browser edits the
+  block, and at `compositionend` the block's text is compared with the
+  mirror and the difference becomes the edit, as ProseMirror does. The
+  Android emulator walk types through Gboard; real phones are checked
+  before release.
+- Positions go to Rust in UTF-16 units, which the engine takes directly
+  (Loro's `splice_utf16`). Other people's cursors are the engine's stable
+  cursors, sent in `live` frames.
+- Slash commands, drag handles (a tree move), selection across blocks,
+  keyboard moves of blocks, Markdown shortcuts as typed (`# `, `- `, `[] `,
+  `> `, three backticks).
+- Paste: HTML from the clipboard is parsed in an inert document
+  (`DOMParser`) and walked into blocks; nothing pasted is inserted as HTML.
+- Undo is per device and undoes only that device's own edits (the
+  engine's undo manager with the local origin), grouped by 500 ms.
+
+## Comments, mentions and assigning
+
+- A comment thread is anchored to a range of the page's text by two stable
+  cursors (engine positions that survive edits), so writing a comment never
+  writes the page. Threads have replies, reactions and resolve; a
+  resolved thread is kept.
+- A mention or an assignment (a person property set to someone) writes an
+  entry to the boundary's inbox document: who, by whom, which page and
+  block, when. Each person's devices show the entries for them. The
+  person's phone is woken the feed's way (feed.md, Away and push) with a
+  preview note sealed to the space's preview key ("Ann mentioned you in
+  Trip plan"), shown only by the person named in it.
+- Mentioning someone who cannot open the page asks the writer whether to
+  share it with them, at which level; nothing is sent until they say.
+
+## Embeds and files
+
+- A Files or Photos embed references the file where it is, as an album
+  does (storage.md, Key hierarchy, Albums point at the owner's copy): the
+  block holds the file's key wrapped under the boundary's epoch key, and the
+  boundary's writers name the referenced objects (`content/refs`,
+  shared-content.md, rule 8), so the page's readers read that file and
+  nothing else of its space. Someone the page reaches but who could not see
+  the file sees it all the same, as the embed's author chose; taking the
+  embed out ends the read.
+- Images and files dropped into a page are stored in the page's
+  namespace. Pages never appear in the Files drive.
+- Link previews (bookmarks) are fetched once by the device that adds them
+  and stored in the block; readers fetch nothing from the site.
+
+## Publishing
+
+- Publishing makes a public link (the mechanism Photos' links use:
+  "anyone with the link can view", the key after `#`, optionally an expiry
+  and a password). The device writes a read-only copy of the page, and of
+  the sub-pages chosen, sealed under the link's own key in its own
+  namespace; the public viewer opens it in any browser.
+- The copy is refreshed at the end of each editing session while the page
+  stays published. Sub-pages not chosen, comments, history and other
+  people's cursors are never in it. Unpublishing deletes the copy.
+- Search engines cannot index a page whose key is after `#`; publishing to
+  be found is open (below).
+- Public links are not built yet (photos.md, Built and not yet): publishing
+  waits for them.
+
+## Export and import
+
+- Export, from a page or a section: Markdown (a zip with a folder per
+  sub-page, a CSV per database, attachments beside), self-contained HTML,
+  and PDF through the system's print (the desktop webview's print, Android's
+  print service): no PDF library.
+- Import runs on the device; every importer parses untrusted files, has
+  size limits and is fuzzed. A large import writes one snapshot per page,
+  not an update per block.
+  - Notion: its export zip (Markdown and CSV, or HTML), pages, databases,
+    sub-pages and attachments.
+  - Markdown folders: Obsidian (`[[links]]`, front matter as properties)
+    and Logseq (outline blocks as nested blocks).
+  - .docx: a zip of XML (the `zip` crate is already used, `quick-xml` is in
+    the tree through another crate).
+  - Evernote: its `.enex` export (XML, attachments in base64).
+  - Apple Notes: its Markdown export (Notes on iOS and macOS 26), as a
+    Markdown folder.
+  - OneNote: exported to .docx from OneNote, then the .docx importer.
+
+## Search
+
+- On the device, over the pages it holds: titles everywhere, full text on
+  computers and for the pages a phone keeps. Search covers every space by
+  default, each result naming its space (app.md, Spaces).
+
+## On each device
+
+- Computers keep every page of the spaces they follow. Phones keep the
+  sidebars, the database documents and the pages opened recently or marked
+  "available offline". Both seal them at rest as the catalog is.
+
+## What a box sees
+
+- That a namespace exists, how many update objects each document has (by
+  a keyed name), their padded sizes, when they are written, and the size
+  and timing of `live` frames in a space while people type. It links what
+  one reader key signs (shared-content.md, Who reads and writes).
+- Never a title, a word, a property, a comment, a mention, a cursor, or
+  who reads or writes.
+
+## Threats and tests
+
+Each threat has a test, named by what it shows; `core/pages` unless said.
+
+```
+T1  A box reads a page                 sealed objects and live frames only
+    test: every object and frame a box stores or passes is scanned for a
+    planted marker word; none holds it
+T2  A restricted sub-page shows to     own namespace; the parent sidebar
+    people with only the parent        stops listing it
+    test: a parent-only reader's device holds no title, icon or count of it,
+    and no later edit opens with the parent's keys
+T3  A removed member reads new edits   a new epoch they never get
+    test: removed from a boundary, their device opens nothing written after
+T4  Comment access edits the page      tickets for c/ objects only; devices
+                                       refuse page updates below Write
+    test: a commenter's crafted page update is refused at the box and, sent
+    another way, refused by every device, the page unchanged
+T5  A member forges another's edits    peer IDs bound to device keys
+    test: an update carrying another device's peer ID is refused whole
+T6  A malformed update crashes or      size limits, imported into a fork
+    corrupts the engine                first, fuzzed
+    test: a fuzz corpus of mangled updates is refused with the document
+    unchanged; the fuzz target runs in CI
+T7  A snapshot rewrites history        snapshots signed with the version they
+    (as in the 2026 Proton Docs        cover; devices holding the updates
+    analysis, "Data-strophy")          compare the state at that version and
+                                       flag and ignore a mismatch; updates
+                                       kept 30 days after
+    test: a snapshot dropping one paragraph is flagged by a device that has
+    the updates, and not used
+T8  A box or the Worker withholds      per-device sequence numbers and version
+    updates                            vectors show the gap; other boxes read
+    test: a box drops one update; the device names the gap and reads it
+    from another box
+T9  An old snapshot or update is       idempotent import; devices keep the
+    replayed                           highest version they saw
+    test: replaying every object again changes nothing
+T10 Out-of-order or repeated delivery  the engine's merge
+    diverges
+    test: 200 updates delivered shuffled, each twice, converge (Benchmarks)
+T11 Moves duplicate or lose pages      movable tree and list
+    test: 300 random concurrent moves on each of two devices, and the
+    two-way cycle, leave every page exactly once under the root
+T12 Concurrent formatting goes wrong   Peritext-style marks
+    test: the formatting cases of the Benchmarks converge as listed
+T13 Publishing leaks other pages       a separate copy of the chosen pages
+    test: a published page's copy holds no sub-page not chosen, no comment
+T14 An embed grants more than its      references grant the referenced
+    file                               objects only
+    test: a page reader reads the embedded file and is refused its neighbour
+T15 A notification leaks to Google     empty wake, preview sealed to the
+                                       preview key
+    test: the FCM payload of a mention is the one-byte wake or ciphertext
+T16 An imported file exploits a parser size limits; fuzzed importers
+    test: each importer's fuzz target in CI
+T17 A formula hangs a device           no loops; 10,000 steps a cell
+    test: the worst formula found by fuzzing stops within its steps
+T18 Pasted HTML runs                   never inserted as HTML
+    test: pasting a script, an event attribute and a javascript: link
+    leaves plain blocks
+T19 A guest creates pages              refused by devices
+    test: a guest's signed new page is refused
+T20 A revoked or lowered device       a device's claimed access position never
+    edits offline, or backdates its    goes back past one it already used nor
+    updates to when it had rights      past the receiver's newest; once revoked,
+                                       nothing past the last sequence number
+                                       taken before the revoke
+    test: whatever position and sequence number a revoked device claims,
+    nothing new of it is taken (a property test)
+```
+
+## Build plan
+
+Each is one pull request, reviewable alone, in this order:
+
+1. `core/pages/engine`: the engine behind our types, peer IDs from device
+   keys, the signed update header, the fuzz target (T5, T6, T9, T10, T11,
+   T12).
+2. Storage layout: update objects, flushing, snapshots, checking
+   snapshots, compaction; storage's two ticket changes (T1, T7, T8).
+3. The feed's `live` frame and cursors.
+4. Permission boundaries: the access record's `parent`, sharing further,
+   restricting, moving between boundaries (T2, T3, T4, T19, T20).
+5. The editor on computers: blocks, rich text, slash commands, drag
+   handles, paste, undo (T18).
+6. The editor on Android: composition and Gboard in the emulator walk.
+7. The sidebar: nested pages, the spaces' sections, Shared with me.
+8. Comments, mentions, assigning, the inbox and wakes (T15).
+9. Databases: schema, properties, the table view, sorting and filtering.
+10. Board, list, gallery, calendar and timeline views.
+11. Relations, rollups and the formula language (T17).
+12. Templates.
+13. Page history.
+14. Files and Photos embeds (T14).
+15. Export: Markdown, HTML, PDF.
+16. Import, one pull request each: Notion, Markdown folders, .docx,
+    Evernote, Apple Notes (T16).
+17. Search.
+18. Publishing, once public links exist (T13).
+
+## New libraries for approval
+
+- The merge engine: `loro` (Merge engine, above). It brings 29 crates the
+  lock file does not have yet: its own (`loro-internal`, `loro-common`,
+  `loro-delta`, `loro-rle`, `loro_fractional_index`, `loro-kv-store`,
+  `loro-thunderdome`, `generic-btree`, `serde_columnar` and its derive,
+  `append-only-bytes`, `arref`, `ensure-cov`) and general ones (`ahash`,
+  `arbitrary` and its derive, `archery`, `enum-as-inner`, `enum_dispatch`,
+  `imbl` and `imbl-sized-chunks`, `leb128`, `lz4_flex`, `md5`, `nonmax`,
+  `quick_cache`, `rand_xoshiro`, `xxhash-rust`). For comparison, `yrs`
+  brings 2 (`yrs`, `smallstr`) and `automerge` 4 (`automerge`, `hexane`,
+  `leb128`, `smol_str`).
+- `quick-xml` as a direct dependency, for .docx and Evernote imports
+  (already in the tree through another crate).
+- No editor framework, no Markdown library, no PDF library: ours, or the
+  system's.
+
+## Open
+
+- Publishing so search engines find a page (plaintext, through Sites in
+  compute.md) rather than only by link.
+- Databases past about 50,000 rows: one document holds them (Benchmarks);
+  splitting a database's rows over several documents is later.
+- Whether a guest with edit may add sub-pages inside a page shared with
+  them (accounts.md says a guest creates nothing; this keeps that).
+- Pages on iPhone: with the iPhone app.
+
+## Built and not yet
+
+Built:
+
+- `core/pages/core`, the rules without the engine: levels and permission
+  boundaries (inheriting, sharing further, restricting, who holds the keys,
+  when an epoch moves, where a boundary sits in the sidebar), the signed
+  update header and its check (T4, T5, T19, T20, and the size and signature
+  part of T6; the document's kind from the receiver's own records, never
+  the header), storage names and the comment ticket's reach, flushing and
+  compaction timing, gaps and repeats (T8, T9), snapshot claims (T7), the
+  formula language (T17) and database views.
+- `core/pages/engine`, Loro behind our types: pages as block trees with
+  rich text, the sidebar's page tree, databases with movable rows, schema
+  and views, comments and inbox entries; updates carrying only the
+  device's own peer (T5), mangled updates refused with the document
+  unchanged (T6), shuffled and repeated delivery (T10), moves (T11),
+  formatting (T12), a guest's creations seen before import (T19), undo of
+  the device's own edits, UTF-16 positions, snapshots with and without
+  history.
+
+Not yet: everything from step 2 of the build plan on (storage and sync in
+the app, the `live` frame, boundaries as namespaces, the window).
