@@ -6,6 +6,7 @@ mod agent_kept;
 mod agenttest;
 mod background;
 mod commands;
+mod doortest;
 mod frametest;
 mod headless;
 mod livecheck;
@@ -242,6 +243,7 @@ pub fn run() {
     }
     smoke::start();
     agenttest::start();
+    doortest::start();
     livecheck::start();
     frametest::start();
     walk::start();
@@ -341,14 +343,14 @@ pub fn run() {
         .setup(|app| {
             titlebar::buttons();
             let dir = app.path().app_data_dir()?;
-            let device = if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
+            let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
             // the walk or the tests' made-up devices
-            if !walk::on() && !agenttest::on() && !frametest::on() {
+            if !walk::on() && !agenttest::on() && !frametest::on() && !doortest::on() {
                 crash::start(&dir, &settings);
             }
             app.manage(device);
@@ -360,7 +362,7 @@ pub fn run() {
             // Photos' watched folders, looked through every few minutes while
             // unlocked (photos_backup.rs), and an import that did not finish
             // gone on with (photos_import.rs); not during the walk or tests
-            if !walk::on() && !agenttest::on() && !livecheck::on() {
+            if !walk::on() && !agenttest::on() && !livecheck::on() && !doortest::on() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || loop {
                     std::thread::sleep(photos_backup::EVERY);
@@ -394,10 +396,11 @@ pub fn run() {
             }
             walk::run(app.handle().clone());
             agenttest::run(app.handle().clone());
+            doortest::run(app.handle().clone());
             livecheck::run(app.handle().clone());
             // the walk asks no real release service (walk.rs, local_only)
             #[cfg(any(desktop, target_os = "android"))]
-            if !walk::on() {
+            if !walk::on() && !doortest::on() {
                 updater::start(app.handle().clone());
             }
             // a push through this app: the window's pages of it read again
