@@ -386,9 +386,22 @@ The listener's part is taken as 0.69 s here and as 0.44 s for Mandarin speech.
   waiting behind the piece before 0.56 / 0.87 s, speaking the words before it
   in its piece 0.55 / 0.66 s.
 - **Words are not spoken before they are final.** Replayed from the same runs,
-  speaking each word when it is first written gains 0.71 s, and 30% of the
+  speaking each word when it is first written gains 0.71 s, and 27 / 31% of the
   words then differ from the final text; with two newer words behind it the
-  gain is 0.15 / 0.36 s for 5 / 16%.
+  gain is 0.15 / 0.36 s for 5 / 16%. Speaking early only what the translator is
+  sure of gains less:
+
+  | Sure of | Gain (mean) | Words that differ |
+  | --- | --- | --- |
+  | 99% | 0.07 / 0.01 s | 1.9 / 0.2% |
+  | 95% | 0.14 / 0.03 s | 4.1 / 0.4% |
+  | 90% | 0.20 / 0.06 s | 6.0 / 1.1% |
+  | 80% | 0.30 / 0.11 s | 9.2 / 3.5% |
+  | 60% | 0.50 / 0.29 s | 17.8 / 10.5% |
+
+  18 of 50 such words at 80%, judged by hand, changed the meaning. How sure it
+  was comes from a laptop, which wrote exactly what the phone had written in
+  78% of the requests, so part of the difference is the laptop's.
 - Nobody has listened to the speech with its silence cut.
 - The voice itself is quick: first sound after 77 ms (median) beside the
   translator, 100 ms for the slowest tenth.
