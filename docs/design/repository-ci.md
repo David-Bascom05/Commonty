@@ -359,6 +359,27 @@ os.yml's `checks` job, with the other workflow tests and the merge queue's,
 once a queue run) checks that, and that no workflow names a self-hosted
 runner.
 
+### VM tests' builds
+
+A VM test builds its machines from an empty store, so most of its time is
+compiling Rust: `public-ci-vm` took 38 to 44 minutes, its test under one. The
+crates and wrkflw are therefore made once, as a Nix binary cache in parts
+([tests/prebuilt.sh](../../tests/prebuilt.sh)), published as release assets of
+this repository and named by their hashes in `tests/prebuilt.json`. `vm-test`
+passes it to the builds as one more substituter. Nix takes a path from it only
+for that very derivation, so it needs no renewing to stay correct: what
+changed since it was made is built as before.
+
+Threats, each with its test (`.github/tests/test_prebuilt.py`):
+
+- an asset changed or swapped: its hash is in the reviewed commit, and a
+  mismatch stops the job;
+- an asset gone: the test builds, as before.
+
+A crate that is not what this tree builds is never taken: Nix asks for a
+derivation's own output path, not for a name. Only the VM test jobs read the
+cache; releases are built elsewhere and boxes never name it.
+
 GitHub hands a job an Intel or an AMD machine, about half each (two runs of
 2026-12-17: 38 Intel, 47 AMD EPYC 7763, 9V45 and 9V74). Both are Hyper-V
 guests, so a test's machines are the second level of virtualization and a

@@ -75,20 +75,30 @@ runs:
         sudo modprobe zfs
         sudo mkdir -p /var/lib/commonty-test-zfs
         sudo apt-get install -y -qq systemd-container
+    # the crates and wrkflw built before, pinned by hash
+    # (tests/prebuilt.sh): Nix takes the ones this test would build
+    - id: prebuilt
+      if: steps.kind.outputs.same != 'true'
+      shell: bash
+      run: |
+        from=$(bash tests/prebuilt.sh take tests/prebuilt.json "$RUNNER_TEMP/prebuilt")
+        echo "from=$from" >> "$GITHUB_OUTPUT"
     - name: The test's machines
       if: steps.kind.outputs.same != 'true'
       env:
         CHECK: ${{ inputs.check }}
         REF: ${{ steps.kind.outputs.ref }}
+        FROM: ${{ steps.prebuilt.outputs.from }}
       shell: bash
-      run: time nix build "$REF.driver" -L -o "$RUNNER_TEMP/driver"
+      run: time nix build "$REF.driver" -L -o "$RUNNER_TEMP/driver" ${FROM:+--fallback --option extra-substituters "$FROM"}
     - name: nix build .#checks.x86_64-linux.${{ inputs.check }}
       if: steps.kind.outputs.same != 'true' && steps.kind.outputs.container != 'true'
       env:
         CHECK: ${{ inputs.check }}
         REF: ${{ steps.kind.outputs.ref }}
+        FROM: ${{ steps.prebuilt.outputs.from }}
       shell: bash
-      run: time nix build "$REF" -L --no-link
+      run: time nix build "$REF" -L --no-link ${FROM:+--fallback --option extra-substituters "$FROM"}
     - name: ${{ inputs.check }}, the box a container
       if: steps.kind.outputs.same != 'true' && steps.kind.outputs.container == 'true'
       shell: bash
