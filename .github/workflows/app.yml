@@ -16,6 +16,12 @@ on:
         description: the commit the change is measured against (the merge queue's runs)
         required: false
         default: ""
+      # a run by hand that sees every job to its end; never a queue run's
+      keep_going:
+        description: one failed job stops nothing (runs by hand outside queue/ only)
+        type: boolean
+        required: false
+        default: false
   # once a day, the Macs' caches and bundles: main asks for no Mac on a tree
   # the queue proved, so this is where they are built between releases
   # (docs/design/ci.md). 01:30 UTC, outside the release train's 04:15 to
@@ -349,7 +355,9 @@ jobs:
   # This job builds nothing
   stop:
     needs: changes
-    if: github.ref != 'refs/heads/main'
+    # nor in a run by hand that asked to see every job (keep_going), outside
+    # the merge queue's branches
+    if: github.ref != 'refs/heads/main' && !(inputs.keep_going && !startsWith(github.ref, 'refs/heads/queue/'))
     runs-on: ubuntu-24.04
     permissions:
       actions: write
