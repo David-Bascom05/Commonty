@@ -69,6 +69,7 @@
         ../services/storage
         ../services/movies
         ../services/mail
+        ../services/ai
         ../services/git
         ../services/control
         ../services/ci

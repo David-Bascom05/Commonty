@@ -365,6 +365,44 @@ in
       && (builtins.fromJSON members.environment.etc."commonty-storage/box.json".source.text).owners_file == null;
     pkgs.writeText "storage-config" "ok";
 
+  # the box's model process keeps nothing (docs/design/ai.md, Keeping
+  # nothing): the flags that keep a log, a cache or a slot on disk are never
+  # in its command, and its unit has no network, swap, core dump or log
+  ai-unit =
+    let
+      eval = pkgs.lib.evalModules {
+        modules = [
+          ../os/services/ai
+          {
+            options = {
+              systemd.services = pkgs.lib.mkOption { type = pkgs.lib.types.attrsOf pkgs.lib.types.anything; default = { }; };
+              users.users = pkgs.lib.mkOption { type = pkgs.lib.types.attrsOf pkgs.lib.types.anything; default = { }; };
+              users.groups = pkgs.lib.mkOption { type = pkgs.lib.types.attrsOf pkgs.lib.types.anything; default = { }; };
+              boot.kernel.sysctl = pkgs.lib.mkOption { type = pkgs.lib.types.attrsOf pkgs.lib.types.anything; default = { }; };
+            };
+            config = {
+              _module.args.pkgs = pkgs;
+              commonty.ai = {
+                enable = true;
+                model = "/models/m.gguf";
+              };
+            };
+          }
+        ];
+      };
+      c = eval.config;
+      unit = c.systemd.services.commonty-ai-llama.serviceConfig;
+      has = flag: pkgs.lib.hasInfix " ${flag} " (" ${unit.ExecStart} ");
+      banned = [ "--log-file" "--cache-disk" "--slots" "--metrics" "--slot-save-path" "--webui" "--port" "--api-key" "--cache-reuse" ];
+    in
+    assert pkgs.lib.all has [ "--offline" "--log-disable" "--no-slots" "--cont-batching" "--cache-ram" "--no-context-shift" ];
+    assert pkgs.lib.all (f: !(has f)) banned;
+    assert unit.PrivateNetwork && unit.MemorySwapMax == 0 && unit.LimitCORE == 0;
+    assert unit.StandardOutput == "null" && unit.StandardError == "null";
+    assert unit.ProtectSystem == "strict" && unit.RestrictAddressFamilies == [ "AF_UNIX" ];
+    assert c.boot.kernel.sysctl."kernel.yama.ptrace_scope" == 3;
+    pkgs.writeText "ai-unit" "ok";
+
   # a box takes members' mail only once it stores, the fleet has the mail
   # service and its secrets say whose; the list is read from the secret
   mail-config =
