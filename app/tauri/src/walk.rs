@@ -78,6 +78,8 @@ struct World {
     set_up: bool,
     unlocked: bool,
     needs_pin: bool,
+    /// a phone without a screen lock
+    needs_lock: bool,
     joining: bool,
     /// this device's camera reads codes (a phone)
     camera: bool,
@@ -110,6 +112,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     set_up: false,
     unlocked: false,
     needs_pin: true,
+    needs_lock: false,
     joining: false,
     camera: cfg!(target_os = "android"),
     took: false,
@@ -182,6 +185,7 @@ fn status_now() -> Value {
         "setUp": w.set_up,
         "unlocked": w.unlocked,
         "needsPin": w.needs_pin,
+        "needsLock": w.needs_lock,
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
@@ -946,6 +950,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
+        w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
         w.camera = value["camera"].as_bool().unwrap_or(w.camera);
         w.compared = value["compared"].as_bool().unwrap_or(w.compared);
@@ -1827,19 +1832,39 @@ fn phone() -> Vec<Step> {
     ]
 }
 
-/// On the phone: signing in, then the phone's screens, and reading a new
-/// device's code with the camera
-#[cfg(target_os = "android")]
+/// On the phone: signing in from its own first screen, then the phone's
+/// screens, and reading a new device's code with the camera. Every way in the
+/// computer's walk takes is taken here through the buttons a phone shows: it
+/// starts at scanning, and "Back to sign in" comes back there
+#[cfg(any(target_os = "android", test))]
 fn android() -> Vec<Step> {
-    // a new phone: scanning first; then the same steps as a computer's
     let mut steps = vec![
-        s("PhoneWelcome", "", "=document.querySelector('.gate .card-in c-button button')?.textContent === 'Scan a code from your computer'"),
-        s("Login", "__w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => a.go('login')))", "c-field#name"),
+        // a phone without a screen lock says so before any way in, and goes on by itself once it has one
+        s("PhoneScreenLock", "__w.world({ needsLock: true }).then(() => window.dispatchEvent(new Event('commonty-account')))", "=document.querySelector('.gate h1')?.textContent === 'Set a screen lock on this phone first'"),
+        s("PhoneWelcome", "__w.world({ needsLock: false })", "=document.querySelector('.gate .card-in c-button button')?.textContent === 'Scan a code from your computer'"),
+        s("Login", "__w.click('.gate .card-in c-button button', 'I have a username and password')", "c-field#name"),
+        s("SecurityKey", "__w.click('.gate .out .link', 'Use a security key')", "c-field#key-pin"),
+        s("Recovery", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => { __w.click('.gate .out .link', 'Passkey, security key or recovery key'); setTimeout(() => __w.click('.gate .out .link', 'Use your recovery key'), 300); }, 300)", "c-field#recovery"),
+        // a new device shows its code, no username typed
+        s("Approve", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => { __w.click('.gate .out .link', 'Passkey, security key or recovery key'); setTimeout(() => { __w.type('#signin-pin input', '123456'); __w.click('.gate .out .link', 'Show a code for a signed-in device'); }, 300); }, 300)", ".approve-card canvas"),
+        s("ApproveOlder", "__w.click('.gate .approve-card .link', 'no device is waiting')", "c-field#older-name"),
+        s("ApproveCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
+        // or a signed-in device's code is typed here
+        s("TypeCode", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .out .link', 'Type the code instead'), 300)", "c-field#device-code"),
+        s("TypedCode", "__w.type('#device-code input', 'K7D2-P4X9-M2C8-QRTV'); __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
+        // or the computer's code is scanned, the phone's own way
+        // while the answer is waited for, the button says so
+        s("Trying", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.world({ netSlow: 2000 }).then(() => { __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Scan a code from your computer'); }), 300)", "=document.querySelector('.gate c-button button')?.textContent === 'Trying…'"),
+        s("Scanned", "__w.world({ netSlow: 0 })", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'"),
+        s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
+        s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
     ];
-    steps.extend(desktop().into_iter().skip(1).take_while(|st| st.name != "Mail"));
+    // from the invite to Home the screens and their steps are the computer's
+    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail"));
     steps.extend(phone());
-    steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
-    steps.extend(desktop().into_iter().filter(|st| st.name == "ScanCode"));
+    steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
+    // the other direction, from that screen: the phone reads a new device's code
+    steps.push(s("ScanCode", "__w.click('.flow c-button button', 'Scan its code')", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"));
     steps
 }
 
@@ -2559,6 +2584,18 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
 
 #[cfg(all(test, not(target_os = "android")))]
 mod sections {
+    /// A way in that the computer's walk takes and the phone's does not would
+    /// go unseen on the phone
+    #[test]
+    fn the_phone_takes_every_way_in_the_computer_does() {
+        let phone: Vec<&str> = android().iter().map(|s| s.name).collect();
+        for st in desktop().into_iter().take_while(|st| st.name != "Mail") {
+            // the computer's look at the phone's first screen is the phone's first step
+            let name = if st.name == "Welcome" { "PhoneWelcome" } else { st.name };
+            assert!(phone.contains(&name), "{name} is not walked on the phone");
+        }
+    }
+
     use super::*;
 
     // every boundary names a step of its list and a known section, every

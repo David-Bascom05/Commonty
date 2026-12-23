@@ -71,6 +71,8 @@ pub struct Status {
     pub unlocked: bool,
     /// the key store wants the device PIN to unlock
     pub needs_pin: bool,
+    /// this phone has no screen lock, so no key can be made: set one first
+    pub needs_lock: bool,
     /// the last unlock found this device's key gone (its TPM cleared): sign
     /// in another way to set it up again
     pub key_gone: bool,
@@ -391,6 +393,8 @@ pub fn view(name: &str, bytes: &[u8]) -> View {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "way", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SignIn {
+    /// a phone without a screen lock: Android's screen for setting one
+    ScreenLock,
     /// sign-up, first: the invite's code and the username, held 30 minutes
     Hold { invite: String, name: String },
     /// sign-up, then: the recovery key, made and shown, and the groups of it
