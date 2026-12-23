@@ -186,11 +186,16 @@ mod tests {
     use super::*;
 
     // qemu-img stood in for: `create` makes the file (naming its base),
-    // `convert` copies the overlay
+    // `convert` copies the overlay. The store runs it with no environment, so
+    // no PATH: `cat` by the path the test's own PATH finds it at (a Nix
+    // build's sandbox has no /usr/bin/cat)
     fn fake(dir: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
+        let cat = std::env::var_os("PATH")
+            .and_then(|p| std::env::split_paths(&p).map(|d| d.join("cat")).find(|c| c.is_file()))
+            .expect("cat on the test's PATH");
         let path = dir.join("qemu-img");
-        fs::write(&path, "#!/bin/sh\ncase $1 in\ncreate) if [ \"$5\" = -F ]; then echo \"over $8\" > \"$9\"; else echo empty > \"$5\"; fi ;;\nconvert) cat \"$5\" > \"$6\" ;;\nesac\n").unwrap();
+        fs::write(&path, format!("#!/bin/sh\ncase $1 in\ncreate) if [ \"$5\" = -F ]; then echo \"over $8\" > \"$9\"; else echo empty > \"$5\"; fi ;;\nconvert) {} \"$5\" > \"$6\" ;;\nesac\n", cat.display())).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         path
     }

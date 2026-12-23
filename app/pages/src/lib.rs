@@ -136,9 +136,12 @@ impl PagesExt for Device {
 
 /// During a sync: what this device has not written goes out, what the
 /// others wrote comes in, and a snapshot goes out where one is due
-fn sync_pages(dir: &std::path::Path, client: &mut Client) {
+fn sync_pages(device: &Device, sitting: Option<u64>, client: &mut Client) {
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
-    sync_open(&mut state, dir, client);
+    // asked with STATE held: a lock begun by now forgets after this, never before
+    if sitting.is_some() && device.sitting() == sitting {
+        sync_open(&mut state, &device.dir, client);
+    }
 }
 
 // the sync's work on the open documents (none yet: opened here if this device kept any)
@@ -161,11 +164,16 @@ fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Clien
 struct PagesService;
 
 impl commonty_app_device::hooks::Service for PagesService {
-    fn forget(&self, _device: &Device) {
+    fn forget(&self, _device: &Device, _: u64) {
         forget();
     }
-    fn after_sync(&self, dir: &std::path::Path, client: &mut Client) {
-        sync_pages(dir, client);
+    fn after_sync(&self, device: &Device) {
+        // never lent (with_client_lent): the window's call waits for a lent
+        // client with STATE held, and this one takes STATE with the client
+        let sitting = device.sitting();
+        if device.with_client_away(|c| sync_pages(device, sitting, c)).is_none() {
+            eprintln!("pages: left for the next sync: the client is out");
+        }
     }
 }
 

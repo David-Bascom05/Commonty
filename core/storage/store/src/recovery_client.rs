@@ -1707,8 +1707,15 @@ impl Client {
         run?;Ok(result)
     }
 
-    pub(super) fn verify_recovery_if_due(&self)->Result<(),Error> {
-        const WEEK:u64=7*86_400;
+    // The checks read stored data back, and after a week away all are due at
+    // once, when someone waits for the sync: one that took something in puts
+    // them off. Not for ever, where something new arrives every time: a check
+    // put off for longer than its limit then runs, one a sync, once what was
+    // taken in is told. The first sync after a gap is a person's catch-up and
+    // puts off still, unless five such have passed.
+    pub(super) fn verify_recovery_if_due(&self,took_in:bool)->Result<(),Error> {
+        const DAY:u64=86_400;
+        const WEEK:u64=7*DAY;
         // A diagnostic failure stays visible but is retried at most hourly.
         // Wall clock only schedules work; it never authorizes reclamation.
         let due=|status:VerificationStatus,period| {
@@ -1718,16 +1725,40 @@ impl Client {
             retry_due && (status.last_success==0 || now<status.last_success || now-status.last_success>=period)
         };
         let mut failure=None;
-        if due(self.verification_record("recovery-ciphertext-verification"),86_400) {
-            if let Err(error)=self.verify_recovery_ciphertext(){failure=Some(error);}
-        }
-        if due(self.recovery_verification_status(),WEEK) {
-            if let Err(error)=self.verify_recovery_sample(16){failure=Some(error);}
-        }
-        if due(self.verification_record("recovery-synthetic-verification"),WEEK) {
-            if let Err(error)=self.verify_recovery_synthetic(){failure=Some(error);}
+        let checks=[("recovery-ciphertext-verification",DAY,DAY),("recovery-verification",WEEK,2*DAY),
+            ("recovery-synthetic-verification",WEEK,2*DAY)];
+        for (name,period,limit) in checks {
+            let put_off=self.dir.join(format!("{name}-put-off"));
+            let waiting=due(self.verification_record(name),period);
+            if waiting && took_in && !self.put_off_long_enough(&put_off,limit)? {continue;}
+            match fs::remove_file(&put_off) {
+                Err(e) if e.kind()!=std::io::ErrorKind::NotFound=>return Err(e.into()),
+                _=>{}
+            }
+            if !waiting {continue;}
+            let ran=match name {
+                "recovery-ciphertext-verification"=>self.verify_recovery_ciphertext().map(drop),
+                "recovery-verification"=>self.verify_recovery_sample(16).map(drop),
+                _=>self.verify_recovery_synthetic().map(drop),
+            };
+            if let Err(error)=ran {failure=Some(error);}
+            if took_in {break;}
         }
         match failure {Some(error)=>Err(error),None=>Ok(())}
+    }
+
+    // Notes that a sync put a check off: when the first one did, when the last
+    // did, and how many came more than an hour after the one before
+    fn put_off_long_enough(&self,note:&std::path::Path,limit:u64)->Result<bool,Error> {
+        let now=self.now();
+        // no note is no check put off yet; one that cannot be read is said
+        let old:Vec<u64>=crate::kept::read(note)?.map(|b|String::from_utf8_lossy(&b).split_whitespace().filter_map(|n|n.parse().ok()).collect()).unwrap_or_default();
+        let (since,last,gaps)=match old[..] {[since,last,gaps] if since<=now=>(since,last,gaps),_=>(now,now,0)};
+        let after_gap=now.saturating_sub(last)>3600;
+        let gaps=gaps+u64::from(after_gap);
+        if now-since>=limit && (!after_gap || gaps>=5) {return Ok(true);}
+        atomic_write(&self.dir,note.file_name().and_then(|n|n.to_str()).unwrap_or_default(),format!("{since} {now} {gaps}").as_bytes(),None)?;
+        Ok(false)
     }
 }
 
@@ -1902,11 +1933,11 @@ mod resource_tests {
         let mut stores=Vec::new();
         for i in 0..3 {let store=Arc::new(MemStore::retaining(256<<20));client.attach(100+i,"r",&format!("h{i}"),&format!("b{i}"),store.clone());stores.push(store);}
         client.put("file",b"retained").unwrap();client.flush().unwrap();client.clock=Some(100);
-        client.verify_recovery_if_due().unwrap();
+        client.verify_recovery_if_due(false).unwrap();
         for store in &stores{store.offline.store(true,std::sync::atomic::Ordering::SeqCst);}
-        client.clock=Some(100+7*86400);assert!(client.verify_recovery_if_due().is_err());
+        client.clock=Some(100+7*86400);assert!(client.verify_recovery_if_due(false).is_err());
         let failed=client.recovery_verification_status();assert!(!failed.success);assert_eq!(failed.last_success,100);
-        client.clock=Some(101+7*86400);client.verify_recovery_if_due().unwrap();
+        client.clock=Some(101+7*86400);client.verify_recovery_if_due(false).unwrap();
         assert_eq!(client.recovery_verification_status().checked_at,failed.checked_at);
         assert!(!client.protection_status().current_protected);
     }
