@@ -148,42 +148,21 @@ while True:
     last = now
 ' > "$ui_logs/machine-gaps.log" &
 beside=$!
-sudo apt-get install -y -q fatrace linux-tools-azure "linux-tools-$(uname -r)" > /dev/null 2>&1 || true
-perf=$(ls /usr/lib/linux-tools*/*/perf /usr/lib/linux-tools/*/perf 2>/dev/null | head -1)
-echo "perf: $perf"
-disk() { awk '$3 ~ /^(sd[a-z]|nvme[0-9]n1|vd[a-z])$/ { r += $6 } END { print r / 2048 }' /proc/diskstats; }
-for try in $(seq "${TRIES:-2}"); do
-  rm -rf "$ui_root/walk" "$ui_root/services-walk"
-  tracers=()
-  if [[ $try == 1 && -n $perf ]]; then
-    sudo "$perf" record -a -g -F 999 -e cpu-clock -k CLOCK_MONOTONIC -o /tmp/probe.data > /dev/null 2>&1 & tracers+=($!)
-    sudo "$perf" trace -a -F maj --no-syscalls -T -o /tmp/probe-maj.log > /dev/null 2>&1 & tracers+=($!)
-    sudo "$perf" trace -a -T --duration 8 -o /tmp/probe-slow.log > /dev/null 2>&1 & tracers+=($!)
-    sudo fatrace -tt -o /tmp/probe-files.log > /dev/null 2>&1 & tracers+=($!)
-    offset=$(python3 -c 'import time; print(time.time() - time.monotonic())')
-    sleep 3
-  fi
-  before=$(disk)
-  WALK_SECTIONS=photos WALK_UNTIL=PhotosFirstPaint run_case walk 300 1400x900 > /dev/null 2>&1 || true
-  echo "try $try: $(grep -m1 -o 'first paint .*' "$ui_logs/walk.log")"
-  echo "try $try: $(awk -v a="$(disk)" -v b="$before" 'BEGIN { print a - b }') MB read from disk"
-  cp "$ui_logs/walk.log" "$ui_logs/try-$try.log"
-  if [[ ${#tracers[@]} -gt 0 ]]; then
-    sudo pkill -INT -x perf || true
-    sudo pkill -INT -x fatrace || true
-    sleep 15
-    click=$(grep -m1 -o 'clicked at [0-9]*' "$ui_logs/walk.log" | grep -o '[0-9]*')
-    echo "-- files the web process read or opened from the click to 250 ms after it, in order"
-    sudo awk -v a="$click" '$2 ~ /^WebKitWebProc/ && $1*1000 >= a && $1*1000 <= a+250 { printf "%d ms %s %s\n", $1*1000-a, $3, $NF }' /tmp/probe-files.log | awk '!seen[$3" "$4]++' | head -150 || true
-    echo "-- major faults of the web process (all of try 1), by file"
-    sudo grep WebKitWebProc /tmp/probe-maj.log | grep -o '=> [^@]*' | sort | uniq -c | sort -rn | head -30 || true
-    echo "-- system calls of 8 ms and more, web process"
-    sudo grep WebKitWebProc /tmp/probe-slow.log | grep -v -E 'futex|poll|select|epoll|nanosleep' | head -60 || true
-    echo "-- samples"
-    timeout 420 sudo "$perf" script --no-inline -i /tmp/probe.data -F comm,pid,tid,time,ip,sym,dso > /tmp/probe.samples 2>/dev/null || true
-    timeout 120 python3 ../app/probe-report.py /tmp/probe.samples "$click" "$offset" || true
-    sudo cp /tmp/probe-maj.log /tmp/probe-slow.log /tmp/probe-files.log "$ui_logs/"; sudo chmod a+r "$ui_logs"/probe-*.log
-  fi
+# the window as it is, and again with the warm-up (warm.patch), side by side
+mkdir -p /tmp/before /tmp/after
+keep() { cp "$(dirname "$app_binary")"/{commonty-app,commonty-cli,git-remote-commonty,git-lfs-commonty} "$1"/; cp "$(dirname "$app_binary")"/commonty-test-agent "$1"/ 2>/dev/null || true; }
+keep /tmp/before
+(cd .. && git apply warm.patch && bash .github/app-build.sh > /tmp/after-build.log 2>&1) || { tail -30 /tmp/after-build.log; exit 1; }
+keep /tmp/after
+for try in $(seq "${TRIES:-6}"); do
+  for v in before after; do
+    rm -rf "$ui_root/walk" "$ui_root/services-walk"
+    sync; echo 3 | sudo tee /proc/sys/vm/drop_caches > /dev/null
+    app_binary=/tmp/$v/commonty-app
+    WALK_SECTIONS=photos WALK_UNTIL=PhotosFirstPaint run_case walk 300 1400x900 > /dev/null 2>&1 || true
+    echo "try $try $v: $(grep -m1 -o 'first paint .*' "$ui_logs/walk.log")"
+    cp "$ui_logs/walk.log" "$ui_logs/try-$try-$v.log"
+  done
 done
 kill "$beside"
 echo "machine gaps over 30 ms, as [wall ms, length]:"
