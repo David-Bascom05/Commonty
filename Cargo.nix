@@ -6498,6 +6498,10 @@ rec {
             packageId = "commonty-app-keystore";
           }
           {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }

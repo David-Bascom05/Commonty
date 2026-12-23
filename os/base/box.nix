@@ -35,9 +35,10 @@
       storageCapability = import ../services/storage/capability.nix { inherit lib; };
       stores = facts ? storage && fleet ? storageUrl && (readsUsers || ownersSecret)
         && storageCapability.stores { memoryGiB = (facts.memory or 0) / (1024 * 1024 * 1024); };
-      # and takes members' mail into it once the fleet has the mail service and
-      # its secrets say whose (docs/design/email.md)
-      mails = stores && fleet ? mailUrl && lib.elem "mail-accounts" secretNames;
+      # and takes members' mail into it once the fleet has the mail service
+      # (docs/design/email.md): whose, from the users log, or its secrets
+      mailAccounts = lib.elem "mail-accounts" secretNames;
+      mails = stores && fleet ? mailUrl && (readsUsers || mailAccounts);
       # and serves public git repositories once the fleet names the site
       # (docs/design/git.md)
       gits = stores && fleet ? gitUrl && fleet ? usersUrl;
@@ -187,7 +188,7 @@
             );
             commonty.mail = lib.mkIf mails {
               enable = true;
-              accountsFile = config.sops.secrets.mail-accounts.path;
+              accountsFile = lib.mkIf mailAccounts config.sops.secrets.mail-accounts.path;
             };
             sops.secrets = lib.mkMerge [
               (lib.mkIf (stores && ownersSecret) {
@@ -196,7 +197,7 @@
                   restartUnits = [ "commonty-storage.service" ];
                 };
               })
-              (lib.mkIf mails {
+              (lib.mkIf (mails && mailAccounts) {
                 mail-accounts = {
                   owner = "commonty-storage";
                   restartUnits = [ "commonty-mail.service" ];

@@ -97,6 +97,7 @@ crate::users: impl Users :: pub fn add_way_proven_signed(&self, st: &State, acco
 crate::users: impl Users :: pub fn admin_bytes(&self, act: &Act) -> Vec<u8>
 crate::users: impl Users :: pub fn admin_signed(&self, act: &Act, armour: String) -> Signed
 crate::users: impl Users :: pub fn admins(&self) -> &[String]
+crate::users: impl Users :: pub fn answered(&self) -> u64
 crate::users: impl Users :: pub fn ask_root(&self, account: &Key, by: &dyn Speaker, new: &dyn Speaker) -> Result<(), String>
 crate::users: impl Users :: pub fn ban_member(&self, account: &Key, by: &dyn Speaker, target: &Key) -> Result<(), String>
 crate::users: impl Users :: pub fn cancel_invite(&self, account: &Key, by: &dyn Speaker, invite: &Key) -> Result<(), String>
