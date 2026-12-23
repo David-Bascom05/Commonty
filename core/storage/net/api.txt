@@ -100,6 +100,7 @@ crate::arbiter: pub fn addrs_shape(addrs: &[String]) -> bool
 crate::arbiter: pub fn box_message(name: &str, key: &Key, at: u64) -> String
 crate::arbiter: pub fn fleet_boxes(base: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String>
 crate::arbiter: pub fn fleet_boxes_text(base: &str, worker_key: &Key) -> Result<(String, Vec<FleetBox>), String>
+crate::arbiter: pub fn fleet_boxes_within(base: &str, worker_key: &Key, total: Duration, each: Duration) -> Result<Vec<FleetBox>, String>
 crate::arbiter: pub fn lease_name(l: &Lease) -> String
 crate::arbiter: pub fn legacy_reach(e: &Value, key: &Key) -> (Vec<String>, Option<RelayRecord>)
 crate::arbiter: pub fn parse_boxes(text: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String>
