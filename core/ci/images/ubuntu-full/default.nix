@@ -228,14 +228,17 @@ let
   # the recording is downloaded
   lastStored = stageWith "${served}/blobs" (source.stages + 1) "${storedDisk}/disk.qcow2" ours;
   testImage =
-    if fresh then
+    # said, not silent: the test is then an hour longer
+    lib.warnIf (storedPin != null && !fresh)
+      "ubuntu-full: stored.json is another recipe's; every stage is built (stored.sh make)"
+      (if fresh then
       pkgs.runCommand "commonty-ci-ubuntu-full-test" { } ''
         mkdir -p $out
         ln -s ${lastStored}/disk.qcow2 $out/ubuntu-full.qcow2
         ln -s ${lastStored}/results $out/results
       ''
     else
-      image;
+      image);
   # replay.py and lock.py, offline (replay-test.sh)
   replayTest = pkgs.runCommand "ubuntu-full-replay-test" { nativeBuildInputs = [ pkgs.zstd pkgs.gnutar ]; } ''
     PYTHON=${python}/bin/python3 REPLAY=${./replay.py} LOCK=${./lock.py} CURL=${lib.getExe pkgs.curl} \
