@@ -618,7 +618,11 @@ pub struct RootGate {
     reading: std::sync::atomic::AtomicBool,
     // where the roots the log moved on from are kept across restarts
     file: Option<std::path::PathBuf>,
+    // the root in an owner's account as this box keeps it
+    chain: Chain,
 }
+
+type Chain = Box<dyn Fn(&Key) -> Option<Key> + Send + Sync>;
 
 impl RootGate {
     // New effects need current policy, not the provisional root cache. An
@@ -641,7 +645,18 @@ impl RootGate {
             }),
             reading: std::sync::atomic::AtomicBool::new(false),
             file: None,
+            chain: Box::new(|_| None),
         }
+    }
+
+    // whose accounts this box keeps: at the first start after an update a
+    // root is taken only when the account here has it too (roots.rs)
+    pub fn with_accounts(mut self, store: std::sync::Arc<dyn commonty_storage::boxes::PieceStore>) -> RootGate {
+        self.chain = Box::new(move |owner| {
+            let space = commonty_storage::boxes::Scoped::new(store.clone(), owner);
+            crate::service::signers_in(&space, owner).root
+        });
+        self
     }
 
     // What is known of the roots kept beside `file` and read back at start,
@@ -654,7 +669,9 @@ impl RootGate {
     pub fn kept_in(mut self, file: std::path::PathBuf) -> RootGate {
         let g = self.gate.get_mut().unwrap_or_else(|e| e.into_inner());
         g.book = Book::start(&files(&file));
-        if g.book.owed() {
+        if g.book.after_update() {
+            eprintln!("roots: an earlier release's lists: whom it served is served as before until the users log is read");
+        } else if g.book.owed() {
             eprintln!("roots: {} may not be all this box knew: no root is taken until the users log is read", file.display());
         }
         self.file = Some(file);
@@ -725,7 +742,7 @@ impl RootGate {
         // `check(storage, storage)` before reading current membership.
         let _ = self.check(&[0; 32], &[0; 32], now);
         let g = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-        if !g.book.read_since_start() && now >= g.since.unwrap_or(now).saturating_add(PROVISIONAL) {
+        if !g.book.read_since_start() && !g.book.after_update() && now >= g.since.unwrap_or(now).saturating_add(PROVISIONAL) {
             return false;
         }
         g.book.member(storage) == Some(true)
@@ -770,7 +787,10 @@ impl RootGate {
     // As `refuses`, from what is known now, never reading the log: for the
     // paths every request takes
     pub fn refuses_cached(&self, storage: &Key, root: &Key) -> bool {
-        self.gate.lock().unwrap_or_else(|e| e.into_inner()).book.refuses(storage, root)
+        // the account read with no lock held that other owners wait on
+        let after_update = self.gate.lock().unwrap_or_else(|e| e.into_inner()).book.after_update();
+        let chain = after_update.then(|| (self.chain)(storage)).flatten();
+        self.gate.lock().unwrap_or_else(|e| e.into_inner()).book.refuses(storage, root, || chain)
     }
 
     pub fn check(&self, storage: &Key, root: &Key, now: u64) -> RootSays {
@@ -1271,7 +1291,7 @@ mod tests {
             let file = dir.path().join("roots-gone");
             std::fs::write(&file, &bad).unwrap();
             let g = gate(&log, &file);
-            assert!(g.refuses_cached(&MOVED, &MOVED) || bad.is_empty());
+            assert!(g.refuses_cached(&MOVED, &MOVED));
         }
         // back a release: it finds the lists as they are now, and adds to them
         let third = [3; 32];
@@ -1308,5 +1328,35 @@ mod tests {
         *log.lock().unwrap() = None;
         let g = gate(&log, &file);
         assert!(g.refuses_cached(&MOVED, &MOVED) && !g.refuses_cached(&OTHER, &OTHER));
+    }
+
+    // The first start after an update, the users service away: the lists of
+    // the release before say whom this box served, and its own copy of the
+    // account at which root. Membership does not end after PROVISIONAL here
+    #[test]
+    fn after_an_update_the_box_goes_on_for_whom_it_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, file) = moved_on(dir.path());
+        // as the release before left them
+        for f in kept::twins(&known(&file)) {
+            std::fs::remove_file(f).unwrap();
+        }
+        let log: Said = std::sync::Arc::new(Mutex::new(None));
+        let boxed = |root: Key| {
+            let mut g = gate(&log, &file);
+            g.chain = Box::new(move |o| Some(if *o == MOVED { root } else { *o }));
+            g
+        };
+        let g = boxed(SECOND);
+        for at in [100, 100 + 3 * PROVISIONAL] {
+            assert!(g.member(&MOVED, at) && g.member(&OTHER, at) && !g.member(&[5; 32], at));
+            assert!(!g.refuses(&MOVED, &SECOND, at) && g.refuses(&MOVED, &MOVED, at) && !g.refuses(&OTHER, &OTHER, at));
+        }
+        assert!(boxed(MOVED).refuses(&MOVED, &SECOND, 100), "its own copy of the account says otherwise");
+        *log.lock().unwrap() = table(SECOND);
+        g.refresh(200 + 3 * PROVISIONAL);
+        *log.lock().unwrap() = None;
+        let g = boxed(SECOND);
+        assert!(g.member(&MOVED, 100) && !g.member(&MOVED, 100 + PROVISIONAL), "after one read, as at any start");
     }
 }
