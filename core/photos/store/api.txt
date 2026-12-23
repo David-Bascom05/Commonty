@@ -1,6 +1,7 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
 crate: pub mod cache
+crate: pub mod joined
 crate: pub mod library
 crate: pub mod pmtiles
 crate: pub use library::
@@ -89,6 +90,8 @@ crate::cache: pub struct Held
 crate::cache: pub struct Memory
 crate::cache: pub struct Recent
 crate::cache: pub type Safe = Arc<dyn Fn(&str) -> bool + Send + Sync>
+crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
+crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub caption: Option<String>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given :: pub favourite: bool

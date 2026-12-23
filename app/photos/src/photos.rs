@@ -13,6 +13,7 @@ use commonty_app_device::device::Device;
 use commonty_photos_core::{index, library::View, pack::Size};
 use commonty_photos_store::library::{self as store, Opener, Upload};
 use commonty_photos_store::{Added, Blobs, Photos};
+use commonty_storage::merged;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -156,6 +157,11 @@ impl Blobs for Store<'_> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
     }
+    // read, changed and written with the client held, so nothing arrives between
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
+        commonty_app_device::plans::changed(&self.0.dir, name);
+        self.0.with_client_mut(|c| merged::update(c, name, join, change))
+    }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
@@ -220,6 +226,7 @@ impl Blobs for Sending<'_> {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { Store(self.d).get(name) }
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> { Store(self.d).put(name, bytes) }
     fn delete(&self, name: &str) -> Result<(), String> { Store(self.d).delete(name) }
+    fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> { Store(self.d).update(name, join, change) }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> { Store(self.d).list(prefix) }
     fn age(&self) -> Option<i64> { Store(self.d).age() }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { Store(self.d).get_range(name, offset, len) }
