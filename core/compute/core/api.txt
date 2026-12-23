@@ -44,6 +44,7 @@ crate::placement: pub fn add(a: Res, b: Res) -> Option<Res>
 crate::placement: pub fn admit(mode: Mode, a: Allowance, running: Res, used: Used, request: Res) -> bool
 crate::placement: pub fn charge(used: Used, r: Res, minutes: u64, standby: bool, ours: bool) -> Used
 crate::placement: pub fn chip_in_allowed(may_access: bool, own: Res, given: Res, more: Res) -> bool
+crate::placement: pub fn elsewhere(allowance: Res, given: Res, running: Res) -> Res
 crate::placement: pub fn fits(a: Res, limit: Res) -> bool
 crate::placement: pub fn kept(own: Res, given: Res) -> Res
 crate::placement: pub fn may_run(choice: Choice, b: BoxFacts) -> bool
@@ -52,6 +53,7 @@ crate::placement: pub fn pin_allowed(capacity: Res, pinned: Res, request: Res, p
 crate::placement: pub fn pin_limit(capacity: Res, pin_percent: u64) -> Res
 crate::placement: pub fn pinned(choice: Choice, b: BoxFacts) -> bool
 crate::placement: pub fn pool(owner: Res, chipped: &[Res]) -> Option<Res>
+crate::placement: pub fn whole(boxes: &[Res], least: Res) -> Res
 crate::sites: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
 crate::sites: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Long
 crate::sites: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Member

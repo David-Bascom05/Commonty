@@ -174,6 +174,29 @@ pub fn kept(own: Res, given: Res) -> Res {
     }
 }
 
+/// A member's allowance in all (compute.md, Allowance): the whole of every
+/// box of theirs that counts, summed, and never less than `least`
+pub fn whole(boxes: &[Res], least: Res) -> Res {
+    let mut cpu_millis: u64 = 0;
+    let mut memory: u64 = 0;
+    let mut i = 0;
+    while i < boxes.len() {
+        cpu_millis = cpu_millis.saturating_add(boxes[i].cpu_millis);
+        memory = memory.saturating_add(boxes[i].memory);
+        i += 1;
+    }
+    Res {
+        cpu_millis: if cpu_millis < least.cpu_millis { least.cpu_millis } else { cpu_millis },
+        memory: if memory < least.memory { least.memory } else { memory },
+    }
+}
+
+/// What of an allowance may still be taken on other people's boxes: less what
+/// the member gave to others' servers, and less all they run, wherever
+pub fn elsewhere(allowance: Res, given: Res, running: Res) -> Res {
+    kept(kept(allowance, given), running)
+}
+
 /// A server's or site's pool on other people's boxes: its owner's share and
 /// every chip-in to it
 pub fn pool(owner: Res, chipped: &[Res]) -> Option<Res> {
@@ -264,6 +287,33 @@ mod tests {
                     pinned = add(pinned, r).unwrap();
                 }
                 prop_assert!(fits(pinned, pin_limit(cap, percent)));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod allowance_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn res() -> impl Strategy<Value = Res> {
+        (prop_oneof![0..100_000u64, Just(u64::MAX)], prop_oneof![0..(1u64 << 40), Just(u64::MAX)])
+            .prop_map(|(cpu_millis, memory)| Res { cpu_millis, memory })
+    }
+
+    proptest! {
+        // whatever is added, given and run: what may still go on others'
+        // boxes, with what runs, is never past the allowance
+        #[test]
+        fn never_more_elsewhere_than_the_allowance_less_what_runs(boxes in prop::collection::vec(res(), 0..6), least in res(), given in res(), running in res()) {
+            let all = whole(&boxes, least);
+            let free = elsewhere(all, given, running);
+            prop_assert!(free.cpu_millis <= all.cpu_millis.saturating_sub(running.cpu_millis));
+            prop_assert!(free.memory <= all.memory.saturating_sub(running.memory));
+            prop_assert!(fits(least, all));
+            for b in &boxes {
+                prop_assert!(fits(*b, all));
             }
         }
     }

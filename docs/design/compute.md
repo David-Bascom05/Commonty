@@ -139,9 +139,30 @@ accounts (accounts.md) for grants, organisations and moderation.
 
 ## Allowance
 
-- On your own hardware: unlimited.
-- On other people's boxes, each member picks one of two modes, for now:
-  - Always on, best for web hosting: a reserved 2 cores and 4 GB, and "we
+(David, 2026-12-23: at least one whole machine of their own, running
+somewhere, for everything a member has added.)
+
+- A member's allowance in all is the full cores and memory of every box they
+  have added, summed, and never less than 2 cores and 4 GB, box or none.
+- A box counts while the controller sees it working: in the signed inventory
+  (all that is genuine until boxes attest), active, and heard from within 7
+  days (proposed). Its size is its signed release's, never what it says.
+  When it stops counting, nothing running is stopped; new things are refused
+  until what runs is under the allowance again.
+- What a member runs counts against it, on other people's boxes and on those
+  of their own that are counted. What may run on other people's boxes is the
+  allowance less that, and less what they chipped in. What runs on a box
+  that does not count is not held against the allowance, which it is no part
+  of.
+- On their own boxes only room limits them: My hardware only at the 60% rule,
+  Any box without a further limit. An organisation's sum of its own boxes is
+  not built, and a box whose owner opts out of hosting for others (not built)
+  is not to count.
+- The fleet gives three quarters of each box and promises whole ones, so it
+  can be full: a new thing is then refused, and nothing running is stopped.
+  Memory is never overbooked.
+- The two ways to use it on others' boxes (metered is not built):
+  - Always on, best for web hosting: reserved cores and memory, and "we
     promise this will not go down" (copies in different homes, automatic
     failover). Paid on others' boxes with anonymous one-time tokens, so no
     Worker sees which boxes hold one member's copies.

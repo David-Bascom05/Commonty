@@ -268,6 +268,13 @@ pub struct BoxOrders {
     pub waiting: Vec<Waiting>,
 }
 
+/// A member's allowance in all, and the boxes whose size is in it
+#[derive(Clone, Debug, Default)]
+pub struct Counted {
+    pub all: Res,
+    pub boxes: BTreeSet<u64>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Computers {
     /// by id
@@ -277,6 +284,10 @@ pub struct Computers {
     /// boxes with new orders since the last save: told `compute-v1`
     #[serde(skip)]
     pub changed: BTreeSet<String>,
+    /// each member's allowance in all, by account hex, from the boxes that
+    /// count (the engine sets it before it asks). Not set: the least
+    #[serde(skip)]
+    pub allowances: BTreeMap<String, Counted>,
     /// accounts closed by their owners, by account hex: the close's place
     /// in the users log and when this controller first saw it
     #[serde(default)]
@@ -1041,6 +1052,29 @@ pub(crate) mod tests {
         c.change(&[1; 32], id, "stop", 101).unwrap();
         assert!(c.may_start(id, std::slice::from_ref(&on)).is_err());
         assert!(c.may_start(id, &[cand(1, true, false)]).is_ok());
+    }
+
+    // a member with a box may run that much elsewhere, less all they run
+    #[test]
+    fn a_whole_box_of_ones_own_may_run_elsewhere_less_what_runs_at_home() {
+        let mut c = Computers::default();
+        let p = Policy::default();
+        let me = hex::encode([1; 32]);
+        let big = Res { cpu_millis: 8000, memory: 32 * GIB };
+        assert_eq!(c.free_elsewhere(&me, &p, None), p.always_on);
+        c.allowances.insert(me.clone(), Counted { all: big, boxes: [1].into() });
+        assert_eq!(c.free_elsewhere(&me, &p, None), big);
+        let mut home = cand(1, true, false);
+        home.capabilities = vec!["compute".into(), "compute-cpu:6000".into(), "compute-memory:24576".into()];
+        c.create(&[1; 32], "Alice", &ask("0123456789abcdef", "dev"), &home, 100).unwrap();
+        assert_eq!(c.free_elsewhere(&me, &p, None), big.less(Res { cpu_millis: 1000, memory: 2 * GIB }));
+        // the box stops counting: what runs stays running, and nothing new
+        // goes past what is left
+        // and what runs on it is not held against the least, which every
+        // member has elsewhere
+        c.allowances.insert(me.clone(), Counted { all: p.always_on, boxes: Default::default() });
+        assert_eq!(c.free_elsewhere(&me, &p, None), p.always_on);
+        assert!(c.kept["0123456789abcdef"].running);
     }
 
     #[test]
