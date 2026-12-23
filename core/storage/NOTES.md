@@ -275,6 +275,8 @@
   generation, `core::inbox::seal_gen`) into `inbox/`; `take_inbox` opens and
   saves each item at the next unlock. Items never leave the device sealed
   this way.
+  One that cannot be opened is kept under its name with `-held`, said in the
+  status and tried again later; those after it are taken all the same.
 - The catalog at rest, with a held key: `catalog` and each `log` record are
   sealed under a random key in `local-key`, sealed to the device key. A plain
   catalog is sealed at the first `open_with`. The storage command's own
