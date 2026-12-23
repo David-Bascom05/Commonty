@@ -2,7 +2,7 @@
 # started as a person starts it (the sign-in screen, from the real device),
 # then walked through signing in and the phone's screens with the made-up
 # account (app/tauri/src/walk.rs), every step waiting on what it should show.
-#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs>
+#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh>
 #   (tests/default.nix, android-vm)
 set -euo pipefail
 apk=$1
@@ -113,6 +113,9 @@ most=120 until_ok "the sign-in screen" screen_says "Join with an invite" || {
 }
 say "the sign-in screen shows"
 mem "at the sign-in screen"
+# each way in, tapped in the real window against the real device (signin.sh)
+# shellcheck disable=SC1090
+. "$7"
 $adb shell am force-stop $pkg
 
 # The walk: asked for by a file only adb can put in a debuggable build's folder
