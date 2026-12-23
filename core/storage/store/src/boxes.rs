@@ -1059,6 +1059,7 @@ impl RealAuthority {
     #[cfg(target_os = "linux")]
     fn start(trust: Option<crate::shared_recovery::SharedTrust>, dir: Option<PathBuf>) -> io::Result<RealAuthority> {
         static MADE: AtomicU64 = AtomicU64::new(0);
+        crate::usage_index::many_roots_for_tests();
         let n = MADE.fetch_add(1, Ordering::SeqCst);
         let dir = dir.unwrap_or_else(|| std::env::temp_dir().join(format!("ctybox-{}-{n}", std::process::id())));
         let disk = dir.join("disk");
@@ -1088,6 +1089,9 @@ impl Drop for MemStore {
     }
 }
 
+// one owner's assignments by epoch, and the home each authority was given
+type Assigned = (BTreeMap<u64, Vec<u8>>, BTreeMap<[u8; 32], crate::recovery_certificate::Binding>);
+
 #[derive(Default)]
 struct MemoryRetention {
     enabled: bool,
@@ -1099,7 +1103,7 @@ struct MemoryRetention {
     grants: BTreeMap<String, u64>,
     // per owner: each epoch's assignment as first admitted, and every home an
     // authority was given (retention.rs, admit_certificate)
-    assignments: BTreeMap<[u8; 32], (BTreeMap<u64, Vec<u8>>, BTreeMap<[u8; 32], crate::recovery_certificate::Binding>)>,
+    assignments: BTreeMap<[u8; 32], Assigned>,
     anchors: BTreeMap<[u8; 32], Vec<crate::recovery_certificate::Binding>>,
     // the newest account chain seen, never rolled back (retention.rs,
     // observe_account)
@@ -1312,7 +1316,9 @@ impl PieceStore for MemStore {
         if let Some(r) = self.real() {
             self.up()?;
             self.reads.fetch_add(1, Ordering::Relaxed);
-            return r.get(name);
+            let b = r.get(name)?;
+            self.read_bytes.fetch_add(b.len() as u64, Ordering::Relaxed);
+            return Ok(b);
         }
         self.up()?;
         self.reads.fetch_add(1, Ordering::Relaxed);
@@ -1330,7 +1336,9 @@ impl PieceStore for MemStore {
         if let Some(r) = self.real() {
             self.up()?;
             self.reads.fetch_add(1, Ordering::Relaxed);
-            return r.get_range(name, offset, len);
+            let b = r.get_range(name, offset, len)?;
+            self.read_bytes.fetch_add(b.len() as u64, Ordering::Relaxed);
+            return Ok(b);
         }
         self.up()?;
         self.reads.fetch_add(1, Ordering::Relaxed);
