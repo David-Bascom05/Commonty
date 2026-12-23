@@ -368,10 +368,35 @@ pub fn unhex_vec(s: &str) -> Option<Vec<u8>> {
 }
 
 pub fn now() -> u64 {
+    // a simulator's time, on the thread its rounds run on (fleetsim)
+    #[cfg(feature = "sim-clock")]
+    if let Some(t) = sim_clock::get() {
+        return t;
+    }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(feature = "sim-clock")]
+pub mod sim_clock {
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    thread_local! {
+        static CLOCK: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) };
+    }
+
+    // this thread reads `clock` as the time, until set again
+    pub fn set(clock: Option<Arc<AtomicU64>>) {
+        CLOCK.with(|c| *c.borrow_mut() = clock);
+    }
+
+    pub(super) fn get() -> Option<u64> {
+        CLOCK.with(|c| c.borrow().as_ref().map(|a| a.load(Ordering::Relaxed)))
+    }
 }
 
 // a list of names, one per line, as LIST answers
