@@ -84,7 +84,7 @@ trait Helpers {
     fn models_dir(&self) -> PathBuf;
     fn model_state(&self) -> Result<Value, String>;
     fn model_download(&self, role: Role) -> Result<Value, String>;
-    fn stop_recording(&self, api: &Api, id: &str) -> Result<Value, String>;
+    fn stop_recording(&self, api: &Api, id: &str, app: Option<&str>) -> Result<Value, String>;
     fn transcribe_file(&self, api: &Api, id: &str, action: &Value) -> Result<Value, String>;
 }
 
@@ -133,11 +133,11 @@ impl Helpers for Device {
         Ok(json!({ "started": true }))
     }
 
-    fn stop_recording(&self, api: &Api, id: &str) -> Result<Value, String> {
+    fn stop_recording(&self, api: &Api, id: &str, app: Option<&str>) -> Result<Value, String> {
         let (account, device, vocab) = api.current();
         let title = format!("Meeting {}", commonty_voice::history::year_month(now()).1);
         let notes = NOTES.lock().unwrap_or_else(|e| e.into_inner()).drain(..).collect::<Vec<_>>();
-        let ctx = Context { account: &account, device: &device, vocab: &vocab, device_name: id, app: None, id: &new_id(id), title: &title, now: now(), notes: &notes };
+        let ctx = Context { account: &account, device: &device, vocab: &vocab, device_name: id, app, id: &new_id(id), title: &title, now: now(), notes: &notes };
         match recorder().stop(&self.models_dir(), &ctx)? {
             Finished::Dictation(d) => {
                 if let Some(r) = &d.record {
@@ -233,6 +233,14 @@ fn auto_pass(device: &Device) {
     }
 }
 
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod x11;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+pub use x11::start_hotkey;
+/// Other systems have their own layers (not built yet): nothing is grabbed here.
+#[cfg(not(all(target_os = "linux", not(target_os = "android"))))]
+pub fn start_hotkey(_app: tauri::AppHandle) {}
+
 struct Dictation;
 
 impl hooks::Service for Dictation {
@@ -277,7 +285,7 @@ impl DictationExt for Device {
                 recorder().start(kind, mic.as_deref())?;
                 Ok(json!({ "recording": true }))
             }
-            Some("stop") => self.stop_recording(&api, &id),
+            Some("stop") => self.stop_recording(&api, &id, None),
             Some("transcribe") | Some("subtitles") => self.transcribe_file(&api, &id, action),
             Some("cancel") => {
                 recorder().cancel();

@@ -101,6 +101,33 @@ fn ascii_text_and_a_return_arrive_in_the_window_under_the_pointer() {
 }
 
 #[test]
+fn the_app_with_the_keyboard_is_named_by_its_class_and_never_by_its_title() {
+    // xeyes sets a class (xev sets none): "XEyes", under a pointer that is not focused anywhere
+    let name = format!(":{}", display_number());
+    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let mut t = None;
+    for _ in 0..100 {
+        if let Ok(x) = Typer::open(Some(&name)) {
+            t = Some(x);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mut t = t.expect("the display opens");
+    assert_eq!(t.active_app(), None, "nothing under the pointer yet");
+    let _eyes = Kill(Command::new("xeyes").args(["-display", &name, "-geometry", "300x300+0+0", "-title", "My secret passwords"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("xeyes on the path"));
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let mut got = None;
+    while std::time::Instant::now() < end && got.is_none() {
+        t.pointer_to(100, 100);
+        std::thread::sleep(Duration::from_millis(100));
+        got = t.active_app();
+        t.pointer_to(120, 100);
+    }
+    assert_eq!(got.as_deref(), Some("XEyes"));
+}
+
+#[test]
 fn what_has_no_key_is_refused_before_anything_is_typed() {
     let (name, _server, _xev, rx) = rig();
     let mut t = Typer::open(Some(&name)).unwrap();

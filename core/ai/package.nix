@@ -77,6 +77,7 @@ pkgs.linkFarm "commonty-ai-tests" [
         testInputs = [
           pkgs.xvfb
           pkgs.xev
+          pkgs.xeyes
         ];
         testPreRun = old.testPreRun + "\nexport LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.libx11 pkgs.libxtst ]}";
       })).test;

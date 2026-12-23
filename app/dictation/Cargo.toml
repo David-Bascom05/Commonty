@@ -13,4 +13,8 @@ commonty-movies-convert = { path = "../../core/movies/convert" }
 commonty-voice = { path = "../../core/voice" }
 commonty-voice-run = { path = "../../core/voice/run" }
 hex = "0.4"
+tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
+
+[target.'cfg(all(target_os = "linux", not(target_os = "android")))'.dependencies]
+commonty-voice-typex = { path = "../../core/voice/typex" }
 serde_json = "1"

@@ -1632,8 +1632,10 @@ dependencies = [
  "commonty-movies-convert",
  "commonty-voice",
  "commonty-voice-run",
+ "commonty-voice-typex",
  "hex",
  "serde_json",
+ "tauri",
 ]
 
 [[package]]

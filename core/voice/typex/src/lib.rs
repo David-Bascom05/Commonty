@@ -159,6 +159,64 @@ impl Typer {
         self.flush();
     }
 
+    /// The name of the app that has the keyboard: the class of the window with the input
+    /// focus (or under the pointer where nothing is focused, as with no window manager),
+    /// looked for upward through its parents, as an app's own windows are inside a frame.
+    /// Settings name apps by it ("KeePassXC"); the window's title is never read.
+    pub fn active_app(&self) -> Option<String> {
+        let _x = xlock();
+        // SAFETY: the display is live; each call takes what its signature says, and the strings
+        // Xlib allocates are copied and freed with XFree.
+        unsafe {
+            type Window = c_ulong;
+            let focus: Symbol<unsafe extern "C" fn(Display, *mut Window, *mut c_int) -> c_int> = self.x11.get(b"XGetInputFocus\0").ok()?;
+            let query_tree: Symbol<unsafe extern "C" fn(Display, Window, *mut Window, *mut Window, *mut *mut Window, *mut c_uint) -> c_int> = self.x11.get(b"XQueryTree\0").ok()?;
+            let class_hint: Symbol<unsafe extern "C" fn(Display, Window, *mut [*mut c_char; 2]) -> c_int> = self.x11.get(b"XGetClassHint\0").ok()?;
+            let free: Symbol<unsafe extern "C" fn(*mut c_void) -> c_int> = self.x11.get(b"XFree\0").ok()?;
+            let mut win: Window = 0;
+            let mut revert = 0;
+            focus(self.dpy, &mut win, &mut revert);
+            if win <= 1 {
+                // PointerRoot or None: the window under the pointer
+                let root_of: Symbol<unsafe extern "C" fn(Display, c_int) -> Window> = self.x11.get(b"XDefaultRootWindow\0").ok()?;
+                let qp: Symbol<unsafe extern "C" fn(Display, Window, *mut Window, *mut Window, *mut c_int, *mut c_int, *mut c_int, *mut c_int, *mut c_uint) -> c_int> = self.x11.get(b"XQueryPointer\0").ok()?;
+                let root = root_of(self.dpy, 0);
+                let (mut r, mut child, mut a, mut b, mut c, mut d, mut mask) = (0, 0, 0, 0, 0, 0, 0);
+                qp(self.dpy, root, &mut r, &mut child, &mut a, &mut b, &mut c, &mut d, &mut mask);
+                win = child;
+            }
+            for _ in 0..16 {
+                if win <= 1 {
+                    return None;
+                }
+                let mut hint = [std::ptr::null_mut::<c_char>(); 2];
+                if class_hint(self.dpy, win, &mut hint) != 0 {
+                    let pick = if hint[1].is_null() { hint[0] } else { hint[1] };
+                    let name = (!pick.is_null()).then(|| std::ffi::CStr::from_ptr(pick).to_string_lossy().into_owned());
+                    for h in hint {
+                        if !h.is_null() {
+                            free(h as *mut c_void);
+                        }
+                    }
+                    if name.as_ref().is_some_and(|n| !n.is_empty()) {
+                        return name;
+                    }
+                }
+                let (mut root, mut parent) = (0, 0);
+                let mut kids: *mut Window = std::ptr::null_mut();
+                let mut n = 0;
+                if query_tree(self.dpy, win, &mut root, &mut parent, &mut kids, &mut n) == 0 {
+                    return None;
+                }
+                if !kids.is_null() {
+                    free(kids as *mut c_void);
+                }
+                win = parent;
+            }
+            None
+        }
+    }
+
     /// Holds a chord down for a moment and lets it go (the tests press the hotkey this way;
     /// the real one is pressed by a person).
     pub fn chord(&mut self, mods: &[c_ulong], keysym: c_ulong, held: std::time::Duration) -> Result<(), Error> {

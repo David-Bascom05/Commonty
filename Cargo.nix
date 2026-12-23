@@ -6130,12 +6130,23 @@ rec {
             packageId = "commonty-voice-run";
           }
           {
+            name = "commonty-voice-typex";
+            packageId = "commonty-voice-typex";
+            target = { target, features }: (("linux" == target."os" or null) && (!("android" == target."os" or null)));
+          }
+          {
             name = "hex";
             packageId = "hex";
           }
           {
             name = "serde_json";
             packageId = "serde_json";
+            target = { target, features }: (("linux" == target."os" or null) && (!("android" == target."os" or null)));
+          }
+          {
+            name = "tauri";
+            packageId = "tauri";
+            features = [ "isolation" "custom-protocol" "tray-icon" ];
           }
         ];
 

@@ -747,8 +747,13 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
 /// Dictation (docs/design/dictation.md): settings, vocabulary, history, the
 /// library of meetings and notes
 #[tauri::command(async)]
-pub fn dictation(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+pub fn dictation(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
+    // the window asks once that the hotkey be held (a Linux X11 session; elsewhere nothing happens)
+    if action["do"] == "hotkey" {
+        commonty_app_dictation::start_hotkey(app);
+        return Ok(serde_json::json!({ "ok": true }));
+    }
     device.dictation(&action)
 }
 
