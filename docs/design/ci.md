@@ -868,8 +868,8 @@ build against most recent", and "an hour for an app build is insane".
   David's choice of where.
 - Packages: what ships to other people, a public release (`app-v*` tags),
   is built with `profile.app` (whole-program optimisation, one codegen unit,
-  never cached). Everything else, the packages of every pull request and
-  every push to main and `nix build .#commonty-app` on our own computers,
+  never cached). Everything else, the packages the queue and the daily
+  schedule bundle and `nix build .#commonty-app` on our own computers,
   uses `profile.quick` (release optimisation, 16 codegen units, no
   whole-program optimisation). Nothing of theirs is signed for boxes or
   published to people. Tauri's command is built once a version and system and kept
