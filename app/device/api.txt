@@ -29,6 +29,7 @@ crate: pub mod send
 crate: pub mod shared
 crate: pub mod signin
 crate: pub mod sitting
+crate: pub mod trust
 crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
 crate::account: impl Device
 crate::account: impl Device :: pub fn account_view(&self) -> Option<AccountView>
@@ -369,7 +370,7 @@ crate::hooks: pub trait Service: Sync + Send :: fn boxes_known(&self, _device: &
 crate::hooks: pub trait Service: Sync + Send :: fn client_synced(&self, _device: &Device, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, device: &Device, ended: u64)
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
-crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _dir: &Path, _client: &Client, _epoch: u64)
+crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _sitting: &Sitting, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
@@ -655,10 +656,15 @@ crate::sitting: #[derive(Clone)] pub struct Sitting
 crate::sitting: impl Device
 crate::sitting: impl Device :: pub fn behind(&self, name: &'static str, f: impl FnOnce(&Sitting) + Send + 'static) -> bool
 crate::sitting: impl Device :: pub fn this_sitting(&self) -> Option<Sitting>
+crate::sitting: impl Memory
 crate::sitting: impl Sitting
 crate::sitting: impl Sitting :: pub fn device(&self) -> &Device
+crate::sitting: impl Sitting :: pub fn memory<T: OfSitting, R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R>
 crate::sitting: impl Sitting :: pub fn now(&self) -> bool
 crate::sitting: impl Sitting :: pub fn stands(&self) -> Option<u64>
+crate::sitting: impl<T: OfSitting> Kind for Held<T>
+crate::sitting: pub trait OfSitting: Default + Send + 'static
+crate::sitting: pub trait OfSitting: Default + Send + 'static :: const APP: &'static str
 crate::sitting: pub use commonty_held::Held
 crate::testing: #[cfg(unix)] pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String
 crate::testing: #[derive(Clone, Copy)] pub enum Kind
@@ -671,6 +677,7 @@ crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
 crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
 crate::testing: impl commonty_storage_net::disks::Handle for OldBox
 crate::testing: pub const PIN: &str
+crate::testing: pub fn alone(dir: &Path) -> Device
 crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate
 crate::testing: pub fn cli() -> PathBuf
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String
@@ -690,3 +697,8 @@ crate::testing: pub struct World :: pub url: String
 crate::testing: pub use commonty_storage_net::config::place_id
 crate::thread_cpu: #[cfg(unix)] pub fn now() -> std::time::Duration
 crate::thread_cpu: #[cfg(windows)] pub fn now() -> std::time::Duration
+crate::trust: pub const ACCESS_SEEN: &str
+crate::trust: pub const MAIL_KEYS: &str
+crate::trust: pub const ORGS: &str
+crate::trust: pub fn read<R: DeserializeOwned, T>(dir: &Path, name: &str, row: impl Fn(R) -> Option<T>) -> Result<Vec<T>, String>
+crate::trust: pub fn write<R: Serialize + DeserializeOwned + PartialEq>(dir: &Path, name: &str, rows: &[R]) -> Result<(), String>

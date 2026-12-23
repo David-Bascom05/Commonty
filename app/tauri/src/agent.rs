@@ -264,7 +264,8 @@ impl Backend for AppBackend {
         let agent = self.app.state::<Agent>();
         let mut a = guard(&agent.asking);
         // allowed again: its count of originals starts again
-        commonty_app_photos::photos_agent::originals().allowed(&q.program().key());
+        let device = self.app.state::<Device>();
+        if let Some(o) = device.this_sitting().and_then(|s| commonty_app_photos::photos_agent::originals(&s)) { o.allowed(&q.program().key()); }
         a.granted.remove(&q.program().key()).unwrap_or_else(Grant::read_only)
     }
 

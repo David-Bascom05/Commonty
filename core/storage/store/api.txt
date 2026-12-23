@@ -823,6 +823,7 @@ crate::homes: pub fn newest(statements: impl IntoIterator<Item = Statement>, t: 
 crate::homes: pub fn place(copy: &[u8; 32], want: usize, homes: &BTreeMap<Key, String>, fits: &dyn Fn(&Key) -> bool) -> Vec<Key>
 crate::homes: pub type Key = [u8; 32]
 crate::inbox: pub const INBOX: &str
+crate::inbox: pub const INBOX_HELD: &str
 crate::inbox: pub const INBOX_KEY: &str
 crate::inbox: pub fn encode_key(gen: u64, public: &Key) -> Vec<u8>
 crate::inbox: pub fn is_held(name: &str) -> bool
@@ -832,9 +833,17 @@ crate::inbox: pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Ve
 crate::inbox: pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error>
 crate::inbox: pub fn saved_at(name: &str) -> u64
 crate::inbox: pub fn unread(dir: &Path) -> Option<(usize, u64)>
+crate::inbox: pub fn unread_read(dir: &Path) -> Result<Option<(usize, u64)>, Error>
+crate::kept: pub fn every_damage(whole: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_
+crate::kept: pub fn give_up_damaged<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<()>
 crate::kept: pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>>
+crate::kept: pub fn read_or_last<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<Option<(T, bool)>>
+crate::kept: pub fn read_twice<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<Option<T>>
 crate::kept: pub fn set_aside(path: &Path, bytes: &[u8]) -> io::Result<PathBuf>
+crate::kept: pub fn twins(path: &Path) -> [PathBuf; 2]
 crate::kept: pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()>
+crate::kept: pub fn write_keeping_last(path: &Path, bytes: &[u8]) -> io::Result<()>
+crate::kept: pub fn write_twice(path: &Path, bytes: &[u8]) -> io::Result<()>
 crate::keys: #[derive(Clone)] pub struct Keys
 crate::keys: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Signers
 crate::keys: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Signers :: pub devices: Vec<Key>
@@ -888,6 +897,7 @@ crate::keys: pub fn box_unseal(key: &SigningKey, sealed: &[u8]) -> Result<Vec<u8
 crate::keys: pub fn canonical(b: &[u8; 32]) -> bool
 crate::keys: pub fn canonical_sig(key: &[u8; 32], signature: &[u8; 64]) -> bool
 crate::keys: pub fn fingerprint_bytes(owner: &Key) -> [u8; 16]
+crate::keys: pub fn key_in(dir: &std::path::Path, device: &dyn DeviceKey) -> Result<zeroize::Zeroizing<Key>, Error>
 crate::keys: pub fn seal_to(public: &Key, plain: &[u8]) -> Result<Vec<u8>, Error>
 crate::keys: pub fn show_fingerprint(fp: &[u8; 16]) -> String
 crate::keys: pub fn verify(owner: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool

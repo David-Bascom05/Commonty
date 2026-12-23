@@ -14,6 +14,7 @@
 //! runs after what runs: once it is done, nothing holding keys is left. A lock
 //! waits for that, and a service that does not come to it ends the app
 use crate::device::Device;
+use crate::sitting::Sitting;
 use commonty_accounts_worker::content::Namespace;
 use commonty_storage::client::Client;
 use std::collections::{BTreeMap, VecDeque};
@@ -26,13 +27,14 @@ use std::time::{Duration, Instant};
 /// unless the service says otherwise
 pub trait Service: Sync + Send {
     /// Unlocked (or signed in): what reads that never wait need from the
-    /// client (a copy to read), kept by the service under `dir` for this
-    /// sitting (`epoch`)
-    fn keep_keys(&self, _dir: &Path, _client: &Client, _epoch: u64) {}
-    /// Locked, by any way: everything the service holds of the sitting
-    /// `ended`, and of those before, is gone when this returns: keys, content, names, lists, what is asked for
-    /// and not answered yet. No default: each service says what it holds, or
-    /// that it holds nothing. It may come after the next unlock, late: what is
+    /// client (a copy to read), kept by the service for this sitting
+    fn keep_keys(&self, _sitting: &Sitting, _client: &Client) {}
+    /// Locked, by any way: what the service has to end or keep on the disk at
+    /// a lock is done when this returns, and everything it holds of the
+    /// sitting `ended`, and of those before, outside the device's memory
+    /// (`Sitting::memory`, which the device empties right after this) is gone:
+    /// keys, content, names, lists, what is asked for and not answered yet. No
+    /// default: each service says what it holds, or that it holds nothing. It may come after the next unlock, late: what is
     /// given only once a sitting stays (`Held` sees to it); keys are given again
     fn forget(&self, device: &Device, ended: u64);
     /// What its copies take of the recently viewed budget (Settings,
@@ -329,7 +331,7 @@ fn in_sitting<T>(device: &Device, sitting: u64, name: &'static str, s: One, f: i
 }
 
 /// `Device::behind`: the service's work on a thread of its own, in `sitting`
-pub(crate) fn behind(name: &'static str, sitting: crate::sitting::Sitting, f: impl FnOnce(&crate::sitting::Sitting) + Send + 'static) -> bool {
+pub(crate) fn behind(name: &'static str, sitting: Sitting, f: impl FnOnce(&Sitting) + Send + 'static) -> bool {
     let service = services().into_iter().find(|(n, _)| *n == name).map(|(_, s)| s);
     let begun = std::thread::Builder::new().name(format!("{name} behind")).spawn(move || match (service, sitting.device().sitting()) {
         (Some(s), Some(now)) if sitting.now() => {
@@ -379,7 +381,7 @@ fn keep_keys_of(device: &Device, name: &'static str, s: One) -> Option<Asked<Opt
     let sitting = device.sitting()?;
     let client = device.read_copy().ok()?;
     let d = device.clone();
-    Some(ask(name, SITTING, &device.dir, "keep_keys".into(), &["keep_keys"], move || in_sitting(&d, sitting, name, s, || s.keep_keys(&d.dir, &client, sitting))))
+    Some(ask(name, SITTING, &device.dir, "keep_keys".into(), &["keep_keys"], move || in_sitting(&d, sitting, name, s, || s.keep_keys(&Sitting::of(&d, sitting), &client))))
 }
 
 fn client_synced_of(device: &Device, name: &'static str, s: One) -> Option<Asked<Option<()>>> {
@@ -397,7 +399,10 @@ fn give_keys(device: &Device, name: &'static str, s: One) {
 
 fn forget_of(device: &Device, name: &'static str, s: One, ended: u64) -> Asked<()> {
     let d = device.clone();
-    ask(name, SITTING, &device.dir, "forget".into(), HOLDS_KEYS, move || s.forget(&d, ended))
+    ask(name, SITTING, &device.dir, "forget".into(), HOLDS_KEYS, move || {
+        s.forget(&d, ended);
+        d.memory.forget(name, ended);
+    })
 }
 
 /// The services told of a sitting begun, with nothing of the device's held
@@ -414,7 +419,14 @@ pub fn keep_keys(device: &Device) {
 /// never waits. What is given back does, until each has: the app ends if one
 /// does not (`on_unclean`)
 pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static {
-    let asked: Vec<_> = services().into_iter().map(|(name, s)| (name, forget_of(device, name, s, ended))).collect();
+    let mut asked: Vec<_> = services().into_iter().map(|(name, s)| (name, forget_of(device, name, s, ended))).collect();
+    // an app the device tells nothing
+    for name in device.memory.apps() {
+        if !asked.iter().any(|(n, _)| *n == name) {
+            let d = device.clone();
+            asked.push((name, ask(name, SITTING, &device.dir, "forget".into(), &[], move || d.memory.forget(name, ended))));
+        }
+    }
     let device = device.clone();
     move || {
         let mut patience = Patience::new(LOCK_WAIT);
@@ -434,10 +446,21 @@ pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static {
             })
             .map(|(name, _)| name)
             .collect();
+        given_back();
         if !not.is_empty() {
             let f = *UNCLEAN.read().unwrap_or_else(|e| e.into_inner());
             f(&device, &not);
         }
+    }
+}
+
+// What was let go leaves the process too: the C library keeps freed memory
+// for the next time (other systems' give it back by themselves)
+fn given_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: takes no pointer; it may be called at any time, from any thread
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 

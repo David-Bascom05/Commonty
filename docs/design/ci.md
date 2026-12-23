@@ -1319,6 +1319,17 @@ reads their cache and saves none. The Apple-silicon Mac lints the Macs' code
 for both; no app crate has code for one Mac's processor
 (`.github/tests/test_units.py`). Linux lints in its own job.
 
+A `cargo test` of other packages is another set of features, and with it
+another build of every crate above the first that differs. So the device's
+recovery tests, run by themselves against a software TPM, name the same
+packages and filter (`--lib e2e_recovery`).
+
+A lock file change that only adds or moves crates costs those crates and
+what is built on them. One that turns a new feature on in a crate low down
+(`zeroize`, `serde_json`, `chacha20`) costs everything built on it, once for
+each set of features the job builds (clippy, the app, the tests), until
+main's cache holds it: cargo has no other way.
+
 ### Debug information and optimisation
 
 `Cargo.toml`'s dev profile, which tests inherit, so CI's test builds, `cargo

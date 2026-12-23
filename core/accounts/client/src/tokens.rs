@@ -79,20 +79,37 @@ fn now() -> u64 {
 }
 
 impl Wallet {
-    // kept at `path` (beside the device's other files)
-    pub fn at(path: PathBuf) -> Wallet {
-        let kept = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .map(|v| Kept::from_json(&v))
-            .unwrap_or_default();
-        Wallet { path, kept: Mutex::new(kept) }
+    // kept at `path` (beside the device's other files). The service gives a
+    // month's tokens once, so a wallet that cannot be read now is an error,
+    // not an empty one; a damaged one is copied beside (`.bad`)
+    pub fn at(path: PathBuf) -> Result<Wallet, String> {
+        let told = |e: std::io::Error| format!("this month's tokens cannot be read now: {e}");
+        let kept = match std::fs::read(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Kept::default(),
+            Err(e) => return Err(told(e)),
+            Ok(b) => match serde_json::from_slice::<Value>(&b).ok().filter(Value::is_object) {
+                Some(v) => Kept::from_json(&v),
+                None => {
+                    std::fs::copy(&path, path.with_extension("bad")).map_err(told)?;
+                    eprintln!("this month's tokens are damaged, kept as {}", path.with_extension("bad").display());
+                    Kept::default()
+                }
+            },
+        };
+        Ok(Wallet { path, kept: Mutex::new(kept) })
     }
 
     fn save(&self, k: &Kept) -> Result<(), String> {
         let tmp = self.path.with_extension("tmp");
         let text = serde_json::to_vec(&k.to_json()).map_err(|e| e.to_string())?;
-        std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &self.path)).map_err(|e| format!("tokens not kept: {e}"))
+        let write = || -> std::io::Result<()> {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(&text)?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, &self.path)
+        };
+        write().map_err(|e| format!("tokens not kept: {e}"))
     }
 
     // This month's tokens, asked for when the wallet has none for it yet:
@@ -174,12 +191,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tokens.json");
         let t = 1_797_724_800;
-        let w = Wallet::at(path.clone());
+        let w = Wallet::at(path.clone()).unwrap();
         // the answer is lost: the batch stays written down
         assert!(w.refill_with(t, &mut |_| Err("unreachable".into())).is_err());
-        let first = Wallet::at(path.clone()).kept.lock().unwrap().pending.clone().unwrap();
+        let first = Wallet::at(path.clone()).unwrap().kept.lock().unwrap().pending.clone().unwrap();
         // after a restart, the same batch is asked for again
-        let w = Wallet::at(path.clone());
+        let w = Wallet::at(path.clone()).unwrap();
         let mut asked = vec![];
         assert_eq!(w.refill_with(t, &mut |p| { asked.push(p.blinded.clone()); worker(p) }).unwrap(), al::MONTH_UNITS as usize);
         assert_eq!(asked, vec![first.blinded]);
@@ -191,7 +208,7 @@ mod tests {
             assert!(al::valid(&SEED, &Token::parse(s).unwrap()));
         }
         // handed out once: kept across a restart without them
-        let w = Wallet::at(path.clone());
+        let w = Wallet::at(path.clone()).unwrap();
         let rest = w.take_tokens_at(10, t);
         assert_eq!(rest.len(), 5);
         assert!(got.iter().all(|g| !rest.contains(g)));

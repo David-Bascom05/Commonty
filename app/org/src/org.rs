@@ -10,6 +10,7 @@
 use crate::prelude::*;
 use commonty_app_device::device::{now, Device};
 use commonty_app_device::signin::{Speak, Users};
+use commonty_app_device::trust;
 use commonty_accounts_core::access::{
     act, allows, belongs, level, role_of, rung_level, sections, Access, Grant, Kind, Op, Refused, Rung, Service,
     Where, Who as AWho,
@@ -591,10 +592,10 @@ impl Records for Live<'_> {
 pub trait OrgExt {
     fn org(&self, action: &Org) -> Result<Value, String>;
     fn org_with(&self, action: &Org, users: &Users, account: Key, me: Arc<dyn DeviceKey>) -> Result<Value, String>;
-    fn org_pins(&self) -> Pins;
-    fn save_org_pins(&self, pins: &Pins);
-    fn load_access_seen(&self, users: &Users);
-    fn save_access_seen(&self, users: &Users);
+    fn org_pins(&self) -> Result<Pins, String>;
+    fn save_org_pins(&self, pins: &Pins) -> Result<(), String>;
+    fn load_access_seen(&self, users: &Users) -> Result<(), String>;
+    fn save_access_seen(&self, users: &Users) -> Result<(), String>;
 }
 
 impl OrgExt for Device {
@@ -605,10 +606,16 @@ impl OrgExt for Device {
         let account = self.account_key()?;
         let users = self.users()?;
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
-        self.load_access_seen(&users);
+        self.load_access_seen(&users)?;
         let out = self.org_with(action, &users, account, me);
-        self.save_access_seen(&users);
+        // what was read stands only once it is remembered; a change made at
+        // the users service is made, whatever this disk says
+        let kept = self.save_access_seen(&users);
         let mut value = out?;
+        match kept {
+            Err(e) if value.is_object() => value["syncError"] = json!(e),
+            other => other?,
+        }
         if value["things"].is_array() {
             let id = value["id"].as_str().ok_or("the organisation has no record")?.to_owned();
             if !matches!(action, Org::Read { .. }) {
@@ -642,7 +649,7 @@ impl OrgExt for Device {
                 let listed = users.access_mine(&account, &Speak(me.as_ref()), now())?;
                 // organisations only, one record each: the one this device
                 // first saw for it, never another the Worker lists later
-                let pins = self.org_pins();
+                let pins = self.org_pins()?;
                 let mut wanted: Vec<(Key, Key)> = Vec::new();
                 for l in &listed {
                     let org = names_log::account_of(&st.names.accounts, &l.whose)
@@ -689,7 +696,7 @@ impl OrgExt for Device {
                         shown.then(|| summary_view(id, &named(whose), &r.access, &account))
                     })
                     .collect();
-                self.save_org_pins(&pins);
+                self.save_org_pins(&pins)?;
                 list.extend(refused);
                 Ok(json!(list))
             }
@@ -702,9 +709,9 @@ impl OrgExt for Device {
             Org::Read { id } => {
                 let id = hex_key(id)?;
                 let r = live.read(&id)?;
-                let mut pins = self.org_pins();
+                let mut pins = self.org_pins()?;
                 pin(&mut pins, &r.whose, &id)?;
-                self.save_org_pins(&pins);
+                self.save_org_pins(&pins)?;
                 Ok(view(&id, &named(&r.whose), &r.access, &account, &names))
             }
             Org::Found { name, kind } => {
@@ -720,9 +727,9 @@ impl OrgExt for Device {
                 };
                 let id = users.access_create(&account, &Speak(me.as_ref()), &org, kind)?;
                 let r = live.read(&id)?;
-                let mut pins = self.org_pins();
+                let mut pins = self.org_pins()?;
                 pin(&mut pins, &org, &id)?;
-                self.save_org_pins(&pins);
+                self.save_org_pins(&pins)?;
                 Ok(view(&id, name, &r.access, &account, &names))
             }
             _ => {
@@ -735,35 +742,28 @@ impl OrgExt for Device {
     }
 
     // which record is each organisation's, as this device first saw it
-    fn org_pins(&self) -> Pins {
-        let Ok(b) = std::fs::read(self.dir.join("access-orgs.json")) else {
-            return Pins::new();
-        };
-        let v: Vec<(String, String)> = serde_json::from_slice(&b).unwrap_or_default();
-        v.into_iter().filter_map(|(w, r)| Some((hex_key(&w).ok()?, hex_key(&r).ok()?))).collect()
+    fn org_pins(&self) -> Result<Pins, String> {
+        let row = |(w, r): (String, String)| Some((hex_key(&w).ok()?, hex_key(&r).ok()?));
+        Ok(trust::read(&self.dir, trust::ORGS, row)?.into_iter().collect())
     }
 
-    fn save_org_pins(&self, pins: &Pins) {
+    fn save_org_pins(&self, pins: &Pins) -> Result<(), String> {
         let v: Vec<(String, String)> = pins.iter().map(|(w, r)| (hex::encode(w), hex::encode(r))).collect();
-        let _ = std::fs::write(self.dir.join("access-orgs.json"), serde_json::to_vec(&v).unwrap_or_default());
+        trust::write(&self.dir, trust::ORGS, &v)
     }
 
     // the newest access records seen, kept in the app's data folder, so a
     // Worker cannot show this device an older or another history after a restart
-    fn load_access_seen(&self, users: &Users) {
-        let Ok(b) = std::fs::read(self.dir.join("access-seen.json")) else {
-            return;
-        };
-        let v: Vec<(String, u64, String)> = serde_json::from_slice(&b).unwrap_or_default();
-        let kept: Vec<(Key, u64, String)> =
-            v.into_iter().filter_map(|(k, n, h)| hex_key(&k).ok().map(|k| (k, n, h))).collect();
-        users.remember_access(&kept);
+    fn load_access_seen(&self, users: &Users) -> Result<(), String> {
+        let row = |(k, n, h): (String, u64, String)| Some((hex_key(&k).ok()?, n, h));
+        users.remember_access(&trust::read(&self.dir, trust::ACCESS_SEEN, row)?);
+        Ok(())
     }
 
-    fn save_access_seen(&self, users: &Users) {
+    fn save_access_seen(&self, users: &Users) -> Result<(), String> {
         let v: Vec<(String, u64, String)> =
             users.access_seen().into_iter().map(|(k, n, h)| (hex::encode(k), n, h)).collect();
-        let _ = std::fs::write(self.dir.join("access-seen.json"), serde_json::to_vec(&v).unwrap_or_default());
+        trust::write(&self.dir, trust::ACCESS_SEEN, &v)
     }
 }
 
