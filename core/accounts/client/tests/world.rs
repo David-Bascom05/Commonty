@@ -29,7 +29,7 @@ use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::signin::{self, Change, Step, Way};
 use commonty_accounts_worker::mailside::MailSide;
 use commonty_accounts_worker::service::{check_log, check_more, record_key, Service};
-use commonty_accounts_worker::wire::{chain, signed_bytes, to_entry, Act, Kind, Record, Signed, SSH_NAMESPACE};
+use commonty_accounts_worker::wire::{chain, signed_bytes, to_entry, Act, Kind, Record, Signed, SignedHead, SSH_NAMESPACE};
 use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
@@ -749,6 +749,285 @@ fn kind(op: &Op) -> usize {
         Op::LoseNextAnswer => 15,
         Op::Replay { .. } => 16,
     }
+}
+
+// ---- a users service that lies to a device, and the boxes' honest copy ----
+
+#[derive(Clone, Debug)]
+enum Lie {
+    Honest,
+    // the log without its newest records, under a head signed for that length
+    Short(u8),
+    // one field of one record changed
+    Alter(u16, u16),
+    // one record left out, or two changed round
+    Drop(u16),
+    Swap(u16, u16),
+    // a second history, signed with the same key: it parts from the true one
+    // where it was first asked for
+    Second,
+    // no head
+    Unsigned,
+    // every record, under a head signed for fewer
+    Behind(u8),
+    Away,
+}
+
+fn lie() -> impl Strategy<Value = Lie> {
+    prop_oneof![
+        4 => Just(Lie::Honest),
+        2 => (1..6u8).prop_map(Lie::Short),
+        3 => (any::<u16>(), any::<u16>()).prop_map(|(r, f)| Lie::Alter(r, f)),
+        1 => any::<u16>().prop_map(Lie::Drop),
+        1 => (any::<u16>(), any::<u16>()).prop_map(|(a, b)| Lie::Swap(a, b)),
+        3 => Just(Lie::Second),
+        2 => Just(Lie::Unsigned),
+        2 => (1..6u8).prop_map(Lie::Behind),
+        1 => Just(Lie::Away),
+    ]
+}
+
+#[derive(Clone, Debug)]
+enum Watched {
+    World(Op),
+    Reads(Lie),
+    Restart,
+    // the boxes' copy brought to the device
+    Copy,
+}
+
+fn watched() -> impl Strategy<Value = Watched> {
+    prop_oneof![
+        4 => op().prop_map(Watched::World),
+        6 => lie().prop_map(Watched::Reads),
+        1 => Just(Watched::Restart),
+        1 => Just(Watched::Copy),
+    ]
+}
+
+fn true_log(o: &Object) -> Vec<Record> {
+    o.stored.iter().filter(|(k, _)| k.starts_with("e:")).map(|(_, v)| serde_json::from_str(v).unwrap()).collect()
+}
+
+fn head_of(records: &[Record]) -> SignedHead {
+    let last = records.last().unwrap();
+    let mut hash = [0; 32];
+    hex::decode_to_slice(&last.hash, &mut hash).unwrap();
+    SignedHead::sign(&public(FLEET), &mail().names, records.len() as u64, &hash, last.at)
+}
+
+// the `n`th leaf of `v` changed by one character or one
+fn alter(v: &mut Value, n: &mut usize) -> bool {
+    match v {
+        Value::Object(m) => m.values_mut().any(|v| alter(v, n)),
+        Value::Array(a) => a.iter_mut().any(|v| alter(v, n)),
+        _ if *n > 0 => {
+            *n -= 1;
+            false
+        }
+        Value::String(s) => {
+            let other = if s.starts_with('0') { "1" } else { "0" };
+            s.replace_range(..s.chars().next().map_or(0, char::len_utf8), other);
+            true
+        }
+        Value::Number(x) => {
+            *v = json!(x.as_u64().unwrap_or(0) + 1);
+            true
+        }
+        _ => {
+            *v = json!("0");
+            true
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Liar {
+    object: Arc<Mutex<Object>>,
+    lie: Arc<Mutex<Lie>>,
+    second: Arc<Mutex<Vec<Record>>>,
+    // the head last served
+    served: Arc<Mutex<Option<SignedHead>>>,
+}
+
+impl Transport for Liar {
+    fn call(&self, method: &str, path: &str, _: &[u8]) -> Result<Answer, String> {
+        let lie = self.lie.lock().unwrap().clone();
+        let Some(query) = path.strip_prefix("/v1/log?").filter(|_| method == "GET" && !matches!(lie, Lie::Away)) else {
+            return Err("no answer".into());
+        };
+        let number = |name: &str| query.split('&').find_map(|p| p.strip_prefix(name)).unwrap().parse::<usize>().unwrap();
+        let (from, limit) = (number("from="), number("limit="));
+        let second = self.second.lock().unwrap();
+        let mut log = match lie {
+            Lie::Second => second.clone(),
+            _ => true_log(&self.object.lock().unwrap()),
+        };
+        if let Lie::Short(by) = lie {
+            log.truncate(log.len().saturating_sub(by as usize).max(1));
+        }
+        let head = match lie {
+            Lie::Behind(by) => head_of(&log[..log.len().saturating_sub(by as usize).max(1)]),
+            _ => head_of(&log),
+        };
+        let count = log.len();
+        let mut page: Vec<Value> = log.iter().skip(from).take(limit).map(|r| serde_json::to_value(r).unwrap()).collect();
+        let at = |i: u16| i as usize % page.len().max(1);
+        match lie {
+            Lie::Alter(r, f) if !page.is_empty() => {
+                let (i, mut n) = (at(r), f as usize % 12);
+                alter(&mut page[i], &mut n);
+            }
+            Lie::Drop(i) if !page.is_empty() => {
+                page.remove(at(i));
+            }
+            Lie::Swap(a, b) if !page.is_empty() => {
+                let (a, b) = (at(a), at(b));
+                page.swap(a, b);
+            }
+            _ => {}
+        }
+        let signed = (!matches!(lie, Lie::Unsigned)).then_some(head);
+        *self.served.lock().unwrap() = signed.clone();
+        let body = json!({ "entries": page, "count": count, "signed": signed });
+        Ok(Answer { status: 200, body: body.to_string().into_bytes() })
+    }
+}
+
+struct Boxes(Arc<Mutex<Object>>);
+
+impl commonty_accounts::users::LogCopy for Boxes {
+    fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)> {
+        let log = true_log(&self.0.lock().unwrap());
+        let head = head_of(&log);
+        Some((log.into_iter().skip(from as usize).collect(), head))
+    }
+}
+
+impl World {
+    // the true log and then a device of david's added that the true log never
+    // has: what a service signing two histories would serve
+    fn second_history(&mut self) -> Vec<Record> {
+        let david = &self.people[0];
+        let (account, devices) = (david.account, david.devices.clone());
+        let st = self.users.state().unwrap();
+        let o = self.object.lock().unwrap();
+        let mut stored = o.stored.clone();
+        if let Some(by) = devices.into_iter().find(|d| listed(&st, &account, &public(*d))) {
+            let new = key(u32::MAX - 2);
+            let way = Way { key: Speaker::public(&new), kind: signin::DEVICE };
+            let act = Act::SignIn(Step {
+                account,
+                by: public(by),
+                seq: Users::next_signin_seq(&st, &account),
+                change: Change::Add(way),
+                proven: true,
+                at: 0,
+            });
+            let mut signed = self.users.signed(&act, &key(by));
+            signed.proof = Some(self.users.proof(&account, &way, &new));
+            let mut s = cold_start(&stored);
+            handle(&mut s, &mut stored, "POST", "/v1/batch", json!({ "entries": [signed] }).to_string().as_bytes(), o.now);
+        }
+        stored.iter().filter(|(k, _)| k.starts_with("e:")).map(|(_, v)| serde_json::from_str(v).unwrap()).collect()
+    }
+}
+
+// Whatever a users service answers a device: it takes only records of a
+// history the service wrote, never goes back or over to another from what it
+// took, stays stopped once shown two, and reads to the newest again when
+// answered truly
+#[test]
+fn a_lying_service_neither_turns_a_device_back_nor_feeds_it_what_was_not_written() {
+    let cases = std::env::var("ACCOUNTS_WORLD_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(150);
+    let config = Config { cases, failure_persistence: None, ..Config::default() };
+    let rng = proptest::test_runner::TestRng::deterministic_rng(config.rng_algorithm);
+    let mut runner = TestRunner::new_with_rng(config, rng);
+    // sequences in which the device was shown two histories and saw it
+    let caught = AtomicUsize::new(0);
+    let result = runner.run(&prop::collection::vec(watched(), 1..40), |ops| {
+        let mut w = World::new();
+        let liar = Liar { object: w.object.clone(), lie: Arc::new(Mutex::new(Lie::Honest)), second: Default::default(), served: Default::default() };
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            let u = Users::new(Box::new(liar.clone()), public(FLEET), admins()).kept_at(dir.path().join("users-log.jsonl"));
+            u.set_names_key(Some(mail().names.verifying_key().to_bytes()));
+            u
+        };
+        let mut device = open();
+        let mut held: Vec<Record> = Vec::new();
+        let (mut stopped, mut altered) = (false, false);
+        // the boxes' copy is at hand, with its own head, until a restart
+        let mut copied = false;
+        for (n, step) in ops.iter().enumerate() {
+            let fail = |why: String| TestCaseError::fail(format!("step {n} {step:?}: {why}"));
+            match step {
+                Watched::World(op) => {
+                    w.run(op);
+                    continue;
+                }
+                Watched::Reads(l) => {
+                    if matches!(l, Lie::Second) && liar.second.lock().unwrap().is_empty() {
+                        let second = w.second_history();
+                        *liar.second.lock().unwrap() = second;
+                    }
+                    altered |= matches!(l, Lie::Alter(..));
+                    *liar.lie.lock().unwrap() = l.clone();
+                    *liar.served.lock().unwrap() = None;
+                    let _ = device.state();
+                    // the device checks a head it was given against its log,
+                    // and takes nothing past it
+                    if let Some(h) = liar.served.lock().unwrap().as_ref() {
+                        let now = device.records();
+                        if !copied && now.len() as u64 > h.count.max(held.len() as u64) {
+                            return Err(fail(format!("took {} records under a head of {}", now.len(), h.count)));
+                        }
+                        if h.parts(&now) && device.forked().is_none() {
+                            return Err(fail(format!("a head of {} its log parts from, and it went on", h.count)));
+                        }
+                    }
+                }
+                Watched::Restart => (device, copied) = (open(), false),
+                Watched::Copy => {
+                    copied = true;
+                    device.set_copy(Arc::new(Boxes(w.object.clone())));
+                    *liar.lie.lock().unwrap() = Lie::Away;
+                    let _ = device.state();
+                }
+            }
+            let now = device.records();
+            if now.len() < held.len() || now[..held.len()] != held[..] {
+                return Err(fail(format!("went back or over: held {}, holds {}", held.len(), now.len())));
+            }
+            let real = true_log(&w.object.lock().unwrap());
+            let second = liar.second.lock().unwrap().clone();
+            if let Some(i) = (0..now.len()).find(|&i| real.get(i) != Some(&now[i]) && second.get(i) != Some(&now[i])) {
+                return Err(fail(format!("took record {i}, which no history holds: {:?}", now[i])));
+            }
+            if stopped && device.forked().is_none() {
+                return Err(fail("forgot it was shown two histories".into()));
+            }
+            stopped = device.forked().is_some();
+            if stopped && second.is_empty() && !altered {
+                return Err(fail("accused a service that signed one history".into()));
+            }
+            held = now;
+        }
+        *liar.lie.lock().unwrap() = Lie::Honest;
+        let read = device.state();
+        let real = true_log(&w.object.lock().unwrap());
+        let true_so_far = real.starts_with(&device.records()) && device.forked().is_none();
+        if true_so_far && (read.is_err() || device.records() != real) {
+            return Err(TestCaseError::fail(format!("answered truly, holds {} of {}: {:?}", device.records().len(), real.len(), read.err())));
+        }
+        caught.fetch_add(usize::from(device.forked().is_some()), Ordering::Relaxed);
+        Ok(())
+    });
+    if let Err(e) = result {
+        panic!("{e}");
+    }
+    let caught = caught.into_inner();
+    assert!(caught >= 5, "two histories were seen in only {caught} sequences");
 }
 
 // ---- a log written once, read by every later version ----
