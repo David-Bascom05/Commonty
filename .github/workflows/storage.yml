@@ -107,6 +107,10 @@ jobs:
       # slowest takes about 5): every thread's stack is printed, then it fails
       - name: Storage core, store and network tests
         run: |
+          # for the transport's path tests (core/transport/tests/paths.rs)
+          command -v nft >/dev/null || { bash .github/apt-update.sh && sudo apt-get install -y -qq nftables; }
+          # the power cut tests run the store under strace
+          command -v strace >/dev/null || sudo apt-get install -y -qq strace >/dev/null
           cargo test --locked -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport &
           suite=$!
           while kill -0 "$suite" 2>/dev/null; do

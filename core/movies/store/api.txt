@@ -41,7 +41,7 @@ crate: impl Movies :: pub fn library(&self) -> &Library
 crate: impl Movies :: pub fn list(&mut self, mine: &Mine, title: &str, on: bool, now: i64) -> Result<(), String>
 crate: impl Movies :: pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str) -> Result<Movies, String>
 crate: impl Movies :: pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], space: &str, recent: u64) -> Result<Movies, String>
-crate: impl Movies :: pub fn place_here(&mut self, video: &str, p: Place) -> Result<String, String>
+crate: impl Movies :: pub fn place_here(&mut self, video: &str, p: Place, store: bool) -> Result<String, String>
 crate: impl Movies :: pub fn prefs(&self) -> &Prefs
 crate: impl Movies :: pub fn prefs_here(&mut self, p: Prefs) -> Result<(), String>
 crate: impl Movies :: pub fn probe_unread(&self, b: &dyn Blobs, most: usize) -> Vec<(String, commonty_movies_core::probe::Probe)>
@@ -53,6 +53,8 @@ crate: impl Movies :: pub fn record_of(&self, title: &str) -> Result<(progress::
 crate: impl Movies :: pub fn records(&self) -> &Records
 crate: impl Movies :: pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine) -> Result<(), String>
 crate: impl Movies :: pub fn restore(&mut self, b: &dyn Blobs, title: &str) -> Result<(), String>
+crate: impl Movies :: pub fn send_unsent(&mut self, mine: &Mine) -> Result<usize, String>
+crate: impl Movies :: pub fn sent(&mut self, title: &str) -> Result<(), String>
 crate: impl Movies :: pub fn set_details(&mut self, b: &dyn Blobs, title: &str, d: Details) -> Result<(), String>
 crate: impl Movies :: pub fn set_place(&mut self, mine: &Mine, video: &str, p: Place, store: bool) -> Result<(), String>
 crate: impl Movies :: pub fn set_prefs(&mut self, mine: &Mine, p: Prefs) -> Result<(), String>
@@ -69,6 +71,7 @@ crate: impl Movies :: pub fn title_for(&mut self, b: &dyn Blobs, kind: Kind, nam
 crate: impl Movies :: pub fn trash(&mut self, b: &dyn Blobs, title: &str, now: i64) -> Result<(), String>
 crate: impl Movies :: pub fn trash_days(&self) -> u32
 crate: impl Movies :: pub fn unread(&self) -> usize
+crate: impl Movies :: pub fn unsent(&self) -> Vec<String>
 crate: impl Movies :: pub fn video_plan(&self, video: &str, start: u64, len: u64) -> Result<Range, String>
 crate: impl Movies :: pub fn video_range(&self, b: &dyn Blobs, video: &str, start: u64, len: u64) -> Result<(Vec<u8>, u64), String>
 crate: impl Movies :: pub fn warm(&self, b: &dyn Blobs, video: &str, from: u64) -> Result<Arc<Vec<u8>>, String>
