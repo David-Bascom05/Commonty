@@ -378,6 +378,11 @@ pub fn unhex_vec(s: &str) -> Option<Vec<u8>> {
 }
 
 pub fn now() -> u64 {
+    // a simulator's time, on the thread its rounds run on (fleetsim)
+    #[cfg(feature = "sim-clock")]
+    if let Some(t) = sim_clock::get() {
+        return t;
+    }
     clock() + AHEAD.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -400,10 +405,39 @@ pub fn skip(secs: u64) {
 }
 
 pub(crate) fn pause(secs: u64) {
+    // a wait in a simulated round moves that round's time on
+    #[cfg(feature = "sim-clock")]
+    if sim_clock::advance(secs) {
+        return;
+    }
     if SKIPS.load(std::sync::atomic::Ordering::Relaxed) {
         skip(secs);
     } else {
         std::thread::sleep(std::time::Duration::from_secs(secs));
+    }
+}
+
+#[cfg(feature = "sim-clock")]
+pub mod sim_clock {
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    thread_local! {
+        static CLOCK: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) };
+    }
+
+    // this thread reads `clock` as the time, until set again
+    pub fn set(clock: Option<Arc<AtomicU64>>) {
+        CLOCK.with(|c| *c.borrow_mut() = clock);
+    }
+
+    pub(super) fn advance(secs: u64) -> bool {
+        CLOCK.with(|c| c.borrow().as_ref().map(|a| a.fetch_add(secs, Ordering::Relaxed)).is_some())
+    }
+
+    pub(super) fn get() -> Option<u64> {
+        CLOCK.with(|c| c.borrow().as_ref().map(|a| a.load(Ordering::Relaxed)))
     }
 }
 
