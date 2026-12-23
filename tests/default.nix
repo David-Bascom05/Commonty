@@ -1126,15 +1126,15 @@ in
     ).test;
   # a job on each engine a box runs Linux jobs on (docs/design/ci.md, VM
   # engines): Cloud Hypervisor, the default, and QEMU
-  ci-vm = vm "ci" "ci-vm" { timeout = 900; };
-  ci-vm-qemu = vm "ci" "ci-vm-qemu" { timeout = 900; script = "ci-vm"; };
+  ci-vm = vm "ci" "ci-vm" { helpers = [ ./ci/attempt.py ]; timeout = 900; };
+  ci-vm-qemu = vm "ci" "ci-vm-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 900; script = "ci-vm"; };
   # a thin overlay per job: a 256 GiB image on a box giving 64 GiB, and a job
   # writing past its scratch stopped
-  ci-vm-thin = vm "ci" "ci-vm-thin" { timeout = 1200; };
-  ci-vm-thin-qemu = vm "ci" "ci-vm-thin-qemu" { timeout = 1200; script = "ci-vm-thin"; };
+  ci-vm-thin = vm "ci" "ci-vm-thin" { helpers = [ ./ci/attempt.py ]; timeout = 1200; };
+  ci-vm-thin-qemu = vm "ci" "ci-vm-thin-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 1200; script = "ci-vm-thin"; };
   # an outbound job reaches the internet and nothing of the box or its LAN
-  ci-egress = vm "ci" "ci-egress" { timeout = 900; };
-  ci-egress-qemu = vm "ci" "ci-egress-qemu" { timeout = 900; script = "ci-egress"; };
+  ci-egress = vm "ci" "ci-egress" { helpers = [ ./ci/attempt.py ]; timeout = 900; };
+  ci-egress-qemu = vm "ci" "ci-egress-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 900; script = "ci-egress"; };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside
@@ -1144,13 +1144,13 @@ in
   # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)
   movies-convert-vm = vm "movies" "convert-vm" { };
   # the same job in the Commonty image
-  ci-vm-commonty = vm "ci" "ci-vm-commonty" { timeout = 1800; script = "ci-vm"; };
+  ci-vm-commonty = vm "ci" "ci-vm-commonty" { helpers = [ ./ci/attempt.py ]; timeout = 1800; script = "ci-vm"; };
   # the Ubuntu image's root and engine wrapper, on a plain machine
   ci-ubuntu-root = vm "ci" "ci-ubuntu-root" { timeout = 1200; };
   # the same job in the Ubuntu image
-  ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" { timeout = 1800; script = "ci-vm"; };
+  ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" { helpers = [ ./ci/attempt.py ]; timeout = 1800; script = "ci-vm"; };
   # the same job in the full Ubuntu image (laptop: the image builds on the data disk)
-  ci-vm-ubuntu-full = vm "ci" "ci-vm-ubuntu-full" { timeout = 2400; script = "ci-vm"; };
+  ci-vm-ubuntu-full = vm "ci" "ci-vm-ubuntu-full" { helpers = [ ./ci/attempt.py ]; timeout = 2400; script = "ci-vm"; };
   # the runner images, built
   # the self-test guest (the ci-vm test's), as a box builds it
   ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { };
@@ -1198,11 +1198,11 @@ in
   # a private job through storage, from the app's side to the box's agent,
   # run by the installed executor (docs/design/ci.md, Carrying a private job)
   # a Windows job (an evaluation image added to the store by hand)
-  ci-vm-windows = vm "ci" "ci-vm-windows" { timeout = 3600; };
+  ci-vm-windows = vm "ci" "ci-vm-windows" { helpers = [ ./ci/attempt.py ]; timeout = 3600; };
   # the same job's disks, kept for a run one level down (inside the test VM
   # QEMU's AHCI crashes once nested Windows resets its port): the fixture's
   # read-output then checks what the guest wrote (tests/ci/windows-one-level.sh)
-  ci-vm-windows-disks = vm "ci" "ci-vm-windows" { timeout = 1200; env = { keepDisks = 1; }; };
+  ci-vm-windows-disks = vm "ci" "ci-vm-windows" { helpers = [ ./ci/attempt.py ]; timeout = 1200; env = { keepDisks = 1; }; };
   ci-windows-one-level =
     let
       firmware = (pkgs.callPackage ../core/ci/images/windows { }).firmware;
