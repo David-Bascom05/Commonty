@@ -15,6 +15,8 @@ static PROBLEMS: AtomicBool = AtomicBool::new(false);
 static REMOTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 // the pages command failing, as it does locked or with a full disk
 static FAIL: AtomicBool = AtomicBool::new(false);
+// the pages command refusing an edit, as it does a block that is not there
+static REFUSE: AtomicBool = AtomicBool::new(false);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -34,6 +36,9 @@ pub fn set(world: &Value) {
     }
     if let Some(on) = world["pagesFail"].as_bool() {
         FAIL.store(on, Ordering::SeqCst);
+    }
+    if let Some(on) = world["pagesRefuse"].as_bool() {
+        REFUSE.store(on, Ordering::SeqCst);
     }
 }
 
@@ -107,6 +112,7 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         // what the window sent so far, for the steps to read
         "walk_sent" => return Ok(Value::Array(SENT.lock().unwrap_or_else(|e| e.into_inner()).clone())),
         "edit" | "db_edit" if FAIL.load(Ordering::SeqCst) => return Err("locked".into()),
+        "edit" | "db_edit" if REFUSE.load(Ordering::SeqCst) => return Err("no such block".into()),
         _ => {}
     }
     let mut out = p.handle(action)?;

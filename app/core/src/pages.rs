@@ -219,10 +219,16 @@ impl Pages {
         let blocks: Vec<Value> = self.page_doc(page)?.blocks().iter().map(block_json).collect();
         // the window's own ids stay what it knows them by
         let back: HashMap<&String, &String> = self.alias.iter().filter(|((p, _), _)| *p == id).map(|((_, k), v)| (v, k)).collect();
-        let blocks = blocks.into_iter().map(|mut b| {
+        let mut blocks = blocks.into_iter().map(|mut b| {
             if let Some(k) = back.get(&b["id"].as_str().unwrap_or_default().to_string()) { b["id"] = json!(k); }
             b
         }).collect::<Vec<_>>();
+        // a link to a page says that page's title (as text, so an export reads it too), or that it is gone
+        for b in blocks.iter_mut().filter(|b| b["type"] == "pagelink") {
+            let title = b["page"].as_str().and_then(|p| self.find(p)).map(|(_, n)| n.title.clone());
+            b["gone"] = json!(title.is_none());
+            b["text"] = json!(title.unwrap_or_default());
+        }
         self.last = Some(page.to_string());
         // what the page holds now, as one short word: a window that has it asks "since" this and is told
         // "same" when nothing of the page changed (another device's typing, once synced, changes it)
@@ -451,7 +457,7 @@ impl Pages {
             let bid = d.add_block(None, usize::MAX, kind).map_err(err)?;
             d.splice(&bid, 0, 0, b["text"].as_str().unwrap_or_default()).map_err(err)?;
             if let Some(c) = b["checked"].as_bool() { d.set_block_prop(&bid, "checked", &json!(c)).map_err(err)?; }
-            for k in ["name", "namespace", "photo"] { if let Some(x) = b[k].as_str() { d.set_block_prop(&bid, k, &json!(x)).map_err(err)?; } }
+            for k in ["name", "namespace", "photo", "page"] { if let Some(x) = b[k].as_str() { d.set_block_prop(&bid, k, &json!(x)).map_err(err)?; } }
         }
         self.touched.push(unhex(&page).ok_or("not a page")?);
         // the window's block ids no longer mean anything here
@@ -550,8 +556,14 @@ impl Pages {
         let edits = a["edits"].as_array().ok_or("no edits")?;
         if edits.len() > MAX_EDITS { return Err("too many edits".into()); }
         let id = unhex(&page).ok_or("not a page")?;
-        for e in edits { self.one(&page, id, e)?; }
+        // what was applied before an edit that is refused stays applied: it is kept like the rest
+        let mut done = Ok(());
+        for e in edits {
+            done = self.one(&page, id, e);
+            if done.is_err() { break; }
+        }
         self.touched.push(id);
+        done?;
         Ok(json!({ "ok": true }))
     }
 
@@ -606,7 +618,9 @@ impl Pages {
             Some("set_prop") => {
                 let b = self.real(id, s("block")?);
                 let key = s("key")?;
-                if !["checked", "language", "name", "namespace", "photo"].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "page"].contains(&key) { return Err("unknown property".into()); }
+                // a link to a page: that page's id, nothing else (the page may be gone later: the window says so)
+                if key == "page" && !e["value"].is_null() && e["value"].as_str().and_then(unhex).is_none() { return Err("a link is to a page".into()); }
                 // a file's name and where it is: short text, nothing else
                 if matches!(key, "name" | "namespace" | "photo") && e["value"].as_str().is_none_or(|v| v.len() > 1_000) && !e["value"].is_null() {
                     return Err("a name is text".into());
@@ -698,7 +712,7 @@ pub use sync_::{sync_unlocked, Chain, KeptError, Objects};
 use sync_::Syncing;
 
 /// The block kinds the window draws
-pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider", "file", "photo"];
+pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider", "file", "photo", "pagelink"];
 
 fn plain(b: &Block) -> String {
     b.text.iter().map(|s| s.text.as_str()).collect()
@@ -716,7 +730,7 @@ fn block_json(b: &Block) -> Value {
     })).collect();
     if spans.iter().any(|s| !s["marks"].as_array().unwrap().is_empty()) { v["spans"] = json!(spans); }
     if let Some(c) = b.props.get("checked") { v["checked"] = c.clone(); }
-    for k in ["name", "namespace", "photo"] {
+    for k in ["name", "namespace", "photo", "page"] {
         if let Some(c) = b.props.get(k) { v[k] = c.clone(); }
     }
     v
@@ -1137,6 +1151,48 @@ pub(crate) mod tests {
             let _ = slow.get("anything");
         }));
         assert!(caught.is_err());
+    }
+
+    #[test]
+    fn a_link_to_a_page_says_that_pages_title_and_when_it_is_gone() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let other = p.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+        edit(&mut p, &other, json!([{ "do": "set_title", "title": "Reno plan" }]));
+        edit(&mut p, &page, json!([{ "do": "set_type", "block": b, "type": "pagelink" }, { "do": "set_prop", "block": b, "key": "page", "value": other }]));
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!((r["blocks"][0]["type"].as_str(), r["blocks"][0]["page"].as_str(), r["blocks"][0]["text"].as_str(), r["blocks"][0]["gone"].as_bool()), (Some("pagelink"), Some(other.as_str()), Some("Reno plan"), Some(false)));
+        // the title follows the page
+        edit(&mut p, &other, json!([{ "do": "set_title", "title": "Kitchen" }]));
+        assert_eq!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "Kitchen");
+        // only a page's id is a link; anything else is refused
+        for bad in [json!(7), json!("not an id"), json!({ "x": 1 })] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_prop", "block": b, "key": "page", "value": bad }] })).is_err());
+        }
+        // it survives history, and is gone with its page
+        let hist = p.handle(&json!({ "do": "history", "page": page })).unwrap();
+        let last = hist["versions"].as_array().unwrap().last().unwrap().clone();
+        p.handle(&json!({ "do": "history_restore", "page": page, "peer": last["peer"], "counter": last["counter"] })).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["page"].as_str(), Some(other.as_str()));
+        p.handle(&json!({ "do": "delete_page", "page": other })).unwrap();
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!((r["blocks"][0]["gone"].as_bool(), r["blocks"][0]["text"].as_str()), (Some(true), Some("")));
+    }
+
+    #[test]
+    fn what_a_batch_applied_before_an_edit_it_refuses_is_kept() {
+        let (mut ma, mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, b) = first(&mut a);
+        let r = a.handle(&json!({ "do": "edit", "page": page, "edits": [
+            { "do": "set_text", "block": b, "text": "kept" }, { "do": "set_text", "block": "nope", "text": "x" }, { "do": "set_text", "block": b, "text": "never" }] }));
+        assert!(r.is_err());
+        // the first edit is in the page and goes out with the next push, as one that was not refused
+        assert_eq!(a.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "kept");
+        a.push(&mut ma).unwrap();
+        let mut other = Pages::new(mb.device());
+        other.pull(&mb).unwrap();
+        assert_eq!(other.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "kept");
     }
 
     #[test]

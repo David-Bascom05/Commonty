@@ -28,6 +28,7 @@ export const KINDS = [
   { type: "divider", label: "Divider", hint: "---" },
   { type: "file", label: "File from Files", hint: "" },
   { type: "photo", label: "Photo from Photos", hint: "" },
+  { type: "pagelink", label: "Link to page", hint: "" },
 ];
 
 // "## title" typed at the start of a block: its kind and what is left
@@ -75,6 +76,16 @@ function flush() {
       while (n < queue.length && queue[n].page === page) n++;
       const edits = queue.slice(0, n).map((q) => q.edit);
       try { await ask({ do: "edit", page, edits }); } catch (e) {
+        // an edit the command refuses (a block that is not there, a type it does not know) is not kept by
+        // trying again: it is dropped, said, and the page drawn again from what the command holds, so that
+        // the edits typed after it are not stuck behind it. What waits and tries again is what could not
+        // be kept (locked, the disk)
+        if (!/^(locked|Pages is busy|could not keep the change)/.test(String(e))) {
+          queue.splice(0, n);
+          fail(e);
+          if (!queue.length && notSaved === null && shown === page) go("pages", { page });
+          continue;
+        }
         notSaved = String(e);
         showUnsaved();
         retryTimer ??= setTimeout(() => { retryTimer = null; flush(); }, 2000);
@@ -600,6 +611,18 @@ function blockEl(b, mirror, index, focusAt) {
         redrawBlocks(mirror, null, 0);
       } }, icon("x", 12)));
   }
+  if (b.type === "pagelink") {
+    // a link to another page: its title as it is now, or that it is gone
+    return el("div", { className: "blk filecard linkcard", dataset: { id: b.id } },
+      el("button", { type: "button", className: "fcard", disabled: !b.page || b.gone, onclick: () => go("pages", { page: b.page }) },
+        icon("file", 18), el("span", { className: "fname", text: !b.page ? "No page chosen" : b.gone ? "This page is gone" : b.text || "Untitled", title: b.text ?? "" })),
+      el("button", { type: "button", className: "plain-btn", onclick: () => pickPage(b, mirror) }, b.page ? "Change" : "Choose page"),
+      el("button", { type: "button", className: "dbx", ariaLabel: "Remove", onclick: () => {
+        mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+        send({ do: "delete_block", block: b.id });
+        redrawBlocks(mirror, null, 0);
+      } }, icon("x", 12)));
+  }
   if (b.type === "file") {
     return el("div", { className: "blk filecard", dataset: { id: b.id } },
       el("button", { type: "button", className: "fcard", disabled: !b.name, onclick: () => go("file", { name: b.name, namespace: b.namespace ?? null }) },
@@ -769,6 +792,27 @@ const caretOnFirstLine = (t) => caret(t) <= (t.textContent.indexOf("\n") < 0 ? t
 const caretOnLastLine = (t) => caret(t) > t.textContent.lastIndexOf("\n");
 
 // the account's files, to choose one to embed
+// the pages there are, to link one: a search over their titles
+function pickPage(b, mirror) {
+  const find = el("input", { type: "search", ariaLabel: "Search pages", placeholder: "Search pages", autofocus: true });
+  const list = el("div", { className: "fpick" });
+  const draw = () => {
+    const q = find.value.trim().toLowerCase();
+    const hits = tree.filter((t) => (t.title || "Untitled").toLowerCase().includes(q) && t.id !== mirror.id).slice(0, 100);
+    list.replaceChildren(...(hits.length ? hits.map((t) => el("button", { type: "button", className: "fcard", ariaLabel: `Link to ${t.title || "Untitled"}`, onclick: () => {
+      b.page = t.id;
+      b.text = t.title || "";
+      b.gone = false;
+      send({ do: "set_prop", block: b.id, key: "page", value: t.id });
+      p.close();
+      redrawBlocks(mirror, null, 0);
+    } }, icon("file", 16), el("span", { className: "fname", text: t.title || "Untitled", title: t.title || "Untitled" }))) : [el("div", { className: "empty", text: "No page matches" })]));
+  };
+  find.oninput = draw;
+  const p = popup({ title: "Link to a page", className: "pages-pop", body: el("div", { className: "dbform" }, find, list) });
+  draw();
+}
+
 async function pickFile(b, mirror) {
   let things;
   try { things = await invoke("list_things"); } catch (e) { fail(e); return; }
@@ -849,6 +893,7 @@ function pick(k) {
   send({ do: "set_type", block: b.id, type: k.type });
   if (k.type === "file") pickFile(b, mirror);
   if (k.type === "photo") pickPhoto(b, mirror);
+  if (k.type === "pagelink") pickPage(b, mirror);
   redrawBlocks(mirror, b.id, 0);
 }
 
