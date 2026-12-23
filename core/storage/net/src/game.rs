@@ -5,13 +5,13 @@
 // box answers with the compute service's word as one line of JSON. Only a
 // device on that server's own network is answered, by the private networks'
 // signed records this box holds, and only with what its place there allows
-// (commonty-games-core access): the owner and managers everything, players
+// (commonty-accounts-guests access): the owner and managers everything, players
 // and guests its status, its players and its mods. The server's credentials
 // go to its owner only.
 //
 // And the network's wake: a packet for an asleep game server's node, which
 // has no port here, asks the compute service's wake.sock to start it.
-use commonty_games_core::access::{may, Action, Place};
+use commonty_accounts_guests::access::{may, Action, Place};
 use commonty_network::kept::Keeper;
 use commonty_network::rules::Kind;
 use commonty_network::Router;
@@ -209,7 +209,7 @@ pub fn wake_hook(router: std::sync::Weak<Router>, socket: PathBuf) -> commonty_n
 #[cfg(test)]
 mod tests {
     use super::*;
-    use commonty_games_core::access::Place::*;
+    use commonty_accounts_guests::access::Place::*;
 
     fn ask(s: &str) -> Value {
         serde_json::from_str(s).unwrap()

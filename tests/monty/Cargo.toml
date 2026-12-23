@@ -22,3 +22,8 @@ path = "src/gen_main.rs"
 commonty-monty-api = { path = "../../core/monty/api" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+# Mail through Monty's core (tests/mail.rs)
+commonty-mail = { path = "../../core/mail/seal" }
+commonty-monty = { path = "../../core/monty" }

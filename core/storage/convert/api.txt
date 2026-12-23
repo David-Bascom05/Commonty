@@ -1,0 +1,59 @@
+# commonty-storage-convert: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Bytes = 3
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: End = 6
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Fail = 7
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Piece = 5
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Range = 2
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: RangeFailed = 4
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Start = 1
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub at: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub burn: u8
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub container: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub copy: u8
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub device: [u8; 32]
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub file: Vec<u8>
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub from_ms: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub height: u32
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub kbps: u32
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub nonce: [u8; 16]
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub owner: [u8; 32]
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub skip: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub to: [u8; 32]
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub total: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub burn: u8
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub container: String
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub copy: u8
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub from_ms: u64
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub height: u32
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub kbps: u32
+crate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub total: u64
+crate: impl Kind
+crate: impl Order
+crate: impl Order :: pub fn decode(b: &[u8]) -> Result<(Order, [u8; 64]), String>
+crate: impl Order :: pub fn encode(&self, signature: &[u8; 64]) -> Vec<u8>
+crate: impl Order :: pub fn signed_bytes(&self) -> Vec<u8>
+crate: impl Start
+crate: impl Start :: pub fn decode(b: &[u8]) -> Result<Start, String>
+crate: impl Start :: pub fn encode(&self) -> Vec<u8>
+crate: impl<'a> Cursor<'a>
+crate: pub const ALPN: &[u8]
+crate: pub const FRESH: u64
+crate: pub const HEAD: usize
+crate: pub const MOST_FRAME: usize
+crate: pub const MOST_ORDER: usize
+crate: pub const MOST_RANGE: u64
+crate: pub const NO_BURN: u8
+crate: pub fn burn_of(b: u8) -> Option<u32>
+crate: pub fn demuxer(container: &str) -> Option<&'static str>
+crate: pub fn head(b: &[u8]) -> Result<Head, String>
+crate: pub fn parse_head(head: &[u8; 5]) -> std::io::Result<(Kind, usize)>
+crate: pub fn parse_range(b: &[u8]) -> Result<(u32, u64, u64), String>
+crate: pub fn range_body(id: u32, at: u64, len: u64) -> Vec<u8>
+crate: pub fn read_frame(r: &mut impl Read) -> std::io::Result<Option<(Kind, Vec<u8>)>>
+crate: pub fn split_id(b: &[u8]) -> Result<(u32, &[u8]), String>
+crate: pub fn with_id(id: u32, rest: &[u8]) -> Vec<u8>
+crate: pub fn write_frame(w: &mut impl Write, kind: Kind, body: &[u8]) -> std::io::Result<()>
+crate: pub type Head = ([u8; 32], [u8; 32], [u8; 32])

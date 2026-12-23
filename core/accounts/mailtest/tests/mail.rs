@@ -201,7 +201,7 @@ fn sign_up_publishes_the_directory_and_notices_reach_confirmed_addresses() {
     let phone = Dev(phone_key);
     let ann = u.sign_up(&ik, "ann", root.signer(), &phone, None).unwrap();
     let (gen, keys) = client.ring().current();
-    let mail_pub = mail_public(keys).unwrap();
+    let mail_pub = mail_public(keys);
     assert!(u.publish_mail_key(&ann, &phone, gen, &mail_pub).unwrap());
     assert!(!u.publish_mail_key(&ann, &phone, gen, &mail_pub).unwrap(), "only when it moved");
     pumped(now());

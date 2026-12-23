@@ -1,4 +1,4 @@
-use commonty_git_core::visibility::{may_publish, next, order_first, Head, Newest, Refused};
+use commonty_accounts_order::{may_publish, next, order_first, Head, Newest, Refused};
 use proptest::prelude::*;
 
 fn h(index: u64, seq: u64, meta: u8, public: bool) -> Head {

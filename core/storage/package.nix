@@ -21,7 +21,7 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-storage-core" "commonty-storage" "commonty-storage-net" ]
+    lib.getAttrs [ "commonty-storage-core" "commonty-storage" "commonty-storage-convert" "commonty-storage-net" ]
       (rust.workspace {
         commonty-storage-core = crate ./core [ ./core/tests ];
         commonty-storage = crate ./store [
@@ -31,7 +31,7 @@ let
         commonty-storage-net = crate ./net [ ./net/tests ];
         commonty-transport = crate ../transport [ ];
         commonty-feed = crate ../feed [ ];
-        commonty-movies-convert = crate ../movies/convert [ ];
+        commonty-storage-convert = crate ./convert [ ./convert/tests ];
       }).workspaceMembers;
   net = members.commonty-storage-net;
 in

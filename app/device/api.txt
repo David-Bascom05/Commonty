@@ -7,6 +7,7 @@ crate: pub mod account
 crate: pub mod accountkey
 crate: pub mod allowance
 crate: pub mod apps
+crate: pub mod ask_pace
 crate: pub mod boxes
 crate: pub mod control
 crate: pub mod crash
@@ -56,8 +57,6 @@ crate::account: impl Device :: pub fn send_root_step(&self) -> Result<(), String
 crate::account: impl Device :: pub fn send_users_pending(&self)
 crate::account: impl Device :: pub fn sign_in(&self, way: &SignIn) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_add_box(&self, path: &Path) -> Result<(), String>
-crate::account: impl Device :: pub fn test_box_fetch(&self, dir: &Path) -> usize
-crate::account: impl Device :: pub fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String>
 crate::account: impl Device :: pub fn test_boxes(&self) -> Vec<BoxRec>
 crate::account: impl Device :: pub fn test_device_key(&self) -> String
 crate::account: impl Device :: pub fn test_invite(&self, email: Option<&str>) -> String
@@ -119,6 +118,11 @@ crate::apps: impl Device
 crate::apps: impl Device :: pub fn app_on(&self, app: &str) -> bool
 crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, String>
 crate::apps: impl Device :: pub fn sync_apps(&self, client: &mut Client)
+crate::ask_pace: pub const BUSY_FOR: u64
+crate::ask_pace: pub const LIST_BUSY_EVERY: u64
+crate::ask_pace: pub const LIST_EVERY: u64
+crate::ask_pace: pub const LIST_MOST_WAIT: u64
+crate::ask_pace: pub fn openssh_public(key: &[u8; 32]) -> String
 crate::boxes: impl Device
 crate::boxes: impl Device :: pub fn add_box(&self, id: &str) -> Result<BoxView, String>
 crate::boxes: impl Device :: pub fn my_boxes(&self) -> Result<Vec<BoxView>, String>
@@ -462,7 +466,7 @@ crate::plans: pub fn forget(dir: &Path)
 crate::plans: pub fn keep(device: &Device, epoch: u64, fresh: Plans)
 crate::plans: pub fn read(device: &Device, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String>
 crate::plans: pub fn renew(device: &Device, c: &Client)
-crate::plans: pub fn safe(dir: PathBuf) -> commonty_photos_store::cache::Safe
+crate::plans: pub fn safe(dir: PathBuf) -> Arc<dyn Fn(&str) -> bool + Send + Sync>
 crate::played: pub struct Played
 crate::played: pub struct Played :: pub bytes: Vec<u8>
 crate::played: pub struct Played :: pub start: u64

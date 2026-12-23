@@ -351,7 +351,8 @@ impl AttemptStore {
 
     pub fn candidate(&mut self, output: Output, input: &AuthorizedInput) -> Result<(), String> {
         let chosen = self.journal.image.as_deref().ok_or("the attempt has no image recorded")?;
-        if !output.matches(
+        if !commonty_ci_client::output_matches(
+            &output,
             &self.journal.assignment,
             &input.input,
             &self.journal.input_digest,

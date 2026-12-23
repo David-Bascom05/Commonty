@@ -9,6 +9,7 @@
 //!
 //! A frame: its kind (one byte), its length (four bytes, big-endian), then
 //! that many bytes.
+#![forbid(unsafe_code)]
 use std::io::{Read, Write};
 
 pub const ALPN: &[u8] = b"commonty/movies-convert/1";
@@ -28,6 +29,9 @@ pub const NO_BURN: u8 = 0xff;
 /// The burn byte as plan::args takes it.
 pub fn burn_of(b: u8) -> Option<u32> { (b != NO_BURN).then_some(u32::from(b.min(31))) }
 
+/// The height and the kbit/s asked for, held to what a player wants.
+pub fn asked(height: u32, kbps: u32) -> (u32, u32) { (height.clamp(240, 1080), kbps.clamp(300, 20_000)) }
+
 /// The order's fixed head: what a box checks before it reads the rest.
 pub const HEAD: usize = MAGIC.len() + 96;
 
@@ -40,6 +44,22 @@ pub fn head(b: &[u8]) -> Result<Head, String> {
         return Err("not an order".into());
     }
     Ok((r.key()?, r.key()?, r.key()?))
+}
+
+/// ffmpeg's demuxer for a container recorded at import ("mkv", "mp4"), from
+/// real video demuxers only; anything else is not converted.
+pub fn demuxer(container: &str) -> Option<&'static str> {
+    Some(match container.to_ascii_lowercase().as_str() {
+        "mp4" | "m4v" | "mov" => "mov",
+        "mkv" | "webm" => "matroska",
+        "avi" => "avi",
+        "ts" | "m2ts" => "mpegts",
+        "mpg" | "mpeg" => "mpeg",
+        "wmv" => "asf",
+        "flv" => "flv",
+        "ogv" => "ogg",
+        _ => return None,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,11 +154,6 @@ impl Order {
             return Err("bytes after an order".into());
         }
         Ok((Order { to, owner, device, at, nonce, container, from_ms, height, kbps, copy, burn, skip, total, file }, signature))
-    }
-
-    /// What ffmpeg is asked for, held to what a player wants.
-    pub fn target(&self) -> crate::plan::Target {
-        crate::plan::Target { height: self.height.clamp(240, 1080), kbps: self.kbps.clamp(300, 20_000) }
     }
 }
 

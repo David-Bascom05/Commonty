@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 // Ordered repository records (docs/design/git.md, Public and private): the
 // users Worker orders every repository record of an account, one chain per
 // repository, and signs each place with its names key. A device writes in the
@@ -176,4 +177,15 @@ pub fn may_publish(head: Option<&Head>, newest: Option<&Newest>, seen: u64, whol
 // still needs the whole view. After the first, every record is ordered.
 pub fn order_first(migrated: bool, whole: bool) -> bool {
     migrated || whole
+}
+
+pub const NUMBER_CONTEXT: &[u8] = b"commonty git number v1\0";
+// What the counter signs: the repository's opaque id, the number, and the
+// hash of the record it goes to (ticket_subject, without the number). Nothing of its content.
+pub fn number_message(rid: &[u8; 16], number: u64, subject_hash: &[u8; 32]) -> Vec<u8> {
+    let mut m = NUMBER_CONTEXT.to_vec();
+    m.extend_from_slice(rid);
+    m.extend_from_slice(&number.to_be_bytes());
+    m.extend_from_slice(subject_hash);
+    m
 }

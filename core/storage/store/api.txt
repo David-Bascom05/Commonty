@@ -866,6 +866,8 @@ crate::keys: impl GenKeys :: pub fn from_bytes(b: &[u8]) -> Result<GenKeys, Erro
 crate::keys: impl GenKeys :: pub fn from_secret(naming: Key, secret: &Key) -> GenKeys
 crate::keys: impl GenKeys :: pub fn inbox_open(&self, sealed: &[u8]) -> Result<Vec<u8>, Error>
 crate::keys: impl GenKeys :: pub fn inbox_public(&self) -> Key
+crate::keys: impl GenKeys :: pub fn mail_public(&self) -> Key
+crate::keys: impl GenKeys :: pub fn mail_secret(&self) -> Key
 crate::keys: impl GenKeys :: pub fn to_bytes(&self) -> Vec<u8>
 crate::keys: impl GenKeys :: pub fn wrap(&self) -> Key
 crate::keys: impl KeySigner for FileDeviceKey

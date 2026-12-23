@@ -1,0 +1,9 @@
+[package]
+name = "commonty-storage-convert"
+description = "A device's signed order to convert a video on a box, and the frames between the box and its converter (docs/design/movies.md, Playing)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]

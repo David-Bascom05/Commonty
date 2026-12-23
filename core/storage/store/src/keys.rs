@@ -174,6 +174,16 @@ impl GenKeys {
             .map_err(|_| Error::Tampered("not sealed to this generation's inbox"))
     }
 
+    /// What mail to the account is sealed to (core/mail/seal): the secret,
+    /// and the public half the device publishes
+    pub fn mail_secret(&self) -> Key {
+        blake3::derive_key(CONTEXT_MAIL, &self.to_bytes())
+    }
+
+    pub fn mail_public(&self) -> Key {
+        crypto_box::SecretKey::from_bytes(self.mail_secret()).public_key().to_bytes()
+    }
+
     fn inbox_secret(&self) -> crypto_box::SecretKey {
         crypto_box::SecretKey::from_bytes(blake3::derive_key(CONTEXT_INBOX, &self.to_bytes()))
     }
@@ -281,6 +291,7 @@ const CONTEXT_SIGNING: &str = "commonty storage 2026-12 stripe signing";
 const CONTEXT_RECOVERY_SEAL: &str = "commonty storage 2026-12 recovery seal";
 const CONTEXT_WRAP: &str = "commonty storage 2026-12 previous generation";
 const CONTEXT_INBOX: &str = "commonty storage 2026-12 locked inbox";
+const CONTEXT_MAIL: &str = "commonty mail 2026-12 inbox";
 const RECOVERY_PREFIX: &str = "CRK1";
 // Crockford's base32: no I, L, O or U to misread
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";

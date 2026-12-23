@@ -47,7 +47,7 @@ pub struct Permit {
     pub sequence: Option<u64>,
 }
 
-fn key(text: &str) -> Result<[u8; 32], String> {
+pub(crate) fn key(text: &str) -> Result<[u8; 32], String> {
     hex::decode(text)
         .map_err(|e| e.to_string())?
         .try_into()

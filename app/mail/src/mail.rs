@@ -359,7 +359,7 @@ impl MailExt for Device {
                     let (Some(secret), Ok(gk)) = (secret_for(c.ring(), gen), c.ring().gen(gen)) else {
                         continue;
                     };
-                    let Ok(public) = mail_public(gk) else { continue };
+                    let public = mail_public(gk);
                     let me = Me {
                         public,
                         addresses: &addresses,
@@ -731,7 +731,7 @@ impl MailExt for Device {
         let devices_of = |a: &Key| devices_in(Some(st), a);
         self.with_client_mut(|c| {
             let (gen, keys) = c.ring().current();
-            let public = mail_public(keys).map_err(|e| format!("{e:?}"))?;
+            let public = mail_public(keys);
             let secret = secret_for(c.ring(), gen).ok_or("no mail key")?;
             let sealed = seal_for_member(&public, gen, account, signer, copy, raw).map_err(|e| format!("{e:?}"))?;
             let addresses = [me.to_string()];

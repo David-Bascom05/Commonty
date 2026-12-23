@@ -45,7 +45,7 @@ crate::index: impl Index :: pub fn list(&self, f: &Filter) -> Vec<&Entry>
 crate::index: impl Index :: pub fn merge(&mut self, other: &Index)
 crate::index: impl Index :: pub fn merge3(base: Option<&Index>, a: &Index, b: &Index) -> Index
 crate::index: impl Index :: pub fn unread(&self) -> usize
-crate::keys: pub fn mail_public(g: &GenKeys) -> Result<Key, Error>
+crate::keys: pub fn mail_public(g: &GenKeys) -> Key
 crate::keys: pub fn mail_secret(g: &GenKeys) -> Key
 crate::keys: pub fn secret_for(ring: &Ring, gen: u64) -> Option<Key>
 crate::member: pub fn hex(b: &[u8]) -> String

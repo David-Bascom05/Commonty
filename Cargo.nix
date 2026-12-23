@@ -103,6 +103,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-accounts-order" = rec {
+      packageId = "commonty-accounts-order";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-accounts-order";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-accounts-worker" = rec {
       packageId = "commonty-accounts-worker";
       build = internal.buildRustCrateWithFeatures {
@@ -777,6 +787,16 @@ rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-storage";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-storage-convert" = rec {
+      packageId = "commonty-storage-convert";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-storage-convert";
       };
 
       # Debug support which might change between releases.
@@ -5047,6 +5067,10 @@ rec {
             packageId = "commonty-mail-box";
           }
           {
+            name = "commonty-mail-core";
+            packageId = "commonty-mail-core";
+          }
+          {
             name = "commonty-storage";
             packageId = "commonty-storage";
           }
@@ -5057,6 +5081,10 @@ rec {
           {
             name = "hex";
             packageId = "hex";
+          }
+          {
+            name = "proptest";
+            packageId = "proptest";
           }
           {
             name = "serde_json";
@@ -5077,6 +5105,20 @@ rec {
             packageId = "ureq";
             usesDefaultFeatures = false;
             features = [ "rustls" ];
+          }
+        ];
+
+      };
+      "commonty-accounts-order" = rec {
+        crateName = "commonty-accounts-order";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/order; };
+        libName = "commonty_accounts_order";
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
           }
         ];
 
@@ -5109,8 +5151,8 @@ rec {
             packageId = "commonty-accounts-guests";
           }
           {
-            name = "commonty-git-core";
-            packageId = "commonty-git-core";
+            name = "commonty-accounts-order";
+            packageId = "commonty-accounts-order";
           }
           {
             name = "ed25519-dalek";
@@ -5180,10 +5222,6 @@ rec {
           }
         ];
         devDependencies = [
-          {
-            name = "commonty-mail-core";
-            packageId = "commonty-mail-core";
-          }
           {
             name = "proptest";
             packageId = "proptest";
@@ -5857,14 +5895,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-mail";
-            packageId = "commonty-mail";
-          }
-          {
-            name = "commonty-mail-core";
-            packageId = "commonty-mail-core";
-          }
-          {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
@@ -5964,21 +5994,8 @@ rec {
             packageId = "commonty-held";
           }
           {
-            name = "commonty-mail";
-            packageId = "commonty-mail";
-          }
-          {
-            name = "commonty-mail-box";
-            packageId = "commonty-mail-box";
-            optional = true;
-          }
-          {
             name = "commonty-network";
             packageId = "commonty-network";
-          }
-          {
-            name = "commonty-photos-store";
-            packageId = "commonty-photos-store";
           }
           {
             name = "commonty-storage";
@@ -6082,10 +6099,6 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-mail-box";
-            packageId = "commonty-mail-box";
-          }
-          {
             name = "image";
             packageId = "image";
             usesDefaultFeatures = false;
@@ -6102,7 +6115,7 @@ rec {
           }
         ];
         features = {
-          "testing" = [ "dep:tempfile" "dep:commonty-mail-box" ];
+          "testing" = [ "dep:tempfile" ];
         };
         resolvedDefaultFeatures = [ "testing" ];
       };
@@ -6132,10 +6145,6 @@ rec {
           {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
-          }
-          {
-            name = "commonty-app-computers";
-            packageId = "commonty-app-computers";
           }
           {
             name = "commonty-app-core";
@@ -6505,6 +6514,10 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-mail-core";
+            packageId = "commonty-mail-core";
           }
           {
             name = "commonty-storage-net";
@@ -7692,10 +7705,6 @@ rec {
             packageId = "commonty-accounts";
           }
           {
-            name = "commonty-ci-workflow";
-            packageId = "commonty-ci-workflow";
-          }
-          {
             name = "crypto_box";
             packageId = "crypto_box";
             features = [ "seal" "std" ];
@@ -7768,6 +7777,16 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-mail";
+            packageId = "commonty-mail";
+          }
+          {
+            name = "commonty-monty";
+            packageId = "commonty-monty";
           }
         ];
 
@@ -8243,6 +8262,12 @@ rec {
         edition = "2021";
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/git/core; };
         libName = "commonty_git_core";
+        dependencies = [
+          {
+            name = "commonty-accounts-order";
+            packageId = "commonty-accounts-order";
+          }
+        ];
         devDependencies = [
           {
             name = "proptest";
@@ -8467,10 +8492,6 @@ rec {
           }
         ];
         devDependencies = [
-          {
-            name = "commonty-monty";
-            packageId = "commonty-monty";
-          }
           {
             name = "proptest";
             packageId = "proptest";
@@ -8798,6 +8819,10 @@ rec {
         libName = "commonty_movies_convert";
         dependencies = [
           {
+            name = "commonty-storage-convert";
+            packageId = "commonty-storage-convert";
+          }
+          {
             name = "getrandom";
             packageId = "getrandom 0.3.4";
           }
@@ -8919,10 +8944,6 @@ rec {
           {
             name = "commonty-feed";
             packageId = "commonty-feed";
-          }
-          {
-            name = "commonty-games-core";
-            packageId = "commonty-games-core";
           }
           {
             name = "commonty-storage";
@@ -9729,6 +9750,14 @@ rec {
         ];
 
       };
+      "commonty-storage-convert" = rec {
+        crateName = "commonty-storage-convert";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/storage/convert; };
+        libName = "commonty_storage_convert";
+
+      };
       "commonty-storage-core" = rec {
         crateName = "commonty-storage-core";
         version = "0.1.0";
@@ -9801,20 +9830,16 @@ rec {
             packageId = "commonty-feed";
           }
           {
-            name = "commonty-games-core";
-            packageId = "commonty-games-core";
-          }
-          {
-            name = "commonty-movies-convert";
-            packageId = "commonty-movies-convert";
-          }
-          {
             name = "commonty-network";
             packageId = "commonty-network";
           }
           {
             name = "commonty-storage";
             packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-convert";
+            packageId = "commonty-storage-convert";
           }
           {
             name = "commonty-storage-core";

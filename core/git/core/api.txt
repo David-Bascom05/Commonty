@@ -8,8 +8,8 @@ crate: pub mod queue
 crate: pub mod rules
 crate: pub mod stack
 crate: pub mod tips
-crate: pub mod visibility
 crate: pub mod wire
+crate: pub use commonty_accounts_order as visibility
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Issue = 0
 crate::collab: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Pull = 1
@@ -220,7 +220,6 @@ crate::collab: pub const MOST_RECORDS: usize
 crate::collab: pub const MOST_TEXT: usize
 crate::collab: pub const MOST_TITLE: usize
 crate::collab: pub const MOST_WRITES: usize
-crate::collab: pub const NUMBER_CONTEXT: &[u8]
 crate::collab: pub const SIG: usize
 crate::collab: pub const STAMP_CONTEXT: &[u8]
 crate::collab: pub const VERSION: u8
@@ -230,7 +229,6 @@ crate::collab: pub fn fold(acc: &Access, records: &[Rec]) -> Fold
 crate::collab: pub fn key_of(r: &Ref) -> Vec<u8>
 crate::collab: pub fn milestone(v: &[u8]) -> Option<(bool, u64, Vec<u8>)>
 crate::collab: pub fn next_seq(f: &Fold, reg: &Reg) -> Option<u64>
-crate::collab: pub fn number_message(rid: &[u8; 16], number: u64, subject_hash: &[u8; 32]) -> Vec<u8>
 crate::collab: pub fn ref_key(k: &[u8]) -> Option<Ref>
 crate::collab: pub fn reg_of(r: &Rec, s: &Set) -> Reg
 crate::collab: pub fn register(writes: &[(u64, Ref, bool)]) -> Option<usize>
@@ -241,6 +239,7 @@ crate::collab: pub fn stamp_subject(rid: &[u8; 16], author: &Key, h: &Header, st
 crate::collab: pub fn ticket_subject(author: &Key, op: &Open) -> Vec<u8>
 crate::collab: pub fn write_header(h: &Header, o: &mut Out)
 crate::collab: pub type Key = [u8; 32]
+crate::collab: pub use commonty_accounts_order::
 crate::glob: pub fn fold(name: &[u8]) -> Vec<u8>
 crate::glob: pub fn matches(pat: &[u8], s: &[u8]) -> bool
 crate::lfs: pub const MOST_OBJECT: u64
@@ -455,36 +454,6 @@ crate::tips: pub fn not_behind(seen: &Mark, now: &Mark) -> bool
 crate::tips: pub fn superseded(tips: &[Tip], i: usize) -> bool
 crate::tips: pub fn winner(tips: &[Tip]) -> Option<usize>
 crate::tips: pub type Id = [u8; 32]
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Behind
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotCurrent
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Older
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Private
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Unordered
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub index: u64
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub meta: Hash
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub prev: Hash
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub public: bool
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub seq: u64
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest :: pub id: Hash
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest :: pub public: bool
-crate::visibility: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest :: pub seq: u64
-crate::visibility: pub const MIGRATED_CONTEXT: &[u8]
-crate::visibility: pub const ORDER_CONTEXT: &[u8]
-crate::visibility: pub const PLACE_CONTEXT: &[u8]
-crate::visibility: pub const READ_CONTEXT: &[u8]
-crate::visibility: pub const VIEW_CONTEXT: &[u8]
-crate::visibility: pub fn may_publish(head: Option<&Head>, newest: Option<&Newest>, seen: u64, whole: bool) -> Result<(), Refused>
-crate::visibility: pub fn migrated_bytes(fleet: &Hash, account: &Hash, time: u64) -> Vec<u8>
-crate::visibility: pub fn next(head: Option<&Head>, seq: u64, meta: &Hash, public: bool, prev: &Hash) -> Result<Head, Refused>
-crate::visibility: pub fn order_bytes(fleet: &Hash, account: &Hash, repo: &Hash, seq: u64, meta: &Hash, public: bool, time: u64) -> Vec<u8>
-crate::visibility: pub fn order_first(migrated: bool, whole: bool) -> bool
-crate::visibility: pub fn place_bytes(fleet: &Hash, account: &Hash, repo: &Hash, h: &Head) -> Vec<u8>
-crate::visibility: pub fn read_bytes(fleet: &Hash, account: &Hash, repo: &Hash, nonce: &Hash, time: u64) -> Vec<u8>
-crate::visibility: pub fn view_bytes(fleet: &Hash, account: &Hash, repo: &Hash, head: Option<&Head>, migrated: bool, nonce: &Hash, at: u64) -> Vec<u8>
-crate::visibility: pub type Hash = [u8; 32]
 crate::wire: #[derive(Default, Clone, Debug, PartialEq, Eq)] pub struct Out
 crate::wire: #[derive(Default, Clone, Debug, PartialEq, Eq)] pub struct Out :: pub buf: Vec<u8>
 crate::wire: impl Out

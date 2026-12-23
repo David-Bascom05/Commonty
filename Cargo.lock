@@ -1342,13 +1342,22 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-mail-core",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "hex",
+ "proptest",
  "serde_json",
  "ssh-key",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-accounts-order"
+version = "0.1.0"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]
@@ -1360,8 +1369,7 @@ dependencies = [
  "blake3",
  "commonty-accounts-core",
  "commonty-accounts-guests",
- "commonty-git-core",
- "commonty-mail-core",
+ "commonty-accounts-order",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "hex",
@@ -1519,8 +1527,6 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
- "commonty-mail",
- "commonty-mail-core",
  "commonty-pages-core",
  "commonty-pages-engine",
  "commonty-storage",
@@ -1560,10 +1566,7 @@ dependencies = [
  "commonty-feed",
  "commonty-git",
  "commonty-held",
- "commonty-mail",
- "commonty-mail-box",
  "commonty-network",
- "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1597,7 +1600,6 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-worker",
- "commonty-app-computers",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
@@ -1677,6 +1679,7 @@ dependencies = [
  "commonty-app-keystore",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-mail-core",
  "commonty-storage",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",
@@ -1836,10 +1839,10 @@ name = "commonty-ci-client"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "blake3",
  "chacha20poly1305",
  "commonty-ci-core",
  "commonty-ci-workflow",
+ "commonty-control-jobs",
  "commonty-control-worker",
  "commonty-storage",
  "crypto_box",
@@ -1912,6 +1915,7 @@ version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "commonty-ci-core",
+ "commonty-control-jobs",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -1957,9 +1961,8 @@ name = "commonty-control-agent"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "commonty-ci-client",
- "commonty-ci-workflow",
  "commonty-control-core",
+ "commonty-control-jobs",
  "commonty-control-worker",
  "commonty-provenance",
  "commonty-storage",
@@ -1977,6 +1980,20 @@ name = "commonty-control-core"
 version = "0.1.0"
 
 [[package]]
+name = "commonty-control-jobs"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-control-worker",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "commonty-control-worker"
 version = "0.1.0"
 dependencies = [
@@ -1985,7 +2002,6 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-worker",
  "commonty-ci-core",
- "commonty-ci-workflow",
  "commonty-compute-core",
  "commonty-control-core",
  "commonty-provenance",
@@ -2016,6 +2032,8 @@ dependencies = [
 name = "commonty-decision-eval"
 version = "0.1.0"
 dependencies = [
+ "commonty-mail",
+ "commonty-monty",
  "commonty-monty-api",
  "serde",
  "serde_json",
@@ -2144,6 +2162,7 @@ dependencies = [
 name = "commonty-git-core"
 version = "0.1.0"
 dependencies = [
+ "commonty-accounts-order",
  "proptest",
 ]
 
@@ -2205,7 +2224,6 @@ dependencies = [
  "aes-gcm 0.10.3",
  "blake3",
  "commonty-mail-core",
- "commonty-monty",
  "commonty-monty-api",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -2318,6 +2336,7 @@ name = "commonty-movies-convert"
 version = "0.1.0"
 dependencies = [
  "commonty-movies-core",
+ "commonty-storage-convert",
  "getrandom 0.3.4",
  "libc",
 ]
@@ -2358,7 +2377,6 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-control-worker",
  "commonty-feed",
- "commonty-games-core",
  "commonty-storage",
  "commonty-transport",
  "ed25519-dalek 2.2.0",
@@ -2582,6 +2600,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-storage-convert"
+version = "0.1.0"
+
+[[package]]
 name = "commonty-storage-core"
 version = "0.1.0"
 dependencies = [
@@ -2600,10 +2622,9 @@ dependencies = [
  "commonty-accounts-guests",
  "commonty-accounts-worker",
  "commonty-feed",
- "commonty-games-core",
- "commonty-movies-convert",
  "commonty-network",
  "commonty-storage",
+ "commonty-storage-convert",
  "commonty-storage-core",
  "commonty-transport",
  "crypto_box",

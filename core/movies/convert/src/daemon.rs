@@ -92,7 +92,7 @@ pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32
     let pid = Arc::new(OnceLock::new());
     let peer = match uid { Some(u) => serve::Peer::Uid(u), None => serve::Peer::Process(pid.clone()) };
     let session = serve::start([127, 0, 0, 1].into(), start.total, "application/octet-stream", read, peer).map_err(|e| e.to_string())?;
-    let target = Target { height: start.height.clamp(240, 1080), kbps: start.kbps.clamp(300, 20_000) };
+    let target = Target::asked(start.height, start.kbps);
     let copy = plan::Copy::from_byte(start.copy);
     let args = match plan::args_copying(&session.url, &start.container, enc, target, start.from_ms as f64 / 1000.0, None, order::burn_of(start.burn), copy) {
         Ok(a) => a,

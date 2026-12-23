@@ -31,9 +31,6 @@ ammonia = "4"
 sha2 = "0.10"
 
 [dev-dependencies]
-# the message size the mail Worker and the sealed format take
-commonty-mail = { path = "../../core/mail/seal" }
-commonty-mail-core = { path = "../../core/mail/core" }
 proptest = "1"
 # two real storage clients over in-memory boxes (tests/pages_two_devices.rs)
 tempfile = "3"

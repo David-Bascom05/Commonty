@@ -1,0 +1,33 @@
+# commonty-accounts-order: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Behind
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotCurrent
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Older
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Private
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Unordered
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub index: u64
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub meta: Hash
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub prev: Hash
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub public: bool
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Head :: pub seq: u64
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest :: pub id: Hash
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest :: pub public: bool
+crate: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Newest :: pub seq: u64
+crate: pub const MIGRATED_CONTEXT: &[u8]
+crate: pub const NUMBER_CONTEXT: &[u8]
+crate: pub const ORDER_CONTEXT: &[u8]
+crate: pub const PLACE_CONTEXT: &[u8]
+crate: pub const READ_CONTEXT: &[u8]
+crate: pub const VIEW_CONTEXT: &[u8]
+crate: pub fn may_publish(head: Option<&Head>, newest: Option<&Newest>, seen: u64, whole: bool) -> Result<(), Refused>
+crate: pub fn migrated_bytes(fleet: &Hash, account: &Hash, time: u64) -> Vec<u8>
+crate: pub fn next(head: Option<&Head>, seq: u64, meta: &Hash, public: bool, prev: &Hash) -> Result<Head, Refused>
+crate: pub fn number_message(rid: &[u8; 16], number: u64, subject_hash: &[u8; 32]) -> Vec<u8>
+crate: pub fn order_bytes(fleet: &Hash, account: &Hash, repo: &Hash, seq: u64, meta: &Hash, public: bool, time: u64) -> Vec<u8>
+crate: pub fn order_first(migrated: bool, whole: bool) -> bool
+crate: pub fn place_bytes(fleet: &Hash, account: &Hash, repo: &Hash, h: &Head) -> Vec<u8>
+crate: pub fn read_bytes(fleet: &Hash, account: &Hash, repo: &Hash, nonce: &Hash, time: u64) -> Vec<u8>
+crate: pub fn view_bytes(fleet: &Hash, account: &Hash, repo: &Hash, head: Option<&Head>, migrated: bool, nonce: &Hash, at: u64) -> Vec<u8>
+crate: pub type Hash = [u8; 32]

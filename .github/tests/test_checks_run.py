@@ -109,11 +109,11 @@ UNUSED = {
 # the crates each check of os.yml's rust-checks tests (app.yml and storage.yml
 # name theirs with -p)
 CHECKED = {
-    "core/accounts/package.nix": "accounts accounts-core accounts-guests accounts-keys accounts-mail-test accounts-worker",
+    "core/accounts/package.nix": "accounts accounts-core accounts-guests accounts-keys accounts-mail-test accounts-order accounts-worker",
     "core/ci/package.nix": "ci-client ci-core ci-executor ci-workflow",
     "core/cli/package.nix": "cli",
     "core/compute/package.nix": "compute-box compute-core",
-    "core/control/package.nix": "control-agent control-core control-worker",
+    "core/control/package.nix": "control-agent control-core control-jobs control-worker",
     "core/feed/package.nix": "feed",
     "core/games/package.nix": "games-core games-mods games-runner",
     "core/git/package.nix": "git git-box git-core git-testing git-view",

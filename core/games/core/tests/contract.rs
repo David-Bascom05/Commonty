@@ -2,7 +2,6 @@
 //! catalogue, custom eggs held to the same checks, startup lines that never
 //! carry a member's value into a shell, passwords made fresh and kept, and
 //! pure rules for who may do what, chipping in and auto-stop.
-use commonty_games_core::access::{may, place, AccountKind, Action, Place};
 use commonty_games_core::allowance::{fit, ChipIns, Fit, Share};
 use commonty_games_core::catalogue::{self, bundled, check_game, is_inside, parse};
 use commonty_games_core::idle::{AutoStop, Decision, Watch};
@@ -112,24 +111,6 @@ fn made_passwords_are_twenty_unambiguous_letters() {
     let p = settings::password(&mut counter());
     assert_eq!(p.len(), 20);
     assert!(p.chars().all(|ch| ch.is_ascii_alphanumeric() && !"0O1lI".contains(ch)), "{p}");
-}
-
-#[test]
-fn a_guest_never_reaches_more_than_joining() {
-    for (owner, manages) in [(true, true), (true, false), (false, true)] {
-        let p = place(AccountKind::Guest, owner, manages, true);
-        assert_eq!(p, Place::Guest);
-        assert!(may(p, Action::Join) && !may(p, Action::ChipIn) && !may(p, Action::Console));
-    }
-    assert_eq!(place(AccountKind::Organisation, true, true, true), Place::Nobody);
-}
-
-#[test]
-fn only_the_owner_deletes_or_sees_secrets_and_chip_ins() {
-    for a in [Action::Delete, Action::Secrets, Action::SeeChipIns] {
-        assert!(may(Place::Owner, a));
-        assert!(!may(Place::Manager, a));
-    }
 }
 
 #[test]

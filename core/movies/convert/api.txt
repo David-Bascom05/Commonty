@@ -1,71 +1,13 @@
 # commonty-movies-convert: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(unix)] pub mod daemon
-crate: pub mod order
 crate: pub mod plan
 crate: pub mod sandbox
 crate: pub mod segments
 crate: pub mod serve
 crate: pub mod still
+crate: pub use commonty_storage_convert as order
 crate::daemon: pub const RANGE_WAIT: Duration
 crate::daemon: pub fn serve_one(stream: UnixStream, ffmpeg: &str, enc: Encoder, uid: Option<u32>) -> Result<(), String>
-crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind
-crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Bytes = 3
-crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: End = 6
-crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Fail = 7
-crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Piece = 5
-crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Range = 2
-crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: RangeFailed = 4
-crate::order: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Kind :: Start = 1
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub at: u64
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub burn: u8
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub container: String
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub copy: u8
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub device: [u8; 32]
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub file: Vec<u8>
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub from_ms: u64
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub height: u32
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub kbps: u32
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub nonce: [u8; 16]
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub owner: [u8; 32]
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub skip: u64
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub to: [u8; 32]
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Order :: pub total: u64
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub burn: u8
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub container: String
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub copy: u8
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub from_ms: u64
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub height: u32
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub kbps: u32
-crate::order: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Start :: pub total: u64
-crate::order: impl Kind
-crate::order: impl Order
-crate::order: impl Order :: pub fn decode(b: &[u8]) -> Result<(Order, [u8; 64]), String>
-crate::order: impl Order :: pub fn encode(&self, signature: &[u8; 64]) -> Vec<u8>
-crate::order: impl Order :: pub fn signed_bytes(&self) -> Vec<u8>
-crate::order: impl Order :: pub fn target(&self) -> crate::plan::Target
-crate::order: impl Start
-crate::order: impl Start :: pub fn decode(b: &[u8]) -> Result<Start, String>
-crate::order: impl Start :: pub fn encode(&self) -> Vec<u8>
-crate::order: impl<'a> Cursor<'a>
-crate::order: pub const ALPN: &[u8]
-crate::order: pub const FRESH: u64
-crate::order: pub const HEAD: usize
-crate::order: pub const MOST_FRAME: usize
-crate::order: pub const MOST_ORDER: usize
-crate::order: pub const MOST_RANGE: u64
-crate::order: pub const NO_BURN: u8
-crate::order: pub fn burn_of(b: u8) -> Option<u32>
-crate::order: pub fn head(b: &[u8]) -> Result<Head, String>
-crate::order: pub fn parse_head(head: &[u8; 5]) -> std::io::Result<(Kind, usize)>
-crate::order: pub fn parse_range(b: &[u8]) -> Result<(u32, u64, u64), String>
-crate::order: pub fn range_body(id: u32, at: u64, len: u64) -> Vec<u8>
-crate::order: pub fn read_frame(r: &mut impl Read) -> std::io::Result<Option<(Kind, Vec<u8>)>>
-crate::order: pub fn split_id(b: &[u8]) -> Result<(u32, &[u8]), String>
-crate::order: pub fn with_id(id: u32, rest: &[u8]) -> Vec<u8>
-crate::order: pub fn write_frame(w: &mut impl Write, kind: Kind, body: &[u8]) -> std::io::Result<()>
-crate::order: pub type Head = ([u8; 32], [u8; 32], [u8; 32])
 crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy
 crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy :: pub audio: bool
 crate::plan: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Copy :: pub hevc: bool
@@ -83,14 +25,15 @@ crate::plan: impl Copy :: pub fn byte(self) -> u8
 crate::plan: impl Copy :: pub fn from_byte(b: u8) -> Copy
 crate::plan: impl Target
 crate::plan: impl Target :: pub const COPY: Target
+crate::plan: impl Target :: pub fn asked(height: u32, kbps: u32) -> Target
 crate::plan: impl Target :: pub fn for_link(kbps: u32) -> Target
 crate::plan: pub const MIME: &str
 crate::plan: pub const MOVFLAGS: &str
 crate::plan: pub const SEGMENT_SECONDS: u32
 crate::plan: pub fn args(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>) -> Result<Vec<String>, String>
 crate::plan: pub fn args_copying(input: &str, container: &str, enc: Encoder, t: Target, from: f64, audio: Option<u32>, burn: Option<u32>, copy: Copy) -> Result<Vec<String>, String>
-crate::plan: pub fn demuxer(container: &str) -> Option<&'static str>
 crate::plan: pub fn retimes(from: f64, burn: Option<u32>, copy: Copy) -> bool
+crate::plan: pub use commonty_storage_convert::demuxer
 crate::sandbox: #[cfg(all(unix, not(target_os = "linux")))] pub fn as_user(ffmpeg: &str, args: &[String], _uid: u32, _gid: u32) -> Command
 crate::sandbox: #[cfg(not(target_os = "linux"))] pub fn handed(_peer: std::net::SocketAddr, _session_port: u16) -> bool
 crate::sandbox: #[cfg(target_os = "linux")] pub fn as_user(ffmpeg: &str, args: &[String], uid: u32, gid: u32) -> Command

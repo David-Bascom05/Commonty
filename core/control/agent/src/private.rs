@@ -2,7 +2,7 @@
 //! sealed deliveries and source read from the owner's space in this box's
 //! store, handed to the installed CI executor, and its sealed results put
 //! back there for the owner's app. Nothing here can read any of it.
-use commonty_ci_client::{objects, private::Deliveries, transport::CHUNK};
+use commonty_control_jobs::{objects, Deliveries, CHUNK};
 use commonty_control_worker::jobs::{JobNotice, JobReport, NamedObject};
 use commonty_control_worker::protocol::JobAssignment;
 use commonty_storage::boxes::PieceStore;
@@ -127,7 +127,7 @@ pub fn poll(job: &Running, store: &dyn PieceStore, exec: &mut impl Executor) -> 
     let report = |state: &str, outputs| JobReport { job: job.notice.job.clone(), state: state.into(), outputs, at: 0, ran_seconds: None };
     match state {
         "candidate" | "accepted" => {
-            let id = commonty_ci_client::attempt_id(&job.assignment);
+            let id = commonty_control_jobs::attempt_id(&job.assignment);
             let result_digest = status["candidate"]["result"].as_str().ok_or("candidate without a result")?;
             let result = read_all(exec, &id, result_digest)?;
             let output: serde_json::Value = serde_json::from_slice(&result).map_err(|e| e.to_string())?;
@@ -193,7 +193,7 @@ pub struct Signed {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckStub {
-    pub assignment: commonty_ci_workflow::checks::Assignment,
+    pub assignment: commonty_control_jobs::checks::Assignment,
     pub event: String,
 }
 
@@ -304,7 +304,7 @@ fn add_check(
         return Ok(());
     }
     let result = report.outputs.iter().find(|o| o.name == "result").ok_or("no result")?;
-    let output: commonty_ci_client::Output =
+    let output: commonty_control_jobs::Output =
         serde_json::from_slice(&objects::get(store, &result.object)?).map_err(|e| e.to_string())?;
     if let Some(check) = check(&report.job, stub, signed, &output, started, key, now) {
         let bytes = serde_json::to_vec(&check).map_err(|e| e.to_string())?;
@@ -320,12 +320,12 @@ fn check(
     job: &str,
     stub: &str,
     signed: Option<&Signed>,
-    output: &commonty_ci_client::Output,
+    output: &commonty_control_jobs::Output,
     started: u64,
     key: &ed25519_dalek::SigningKey,
     now: u64,
-) -> Option<commonty_ci_workflow::checks::Check> {
-    use commonty_ci_workflow::checks::{Check, Conclusion};
+) -> Option<commonty_control_jobs::checks::Check> {
+    use commonty_control_jobs::checks::{Check, Conclusion};
     let stub: CheckStub = serde_json::from_str(stub).ok()?;
     // the check names only what this box ran: the signed input's revision,
     // workflow, job (by its id or the leg's name), event and repository
@@ -342,7 +342,7 @@ fn check(
         return None;
     }
     let conclusion = match output.verdict {
-        commonty_ci_client::Verdict::Verified => Conclusion::Success,
+        commonty_control_jobs::Verdict::Verified => Conclusion::Success,
         _ => Conclusion::Failure,
     };
     Check { assignment: stub.assignment, event: stub.event, conclusion, started, finished: now.max(started), sig: String::new() }

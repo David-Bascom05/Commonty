@@ -17,7 +17,7 @@ use crate::addr::{label, valid_name, NetId};
 use crate::rules::{Entry, Kind, Network, Role};
 use commonty_accounts_core::access::{self, Access, Rung, Where};
 use commonty_accounts_guests::Guests;
-use commonty_games_core::access::{may, place, AccountKind, Action, Place};
+use commonty_accounts_guests::access::{may, place, AccountKind, Action, Place};
 use commonty_transport::NodeKey;
 
 pub type Key = [u8; 32];

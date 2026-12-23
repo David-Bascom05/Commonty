@@ -4,7 +4,7 @@
 // once and runs once its box has its settings. Work behind the screen runs
 // at once, so every step sees the same thing.
 use crate::games::{Games, Invited, Source};
-use commonty_games_core::access::Place;
+use commonty_accounts_guests::access::Place;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

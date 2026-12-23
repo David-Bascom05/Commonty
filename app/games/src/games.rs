@@ -9,11 +9,10 @@
 //! the words come from is a `Source`: the device's own (`Live`), or the
 //! walk's stand-in (walk_games.rs).
 #[allow(unused_imports)]
-use commonty_app_computers::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{Held, Sitting};
 use base64::Engine;
-use commonty_games_core::access::{may, Action, Place};
+use commonty_accounts_guests::access::{may, Action, Place};
 use commonty_games_core::catalogue::{bundled, Catalogue, Game, ModSource};
 use commonty_games_core::state::{word, Status, Word};
 use serde::{Deserialize, Serialize};
@@ -379,7 +378,7 @@ impl State {
     /// whether the controller is due to be asked again, paced as the
     /// Computers list is (computers.rs, Paced)
     fn list_due(&self, now: u64) -> bool {
-        use commonty_app_computers::computers::{BUSY_FOR, LIST_BUSY_EVERY, LIST_EVERY};
+        use commonty_app_device::ask_pace::{BUSY_FOR, LIST_BUSY_EVERY, LIST_EVERY};
         let Some(at) = self.asked else { return true };
         let busy = self.under_way() && now < self.changed.saturating_add(BUSY_FOR);
         let every = if busy { LIST_BUSY_EVERY } else { self.wait.max(LIST_EVERY) };
@@ -387,7 +386,7 @@ impl State {
     }
 
     fn listed(&mut self, now: u64, answer: Result<Value, String>) {
-        use commonty_app_computers::computers::{LIST_EVERY, LIST_MOST_WAIT};
+        use commonty_app_device::ask_pace::{LIST_EVERY, LIST_MOST_WAIT};
         self.asked = Some(now);
         match answer {
             Ok(l) => {
@@ -1333,7 +1332,7 @@ impl Source for Live {
 
     fn ssh_key(&self) -> Result<String, String> {
         let k = self.on()?.ssh_key()?;
-        Ok(commonty_app_computers::computers::openssh_public(&k.verifying_key().to_bytes()))
+        Ok(commonty_app_device::ask_pace::openssh_public(&k.verifying_key().to_bytes()))
     }
 
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
@@ -1606,7 +1605,7 @@ mod tests {
     // passed on (game::needs), the settings as the box reads them
     #[test]
     fn asks_are_what_the_box_takes() {
-        use commonty_games_core::access::Action as A;
+        use commonty_accounts_guests::access::Action as A;
         use commonty_storage_net::game::needs;
         let n = "craft.dana";
         for (ask, want) in [
@@ -1686,7 +1685,7 @@ mod tests {
     // closely while a change is under way, less often after failures
     #[test]
     fn the_list_is_paced() {
-        use commonty_app_computers::computers::{LIST_BUSY_EVERY, LIST_EVERY};
+        use commonty_app_device::ask_pace::{LIST_BUSY_EVERY, LIST_EVERY};
         let t = 1_797_000_000;
         let mut st = State::default();
         assert!(st.list_due(t));

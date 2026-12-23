@@ -18,10 +18,6 @@ crate::computers: impl Paced :: pub fn changed(&mut self, who: &str, now: u64, c
 crate::computers: impl Paced :: pub fn get(&mut self, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<Value, String>
 crate::computers: impl Paced :: pub fn good(&self, who: &str) -> Option<Value>
 crate::computers: impl Paced :: pub fn keep_good(&mut self, who: &str, v: Value)
-crate::computers: pub const BUSY_FOR: u64
-crate::computers: pub const LIST_BUSY_EVERY: u64
-crate::computers: pub const LIST_EVERY: u64
-crate::computers: pub const LIST_MOST_WAIT: u64
 crate::computers: pub const MIN_DISK: u64
 crate::computers: pub fn ask(id: &str, username: &str, key: &str, a: &Value) -> Result<Value, String>
 crate::computers: pub fn computers_only(list: &Value, username: &str) -> Vec<Value>
@@ -33,7 +29,6 @@ crate::computers: pub fn login(username: &str) -> String
 crate::computers: pub fn login_ok(data: &[u8], key: &[u8; 32]) -> Result<(), String>
 crate::computers: pub fn now_shown(v: &Value, connects: &[u64]) -> Value
 crate::computers: pub fn open_terminal(name: &str) -> Result<(), String>
-crate::computers: pub fn openssh_public(key: &[u8; 32]) -> String
 crate::computers: pub fn paced_list(list: &Held<Paced>, still: impl Fn() -> Option<u64>, who: &str, now: u64, ask: impl FnOnce() -> Result<Value, String>) -> Result<(Value, Option<String>), String>
 crate::computers: pub fn room(list: &Value) -> Value
 crate::computers: pub fn shown(c: &Value, username: &str) -> Value

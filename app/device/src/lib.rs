@@ -9,6 +9,7 @@ pub mod allowance;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod apps;
+pub mod ask_pace;
 pub mod boxes;
 pub mod control;
 pub mod crash;

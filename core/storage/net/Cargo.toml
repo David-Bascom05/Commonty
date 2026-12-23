@@ -20,9 +20,8 @@ commonty-transport = { path = "../../transport", features = ["relay"] }
 # the live change feed (docs/design/feed.md)
 commonty-feed = { path = "../../feed" }
 commonty-network = { path = "../../network" }
-commonty-games-core = { path = "../../games/core" }
 # converting a video for its owner (docs/design/movies.md, Playing)
-commonty-movies-convert = { path = "../../movies/convert" }
+commonty-storage-convert = { path = "../convert" }
 hex = "0.4"
 base64 = "0.22"
 blake3 = "1"

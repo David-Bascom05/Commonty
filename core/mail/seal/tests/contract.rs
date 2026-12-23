@@ -29,7 +29,7 @@ fn a_sealed_message_opens_only_with_its_key() {
 #[test]
 fn a_generations_mail_key_opens_what_was_sealed_to_its_public_half() {
     let g = commonty_storage::keys::Keys::from_master([5; 32]).gen0();
-    let public = mail_public(&g).unwrap();
+    let public = mail_public(&g);
     assert_eq!(public, public_of(&mail_secret(&g)).unwrap());
     let s = seal(&public, 0, b"", b"to the inbox").unwrap();
     assert_eq!(open(&mail_secret(&g), &s).unwrap().1, b"to the inbox");

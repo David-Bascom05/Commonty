@@ -16,3 +16,8 @@ fn the_device_keeps_the_index_and_the_filter() {
     assert_eq!(reads::MAIL_FILTER, FILTER);
     assert!(reads::KEPT.contains(&INDEX) && reads::KEPT.contains(&FILTER));
 }
+
+#[test]
+fn most_matches_the_sealed_format() {
+    assert_eq!(commonty_app_core::message::MOST as u64, commonty_mail_core::stream::MOST);
+}

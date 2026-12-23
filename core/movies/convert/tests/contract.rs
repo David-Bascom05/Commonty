@@ -1,8 +1,6 @@
 //! What commonty-movies-convert promises its dependents: ffmpeg is only ever
 //! asked to read a real video container from this device's session and write
-//! fragmented MP4 to its stdout; the converter's frames and orders round trip
-//! and refuse damage; a still is a bounded JPEG or nothing, never a hang.
-use commonty_movies_convert::order::{burn_of, head, parse_range, range_body, split_id, with_id, Order, Start, HEAD, NO_BURN};
+//! fragmented MP4 to its stdout; a still is a bounded JPEG or nothing, never a hang.
 use commonty_movies_convert::plan::{args, args_copying, demuxer, Copy, Encoder, Target, MOVFLAGS};
 use commonty_movies_convert::segments::Segments;
 use commonty_movies_convert::serve::Ranges;
@@ -61,44 +59,17 @@ fn a_link_never_asks_past_1080p_or_8_mbits() {
         assert!(t.height >= last.height && t.kbps >= last.kbps, "more link never asks less");
         last = t;
     }
+    // and whatever an order asks
+    assert_eq!(Target::asked(99_999, 1), Target { height: 1080, kbps: 300 });
 }
 
 #[test]
-fn copy_and_burn_bytes_mean_one_thing_each() {
+fn copy_bytes_mean_one_thing_each() {
     for b in 0..=u8::MAX {
         let c = Copy::from_byte(b);
         assert_eq!(Copy::from_byte(c.byte()), c);
         assert!(c.video || (!c.audio && !c.hevc), "nothing copied without the video");
     }
-    assert_eq!(burn_of(NO_BURN), None);
-    assert_eq!(burn_of(3), Some(3));
-    assert_eq!(burn_of(200), Some(31));
-}
-
-#[test]
-fn converter_frames_round_trip_and_refuse_damage() {
-    let s = Start { container: "mkv".into(), from_ms: 61_500, height: 720, kbps: 2500, total: 1 << 33, copy: 1, burn: NO_BURN };
-    let wire = s.encode();
-    assert_eq!(Start::decode(&wire).unwrap(), s);
-    for n in 0..wire.len() { assert!(Start::decode(&wire[..n]).is_err(), "cut at {n}"); }
-    assert!(Start::decode(&[wire, vec![0]].concat()).is_err());
-    let r = range_body(7, 1 << 40, 4096);
-    assert_eq!(parse_range(&r).unwrap(), (7, 1 << 40, 4096));
-    assert!(parse_range(&r[..r.len() - 1]).is_err() && parse_range(&[r.clone(), vec![1]].concat()).is_err());
-    assert_eq!(split_id(&with_id(9, b"abc")).unwrap(), (9, &b"abc"[..]));
-    assert!(split_id(&[1, 2, 3]).is_err());
-}
-
-#[test]
-fn an_orders_head_names_its_box_owner_and_device() {
-    let o = Order { to: [1; 32], owner: [2; 32], device: [3; 32], at: 1, nonce: [4; 16], container: "mp4".into(),
-        from_ms: 0, height: 1080, kbps: 4000, copy: 0, burn: NO_BURN, skip: 0, total: 10, file: vec![5; 8] };
-    let wire = o.encode(&[6; 64]);
-    assert_eq!(head(&wire[..HEAD]).unwrap(), ([1; 32], [2; 32], [3; 32]));
-    assert!(head(&wire[..HEAD - 1]).is_err());
-    let mut wrong = wire.clone();
-    wrong[0] ^= 1;
-    assert!(head(&wrong).is_err() && Order::decode(&wrong).is_err());
 }
 
 #[test]

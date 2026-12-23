@@ -2820,7 +2820,7 @@ fn a_relay_passes_only_when_a_box_of_another_home_reaches_it() {
 #[test]
 fn a_box_converts_its_owners_video_from_the_stripes() {
     let _scenario = scenario_resources();
-    use commonty_movies_convert::order::{self, Kind, Order, Start};
+    use commonty_storage_convert::{self as order, Kind, Order, Start};
     use commonty_storage_net::convert::{Convert, Stores};
     let w = World::new(3);
     let mut c = w.device("phone");
@@ -2900,7 +2900,7 @@ fn a_box_converts_its_owners_video_from_the_stripes() {
 #[cfg(unix)]
 #[test]
 fn a_box_opens_each_chunk_of_a_conversion_once() {
-    use commonty_movies_convert::order::{self, Kind, Order};
+    use commonty_storage_convert::{self as order, Kind, Order};
     use commonty_storage_net::convert::{Convert, Stores};
     use std::sync::atomic::{AtomicU64, Ordering as O};
     struct Counted(Arc<dyn PieceStore>, Arc<AtomicU64>);
@@ -2985,7 +2985,7 @@ fn a_box_opens_each_chunk_of_a_conversion_once() {
 #[test]
 fn a_strangers_orders_are_refused_before_their_bodies_are_read() {
     let _scenario = scenario_resources();
-    use commonty_movies_convert::order::{self, Order};
+    use commonty_storage_convert::{self as order, Order};
     use commonty_storage_net::convert::{Convert, Stores};
     use commonty_transport::{Kind, NodeKey, Peer, Roster, Transport};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

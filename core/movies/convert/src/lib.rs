@@ -4,7 +4,7 @@
 //! fragmented MP4 on stdout; `Segments` cuts that output into the init
 //! segment and media segments of about two seconds as they arrive, which
 //! the player appends to a MediaSource as it does a direct file's.
-pub mod order;
+pub use commonty_storage_convert as order;
 #[cfg(unix)]
 pub mod daemon;
 pub mod plan;

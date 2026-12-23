@@ -76,7 +76,7 @@ struct Ask {
 impl Service {
     // POST /v1/git/number {rid, subject, account, by, time, signature}:
     // {number, ticket}, the ticket the names key's signature over
-    // commonty_git_core::collab::number_message(rid, number, subject)
+    // commonty_accounts_order::number_message(rid, number, subject)
     pub fn git_number(&mut self, body: &[u8], now: u64) -> Reply {
         match self.git_number_inner(body, now) {
             Ok(r) => r,
@@ -127,7 +127,7 @@ impl Service {
             return Ok(Reply::error(429, "too many issues and pull requests this hour: try again later"));
         }
         let n = self.numbers.last.get(&id).copied().unwrap_or(0) + 1;
-        let ticket = names.sign(&commonty_git_core::collab::number_message(&id, n, &subject));
+        let ticket = names.sign(&commonty_accounts_order::number_message(&id, n, &subject));
         self.numbers.last.insert(id, n);
         self.numbers.rate.insert(account, (hour, used + 1));
         let mut w = Writes::default();

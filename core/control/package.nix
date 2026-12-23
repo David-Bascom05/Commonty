@@ -20,6 +20,7 @@ let
       commonty-control-core = crate ./core;
       commonty-control-worker = crate ./worker;
       commonty-control-agent = crate ./agent;
+      commonty-control-jobs = crate ./jobs;
     }).workspaceMembers;
 in
 if runTests then
@@ -33,6 +34,7 @@ if runTests then
         "commonty-control-core"
         "commonty-control-worker"
         "commonty-control-agent"
+        "commonty-control-jobs"
       ]
   )
 else

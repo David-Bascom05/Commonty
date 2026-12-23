@@ -2,8 +2,8 @@
 // deliveries read from the submitter's space in the box's store, the source
 // bundled by the box at the notice's commit, and its results put back with
 // the box's signed check of the run.
-use commonty_ci_client::{digest, objects, private::Deliveries};
-use commonty_ci_workflow::checks::{Assignment, Check, Conclusion};
+use commonty_control_jobs::{digest, objects, Deliveries};
+use commonty_control_jobs::checks::{Assignment, Check, Conclusion};
 use commonty_control_agent::private::{self, Bundler, CheckStub, Executor};
 use commonty_control_worker::jobs::{ObjectRef, PublicNotice};
 use commonty_control_worker::protocol::{EffectClass, JobAssignment, ResourceRequest};
@@ -131,10 +131,10 @@ fn a_public_job_is_bundled_staged_and_checked_on_the_box() {
     assert!(private::poll_public(&running, &store, &mut exec, &me, 200).unwrap().is_none());
     // a candidate: result, log, artifacts and the box's signed check
     let (log, artifacts) = (b"sealed log".to_vec(), b"sealed artifacts".to_vec());
-    let output = commonty_ci_client::Output {
+    let output = commonty_control_jobs::Output {
         job: "11".repeat(32), assignment: 7, attempt: 1, generation: 1, box_epoch: 1, input_digest: "77".repeat(32),
-        target: commonty_ci_client::Target { os: commonty_ci_client::Os::Linux, architecture: commonty_ci_client::Architecture::X86_64, image: "nixos".into(), entitlements: vec![] },
-        image: "88".repeat(32), engine_revision: commonty_ci_client::ENGINE_REV.into(), verdict: commonty_ci_client::Verdict::Verified,
+        target: commonty_control_jobs::Target { os: commonty_control_jobs::Os::Linux, architecture: commonty_control_jobs::Architecture::X86_64, image: "nixos".into(), entitlements: vec![] },
+        image: "88".repeat(32), engine_revision: "7234f17348c43e4f3a228798fcb98f8637687000".into(), verdict: commonty_control_jobs::Verdict::Verified,
         artifacts: digest(&artifacts), log: digest(&log),
     };
     let result = serde_json::to_vec(&output).unwrap();

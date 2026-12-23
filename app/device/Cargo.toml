@@ -19,8 +19,6 @@ commonty-accounts-guests = { path = "../../core/accounts/guests" }
 commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
 commonty-ci-client = { path = "../../core/ci/client" }
 commonty-ci-workflow = { path = "../../core/ci/workflow" }
-commonty-mail = { path = "../../core/mail/seal" }
-commonty-photos-store = { path = "../../core/photos/store" }
 commonty-storage = { path = "../../core/storage/store" }
 commonty-held = { path = "../../core/held" }
 commonty-storage-net = { path = "../../core/storage/net" }
@@ -45,8 +43,6 @@ zeroize = { version = "1", features = ["serde"] }
 getrandom = "0.2"
 base64 = "0.22"
 tempfile = { version = "3", optional = true }
-# a box's mail fetcher, for the tests' boxes (account.rs, testing)
-commonty-mail-box = { path = "../../core/mail/box", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # the phone's screens and services, through app/android's Kotlin (android.rs)
@@ -59,10 +55,9 @@ libc = "0.2"
 
 [features]
 # what the end-to-end tests of the device and its services share (testing.rs)
-testing = ["dep:tempfile", "dep:commonty-mail-box"]
+testing = ["dep:tempfile"]
 
 [dev-dependencies]
-commonty-mail-box = { path = "../../core/mail/box" }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }

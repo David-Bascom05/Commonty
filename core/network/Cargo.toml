@@ -10,7 +10,6 @@ rust-version = "1.91"
 commonty-transport = { path = "../transport" }
 commonty-accounts-core = { path = "../accounts/core" }
 commonty-accounts-guests = { path = "../accounts/guests" }
-commonty-games-core = { path = "../games/core" }
 commonty-accounts-worker = { path = "../accounts/worker" }
 commonty-storage = { path = "../storage/store" }
 commonty-feed = { path = "../feed" }
