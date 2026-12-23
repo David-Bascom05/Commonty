@@ -1074,6 +1074,7 @@ const HELPERS: &str = "window.__w = {\
   type(sel, v) { const e = document.querySelector(sel); if (!e) { window.__errors.push('walk: no field ' + sel); return; }\
     e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); },\
   world(v) { return window.__TAURI__.core.invoke('set_setting', { name: 'walk-world', value: v }); },\
+  import(path) { return import(new URL(path, location.href).href); },\
   menu(item) { this.click('c-header .me'); this.click('c-header [role=menuitem]', item); },\
   openRepo(name) { window.__repo = -1; const t = performance.now(); const shown = () => document.querySelector('c-repohead .repo')?.textContent === name && [...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join() === 'docs,src,README.md';\
     const o = new MutationObserver(() => { if (shown()) { window.__repo = performance.now() - t; o.disconnect(); } }); o.observe(document.body, { childList: true, subtree: true }); this.click('.git-home .repo-row .rname', name); },\
@@ -1970,6 +1971,13 @@ fn shot(name: &str) {
     }
 }
 
+// the phone's WebView runs an evaluated script without the page's address
+// (a relative import there resolves against about:blank): a step's imports
+// go through __w.import, which makes the address whole from the page's
+fn on_page(act: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(target_os = "android") { act.replace("import('", "__w.import('").into() } else { act.into() }
+}
+
 /// After the window is set up: the steps, then the page's report
 pub fn run(app: tauri::AppHandle) {
     if !on() {
@@ -2034,7 +2042,7 @@ pub fn run(app: tauri::AppHandle) {
                 }
                 *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
-                    let _ = w.eval(st.act);
+                    let _ = w.eval(on_page(st.act));
                 }
                 // a selector that must match, or after "=" an expression that must hold
                 let check = match st.expect.strip_prefix('=') {
