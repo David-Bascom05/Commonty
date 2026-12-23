@@ -192,7 +192,57 @@ pub struct UsersLog {
     copy: std::sync::OnceLock<std::sync::Arc<dyn commonty_accounts_worker::service::LogCopy>>,
     // the time of the newest signed head taken from the copy
     copy_at: Mutex<Option<u64>>,
+    // the latest this box's clock was seen to say, when the users service
+    // last answered, and where that is kept across restarts
+    latest: Mutex<Latest>,
+    latest_file: Option<PathBuf>,
 }
+
+#[derive(Default)]
+enum Latest {
+    // not read from the disk yet, or not readable
+    #[default]
+    Unread,
+    Known(Looked),
+}
+
+// kept as one line: the clock, then the answer's time, count and hash
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Looked {
+    clock: u64,
+    heard: Option<Heard>,
+}
+
+// When the users service last answered, and the log as it was then. A signed
+// head tells only when the log last changed, which may be weeks ago
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Heard {
+    at: u64,
+    count: u64,
+    hash: Key,
+}
+
+impl Looked {
+    fn read(b: &[u8]) -> Option<Looked> {
+        let words: Vec<&str> = std::str::from_utf8(b).ok()?.split_whitespace().collect();
+        let heard = match words[..] {
+            [_] => None,
+            [_, at, count, hash] => Some(Heard { at: at.parse().ok()?, count: count.parse().ok()?, hash: crate::wire::unhex32(hash)? }),
+            _ => return None,
+        };
+        Some(Looked { clock: words[0].parse().ok()?, heard })
+    }
+
+    fn line(&self) -> String {
+        let heard = self.heard.map(|h| format!(" {} {} {}", h.at, h.count, hex(&h.hash))).unwrap_or_default();
+        format!("{}{heard}", self.clock)
+    }
+}
+
+// how far this box's clock and a signed time, or the clock before, may
+// differ without either being wrong
+const SKEW: u64 = 5 * 60;
+
 
 // where the log a box goes by was read: the Worker, or its own copy (the
 // time of the newest signed head read from it, and whether it moved the log on)
@@ -247,7 +297,95 @@ impl UsersLog {
             clock: crate::wire::now,
             copy: std::sync::OnceLock::new(),
             copy_at: Mutex::new(None),
+            latest: Mutex::default(),
+            latest_file: None,
         }
+    }
+
+    /// Where the latest time of this box's clock is kept (`stands`)
+    pub fn clock_kept_in(mut self, file: PathBuf) -> UsersLog {
+        self.latest_file = Some(file);
+        self
+    }
+
+    // Whether a word signed or read at `at` still counts at `now`: at most
+    // `limit` old by this box's clock. The clock may not make a word newer
+    // than it is: set back before the word, or before what it said itself,
+    // also before a restart, nothing old counts until the users service
+    // answers. What it says is on the disk before anything is served by it
+    fn stands(&self, at: u64, now: u64, limit: u64) -> bool {
+        // looked at first: what the clock says is noted also when it is late
+        let goes_on = self.goes_on(now);
+        goes_on && now.saturating_sub(at) <= limit && at <= now.saturating_add(SKEW)
+    }
+
+    // what is known, read from the disk at first
+    fn seen(&self, latest: &mut Latest) -> std::io::Result<Looked> {
+        if let Latest::Unread = latest {
+            let kept = self.latest_file.as_ref().map_or(Ok(None), |f| kept::read_twice(f, Looked::read))?;
+            *latest = Latest::Known(kept.unwrap_or_default());
+        }
+        Ok(if let Latest::Known(s) = latest { *s } else { Looked::default() })
+    }
+
+    // on the disk first, then held
+    fn see(&self, latest: &mut Latest, new: Looked) -> std::io::Result<()> {
+        if let Some(f) = &self.latest_file {
+            kept::write_twice(f, new.line().as_bytes())?;
+        }
+        *latest = Latest::Known(new);
+        Ok(())
+    }
+
+    fn goes_on(&self, now: u64) -> bool {
+        let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = match self.seen(&mut latest) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("users log: when this box last looked is not known: {e}");
+                return false;
+            }
+        };
+        if now.saturating_add(SKEW) < seen.clock {
+            return false;
+        }
+        // written each SKEW, not at each request
+        if now >= seen.clock.saturating_add(SKEW) {
+            if let Err(e) = self.see(&mut latest, Looked { clock: now, ..seen }) {
+                eprintln!("users log: the time is not kept: {e}");
+                return false;
+            }
+        }
+        true
+    }
+
+    // the users service answered: from now on all counts from here, whatever
+    // the clock said before. `log`: how far its log went and its hash, once
+    // the box's own copy goes that far; without it the answer before stands.
+    // Written each SKEW: a note a little old only makes the day shorter
+    fn heard_now(&self, now: u64, log: Option<(u64, Key)>) {
+        let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let new = |t: u64| t <= now && now < t.saturating_add(SKEW);
+        let was = self.seen(&mut latest);
+        let old = was.as_ref().ok().copied().unwrap_or_default();
+        if was.is_ok() && new(old.clock) && (log.is_none() || old.heard.is_some_and(|h| new(h.at))) {
+            return;
+        }
+        let heard = log.map(|(count, hash)| Heard { at: now, count, hash }).or(old.heard.filter(|h| h.at <= now));
+        let ready = match (was, &self.latest_file) {
+            (Err(_), Some(f)) => kept::give_up_damaged(f, Looked::read),
+            _ => Ok(()),
+        };
+        if let Err(e) = ready.and_then(|_| self.see(&mut latest, Looked { clock: now, heard })) {
+            eprintln!("users log: the time is not kept: {e}");
+        }
+    }
+
+    // when the service last answered, if the log now known goes at least as
+    // far as its answer did
+    fn heard(&self, known: &(State, [u8; 32], u64)) -> Option<u64> {
+        let h = self.seen(&mut self.latest.lock().unwrap_or_else(|e| e.into_inner())).ok()?.heard?;
+        (known.2 > h.count || (known.2 == h.count && known.1 == h.hash)).then_some(h.at)
     }
 
     /// The seconds a wait after a failure is measured in (tests)
@@ -390,7 +528,7 @@ impl UsersLog {
         let copy = |known: &mut (State, [u8; 32], u64), e: String| {
             let n = known.2;
             match self.read_copy(known) {
-                Some(at) => Ok((known.0.clone(), From::Copy { at, moved: known.2 > n })),
+                Some(at) => Ok((known.0.clone(), From::Copy { at: self.heard(known).map_or(at, |h| h.max(at)), moved: known.2 > n })),
                 None => Err(e),
             }
         };
@@ -400,6 +538,8 @@ impl UsersLog {
         match self.fetch_on(&mut known) {
             Ok(st) => {
                 self.backoff.ok();
+                let copied = self.copy.get().and_then(|c| c.log_after(known.2)).is_some_and(|(_, h)| h.count >= known.2);
+                self.heard_now(now, copied.then_some((known.2, known.1)));
                 *fetched = Some(std::time::Instant::now());
                 Ok((st, From::Worker))
             }
@@ -418,8 +558,8 @@ impl UsersLog {
     fn roots_now(&self) -> Result<BTreeMap<Key, Key>, String> {
         let (st, from) = self.read()?;
         if let From::Copy { at, .. } = from {
-            if (self.clock)().saturating_sub(at) > ROOTS_FROM_COPY {
-                return Err("the users service cannot be read, and the boxes' copy is more than a day old".into());
+            if !self.stands(at, (self.clock)(), ROOTS_FROM_COPY) {
+                return Err("the users service cannot be read, and the boxes' copy is more than a day old, or this box's clock was set back".into());
             }
         }
         Ok(roots_by_storage(&st))
@@ -474,7 +614,7 @@ impl UsersLog {
                 };
                 let read = *self.read_at.lock().unwrap_or_else(|e| e.into_inner());
                 let at = read.max(copied).ok_or_else(|| other.as_ref().err().cloned().unwrap_or_default())?;
-                if now.saturating_sub(at) > limit {
+                if !self.stands(at, now, limit) {
                     return Err(match other {
                         Err(e) => e,
                         Ok(_) => "the users service cannot be read, and the boxes' copy is too old for this".into(),
@@ -942,6 +1082,83 @@ mod tests {
         // a copy holding proof of a fork: never read
         let l = log(Copy(Some((records, head)), true));
         assert!(l.checked_state().is_err() && l.roots().is_err());
+    }
+
+    // With the users service away a box goes on for a day from its last
+    // signed word, however often it starts again in that day; a clock set
+    // back, before or after a start, does not give it more; and once the
+    // service answers all counts from there
+    #[test]
+    fn a_day_from_the_last_word_whatever_the_clock_and_the_restarts() {
+        static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        const HOUR: u64 = 3600;
+        let (u, fleet, admins) = a_log();
+        let (records, head) = (u.records(), u.signed_head().unwrap());
+        let storage = u.state().unwrap().signin.accounts[0].storage;
+        let dir = tempfile::tempdir().unwrap();
+        let start_in = |dir: &Path| {
+            let l = UsersLog::new("http://127.0.0.1:9", fleet, admins.clone()).clock(|| CLOCK.load(std::sync::atomic::Ordering::SeqCst)).clock_kept_in(dir.join("clock-seen"));
+            l.set_copy(std::sync::Arc::new(Copy(Some((records.clone(), head.clone())), false)));
+            l
+        };
+        // served: its members and roots known, and reading allowed
+        let served = |l: &UsersLog, hours: f64| {
+            let now = (head.at as f64 + hours * HOUR as f64) as u64;
+            CLOCK.store(now, std::sync::atomic::Ordering::SeqCst);
+            let (roots, reads) = (l.roots().is_ok(), l.allows(&storage, Purpose::ReadExisting, now) == Ok(true));
+            assert_eq!(roots, reads);
+            assert!(!l.allows(&storage, Purpose::ContentWrite, now).is_ok_and(|w| w) || hours < 0.1, "saving ends after five minutes");
+            reads
+        };
+        // a start each hour
+        for hour in 0..24 {
+            assert!(served(&start_in(dir.path()), hour as f64 + 0.5), "hour {hour}");
+        }
+        assert!(!served(&start_in(dir.path()), 24.1));
+        // set back, in the same run and after a start; and before the word itself
+        let l = start_in(dir.path());
+        assert!(!served(&l, 2.0) && !served(&start_in(dir.path()), 2.0) && !served(&start_in(dir.path()), -2.0));
+        // going back within the day gives nothing until it is that late again
+        let other = tempfile::tempdir().unwrap();
+        assert!(served(&start_in(other.path()), 20.0) && !served(&start_in(other.path()), 3.0) && served(&start_in(other.path()), 20.0));
+        // a few minutes are no clock set back
+        assert!(served(&start_in(other.path()), 20.0 - 0.05));
+        // the note damaged or not to be read: nothing old counts
+        for f in kept::twins(&other.path().join("clock-seen")) {
+            std::fs::write(f, b"x").unwrap();
+        }
+        assert!(!served(&start_in(other.path()), 21.0));
+        // the service answered: from there on
+        let l = start_in(other.path());
+        let hash = commonty_accounts::users::hex32(&head.hash).unwrap();
+        l.heard_now(head.at + 2 * HOUR, None);
+        assert!(served(&l, 2.0) && served(&start_in(other.path()), 2.1));
+        // a log with nothing new for weeks: the day is from the answer
+        let quiet = tempfile::tempdir().unwrap();
+        start_in(quiet.path()).heard_now(head.at + 500 * HOUR, Some((head.count, hash)));
+        assert!(served(&start_in(quiet.path()), 500.5) && served(&start_in(quiet.path()), 523.9) && !served(&start_in(quiet.path()), 524.1));
+        // a clock far ahead for once, with the service there or away, then
+        // right again: refused, and from the next answer a full day again
+        for there in [true, false] {
+            let fast = tempfile::tempdir().unwrap();
+            let l = start_in(fast.path());
+            l.heard_now(head.at, Some((head.count, hash)));
+            if there {
+                l.heard_now(head.at + 90_000 * HOUR, Some((head.count, hash)));
+            } else {
+                assert!(!served(&l, 90_000.0));
+            }
+            assert!(!served(&l, 1.0) && !served(&start_in(fast.path()), 1.0));
+            let l = start_in(fast.path());
+            l.heard_now(head.at + HOUR, Some((head.count, hash)));
+            assert!(served(&l, 2.0) && served(&start_in(fast.path()), 24.9) && !served(&start_in(fast.path()), 25.1));
+        }
+        // a copy that lacks what the service had said then is as old as it says
+        for (count, hash) in [(head.count + 1, hash), (head.count, [9; 32])] {
+            let behind = tempfile::tempdir().unwrap();
+            start_in(behind.path()).heard_now(head.at + 500 * HOUR, Some((count, hash)));
+            assert!(!served(&start_in(behind.path()), 500.5));
+        }
     }
 
     // A member who signed up after the box last read the log is served at

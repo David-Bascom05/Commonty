@@ -976,6 +976,11 @@ protocols need their own proofs and tests before these claims hold for them.
 
 - Joining by bringing a box.
 - Going above the storage limit.
+- The users service signs, with each answer, a head that carries the present
+  time. The head it signs now carries the time of the last record, so it
+  cannot tell a quiet log from one that is held back from some; a head with
+  the present time lets a box or device say how long ago it last heard the
+  whole log.
 
 ## Built and not yet
 
