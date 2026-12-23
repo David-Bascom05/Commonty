@@ -1,5 +1,6 @@
 # commonty-music-core: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod access
+crate: pub mod archive
 crate: pub mod entry
 crate: pub mod group
 crate: pub mod history
@@ -29,6 +30,26 @@ crate::access: impl Members :: pub fn rung(&self, who: &str) -> Option<Rung>
 crate::access: pub fn can_free(lib: &Library, who: &str, m: &Members) -> bool
 crate::access: pub fn can_see(lib: &Library, who: &str, m: &Members) -> bool
 crate::access: pub fn can_store(lib: &Library, who: &str, m: &Members) -> bool
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub bytes: Option<u64>
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub format: String
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub name: String
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub seconds: Option<u64>
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub title: String
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct File :: pub track: Option<u32>
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item :: pub creator: String
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item :: pub id: String
+crate::archive: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Item :: pub title: String
+crate::archive: pub const MOST_FILES: usize
+crate::archive: pub const MOST_ITEMS: usize
+crate::archive: pub fn file_url(id: &str, name: &str) -> Option<String>
+crate::archive: pub fn metadata_url(id: &str) -> Option<String>
+crate::archive: pub fn ok_file(name: &str) -> bool
+crate::archive: pub fn ok_id(id: &str) -> bool
+crate::archive: pub fn read_item(answer: &str) -> Result<(Item, Vec<File>), String>
+crate::archive: pub fn read_search(answer: &str) -> Result<Vec<Item>, String>
+crate::archive: pub fn search_url(words: &str) -> String
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub struct TrackRef
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub struct TrackRef :: pub id: String
 crate::entry: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub struct TrackRef :: pub space: String

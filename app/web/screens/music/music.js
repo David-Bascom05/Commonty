@@ -194,7 +194,8 @@ function importMenu() {
     el("button", { type: "button", role: "menuitem", text: "Add a folder…", onclick: () => { pop.remove(); run(true); } }),
     el("button", { type: "button", role: "menuitem", text: "Import a playlist…", onclick: () => { pop.remove(); playlistImport(); } }),
     el("button", { type: "button", role: "menuitem", text: "Follow a podcast…", onclick: () => { pop.remove(); podcastFollow(); } }),
-    el("button", { type: "button", role: "menuitem", text: "Add a server…", onclick: () => { pop.remove(); serverAdd(); } }));
+    el("button", { type: "button", role: "menuitem", text: "Add a server…", onclick: () => { pop.remove(); serverAdd(); } }),
+    el("button", { type: "button", role: "menuitem", text: "Internet Archive…", onclick: () => { pop.remove(); show({ kind: "archive" }); } }));
   const away = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("click", away, true); } };
   setTimeout(() => document.addEventListener("click", away, true));
   return pop;
@@ -306,7 +307,7 @@ const albumItem = (a) => ({ id: a.id, name: a.title, sub: [a.year, a.artist].fil
 function drawMain(l = lib ? whole(lib) : nothing()) {
   const main = page.querySelector(".mu-main");
   const note = el("p", { className: "mu-note", role: "status" });
-  const body = { home: homeView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
+  const body = { home: homeView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
   main.replaceChildren(note, ...[body(l)].flat().filter(Boolean));
   if (lib?.import) drawNote();
   main.scrollTop = 0;
@@ -372,6 +373,38 @@ function podcastView() {
         ask({ do: s.followed ? "podcastUnfollow" : "podcastFollow", url: s.feed }).then(() => ask({ do: "podcasts" })).then((p) => { podcasts = p.feeds; drawSide(whole(lib)); drawMain(); }, fail) })),
       el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
   }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The feed did not open: ${e}` })));
+  return body;
+}
+
+// the Internet Archive's audio: searched by the words typed (only those are sent), played from the Archive
+function archiveView() {
+  const list = el("div", { className: "mu-cards" }, el("p", { className: "mu-empty", text: "Search the Archive's free audio: live recordings, old records, spoken word." }));
+  const find = el("input", { type: "search", className: "mu-name", placeholder: "Search the Internet Archive", ariaLabel: "Search the Internet Archive",
+    onkeydown: (k) => {
+      if (k.key !== "Enter" || !find.value.trim()) return;
+      list.replaceChildren(el("p", { className: "mu-empty", text: "Searching…" }));
+      ask({ do: "archiveSearch", words: find.value }).then((r) => {
+        list.replaceChildren(...(r.items.length ? r.items.map((i) => tile({ name: i.title, sub: i.creator, art: null }, () => show({ kind: "archiveitem", id: i.id }))) : [el("p", { className: "mu-empty", text: "Nothing found." })]));
+      }, (e) => list.replaceChildren(el("p", { className: "mu-empty", text: `The Archive did not answer: ${e}` })));
+    } });
+  const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Free catalogue" }), el("h1", { text: "Internet Archive" })));
+  head.style.setProperty("--h", hue("Internet Archive"));
+  const body = el("div", { className: "mu-podcast" }, head, find, list);
+  setTimeout(() => find.focus());
+  return body;
+}
+
+function archiveItemView() {
+  const body = el("div", { className: "mu-podcast" }, el("p", { className: "mu-empty", text: "Asking the Archive…" }));
+  ask({ do: "archiveItem", id: view.id }).then((r) => {
+    const head = el("div", { className: "mu-hero" }, cover(r.item.title, null), el("div", {}, el("span", { className: "kind", text: "Internet Archive" }), el("h1", { text: r.item.title }), el("span", { className: "by", text: r.item.creator })));
+    head.style.setProperty("--h", hue(r.item.title));
+    const play = (f) => ask({ do: "archivePlay", id: r.item.id, file: f.name }).then((s) => { outputError = ""; status = s; drawBar(); }, (e) => { outputError = String(e); drawBar(); });
+    const rows = r.files.map((f) => el("tr", { tabIndex: 0, onclick: () => play(f), onkeydown: (k) => { if (k.key === "Enter") play(f); } },
+      el("td", { className: "n", text: f.track ?? "" }), el("td", {}, el("b", { text: f.title }), el("small", { text: f.format })), el("td", { className: "r", text: f.seconds ? clock(f.seconds * 1000) : "" })));
+    body.replaceChildren(head, rows.length ? el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows))
+      : el("p", { className: "mu-empty", text: "This item has no audio files we can play." }));
+  }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The Archive did not answer: ${e}` })));
   return body;
 }
 

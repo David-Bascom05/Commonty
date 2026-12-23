@@ -1,6 +1,7 @@
 //! Commonty Music's rules, with no I/O (docs/design/music.md). A device
 //! makes everything here; boxes only ever hold it sealed.
 pub mod access;
+pub mod archive;
 pub mod entry;
 pub mod group;
 pub mod history;

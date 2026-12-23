@@ -699,6 +699,16 @@ impl MusicExt for Device {
                 let found = commonty_music_core::podcast::read_search(&crate::music_podcast::Web.text(&url)?)?;
                 Ok(json!({ "found": found.iter().map(|f| json!({ "feed": f.feed, "title": f.title, "author": f.author })).collect::<Vec<_>>() }))
             }
+            // the Internet Archive's audio: searched by the words alone, played by ranges
+            Some("archiveSearch") => crate::music_archive::search(&crate::music_podcast::Web, action["words"].as_str().ok_or("no words")?),
+            Some("archiveItem") => crate::music_archive::item(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?),
+            Some("archivePlay") => {
+                let (r, _) = crate::music_archive::prepare(&crate::music_podcast::Web, action["id"].as_str().ok_or("no item")?, action["file"].as_str().ok_or("no file")?, &crate::music_remote::Remote::open)?;
+                let queue = LockedQueue::build(&Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }, std::slice::from_ref(&r)).map_err(|e| e.to_string())?;
+                let p = player()?;
+                p.set_queue(queue, 0).map_err(refused)?;
+                Ok(status_json(&p))
+            }
             Some("podcasts") => {
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
                 Ok(json!({ "feeds": m.subscriptions().active().map(|(u, s)| json!({ "feed": u, "title": s.title })).collect::<Vec<_>>() }))
