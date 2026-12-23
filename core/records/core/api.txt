@@ -111,8 +111,12 @@ crate::codec: impl<'a> Reader<'a> :: pub fn u8(&mut self) -> Option<u8>
 crate::codec: impl<'a> Reader<'a> :: pub fn varint(&mut self) -> Option<u64>
 crate::codec: pub fn padded(len: usize) -> usize
 crate::codec: pub struct Reader<'a>(pub &'a[u8])
-crate::disk: pub fn entries(journal: &[u8]) -> (Vec<(u8, &[u8])>, usize)
+crate::disk: pub fn entries(journal: &[u8]) -> Entries<'_>
 crate::disk: pub fn frame(kind: u8, body: &[u8]) -> Vec<u8>
+crate::disk: pub struct Entries<'a>
+crate::disk: pub struct Entries<'a> :: pub damaged: bool
+crate::disk: pub struct Entries<'a> :: pub found: Vec<(u8, &'a[u8])>
+crate::disk: pub struct Entries<'a> :: pub good: usize
 crate::disk: pub trait Disk
 crate::disk: pub trait Disk :: fn append(&mut self, bytes: &[u8]) -> io::Result<()>
 crate::disk: pub trait Disk :: fn read(&self) -> io::Result<Vec<u8>>
@@ -136,6 +140,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Checkpoint
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn owes_ack(&self) -> bool
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_differs(&self, head: &[u8], sent: u64) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut self) -> Result<(), Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)

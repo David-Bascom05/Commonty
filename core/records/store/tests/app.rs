@@ -300,3 +300,35 @@ fn a_new_checkpoint_sends_only_the_pages_that_changed() {
     assert_eq!(c.list(&SONGS, usize::MAX).len(), 30_000);
     assert_eq!(c.text(&SONGS, songs[7], TITLE).as_deref(), Some("changed"));
 }
+
+/// An older copy of the folder counts on: nothing either copy added is lost,
+/// and nothing is counted twice
+#[test]
+fn a_restored_folder_keeps_what_both_copies_counted() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let place = DirStore::create_local(&dir.path().join("box")).unwrap();
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let (at, old) = (dir.path().join("a"), dir.path().join("old"));
+    let count = |db: &mut Db, song, n| db.edit(&SONGS, |e| e.count(song, PLAYS, n)).unwrap();
+    let mut a = db(&at, 11);
+    a.sync(&boxes).unwrap();
+    let song = a.edit(&SONGS, |e| e.new_record()).unwrap();
+    count(&mut a, song, 5);
+    a.sync(&boxes).unwrap();
+    drop(a);
+    std::fs::create_dir_all(&old).unwrap();
+    for f in std::fs::read_dir(&at).unwrap().map(Result::unwrap).filter(|f| f.path().is_file()) {
+        std::fs::copy(f.path(), old.join(f.file_name())).unwrap();
+    }
+    let mut a = db(&at, 11);
+    count(&mut a, song, 10);
+    a.sync(&boxes).unwrap();
+    drop(a);
+    let mut restored = db(&old, 11);
+    count(&mut restored, song, 100);
+    restored.sync(&boxes).unwrap();
+    restored.sync(&boxes).unwrap();
+    let mut b = db(&dir.path().join("b"), 12);
+    b.sync(&boxes).unwrap();
+    assert_eq!((restored.total(&SONGS, song, PLAYS), b.total(&SONGS, song, PLAYS)), (115, 115));
+}

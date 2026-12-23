@@ -28,6 +28,7 @@ crate::app: impl Db :: pub fn text(&self, table: &Table, id: RecordId, field: im
 crate::app: impl Db :: pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64
 crate::app: impl Db :: pub fn unsent(&self) -> Vec<crate::rejoin::Unsent>
 crate::app: impl Db :: pub fn writable(&self, table: &Table) -> bool
+crate::app: impl Drop for Db
 crate::app: impl Edit<'_>
 crate::app: impl Edit<'_> :: pub fn add(&mut self, id: RecordId, set: Set, member: &str)
 crate::app: impl Edit<'_> :: pub fn count(&mut self, id: RecordId, counter: Counter, more: u64)
@@ -112,6 +113,7 @@ crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Standing :: 
 crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Standing :: Now
 crate::store: #[derive(Debug)] pub enum Error
 crate::store: #[derive(Debug)] pub enum Error :: Chain
+crate::store: #[derive(Debug)] pub enum Error :: InUse
 crate::store: #[derive(Debug)] pub enum Error :: Io(io::Error)
 crate::store: #[derive(Debug)] pub enum Error :: Keys
 crate::store: #[derive(Debug)] pub enum Error :: NewerApp

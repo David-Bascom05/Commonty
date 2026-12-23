@@ -276,7 +276,8 @@ fn a_crash_loses_nothing_confirmed() {
     put(&mut a, "f", "confirmed");
     for torn in 0..200 {
         let mut disk = a.disk.clone();
-        disk.data.extend_from_slice(&[1, 40, 2, 3, 4, 5]);
+        // the start of another entry, as a write that did not finish leaves it
+        disk.data.extend_from_slice(&commonty_records::disk::frame(1, &[7; 40])[..30]);
         disk.crash(torn);
         let again = Replica::open(A, disk, SimSeal, acc.clone()).unwrap();
         assert_eq!(value(&again, "f").as_deref(), Some("confirmed"));

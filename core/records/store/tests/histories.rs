@@ -112,6 +112,25 @@ fn read(s: &Store, device: usize) -> Option<Vec<u8>> {
 struct Device {
     store: Option<Store>,
     wrote: Option<Vec<u8>>,
+    /// the last of its writes a sync carried off
+    synced: Option<Vec<u8>>,
+    /// its folder as copied once, and what it had written then
+    backup: Option<(Vec<(std::ffi::OsString, Vec<u8>)>, Option<Vec<u8>>)>,
+}
+
+/// The step a value `device:step` was written at
+fn at(value: &Option<Vec<u8>>) -> Option<u64> {
+    String::from_utf8_lossy(value.as_deref()?).split(':').nth(1)?.parse().ok()
+}
+
+/// Whether `value` is waiting for the person, on a device that could not put
+/// it back by itself
+fn waits(store: &Store, value: &Option<Vec<u8>>) -> bool {
+    store.unsent().iter().any(|u| u.value == *value)
+}
+
+fn copy(dir: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+    std::fs::read_dir(dir).unwrap().map(|f| f.unwrap()).filter(|f| f.path().is_file()).map(|f| (f.file_name(), std::fs::read(f.path()).unwrap())).collect()
 }
 
 fn history(seed: u64) {
@@ -120,7 +139,7 @@ fn history(seed: u64) {
     let place = Once(DirStore::create_local(&dir.path().join("box")).unwrap());
     let boxes: [&dyn PieceStore; 1] = [&place];
     let gone: Gone = Arc::default();
-    let mut devices: Vec<Device> = (0..DEVICES).map(|_| Device { store: None, wrote: None }).collect();
+    let mut devices: Vec<Device> = (0..DEVICES).map(|_| Device { store: None, wrote: None, synced: None, backup: None }).collect();
     let logs = Logs(Arc::new(Mutex::new(Rng(seed ^ 0x1095))));
     for n in 0..DEVICES {
         let home = dir.path().join(n.to_string());
@@ -149,9 +168,37 @@ fn history(seed: u64) {
                     Err(e) => assert!(!store.admitted(), "seed {seed}: {e} {log:?}"),
                 }
             }
-            35..=69 => store.sync_at(&boxes, now).unwrap_or_else(|e| panic!("seed {seed}: sync {e} {log:?}")),
-            70..=79 => store.checkpoint(&boxes).unwrap_or_else(|e| panic!("seed {seed}: checkpoint {e} {log:?}")),
-            80..=86 => d.store = None,
+            35..=69 => {
+                store.sync_at(&boxes, now).unwrap_or_else(|e| panic!("seed {seed}: sync {e} {log:?}"));
+                if !waits(store, &d.wrote) {
+                    d.synced = d.wrote.clone();
+                }
+            }
+            70..=79 => {
+                store.checkpoint(&boxes).unwrap_or_else(|e| panic!("seed {seed}: checkpoint {e} {log:?}"));
+                if !waits(store, &d.wrote) {
+                    d.synced = d.wrote.clone();
+                }
+            }
+            80..=83 => d.store = None,
+            84 => {
+                d.store = None;
+                d.backup = Some((copy(&dir.path().join(n.to_string())), d.wrote.clone()));
+            }
+            // the folder comes back older: what was synced since is on the
+            // box, what was not is gone with the folder that held it
+            85..=86 => {
+                if let Some((files, then)) = d.backup.clone() {
+                    d.store = None;
+                    let home = dir.path().join(n.to_string());
+                    std::fs::remove_dir_all(&home).unwrap();
+                    std::fs::create_dir_all(&home).unwrap();
+                    for (name, bytes) in files {
+                        std::fs::write(home.join(name), bytes).unwrap();
+                    }
+                    d.wrote = if at(&then) > at(&d.synced) { then } else { d.synced.clone() };
+                }
+            }
             87..=93 => now += rng.below(100) * DAY,
             _ => {
                 if (0..DEVICES).filter(|m| listed(&gone, *m)).count() > 2 {
@@ -169,9 +216,14 @@ fn history(seed: u64) {
         }
     }
     for &of in &left {
+        let writer = devices[of].store.as_ref().unwrap();
+        let waiting = waits(writer, &devices[of].wrote);
         for &n in &left {
             let s = devices[n].store.as_ref().unwrap();
-            assert_eq!(read(s, of), devices[of].wrote, "seed {seed}: device {n} on {of}'s write; {log:?}");
+            // each device's last write is read by all, or else its writer
+            // holds it for the person and all read the same
+            let expected = if waiting { read(writer, of) } else { devices[of].wrote.clone() };
+            assert_eq!(read(s, of), expected, "seed {seed}: device {n} on {of}'s write; {log:?}");
         }
     }
 }

@@ -55,6 +55,8 @@ lists, model files, the Files tree, account logs.
 | A removed writer backdates or inflates to win | the cut-off is the remover's; an inflated number pins nothing | `sim`: `inflated_order` |
 | A box alters, replays, reorders or withholds | signatures, per-log hash chain, sealed names | `codec` and `sim` fault tests |
 | Two different batches under one number | the log stops counting at the fork until the access list names one | `sim`: `forked_log` |
+| A bad disk, or a write cut off | the journal is cut only at the unfinished end of a write; anything else that does not read, or a batch that does not open, refuses the store | `core/tests/journal.rs`, `store/tests/confirmed.rs` |
+| The app's folder comes back older, or two programs open it | one program holds the store; a sync compares this device's own log with each box and, where they differ, moves to a new log and brings the unsent changes | `store/tests/confirmed.rs`, `store/tests/histories.rs` |
 | A lying checkpoint | every writer recomputes it before agreeing, and a newcomer checks each signed agreement | `sim`: `lying_checkpoint`, `a_newcomer_takes_only_what_every_writer_agreed_to` |
 | Clean-up loses data | only batches under a settled checkpoint go | `proofs/model/Records`, `sim` |
 | A removed device, helped by a box, forges a change of who may write, or a checkpoint | a link counts only if a device still listed signed it or a later one; a checkpoint only from a writer not removed, or one set aside whose device is still listed | `net/tests/records.rs` |
@@ -255,6 +257,19 @@ after from them. A link a removed writer left unread is followed only if it
 can hurt no one; one that removes a writer still listed, read by nobody else
 before its author was removed, still blocks the chain (open). Limits on what
 a member may write are not built.
+
+**The device's files.** The proofs cover merging and what may be forgotten.
+They say nothing about files: what keeps a confirmed write on disk is tested,
+not proved. An entry of the journal carries a sum over its kind and length and
+another over all of it, so a bad length is never read as a short file. Only what
+an unfinished write leaves is cut: the start of an entry, or zeros. Anything
+else refuses the store, and the file is left as it is. So does a batch that
+opens under no key held. One program at a time holds a lock on the folder.
+Before a sync sends anything it compares the device's own log with each box's.
+A box holding other batches under it means an older copy of the folder, or a
+second one, wrote on: the log is closed at what the boxes hold, the device goes
+on with a new one, and the changes not yet sent are made again, or kept for the
+person where the same field was changed meanwhile.
 
 **What clean-up may delete on a box.** Batches go only once two listed devices
 agreed to the checkpoint over them, or the one that did is the only one listed,

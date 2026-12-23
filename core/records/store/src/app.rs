@@ -235,6 +235,16 @@ impl Indexes {
 
 type Loading = std::thread::JoinHandle<Result<Store, Error>>;
 
+/// A store still loading holds its lock: closing waits for it, so that it may
+/// be opened again at once
+impl Drop for Db {
+    fn drop(&mut self) {
+        if let Some(loading) = self.loading.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = loading.join();
+        }
+    }
+}
+
 /// A store as an app uses it. Opening shows the read copy kept on the device
 /// at once; the store itself loads meanwhile, and the first change waits for it.
 pub struct Db {
@@ -251,9 +261,11 @@ impl Db {
     /// Opens (or begins) the store kept in `dir`
     pub fn open(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<Db, Error> {
         let declared = indexes.0;
+        // first: nothing is read that another program is writing
+        let lock = crate::store::lock(dir)?;
         let kept = copy::read(dir, &keys, &declared);
         let (at, open_keys) = (dir.to_path_buf(), keys.clone());
-        let open = move || Store::open(&at, open_keys, accepts);
+        let open = move || Store::open_locked(&at, open_keys, accepts, lock);
         let (store, loading, log, view) = match kept {
             Some((log, view)) => (OnceLock::new(), Some(std::thread::spawn(open)), log, view),
             None => {
@@ -368,7 +380,10 @@ impl Db {
         let before = store.replica.applied().clone();
         let version = store.replica.access().version;
         let done = store.checkpoint(boxes);
+        let log = store.log();
         let touched = (store.replica.access().version == version).then(|| store.replica.changed_since(&before)).flatten();
+        let touched = if log == self.log { touched } else { None };
+        self.log = log;
         self.follow(touched, MOST_LAID)?;
         done
     }

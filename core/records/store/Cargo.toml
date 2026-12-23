@@ -12,5 +12,8 @@ commonty-storage = { path = "../../storage/store" }
 blake3 = "1"
 ed25519-dalek = "2"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [dev-dependencies]
 tempfile = "3"

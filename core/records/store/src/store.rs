@@ -7,7 +7,8 @@ use commonty_records::codec::{Reader, Writer};
 use commonty_records::replica::head_pages;
 use commonty_records::{Access, Op, Refused, Replica, LogId};
 use commonty_storage::boxes::PieceStore;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -23,6 +24,8 @@ pub enum Error {
     NoBox,
     /// the device cannot seal (no key)
     Keys,
+    /// another window or program of this device has the store open
+    InUse,
     /// a newer app has taken the table over: this one shows it read-only
     NewerApp,
 }
@@ -41,6 +44,7 @@ impl std::fmt::Display for Error {
             Error::Chain => write!(f, "who may write changed in a way this version does not know"),
             Error::NoBox => write!(f, "no box for records answered"),
             Error::Keys => write!(f, "this device cannot seal for the store"),
+            Error::InUse => write!(f, "another window or program has this open"),
             Error::NewerApp => write!(f, "a newer version of the app writes this: update to change it"),
         }
     }
@@ -81,6 +85,27 @@ pub struct Store {
     /// that a history runs the same twice
     #[doc(hidden)]
     pub logs: Option<Box<dyn FnMut() -> LogId + Send>>,
+    /// held while the store is open: one program writes a journal
+    _lock: File,
+}
+
+/// Takes the store in `dir` for this program, until the file is dropped
+pub(crate) fn lock(dir: &Path) -> Result<File, Error> {
+    std::fs::create_dir_all(dir)?;
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(dir.join("lock"))?;
+    #[cfg(unix)]
+    {
+        match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(file),
+            Err(e) if e == rustix::io::Errno::WOULDBLOCK => Err(Error::InUse),
+            Err(e) => Err(io::Error::from(e).into()),
+        }
+    }
+    // Windows fails at once on a lock another holds
+    #[cfg(windows)]
+    {
+        commonty_storage::boxes::exclusive_file_lock(file).map_err(|e| if e.raw_os_error() == Some(33) { Error::InUse } else { e.into() })
+    }
 }
 
 /// The writers as this device sees them: itself among them until the chain
@@ -128,7 +153,12 @@ fn new_log(dir: &Path) -> io::Result<LogId> {
 impl Store {
     /// Opens (or begins) the store kept in `dir`
     pub fn open(dir: &Path, keys: Keys, accepts: Accepts) -> Result<Store, Error> {
-        std::fs::create_dir_all(dir)?;
+        let lock = lock(dir)?;
+        Store::open_locked(dir, keys, accepts, lock)
+    }
+
+    /// [`Store::open`] once the caller holds [`lock`]
+    pub(crate) fn open_locked(dir: &Path, keys: Keys, accepts: Accepts, lock: File) -> Result<Store, Error> {
         let links_file = dir.join("access");
         let held = std::fs::read(&links_file).unwrap_or_default();
         let mut r = Reader(&held);
@@ -144,7 +174,7 @@ impl Store {
         let log = new_log(dir)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        Ok(Store { replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None })
+        Ok(Store { replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, _lock: lock })
     }
 
     pub fn log(&self) -> LogId {
@@ -193,7 +223,7 @@ impl Store {
     /// removed device can add nothing of its own. A device that holds no link
     /// yet also takes those of devices since removed, or an owner who lost
     /// every old device could not read the store.
-    fn read_chain(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+    pub(crate) fn read_chain(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
         let first = self.chain.length == 0;
         let mut ahead = self.chain.clone();
         let mut pending = Vec::new();
@@ -345,7 +375,10 @@ impl Store {
                 }
             }
         }
-        if self.set_aside_itself() {
+        if let Some(from) = self.forked(&able)? {
+            self.note_fork(from)?;
+        }
+        if self.set_aside_itself() || (self.fork().is_some() && (self.accepts)(&self.keys.device.public()) == Standing::Now) {
             self.rejoin(&able)?;
         }
         if self.chain.access.cut(&self.replica.log).is_none() {
@@ -383,6 +416,50 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// Where a box's copy of this device's own log is no longer the one held:
+    /// an older copy of the device's folder, or a second one, wrote on. The
+    /// first batch that differs
+    fn forked(&self, able: &[&dyn PieceStore]) -> Result<Option<u64>, Error> {
+        let log = self.replica.log;
+        let mine: BTreeMap<u64, &[u8]> = self.replica.batches().filter(|x| x.0 == log).map(|(_, n, bytes)| (n, bytes)).collect();
+        let sent = self.sent();
+        let mut from = None;
+        // with all it holds on a box already, a later copy only adds to it
+        if mine.keys().all(|n| *n < sent) {
+            return Ok(None);
+        }
+        for b in able {
+            let there: BTreeSet<u64> = names(*b, &self.keys.log_dir(&log))?.iter().filter_map(|n| n.rsplit('/').next()?.parse().ok()).collect();
+            // each batch names the one before it: the highest both have tells
+            // for all below, and a difference is followed down to its start
+            for n in there.iter().rev() {
+                let Some(held) = mine.get(n) else { continue };
+                if get(*b, &self.keys.batch_name(&log, *n))?.is_none_or(|theirs| theirs == *held) {
+                    break;
+                }
+                from = Some(from.map_or(*n, |f: u64| f.min(*n)));
+            }
+            // cleaned up already: the settled checkpoint says what it counted
+            if let Some((_, by, name)) = self.settled(*b)?.pop() {
+                let head = get(*b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes));
+                if head.is_some_and(|(plain, signer)| self.chain.signers.get(&by) == Some(&signer) && self.replica.own_differs(&plain, sent)) {
+                    from = Some(from.map_or(sent, |f: u64| f.min(sent)));
+                }
+            }
+        }
+        Ok(from)
+    }
+
+    /// How many of this log's batches are known to have reached a box
+    fn sent(&self) -> u64 {
+        let plain = self.read_local("sent");
+        let mut r = Reader(&plain);
+        match r.array::<16>() {
+            Some(log) if log == self.replica.log => r.varint().unwrap_or(0),
+            _ => 0,
+        }
     }
 
     pub(crate) fn pull(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
@@ -450,6 +527,23 @@ impl Store {
             for (name, bytes) in missing {
                 b.put(&name, &bytes)?;
             }
+        }
+        // a batch counts as sent once the box holds these very bytes: another
+        // copy of this device may have put its own under the name just now
+        let sent = self.sent();
+        let mut own = None;
+        for (log, n, bytes) in self.replica.batches().filter(|x| x.0 == self.replica.log && x.1 >= sent) {
+            if get(b, &self.keys.batch_name(&log, n))?.is_some_and(|there| there != bytes) {
+                // the next sync sees the fork and moves to a new log
+                break;
+            }
+            own = Some(n + 1);
+        }
+        if let Some(own) = own {
+            let mut w = Writer::default();
+            w.raw(&self.replica.log);
+            w.varint(own);
+            self.keep_local("sent", &w.0)?;
         }
         self.publish(b)
     }

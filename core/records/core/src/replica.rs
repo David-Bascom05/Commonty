@@ -83,26 +83,35 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
         let mut r = Replica { log, disk, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false };
         let journal = r.disk.read()?;
-        let (found, good) = entries(&journal);
-        for (kind, body) in found {
+        let read = entries(&journal);
+        // anything that does not open is said, never passed over: it may be
+        // the only copy of a confirmed write
+        let bad = |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_string());
+        if read.damaged {
+            return Err(bad("the journal is damaged"));
+        }
+        for (kind, body) in read.found {
             match kind {
                 E_BATCH => {
                     let mut b = Reader(body);
-                    if let (Some(log), Some(n)) = (b.array(), b.varint()) {
-                        r.hold(log, n, b.0);
+                    let (Some(log), Some(n)) = (b.array(), b.varint()) else { return Err(bad("a journal entry is not a batch")) };
+                    let under = n < count(&r.base.checkpoint.frontier, &log);
+                    let held = r.held.get(&(log, n)).is_some_and(|v| v.iter().any(|h| h.sealed == b.0));
+                    if !r.hold(log, n, b.0) && !under && !held {
+                        return Err(bad("a batch in the journal does not open: a key is missing, or it is damaged"));
                     }
                 }
                 E_BASE => {
                     // what the batches stand on: without it, nothing is shown as if whole
                     let base = r.seal.open_local(body).as_deref().and_then(read_base);
-                    r.base = base.ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "the journal's checkpoint does not open"))?;
+                    r.base = base.ok_or_else(|| bad("the journal's checkpoint does not open"))?;
                 }
                 E_CANDIDATE => r.candidate = r.seal.open_local(body).as_deref().and_then(Checkpoint::decode).map(|c| (c.id(), c)),
-                _ => {}
+                _ => return Err(bad("the journal holds what a newer version wrote")),
             }
         }
-        if good < journal.len() {
-            r.disk.replace(&journal[..good])?;
+        if read.good < journal.len() {
+            r.disk.replace(&journal[..read.good])?;
         }
         r.refold();
         Ok(r)
@@ -161,6 +170,30 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.ack = None;
         self.rewrite_journal();
         self.refold();
+    }
+
+    /// Whether a box's settled checkpoint counted other batches of this
+    /// device's own log than the ones held: the first `sent` of them are known
+    /// to be on a box, the rest were never sent
+    pub fn own_differs(&self, head: &[u8], sent: u64) -> bool {
+        let Some((cp, _)) = read_acks(head).and_then(|(_, manifest)| Checkpoint::decode_manifest(manifest)) else { return false };
+        let Some(theirs) = cp.frontier.get(&self.log).filter(|h| h.count > 0) else { return false };
+        match self.held.get(&(self.log, theirs.count - 1)) {
+            Some(mine) => mine.iter().all(|h| h.hash != theirs.last),
+            // it counts past the end of what is here, over numbers not yet sent
+            None => sent < theirs.count && self.held.range((self.log, sent)..(self.log, theirs.count)).next().is_some(),
+        }
+    }
+
+    /// What this log had added to a counter before its batch `before`
+    fn own_total(&self, op: &Op, before: u64) -> u64 {
+        let same = |o: &&Op| o.kind == Kind::Counter && o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member;
+        let held = self.held.range((self.log, 0)..(self.log, before)).rev().find_map(|(_, v)| v.first()?.batch.ops.iter().rev().find(same)?.value.clone());
+        let folded = || {
+            let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
+            self.base.checkpoint.cells()?.shown(&key).map(|v| v.bytes.clone())
+        };
+        held.or_else(folded).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
     }
 
     /// What this device settled under an earlier log of its own, when it joins
@@ -627,15 +660,22 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let (mut safe, mut unsure) = (Vec::new(), Vec::new());
         for (n, h) in own() {
             // everything there now was seen when this was written
-            let seen = |v: &Vec<crate::state::Value>| v.iter().all(|v| v.at.n < h.batch.saw(&v.at.log) || (v.at.log == self.log && v.at.n <= n));
+            // its own counts only before `from`, or as these changes made it:
+            // past there a copy of this device may have written
+            let seen = |v: &Vec<crate::state::Value>| v.iter().all(|v| v.at.n < h.batch.saw(&v.at.log) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.batch.num == v.num))))));
             for op in &h.batch.ops {
+                let mut op = op.clone();
+                if op.kind == Kind::Counter {
+                    let total = op.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);
+                    op.value = Some(total.saturating_sub(self.own_total(&op, from)).to_le_bytes().to_vec());
+                }
                 let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
                 let exists = now.record(&op.table, &op.record).next().is_some() || created.contains(&(op.table.as_str(), op.record));
                 let deleted_unseen = now.record(&op.table, &op.record).any(|(k, v)| &*k.field == DELETED && !seen(v));
                 if exists && !deleted_unseen && now.map.get(&key).is_none_or(seen) {
-                    safe.push(op.clone());
+                    safe.push(op);
                 } else {
-                    unsure.push(op.clone());
+                    unsure.push(op);
                 }
             }
         }

@@ -8947,6 +8947,12 @@ rec {
             name = "ed25519-dalek";
             packageId = "ed25519-dalek 2.2.0";
           }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            target = { target, features }: (target."unix" or false);
+            features = [ "fs" ];
+          }
         ];
         devDependencies = [
           {

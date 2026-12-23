@@ -31,12 +31,12 @@ pub struct Unsent {
 type Heard = BTreeMap<LogId, (u64, u64)>;
 
 impl Store {
-    fn read_local(&self, file: &str) -> Vec<u8> {
+    pub(crate) fn read_local(&self, file: &str) -> Vec<u8> {
         let held = std::fs::read(self.dir.join(file)).unwrap_or_default();
         self.keys.open_local(&held).unwrap_or_default()
     }
 
-    fn keep_local(&self, file: &str, plain: &[u8]) -> Result<(), Error> {
+    pub(crate) fn keep_local(&self, file: &str, plain: &[u8]) -> Result<(), Error> {
         atomic_write(&self.dir, file, &self.keys.seal_local(plain), None)?;
         Ok(())
     }
@@ -127,12 +127,31 @@ impl Store {
         self.chain.aside.contains(&self.replica.log) && (self.accepts)(&self.keys.device.public()) == crate::store::Standing::Now
     }
 
-    /// Joins again with a new log. Nothing is switched until all of it is
+    /// The first batch of this log that a box holds differently, noted until
+    /// the device has moved to a new log
+    pub(crate) fn fork(&self) -> Option<u64> {
+        let plain = self.read_local("fork");
+        let mut r = Reader(&plain);
+        let log: LogId = r.array()?;
+        r.varint().filter(|_| log == self.replica.log)
+    }
+
+    pub(crate) fn note_fork(&self, from: u64) -> Result<(), Error> {
+        let mut w = Writer::default();
+        w.raw(&self.replica.log);
+        w.varint(self.fork().map_or(from, |f| f.min(from)));
+        self.keep_local("fork", &w.0)
+    }
+
+    /// Joins again with a new log: this one was set aside, or is no longer
+    /// what a box holds under its name. Nothing is switched until all of it is
     /// written: a failure leaves the old log, and the next sync begins again
     /// with the same new one.
     pub(crate) fn rejoin(&mut self, able: &[&dyn PieceStore]) -> Result<(), Error> {
         let Some(&first) = able.first() else { return Err(Error::NoBox) };
-        let Some((cut, _)) = self.chain.access.cut(&self.replica.log) else { return Ok(()) };
+        let cut = self.chain.access.cut(&self.replica.log).map(|c| c.0);
+        // what counts of this log as this device holds it
+        let Some(from) = [cut, self.fork()].into_iter().flatten().min() else { return Ok(()) };
         let log: LogId = match self.read_local("next").try_into() {
             Ok(log) => log,
             Err(_) => {
@@ -149,7 +168,7 @@ impl Store {
         let _ = std::fs::remove_file(&path);
         let fresh = Replica::open(log, Journal::new(path)?, self.keys.clone(), own(&self.chain, log))?;
         let old = std::mem::replace(&mut self.replica, fresh);
-        match self.carry_over(&old, cut, first, able) {
+        match self.carry_over(&old, from, first, able) {
             Ok(()) => {}
             Err(e) => {
                 self.replica = old;
@@ -160,18 +179,31 @@ impl Store {
         atomic_write(&self.dir, "log", &log, None)?;
         let _ = std::fs::remove_file(journal_path(&self.dir, &old.log));
         let _ = std::fs::remove_file(self.dir.join("next"));
+        let _ = std::fs::remove_file(self.dir.join("fork"));
         Ok(())
     }
 
-    fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, cut: u64, first: &dyn PieceStore, able: &[&dyn PieceStore]) -> Result<(), Error> {
+    fn carry_over(&mut self, old: &Replica<Journal, crate::seal::Keys>, from: u64, first: &dyn PieceStore, able: &[&dyn PieceStore]) -> Result<(), Error> {
         self.replica.take_over(old);
+        // a forked log is closed at what the boxes hold of it
+        for _ in 0..64 {
+            self.read_chain(first)?;
+            if self.chain.access.cut(&old.log).is_some() || !self.chain.signers.contains_key(&old.log) {
+                break;
+            }
+            for b in able {
+                self.pull(*b)?;
+            }
+            let head = self.replica.applied().get(&old.log).copied().unwrap_or_default();
+            self.append(first, crate::chain::Change::SetAside { log: old.log, count: head.count, last: head.last })?;
+        }
         self.admit(first)?;
         for b in able {
             self.pull(*b)?;
         }
         // what it holds that counts is not lost with its log
         for (log, n, sealed) in old.batches() {
-            if n < self.chain.access.upto(&log) {
+            if n < self.chain.access.upto(&log) && !(log == old.log && n >= from) {
                 first.put(&self.keys.batch_name(&log, n), sealed).or_else(|e| match first.exists(&self.keys.batch_name(&log, n)) {
                     Ok(true) => Ok(()),
                     _ => Err(e),
@@ -179,17 +211,12 @@ impl Store {
                 self.replica.receive(log, n, sealed);
             }
         }
-        let (safe, mut unsure) = old.unsent(cut, &self.replica);
+        let (safe, mut unsure) = old.unsent(from, &self.replica);
         let mut again = Vec::new();
         for mut op in safe {
             if op.kind == Kind::Counter {
-                // the old log's total, less what of it still counts
-                let total = |b: &[u8]| b.try_into().map_or(0, u64::from_le_bytes);
-                let key = self.replica.cells().record(&op.table, &op.record).find(|(k, _)| *k.field == *op.field && k.member == op.member);
-                let counted = key.and_then(|(k, _)| self.replica.cells().shown(k)).map_or(0, |v| total(&v.bytes));
-                let more = total(op.value.as_deref().unwrap_or_default()).saturating_sub(counted);
+                // what was added, under the new log's own count
                 op.member = self.replica.log.to_vec();
-                op.value = Some(more.to_le_bytes().to_vec());
             }
             // the last change to a cell is the change
             again.retain(|o: &Op| !(o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member));

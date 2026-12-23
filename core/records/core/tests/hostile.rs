@@ -82,8 +82,8 @@ fn decode_all(bytes: &[u8]) {
     let mut cells = Cells::default();
     let _ = read_page(bytes, &mut cells);
     assert!(cells.map.len() <= bytes.len());
-    let (found, good) = entries(bytes);
-    assert!(good <= bytes.len() && found.len() <= bytes.len());
+    let read = entries(bytes);
+    assert!(read.good <= bytes.len() && read.found.len() <= bytes.len());
 }
 
 #[test]

@@ -258,6 +258,7 @@ fn a_removed_device_and_a_box_cannot_change_who_may_write_or_what_was_agreed() {
     let link = chain.next(Change::Remove { log: a.log(), count: 0, last: [0; 32] });
     let name = forger.link_name(link.number);
     space.put(&name, &forger.seal_as(&name, &link.encode()).unwrap()).unwrap();
+    drop(a);
     let mut a = w.open("a", World::keys(11), &[12]);
     let length = a.chain().length;
     a.sync(&w.all()).unwrap();
