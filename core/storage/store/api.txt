@@ -224,12 +224,15 @@ crate::boxes: impl DirStore :: pub fn with_faults(mut self, faults: Arc<Faults>)
 crate::boxes: impl DirStore :: pub fn with_receipt_custodian(mut self, socket: PathBuf) -> Self
 crate::boxes: impl DirStore :: pub fn with_retention_policy(mut self, policy: crate::time_evidence::Policy) -> io::Result<DirStore>
 crate::boxes: impl DirStore :: pub fn with_shared_trust(mut self, trust: crate::shared_recovery::SharedTrust) -> Self
+crate::boxes: impl Drop for MemStore
 crate::boxes: impl Faults
 crate::boxes: impl Faults :: pub fn crash_after(&self, steps: u64)
 crate::boxes: impl Faults :: pub fn crashed(&self) -> bool
 crate::boxes: impl Faults :: pub fn disarm(&self)
 crate::boxes: impl Faults :: pub fn step(&self) -> io::Result<()>
 crate::boxes: impl MemStore
+crate::boxes: impl MemStore :: pub fn disk(&self) -> Option<PathBuf>
+crate::boxes: impl MemStore :: pub fn modelled(capacity: u64) -> MemStore
 crate::boxes: impl MemStore :: pub fn new(capacity: u64) -> MemStore
 crate::boxes: impl MemStore :: pub fn retaining(capacity: u64) -> MemStore
 crate::boxes: impl MemStore :: pub fn tamper(&self, name: &str, at: usize) -> bool
@@ -240,6 +243,7 @@ crate::boxes: impl MemoryRetention
 crate::boxes: impl PieceStore for DirStore
 crate::boxes: impl PieceStore for MemStore
 crate::boxes: impl PieceStore for Scoped
+crate::boxes: impl RealAuthority
 crate::boxes: impl Scoped
 crate::boxes: impl Scoped :: pub fn new(inner: Arc<dyn PieceStore>, owner: &[u8; 32]) -> Scoped
 crate::boxes: impl std::error::Error for Absent

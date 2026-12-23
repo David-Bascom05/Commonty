@@ -1157,6 +1157,11 @@ impl MemStore {
         s.retention.lock().unwrap_or_else(|e| e.into_inner()).enabled = true;
         s
     }
+    /// The folder a real authority's box keeps its store in, for the tools
+    /// that read a disk; none for the model.
+    pub fn disk(&self) -> Option<PathBuf> {
+        self.real().map(|r| r.root().to_path_buf())
+    }
     fn real(&self) -> Option<Arc<DirStore>> {
         self.real.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.store.clone())
     }
