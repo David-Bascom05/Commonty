@@ -318,6 +318,19 @@ class App(unittest.TestCase):
     def setUp(self):
         self.jobs = jobs((WORKFLOWS / "app.yml").read_text())
 
+    def test_the_tested_builds_unify_features_and_the_shipped_ones_do_not(self):
+        for job in ("linux", "walk", "platforms", "platforms-lint", "android"):
+            body = self.jobs[job]
+            self.assertIn("uses: ./.github/actions/cargo-unify", body, job)
+            # before the cache, whose key names the cargo that built it
+            self.assertLess(body.index("actions/cargo-unify"), body.index("actions/cargo-cache"), job)
+        self.assertNotIn("cargo-unify", self.jobs["bundle"])
+        action = (GITHUB / "actions" / "cargo-unify" / "action.yml").read_text()
+        self.assertRegex(action, r"NIGHTLY: nightly-\d{4}-\d\d-\d\d\n")
+        # these would change what rustc and build scripts see
+        for switch in ("RUSTC_BOOTSTRAP", "RUSTUP_TOOLCHAIN", "rustup default", "rustup override"):
+            self.assertNotIn(switch, action)
+
     def test_every_tested_system_starts_at_once(self):
         for job in ("linux", "walk", "android", "platforms-lint"):
             self.assertRegex(self.jobs[job], r"\n    needs: changes\n", job)

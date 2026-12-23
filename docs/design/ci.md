@@ -1339,11 +1339,19 @@ another build of every crate above the first that differs. So the device's
 recovery tests, run by themselves against a software TPM, name the same
 packages and filter (`--lib e2e_recovery`).
 
-A lock file change that only adds or moves crates costs those crates and
-what is built on them. One that turns a new feature on in a crate low down
-(`zeroize`, `serde_json`, `chacha20`) costs everything built on it, once for
-each set of features the job builds (clippy, the app, the tests), until
-main's cache holds it: cargo has no other way.
+A feature turned on in a crate low down (`zeroize`, `serde_json`, `chacha20`)
+would rebuild everything built on it. So the app's tested jobs take every
+outside crate's features from the whole workspace, whatever they select
+(`.github/actions/cargo-unify`: Cargo's `feature-unification = workspace`).
+Cargo has this on nightly only: a pinned nightly cargo drives the job's
+stable rustc, which is also what build scripts and crates that probe for
+nightly see. What ships is built by stable cargo alone, with each package's
+own features.
+
+Measured on four cores (2026-12-23), batch 5 built over `main`'s build: 6 min
+20 s and 248 outside crates, against 10 min 10 s and 395. A build of `main`
+from nothing compiles 786 crates against 783. Much of the 248 is new: host
+copies (build scripts, procedural macros) with features of their own.
 
 `cargo test` runs one test binary after another, and most of a binary's time
 is waiting. Linux's unit tests go through `.github/test-run.py`: cargo builds
