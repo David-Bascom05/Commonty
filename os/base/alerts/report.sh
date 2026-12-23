@@ -93,12 +93,15 @@ alone() {
 }
 
 # The piece server's last repair round: stripes that cannot be rebuilt until
-# boxes return, and missing pieces with nowhere to go
+# boxes return, missing pieces with nowhere to go, and repair that is behind
+# because only the relay reaches a box
 storage() {
-  local line stuck room
+  local line stuck room behind
   line=$(journalctl -u commonty-storage.service -o cat --since -1h | grep '^repair: ' | tail -n1) || true
   stuck=$(sed -n 's/.* stuck \([0-9]*\).*/\1/p' <<<"$line")
   room=$(sed -n 's/.* no room \([0-9]*\).*/\1/p' <<<"$line")
+  # not while boxes that reach each other rebuild: that is soon done
+  behind=$(sed -n 's/.*, behind: \(.*only the relay.*\)/\1/p' <<<"$line")
   local wrong=
   # never well while it is the only copy: the open check is mailed again each day
   if alone; then
@@ -106,6 +109,7 @@ storage() {
   fi
   [ "${stuck:-0}" = 0 ] || wrong+="$stuck stripe(s) cannot be rebuilt until boxes return; "
   [ "${room:-0}" = 0 ] || wrong+="$room missing piece(s) have nowhere to go: too few boxes, homes or room; "
+  [ -z "$behind" ] || wrong+="$behind; "
   if [ -z "$wrong" ]; then check storage true; else check storage false "$wrong"; fi
 }
 
@@ -149,12 +153,21 @@ checks() {
     left+="${file##*/left-} "
   done
 
+  # why a data disk that came back is still out (os/base/disks/back.sh)
+  local held=
+  for file in /var/lib/commonty/disk-back/*.note; do
+    [ -e "$file" ] || continue
+    held+="$(cat "$file"); "
+  done
+
   local missing=
   for pool in $POOLS; do
     zpool list "$pool" >/dev/null 2>&1 || missing+="$pool "
   done
   if [ -n "$left" ]; then
     check disks false "not under the box's key: $left(not there when it enrolled; until the box has seen it, each opens with /boot/commonty/unlock/recovery-<pool>.age)"
+  elif [ -n "$held" ]; then
+    check disks false "$held"
   elif [ -n "$missing" ]; then
     check disks false "pool(s) not here, the disk failed or is gone: $missing(the box runs without them; storage repairs their pieces elsewhere)"
   elif [ "$(zpool status -x 2>&1)" = "all pools are healthy" ]; then
