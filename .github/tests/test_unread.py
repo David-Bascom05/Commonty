@@ -26,7 +26,6 @@ STILL = {
     "app/org/src/org.rs": 2,
     "app/tauri/src/drive/bookmarks.rs": 2,
     "core/accounts/client/src/tokens.rs": 1,
-    "core/accounts/client/src/users.rs": 2,
     "core/accounts/keys/src/content_recovery.rs": 1,
     "core/compute/box/src/games.rs": 1,
     "core/control/agent/src/feed.rs": 2,
