@@ -102,6 +102,9 @@ pub struct Device {
     settings_copy: Mutex<Settings>,
     // the client is back from the network (`with_client_away`)
     back: std::sync::Condvar,
+    // the waits begun for a sync under way, for the test of it
+    #[cfg(test)]
+    queued: std::sync::atomic::AtomicUsize,
     /// the live change feed: signals from the box followed (feed.rs)
     pub feed: crate::feed::Feed,
     /// sends what was saved here (send.rs)
@@ -216,6 +219,8 @@ impl Device {
             seen_session: seen.clone(),
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
+            #[cfg(test)]
+            queued: Default::default(),
             feed: Default::default(),
             sender: Default::default(),
             homes_short: Default::default(),
@@ -521,12 +526,20 @@ impl Device {
     /// wait for it, and it goes back unless the app locked meanwhile (then
     /// it is dropped, with its keys). None when there was no client to take
     pub fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
+        self.client_away(false, f)
+    }
+
+    // `wait`: another sync that has the client is waited for too, for a
+    // caller whose news that sync may have read the boxes too early to see
+    fn client_away<T>(&self, wait: bool, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
         let mut client = {
             let mut inner = self.inner();
             // a call that borrowed it gives it back soon, and changes waiting
             // since the last step go first; a sync under way is this sync
-            // already
-            while inner.lent || (inner.writers > 0 && !inner.away) {
+            // already, unless it is to be waited for
+            while inner.lent || (inner.writers > 0 && !inner.away) || (wait && inner.away) {
+                #[cfg(test)]
+                self.queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
             }
             if inner.away || !inner.lock.is_unlocked() {
@@ -628,8 +641,12 @@ impl Device {
     /// the catalogs taken in, then saved and told, then the rest; None when
     /// there was no client to take
     pub(crate) fn sync_steps(&self) -> Option<Result<(), String>> {
+        self.steps(false)
+    }
+
+    fn steps(&self, wait: bool) -> Option<Result<(), String>> {
         let before = self.read_copy().ok();
-        let out = self.sync_steps_inner();
+        let out = self.sync_steps_inner(wait);
         if let (Some(before), Ok(after)) = (before, self.read_copy()) {
             self.refreshed(&before, after);
         }
@@ -662,11 +679,11 @@ impl Device {
         });
     }
 
-    fn sync_steps_inner(&self) -> Option<Result<(), String>> {
+    fn sync_steps_inner(&self, wait: bool) -> Option<Result<(), String>> {
         self.net.probe();
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
         self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
-        let took = self.with_client_away(|client| {
+        let took = self.client_away(wait, |client| {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
             }
@@ -674,13 +691,13 @@ impl Device {
         })?;
         match took {
             Ok(t) => {
-                if let Some(Err(e)) = self.with_client_away(|client| client.sync_finish(t)) {
+                if let Some(Err(e)) = self.client_away(wait, |client| client.sync_finish(t)) {
                     eprintln!("sync: {e}");
                 }
             }
             Err(e) => eprintln!("sync: {e}"),
         }
-        self.with_client_away(|client| self.after_sync(client))
+        self.client_away(wait, |client| self.after_sync(client))
     }
 
     /// A sync now, outside the timer: what a service that just saved asks so
@@ -836,21 +853,22 @@ impl Device {
     /// is saved and told to the boxes (`Client::sync_take`), so the window
     /// draws it without waiting for the disk
     pub fn sync_on_signal(&self, p: &crate::feed::Pending, taken: &dyn Fn()) -> bool {
-        if !p.any() || !self.is_unlocked_now() {
+        // unlocked, the client here or out on a sync
+        if !p.any() || self.session().is_none() {
             return false;
         }
         // a signal of shared spaces only leaves this account's own alone
         let own = p.gap || p.topics.iter().any(|t| *t != commonty_feed::Topic::Shared as u8) || p.shared.is_empty();
         if own {
             let before = self.read_copy().ok();
-            let Some(took) = commonty_storage_net::relay_budget::background(|| self.with_client_away(|client| client.sync_take())) else {
+            let Some(took) = commonty_storage_net::relay_budget::background(|| self.client_away(true, |client| client.sync_take())) else {
                 return false;
             };
             match took {
                 Ok(t) => {
                     taken();
                     // what changed read by plans from here on (plans.rs)
-                    let finished = self.with_client_away(|client| {
+                    let finished = self.client_away(true, |client| {
                         let r = client.sync_finish(t);
                         crate::plans::renew(self, client);
                         r
@@ -880,7 +898,7 @@ impl Device {
         // the account moved: everything a full sync does; a device the
         // account dropped locks at once
         if p.has(commonty_feed::Topic::Account) {
-            if let Some(Err(e)) = self.sync_steps() {
+            if let Some(Err(e)) = self.steps(true) {
                 eprintln!("{e}");
                 self.lock(Why::Asked);
             }
@@ -1929,6 +1947,26 @@ mod tests {
         });
         out.wait();
         (t, back)
+    }
+
+    // A sync under way may have read the boxes before what the signal tells of
+    #[test]
+    fn a_signal_during_a_sync_is_taken_once_it_is_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        d.content_ok.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (sync, back) = away_until(&d);
+        let told = d.clone();
+        let signal = std::thread::spawn(move || told.sync_on_signal(&crate::feed::Pending { gap: true, ..Default::default() }, &|| {}));
+        // until it waits for the client, or has given up without
+        while d.queued.load(std::sync::atomic::Ordering::SeqCst) == 0 && !signal.is_finished() {
+            std::thread::yield_now();
+        }
+        back.wait();
+        sync.join().unwrap();
+        assert!(signal.join().unwrap(), "the signal was dropped");
     }
 
     // storage.md, Reading on the device: reads never wait on a sync. With
