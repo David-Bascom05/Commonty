@@ -536,7 +536,7 @@ public demo account is meant to be another kind of the same mechanism.
   log (the Worker, devices, boxes, the controller) checks the signature
   against fleet.json's admin keys (the keys every reader already trusts for
   the log's first invite), the serial against the last, and the rules below,
-  on its own replay (`core/accounts/worker/src/declared.rs`). Every admin key
+  on its own replay (`core/accounts/wire/src/declared.rs`). Every admin key
   must be a release key (the `fleet-keys` check; today both lists are the
   same two keys), and `declare` signs only with a key in both.
 - The key is an invite's key: `declare` makes an invite code and writes it to
@@ -652,7 +652,7 @@ one, so the app and boxes that know it go out before the first is published.
 ## Closing an account
 
 Decided with David 2026-12-19 (for the privacy policy); built
-(`core/accounts/worker/src/closing.rs`, `core/storage/net/src/closed.rs`,
+(`core/accounts/wire/src/closing.rs`, `core/storage/net/src/closed.rs`,
 the app's Settings, Account).
 
 - The owner closes the account in the app: Settings, Account, Close
@@ -935,6 +935,13 @@ Built:
   holds, the first invite by admin key, the join mailbox,
   OPAQUE passwords with the guess lock, and the outbox of invite and
   new-way emails for the mail side (`core/accounts/NOTES.md`).
+- What everything else shares with that Worker is its own crate
+  (`core/accounts/wire`: the signed requests and their bytes, the log's
+  replay, access records, the answers' shapes). The server is depended on only
+  by what runs it: its own build and `commonty-users-local`
+  (`core/accounts/local`, with the in-process test transport), so a change to
+  it rebuilds no client, box or CI machine
+  (`.github/tests/test_server_crate.py`).
 - Clients check the whole log (`core/accounts/client`), and take the fleet's
   key only from fleet.json or the admin.
 - "This box is mine" (`core/storage/store/src/mine.rs`, the storage Worker's

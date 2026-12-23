@@ -7,13 +7,13 @@
 // is sent only what makes up its own networks; and the records travel device
 // to box, box to box and box to device over the feed itself.
 
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::Users;
 use commonty_accounts_core::access::Kind as AccessKind;
 use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_guests::{Grant, Guests};
 use commonty_accounts_worker::service::Service as Worker;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use commonty_feed::follow::Space;
 use commonty_feed::{Event, Follower, FollowerConfig, Gate, Hub, ALPN as FEED};
 use commonty_network::book::{self, Placement};
@@ -419,7 +419,7 @@ fn the_controllers_placements_are_taken_as_it_signs_them() {
 // gus is on the server's network exactly while his grant stands.
 #[test]
 fn the_users_workers_ledger_puts_a_guest_on_a_server_and_takes_him_off() {
-    use commonty_accounts_worker::guestbook::Act as G;
+    use commonty_accounts_wire::guestbook::Act as G;
     let w = World::new();
     let k = w.keeper();
     k.take(&w.all(), now());
@@ -920,9 +920,9 @@ fn the_log_counts_only_up_to_a_head_the_worker_signed() {
     restamped[cut].at += 7 * 86_400;
     let owner = w.signers.owner;
     let r = &restamped[cut];
-    let kind = commonty_accounts_worker::wire::Kind::from_path(&r.signed.action).unwrap();
-    let p = commonty_accounts_worker::wire::to_entry(&owner, kind, &r.signed, r.at).unwrap();
-    let again = commonty_accounts_worker::wire::chain(&h, cut as u64, r.at, &commonty_accounts_worker::wire::signed_bytes(&owner, &p.act, &p.by), &p.sig.bytes());
+    let kind = commonty_accounts_wire::wire::Kind::from_path(&r.signed.action).unwrap();
+    let p = commonty_accounts_wire::wire::to_entry(&owner, kind, &r.signed, r.at).unwrap();
+    let again = commonty_accounts_wire::wire::chain(&h, cut as u64, r.at, &commonty_accounts_wire::wire::signed_bytes(&owner, &p.act, &p.by), &p.sig.bytes());
     restamped[cut].hash = hex::encode(again);
     fresh.take(&kept::log_pages(&restamped), now());
     fresh.take(&[Rec::Head { head: head.clone() }.encode()], now());
@@ -934,7 +934,7 @@ fn the_log_counts_only_up_to_a_head_the_worker_signed() {
     // two signed heads at one count: the Worker's second history, kept as
     // proof; nothing more is taken
     let names = key(NAMES);
-    let other = commonty_accounts_worker::wire::SignedHead::sign(&owner, &names, head.count, &[9; 32], head.at);
+    let other = commonty_accounts_wire::wire::SignedHead::sign(&owner, &names, head.count, &[9; 32], head.at);
     assert_eq!(k.take(&[Rec::Head { head: other }.encode()], now()).1, vec![Refused::Forged]);
     assert!(k.forked().unwrap().contains("two heads"));
     assert_eq!(k.take(&w.log(), now()).1.iter().filter(|r| **r == Refused::Forged).count(), w.log().len());

@@ -12,8 +12,8 @@ use commonty_accounts::codes::{guest_key, guest_link, guest_seed, new_secret, pa
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_guests as rules;
-use commonty_accounts_worker::guestbook::Act;
-use commonty_accounts_worker::wire::Act as Step;
+use commonty_accounts_wire::guestbook::Act;
+use commonty_accounts_wire::wire::Act as Step;
 use commonty_network::book::Records;
 use commonty_storage::keys::DeviceKey;
 use serde_json::{json, Value};
@@ -160,7 +160,7 @@ impl GuestsExt for Device {
 
     // a name the shown state lacks (a guest who signed up since) is read afresh, once
     fn username_of(&self, k: &Key) -> Option<String> {
-        let find = |st: &commonty_accounts_worker::service::State| st.names.accounts.iter().find(|a| &a.key == k).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned());
+        let find = |st: &commonty_accounts_wire::state::State| st.names.accounts.iter().find(|a| &a.key == k).map(|a| String::from_utf8_lossy(a.name.bytes()).into_owned());
         find(&self.users().ok()?.display_state().0).or_else(|| find(&self.fresh_state().ok()?))
     }
 

@@ -7,7 +7,7 @@
 //! against its SHA-256 on the way out.
 use crate::digest;
 use commonty_control_worker::jobs::ObjectRef;
-use commonty_storage::boxes::PieceStore;
+use commonty_storage_pieces::PieceStore;
 
 pub const BASE: &str = "ci/objects/";
 pub const PART: usize = 16 << 20;

@@ -293,8 +293,8 @@ crate::feed: impl Pending
 crate::feed: impl Pending :: pub fn any(&self) -> bool
 crate::feed: impl Pending :: pub fn has(&self, t: Topic) -> bool
 crate::feed: impl Pending :: pub fn services(&self) -> Vec<&'static str>
-crate::feed: pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace>
-crate::feed: pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String
+crate::feed: pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_wire::content::Namespace>
+crate::feed: pub fn shared_prefix(n: &commonty_accounts_wire::content::Namespace) -> String
 crate::feed: pub fn space_id(prefix: &str) -> [u8; 32]
 crate::gitlocal: pub fn local(dir: &Path, username: &str) -> Local
 crate::gitlocal: pub fn site() -> String
@@ -415,7 +415,7 @@ crate::privnet: impl Privnet :: pub fn held(&self) -> Option<Arc<Keeper>>
 crate::privnet: impl Privnet :: pub fn keeper(&self, dir: &Path, signers: Option<Signers>) -> Option<Arc<Keeper>>
 crate::privnet: impl Privnet :: pub fn ledger_due(&self) -> bool
 crate::privnet: impl Privnet :: pub fn ledger_tried(&self)
-crate::privnet: impl Privnet :: pub fn offered(&self, log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>>
+crate::privnet: impl Privnet :: pub fn offered(&self, log: &[commonty_accounts_wire::wire::Record], head: Option<commonty_accounts_wire::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_wire::orgs::Stored>)]) -> Vec<Vec<u8>>
 crate::privnet: impl Privnet :: pub fn reach(&self, name: &str) -> Option<(Arc<Stack>, std::net::IpAddr)>
 crate::privnet: impl Privnet :: pub fn run(&self, router: Option<(Arc<Router>, tokio::runtime::Handle, usize)>)
 crate::privnet: impl Privnet :: pub fn set_invites(&self, rec: Vec<u8>)

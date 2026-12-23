@@ -132,9 +132,9 @@ pub fn ssh_key(dir: &Path) -> (PathBuf, String) {
 // `commonty account first-invite`: the admin key signs an invite for the fleet's key
 pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key) {
     let st = u.state().unwrap();
-    let act = commonty_accounts_worker::wire::Act::Names(commonty_accounts_core::log::Entry { signer: u.owner(), seq: commonty_accounts::Users::next_names_seq(&st, &u.owner()), action: commonty_accounts_core::log::Action::Invite(invitee), at: 0 });
+    let act = commonty_accounts_wire::wire::Act::Names(commonty_accounts_core::log::Entry { signer: u.owner(), seq: commonty_accounts::Users::next_names_seq(&st, &u.owner()), action: commonty_accounts_core::log::Action::Invite(invitee), at: 0 });
     let mut sign = Command::new("ssh-keygen")
-        .args(["-Y", "sign", "-q", "-n", commonty_accounts_worker::wire::SSH_NAMESPACE, "-f"])
+        .args(["-Y", "sign", "-q", "-n", commonty_accounts_wire::wire::SSH_NAMESPACE, "-f"])
         .arg(admin)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())

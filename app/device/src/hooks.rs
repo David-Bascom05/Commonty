@@ -3,7 +3,7 @@
 //! and what it must hear of. The app registers every one before the window
 //! starts (commonty-app's services.rs); a service's own tests register it
 use crate::device::Device;
-use commonty_accounts_worker::content::Namespace;
+use commonty_accounts_wire::content::Namespace;
 use commonty_storage::client::Client;
 use std::path::Path;
 use std::sync::RwLock;

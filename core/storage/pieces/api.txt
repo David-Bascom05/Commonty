@@ -1,0 +1,47 @@
+# commonty-storage-pieces: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ListRef
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ListRef :: pub chunks: Vec<MetadataChunk>
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ListRef :: pub count: u64
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct MetadataChunk
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct MetadataChunk :: pub digest: [u8; 32]
+crate: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct MetadataChunk :: pub len: u32
+crate: #[derive(Debug)] pub struct Absent(pub String)
+crate: impl KeySigner for SigningKey
+crate: impl MetadataChunk
+crate: impl MetadataChunk :: pub fn name(&self) -> String
+crate: impl std::error::Error for Absent
+crate: impl std::fmt::Display for Absent
+crate: pub const METADATA_PREFIX: &str
+crate: pub fn absent(name: &str) -> io::Error
+crate: pub fn says_absent(e: &io::Error) -> bool
+crate: pub trait KeySigner: Send + Sync
+crate: pub trait KeySigner: Send + Sync :: fn public(&self) -> Key
+crate: pub trait KeySigner: Send + Sync :: fn sign(&self, message: &[u8]) -> [u8; 64]
+crate: pub trait PieceStore: Send + Sync
+crate: pub trait PieceStore: Send + Sync :: fn admit_recovery_certificate(&self, _name: &str, _bytes: &[u8]) -> io::Result<()>
+crate: pub trait PieceStore: Send + Sync :: fn authority_key(&self) -> io::Result<[u8; 32]>
+crate: pub trait PieceStore: Send + Sync :: fn authorize_shared(&self, _namespace: &str, _commit: [u8; 32], _authorization: &[u8]) -> io::Result<()>
+crate: pub trait PieceStore: Send + Sync :: fn capacity_grant(&self, _namespace: &str) -> io::Result<u64>
+crate: pub trait PieceStore: Send + Sync :: fn charged_usage(&self, _namespace: &str) -> io::Result<u64>
+crate: pub trait PieceStore: Send + Sync :: fn commit_recovery(&self, _name: &str, _bytes: &[u8], _dependencies: &[(String, [u8; 32])]) -> io::Result<()>
+crate: pub trait PieceStore: Send + Sync :: fn commit_recovery_listed(&self, _name: &str, _bytes: &[u8], _list: &ListRef) -> io::Result<()>
+crate: pub trait PieceStore: Send + Sync :: fn delete(&self, name: &str) -> io::Result<()>
+crate: pub trait PieceStore: Send + Sync :: fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>>
+crate: pub trait PieceStore: Send + Sync :: fn exists(&self, name: &str) -> io::Result<bool>
+crate: pub trait PieceStore: Send + Sync :: fn free(&self) -> io::Result<u64>
+crate: pub trait PieceStore: Send + Sync :: fn get(&self, name: &str) -> io::Result<Vec<u8>>
+crate: pub trait PieceStore: Send + Sync :: fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>>
+crate: pub trait PieceStore: Send + Sync :: fn latch_protection(&self, _namespace: &str) -> io::Result<()>
+crate: pub trait PieceStore: Send + Sync :: fn list(&self, prefix: &str) -> io::Result<Vec<String>>
+crate: pub trait PieceStore: Send + Sync :: fn list_page(&self, prefix:&str, after:&str, limit:usize) -> io::Result<Vec<String>>
+crate: pub trait PieceStore: Send + Sync :: fn protection_receipt(&self, _namespace:&str) -> io::Result<Vec<u8>>
+crate: pub trait PieceStore: Send + Sync :: fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()>
+crate: pub trait PieceStore: Send + Sync :: fn recovery_receipt(&self, _name: &str, _epoch: u64) -> io::Result<Vec<u8>>
+crate: pub trait PieceStore: Send + Sync :: fn reserve_capacity(&self, _namespace: &str, _desired_total_bytes: u64) -> io::Result<u64>
+crate: pub trait PieceStore: Send + Sync :: fn retention_capability(&self) -> io::Result<bool>
+crate: pub trait PieceStore: Send + Sync :: fn retention_protected(&self, _namespace: &str) -> io::Result<bool>
+crate: pub trait PieceStore: Send + Sync :: fn retirement_proof(&self, _name: &str) -> io::Result<Vec<u8>>
+crate: pub trait PieceStore: Send + Sync :: fn shared_challenge(&self, _namespace: &str) -> io::Result<[u8; 32]>
+crate: pub trait PieceStore: Send + Sync :: fn space(&self) -> io::Result<(u64, u64)>
+crate: pub trait PieceStore: Send + Sync :: fn takes_checkpoints(&self) -> io::Result<bool>
+crate: pub type Key = [u8; 32]

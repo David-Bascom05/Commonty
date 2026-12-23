@@ -166,7 +166,7 @@ mod tests {
             let code = invite_code(&secret);
             let k: SigningKey = invite_key(&secret);
             prop_assert_eq!(
-                commonty_accounts_worker::wire::invite_code_key(&code),
+                commonty_accounts_wire::wire::invite_code_key(&code),
                 Some(k.verifying_key().to_bytes())
             );
         }

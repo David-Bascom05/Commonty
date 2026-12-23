@@ -1,10 +1,10 @@
 // Members' boxes: codes shared out by home, the record digest kept beside the
 // sealed copies, and a ban that takes the member's boxes out at once.
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::{ownership, Speaker, Users};
 use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_worker::service::Service as Worker;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use commonty_control_worker::{
     engine::{tagger, Engine},
     fleet::{self, Claim, Lifecycle, Registry, CODES_PER_HOME},
@@ -273,13 +273,13 @@ fn a_member_turns_a_code_into_a_box_key_with_few_wrong_guesses() {
 }
 
 // One signed request through the engine, under a fresh challenge
-fn ask(engine: &mut Engine, signer: &SigningKey, by: &SigningKey, op: &str, payload: String, accounts: Option<(&commonty_accounts_worker::service::State, u64)>, fleet: &[u8; 32]) -> Result<String, String> {
+fn ask(engine: &mut Engine, signer: &SigningKey, by: &SigningKey, op: &str, payload: String, accounts: Option<(&commonty_accounts_wire::state::State, u64)>, fleet: &[u8; 32]) -> Result<String, String> {
     ask_from("home-r", engine, signer, by, op, payload, accounts, fleet)
 }
 // the same from network `home`: a refused request leaves its challenge
 // pending, and each network holds only so many
 #[allow(clippy::too_many_arguments)]
-fn ask_from(home: &str, engine: &mut Engine, signer: &SigningKey, by: &SigningKey, op: &str, payload: String, accounts: Option<(&commonty_accounts_worker::service::State, u64)>, fleet: &[u8; 32]) -> Result<String, String> {
+fn ask_from(home: &str, engine: &mut Engine, signer: &SigningKey, by: &SigningKey, op: &str, payload: String, accounts: Option<(&commonty_accounts_wire::state::State, u64)>, fleet: &[u8; 32]) -> Result<String, String> {
     let config = commonty_control_worker::engine::Config { fleet: hex::encode(fleet), controller: hex::encode(Speaker::public(signer)), epoch: 1 };
     let subject = hex::encode(Speaker::public(by));
     let mut req = commonty_control_worker::authority::ClientRequest {

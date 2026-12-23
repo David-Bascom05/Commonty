@@ -18,7 +18,8 @@ let
     commonty-control-core = crate ../../../control/core;
     commonty-control-worker = crate ../../../control/worker;
     commonty-accounts-core = crate ../../../accounts/core;
-    commonty-accounts-worker = crate ../../../accounts/worker;
+    commonty-accounts-wire = crate ../../../accounts/wire;
+    commonty-storage-pieces = crate ../../../storage/pieces;
   };
   workspace = import ../../../../Cargo.nix {
     pkgs = cross;

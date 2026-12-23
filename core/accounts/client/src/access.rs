@@ -7,8 +7,8 @@ use crate::users::{hex32, Speaker, Users};
 use commonty_accounts_core::access::{Access, Kind};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::orgs::{change_bytes, mine_bytes, page_bytes, record_id, Chain, Checker, Seen, Stored, PAGE, RECORD_CHANGES};
-use commonty_accounts_worker::wire::{org_key, Act};
+use commonty_accounts_wire::orgs::{change_bytes, mine_bytes, page_bytes, record_id, Chain, Checker, Seen, Stored, PAGE, RECORD_CHANGES};
+use commonty_accounts_wire::wire::{org_key, Act};
 use serde_json::{json, Value};
 
 // a record an account belongs to, as the Worker lists it (checked when read)
@@ -191,7 +191,7 @@ impl Users {
 
     // every record checked so far, with its changes, as read (no request):
     // what a device offers its box for the private networks
-    pub fn access_held(&self) -> Vec<(Key, Vec<commonty_accounts_worker::orgs::Stored>)> {
+    pub fn access_held(&self) -> Vec<(Key, Vec<commonty_accounts_wire::orgs::Stored>)> {
         let held = self.access_checked.lock().unwrap_or_else(|e| e.into_inner());
         held.iter().map(|(k, c)| (*k, c.changes.clone())).collect()
     }

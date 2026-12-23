@@ -12,7 +12,7 @@
 //! (scheduler.rs, satisfies).
 use crate::protocol::Edition;
 use commonty_accounts_core::{policy::Purpose, signin};
-use commonty_accounts_worker::service::State as Accounts;
+use commonty_accounts_wire::state::State as Accounts;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 

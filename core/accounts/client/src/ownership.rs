@@ -3,7 +3,7 @@
 //! users Worker crate's (worker/src/ownership.rs), so the control Worker
 //! checks them with the same code.
 
-pub use commonty_accounts_worker::ownership::*;
+pub use commonty_accounts_wire::ownership::*;
 use crate::users::Speaker;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use commonty_accounts_core::log::Key;
@@ -26,7 +26,7 @@ pub fn sign_admin_key(fleet: &Key, account: &Key, by: &dyn Speaker, public: &Key
 /// and the list it says it holds. Refused unless the two agree exactly: a
 /// controller naming a key no current admin signed would read every record
 /// sealed to it, so nothing is sealed then.
-pub fn seal_targets(published: &[AdminKey], listed: &[String], state: &commonty_accounts_worker::service::State, fleet: &Key) -> Result<Vec<Key>, String> {
+pub fn seal_targets(published: &[AdminKey], listed: &[String], state: &commonty_accounts_wire::state::State, fleet: &Key) -> Result<Vec<Key>, String> {
     let verified = current_admin_keys(published, state, fleet);
     let mut ours: Vec<String> = verified.iter().map(hex::encode).collect();
     let mut theirs = listed.to_vec();

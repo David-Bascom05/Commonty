@@ -7,10 +7,10 @@
 //! with (made for this box alone) and the ownership record sealed to each
 //! current admin. It never keeps which account owns a box: the claim is
 //! checked against the names log and dropped. Admins open the sealed
-//! records in their own app (core/accounts/worker/src/ownership.rs).
-use commonty_accounts_worker::ownership::{AdminKey, Record, Sealed};
+//! records in their own app (core/accounts/wire/src/ownership.rs).
+use commonty_accounts_wire::ownership::{AdminKey, Record, Sealed};
 use commonty_accounts_core::{admission, log::Key, policy::Purpose};
-use commonty_accounts_worker::{fleet::verify_admin, service::State};
+use commonty_accounts_wire::{fleet::verify_admin, state::State};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -176,7 +176,7 @@ pub struct OwnerOrder {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AdminOrder {
-    pub command: commonty_accounts_worker::fleet::AdminCommand,
+    pub command: commonty_accounts_wire::fleet::AdminCommand,
     /// "boxes" (list, with sealed records), "remove" or "reseal"
     pub action: String,
     #[serde(default)]
@@ -210,7 +210,7 @@ impl Registry {
     /// The current admins' keys, checked against the replayed names log.
     pub fn current_admins(&self, state: &State, fleet: &Key) -> Vec<String> {
         let keys: Vec<AdminKey> = self.admin_keys.values().cloned().collect();
-        commonty_accounts_worker::ownership::current_admin_keys(&keys, state, fleet).iter().map(hex::encode).collect()
+        commonty_accounts_wire::ownership::current_admin_keys(&keys, state, fleet).iter().map(hex::encode).collect()
     }
 
     /// A box asks for a code to show (its request is signed with its key).
@@ -274,7 +274,7 @@ impl Registry {
         if current.is_empty() || sealed_for != current || sealed.len() > SEALED_MAX {
             return Err("the ownership record must be sealed to every current admin".into());
         }
-        if sealed.iter().any(|s| s.ciphertext.len() > 2 * commonty_accounts_worker::ownership::SEALED_MAX) {
+        if sealed.iter().any(|s| s.ciphertext.len() > 2 * commonty_accounts_wire::ownership::SEALED_MAX) {
             return Err("sealed ownership record bounds".into());
         }
         if self.boxes.contains_key(box_key) { return Err("that box already has an owner".into()); }
@@ -381,7 +381,7 @@ impl Registry {
                     let joined = self.boxes.get_mut(b).ok_or("no such box")?;
                     let sealed_for = sorted_keys(sealed)?;
                     if sealed_for != current || sealed.len() > SEALED_MAX { return Err("re-seal to every current admin".into()); }
-                    if sealed.iter().any(|c| c.ciphertext.len() > 2 * commonty_accounts_worker::ownership::SEALED_MAX) {
+                    if sealed.iter().any(|c| c.ciphertext.len() > 2 * commonty_accounts_wire::ownership::SEALED_MAX) {
                         return Err("sealed ownership record bounds".into());
                     }
                     joined.sealed = sealed.clone();

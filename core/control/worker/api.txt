@@ -93,7 +93,7 @@ crate::boxowner: impl ToBox :: pub fn check(&self, fleet: &str, box_key: &str, d
 crate::boxowner: impl ToBox :: pub fn new(record: Record, space: &str, sign: impl Fn(&[u8]) -> [u8; 64]) -> ToBox
 crate::boxowner: pub const MOST: usize
 crate::boxowner: pub fn space_bytes(fleet: &str, box_key: &str, account: &str, space: &str) -> Vec<u8>
-crate::boxowner: pub use commonty_accounts_worker::ownership::Record
+crate::boxowner: pub use commonty_accounts_wire::ownership::Record
 crate::compute: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Res
 crate::compute: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Res :: pub cpu_millis: u64
 crate::compute: #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Res :: pub memory: u64
@@ -390,15 +390,15 @@ crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Engine
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub box_key: String
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub owner_key: String
-crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub record: commonty_accounts_worker::ownership::Record
-crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub sealed: Vec<commonty_accounts_worker::ownership::Sealed>
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub record: commonty_accounts_wire::ownership::Record
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub sealed: Vec<commonty_accounts_wire::ownership::Sealed>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct PinClaim :: pub to_box: Option<String>
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Replay
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Replay :: pub reply: Envelope
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Replay :: pub request: String
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ResourceAdmin
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ResourceAdmin :: pub action: crate::resources::Action
-crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ResourceAdmin :: pub command: commonty_accounts_worker::fleet::AdminCommand
+crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct ResourceAdmin :: pub command: commonty_accounts_wire::fleet::AdminCommand
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct StartPermit
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct StartPermit :: pub assignment: u64
 crate::engine: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct StartPermit :: pub execute: bool
@@ -421,7 +421,7 @@ crate::engine: impl Engine :: pub fn persisted_form(&mut self, stored: Option<&E
 crate::engine: impl Engine :: pub fn placed(&self, job: &str) -> Option<(crate::protocol::JobAssignment, String)>
 crate::engine: impl Engine :: pub fn reconcile(&mut self, now: u64) -> Result<(), String>
 crate::engine: impl Engine :: pub fn report(&mut self, config: &Config, req: &Envelope, now: u64, signer: &SigningKey) -> Result<Envelope, String>
-crate::engine: impl Engine :: pub fn resource_admin(&mut self, config: &Config, req: &ClientRequest, accounts: &commonty_accounts_worker::service::State, count: u64, now: u64, signer: &SigningKey) -> Result<Envelope, String>
+crate::engine: impl Engine :: pub fn resource_admin(&mut self, config: &Config, req: &ClientRequest, accounts: &commonty_accounts_wire::state::State, count: u64, now: u64, signer: &SigningKey) -> Result<Envelope, String>
 crate::engine: impl Engine :: pub fn restarted(&mut self, now: u64)
 crate::engine: impl Engine :: pub fn slow(&self, now: u64) -> bool
 crate::engine: impl Engine :: pub fn sync_resources(&mut self)
@@ -521,7 +521,7 @@ crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struc
 crate::fleet: #[derive(Clone, Debug, Default, Serialize, Deserialize)] pub struct Registry :: pub swept: u64
 crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder
 crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder :: pub action: String
-crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder :: pub command: commonty_accounts_worker::fleet::AdminCommand
+crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder :: pub command: commonty_accounts_wire::fleet::AdminCommand
 crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder :: pub remove: Vec<String>
 crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct AdminOrder :: pub reseal: BTreeMap<String, Vec<Sealed>>
 crate::fleet: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Claim
@@ -1206,8 +1206,8 @@ crate::scheduler: impl State :: pub fn transaction<T>(&mut self, f: impl FnOnce(
 crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion
 crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub box_key: String
 crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub owner_key: String
-crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub record: commonty_accounts_worker::ownership::Record
-crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub sealed: Vec<commonty_accounts_worker::ownership::Sealed>
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub record: commonty_accounts_wire::ownership::Record
+crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub sealed: Vec<commonty_accounts_wire::ownership::Sealed>
 crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub ticket: Ticket
 crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Completion :: pub to_box: Option<String>
 crate::ticket: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Offer

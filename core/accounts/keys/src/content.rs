@@ -10,7 +10,7 @@
 use crate::{KeyRing, SetState};
 use commonty_accounts::{transport::Transport, Speaker, Users};
 use commonty_accounts_core::{access::{self, Where}, content::{Head, Operation}, log::Key};
-use commonty_accounts_worker::content::{Namespace, Receipt};
+use commonty_accounts_wire::content::{Namespace, Receipt};
 use commonty_storage::{boxes::PieceStore, crypto, erasure};
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc, io::{self, Read}};
@@ -79,10 +79,10 @@ struct KeyId {
 }
 impl KeyId {
     fn of(at: &Where, epoch: u64, generation: u64) -> Self {
-        Self { place: hex::encode(commonty_accounts_worker::mls::place_bytes(at)), epoch, generation }
+        Self { place: hex::encode(commonty_accounts_wire::mls::place_bytes(at)), epoch, generation }
     }
     fn place(&self) -> Option<Where> {
-        commonty_accounts_worker::mls::place_from(&hex::decode(&self.place).ok()?)
+        commonty_accounts_wire::mls::place_from(&hex::decode(&self.place).ok()?)
     }
     // the name the chain's rule (core content::reaches) walks by: a digest
     // of the key's identity, never of the key
@@ -160,7 +160,7 @@ pub struct Content<'a> {
     // files written here and not committed yet: their entries are signed at commit
     pending: BTreeSet<String>,
     // the access changes read at open, for checking entries' authors
-    changes: Vec<commonty_accounts_worker::orgs::Stored>,
+    changes: Vec<commonty_accounts_wire::orgs::Stored>,
     // authors already checked, and entries already opened
     checked: std::sync::Mutex<BTreeSet<Checked>>,
     head: Head,
@@ -187,7 +187,7 @@ fn valid_name(name: &str) -> bool {
 fn derived(key: &Key, namespace: &Namespace, at: &Where, epoch: u64, generation: u64) -> Key {
     let mut context = b"commonty shared content data v1\0".to_vec();
     context.extend(serde_json::to_vec(namespace).expect("namespace serialization"));
-    context.extend(commonty_accounts_worker::mls::place_bytes(at));
+    context.extend(commonty_accounts_wire::mls::place_bytes(at));
     context.extend(epoch.to_be_bytes());
     context.extend(generation.to_be_bytes());
     *blake3::keyed_hash(key, &context).as_bytes()
@@ -276,7 +276,7 @@ impl Creation {
 
 pub struct Prepared {
     namespace: Namespace,
-    chain: commonty_accounts_worker::orgs::Chain,
+    chain: commonty_accounts_wire::orgs::Chain,
     write: bool,
     set: access::KeySet,
     id: (u64, u64),
@@ -294,7 +294,7 @@ impl Prepared {
 pub fn reader_seed(key: &Key, namespace: &Namespace, at: &Where, epoch: u64, generation: u64) -> Zeroizing<Key> {
     let mut context = b"commonty shared content reader v1\0".to_vec();
     context.extend(serde_json::to_vec(namespace).expect("namespace serialization"));
-    context.extend(commonty_accounts_worker::mls::place_bytes(at));
+    context.extend(commonty_accounts_wire::mls::place_bytes(at));
     context.extend(epoch.to_be_bytes());
     context.extend(generation.to_be_bytes());
     Zeroizing::new(*blake3::keyed_hash(key, &context).as_bytes())
@@ -356,7 +356,7 @@ impl<'a> Content<'a> {
             if !write { return Err("this shared item opens once someone who can change it has opened it since its keys changed".into()); }
             let signer = ReaderKey(commonty_storage::keys::FileDeviceKey::from_secret(*reader));
             let members = ring.members(&record, &set.at).ok_or("the shared encryption keys are still synchronising")?;
-            match users.content_reader(&namespace, &account, way, &commonty_accounts_worker::mls::place_bytes(&set.at), id.0, id.1, &members, &signer) {
+            match users.content_reader(&namespace, &account, way, &commonty_accounts_wire::mls::place_bytes(&set.at), id.0, id.1, &members, &signer) {
                 Ok(()) => break (id, raw, reader),
                 // a way in the group is gone and this key is the one it holds:
                 // sync, which commits its removal and starts the next key
@@ -449,12 +449,12 @@ impl<'a> Content<'a> {
     pub fn entries(&self) -> Vec<Entry> {
         self.manifest.logical.files.iter().map(|(name, f)| Entry { name: name.clone(), size: f.size, time: f.time }).collect()
     }
-    pub fn admission(&self, path: &str) -> Result<commonty_accounts_worker::content::Admission, String> {
+    pub fn admission(&self, path: &str) -> Result<commonty_accounts_wire::content::Admission, String> {
         let receipt = self.receipt.as_ref().ok_or("this shared content is not admitted yet")?;
         let ciphertext = receipt.request.version.parsed().map_err(|e| e.message())?.ciphertext;
         let tree = inventory(&self.namespace, &self.manifest, ciphertext, self.manifest_bytes)?;
         if tree.root() != receipt.request.version.blobs() { return Err("pending content does not match its admitted head".into()); }
-        Ok(commonty_accounts_worker::content::Admission { receipt: receipt.clone(), proof: tree.proof(path)? })
+        Ok(commonty_accounts_wire::content::Admission { receipt: receipt.clone(), proof: tree.proof(path)? })
     }
     /// Whether the manifest is still sealed under an older epoch than the
     /// current one. Moving it on re-seals the manifest alone, with a link of
@@ -499,14 +499,14 @@ impl<'a> Content<'a> {
         let a = &entry.author;
         let seen = (a.account, a.by, a.at, a.names, a.access, entry.epoch.clone());
         if self.checked.lock().unwrap_or_else(|e| e.into_inner()).contains(&seen) {
-            return commonty_accounts_worker::content::entry_signature(&a.by, &bytes, &a.signature)
+            return commonty_accounts_wire::content::entry_signature(&a.by, &bytes, &a.signature)
                 .map_err(|_| "a shared file's signature does not verify".to_string());
         }
         let at = entry.epoch.place().ok_or("a shared file entry names an unknown key set")?;
         let head = Head { sequence: 0, ciphertext: [0; 32], blob_root: [0; 32], blob_bytes: 0, blob_count: 0, logical: [0; 32], protected: [0; 32],
             keyset: at, epoch: entry.epoch.epoch, generation: entry.epoch.generation, names: entry.author.names, access: entry.author.access, deleted: false };
         let names_key = self.users.pinned_names_key()?;
-        commonty_accounts_worker::content::entry_policy(&self.users.owner(), &names_key, self.users.admins(), &self.users.records(), &self.changes,
+        commonty_accounts_wire::content::entry_policy(&self.users.owner(), &names_key, self.users.admins(), &self.users.records(), &self.changes,
             &self.namespace, &a.account, &a.by, a.at, &head, &bytes, &a.signature)
             .map_err(|e| format!("a shared file was not written by someone who could: {}", e.message()))?;
         self.checked.lock().unwrap_or_else(|e| e.into_inner()).insert(seen);
@@ -891,8 +891,8 @@ fn protected(namespace: &Namespace, logical: &Logical) -> Result<Key, String> {
     Ok(digest(&serde_json::to_vec(&(logical.salt, meta)).map_err(err)?))
 }
 
-fn inventory(namespace: &Namespace, manifest: &Manifest, ciphertext: Key, sealed: u64) -> Result<commonty_accounts_worker::blobs::Tree, String> {
-    use commonty_accounts_worker::blobs::{Blob, Tree};
+fn inventory(namespace: &Namespace, manifest: &Manifest, ciphertext: Key, sealed: u64) -> Result<commonty_accounts_wire::blobs::Tree, String> {
+    use commonty_accounts_wire::blobs::{Blob, Tree};
     let pre = prefix(namespace);
     let mut blobs = BTreeMap::new();
     for chunk in manifest.chunks.values() {

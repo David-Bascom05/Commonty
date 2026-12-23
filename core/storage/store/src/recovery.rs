@@ -45,12 +45,8 @@ pub const MAX_ENVELOPE: usize = 8 << 20;
 /// Bound the decoded catalog operation independently from each wire object.
 pub const MAX_METADATA: usize = 32 << 20;
 pub const METADATA_CHUNK: usize = 256 << 10;
-pub const METADATA_PREFIX: &str = "recovery/metadata/";
+pub use commonty_storage_pieces::{MetadataChunk, METADATA_PREFIX};
 const METADATA_DOMAIN: &[u8] = b"commonty recovery metadata chunk v1\0";
-#[derive(Clone,Debug,Serialize,Deserialize,PartialEq,Eq)]
-#[serde(deny_unknown_fields)]
-pub struct MetadataChunk {pub digest:[u8;32],pub len:u32}
-impl MetadataChunk {pub fn name(&self)->String {format!("{METADATA_PREFIX}{}",hex::encode(self.digest))}}
 
 
 pub(crate) fn read_envelope(path:&Path)->Result<Vec<u8>,Error> {

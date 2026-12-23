@@ -3,14 +3,9 @@
 //! index of content-addressed chunks; readers verify and decode one chunk at a
 //! time, so memory stays at one chunk however long the list grows.
 use crate::{recovery::{MetadataChunk, METADATA_CHUNK}, Error};
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct ListRef {
-    pub count: u64,
-    pub chunks: Vec<MetadataChunk>,
-}
+pub use commonty_storage_pieces::ListRef;
 
 /// Lists longer than this leave the signed object.
 pub const INLINE_LIMIT: usize = 1 << 20;

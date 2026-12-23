@@ -2,11 +2,11 @@
 //! Worker and the mail crates meet. Its promise, kept here without node or
 //! the mail Worker: a mail key a member's device publishes is checked by any
 //! sender, and mail sealed to it opens with that generation's secret only.
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_worker::service::Service;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use commonty_mail::keys::{mail_public, mail_secret};
 use commonty_mail::sealed::{open, seal};
 use commonty_storage::keys::GenKeys;

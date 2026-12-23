@@ -172,7 +172,7 @@ crate::start: impl Checked :: pub fn owner_sequence(&self) -> Option<u64>
 crate::start: pub fn verify(evidence: &Evidence, assignment: &JobAssignment, pins: &Pins, owner: Option<&str>, now: u64) -> Result<Checked, String>
 crate::start: pub fn verify_preparation(evidence: &Evidence, assignment: &JobAssignment, pins: &Pins, owner: Option<&str>, now: u64) -> Result<Checked, String>
 crate::start: pub struct Checked
-crate::subject: pub use commonty_storage::keys::KeySigner as Subject
+crate::subject: pub use commonty_storage_pieces::KeySigner as Subject
 crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo
 crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo :: pub box_epoch: u64
 crate::transport: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct TransportInfo :: pub box_key: String

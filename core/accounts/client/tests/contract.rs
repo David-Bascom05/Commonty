@@ -5,9 +5,10 @@
 use commonty_accounts::codes::{base32, invite_code, invite_key, parse_invite_code, unbase32};
 use commonty_accounts::ownership::{open, seal, sign_record};
 use commonty_accounts::strength::{check, Weak};
-use commonty_accounts::transport::{safe_url, Local};
+use commonty_accounts_local::Local;
+use commonty_accounts::transport::safe_url;
 use commonty_accounts::ways::{salt, way_secret};
-use commonty_accounts::worker::service::Service as Worker;
+use commonty_accounts_worker::service::Service as Worker;
 use commonty_accounts::worker::wire::{Act, SSH_NAMESPACE};
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::{Action, Entry};

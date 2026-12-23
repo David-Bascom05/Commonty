@@ -2,11 +2,12 @@
 // the accounts review): each fetch checks only what is new, nothing is
 // locked while the Worker is asked, and the log checked is kept on disk so a
 // restarted device refuses a shorter log or another history.
-use commonty_accounts::transport::{Answer, Local, Transport};
+use commonty_accounts_local::Local;
+use commonty_accounts::transport::{Answer, Transport};
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_worker::service::Service as Worker;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -206,10 +207,10 @@ impl Transport for Down {
 }
 
 // another copy of the log: what a box holds
-struct Copy(Mutex<Option<(Vec<commonty_accounts_worker::wire::Record>, commonty_accounts_worker::wire::SignedHead)>>);
+struct Copy(Mutex<Option<(Vec<commonty_accounts_wire::wire::Record>, commonty_accounts_wire::wire::SignedHead)>>);
 
 impl commonty_accounts::users::LogCopy for Copy {
-    fn log_after(&self, from: u64) -> Option<(Vec<commonty_accounts_worker::wire::Record>, commonty_accounts_worker::wire::SignedHead)> {
+    fn log_after(&self, from: u64) -> Option<(Vec<commonty_accounts_wire::wire::Record>, commonty_accounts_wire::wire::SignedHead)> {
         let (r, h) = self.0.lock().unwrap().clone()?;
         Some((r.get(from as usize..).unwrap_or_default().to_vec(), h))
     }
@@ -264,7 +265,7 @@ fn a_copy_counts_up_to_a_signed_head_and_two_heads_prove_a_fork() {
     // Worker's second history, kept and said
     let mut forged = head2.clone();
     let k = key(77);
-    forged = commonty_accounts_worker::wire::SignedHead::sign(&fleet(), &k, forged.count, &[9; 32], forged.at);
+    forged = commonty_accounts_wire::wire::SignedHead::sign(&fleet(), &k, forged.count, &[9; 32], forged.at);
     *copy.0.lock().unwrap() = Some((vec![], forged));
     let e = u.state().unwrap_err();
     assert!(e.contains("different history"), "{e}");

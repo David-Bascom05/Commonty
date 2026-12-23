@@ -120,8 +120,8 @@ pub struct Completion {
     pub ticket: Ticket,
     pub box_key: String,
     pub owner_key: String,
-    pub record: commonty_accounts_worker::ownership::Record,
-    pub sealed: Vec<commonty_accounts_worker::ownership::Sealed>,
+    pub record: commonty_accounts_wire::ownership::Record,
+    pub sealed: Vec<commonty_accounts_wire::ownership::Sealed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_box: Option<String>,
 }

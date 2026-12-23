@@ -18,7 +18,7 @@ use crate::device::Device;
 use crate::signin::Config;
 use commonty_accounts::transport::Http;
 use commonty_accounts_core::log::Key;
-use commonty_accounts_worker::closing::CLOSE_SECONDS;
+use commonty_accounts_wire::closing::CLOSE_SECONDS;
 use commonty_accounts_worker::local::serve_ahead;
 use commonty_accounts_worker::service::Service;
 use commonty_app_core::commands::{Manage, SignIn};

@@ -34,9 +34,11 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 zstd = { version = "0.13", default-features = false }
 
 [dev-dependencies]
+commonty-accounts-local = { path = "../../accounts/local" }
+commonty-accounts-worker = { path = "../../accounts/worker" }
+commonty-accounts-wire = { path = "../../accounts/wire" }
 commonty-accounts = { path = "../../accounts/client" }
 commonty-accounts-core = { path = "../../accounts/core" }
-commonty-accounts-worker = { path = "../../accounts/worker" }
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
 hex = "0.4"
 tempfile = "3"

@@ -12,21 +12,17 @@ pub mod held;
 pub mod limits;
 pub mod answers;
 pub mod content;
-pub mod declared;
-pub mod fleet;
 pub mod guestbook;
 pub mod mailside;
 pub mod mls;
 pub mod numbers;
 pub mod orgs;
-pub mod ownership;
-pub mod password;
 pub mod removed;
 pub mod service;
-pub mod snapshot;
-pub mod sshsig;
 pub mod visibility;
-pub mod wire;
+
+// shared with every client (commonty-accounts-wire), at their old paths here
+pub use commonty_accounts_wire::{blobs, closing, declared, fleet, ownership, password, snapshot, sshsig, wire};
 
 #[cfg(all(target_arch = "wasm32", not(feature = "library")))]
 mod glue;
@@ -35,5 +31,3 @@ mod glue;
 #[doc(hidden)]
 pub use ssh_key;
 
-pub mod blobs;
-pub mod closing;

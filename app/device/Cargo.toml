@@ -7,6 +7,7 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+commonty-accounts-wire = { path = "../../core/accounts/wire" }
 commonty-app-core = { path = "../core" }
 commonty-app-keystore = { path = "../keystore" }
 commonty-app-authn = { path = "../authn" }
@@ -14,7 +15,6 @@ commonty-agent = { path = "../agent" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-accounts-keys = { path = "../../core/accounts/keys" }
-commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-accounts-guests = { path = "../../core/accounts/guests" }
 commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
 commonty-ci-client = { path = "../../core/ci/client" }
@@ -61,6 +61,7 @@ libc = "0.2"
 testing = ["dep:tempfile", "dep:commonty-mail-box"]
 
 [dev-dependencies]
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-mail-box = { path = "../../core/mail/box" }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

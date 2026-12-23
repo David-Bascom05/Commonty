@@ -13,7 +13,7 @@ pub mod photos_fit;
 pub mod photos_import;
 pub mod photos_mend;
 
-use commonty_accounts_worker::content::Namespace;
+use commonty_accounts_wire::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
 use commonty_storage::client::Client;

@@ -121,7 +121,7 @@ crate::kept: impl Rec
 crate::kept: impl Rec :: pub fn decode(b: &[u8]) -> Option<Rec>
 crate::kept: impl Rec :: pub fn encode(&self) -> Vec<u8>
 crate::kept: impl Records for Keeper
-crate::kept: impl commonty_accounts_worker::service::LogCopy for Keeper
+crate::kept: impl commonty_accounts_wire::state::LogCopy for Keeper
 crate::kept: impl commonty_feed::hub::Carry for Keeper
 crate::kept: pub const MOST: usize
 crate::kept: pub const MOST_INVITED: usize

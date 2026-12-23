@@ -7,11 +7,11 @@ license.workspace = true
 rust-version = "1.91"
 
 [dependencies]
+commonty-accounts-wire = { path = "../accounts/wire" }
 commonty-transport = { path = "../transport" }
 commonty-accounts-core = { path = "../accounts/core" }
 commonty-accounts-guests = { path = "../accounts/guests" }
 commonty-games-core = { path = "../games/core" }
-commonty-accounts-worker = { path = "../accounts/worker" }
 commonty-storage = { path = "../storage/store" }
 commonty-feed = { path = "../feed" }
 base64 = "0.22"
@@ -30,6 +30,8 @@ smoltcp = { version = "0.14", default-features = false, features = ["std", "medi
 libc = "0.2"
 
 [dev-dependencies]
+commonty-accounts-local = { path = "../accounts/local" }
+commonty-accounts-worker = { path = "../accounts/worker" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
 proptest = "1"
 commonty-accounts = { path = "../accounts/client" }

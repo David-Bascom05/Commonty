@@ -13,7 +13,7 @@ use std::time::Duration;
 use zeroize::Zeroizing;
 
 /// A shared namespace's space: its storage prefix (docs/design/feed.md)
-pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String {
+pub fn shared_prefix(n: &commonty_accounts_wire::content::Namespace) -> String {
     format!("s/{}/{}/{}/", n.record, n.service, n.thing)
 }
 
@@ -23,13 +23,13 @@ pub fn space_id(prefix: &str) -> [u8; 32] {
 }
 
 /// The namespace a shared space is, read back from its prefix
-pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace> {
+pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_wire::content::Namespace> {
     let mut p = prefix.strip_prefix("s/")?.strip_suffix('/')?.split('/');
     let (record, service, thing) = (p.next()?, p.next()?, p.next()?);
     if p.next().is_some() {
         return None;
     }
-    let n = commonty_accounts_worker::content::Namespace { record: record.into(), service: service.into(), thing: thing.into() };
+    let n = commonty_accounts_wire::content::Namespace { record: record.into(), service: service.into(), thing: thing.into() };
     n.parsed().ok()?;
     Some(n)
 }

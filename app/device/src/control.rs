@@ -582,7 +582,7 @@ impl Device {
         Ok(Some(crypto_box::SecretKey::from(*s)))
     }
 
-    fn admin_only(&self) -> Result<([u8; 32], commonty_accounts_worker::service::State), String> {
+    fn admin_only(&self) -> Result<([u8; 32], commonty_accounts_wire::state::State), String> {
         let account = self.account_key()?;
         let st = self.fresh_state()?;
         if !st.current_admin(&account) {
@@ -612,7 +612,7 @@ impl Device {
         let fleet = commonty_accounts::users::hex32(&control.fleet)?;
         let (me, subject) = self.device_signer()?;
         let at = now();
-        let mut command = commonty_accounts_worker::fleet::AdminCommand {
+        let mut command = commonty_accounts_wire::fleet::AdminCommand {
             fleet,
             account,
             by: me.public(),
@@ -624,7 +624,7 @@ impl Device {
             scope: order_scope(&fleet, action, &remove, &reseal),
             signature: String::new(),
         };
-        command.signature = hex::encode(me.sign(&commonty_accounts_worker::fleet::admin_bytes(&command)));
+        command.signature = hex::encode(me.sign(&commonty_accounts_wire::fleet::admin_bytes(&command)));
         let order = AdminOrder { command, action: action.into(), remove, reseal };
         let sign = |m: &[u8]| me.sign(m);
         serde_json::from_str(&control.call(&sign, &subject, "admin-boxes", serde_json::to_string(&order).map_err(|e| e.to_string())?)?)
@@ -712,7 +712,7 @@ impl Device {
 /// The fleet's boxes as last read, in the app's folder (admin_boxes_kept)
 const ADMIN_BOXES: &str = "admin-boxes.json";
 
-fn name_of(st: &commonty_accounts_worker::service::State, account: &[u8; 32]) -> Option<String> {
+fn name_of(st: &commonty_accounts_wire::state::State, account: &[u8; 32]) -> Option<String> {
     st.names.accounts.iter().find(|m| &m.key == account).map(|m| String::from_utf8_lossy(m.name.bytes()).into_owned())
 }
 

@@ -13,16 +13,19 @@
 // cold start loads nothing of them). Only a device of the account orders or
 // reads.
 
+pub use commonty_accounts_wire::visibility::*;
+
+type Key = [u8; 32];
+
 use crate::service::{Failure, Reply, Service, Writes};
 use crate::wire::{hex32, Malformed};
 use commonty_accounts_core::policy::Purpose;
 use commonty_accounts_core::signin::{self, DEVICE};
 pub use commonty_git_core::visibility as rule;
-use rule::{Head, Refused};
+use rule::Refused;
 use ed25519_dalek::Signer;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const PREFIX: &str = "~v:";
@@ -32,26 +35,6 @@ pub const SKEW: u64 = 300;
 // records an account may order an hour, across its repositories, far
 // above any person's use
 pub const RATE: u32 = 600;
-
-type Key = [u8; 32];
-
-// a head as stored and sent, hex
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct HeadJson {
-    pub index: u64,
-    pub seq: u64,
-    pub meta: String,
-    pub public: bool,
-    pub prev: String,
-    // the names key's signature over its place (rule::place_bytes)
-    pub attest: String,
-}
-
-impl HeadJson {
-    pub fn head(&self) -> Option<Head> {
-        Some(Head { index: self.index, seq: self.seq, meta: hex32(&self.meta).ok()?, public: self.public, prev: hex32(&self.prev).ok()? })
-    }
-}
 
 #[derive(Default, Debug)]
 pub struct Visibility {
@@ -66,11 +49,6 @@ fn head_key(account: &Key, repo: &Key) -> String {
 
 fn migrated_key(account: &Key) -> String {
     format!("{MIGRATED}{}", hex::encode(account))
-}
-
-// the hash of a place, which the next place names as the one before it
-pub fn place_hash(fleet: &Key, account: &Key, repo: &Key, h: &Head) -> Key {
-    Sha256::digest(rule::place_bytes(fleet, account, repo, h)).into()
 }
 
 impl Visibility {

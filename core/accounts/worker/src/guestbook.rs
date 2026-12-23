@@ -18,6 +18,10 @@
 // signed by a device of the account taking it, over fixed bytes
 // (`step_bytes`), never the JSON.
 
+pub use commonty_accounts_wire::guestbook::*;
+
+type Key = [u8; 32];
+
 use crate::service::{Failure, Reply, Service, State};
 use crate::wire::{hex32, Malformed};
 use commonty_accounts_core::access::{self, Rung, Where};
@@ -30,8 +34,6 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 pub const KEY: &str = "~guests";
-/// the rows, listed with their values in one read
-pub const ROWS: &str = "~guests/";
 /// each open invite's row: this and its token in hex
 pub const INVITES: &str = "~guests/i/";
 /// each grant's row: this, the guest in hex, `/`, the thing
@@ -41,16 +43,10 @@ pub const GRANTS: &str = "~guests/g/";
 pub const MOST_KEPT_BYTES: usize = 3 << 19;
 /// what the names key signs: commonty-network's `kept` guests ledger
 pub const LEDGER_DOMAIN: &[u8] = b"commonty network guests v1\0";
-pub const STEP_DOMAIN: &[u8] = b"commonty guests step v1\0";
-pub const READ_DOMAIN: &[u8] = b"commonty guests read v1\0";
-/// how often a member's device reads the ledger to offer it (the budget's row)
-pub const READ_EVERY: u64 = 21600;
 // how far a step's time may be from the Worker's
 pub const SKEW: u64 = 300;
 // steps one account may take an hour
 pub const RATE: u32 = 120;
-
-type Key = [u8; 32];
 // the ledger as held: its version, the guests, the signed record
 type Held = (u64, Guests, String);
 
@@ -220,17 +216,6 @@ fn waits_for_room(a: &Action, g: &Guests) -> bool {
     matches!(a, Action::Accept { .. }) && kept_bytes(g) >= MOST_KEPT_BYTES
 }
 
-/// One step as a device sends it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "do", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum Act {
-    Invite { thing: String, token: String },
-    Accept { token: String, name: String, proof: String },
-    Revoke { guest: String, thing: String },
-    CancelInvite { token: String },
-    Leave { thing: Option<String> },
-}
-
 #[derive(Deserialize)]
 struct Posted {
     account: String,
@@ -240,41 +225,12 @@ struct Posted {
     signature: String,
 }
 
-/// What the device signs: the fleet, the account, the device, the time and
-/// the step, one field a line.
-pub fn step_bytes(fleet: &Key, account: &Key, by: &Key, act: &Act, time: u64) -> Vec<u8> {
-    let mut m = STEP_DOMAIN.to_vec();
-    m.extend_from_slice(fleet);
-    m.extend_from_slice(account);
-    m.extend_from_slice(by);
-    m.extend_from_slice(&time.to_be_bytes());
-    let text = match act {
-        Act::Invite { thing, token } => format!("invite\n{thing}\n{token}"),
-        Act::Accept { token, name, proof } => format!("accept\n{token}\n{name}\n{proof}"),
-        Act::Revoke { guest, thing } => format!("revoke\n{guest}\n{thing}"),
-        Act::CancelInvite { token } => format!("cancel-invite\n{token}"),
-        Act::Leave { thing } => format!("leave\n{}", thing.as_deref().unwrap_or("*")),
-    };
-    m.extend_from_slice(text.as_bytes());
-    m
-}
-
 #[derive(Deserialize)]
 struct ReadAsk {
     account: String,
     by: String,
     time: u64,
     signature: String,
-}
-
-/// What a member's device signs to read the ledger.
-pub fn read_bytes(fleet: &Key, account: &Key, by: &Key, time: u64) -> Vec<u8> {
-    let mut m = READ_DOMAIN.to_vec();
-    m.extend_from_slice(fleet);
-    m.extend_from_slice(account);
-    m.extend_from_slice(by);
-    m.extend_from_slice(&time.to_be_bytes());
-    m
 }
 
 fn sig64(s: &str) -> Result<[u8; 64], Failure> {

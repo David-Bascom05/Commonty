@@ -16,7 +16,7 @@ use commonty_accounts_core::access::{
 };
 use commonty_accounts_core::log::{self as names_log, Key};
 use commonty_accounts_core::org::{Leaving, Removers, Role, StorageMode};
-use commonty_accounts_worker::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed};
+use commonty_accounts_wire::orgs::{hidden_names, op_from, role_name, rung_name, service_name, where_json, who_json, Parsed};
 use commonty_app_core::org::{At, Org, Who};
 use commonty_storage::keys::DeviceKey;
 use serde_json::{json, Value};

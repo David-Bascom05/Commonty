@@ -7,7 +7,7 @@ crate: pub mod strength
 crate: pub mod transport
 crate: pub mod users
 crate: pub mod ways
-crate: pub use commonty_accounts_worker as worker
+crate: pub mod worker
 crate: pub use users::
 crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed
 crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub kind: String
@@ -16,7 +16,7 @@ crate::access: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Listed :: pub w
 crate::access: impl Users
 crate::access: impl Users :: pub fn access_change(&self, record: &Key, index: u64, account: &Key, by: &dyn Speaker, op: &Value) -> Result<(), String>
 crate::access: impl Users :: pub fn access_create(&self, account: &Key, by: &dyn Speaker, whose: &Key, kind: Kind) -> Result<Key, String>
-crate::access: impl Users :: pub fn access_held(&self) -> Vec<(Key, Vec<commonty_accounts_worker::orgs::Stored>)>
+crate::access: impl Users :: pub fn access_held(&self) -> Vec<(Key, Vec<commonty_accounts_wire::orgs::Stored>)>
 crate::access: impl Users :: pub fn access_mine(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Vec<Listed>, String>
 crate::access: impl Users :: pub fn access_read(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<Chain, String>
 crate::access: impl Users :: pub fn access_seen(&self) -> Vec<(Key, u64, String)>
@@ -50,10 +50,10 @@ crate::content: impl Users :: pub fn pinned_names_key(&self) -> Result<Key, Stri
 crate::content: impl Users :: pub fn remember_content(&self, receipts: &[Receipt]) -> Result<(), String>
 crate::ownership: pub fn open(copies: &[Sealed], secret: &SecretKey) -> Result<Record, String>
 crate::ownership: pub fn seal(record: &Record, admins: &[Key]) -> Result<Vec<Sealed>, String>
-crate::ownership: pub fn seal_targets(published: &[AdminKey], listed: &[String], state: &commonty_accounts_worker::service::State, fleet: &Key) -> Result<Vec<Key>, String>
+crate::ownership: pub fn seal_targets(published: &[AdminKey], listed: &[String], state: &commonty_accounts_wire::state::State, fleet: &Key) -> Result<Vec<Key>, String>
 crate::ownership: pub fn sign_admin_key(fleet: &Key, account: &Key, by: &dyn Speaker, public: &Key, at: u64) -> AdminKey
 crate::ownership: pub fn sign_record(fleet: &Key, box_key: &Key, account: &Key, by: &dyn Speaker, names_count: u64) -> Record
-crate::ownership: pub use commonty_accounts_worker::ownership::*
+crate::ownership: pub use commonty_accounts_wire::ownership::*
 crate::strength: #[derive(Debug, PartialEq, Eq)] pub enum Weak
 crate::strength: #[derive(Debug, PartialEq, Eq)] pub enum Weak :: Common
 crate::strength: #[derive(Debug, PartialEq, Eq)] pub enum Weak :: Guessable
@@ -64,16 +64,9 @@ crate::strength: pub const MIN_CHARS: usize
 crate::strength: pub const MIN_GUESSES: u64
 crate::strength: pub fn check(password: &str, about: &[&str]) -> Result<(), Weak>
 crate::strength: pub fn leaked(password: &str) -> bool
-crate::transport: #[derive(Clone)] pub struct Local
-crate::transport: #[derive(Clone)] pub struct Local :: pub now: Arc<Mutex<u64>>
-crate::transport: #[derive(Clone)] pub struct Local :: pub service: Arc<Mutex<Service>>
 crate::transport: impl Http
 crate::transport: impl Http :: pub fn new(base: &str) -> Http
-crate::transport: impl Local
-crate::transport: impl Local :: pub fn advance(&self, secs: u64)
-crate::transport: impl Local :: pub fn new(service: Service) -> Local
 crate::transport: impl Transport for Http
-crate::transport: impl Transport for Local
 crate::transport: impl<T: Transport + ?Sized> Transport for Arc<T>
 crate::transport: pub fn safe_url(url: &str) -> Result<(), String>
 crate::transport: pub struct Answer
@@ -115,7 +108,7 @@ crate::users: impl Users :: pub fn git_current(&self, account: &Key, by: &dyn Sp
 crate::users: impl Users :: pub fn git_migrated(&self, account: &Key, by: &dyn Speaker) -> Result<(), String>
 crate::users: impl Users :: pub fn git_number(&self, account: &Key, by: &dyn Speaker, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String>
 crate::users: impl Users :: pub fn git_order(&self, account: &Key, by: &dyn Speaker, repo: &Key, seq: u64, meta: &Key, public: bool) -> Result<Head, String>
-crate::users: impl Users :: pub fn guest_step(&self, account: &Key, by: &dyn Speaker, act: &commonty_accounts_worker::guestbook::Act) -> Result<Value, String>
+crate::users: impl Users :: pub fn guest_step(&self, account: &Key, by: &dyn Speaker, act: &commonty_accounts_wire::guestbook::Act) -> Result<Value, String>
 crate::users: impl Users :: pub fn guests_ledger(&self, account: &Key, by: &dyn Speaker) -> Result<Value, String>
 crate::users: impl Users :: pub fn heartbeat_if_due(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<bool, String>
 crate::users: impl Users :: pub fn hold(&self, invite: &dyn Speaker, name: &str) -> Result<u64, String>
@@ -167,6 +160,9 @@ crate::users: pub trait Speaker: Send + Sync
 crate::users: pub trait Speaker: Send + Sync :: fn public(&self) -> Key
 crate::users: pub trait Speaker: Send + Sync :: fn sign(&self, msg: &[u8]) -> [u8; 64]
 crate::users: pub type Registered = (Vec<u8>, String, zeroize::Zeroizing<[u8; 32]>)
-crate::users: pub use commonty_accounts_worker::service::LogCopy
+crate::users: pub use commonty_accounts_wire::state::LogCopy
 crate::ways: pub fn salt(fleet_owner: &[u8; 32], kind: u8) -> [u8; 32]
 crate::ways: pub fn way_secret(kind: u8, unlocked: &[u8]) -> Zeroizing<[u8; 32]>
+crate::worker: pub mod service
+crate::worker: pub use commonty_accounts_wire::*
+crate::worker::service: pub use commonty_accounts_wire::state::*

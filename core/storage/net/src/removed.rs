@@ -9,9 +9,9 @@
 //! removal back, and a log that drops one fails its check.
 use crate::wire::{hex, unhex32, Key};
 use commonty_accounts_core::policy::{self, Purpose};
-use commonty_accounts_worker::removed::{removed_roots, roots_by_storage};
-use commonty_accounts_worker::service::{check_more, State, PAGE};
-use commonty_accounts_worker::wire::Record;
+use commonty_accounts_wire::removed::{removed_roots, roots_by_storage};
+use commonty_accounts_wire::state::{check_more, State, PAGE};
+use commonty_accounts_wire::wire::Record;
 #[cfg(test)]
 use commonty_storage::boxes::owner_prefix;
 use serde::{Deserialize, Serialize};
@@ -183,7 +183,7 @@ pub struct UsersLog {
     // the box's own copy of the log (the network keeper's, which the feed
     // keeps up to the newest head the Worker signed): read while the Worker
     // cannot be, so chains, roots and removals still go by a checked log
-    copy: std::sync::OnceLock<std::sync::Arc<dyn commonty_accounts_worker::service::LogCopy>>,
+    copy: std::sync::OnceLock<std::sync::Arc<dyn commonty_accounts_wire::state::LogCopy>>,
     // the time of the newest signed head taken from the copy
     copy_at: Mutex<Option<u64>>,
 }
@@ -236,7 +236,7 @@ impl UsersLog {
 
     /// The box's own copy of the log, read while the Worker cannot be (set
     /// once, when the box's keeper is up)
-    pub fn set_copy(&self, c: std::sync::Arc<dyn commonty_accounts_worker::service::LogCopy>) {
+    pub fn set_copy(&self, c: std::sync::Arc<dyn commonty_accounts_wire::state::LogCopy>) {
         let _ = self.copy.set(c);
     }
 
@@ -377,7 +377,7 @@ impl UsersLog {
     /// Accounts their owners closed, from the whole log checked: each one's
     /// space, its close's place in the log and whether it expired (closed.rs)
     pub fn closures(&self) -> Result<Vec<crate::closed::Closed>, String> {
-        use commonty_accounts_worker::closing::Status;
+        use commonty_accounts_wire::closing::Status;
         let st = self.checked_state()?;
         Ok(st.closing.iter().filter_map(|c| {
             let (index, expired) = match c.status {
@@ -883,10 +883,10 @@ mod tests {
 
     // a real users log (the Worker's logic in process), signed heads and all
     fn a_log() -> (commonty_accounts::Users, Key, Vec<String>) {
-        use commonty_accounts::transport::Local;
+        use commonty_accounts_local::Local;
         use commonty_accounts::Speaker;
         use commonty_accounts_core::log::{Action, Entry};
-        use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+        use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
         let admin = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
         let admins = vec![admin.public_key().to_openssh().unwrap()];
         let k = |i: u8| ed25519_dalek::SigningKey::from_bytes(&[i; 32]);
@@ -906,10 +906,10 @@ mod tests {
         (u, fleet, admins)
     }
 
-    struct Copy(Option<(Vec<Record>, commonty_accounts_worker::wire::SignedHead)>, bool);
+    struct Copy(Option<(Vec<Record>, commonty_accounts_wire::wire::SignedHead)>, bool);
 
-    impl commonty_accounts_worker::service::LogCopy for Copy {
-        fn log_after(&self, from: u64) -> Option<(Vec<Record>, commonty_accounts_worker::wire::SignedHead)> {
+    impl commonty_accounts_wire::state::LogCopy for Copy {
+        fn log_after(&self, from: u64) -> Option<(Vec<Record>, commonty_accounts_wire::wire::SignedHead)> {
             let (r, h) = self.0.clone()?;
             Some((r.get(from as usize..).unwrap_or_default().to_vec(), h))
         }

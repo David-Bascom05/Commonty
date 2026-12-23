@@ -569,7 +569,7 @@ in
         # the daily Cloudflare budget (docs/internal/cloudflare-budget.md): the
         # Workers above run a synthetic day; the rates it reads from the source
         mkdir -p budget repo/core/control/worker/src repo/core/control/agent/src repo/core/storage/net/src \
-          repo/core/accounts/worker/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
+          repo/core/accounts/worker/src repo/core/accounts/wire/src repo/os/base/disks/unlock repo/os/base/alerts repo/os/services/mail \
           repo/app/device/src repo/app/core/src repo/workers/storage repo/workers/alerts repo/workers/unlock \
           repo/fleet repo/docs/internal
         cp ${../workers/budget/budget.mjs} budget/budget.mjs
@@ -578,7 +578,7 @@ in
         cp ${../core/control/worker/src/glue.rs} repo/core/control/worker/src/glue.rs
         cp ${../core/control/worker/src/cost.rs} repo/core/control/worker/src/cost.rs
         cp ${../core/control/worker/src/network.rs} repo/core/control/worker/src/network.rs
-        cp ${../core/accounts/worker/src/guestbook.rs} repo/core/accounts/worker/src/guestbook.rs
+        cp ${../core/accounts/wire/src/guestbook.rs} repo/core/accounts/wire/src/guestbook.rs
         cp ${../core/control/agent/src/v2runtime.rs} repo/core/control/agent/src/v2runtime.rs
         cp ${../core/storage/net/src/removed.rs} repo/core/storage/net/src/removed.rs
         cp ${../core/storage/net/src/relay_budget.rs} repo/core/storage/net/src/relay_budget.rs

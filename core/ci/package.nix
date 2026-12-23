@@ -15,7 +15,10 @@ let
     commonty-control-core = crate ../control/core;
     commonty-control-worker = crate ../control/worker;
     commonty-accounts-core = crate ../accounts/core;
+    commonty-accounts-wire = crate ../accounts/wire;
     commonty-accounts-worker = crate ../accounts/worker;
+    commonty-accounts-local = crate ../accounts/local;
+    commonty-storage-pieces = crate ../storage/pieces;
   }).workspaceMembers;
 in if runTests then pkgs.linkFarm "commonty-ci-tests" (map
   (name: { inherit name; path = (rust.tested members.${name}).test; })

@@ -210,7 +210,7 @@ impl zeroize::Zeroize for Signed {
 /// Who signs a job's input, grants and deliveries: a key made for the job,
 /// or the device's own (a public job's subject speaks for the account)
 pub mod subject {
-    pub use commonty_storage::keys::KeySigner as Subject;
+    pub use commonty_storage_pieces::KeySigner as Subject;
 }
 use subject::Subject;
 

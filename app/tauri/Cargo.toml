@@ -20,6 +20,7 @@ tauri-build = { version = "2.8", features = ["isolation"] }
 commonty-app-core = { path = "../core" }
 
 [dependencies]
+commonty-accounts-wire = { path = "../../core/accounts/wire" }
 commonty-app-core = { path = "../core" }
 commonty-app-keystore = { path = "../keystore" }
 # security keys and passkeys, talked to by the app itself
@@ -38,7 +39,6 @@ commonty-app-updater = { path = "../updater" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-accounts-keys = { path = "../../core/accounts/keys" }
-commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
 commonty-ci-client = { path = "../../core/ci/client" }
 commonty-ci-workflow = { path = "../../core/ci/workflow" }

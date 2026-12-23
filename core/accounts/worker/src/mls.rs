@@ -27,6 +27,8 @@
 // account must hold the set too), a bounded number an hour. A way's
 // last-resort package is never taken away, so a device is always addable.
 
+pub use commonty_accounts_wire::mls::*;
+
 use crate::orgs::Book;
 
 // the routes answer: the app opens organisations with the key ring
@@ -35,17 +37,13 @@ use crate::service::{Failure, Reply, State, Writes};
 use crate::wire::{hex32, Malformed};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
-use commonty_accounts_core::access::{keys_for, same_where, svc_index, Where};
+use commonty_accounts_core::access::{keys_for, same_where};
 use commonty_accounts_core::log::{self, Key};
 use commonty_accounts_core::signin;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-
-pub const MLS_DOMAIN: &[u8] = b"commonty mls v1\n";
-pub const GROUP_DOMAIN: &[u8] = b"commonty mls group v1\n";
 // one KeyPackage, and how many a way keeps published besides its last resort
 pub const KP_MAX: usize = 2048;
 pub const KPS_PER_WAY: usize = 16;
@@ -98,108 +96,9 @@ impl Default for Limits {
     }
 }
 pub const PAGE: usize = 64;
-pub const TAKE_MAX: usize = 64;
-pub const AT_SLACK: u64 = 300;
 pub const HOUR: u64 = 3600;
-// MLS's framing (RFC 9420, 6): version mls10, and the wire formats used
-const MLS10: u16 = 1;
-const PRIVATE: u16 = 2;
 const WELCOME: u16 = 3;
 const SUITE: u16 = 1;
-
-// a key set's place, as bytes: its service, and its thing for a thing's own
-pub fn place_bytes(at: &Where) -> Vec<u8> {
-    match at {
-        Where::Everything => vec![0],
-        Where::Service(s) => vec![1, svc_index(*s)],
-        Where::Thing(s, t) => {
-            let mut b = vec![2, svc_index(*s)];
-            b.extend_from_slice(t);
-            b
-        }
-    }
-}
-
-pub fn place_from(b: &[u8]) -> Option<Where> {
-    let svc = |i: u8| match i {
-        0 => Some(commonty_accounts_core::access::Service::Files),
-        1 => Some(commonty_accounts_core::access::Service::Git),
-        2 => Some(commonty_accounts_core::access::Service::Photos),
-        3 => Some(commonty_accounts_core::access::Service::Movies),
-        _ => None,
-    };
-    match b {
-        [0] => Some(Where::Everything),
-        [1, s] => Some(Where::Service(svc(*s)?)),
-        [2, s, rest @ ..] if rest.len() == 32 => {
-            let mut t = [0u8; 32];
-            t.copy_from_slice(rest);
-            Some(Where::Thing(svc(*s)?, t))
-        }
-        _ => None,
-    }
-}
-
-// a set's group: named by its record and place, so the Worker can tell who
-// holds it without reading anything MLS
-pub fn group_id(record: &Key, at: &Where) -> Key {
-    let mut h = Sha256::new();
-    h.update(GROUP_DOMAIN);
-    h.update(record);
-    h.update(place_bytes(at));
-    h.finalize().into()
-}
-
-// what a way signs for one request: its verb, who, when, and what it carries
-pub fn request_bytes(owner: &Key, verb: &str, account: &Key, by: &Key, at: u64, payload: &[u8]) -> Vec<u8> {
-    let mut b = Vec::with_capacity(MLS_DOMAIN.len() + 32 * 4 + 8 + 16);
-    b.extend_from_slice(MLS_DOMAIN);
-    b.extend_from_slice(owner);
-    b.extend_from_slice(verb.as_bytes());
-    b.push(0);
-    b.extend_from_slice(account);
-    b.extend_from_slice(by);
-    b.extend_from_slice(&at.to_be_bytes());
-    b.extend_from_slice(&Sha256::digest(payload));
-    b
-}
-
-pub fn publish_payload(kps: &[Vec<u8>], last: Option<&[u8]>) -> Vec<u8> {
-    let mut b = Vec::new();
-    for k in kps {
-        b.extend_from_slice(&Sha256::digest(k));
-    }
-    b.push(last.is_some() as u8);
-    if let Some(l) = last {
-        b.extend_from_slice(&Sha256::digest(l));
-    }
-    b
-}
-
-pub fn take_payload(record: &Key, place: &[u8], ways: &[Key]) -> Vec<u8> {
-    let mut b = record.to_vec();
-    b.push(place.len() as u8);
-    b.extend_from_slice(place);
-    b.extend_from_slice(&ways.concat());
-    b
-}
-
-pub fn behind_payload(record: &Key, place: &[u8]) -> Vec<u8> {
-    let mut b = record.to_vec();
-    b.push(place.len() as u8);
-    b.extend_from_slice(place);
-    b
-}
-
-pub fn post_payload(record: &Key, place: &[u8], after: u64, bundle: &[u8]) -> Vec<u8> {
-    let mut b = Vec::with_capacity(32 + place.len() + 8 + 32 + 1);
-    b.extend_from_slice(record);
-    b.push(place.len() as u8);
-    b.extend_from_slice(place);
-    b.extend_from_slice(&after.to_be_bytes());
-    b.extend_from_slice(&Sha256::digest(bundle));
-    b
-}
 
 // Every signed request's head.
 #[derive(Deserialize)]
@@ -285,39 +184,6 @@ fn checked<T>(owner: &Key, st: &State, holds: &[crate::held::Held], verb: &str, 
     };
     crate::held::permits(st, holds.iter(), &account, &by, power)?;
     Ok(account)
-}
-
-// an MLS variable-length integer (RFC 9420, 2.1.2): (its value, its length)
-fn varint(b: &[u8]) -> Option<(usize, usize)> {
-    let first = *b.first()?;
-    let len = match first >> 6 {
-        0 => 1,
-        1 => 2,
-        2 => 4,
-        _ => return None,
-    };
-    let mut v = (first & 0x3f) as usize;
-    for i in 1..len {
-        v = (v << 8) | *b.get(i)? as usize;
-    }
-    Some((v, len))
-}
-
-fn u16_at(b: &[u8], i: usize) -> Option<u16> {
-    Some(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?]))
-}
-
-// what an MLS PrivateMessage says in the clear (RFC 9420, 6.3): its epoch
-// and its authenticated data, where commonty-accounts-keys puts the commit's
-// tag (keys::wire::Tag): the record's length first, the log position it was
-// posted at in bytes 32 to 40. Not authenticated until a member opens it.
-pub fn private_head(b: &[u8]) -> Option<(u64, &[u8])> {
-    let (n, l) = varint(b.get(4..)?)?;
-    let at = 4 + l + n;
-    let epoch = u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?);
-    let (m, l2) = varint(b.get(at + 9..)?)?;
-    let aad = b.get(at + 9 + l2..at + 9 + l2 + m)?;
-    Some((epoch, aad))
 }
 
 pub const TAG_LEN: usize = 41;
@@ -931,9 +797,17 @@ impl Store {
         Reply::json(v)
     }
 }
+// MLS's framing (RFC 9420, 6): version mls10, and the wire formats used
+const MLS10: u16 = 1;
+const PRIVATE: u16 = 2;
+
+fn u16_at(b: &[u8], i: usize) -> Option<u16> {
+    Some(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?]))
+}
 
 #[cfg(test)]
 mod tests {
+    use commonty_accounts_core::access::Where;
     use super::*;
 
     #[test]

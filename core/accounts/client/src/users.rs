@@ -10,13 +10,10 @@ use base64::Engine;
 use commonty_accounts_core::log::{last_seq, Action, Entry, Key, HEARTBEAT_GAP};
 use commonty_accounts_core::signin::{self, Change, Step, Way, PASSWORD};
 use commonty_accounts_core::username::Name;
-use commonty_accounts_worker::password;
-use commonty_accounts_worker::service::{check_more, State, PAGE};
-use commonty_accounts_worker::wire::{
-    heads_part, hold_bytes, request, root_bytes, rotate_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
-    SignedHead,
-};
-use commonty_accounts_worker::visibility::rule::Head;
+use commonty_accounts_wire::password;
+use commonty_accounts_wire::state::{check_more, State, PAGE};
+use commonty_accounts_wire::wire::{heads_part, hold_bytes, request, root_bytes, rotate_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed, SignedHead};
+use commonty_accounts_wire::visibility::rule::Head;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -76,7 +73,7 @@ impl Side {
     }
 }
 
-pub use commonty_accounts_worker::service::LogCopy;
+pub use commonty_accounts_wire::state::LogCopy;
 
 pub struct Users {
     t: Box<dyn Transport>,
@@ -97,12 +94,12 @@ pub struct Users {
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
     // the longest each access record was seen: a shorter one is refused (access.rs)
     pub(crate) access_seen: Mutex<std::collections::BTreeMap<Key, (u64, String)>>,
-    pub(crate) content_seen: Mutex<std::collections::BTreeMap<String, commonty_accounts_worker::content::Receipt>>,
+    pub(crate) content_seen: Mutex<std::collections::BTreeMap<String, commonty_accounts_wire::content::Receipt>>,
     // the users Worker's names key (fleet.json usersNamesKey): access
     // changes are taken only with its word on their place
     pub(crate) names_key: Mutex<Option<Key>>,
     // each record as checked so far: only what is new is checked again
-    pub(crate) access_checked: Mutex<std::collections::BTreeMap<Key, commonty_accounts_worker::orgs::Checker>>,
+    pub(crate) access_checked: Mutex<std::collections::BTreeMap<Key, commonty_accounts_wire::orgs::Checker>>,
 }
 
 fn answer(r: crate::transport::Answer) -> Result<Value, String> {
@@ -818,7 +815,7 @@ impl Users {
             at: 0,
         });
         let mut s = self.signed(&act, by);
-        let msg = commonty_accounts_worker::wire::ask_root_bytes(&self.owner, account, &by.public(), &new.public(), seq);
+        let msg = commonty_accounts_wire::wire::ask_root_bytes(&self.owner, account, &by.public(), &new.public(), seq);
         s.root_proof = Some(hex::encode(new.sign(&msg)));
         self.submit(vec![s], json!({})).map(|_| ())
     }
@@ -1054,19 +1051,19 @@ impl Users {
     // signed by its recovery key, the root in force; a device's key is
     // refused. For 90 days it can be restored, then it expires
     pub fn close_account(&self, account: &Key, root: &dyn Speaker) -> Result<(), String> {
-        self.closing_act(account, root, commonty_accounts_worker::closing::Change::Close)
+        self.closing_act(account, root, commonty_accounts_wire::closing::Change::Close)
     }
 
     // a closed account opened again, within its 90 days: by the recovery key
     // or any way of the account that may grant
     pub fn restore_account(&self, account: &Key, by: &dyn Speaker) -> Result<(), String> {
-        self.closing_act(account, by, commonty_accounts_worker::closing::Change::Restore)
+        self.closing_act(account, by, commonty_accounts_wire::closing::Change::Restore)
     }
 
-    fn closing_act(&self, account: &Key, by: &dyn Speaker, change: commonty_accounts_worker::closing::Change) -> Result<(), String> {
+    fn closing_act(&self, account: &Key, by: &dyn Speaker, change: commonty_accounts_wire::closing::Change) -> Result<(), String> {
         let st = self.state()?;
-        let seq = commonty_accounts_worker::closing::current(&st.closing, account).revision.saturating_add(1);
-        let act = Act::Closing(commonty_accounts_worker::closing::Entry { account: *account, by: by.public(), seq, change, at: 0 });
+        let seq = commonty_accounts_wire::closing::current(&st.closing, account).revision.saturating_add(1);
+        let act = Act::Closing(commonty_accounts_wire::closing::Entry { account: *account, by: by.public(), seq, change, at: 0 });
         self.submit(vec![self.signed(&act, by)], json!({})).map(|_| ())
     }
 
@@ -1077,7 +1074,7 @@ impl Users {
 
     // the open invites, with the address each went to and when, for an admin
     pub fn open_invites(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Vec<OpenInvite>, String> {
-        let sig = by.sign(&commonty_accounts_worker::wire::invites_bytes(&self.owner, account, &by.public(), now));
+        let sig = by.sign(&commonty_accounts_wire::wire::invites_bytes(&self.owner, account, &by.public(), now));
         let v = self.call(
             "POST",
             "/v1/invites",
@@ -1102,7 +1099,7 @@ impl Users {
     // the fleet's TMDB read token, handed to this way of a member now; none
     // when the Worker has none (movies.md, Metadata)
     pub fn tmdb_token(&self, account: &Key, by: &dyn Speaker, now: u64) -> Result<Option<String>, String> {
-        let sig = by.sign(&commonty_accounts_worker::wire::tmdb_bytes(&self.owner, account, &by.public(), now));
+        let sig = by.sign(&commonty_accounts_wire::wire::tmdb_bytes(&self.owner, account, &by.public(), now));
         let body = json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "at": now,
                            "signature": hex::encode(sig) })
             .to_string();
@@ -1120,7 +1117,7 @@ impl Users {
 
     // the account's outside address, changed on its own; the old one is told
     pub fn change_email(&self, account: &Key, by: &dyn Speaker, seq: u64, email: &str) -> Result<(), String> {
-        let sig = by.sign(&commonty_accounts_worker::wire::email_bytes(
+        let sig = by.sign(&commonty_accounts_wire::wire::email_bytes(
             &self.owner,
             account,
             &by.public(),
@@ -1175,7 +1172,7 @@ impl Users {
         if !device {
             return Err("that mail key was not published by one of the member's devices".into());
         }
-        let msg = commonty_accounts_worker::mailside::mail_key_bytes(&self.owner, account, &by, seq, gen, &key);
+        let msg = commonty_accounts_wire::mail::mail_key_bytes(&self.owner, account, &by, seq, gen, &key);
         let ok = ed25519_dalek::VerifyingKey::from_bytes(&by)
             .and_then(|k| k.verify_strict(&msg, &ed25519_dalek::Signature::from_bytes(&sig)))
             .is_ok();
@@ -1202,7 +1199,7 @@ impl Users {
             Some((_, _, s)) => s + 1,
             None => 1,
         };
-        let sig = by.sign(&commonty_accounts_worker::mailside::mail_key_bytes(
+        let sig = by.sign(&commonty_accounts_wire::mail::mail_key_bytes(
             &self.owner,
             account,
             &by.public(),
@@ -1226,7 +1223,7 @@ impl Users {
     // record, signed by a device of the account, at the Worker's own time
     pub fn git_number(&self, account: &Key, by: &dyn Speaker, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
         let time = self.info()?["now"].as_u64().ok_or("users service omitted its time")?;
-        let sig = by.sign(&commonty_accounts_worker::numbers::request_bytes(rid, subject, account, time));
+        let sig = by.sign(&commonty_accounts_wire::numbers::request_bytes(rid, subject, account, time));
         let v = self.call(
             "POST",
             "/v1/git/number",
@@ -1246,8 +1243,8 @@ impl Users {
     // Answered with the guests ledger the names key signed after it, as the
     // feed carries it (`{"k":"guests","body","sig"}`); the boxes and devices
     // check that signature themselves.
-    pub fn guest_step(&self, account: &Key, by: &dyn Speaker, act: &commonty_accounts_worker::guestbook::Act) -> Result<Value, String> {
-        use commonty_accounts_worker::guestbook::step_bytes;
+    pub fn guest_step(&self, account: &Key, by: &dyn Speaker, act: &commonty_accounts_wire::guestbook::Act) -> Result<Value, String> {
+        use commonty_accounts_wire::guestbook::step_bytes;
         let body = |time: u64| {
             let sig = by.sign(&step_bytes(&self.owner, account, &by.public(), act, time));
             json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "act": act, "time": time, "signature": hex::encode(sig) })
@@ -1259,7 +1256,7 @@ impl Users {
     // The guests ledger as the names key last signed it: a member's device
     // asks, signed (guests' names and grants never go out unasked)
     pub fn guests_ledger(&self, account: &Key, by: &dyn Speaker) -> Result<Value, String> {
-        use commonty_accounts_worker::guestbook::read_bytes;
+        use commonty_accounts_wire::guestbook::read_bytes;
         let body = |time: u64| {
             let sig = by.sign(&read_bytes(&self.owner, account, &by.public(), time));
             json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "time": time, "signature": hex::encode(sig) }).to_string()
@@ -1271,7 +1268,7 @@ impl Users {
     // Public and private): the head the Worker answers, its place checked
     // against the names key. `repo` is the opaque hash of owner and name.
     pub fn git_order(&self, account: &Key, by: &dyn Speaker, repo: &Key, seq: u64, meta: &Key, public: bool) -> Result<Head, String> {
-        use commonty_accounts_worker::visibility::rule::order_bytes;
+        use commonty_accounts_wire::visibility::rule::order_bytes;
         let body = |time: u64| {
             let sig = by.sign(&order_bytes(&self.owner, account, repo, seq, meta, public, time));
             json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "repo": hex::encode(repo), "seq": seq,
@@ -1290,7 +1287,7 @@ impl Users {
     // answer the names key signed for this nonce, so never an old one
     // replayed. Also whether every repository of the account is ordered.
     pub fn git_current(&self, account: &Key, by: &dyn Speaker, repo: &Key) -> Result<(Option<Head>, bool), String> {
-        use commonty_accounts_worker::visibility::rule::{read_bytes, view_bytes};
+        use commonty_accounts_wire::visibility::rule::{read_bytes, view_bytes};
         let mut nonce = [0u8; 32];
         getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
         let body = |time: u64| {
@@ -1308,7 +1305,7 @@ impl Users {
         }
         let names = self.names_key()?;
         let sig = sig_of(&v["signature"])?;
-        if !commonty_accounts_worker::wire::ed_ok(&names, &view_bytes(&self.owner, account, repo, head.as_ref(), migrated, &nonce, at), &sig) {
+        if !commonty_accounts_wire::wire::ed_ok(&names, &view_bytes(&self.owner, account, repo, head.as_ref(), migrated, &nonce, at), &sig) {
             return Err("the users service's answer is not signed by its names key".into());
         }
         Ok((head, migrated))
@@ -1317,7 +1314,7 @@ impl Users {
     // Every repository of the account ordered: said by a device that saw
     // every box and ordered each one's newest record
     pub fn git_migrated(&self, account: &Key, by: &dyn Speaker) -> Result<(), String> {
-        use commonty_accounts_worker::visibility::rule::migrated_bytes;
+        use commonty_accounts_wire::visibility::rule::migrated_bytes;
         let body = |time: u64| {
             let sig = by.sign(&migrated_bytes(&self.owner, account, time));
             json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "time": time, "signature": hex::encode(sig) }).to_string()
@@ -1344,11 +1341,11 @@ impl Users {
         if v.is_null() {
             return Ok(None);
         }
-        let j: commonty_accounts_worker::visibility::HeadJson = serde_json::from_value(v.clone()).map_err(|_| "the users service answered oddly")?;
+        let j: commonty_accounts_wire::visibility::HeadJson = serde_json::from_value(v.clone()).map_err(|_| "the users service answered oddly")?;
         let h = j.head().ok_or("the users service answered oddly")?;
         let names = self.names_key()?;
         let sig = sig_of(&json!(j.attest))?;
-        if !commonty_accounts_worker::wire::ed_ok(&names, &commonty_accounts_worker::visibility::rule::place_bytes(&self.owner, account, repo, &h), &sig) {
+        if !commonty_accounts_wire::wire::ed_ok(&names, &commonty_accounts_wire::visibility::rule::place_bytes(&self.owner, account, repo, &h), &sig) {
             return Err("an ordered record not signed by the users service's names key".into());
         }
         Ok(Some(h))
@@ -1393,7 +1390,7 @@ impl Users {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        let sig = by.sign(&commonty_accounts_worker::wire::register_bytes(
+        let sig = by.sign(&commonty_accounts_wire::wire::register_bytes(
             &self.owner,
             account,
             &by.public(),

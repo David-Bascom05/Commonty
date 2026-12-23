@@ -7,8 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+commonty-accounts-wire = { path = "../wire" }
 commonty-accounts-core = { path = "../core" }
-commonty-accounts-worker = { path = "../worker" }
 commonty-accounts = { path = "../client" }
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-core = { path = "../../storage/core" }
@@ -24,6 +24,8 @@ serde_json = "1"
 zeroize = "1"
 
 [dev-dependencies]
+commonty-accounts-local = { path = "../local" }
+commonty-accounts-worker = { path = "../worker" }
 commonty-storage-net = { path = "../../storage/net" }
 commonty-feed = { path = "../../feed" }
 commonty-transport = { path = "../../transport" }

@@ -11,13 +11,15 @@ name = "commonty-privnet"
 path = "src/main.rs"
 
 [dependencies]
+commonty-accounts-local = { path = "../../accounts/local" }
+commonty-accounts-worker = { path = "../../accounts/worker" }
+commonty-accounts-wire = { path = "../../accounts/wire" }
 commonty-network = { path = ".." }
 commonty-transport = { path = "../../transport", features = ["relay"] }
 commonty-storage = { path = "../../storage/store" }
 commonty-accounts-core = { path = "../../accounts/core" }
 commonty-accounts-guests = { path = "../../accounts/guests" }
 commonty-accounts = { path = "../../accounts/client" }
-commonty-accounts-worker = { path = "../../accounts/worker" }
 commonty-control-worker = { path = "../../control/worker", features = ["library"] }
 commonty-feed = { path = "../../feed" }
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }

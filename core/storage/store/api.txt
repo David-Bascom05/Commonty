@@ -154,7 +154,6 @@ crate::account: pub fn newer_anchored(mine: &Account, theirs: &Account, anchor: 
 crate::account: pub type Unseal<'a> = dyn Fn(&[u8]) -> Result<Vec<u8>, Error> + 'a
 crate::boxes: #[cfg(unix)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[cfg(windows)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
-crate::boxes: #[derive(Debug)] pub struct Absent(pub String)
 crate::boxes: #[derive(Default)] pub struct Faults
 crate::boxes: #[derive(Default)] pub struct Faults :: pub steps: AtomicU64
 crate::boxes: #[derive(Default)] pub struct MemStore
@@ -208,48 +207,18 @@ crate::boxes: impl PieceStore for MemStore
 crate::boxes: impl PieceStore for Scoped
 crate::boxes: impl Scoped
 crate::boxes: impl Scoped :: pub fn new(inner: Arc<dyn PieceStore>, owner: &[u8; 32]) -> Scoped
-crate::boxes: impl std::error::Error for Absent
-crate::boxes: impl std::fmt::Display for Absent
 crate::boxes: pub const FEATURE_CHECKPOINTS: u64
-crate::boxes: pub fn absent(name: &str) -> io::Error
 crate::boxes: pub fn atomic_write(root: &Path, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<()>
 crate::boxes: pub fn exclusive_file_lock(file: File) -> io::Result<File>
 crate::boxes: pub fn flushes(_name: &str) -> bool
 crate::boxes: pub fn owner_prefix(owner: &[u8; 32]) -> String
-crate::boxes: pub fn says_absent(e: &io::Error) -> bool
 crate::boxes: pub fn sync_dir(path: &Path) -> io::Result<()>
 crate::boxes: pub fn sync_file(path: &Path) -> io::Result<()>
 crate::boxes: pub struct DirStore
 crate::boxes: pub struct DirStore :: pub faults: Option<Arc<Faults>>
 crate::boxes: pub struct DirStore :: pub offline: AtomicBool
 crate::boxes: pub struct Scoped
-crate::boxes: pub trait PieceStore: Send + Sync
-crate::boxes: pub trait PieceStore: Send + Sync :: fn admit_recovery_certificate(&self, _name: &str, _bytes: &[u8]) -> io::Result<()>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn authority_key(&self) -> io::Result<[u8; 32]>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn authorize_shared(&self, _namespace: &str, _commit: [u8; 32], _authorization: &[u8]) -> io::Result<()>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn capacity_grant(&self, _namespace: &str) -> io::Result<u64>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn charged_usage(&self, _namespace: &str) -> io::Result<u64>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn commit_recovery(&self, _name: &str, _bytes: &[u8], _dependencies: &[(String, [u8; 32])]) -> io::Result<()>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn commit_recovery_listed(&self, _name: &str, _bytes: &[u8], _list: &crate::recovery_list::ListRef) -> io::Result<()>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn delete(&self, name: &str) -> io::Result<()>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn exists(&self, name: &str) -> io::Result<bool>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn free(&self) -> io::Result<u64>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn get(&self, name: &str) -> io::Result<Vec<u8>>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn latch_protection(&self, _namespace: &str) -> io::Result<()>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn list(&self, prefix: &str) -> io::Result<Vec<String>>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn list_page(&self, prefix:&str, after:&str, limit:usize) -> io::Result<Vec<String>>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn protection_receipt(&self, _namespace:&str) -> io::Result<Vec<u8>>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn recovery_receipt(&self, _name: &str, _epoch: u64) -> io::Result<Vec<u8>>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn reserve_capacity(&self, _namespace: &str, _desired_total_bytes: u64) -> io::Result<u64>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn retention_capability(&self) -> io::Result<bool>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn retention_protected(&self, _namespace: &str) -> io::Result<bool>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn retirement_proof(&self, _name: &str) -> io::Result<Vec<u8>>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn shared_challenge(&self, _namespace: &str) -> io::Result<[u8; 32]>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn space(&self) -> io::Result<(u64, u64)>
-crate::boxes: pub trait PieceStore: Send + Sync :: fn takes_checkpoints(&self) -> io::Result<bool>
+crate::boxes: pub use commonty_storage_pieces::
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc :: pub bundle: Hash
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc :: pub key: Option<Hash>
@@ -786,7 +755,6 @@ crate::keys: impl GenKeys :: pub fn inbox_public(&self) -> Key
 crate::keys: impl GenKeys :: pub fn to_bytes(&self) -> Vec<u8>
 crate::keys: impl GenKeys :: pub fn wrap(&self) -> Key
 crate::keys: impl KeySigner for FileDeviceKey
-crate::keys: impl KeySigner for SigningKey
 crate::keys: impl Keys
 crate::keys: impl Keys :: pub fn fingerprint(&self) -> String
 crate::keys: impl Keys :: pub fn fingerprint_bytes(&self) -> [u8; 16]
@@ -822,10 +790,7 @@ crate::keys: pub struct FileDeviceKey
 crate::keys: pub trait DeviceKey: KeySigner
 crate::keys: pub trait DeviceKey: KeySigner :: fn seal_public(&self) -> Key
 crate::keys: pub trait DeviceKey: KeySigner :: fn unseal(&self, sealed: &[u8]) -> Result<Vec<u8>, Error>
-crate::keys: pub trait KeySigner: Send + Sync
-crate::keys: pub trait KeySigner: Send + Sync :: fn public(&self) -> Key
-crate::keys: pub trait KeySigner: Send + Sync :: fn sign(&self, message: &[u8]) -> [u8; 64]
-crate::keys: pub type Key = [u8; 32]
+crate::keys: pub use commonty_storage_pieces::
 crate::locate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named
 crate::locate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub at: u64
 crate::locate: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Named :: pub box_key: Key
@@ -1233,9 +1198,6 @@ crate::reader: impl<'a> FileReader<'a>
 crate::reader: impl<'a> FileReader<'a> :: pub fn new(client: &'a Client, v: &Version) -> Result<FileReader<'a>, Error>
 crate::reader: impl<'a> FileReader<'a> :: pub fn size(&self) -> u64
 crate::reader: pub struct FileReader<'a>
-crate::recovery: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct MetadataChunk
-crate::recovery: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct MetadataChunk :: pub digest:[u8;32]
-crate::recovery: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct MetadataChunk :: pub len:u32
 crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope
 crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope :: pub account: String
 crate::recovery: #[derive(Clone, Serialize, Deserialize)] pub struct Envelope :: pub bootstrap_anchors:Vec<crate::recovery_certificate::Binding>
@@ -1285,8 +1247,6 @@ crate::recovery: impl Envelope :: pub fn open_recovery(bytes:&[u8], keys:&Keys) 
 crate::recovery: impl Envelope :: pub fn open_recovery_with(bytes:&[u8], keys:&Keys, fetch:&dyn Fn(&MetadataChunk) -> Result<Vec<u8>, Error>) -> Result<Snapshot, Error>
 crate::recovery: impl Envelope :: pub fn parse(bytes: &[u8]) -> Result<(Self, Account), Error>
 crate::recovery: impl Envelope :: pub fn requirement_items<'a>(&'a self, fetch:crate::recovery_list::Fetch<'a>) -> Result<crate::recovery_list::Items<'a, crate::recovery_certificate::RequiredGroup>, Error>
-crate::recovery: impl MetadataChunk
-crate::recovery: impl MetadataChunk :: pub fn name(&self) -> String
 crate::recovery: impl Scratch
 crate::recovery: impl Scratch :: pub fn new() -> Result<Self, Error>
 crate::recovery: impl Scratch :: pub fn put(&self, bytes:&[u8]) -> Result<PathBuf, Error>
@@ -1298,7 +1258,6 @@ crate::recovery: impl Snapshot :: pub fn restore(&self, version: &Version, read:
 crate::recovery: pub const MAX_ENVELOPE: usize
 crate::recovery: pub const MAX_METADATA: usize
 crate::recovery: pub const METADATA_CHUNK: usize
-crate::recovery: pub const METADATA_PREFIX: &str
 crate::recovery: pub const PREFIX: &str
 crate::recovery: pub fn expired_commit(name:&str, owner:[u8;32], proofs:Vec<Vec<u8>>, policy:&crate::time_evidence::Policy, read:&dyn Fn(&str) -> Vec<Vec<u8>>) -> bool
 crate::recovery: pub fn expired_commit_mode(name:&str, owner:[u8;32], proofs:Vec<Vec<u8>>, policy:&crate::time_evidence::Policy, allow_bootstrap:bool, read:&dyn Fn(&str) -> Vec<Vec<u8>>) -> bool
@@ -1316,6 +1275,7 @@ crate::recovery: pub struct Snapshot :: pub account: Account
 crate::recovery: pub struct Snapshot :: pub auxiliary:BTreeMap<String, Vec<u8>>
 crate::recovery: pub struct Snapshot :: pub catalog: Catalog
 crate::recovery: pub struct Snapshot :: pub ring: Ring
+crate::recovery: pub use commonty_storage_pieces::
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub account:Vec<u8>
 crate::recovery_certificate: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Assignment :: pub bindings:Vec<Binding>
@@ -1404,9 +1364,6 @@ crate::recovery_certificate: impl<'a> Pinned<'a>
 crate::recovery_certificate: pub fn manifest(dependencies:&[(String, [u8;32])]) -> [u8;32]
 crate::recovery_certificate: pub fn requirements_subset(prior:&crate::recovery::Envelope, current:&[RequiredGroup], current_list:Option<&ListRef>, fetch:Fetch) -> Result<bool, Error>
 crate::recovery_certificate: pub type ReplayPins<'a>=&'a mut dyn FnMut(&mut dyn FnMut((String, [u8;32])) -> Result<(), Error>) -> Result<(), Error>
-crate::recovery_list: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ListRef
-crate::recovery_list: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ListRef :: pub chunks: Vec<MetadataChunk>
-crate::recovery_list: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct ListRef :: pub count: u64
 crate::recovery_list: impl<'a, T: DeserializeOwned + Clone> Items<'a, T>
 crate::recovery_list: impl<'a, T: DeserializeOwned + Clone> Items<'a, T> :: pub fn of(inline: &'a[T], list: Option<&'a ListRef>, fetch: Fetch<'a>) -> Result<Self, Error>
 crate::recovery_list: impl<'a, T: DeserializeOwned + Clone> Items<'a, T> :: pub fn read(&mut self) -> Result<Option<T>, Error>
@@ -1434,6 +1391,7 @@ crate::recovery_list: pub struct Cursor<'a, T>
 crate::recovery_list: pub struct Splitter<'a>
 crate::recovery_list: pub type Fetch<'a> = &'a dyn Fn(&MetadataChunk) -> Result<Vec<u8>, Error>
 crate::recovery_list: pub type Sink<'a> = &'a mut dyn FnMut(&str, &[u8]) -> Result<(), Error>
+crate::recovery_list: pub use commonty_storage_pieces::ListRef
 crate::reference_index: impl Level
 crate::reference_index: impl ReferenceIndex
 crate::reference_index: impl ReferenceIndex :: pub fn begin_batch(&mut self) -> io::Result<()>

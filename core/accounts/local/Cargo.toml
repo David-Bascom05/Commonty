@@ -1,0 +1,20 @@
+[package]
+name = "commonty-accounts-local"
+description = "The users Worker's logic in this process, for tests: the client's transport and commonty-users-local"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-accounts = { path = "../client" }
+commonty-accounts-core = { path = "../core" }
+commonty-accounts-wire = { path = "../wire" }
+commonty-accounts-worker = { path = "../worker" }
+ed25519-dalek = "2"
+sha2 = "0.10"
+hex = "0.4"
+serde_json = "1"
+rand_core = { version = "0.6", features = ["getrandom"] }
+# the test admin's SSH key in src/bin/commonty-users-local.rs, as the Worker reads them
+ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }

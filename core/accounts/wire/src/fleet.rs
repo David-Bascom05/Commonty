@@ -4,7 +4,7 @@
 //! cannot be rolled back under it. Admin commands are checked against that
 //! replayed state, never against a role string in a request.
 
-use crate::service::State;
+use crate::state::State;
 use commonty_accounts_core::{log::Key, signin};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -38,7 +38,7 @@ impl AuthorityCache {
     }
     pub fn append(&mut self, records: &[crate::wire::Record]) -> Result<(), String> {
         let mut state = self.state.clone(); let mut head = self.head;
-        crate::service::check_more(self.fleet, &self.admins, &mut state, &mut head, self.count, records).map_err(|e| e.message())?;
+        crate::state::check_more(self.fleet, &self.admins, &mut state, &mut head, self.count, records).map_err(|e| e.message())?;
         if let Some((count, expected)) = self.pin {
             if count > self.count && count <= self.count.saturating_add(records.len() as u64) {
                 let at = usize::try_from(count - self.count - 1).map_err(|_| "accounts pin index")?;

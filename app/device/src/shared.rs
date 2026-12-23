@@ -5,7 +5,7 @@ use crate::device::{now, Device};
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::Key;
 use commonty_accounts_keys::{content::{BoxStore, Content}, KeyRing};
-use commonty_accounts_worker::content::Namespace;
+use commonty_accounts_wire::content::Namespace;
 use commonty_storage::{boxes::{atomic_write as durable_write, PieceStore}, keys::{seal_to, DeviceKey}};
 use commonty_storage_net::{remote::{parse_spec, RemoteStore}, shared::SharedStore};
 use std::sync::Arc;
@@ -73,7 +73,7 @@ impl Device {
             atomic_write(&root, "owners.json", &serde_json::to_vec(&pins).map_err(|e| e.to_string())?, None).map_err(|e| e.to_string())?;
             let path = root.join("keyring.sealed");
             match read_limited(&root.join("heads.json"),16*1024*1024) {
-                Ok(bytes) => users.remember_content(&serde_json::from_slice::<Vec<commonty_accounts_worker::content::Receipt>>(&bytes).map_err(|e| e.to_string())?)?,
+                Ok(bytes) => users.remember_content(&serde_json::from_slice::<Vec<commonty_accounts_wire::content::Receipt>>(&bytes).map_err(|e| e.to_string())?)?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
                 Err(e) => return Err(e.to_string()),
             }
@@ -498,7 +498,7 @@ impl Device {
         if !cycle.due(now()){return Ok(());}
         let users = self.users()?;
         match read_limited(&self.dir.join("shared/heads.json"),16*1024*1024) {
-            Ok(bytes)=>users.remember_content(&serde_json::from_slice::<Vec<commonty_accounts_worker::content::Receipt>>(&bytes).map_err(|e|e.to_string())?)?,
+            Ok(bytes)=>users.remember_content(&serde_json::from_slice::<Vec<commonty_accounts_wire::content::Receipt>>(&bytes).map_err(|e|e.to_string())?)?,
             Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
             Err(e)=>return Err(e.to_string()),
         }
@@ -546,7 +546,7 @@ impl Device {
                     for receipt in users.content_seen(){
                         let namespace=receipt.request.namespace;
                         if namespace.record==hex::encode(entry.record)
-                            && namespace.service==commonty_accounts_worker::orgs::service_name(service)
+                            && namespace.service==commonty_accounts_wire::orgs::service_name(service)
                             && !namespaces.contains(&namespace){namespaces.push(namespace);}
                     }
                     for namespace in namespaces {
@@ -649,7 +649,7 @@ impl Device {
         let chain = users.access_read(&id, &account, &Way(device))?;
         let mut choices = Vec::new();
         for service in access::sections(&chain.access, &account) {
-            let service_name = commonty_accounts_worker::orgs::service_name(service);
+            let service_name = commonty_accounts_wire::orgs::service_name(service);
             for namespace in self.shared_namespaces(record, service)? {
                 let thing = namespace.thing.clone();
                 let label = self.with_shared(namespace, false, |content| {

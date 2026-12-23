@@ -5,7 +5,7 @@
 //! admins' copies, and hands it back in `pair-status`; it cannot open it. The
 //! box takes the space only when the record is the one the controller took
 //! for it now (`record_digest`), about this box, and the device signed both.
-pub use commonty_accounts_worker::ownership::Record;
+pub use commonty_accounts_wire::ownership::Record;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 

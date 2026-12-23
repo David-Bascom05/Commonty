@@ -8,9 +8,11 @@ rust-version.workspace = true
 publish = false
 
 [dev-dependencies]
+commonty-accounts-local = { path = "../local" }
+commonty-accounts-worker = { path = "../worker" }
+commonty-accounts-wire = { path = "../wire" }
 commonty-accounts = { path = "../client" }
 commonty-accounts-core = { path = "../core" }
-commonty-accounts-worker = { path = "../worker" }
 commonty-mail = { path = "../../mail/seal" }
 commonty-mail-box = { path = "../../mail/box" }
 commonty-storage = { path = "../../storage/store" }

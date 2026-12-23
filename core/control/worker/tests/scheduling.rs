@@ -141,12 +141,13 @@ fn request_by(k: u8, config: &Config, nonce: &str, op: &str, payload: String, no
 }
 // A names log in which key(3) is a device of the account "david": every
 // member request in these tests is his.
-fn acc() -> &'static (commonty_accounts_worker::service::State, u64, String) {
-    static ACC: std::sync::OnceLock<(commonty_accounts_worker::service::State, u64, String)> = std::sync::OnceLock::new();
+fn acc() -> &'static (commonty_accounts_wire::state::State, u64, String) {
+    static ACC: std::sync::OnceLock<(commonty_accounts_wire::state::State, u64, String)> = std::sync::OnceLock::new();
     ACC.get_or_init(|| {
-        use commonty_accounts::{transport::Local, Speaker, Users};
+        use commonty_accounts_local::Local;
+        use commonty_accounts::{Speaker, Users};
         use commonty_accounts_core::log::{Action, Entry};
-        use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+        use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
         let admin = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
         let fleet = [55u8; 32];
         let admins = vec![admin.public_key().to_openssh().unwrap()];
@@ -165,7 +166,7 @@ fn acc() -> &'static (commonty_accounts_worker::service::State, u64, String) {
         (st, u.records().len() as u64, hex::encode(david))
     })
 }
-fn accounts() -> Option<(&'static commonty_accounts_worker::service::State, u64)> {
+fn accounts() -> Option<(&'static commonty_accounts_wire::state::State, u64)> {
     Some((&acc().0, acc().1))
 }
 fn challenge(e: &mut Engine, c: &Config, now: u64) -> String {

@@ -18,14 +18,14 @@
 // has an admin remove bob (the log's next page). `claim` is a node that
 // adds itself to alice's network, as a stranger would; `vm` is QEMU's side
 // of a VM's link, a TAP device in a network namespace.
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::Users;
 use commonty_accounts_core::access::Kind as AccessKind;
 use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_worker::service::Service as Worker;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use commonty_feed::{Event, Follower, FollowerConfig, Gate, Hub};
-use commonty_accounts_worker::guestbook::Act as GuestAct;
+use commonty_accounts_wire::guestbook::Act as GuestAct;
 use commonty_control_worker::engine::{Config as EngineConfig, Engine};
 use commonty_network::book;
 use commonty_network::kept::{self, Keeper, Rec, Signers};

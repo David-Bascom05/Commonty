@@ -178,7 +178,7 @@ impl Privnet {
 
     /// Whether the guests ledger is due to be read again
     pub fn ledger_due(&self) -> bool {
-        self.ledger.lock().unwrap_or_else(|e| e.into_inner()).1 + commonty_accounts_worker::guestbook::READ_EVERY <= now()
+        self.ledger.lock().unwrap_or_else(|e| e.into_inner()).1 + commonty_accounts_wire::guestbook::READ_EVERY <= now()
     }
 
     /// A game server's invite list, signed by this device for its account's
@@ -218,7 +218,7 @@ impl Privnet {
 
     /// What this device offers its box: its users log, its organisations'
     /// access records, the guests ledger it holds, its servers' invite lists
-    pub fn offered(&self, log: &[commonty_accounts_worker::wire::Record], head: Option<commonty_accounts_worker::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_worker::orgs::Stored>)]) -> Vec<Vec<u8>> {
+    pub fn offered(&self, log: &[commonty_accounts_wire::wire::Record], head: Option<commonty_accounts_wire::wire::SignedHead>, access: &[([u8; 32], Vec<commonty_accounts_wire::orgs::Stored>)]) -> Vec<Vec<u8>> {
         let mut out = kept::log_pages(log);
         // the head the Worker signed: boxes count the log only up to one, and
         // one that parts from theirs is the Worker's second history

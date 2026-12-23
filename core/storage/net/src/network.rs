@@ -10,7 +10,7 @@
 
 use crate::config::BoxConfig as Config;
 use crate::wire::unhex32;
-use commonty_accounts_worker::wire::Record;
+use commonty_accounts_wire::wire::Record;
 use commonty_network::kept::{self, Keeper, Signers};
 use commonty_storage::boxes::{PieceStore, Scoped};
 use std::sync::Arc;
@@ -46,7 +46,7 @@ fn log_from_after(agent: &ureq::Agent, base: &str, from: usize) -> Result<Vec<Ve
         let v: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ("the users log is not JSON".to_string(), None))?;
         let page: Vec<Record> = serde_json::from_value(v["entries"].clone()).map_err(|_| ("the users log is not a log".to_string(), None))?;
         // the head the Worker signed: a keeper counts the records up to it
-        if let Ok(head) = serde_json::from_value::<commonty_accounts_worker::wire::SignedHead>(v["signed"].clone()) {
+        if let Ok(head) = serde_json::from_value::<commonty_accounts_wire::wire::SignedHead>(v["signed"].clone()) {
             signed = Some(kept::Rec::Head { head }.encode());
         }
         if page.is_empty() {

@@ -20,7 +20,7 @@ use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::access::{allows, level, rung_level, Access, Rung, Service, Where, Who as AWho};
 use commonty_accounts_core::log::Key;
 use commonty_accounts_keys::content::{BoxStore, Content};
-use commonty_accounts_worker::content::Namespace;
+use commonty_accounts_wire::content::Namespace;
 use commonty_app_core::org::{At, Org, Who};
 use commonty_photos_core::library::Item;
 use commonty_photos_core::pack::Size;

@@ -14,8 +14,8 @@ use commonty_accounts_core::log::{contains_key, Key};
 use commonty_accounts_core::signin::{
     self as rules, Way, DEVICE, PASSKEY, PASSWORD, SECURITY_KEY,
 };
-use commonty_accounts_worker::service::{way_name, State};
-use commonty_accounts_worker::wire::way_bytes;
+use commonty_accounts_wire::state::{way_name, State};
+use commonty_accounts_wire::wire::way_bytes;
 use commonty_app_authn::{Authenticator, LEGACY_RP_ID, RP_ID};
 use commonty_app_core::commands::{
     AccountView, Admin, Holding, Joining, Manage, Member, OpenInvite, RemovalView, SignIn, Step, WayView,
@@ -87,11 +87,11 @@ const USERS_PENDING: &str = "users-pending.json";
 const ASK_AGAIN_FIRST: Duration = Duration::from_secs(2);
 const ASK_AGAIN_MOST: Duration = Duration::from_secs(5 * 60);
 
-fn read_pending_steps(dir: &Path) -> Vec<commonty_accounts_worker::wire::Signed> {
+fn read_pending_steps(dir: &Path) -> Vec<commonty_accounts_wire::wire::Signed> {
     std::fs::read(dir.join(USERS_PENDING)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-fn write_pending_steps(dir: &Path, all: &[commonty_accounts_worker::wire::Signed]) -> Result<(), String> {
+fn write_pending_steps(dir: &Path, all: &[commonty_accounts_wire::wire::Signed]) -> Result<(), String> {
     let path = dir.join(USERS_PENDING);
     if all.is_empty() {
         return match std::fs::remove_file(&path) {
@@ -109,15 +109,15 @@ fn write_pending_steps(dir: &Path, all: &[commonty_accounts_worker::wire::Signed
 struct BoxesLog(Vec<Arc<RemoteStore>>);
 
 impl commonty_accounts::users::LogCopy for BoxesLog {
-    fn log_after(&self, from: u64) -> Option<(Vec<commonty_accounts_worker::wire::Record>, commonty_accounts_worker::wire::SignedHead)> {
+    fn log_after(&self, from: u64) -> Option<(Vec<commonty_accounts_wire::wire::Record>, commonty_accounts_wire::wire::SignedHead)> {
         for b in &self.0 {
             let mut out = Vec::new();
             let mut head = None;
             let ok = loop {
                 let Ok(body) = b.users_log(from + out.len() as u64) else { break false };
                 let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) else { break false };
-                let Ok(page) = serde_json::from_value::<Vec<commonty_accounts_worker::wire::Record>>(v["entries"].clone()) else { break false };
-                let Ok(h) = serde_json::from_value::<commonty_accounts_worker::wire::SignedHead>(v["signed"].clone()) else { break false };
+                let Ok(page) = serde_json::from_value::<Vec<commonty_accounts_wire::wire::Record>>(v["entries"].clone()) else { break false };
+                let Ok(h) = serde_json::from_value::<commonty_accounts_wire::wire::SignedHead>(v["signed"].clone()) else { break false };
                 let got = page.len();
                 out.extend(page);
                 let done = got == 0 || from + out.len() as u64 >= h.count;
@@ -193,7 +193,7 @@ impl Device {
     }
 
     pub fn require_closed(&self) -> Result<(), String> {
-        use commonty_accounts_worker::closing::Status;
+        use commonty_accounts_wire::closing::Status;
         let account = self.account_key()?;
         match self.fresh_state()?.closed(&account) {
             Status::Closed { .. } => Ok(()),
@@ -263,7 +263,7 @@ impl Device {
     /// This device's account as the fleet's config declares it, if it is
     /// declared (accounts.md, Declared accounts): it owns no box and keeps
     /// no more than its declared storage
-    pub(crate) fn declared(&self) -> Option<commonty_accounts_worker::declared::Declared> {
+    pub(crate) fn declared(&self) -> Option<commonty_accounts_wire::declared::Declared> {
         let account = self.bound()?.key()?;
         let st = self.last_known()?;
         if st.declared.declared_ever(&account) && st.declared.of(&account).is_none() {
@@ -375,7 +375,7 @@ impl Device {
                 until: r.since.saturating_add(rules::WAIT),
             }),
             closed: {
-                use commonty_accounts_worker::closing::Status;
+                use commonty_accounts_wire::closing::Status;
                 let c = st.closed(&account);
                 match c {
                     Status::Open => None,
@@ -650,7 +650,7 @@ impl Device {
             let _ = std::fs::remove_file(&path);
             return Err("the saved replacement was not taken within a day: start again".into());
         }
-        let Ok(step) = serde_json::from_slice::<commonty_accounts_worker::wire::Signed>(&bytes) else {
+        let Ok(step) = serde_json::from_slice::<commonty_accounts_wire::wire::Signed>(&bytes) else {
             let _ = std::fs::remove_file(&path);
             return Ok(());
         };
@@ -909,7 +909,7 @@ impl Device {
             SignIn::Password { name, password, pin } => {
                 let (_, secret, stretch) = self.users()?.password_login(name, password)?;
                 let step = self.through_way(name, secret, pin)?;
-                if stretch == commonty_accounts_worker::password::Stretch::Legacy {
+                if stretch == commonty_accounts_wire::password::Stretch::Legacy {
                     if let Err(e) = self.renew_password(password) {
                         eprintln!("the password stays under the older settings: {e}");
                     }
@@ -1067,7 +1067,7 @@ impl Device {
 
     /// Users Worker steps signed while it was out of reach, sent at every
     /// unlock and sync until it takes them (or refuses them for good)
-    fn queue_users_step(&self, s: commonty_accounts_worker::wire::Signed) -> Result<(), String> {
+    fn queue_users_step(&self, s: commonty_accounts_wire::wire::Signed) -> Result<(), String> {
         let mut all = read_pending_steps(&self.dir);
         all.push(s);
         write_pending_steps(&self.dir, &all)
@@ -1182,7 +1182,7 @@ impl Device {
                 let step = self.through_way(name, secret, pin)?;
                 // registered under the older key stretching: again under the strong
                 // settings, which makes it a new password way (password.rs)
-                if stretch == commonty_accounts_worker::password::Stretch::Legacy {
+                if stretch == commonty_accounts_wire::password::Stretch::Legacy {
                     if let Err(e) = self.renew_password(password) {
                         eprintln!("the password stays under the older settings: {e}");
                     }
@@ -1362,7 +1362,7 @@ impl Device {
         };
         checkpoint("signed-up")?;
         let proof = commonty_accounts_guests::prove(&commonty_accounts::codes::guest_seed(&secret), &account);
-        let accept = commonty_accounts_worker::guestbook::Act::Accept {
+        let accept = commonty_accounts_wire::guestbook::Act::Accept {
             token: hex::encode(Speaker::public(&lk)),
             name: display.to_string(),
             proof: hex::encode(proof),

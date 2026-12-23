@@ -24,6 +24,7 @@ let
     lib.getAttrs [ "commonty-storage-core" "commonty-storage" "commonty-storage-net" ]
       (rust.workspace {
         commonty-storage-core = crate ./core [ ./core/tests ];
+        commonty-storage-pieces = crate ./pieces [ ];
         commonty-storage = crate ./store [
           ./store/tests
           ./store/benches

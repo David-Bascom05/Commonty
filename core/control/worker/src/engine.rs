@@ -9,7 +9,7 @@ use crate::{
     wire::{Envelope, digest},
 };
 use commonty_accounts_core::policy::Purpose;
-use commonty_accounts_worker::service::State as Accounts;
+use commonty_accounts_wire::state::State as Accounts;
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -1046,7 +1046,7 @@ impl Engine {
                     // an admin publishes the key ownership records are sealed to
                     "admin-key" => {
                         let (accounts, _) = accounts_now()?;
-                        let k: commonty_accounts_worker::ownership::AdminKey = serde_json::from_str(&req.payload).map_err(|_| "admin key encoding")?;
+                        let k: commonty_accounts_wire::ownership::AdminKey = serde_json::from_str(&req.payload).map_err(|_| "admin key encoding")?;
                         if k.device != req.subject { return Err("admin key signed by another device".into()); }
                         engine.fleet.publish_admin_key(&k, accounts, &fleet)?;
                         "\"published\"".into()
@@ -1470,7 +1470,7 @@ impl Engine {
             // expired, purged after 90 days of this controller's clock and
             // the boxes' signed time (accounts.md, Closing an account)
             for c in &accounts.closing {
-                use commonty_accounts_worker::closing::Status;
+                use commonty_accounts_wire::closing::Status;
                 match c.status {
                     Status::Open => e.compute.reopen_owner(&c.account, now),
                     Status::Closed { index, .. } => e.compute.close_owner(&c.account, index, now),
@@ -1726,7 +1726,7 @@ impl Engine {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ResourceAdmin {
-    pub command: commonty_accounts_worker::fleet::AdminCommand,
+    pub command: commonty_accounts_wire::fleet::AdminCommand,
     pub action: crate::resources::Action,
 }
 impl Engine {
@@ -1734,7 +1734,7 @@ impl Engine {
         &mut self,
         config: &Config,
         req: &ClientRequest,
-        accounts: &commonty_accounts_worker::service::State,
+        accounts: &commonty_accounts_wire::state::State,
         count: u64,
         now: u64,
         signer: &SigningKey,
@@ -1846,8 +1846,8 @@ impl Engine {
 pub struct PinClaim {
     pub box_key: String,
     pub owner_key: String,
-    pub record: commonty_accounts_worker::ownership::Record,
-    pub sealed: Vec<commonty_accounts_worker::ownership::Sealed>,
+    pub record: commonty_accounts_wire::ownership::Record,
+    pub sealed: Vec<commonty_accounts_wire::ownership::Sealed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to_box: Option<String>,
 }
@@ -2026,7 +2026,7 @@ mod closing_tests {
     use crate::compute::tests::{ask, cand};
     use crate::compute::Done;
     use commonty_accounts_core::policy::{Policy, Status as Ban};
-    use commonty_accounts_worker::closing::{Closing, Status, CLOSE_SECONDS};
+    use commonty_accounts_wire::closing::{Closing, Status, CLOSE_SECONDS};
 
     // what box 4 is asked from `from` on, each as (do, closed)
     fn sent(e: &Engine, from: usize) -> Vec<(String, bool)> {

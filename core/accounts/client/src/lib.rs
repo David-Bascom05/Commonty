@@ -16,5 +16,11 @@ pub mod users;
 pub mod ways;
 
 pub use users::{Speaker, Users};
-// the users Worker's types a checker needs (records, access chains)
-pub use commonty_accounts_worker as worker;
+// the users Worker's types a checker needs (records, access chains), at the
+// paths callers know them by; none of the server
+pub mod worker {
+    pub use commonty_accounts_wire::*;
+    pub mod service {
+        pub use commonty_accounts_wire::state::*;
+    }
+}

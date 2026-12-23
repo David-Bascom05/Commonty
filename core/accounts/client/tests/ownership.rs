@@ -2,12 +2,12 @@
 // to each current admin, opened and judged by an admin against the log at
 // that position. A device removed since cannot sign a record that passes.
 use commonty_accounts::ownership;
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_core::signin::DEVICE;
 use commonty_accounts_worker::service::Service as Worker;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
 

@@ -24,6 +24,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "proces
 tokio-util = { version = "0.7", features = ["io"] }
 
 [dev-dependencies]
+commonty-accounts-local = { path = "../../accounts/local" }
+commonty-accounts-worker = { path = "../../accounts/worker" }
 tempfile = "3"
 # each device's agent, answering git as the app does, keys in files
 commonty-git-testing = { path = "../testing" }

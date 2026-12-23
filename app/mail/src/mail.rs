@@ -25,7 +25,7 @@ use commonty_app_core::commands::{Alias, Mail, MailEntry, MailFilter, MailList, 
 use commonty_app_core::message::{self, Attached};
 use commonty_app_core::spam;
 use crate::lists::{self, filter_of, BEHIND};
-use commonty_accounts_worker::service::State;
+use commonty_accounts_wire::state::State;
 use commonty_mail::index::{Entry, Filter, Index};
 use commonty_mail::keys::{mail_public, secret_for};
 use commonty_mail::member::seal_for_member;

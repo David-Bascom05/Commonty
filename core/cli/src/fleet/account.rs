@@ -10,7 +10,7 @@ use commonty_accounts::users::hex32;
 use commonty_accounts::Users;
 use commonty_accounts_core::log::{Action, Entry};
 use commonty_accounts_core::signin;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use serde::Deserialize;
 use serde_json::json;
 use std::fs;
@@ -187,7 +187,7 @@ fn list(args: &Admin) -> Result<()> {
     Ok(())
 }
 
-pub fn table(st: &commonty_accounts_worker::service::State) -> String {
+pub fn table(st: &commonty_accounts_wire::state::State) -> String {
     let mut out = String::new();
     for a in &st.names.accounts {
         let name = String::from_utf8_lossy(a.name.bytes());
@@ -282,11 +282,11 @@ fn sign_declared(args: &Admin, f: &Fleet, file: &DeclaredFile) -> Result<()> {
     let key = args.key.as_deref().context("give --key: a release key (or its public half, held by an agent)")?;
     let mut text = serde_json::to_string_pretty(file)?;
     text.push('\n');
-    commonty_accounts_worker::declared::File::parse(&text).map_err(anyhow::Error::msg)?;
+    commonty_accounts_wire::declared::File::parse(&text).map_err(anyhow::Error::msg)?;
     let mut sign = Command::new("ssh-keygen");
-    sign.args(["-Y", "sign", "-q", "-n", commonty_accounts_worker::declared::NAMESPACE, "-f"]).arg(key);
+    sign.args(["-Y", "sign", "-q", "-n", commonty_accounts_wire::declared::NAMESPACE, "-f"]).arg(key);
     let sig = piped(sign, text.as_bytes()).context("signing with the release key")?;
-    if !commonty_accounts_worker::sshsig::verify(&declaring_keys(f), commonty_accounts_worker::declared::NAMESPACE, text.as_bytes(), &sig) {
+    if !commonty_accounts_wire::sshsig::verify(&declaring_keys(f), commonty_accounts_wire::declared::NAMESPACE, text.as_bytes(), &sig) {
         bail!("that key is not one of fleet.json's release keys that the users log trusts (adminKeys and releaseKeys)");
     }
     let (path, sig_path) = declared_paths(&args.repo);
@@ -347,13 +347,13 @@ fn publish_declared(args: &Admin) -> Result<()> {
     let (path, sig_path) = declared_paths(&args.repo);
     let text = fs::read_to_string(&path).context("reading fleet/accounts.json")?;
     let sig = fs::read_to_string(&sig_path).context("reading fleet/accounts.json.sig")?;
-    let parsed = commonty_accounts_worker::declared::File::parse(&text).map_err(anyhow::Error::msg)?;
+    let parsed = commonty_accounts_wire::declared::File::parse(&text).map_err(anyhow::Error::msg)?;
     let st = u.state().map_err(anyhow::Error::msg)?;
     if parsed.serial <= st.declared.serial {
         println!("The users log already holds serial {} (this file is {}): nothing to send.", st.declared.serial, parsed.serial);
         return Ok(());
     }
-    let signed = commonty_accounts_worker::wire::Signed {
+    let signed = commonty_accounts_wire::wire::Signed {
         action: "declare".into(),
         signer: hex::encode(u.owner()),
         seq: parsed.serial,

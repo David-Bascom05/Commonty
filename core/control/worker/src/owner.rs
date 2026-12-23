@@ -9,7 +9,7 @@
 //! names log away: refused.
 use crate::{admin::refuse, authority::key, engine::Engine};
 use commonty_accounts_core::policy::Purpose;
-use commonty_accounts_worker::service::State as Accounts;
+use commonty_accounts_wire::state::State as Accounts;
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 

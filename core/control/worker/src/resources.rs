@@ -7,10 +7,7 @@ use crate::{
     scheduler::Node,
     wire::digest,
 };
-use commonty_accounts_worker::{
-    fleet::{AdminCommand, verify_admin},
-    service::State as Accounts,
-};
+use commonty_accounts_wire::{fleet::{AdminCommand, verify_admin}, state::State as Accounts};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

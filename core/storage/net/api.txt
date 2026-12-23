@@ -100,7 +100,7 @@ crate::closed: pub struct Closures
 crate::closed: pub struct Roughtime
 crate::closed: pub trait TimeSource: Send + Sync
 crate::closed: pub trait TimeSource: Send + Sync :: fn evidence(&self, policy: &Policy, nonce: &[u8; 32]) -> io::Result<Evidence>
-crate::closed: pub use commonty_accounts_worker::closing::CLOSE_SECONDS
+crate::closed: pub use commonty_accounts_wire::closing::CLOSE_SECONDS
 crate::compute_now: impl ComputeNow
 crate::compute_now: impl ComputeNow :: pub async fn answer(self: Arc<Self>, conn: Conn)
 crate::compute_now: pub const ALPN: &[u8]
@@ -542,7 +542,7 @@ crate::removed: impl UsersLog :: pub fn members(&self) -> Result<Vec<(Key, Key)>
 crate::removed: impl UsersLog :: pub fn new(base: &str, owner: Key, admins: Vec<String>) -> UsersLog
 crate::removed: impl UsersLog :: pub fn purges(&self) -> Result<Vec<PurgeDecision>, String>
 crate::removed: impl UsersLog :: pub fn removed(&self) -> Result<Vec<Key>, String>
-crate::removed: impl UsersLog :: pub fn set_copy(&self, c: std::sync::Arc<dyn commonty_accounts_worker::service::LogCopy>)
+crate::removed: impl UsersLog :: pub fn set_copy(&self, c: std::sync::Arc<dyn commonty_accounts_wire::state::LogCopy>)
 crate::removed: pub const FILE: &str
 crate::removed: pub const GRACE: u64
 crate::removed: pub const LOG_EVERY: u64
@@ -606,7 +606,7 @@ crate::server: impl PieceServer :: pub fn refresh_members(&self)
 crate::server: impl PieceServer :: pub fn restarted_at(&self, at: u64)
 crate::server: impl PieceServer :: pub fn serves(&self, owner: &Key) -> bool
 crate::server: impl PieceServer :: pub fn set_feed(&self, hub: Arc<commonty_feed::Hub>)
-crate::server: impl PieceServer :: pub fn set_users_log(&self, log: Arc<dyn commonty_accounts_worker::service::LogCopy>)
+crate::server: impl PieceServer :: pub fn set_users_log(&self, log: Arc<dyn commonty_accounts_wire::state::LogCopy>)
 crate::server: impl PieceServer :: pub fn shared_gate(&self) -> Option<&Arc<crate::shared::SharedGate>>
 crate::server: impl PieceServer :: pub fn signers(&self, owner: &Key) -> Signers
 crate::server: impl PieceServer :: pub fn space(&self) -> std::io::Result<(u64, u64)>

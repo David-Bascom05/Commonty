@@ -18,9 +18,11 @@ getrandom = "0.2"
 chacha20poly1305 = "0.10"
 zeroize = "1"
 crypto_box = { version = "0.9", features = ["seal", "std"] }
-commonty-storage = { path = "../../storage/store" }
+commonty-storage-pieces = { path = "../../storage/pieces" }
 blake3 = "1"
 base64 = "0.22"
 
 [dev-dependencies]
+# the tests' stores (MemStore, DirStore)
+commonty-storage = { path = "../../storage/store" }
 tempfile = "3"

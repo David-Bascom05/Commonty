@@ -2,14 +2,15 @@
 // organisation with an owner on two devices, a member, and a contractor with
 // Write on Git only. Each device keeps its own KeyRing and syncs against the
 // access record and names log it checked itself.
-use commonty_accounts::transport::{Answer, Local, Transport};
+use commonty_accounts_local::Local;
+use commonty_accounts::transport::{Answer, Transport};
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::access::{Service, Where};
 use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_core::signin::DEVICE;
 use commonty_accounts_keys::{KeyRing, SetState};
 use commonty_accounts_worker::service::Service as Worker;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -390,7 +391,7 @@ fn junk_from_a_holder_is_read_past_and_the_next_real_commit_taken() {
 
     // ravi posts junk at the log's end: one at the group's epoch, then one
     // claiming an epoch nobody has reached
-    let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
+    let gid = commonty_accounts_wire::mls::group_id(&rec, &FILES);
     let ravi_way = key(12);
     let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: ravi, way: &ravi_way };
     // one claiming a stale epoch, then one an epoch nobody has reached
@@ -496,7 +497,7 @@ fn a_device_filling_its_room_never_blocks_its_own_removal() {
     let (before, _) = d1.ring.newest(&rec, &FILES, e).unwrap();
 
     // the second device fills its room in the group with junk
-    let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
+    let gid = commonty_accounts_wire::mls::group_id(&rec, &FILES);
     let way = key(3);
     let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: w.david, way: &way };
     let mut full = false;
@@ -526,7 +527,7 @@ fn a_device_filling_its_room_never_blocks_its_own_removal() {
 }
 
 fn post_junk(w: &World, account: Key, way: &SigningKey, at: &Where, size: usize) -> Result<(), String> {
-    let gid = commonty_accounts_worker::mls::group_id(&w.record, at);
+    let gid = commonty_accounts_wire::mls::group_id(&w.record, at);
     let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account, way };
     let count = net.read(&gid, 0)?.count;
     // a stale epoch: devices read it past as nothing of theirs
@@ -744,7 +745,7 @@ fn the_worker_takes_no_place_past_its_logs_and_a_take_alone_clears_no_mark() {
     let mut d1 = w.honest("david's first", w.david, key(2));
     let mut r1 = w.honest("ravi's", ravi, key(12));
     settle(&mut [&mut d1, &mut r1], &rec);
-    let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
+    let gid = commonty_accounts_wire::mls::group_id(&rec, &FILES);
     let way = key(12);
     let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: ravi, way: &way };
     // a commit naming a place past the names log, which devices would wait for
@@ -778,7 +779,7 @@ fn junk_at_a_devices_epoch_then_past_it_changes_nothing() {
     let mut d1 = w.honest("david's first", w.david, key(2));
     let mut r1 = w.honest("ravi's", ravi, key(12));
     settle(&mut [&mut d1, &mut r1], &rec);
-    let gid = commonty_accounts_worker::mls::group_id(&rec, &FILES);
+    let gid = commonty_accounts_wire::mls::group_id(&rec, &FILES);
     let way = key(12);
     let net = commonty_accounts_keys::Mls { t: &w.local, owner: w.fleet, account: ravi, way: &way };
     // one at the epoch the group is at (it does not open), one past it
@@ -797,7 +798,7 @@ fn junk_at_a_devices_epoch_then_past_it_changes_nothing() {
 #[test]
 fn shared_files_are_independently_owned_sealed_and_revoked() {
     use commonty_accounts_keys::content::{BoxStore, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_storage::boxes::MemStore;
     let w = world();
     let owner_way = key(2);
@@ -893,7 +894,7 @@ fn shared_files_are_independently_owned_sealed_and_revoked() {
 #[test]
 fn revoking_reencrypts_nothing_and_the_chain_reads_history() {
     use commonty_accounts_keys::content::{BoxStore, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     let w = world();
     let (dw, rw, gw, mw) = (key(2), key(12), key(22), key(32));
     let ravi = w.person(10, "ravi", 11, 12);
@@ -992,7 +993,7 @@ fn revoking_reencrypts_nothing_and_the_chain_reads_history() {
     let check_at = |account: Key, way: &SigningKey| {
         let bytes = b"an entry".to_vec();
         let sig = hex::encode(Speaker::sign(way, &bytes));
-        commonty_accounts_worker::content::entry_policy(&owner.users.owner(), &names_key, owner.users.admins(), &owner.users.records(), &chain.changes,
+        commonty_accounts_wire::content::entry_policy(&owner.users.owner(), &names_key, owner.users.admins(), &owner.users.records(), &chain.changes,
             &namespace, &account, &Speaker::public(way), now, &h, &bytes, &sig)
     };
     assert!(check_at(w.david, &dw).is_ok());
@@ -1109,7 +1110,7 @@ impl Boxes {
         Boxes { gates, disks: (0..3).map(|_| retaining_store(w,32 << 20)).collect(), seen: Default::default() }
     }
     // one device's stores for a namespace, opened the way the app opens them
-    fn stores(&self, w: &World, reader: &Key, account: Key, way: SigningKey, namespace: &commonty_accounts_worker::content::Namespace)
+    fn stores(&self, w: &World, reader: &Key, account: Key, way: SigningKey, namespace: &commonty_accounts_wire::content::Namespace)
         -> Vec<commonty_accounts_keys::content::BoxStore> {
         use commonty_storage::keys::KeySigner;
         use commonty_storage_net::shared::{Opener, SharedStore};
@@ -1134,7 +1135,7 @@ impl Boxes {
 #[test]
 fn an_album_reads_exactly_what_it_references_until_it_stops() {
     use commonty_accounts_keys::content::{reader_public, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_storage::boxes::PieceStore;
     use commonty_storage_net::wire::{Op, Request, Status};
     let w = world();
@@ -1222,7 +1223,7 @@ fn an_album_reads_exactly_what_it_references_until_it_stops() {
 #[test]
 fn an_album_shows_each_adders_copy_and_nothing_else() {
     use commonty_accounts_keys::content::{BoxStore, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_photos_core::{kept, library::Item};
     use commonty_photos_store::album::{self, Which};
     use commonty_storage::boxes::{PieceStore, Scoped};
@@ -1465,7 +1466,7 @@ impl Speaker for Reader {
 #[test]
 fn boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves() {
     use commonty_accounts_keys::content::{reader_public, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_storage::boxes::PieceStore;
     let w = world();
     let (dw, rw, gw) = (key(2), key(12), key(22));
@@ -1510,7 +1511,7 @@ fn boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves() {
     assert!(guest.users.content_ticket(&namespace, &gita, &key(22), false, &[7; 32], &[1; 32]).is_err());
     // nor names a reader key, even one it holds and proves
     let at = commonty_accounts_core::access::keyset_of(&w.u.access_read(&w.record, &w.david, &w.david_dev).unwrap().access, Service::Photos, &[9;32]).at;
-    let place = commonty_accounts_worker::mls::place_bytes(&at);
+    let place = commonty_accounts_wire::mls::place_bytes(&at);
     let epoch = w.epoch(&at);
     let own = Reader(commonty_storage::keys::FileDeviceKey::from_secret([43; 32]));
     assert!(guest.users.content_reader(&namespace, &gita, &key(22), &place, epoch, 0, &[Speaker::public(&key(22))], &own).is_err());
@@ -1603,7 +1604,7 @@ fn boxes_learn_no_one_and_a_removed_member_reads_nothing_once_the_key_moves() {
 #[test]
 fn a_revoked_device_loses_reads_and_writes_at_the_boxes_at_once() {
     use commonty_accounts_keys::content::{reader_public, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_storage::boxes::PieceStore;
     let w = world();
     let (first_way, second_way) = (key(2), key(3));
@@ -1644,7 +1645,7 @@ fn a_revoked_device_loses_reads_and_writes_at_the_boxes_at_once() {
         assert!(members.contains(&Speaker::public(&key(3))), "the revoked way is still in the group");
         let seed = reader_seed(&raw, &namespace, &at, id.0, id.1);
         let signer = Reader(commonty_storage::keys::FileDeviceKey::from_secret(*seed));
-        let place = commonty_accounts_worker::mls::place_bytes(&at);
+        let place = commonty_accounts_wire::mls::place_bytes(&at);
         assert!(first.users.content_reader(&namespace, &w.david, &first_way, &place, id.0, id.1, &members, &signer).is_err());
         assert!(revoked[0].store.get(&piece).is_err());
     }
@@ -1703,7 +1704,7 @@ impl commonty_storage::boxes::PieceStore for Flaky {
 #[test]
 fn an_interrupted_reseal_keeps_the_old_head_and_waits_for_restored_home() {
     use commonty_accounts_keys::content::{BoxStore, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_storage::boxes::MemStore;
     let w = world();
     let way = key(2);
@@ -1759,7 +1760,7 @@ fn an_interrupted_reseal_keeps_the_old_head_and_waits_for_restored_home() {
 #[test]
 fn a_ticket_stops_when_its_writer_loses_write() {
     use commonty_accounts_keys::content::Content;
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_storage::boxes::PieceStore;
     let w = world();
     let ravi = w.person(10, "ravi", 11, 12);
@@ -1784,7 +1785,7 @@ fn a_ticket_stops_when_its_writer_loses_write() {
 // Tickets and reader namings are bounded per account an hour at the Worker.
 #[test]
 fn tickets_are_rationed_per_account() {
-    use commonty_accounts_worker::content::{Namespace, ASKS_AN_HOUR};
+    use commonty_accounts_wire::content::{Namespace, ASKS_AN_HOUR};
     let w = world();
     let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([3;32]) };
     for _ in 0..ASKS_AN_HOUR { w.u.content_ticket(&namespace, &w.david, &w.david_dev, false, &[7; 32], &[1; 32]).unwrap(); }
@@ -1794,7 +1795,7 @@ fn tickets_are_rationed_per_account() {
 #[test]
 fn recovered_key_archive_restarts_mls_after_all_old_devices_are_removed() {
     use commonty_accounts_keys::content::{BoxStore, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     let w = world();
     let mut old = w.honest("lost device", w.david, key(2));
     let mut other = w.honest("also lost", w.david, key(3));
@@ -1837,7 +1838,7 @@ fn recovered_key_archive_restarts_mls_after_all_old_devices_are_removed() {
 #[test]
 fn worker_attestation_cannot_authorize_an_unsigned_acl_privilege() {
     use commonty_accounts_core::content::Head;
-    use commonty_accounts_worker::content::{Namespace, Receipt, Request, Version};
+    use commonty_accounts_wire::content::{Namespace, Receipt, Request, Version};
     use ed25519_dalek::Signer;
     let w = world();
     let outsider = w.person(10, "outsider", 11, 12);
@@ -1858,7 +1859,7 @@ fn worker_attestation_cannot_authorize_an_unsigned_acl_privilege() {
 #[test]
 fn narrow_file_grants_reseal_only_the_selected_namespace_and_never_give_readers_write_access() {
     use commonty_accounts_keys::content::{BoxStore, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     let w = world();
     let contractor = w.person(20, "contractor", 21, 22);
     let owner_way = key(2);
@@ -1907,7 +1908,7 @@ fn narrow_file_grants_reseal_only_the_selected_namespace_and_never_give_readers_
 #[test]
 fn durable_shared_file_intents_preserve_concurrent_versions_and_retry_idempotently() {
     use commonty_accounts_keys::content::{BoxStore, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     let w = world();
     let way = key(2);
     let mut owner = w.honest("owner", w.david, key(2));
@@ -1975,7 +1976,7 @@ impl commonty_feed::Gate for FeedGate {
 #[test]
 fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
     use commonty_accounts_keys::content::{reader_public, Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_feed::{follow::Space, Event, Follower, FollowerConfig, Hub};
     use commonty_storage::keys::{FileDeviceKey, KeySigner};
     use commonty_transport::{mem::Hub as Switch, Kind, NodeAddr, NodeKey, Peer, Roster};
@@ -2085,7 +2086,7 @@ fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
 #[test]
 fn shared_recovery_survives_home_loss_and_restores_deleted_plaintext_without_services() {
     use commonty_accounts_keys::content::{BoxStore,Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_storage::{boxes::{MemStore,PieceStore},Client};
     let w=world();let way=key(2);let mut device=w.honest("recovery owner",w.david,key(2));
     settle(&mut [&mut device],&w.record);
@@ -2219,7 +2220,7 @@ fn shared_upgrade_refuses_history_omitted_by_a_holder_list() {
 #[test]
 fn shared_maintenance_and_range_reads_have_bounded_io() {
  use commonty_accounts_keys::content::{BoxStore,Content};
- use commonty_accounts_worker::content::Namespace;
+ use commonty_accounts_wire::content::Namespace;
  use commonty_storage::boxes::MemStore;
  let w=world();let way=key(2);let mut device=w.honest("owner",w.david,key(2));
  settle(&mut [&mut device],&w.record);
@@ -2259,7 +2260,7 @@ fn shared_maintenance_and_range_reads_have_bounded_io() {
 #[test]
 fn shared_scrub_and_plaintext_checks_resume_with_signed_bounded_work() {
     use commonty_accounts_keys::content::{BoxStore,Content,PlainProgress,ScrubProgress};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_storage::boxes::{MemStore,PieceStore};
     let w=world();let way=key(2);let mut device=w.honest("budget owner",w.david,key(2));
     settle(&mut [&mut device],&w.record);
@@ -2307,7 +2308,7 @@ fn shared_scrub_and_plaintext_checks_resume_with_signed_bounded_work() {
 #[test]
 fn shared_plaintext_sampling_reaches_deleted_versions_embedded_in_a_wrapper() {
     use commonty_accounts_keys::content::{BoxStore,Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_storage::{boxes::{MemStore,PieceStore},shared_recovery::Envelope,keys::FileDeviceKey};
     struct Overlay {inner:Arc<MemStore>,name:String,bytes:Vec<u8>}
     impl PieceStore for Overlay {
@@ -2340,7 +2341,7 @@ fn shared_plaintext_sampling_reaches_deleted_versions_embedded_in_a_wrapper() {
 #[test]
 fn shared_remembered_roots_survive_omitted_inventory_and_reject_tampering() {
     use commonty_accounts_keys::content::{BoxStore,Content};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     use commonty_storage::boxes::MemStore;
     let w=world();let way=key(2);let mut device=w.honest("remembered owner",w.david,key(2));settle(&mut [&mut device],&w.record);
     let stores:Vec<_>=(0..3).map(|_|{let s=Arc::new(MemStore::retaining(64<<20));s.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();s}).collect();
@@ -2361,7 +2362,7 @@ fn shared_remembered_roots_survive_omitted_inventory_and_reject_tampering() {
 #[test]
 fn streaming_shared_edit_resumes_without_exposing_partial_files_and_preserves_conflicts() {
     use commonty_accounts_keys::content::{BoxStore,Content,StreamingEdit};
-    use commonty_accounts_worker::content::Namespace;
+    use commonty_accounts_wire::content::Namespace;
     let w=world();let way=key(2);let mut device=w.honest("stream owner",w.david,key(2));settle(&mut [&mut device],&w.record);
     let stores:Vec<_>=(0..3).map(|_|retaining_store(&w,64<<20)).collect();
     let boxes:Vec<_>=stores.iter().enumerate().map(|(i,store)|BoxStore{disk:[i as u8+1;32],home:Some(i as u64+1),region:Some(1),store:store.clone()}).collect();

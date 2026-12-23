@@ -12,7 +12,7 @@
 //! a secret: it follows the owner's secret mode.
 use crate::authority::key;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
-use commonty_accounts_worker::service::State as Accounts;
+use commonty_accounts_wire::state::State as Accounts;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use rsa::{
     pkcs1v15::SigningKey as RsaSigner,

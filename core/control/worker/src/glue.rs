@@ -366,7 +366,7 @@ impl Store for SqlStore<'_> {
 pub struct Controller {
     state: State,
     env: Env,
-    accounts: std::cell::RefCell<Option<commonty_accounts_worker::fleet::AuthorityCache>>,
+    accounts: std::cell::RefCell<Option<commonty_accounts_wire::fleet::AuthorityCache>>,
     /// requests routed per service since the last alarm
     traffic: std::cell::RefCell<std::collections::BTreeMap<u64, u64>>,
     /// when joined boxes' tunnels were last checked against the fleet
@@ -685,8 +685,8 @@ impl Controller {
     /// Reads the names log past what was checked before, checks it, and
     /// records the new position (it never goes back). Returns the replayed
     /// state and its entry count.
-    async fn accounts(&self) -> Result<(commonty_accounts_worker::service::State, u64)> {
-        use commonty_accounts_worker::{fleet::AuthorityCache, wire::Record};
+    async fn accounts(&self) -> Result<(commonty_accounts_wire::state::State, u64)> {
+        use commonty_accounts_wire::{fleet::AuthorityCache, wire::Record};
         let config = self.config()?;
         let now = Date::now().as_millis() / 1000;
         let engine = self.load(&config, now)?;

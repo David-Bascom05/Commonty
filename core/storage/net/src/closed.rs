@@ -28,7 +28,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub use commonty_accounts_worker::closing::CLOSE_SECONDS;
+pub use commonty_accounts_wire::closing::CLOSE_SECONDS;
 
 pub const FILE: &str = "closed.json";
 

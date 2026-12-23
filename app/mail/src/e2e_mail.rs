@@ -19,7 +19,7 @@ use commonty_accounts_core::log::{Action, Entry, Key};
 use commonty_accounts_worker::local::{pump, serve};
 use commonty_accounts_worker::mailside::MailSide;
 use commonty_accounts_worker::service::Service;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use commonty_app_core::commands::{Mail, MailFilter, SignIn};
 use commonty_app_keystore::FileStore;
 use ed25519_dalek::SigningKey;

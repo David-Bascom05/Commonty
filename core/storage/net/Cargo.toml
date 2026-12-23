@@ -7,10 +7,10 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+commonty-accounts-wire = { path = "../../accounts/wire" }
 commonty-storage = { path = "../store" }
 commonty-storage-core = { path = "../core" }
 # the names log, checked whole, for members an admin removed (src/removed.rs)
-commonty-accounts-worker = { path = "../../accounts/worker" }
 commonty-accounts-core = { path = "../../accounts/core" }
 commonty-accounts = { path = "../../accounts/client" }
 # guests' passes at the relay (src/relay_gate.rs)
@@ -45,6 +45,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+commonty-accounts-local = { path = "../../accounts/local" }
+commonty-accounts-worker = { path = "../../accounts/worker" }
 tokio = { version = "1", features = ["test-util"] }
 sha2 = "0.10"
 tempfile = "3"

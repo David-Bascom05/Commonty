@@ -8,7 +8,7 @@ use commonty_app_org::org::{change, spaces, summary_view, view, Names, Read, Rec
 use commonty_accounts_core::access::{act, belongs, new_access, Access, Grant, Kind, Op, Rung, Service, Where, Who};
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::org::Role;
-use commonty_accounts_worker::orgs::{op_from, Parsed};
+use commonty_accounts_wire::orgs::{op_from, Parsed};
 use commonty_app_core::org::Org;
 use serde_json::{json, Value};
 use std::sync::Mutex;

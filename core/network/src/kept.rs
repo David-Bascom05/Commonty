@@ -30,9 +30,9 @@ use commonty_accounts_core::access::{self, Kind as AccessKind};
 use commonty_accounts_core::log;
 use commonty_accounts_core::signin;
 use commonty_accounts_guests::{Grant, Guest, Guests};
-use commonty_accounts_worker::orgs::{Checker, Stored};
-use commonty_accounts_worker::service::{check_more, State};
-use commonty_accounts_worker::wire::{heads_part, Record, SignedHead};
+use commonty_accounts_wire::orgs::{Checker, Stored};
+use commonty_accounts_wire::state::{check_more, State};
+use commonty_accounts_wire::wire::{heads_part, Record, SignedHead};
 use commonty_storage::account::Account;
 use commonty_transport::NodeKey;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -908,7 +908,7 @@ pub fn chain_record(a: &Account) -> Vec<u8> {
     chain_rec(a)
 }
 
-impl commonty_accounts_worker::service::LogCopy for Keeper {
+impl commonty_accounts_wire::state::LogCopy for Keeper {
     fn log_after(&self, from: u64) -> Option<(Vec<Record>, SignedHead)> {
         Keeper::log_after(self, from)
     }

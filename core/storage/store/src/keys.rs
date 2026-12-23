@@ -1,23 +1,7 @@
 use crate::Error;
 use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 
-pub type Key = [u8; 32];
-
-// Something that signs with an Ed25519 key: a key in a file today, the
-// device's secure hardware later.
-pub trait KeySigner: Send + Sync {
-    fn public(&self) -> Key;
-    fn sign(&self, message: &[u8]) -> [u8; 64];
-}
-
-impl KeySigner for SigningKey {
-    fn public(&self) -> Key {
-        self.verifying_key().to_bytes()
-    }
-    fn sign(&self, message: &[u8]) -> [u8; 64] {
-        Signer::sign(self, message).to_bytes()
-    }
-}
+pub use commonty_storage_pieces::{Key, KeySigner};
 
 // A device's own key pair: it signs the device's records and requests, and
 // opens what is sealed to it (the owner key generations). The seam for keys

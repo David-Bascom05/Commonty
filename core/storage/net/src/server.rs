@@ -104,7 +104,7 @@ pub struct PieceServer {
     feed: std::sync::OnceLock<Arc<commonty_feed::Hub>>,
     // the box's checked copy of the users log (the network keeper's), served
     // to anyone as the users Worker serves it (`USERS_LOG`)
-    users_log: std::sync::OnceLock<Arc<dyn commonty_accounts_worker::service::LogCopy>>,
+    users_log: std::sync::OnceLock<Arc<dyn commonty_accounts_wire::state::LogCopy>>,
     // pages of it served this minute: in all, and by each asking key
     log_reads: Mutex<(u64, u64, HashMap<Key, u64>)>,
 }
@@ -255,7 +255,7 @@ impl PieceServer {
     }
 
     /// The box's copy of the users log, served to anyone (`USERS_LOG`)
-    pub fn set_users_log(&self, log: Arc<dyn commonty_accounts_worker::service::LogCopy>) {
+    pub fn set_users_log(&self, log: Arc<dyn commonty_accounts_wire::state::LogCopy>) {
         let _ = self.users_log.set(log);
     }
 
