@@ -87,6 +87,9 @@ jobs:
       # evaluation only, from the same manifests
       - name: No test features in a box binary
         run: nix build -L --no-link .#checks.x86_64-linux.shipped-features
+      # every icon is what app/logo makes (app/logo/README.md)
+      - name: The icons are current
+        run: nix build -L --no-link .#checks.x86_64-linux.logo
 
   boxes:
     needs: changes

@@ -151,6 +151,11 @@ class Plan(unittest.TestCase):
         out, _ = decide(["app/web/app.css", "core/photos/core/src/lib.rs"])
         self.assertFalse(out["cargo_nix"])
 
+    def test_an_icon_or_the_logo_is_checked(self):
+        for f in ("app/logo/logo.svg", "app/tauri/icons/icon.ico", "workers/site/static/icon.svg", "os/installer/splash-efi.png"):
+            out, _ = decide([f])
+            self.assertTrue(out["cargo_nix"], f)
+
     def test_the_vm_tests_run_for_all_but_notes_and_proofs(self):
         for files in (["docs/design/ci.md", "README.md", "core/storage/NOTES.md"], ["proofs/code/Foo.lean"]):
             out, _ = decide(files)

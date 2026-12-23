@@ -382,6 +382,13 @@ in
         mv log $out
       '';
 
+  # every icon is what app/logo/generate.py makes from the one logo, and there
+  # is no other (app/logo/README.md)
+  logo = pkgs.runCommand "logo" { nativeBuildInputs = [ pkgs.python3 pkgs.librsvg pkgs.imagemagick ]; } ''
+    python3 -B ${self}/app/logo/test.py -v
+    touch $out
+  '';
+
   # no cookie for the whole domain anywhere (docs/design/compute.md)
   cookies = pkgs.runCommand "cookies" { nativeBuildInputs = [ pkgs.python3 ]; } ''
     python3 ${./cookies.py} ${self} > $out || { cat $out; exit 1; }
