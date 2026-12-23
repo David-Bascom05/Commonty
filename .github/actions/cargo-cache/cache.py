@@ -138,9 +138,19 @@ def compiled(target):
     since = os.stat(os.path.join(target, RESTORED)).st_mtime_ns
     units = []
     for root, dirs, names in os.walk(target):
-        if os.path.basename(os.path.dirname(root)) == ".fingerprint" and "invoked.timestamp" in names:
-            if os.stat(os.path.join(root, "invoked.timestamp")).st_mtime_ns > since:
-                units.append(os.path.basename(root).rsplit("-", 1)[0])
+        if "invoked.timestamp" not in names:
+            continue
+        # .fingerprint/<crate>-<hash>/, or since cargo 1.100
+        # build/<crate>/<hash>/fingerprint/
+        up = os.path.dirname(root)
+        if os.path.basename(up) == ".fingerprint":
+            name = os.path.basename(root).rsplit("-", 1)[0]
+        elif os.path.basename(root) == "fingerprint":
+            name = os.path.basename(os.path.dirname(up))
+        else:
+            continue
+        if os.stat(os.path.join(root, "invoked.timestamp")).st_mtime_ns > since:
+            units.append(name)
     return units
 
 

@@ -116,6 +116,15 @@ class Said(unittest.TestCase):
             for name in ("syn-aaaa", "syn-bbbb", "serde-cccc"):
                 built(name, later)
             self.assertIn("compiled 2 crates (3 builds of them)", self.run_cache(d, "report", "target").stderr)
+            # cargo 1.100's layout, the one the runners' cargo writes
+            for name, h in (("tokio", "1111"), ("tokio", "2222"), ("syn", "3333")):
+                new = os.path.join(d, "target", "debug", "build", name, h, "fingerprint")
+                os.makedirs(new)
+                stamp = os.path.join(new, "invoked.timestamp")
+                with open(stamp, "w"):
+                    pass
+                os.utime(stamp, (later, later))
+            self.assertIn("compiled 3 crates (6 builds of them)", self.run_cache(d, "report", "target").stderr)
 
 
 class Grow(unittest.TestCase):
