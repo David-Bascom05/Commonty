@@ -1779,3 +1779,7 @@ fn a_day_of_saves_leaves_nothing_behind() {
     assert_eq!(files(&dev.join("drive").join("scratch")), 0, "no scratch left");
     assert!(commonty_storage::staging::items(&dev).unwrap().is_empty(), "no staged copy left");
 }
+
+// random schedules over a space's unsent files
+#[path = "fs_sim.rs"]
+mod sim;
