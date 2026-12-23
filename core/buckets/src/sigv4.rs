@@ -231,6 +231,40 @@ pub fn verify(raw: &Raw, now: u64, secret_of: impl Fn(&str) -> Option<String>) -
     })
 }
 
+/// The headers that sign a request as `verify` checks it: the client's half.
+/// `path` is percent encoded and `query` its pairs as they are, not encoded.
+pub fn sign(method: &str, host: &str, path: &str, query: &[(String, String)], payload: &str, key: &str, secret: &str, now: u64) -> Vec<(String, String)> {
+    let date = amz_date(now);
+    let scope = format!("{}/us-east-1/s3/aws4_request", &date[..8]);
+    let signed = "host;x-amz-content-sha256;x-amz-date";
+    let canonical = format!(
+        "{method}\n{path}\n{}\nhost:{host}\nx-amz-content-sha256:{payload}\nx-amz-date:{date}\n\n{signed}\n{payload}",
+        canonical_query(query)
+    );
+    let to_sign = format!("AWS4-HMAC-SHA256\n{date}\n{scope}\n{}", hash(canonical.as_bytes()));
+    let signature = hex::encode(mac(&signing_key(secret, &date[..8], "us-east-1"), to_sign.as_bytes()).finalize().into_bytes());
+    vec![
+        ("authorization".into(), format!("AWS4-HMAC-SHA256 Credential={key}/{scope}, SignedHeaders={signed}, Signature={signature}")),
+        ("x-amz-content-sha256".into(), payload.into()),
+        ("x-amz-date".into(), date),
+    ]
+}
+
+/// Seconds since 1970 as `YYYYMMDDTHHMMSSZ`.
+pub fn amz_date(now: u64) -> String {
+    let (days, secs) = (now / 86400, now % 86400);
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + u64::from(m <= 2);
+    format!("{y}{m:02}{d:02}T{:02}{:02}{:02}Z", secs / 3600, secs % 3600 / 60, secs % 60)
+}
+
 fn crc32(data: &[u8]) -> u32 {
     !data.iter().fold(!0u32, |mut c, b| {
         c ^= u32::from(*b);
