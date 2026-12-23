@@ -11,12 +11,14 @@ pub enum Account {
     Read,
 }
 
+type Then = Box<dyn FnOnce() + Send>;
+
 pub struct Door {
     pub inner: Arc<MemStore>,
     away: AtomicBool,
     slow: AtomicBool,
     // done once, right after the next account was put or read here
-    then: Mutex<Option<(Account, Box<dyn FnOnce() + Send>)>>,
+    then: Mutex<Option<(Account, Then)>>,
 }
 
 impl Door {

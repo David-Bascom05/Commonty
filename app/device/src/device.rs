@@ -159,6 +159,9 @@ pub struct Parts {
     pub key_gone: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
+    // a test whose service never forgets does not wait LOCK_WAIT for it
+    #[cfg(test)]
+    pub(crate) lock_wait: std::sync::OnceLock<std::time::Duration>,
     /// calls that found the client out on the network and waited for it
     /// (`client_inner`): what the end-to-end tests hold Photos and Movies to
     #[cfg(any(test, feature = "testing"))]
@@ -326,6 +329,8 @@ impl Device {
             key_gone: Default::default(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
+            #[cfg(test)]
+            lock_wait: Default::default(),
             #[cfg(any(test, feature = "testing"))]
             client_waits: Default::default(),
         }));
@@ -1933,6 +1938,8 @@ mod tests {
     fn a_service_that_panics_changes_nothing_for_the_device() {
         let (_tmp, d) = bad_device("panics", Bad::Panics);
         a_whole_sitting(&d);
+        // it may still hold keys: each lock said so, which ends the app
+        assert_eq!(UNCLEAN.lock().unwrap().iter().filter(|dir| **dir == d.dir).count(), 2);
         // it is called again each time, and each time left out
         for call in ["keep_keys", "client_synced", "after_sync", "boxes_known", "users_ready", "forget"] {
             assert!(calls(&d).iter().filter(|c| **c == call).count() >= 2, "{call}: {:?}", calls(&d));
@@ -1942,6 +1949,7 @@ mod tests {
     #[test]
     fn a_service_that_never_returns_holds_nothing_up() {
         let (_tmp, d) = bad_device("never", Bad::NeverReturns);
+        d.lock_wait.set(std::time::Duration::from_millis(500)).unwrap();
         a_whole_sitting(&d);
         // one thread is left behind for each thing asked of it, not one a call
         let mut left = calls(&d);
@@ -1958,6 +1966,7 @@ mod tests {
     fn a_slow_service_forgets_the_sitting_it_was_late_for() {
         let (go, gate) = std::sync::mpsc::channel();
         let (_tmp, d) = bad_device("slow", Bad::Slow(Arc::new(Mutex::new(gate))));
+        d.lock_wait.set(std::time::Duration::from_millis(500)).unwrap();
         d.unlock(Some("654321")).unwrap();
         d.lock(Why::Asked);
         assert_eq!(calls(&d), [""; 0], "the device did both without it");
@@ -1970,6 +1979,39 @@ mod tests {
         // once more for each call that ended late, never the other way round
         assert_eq!(sitting[0], "keep_keys");
         assert!(sitting.len() > 1 && sitting[1..].iter().all(|c| *c == "forget"), "{sitting:?}");
+    }
+
+    // The service is at a call while the lock comes, and more work of the
+    // sitting ends late than its line takes, each piece asking it to forget
+    // again: the lock's own is still answered once the service is back
+    #[test]
+    fn a_full_line_never_loses_what_the_lock_asked() {
+        let (go, gate) = std::sync::mpsc::channel();
+        let (_tmp, d) = bad_device("full", Bad::Slow(Arc::new(Mutex::new(gate))));
+        d.unlock(Some("654321")).unwrap();
+        const LATE: usize = 100;
+        let (begun, end) = (Arc::new(std::sync::Barrier::new(LATE + 1)), Arc::new(std::sync::Barrier::new(LATE + 1)));
+        for _ in 0..LATE {
+            let (begun, end) = (begun.clone(), end.clone());
+            assert!(d.behind("full", move |_| {
+                begun.wait();
+                end.wait();
+            }));
+        }
+        begun.wait();
+        std::thread::scope(|s| {
+            s.spawn(|| d.lock(Why::Asked));
+            let asked = |n: usize| {
+                while crate::hooks::FORGETS.lock().unwrap().iter().filter(|(s, dir)| *s == "full" && *dir == d.dir).count() < n {
+                    std::thread::yield_now();
+                }
+            };
+            asked(1);
+            end.wait();
+            asked(1 + LATE);
+            drop(go);
+        });
+        assert!(!UNCLEAN.lock().unwrap().contains(&d.dir), "the lock's own forget was dropped");
     }
 
     // Locked at every point between a call asked for and its end, thousands of
@@ -1992,7 +2034,6 @@ mod tests {
             d.views.changed(&client, epoch);
             d.begin_sitting(epoch);
         };
-        let mut held = 0;
         for round in 0..3000 {
             relit();
             let (a, b) = (d.clone(), d.clone());
@@ -2007,9 +2048,13 @@ mod tests {
                     crate::hooks::client_synced(&b);
                 }),
             ];
+            // locked wherever the calls are by now; every fourth time once
+            // something is held, however busy the machine is
             pause();
             pause();
-            held += HELD.lock().unwrap().contains_key(&d.dir) as usize;
+            while round % 4 == 0 && !HELD.lock().unwrap().contains_key(&d.dir) {
+                std::thread::yield_now();
+            }
             d.lock(Why::Asked);
             assert_eq!(HELD.lock().unwrap().get(&d.dir), None, "round {round}: held after the lock");
             for c in calls {
@@ -2017,7 +2062,7 @@ mod tests {
             }
             assert_eq!(HELD.lock().unwrap().get(&d.dir), None, "round {round}: installed after the lock");
         }
-        assert!(held > 100, "locked before anything was given, {held} of 3000: nothing tested");
+        // each lock was told by every service, in the time a lock gives them
         assert!(!UNCLEAN.lock().unwrap().contains(&d.dir));
     }
 

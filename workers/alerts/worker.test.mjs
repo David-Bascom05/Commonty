@@ -1049,14 +1049,17 @@ test('a rollout stopped by a check that comes and goes is mailed once', async ()
 });
 
 test('a box that cannot fetch the list of boxes pauses no rollout', async () => {
-  const s = service(false, fleetEnv);
-  const key = boxKey();
-  assert.equal((await s.publish({ a: { key: key.public, owner: 'admin' } }))[0], 200);
-  await s.report('a', key, [release(4)]);
-  assert.equal((await s.post('/api/rollout', question('a', key, signedRelease(5, ['a']))))[0], 200);
-  await s.report('a', key, [{ name: 'boxes-list', ok: true, detail: '' }, release(5)]);
-  await s.report('a', key, [{ name: 'boxes-list', ok: false, detail: 'the list of boxes could not be fetched for a day' }, release(5)]);
-  assert.equal(s.mail.filter((m) => /rollout/.test(m.subject)).length, 0);
+  const [s, k, may] = await fleet('a', 'b');
+  await s.report('a', k.a, [...well, release(4)]);
+  assert.equal((await may('a', 5, ['b'])).go, true);
+  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: true, detail: '' }, release(5)]);
+  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: false, detail: 'the list of boxes could not be fetched for a day' }, release(5)]);
+  later(10 * 60);
+  await s.report('a', k.a, [...well, { name: 'boxes-list', ok: false, detail: 'the list of boxes could not be fetched for a day' }, release(5)]);
+  // the rollout goes on: no pause, none mailed
+  const next = await may('b', 5, ['a']);
+  assert.equal(next.go, true, next.why);
+  assert.equal(rolloutMail(s).length, 0);
   // it is still told, in its own words
   assert.ok(s.mail.some((m) => /boxes-list: the list of boxes could not be fetched/.test(m.text)));
 });
