@@ -3,7 +3,9 @@ of building (docs/design/repository-ci.md, VM tests' builds, Threats)."""
 import hashlib
 import io
 import json
+import os
 import pathlib
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -31,12 +33,35 @@ class Take(unittest.TestCase):
             path.write_bytes(chunk)
             self.parts.append({"url": path.as_uri(), "sha256": hashlib.sha256(chunk).hexdigest()})
 
-    def take(self, parts):
+    def cache(self, files):
+        """A folder laid out as our cache serves: {name: bytes}"""
+        held = self.tmp / "cache-address" / "ci-cache" / "sha256"
+        held.mkdir(parents=True)
+        for name, data in files.items():
+            (held / name).write_bytes(data)
+        return (self.tmp / "cache-address").as_uri()
+
+    def take(self, parts, cache=None):
         pin = self.tmp / "prebuilt.json"
         if parts is not None:
             pin.write_text(json.dumps({"parts": parts}))
         return subprocess.run(["bash", str(ROOT / "tests/prebuilt.sh"), "take", str(pin), str(self.tmp / "out")],
-                              capture_output=True, text=True, timeout=30)
+                              capture_output=True, text=True, timeout=30,
+                              env={**os.environ, "COMMONTY_CACHE": cache or ""})
+
+    def test_our_cache_is_asked_first_and_the_release_when_it_fails(self):
+        whole = [(self.tmp / f"part-{n}").read_bytes() for n in range(2)]
+        # both parts from our cache: the release's copies are not needed
+        parts = [{**p, "url": (self.tmp / "gone").as_uri()} for p in self.parts]
+        got = self.take(parts, self.cache({p["sha256"]: d for p, d in zip(parts, whole)}))
+        self.assertEqual((got.returncode, got.stdout), (0, f"file://{self.tmp}/out/cache?trusted=true\n"), got.stderr)
+        shutil.rmtree(self.tmp / "out")
+        shutil.rmtree(self.tmp / "cache-address")
+        # a wrong file and then nothing at all: the release's, and asked once
+        got = self.take(self.parts, self.cache({self.parts[0]["sha256"]: b"someone else's"}))
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual((self.tmp / "out/cache/nix-cache-info").read_text(), "StoreDir: /nix/store\n")
+        self.assertEqual(got.stderr.count("our cache did not give"), 1, got.stderr)
 
     def test_the_pinned_parts_become_a_substituter(self):
         got = self.take(self.parts)
