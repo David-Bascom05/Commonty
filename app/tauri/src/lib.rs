@@ -81,6 +81,7 @@ fn handler() -> Handler {
         commands::control,
         commands::git,
         commands::scan_code,
+        commands::opened_code,
         commands::org,
         commands::games,
         commands::guests,

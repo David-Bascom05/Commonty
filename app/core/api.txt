@@ -73,7 +73,16 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, Partial
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub error: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub pending: usize
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub protected: usize
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub check: Option<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub code: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub kind: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub name: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub older: bool
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub qr: Vec<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub state: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub adding: Option<Adding>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub check: Option<Vec<u8>>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub done: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub fingerprint: Option<String>
@@ -111,6 +120,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: AddPasskey { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Allow
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Approve { code: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: AskRecovery { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: CancelAskRecovery { pin: Option<Zeroizing<String>> }
@@ -118,17 +128,22 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: CloseAccount { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: ConfirmAskRecovery { check: Zeroizing<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: DecideRemoval { key: String, recovery: Zeroizing<String>, remove: bool, pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Deny
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: DisputeRemoval { key: String, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: ExportAll { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: FinishAskRecovery { key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: FinishRecovery { old: Zeroizing<String>, new: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: NewRecovery { key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Offer
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Read { code: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: RenewWithRecovery { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: ReplaceRecovery { check: Zeroizing<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: RestoreAccount { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Revoke { key: String, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Watch
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Add { code: Option<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Create { pin: Option<Zeroizing<String>>, check: Zeroizing<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Guest { display: String, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Hold { invite: String, name: String }
@@ -139,6 +154,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Prepare
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Recovery { name: String, key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: SecurityKey { name: String, pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Stop
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias :: pub on: bool
@@ -172,6 +188,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holdin
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holding :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holding :: pub until: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub check: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub code: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub qr: Vec<String>
@@ -280,6 +297,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayVie
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayView :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayView :: pub this_device: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayView :: pub vouched: bool
+crate::commands: pub const ADD_LINK: &str
 crate::commands: pub const COMMANDS: &[&str]
 crate::commands: pub const VIEW_LIMIT: usize
 crate::commands: pub fn permission(command: &str) -> String

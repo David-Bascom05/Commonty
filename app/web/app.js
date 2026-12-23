@@ -47,7 +47,7 @@ export let status = null;
 // placeholder, sub (or sub(params)), render(params) -> element, leave(),
 // back(), onSearch(text) for a search of its own }
 const screens = {
-  login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
+  welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
   locked: signin.locked,
   home: home.home, search: home.search,
@@ -135,7 +135,7 @@ function settle() {
     if (at === "gate") return;
     if (s.joining) go("approve");
     else if (s.holding) go("pickName", { name: s.holding.name });
-    else go("login");
+    else go(s.canScan ? "welcome" : "login");
   } else if (!s.unlocked) {
     // signing in another way to set this device up again
     if (at === "gate" && current.params?.again) return;
@@ -420,4 +420,16 @@ setInterval(async () => {
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();
 }, 15000);
 
-refresh().then(agentChanged).catch(fail);
+// the app opened by a signed-in device's code (a camera app read it): a new
+// device goes straight on with it
+async function openedByCode() {
+  let code = null;
+  try { code = await invoke("opened_code"); } catch { return; }
+  if (!code || !status) return;
+  if (status.setUp) { toast("This device is already signed in. Use that code on a new device.", "long"); return; }
+  try { await signin.addThis(code, null, false); }
+  catch (e) { go("typeCode"); fail(e); }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) openedByCode(); });
+
+refresh().then(agentChanged).then(openedByCode).catch(fail);

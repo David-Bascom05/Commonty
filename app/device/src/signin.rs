@@ -277,8 +277,26 @@ pub fn qr(code: &str) -> Vec<String> {
     }
 }
 
+/// What this device is, to tell the person approving it
+pub fn device_kind() -> commonty_storage::adding::Kind {
+    use commonty_storage::adding::Kind;
+    if cfg!(target_os = "android") {
+        Kind::Phone
+    } else if cfg!(target_os = "macos") {
+        Kind::Mac
+    } else if cfg!(windows) {
+        Kind::Windows
+    } else {
+        Kind::Linux
+    }
+}
+
 /// What this computer is called on the account's device list
 pub fn device_name() -> String {
+    #[cfg(target_os = "android")]
+    if let Ok(model) = crate::android::model() {
+        return model.chars().take(40).collect();
+    }
     let host = std::env::var("HOSTNAME")
         .ok()
         .or_else(|| fs::read_to_string("/etc/hostname").ok())

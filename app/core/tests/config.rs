@@ -110,7 +110,7 @@ fn secret_fields_are_only_taken() {
     let text = all_scripts();
     assert_eq!(text.matches("function take(").count(), 1, "one take()");
     for id in [
-        "pin", "create-pin", "signin-pin", "again", "password", "recovery", "key-pin", "manage-key-pin", "new-password",
+        "pin", "create-pin", "signin-pin", "older-pin", "again", "password", "recovery", "key-pin", "manage-key-pin", "new-password",
     ] {
         assert!(!text.contains(&format!("$(\"{id}\").value")), "{id} read directly");
         assert!(!text.contains(&format!("getElementById(\"{id}\")")), "{id} read directly");
