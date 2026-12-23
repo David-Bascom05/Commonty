@@ -1527,3 +1527,75 @@ fn a_move_out_of_a_view_only_space_is_a_copy() {
     assert_eq!(w.space.bytes(&Spot::space(ACME, "plan.txt")), Some(&b"the plan"[..]), "the space keeps its file");
     assert_eq!(w.names(acme), ["plan.txt"]);
 }
+
+// A file copied into a family space with its boxes not answering (a first
+// device's log: the users service busy, a recovery commitment pending, a
+// shared file still being protected, 767 tries in a row): over a simulated
+// hour the space is asked a few dozen times, never on every turn; the file
+// shows as waiting to upload; after the app is closed and opened again and
+// unlocked it is in the folder still, and once the boxes answer it commits
+// to the space and its staged copy goes (files-drive.md, Changes both ways)
+#[test]
+fn a_file_put_in_a_space_with_its_boxes_away_waits_and_outlives_a_restart() {
+    use super::linux::{due, finish_pass, run_own, run_spaces, take, take_leftovers};
+    use commonty_drive::retry::Retry;
+    for why in ["the users service refused (503): busy: try again", "recovery commitment is pending verified data placement", "corrupt file: recovery chunk missing"] {
+        let mut w = world();
+        w.put_up(&[("mine.txt", b"mine")]);
+        w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+        w.with_space(Some(Rung::Write));
+        w.write_new(&["Files", "Acme"], "family.jpg", b"not sent yet");
+        w.space.away.insert(Root::Space(ACME.into()));
+        w.space.why_later = Some(why.into());
+        let retry = std::sync::Mutex::new(Retry::new());
+        let mut x: u64 = 0x2545_f491_4f6c_dd1d;
+        let mut chance = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % 1000) as f64 / 1000.0
+        };
+        // the worker's turns, one a second, for an hour
+        let start = T0 + SETTLE + 1;
+        let mut passes = 0;
+        for sec in 0..3600 {
+            let (now, ms) = (start + sec, (start + sec) * 1000);
+            let held = retry.lock().unwrap().held(ms);
+            if !due(&w.fs, &held, now) {
+                continue;
+            }
+            passes += 1;
+            let mut batch = take(&w.fs, now);
+            batch.hold(held.iter().cloned());
+            run_own(&w.fs, &mut batch, &mut w.c);
+            run_spaces(&mut batch, &mut Through { mem: &mut w.space, fs: &w.fs });
+            let r = finish_pass(&w.fs, &retry, batch, &held, now, ms, chance());
+            assert!(r.committed.is_empty(), "{why}");
+        }
+        let asked = w.space.calls.len();
+        assert!((8..=30).contains(&asked) && passes == asked, "{why}: asked {asked} times in an hour ({passes} passes)");
+        let mut was = std::collections::HashSet::new();
+        tell_waiting(&w.fs, &mut was);
+        assert!(was.contains(&Spot::space(ACME, "family.jpg")), "{why}: shown as waiting");
+        // the app closed: the file is staged, sealed; then opened, locked
+        keep_staged(&w.fs, &w.dir.path().join("dev"), start + 3600);
+        let staged = commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap();
+        assert_eq!(staged.len(), 1, "{why}");
+        let mut fs = Fs::new(&w.dir.path().join("dev").join("drive"), w.fake.clone());
+        fs.locked_wait = Duration::from_millis(300);
+        w.fs = Arc::new(fs);
+        // locked after the restart: the folder is never shown empty
+        assert_eq!(w.fs.readdir(w.ino(&["Files"])), Err(Errno::EACCES), "{why}: not known, not empty");
+        // unlocked: one's own saves taken in, the space's back in the folder
+        take_leftovers(&std::sync::Mutex::new(Some(staged)), &w.fs, &mut w.c);
+        w.with_space(Some(Rung::Write));
+        w.fs.record_restored(start + 3600);
+        assert_eq!(w.names(w.ino(&["Files", "Acme"])), ["family.jpg", "plan.txt"], "{why}: there again");
+        assert_eq!(w.read_all(&["Files", "Acme", "family.jpg"]).unwrap(), b"not sent yet");
+        // the boxes answer: committed to the space, and the staged copy goes
+        w.space.away.clear();
+        w.commit_space(SETTLE + 1, Rung::Write);
+        assert_eq!(w.space.bytes(&Spot::space(ACME, "family.jpg")), Some(&b"not sent yet"[..]), "{why}");
+        assert!(commonty_storage::staging::items(&w.dir.path().join("dev")).unwrap().is_empty(), "{why}");
+    }
+}

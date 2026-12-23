@@ -226,6 +226,12 @@ pub(crate) struct Fs {
     // "Free up space" on files open or with a change not committed: their
     // kept chunks go when that ends
     freeing: Mutex<std::collections::HashSet<Id>>,
+    // a space's saves staged before a restart, read back at the unlock:
+    // recorded once the space is in the tree again
+    restored: Mutex<Vec<(Spot, Option<VersionId>, Arc<Scratch>)>>,
+    // a tree read unlocked since the app started: until then (locked after a
+    // restart) a folder's names are not known, and none is listed as empty
+    known: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -350,6 +356,8 @@ impl Fs {
             gid: me.as_ref().map_or(0, |m| m.gid()),
             seen: Mutex::new(HashMap::new()),
             freeing: Mutex::new(Default::default()),
+            restored: Mutex::new(Vec::new()),
+            known: AtomicBool::new(false),
         }
     }
 
@@ -368,9 +376,22 @@ impl Fs {
 
     /// A new snapshot in, the one it replaced back
     pub fn swap(&self, s: Snap) -> Arc<Snap> {
+        if s.unlocked {
+            self.known.store(true, Ordering::SeqCst);
+        }
         let old = std::mem::replace(&mut *lock(&self.snap), Arc::new(s));
         self.unlocked.notify_all();
         old
+    }
+
+    // a folder of files whose names are not known yet (locked since the app
+    // started): the unlock window shows and the call waits for it, as an
+    // open does, then EACCES; never an empty folder that is not
+    fn names_known(&self, k: &Key) -> Res<()> {
+        if !matches!(k, Key::Store(_)) || self.known.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        self.wait_unlocked().map(|_| ())
     }
 
     /// The device locked: the plans and their keys go, the tree stays
@@ -582,6 +603,7 @@ impl Fs {
     pub fn lookup(&self, parent: u64, name: &OsStr) -> Res<FileAttr> {
         let name = name_str(name).map_err(|_| Errno::ENOENT)?;
         let pk = self.key(parent)?;
+        self.names_known(&pk)?;
         let snap = self.snap();
         let e = {
             let stage = lock(&self.stage);
@@ -603,6 +625,7 @@ impl Fs {
     /// A folder's entries, `.` and `..` first
     pub fn readdir(&self, ino: u64) -> Res<Vec<(u64, FileType, String)>> {
         let k = self.key(ino)?;
+        self.names_known(&k)?;
         let snap = self.snap();
         let kids = {
             let stage = lock(&self.stage);
@@ -1126,6 +1149,57 @@ impl Fs {
         let tree = self.snap().tree.clone();
         let Some(Key::Store(at)) = tree.get(id).map(key_of) else { return false };
         matches!(lock(&self.stage).staged(&at), Some(Staged::File { .. }))
+    }
+
+    /// A save staged before a restart (staging item `item`), its bytes read
+    /// back into a scratch: in the folder again once its root is in the
+    /// tree, committed by the worker as it was before (`record_restored`)
+    pub fn restore(&self, at: Spot, base: Option<VersionId>, from: &mut dyn std::io::Read, item: String) -> Res<()> {
+        if self.restored_or_staged(&item) {
+            return Ok(());
+        }
+        let s = self.new_scratch(None)?;
+        let mut buf = vec![0u8; 1 << 20];
+        let mut at_byte = 0u64;
+        loop {
+            let n = from.read(&mut buf).map_err(|_| Errno::EIO)?;
+            if n == 0 {
+                break;
+            }
+            s.write(at_byte, &buf[..n]).map_err(|e| read_errno(&e))?;
+            at_byte += n as u64;
+        }
+        s.set_durable(Some((item, super::linux::staged_path(&at))));
+        lock(&self.restored).push((at, base, s));
+        Ok(())
+    }
+
+    // a staging item already back in the folder, or waiting to be
+    fn restored_or_staged(&self, item: &str) -> bool {
+        let named = |s: &Scratch| s.durable().is_some_and(|(n, _)| n == item);
+        lock(&self.restored).iter().any(|(_, _, s)| named(s)) || lock(&self.scratches).values().any(|s| named(s))
+    }
+
+    /// The saves read back since the restart recorded where their root is in
+    /// the tree now (a space's after its listing is read); the rest wait
+    pub fn record_restored(&self, now: u64) {
+        let snap = self.snap();
+        let mut waiting = lock(&self.restored);
+        let before = waiting.len();
+        let mut stage = lock(&self.stage);
+        waiting.retain(|(at, base, s)| {
+            let tree_has = match &at.root {
+                Root::Own => true,
+                Root::Space(r) => snap.tree.get(&Id::space(r, b"", true)).is_some(),
+            };
+            !tree_has || stage.wrote_on(&snap.tree, at.clone(), s.id, *base, "restored", now).is_err()
+        });
+        let recorded = waiting.len() < before;
+        drop(stage);
+        drop(waiting);
+        if recorded {
+            self.backend.kick();
+        }
     }
 
     /// "Free up space": each file's kept chunks leave the disk now, but a

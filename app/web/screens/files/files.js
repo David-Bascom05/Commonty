@@ -99,7 +99,15 @@ export const files = {
     const pane = el("aside", { className: "fpane", ariaLabel: "Details" });
     const page = el("div", { className: "files-page" }, bar, main, pane);
 
-    const things = () => seen.things.get(space) ?? [];
+    // what storage lists, and the files changed here not sent yet (the
+    // drive's waiting ones): shown, waiting, until storage has them
+    const things = () => {
+      const list = seen.things.get(space) ?? [];
+      const have = new Set(list.map((t) => t.name));
+      const unsent = (driveNotes()?.waiting ?? []).filter((i) => (i.space ?? "") === space && !have.has(i.name))
+        .map((i) => ({ name: i.name, size: null, time: 0 }));
+      return unsent.length ? [...list, ...unsent] : list;
+    };
     const drive = () => seen.drive.get(space) ?? null;
     const st = () => state(drive(), driveNotes(), space);
     const thing = (name) => things().find((t) => t.name === name);
@@ -226,7 +234,7 @@ export const files = {
       if (t && st().viewOnly(t.name)) out.push(el("c-badge", { text: "View only", tone: "grey" }));
       return out;
     };
-    const fileRow = (t, label) => row({ name: t.name, label, folderish: false, kind: "file", time: t.time, sz: size(t.size), pills: pillsFor(t),
+    const fileRow = (t, label) => row({ name: t.name, label, folderish: false, kind: "file", time: t.time, sz: t.size == null ? "" : size(t.size), pills: pillsFor(t),
       onclick: () => { sel = t.name; goTo({ sel: t.name }); } });
     const folderRow = (path, time) => row({ name: path, label: base(path), folderish: true, kind: "folder", time, sz: "",
       onclick: () => go("files", { view: "mine", folder: path }) });
@@ -334,7 +342,8 @@ export const files = {
       const l = listing();
       const head = el("div", { className: "fhead" }, el("span", { text: "Name" }), el("span"), el("span", { className: "when", text: view === "trash" ? "Deleted" : "Changed" }), el("span", { text: "Size" }));
       const empty = !l.rows.length;
-      const table = empty && l.crumbs && !folder && !things().length
+      // "No files yet" only once the list is read: until then it is not known
+      const table = empty && l.crumbs && !folder && !things().length && seen.things.has(space)
         ? el("div", { className: "no-files", dataset: { monty: "files.table" } }, icon("folder"), el("b", { text: "No files yet" }))
         : el("div", { className: "card ftable", dataset: { monty: "files.table" } }, head, ...(empty ? [el("div", { className: "empty", text: l.none ?? "Nothing here" })] : l.rows));
       main.replaceChildren(el("div", { className: "fnotes" }, ...notices()),

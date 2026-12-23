@@ -974,6 +974,19 @@ Built:
     restart the drive finds it by its space, path and base
     (`Client::staged_spaces`, `read_staged`). Test:
     a_spaces_staged_save_is_the_drives_after_a_restart.
+  - Linux: the worker holds each root in its pause and does no pass while
+    only paused roots have changes (no snapshot, so nothing kicks it again);
+    a sync or the boxes answering again ends the pauses. A space's closed
+    change is staged like one's own while it waits; after a restart and
+    the unlock it is read back (`Fs::restore`) and in the folder again once
+    the space is listed (`record_restored`), committed as before. Locked
+    since the app started, a folder of files is never listed empty: the
+    unlock window shows and the call waits as an open does, then EACCES.
+    The Files screen lists the files changed here and not sent yet, as
+    waiting, and says "No files yet" only once the list is read. Tests:
+    a_file_put_in_a_space_with_its_boxes_away_waits_and_outlives_a_restart
+    (each of the three refusals over a simulated hour), the walk's
+    FilesUnsentShown and FilesUnsentSent.
 
 Not yet:
 
