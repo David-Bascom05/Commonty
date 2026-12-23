@@ -473,6 +473,17 @@ fn full_record() -> (Access, Key) {
     (a, people[0])
 }
 
+/// This thread's time on a CPU, which is what the Worker's limit counts: the
+/// wall clock also counts every moment the thread waits for one, and doubled
+/// on a busy machine. The wall clock where Linux's figure is not there
+fn cpu_time() -> std::time::Duration {
+    static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|s| s.split_whitespace().next()?.parse().ok())
+        .map_or_else(|| BEGAN.get_or_init(std::time::Instant::now).elapsed(), std::time::Duration::from_nanos)
+}
+
 #[test]
 fn taking_back_never_runs_out_of_room_and_stays_quick() {
     let (a, p) = full_record();
@@ -480,9 +491,9 @@ fn taking_back_never_runs_out_of_room_and_stays_quick() {
     // the Worker allows 30 s of CPU a request; each of the worst changes,
     // one request each, takes far less
     let timed = |x: &mut Access, op: Op| {
-        let t = std::time::Instant::now();
+        let t = cpu_time();
         run(x, &o, op).unwrap();
-        let took = t.elapsed();
+        let took = cpu_time() - t;
         assert!(took.as_secs() < 10, "a worst change took {took:?}");
     };
     let mut x = a.clone();
