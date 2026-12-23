@@ -1,6 +1,7 @@
 //! Which root an account signs with, as a box knows it. One rule: a root the
 //! users log moved on from is never taken again; while a box does not know,
 //! it refuses, and asks the log. Who is a member is only ever a table's word.
+//! (docs/design/core-data.md, Marks)
 //!
 //! Everything here is decided from what is passed in: the lists on the disk,
 //! a table read from the log or none, and what is asked. `RootGate`
