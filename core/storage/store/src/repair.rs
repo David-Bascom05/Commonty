@@ -245,6 +245,7 @@ impl Arbiter for NoArbiter {
 
 // The boxes as one box sees them: where each is, and a way to reach it (the
 // relay, in the fleet). `stores[i]` belongs to `places[i]`.
+#[derive(Clone)]
 pub struct Fleet {
     pub places: Vec<Place>,
     pub stores: Vec<Option<Arc<dyn PieceStore>>>,
@@ -274,6 +275,19 @@ pub struct Report {
     // redundant copies left out of the stripe record whose bytes a recovery
     // commitment still pins: retained until the pin expires, then reclaimed
     pub retained: usize,
+    // boxes silent past their time that this one does not rebuild around:
+    // most of the others are, which is more likely its own link
+    pub held: usize,
+    // boxes silent past their time, and of how many homes: all of one home is
+    // more likely its power or its line than as many boxes lost
+    pub silent: usize,
+    pub silent_homes: usize,
+    // pieces missing with no other box to put them on, where `no_room` has one
+    // and it is full
+    pub unhoused: usize,
+    // of the stripes looked at: this box's copies the owner's record keeps on
+    // a lower box alone. No box may drop them and no record will
+    pub doubles: usize,
 }
 
 impl Report {
@@ -296,6 +310,11 @@ impl Report {
         self.missing_pieces += o.missing_pieces;
         self.short_stripes += o.short_stripes;
         self.retained += o.retained;
+        self.held = self.held.max(o.held);
+        self.unhoused += o.unhoused;
+        self.doubles += o.doubles;
+        self.silent = self.silent.max(o.silent);
+        self.silent_homes = self.silent_homes.max(o.silent_homes);
     }
 }
 
@@ -828,6 +847,66 @@ pub fn run_box_batch(
     Ok((run_box_names(fleet, me, owner, silence, h, &selected), next, complete, estimated, selected.len()))
 }
 
+/// The stripes this box is due to rebuild a piece of on account of the boxes
+/// at `silent`, by its own records alone: those with no spare piece left, and
+/// those with one. `homeless`: how many more have no spare left and no other
+/// box to put the piece on: only a box added, or back, helps them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Endangered {
+    pub bare: Vec<String>,
+    pub spare: Vec<String>,
+    pub homeless: usize,
+}
+
+// Which stripes a silent box leaves in danger, for them to be taken before the
+// ordinary look at every stripe, which is days long on a full box. The records
+// only say the order: each stripe is checked as in any round when its turn comes
+pub fn endangered(fleet: &Fleet, me: usize, silent: &BTreeSet<u64>) -> std::io::Result<Endangered> {
+    let mine = fleet.stores[me].as_ref().ok_or_else(|| std::io::Error::other("local disk unavailable"))?;
+    let my_place = fleet.places[me].id;
+    let mut out = Endangered::default();
+    let mut after = String::new();
+    loop {
+        let page = mine.list_page("stripes/", &after, 1024)?;
+        for name in &page {
+            let Some(st) = mine.get(name).ok().and_then(|b| Stripe::decode(&b).ok()) else { continue };
+            let there = |h: &Holder| !silent.contains(&h.place) && fleet.store(h.place).is_some();
+            let mut alive: Vec<u64> = st.holders.iter().filter(|h| there(h)).map(|h| h.place).collect();
+            alive.sort_unstable();
+            alive.dedup();
+            let lost: Vec<u64> = (0..st.n() as u64)
+                .filter(|i| {
+                    let mut of = st.holders.iter().filter(|h| h.piece == *i).peekable();
+                    of.peek().is_some() && !of.any(there)
+                })
+                .collect();
+            let surviving = (0..st.n() as u64).filter(|i| st.holders.iter().any(|h| h.piece == *i && there(h))).count();
+            if surviving < st.k as usize || !lost.iter().any(|i| commonty_storage_core::repair::repairer(&alive, *i) == Some(my_place)) {
+                continue;
+            }
+            let room = fleet.places.iter().any(|p| p.up && !silent.contains(&p.id) && !alive.contains(&p.id));
+            match (surviving == st.k as usize, room) {
+                (true, true) => out.bare.push(name.clone()),
+                (true, false) => out.homeless += 1,
+                (false, true) => out.spare.push(name.clone()),
+                (false, false) => (),
+            }
+        }
+        match page.last() {
+            Some(last) if page.len() == 1024 => after = last.clone(),
+            _ => return Ok(out),
+        }
+    }
+}
+
+/// A round over these stripes alone.
+pub fn run_box_stripes(
+    fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
+    h: &Helpers, names: &[String],
+) -> Report {
+    run_box_names(fleet, me, owner, silence, h, names)
+}
+
 fn run_box_names(
     fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64,
     h: &Helpers, names: &[String],
@@ -941,6 +1020,10 @@ fn run_box_names(
                 });
                 changed = true;
             }
+            if let Some(kp) = &keep {
+                let mut at = kp.kept.iter().filter(|h| h.piece == i as u64).map(|h| h.place).peekable();
+                report.doubles += (at.peek().is_some() && at.all(|p| p < my_place)) as usize;
+            }
         }
         // a box holding nothing of the stripe (its copies went bad, or were
         // moved) has only an old record: it drops it and leaves the stripe to
@@ -1002,7 +1085,8 @@ fn run_box_names(
             continue;
         };
         report.waiting += p.waiting.len();
-        report.no_room += p.no_room as usize;
+        let other = fleet.places.iter().any(|x| x.up && !seen.iter().any(|h| h.alive && h.holder.place == x.id));
+        if other { report.no_room += p.no_room as usize; } else { report.unhoused += p.no_room as usize; }
         if p.stuck {
             report.stuck += 1;
         }

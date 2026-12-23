@@ -394,6 +394,47 @@ test('a box of 0.46 is not held to the budget it does not know, up to its own ca
   assert.deepEqual([said.filter((x) => x === 502).length, said.at(-1)], [RELAY_OLD.minute, 429], 'let through to a box not connected, then refused');
 });
 
+test('with a box lost and none to take its place the mail says what a person needs', async () => {
+  const { mail, call } = await olderBoxes();
+  const text = () => mail.map((m) => m.text ?? JSON.stringify(m)).join('\n');
+  const since = now() - 1200;
+  const lost = { ...REPORT, stripes: 32, unhoused: 7, quiet: [{ name: 'b', since }, { name: 'not a box <b>', since }] };
+  await call(boxA, 'report', { report: lost });
+  await call(boxA, 'report', { report: lost });
+  assert.equal(mail.length, 1, 'once');
+  assert.match(text(), /b has not answered for 2\d minutes\. Your files still open\. If another box is lost before this one is back or a new one is added, files are lost\./);
+  assert.doesNotMatch(text(), /not a box|nowhere to go|UTC/);
+  // with the box's own time zone, the hour there too
+  const { agoWords, clockWords } = await import('./worker.js');
+  const at = Date.UTC(2026, 11, 23, 1, 10) / 1000;
+  assert.equal(`${agoWords(3 * 3600)}${clockWords(at, at + 3 * 3600, 'America/New_York')}`, '3 hours, since 8:10 PM');
+  assert.equal(clockWords(at, at + 86_400, 'America/New_York'), ', since Dec 22, 8:10 PM');
+  assert.deepEqual([clockWords(at, at, ''), clockWords(at, at, 'Nowhere/City'), agoWords(3600), agoWords(86_400 * 3)], ['', '', '60 minutes', '3 days']);
+  // a box that is there and full is another thing
+  await call(boxA, 'report', { report: { ...REPORT, no_room: 3 } });
+  assert.match(text(), /the other boxes are full: add room/);
+});
+
+// A box looks at 32 stripes a round: with 20,000 it is days until it has seen
+// each once, which is no piece waiting (service.rs, round). Only a piece that
+// is mails
+test('days of rounds over 20,000 stripes with nothing wrong mail nobody', async () => {
+  const { mail, call } = await olderBoxes();
+  const behind = () => mail.map((m) => JSON.stringify(m)).filter((m) => m.includes('waiting for repair')).length;
+  const round = (waiting) => call(boxA, 'report', { report: { ...REPORT, stripes: 32, waiting, held: 0 } });
+  for (let i = 0; i < 20_000 / 32; i += 1) {
+    assert.equal((await round(0))[0], 200);
+    later(300);
+  }
+  assert.equal(behind(), 0);
+  // one that waits for two days does
+  for (let i = 0; i <= 2 * 24; i += 1) {
+    await round(1);
+    later(3600);
+  }
+  assert.equal(behind(), 1);
+});
+
 const REPORT = { stripes: 0, rebuilt: 0, removed: 0, bad_pieces: 0, waiting: 0, stuck: 0, no_room: 0, lease_refused: 0 };
 // how many of a minute's frames from `who`, saying nothing, get through
 async function through(send, who) {
