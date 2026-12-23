@@ -1211,7 +1211,7 @@ impl Controller {
             .query()
             .map(|q| format!("?{q}"))
             .unwrap_or_default();
-        for (ready, _, origin) in candidates {
+        for (ready, origin) in candidates {
             // readiness is recorded by the alarm's probes; one not found
             // ready yet is asked first
             if !ready && !probe(&origin, &contract.readiness).await {

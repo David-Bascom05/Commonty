@@ -29,7 +29,9 @@ def job(byte, scratch, steps):
 
 # the job sees the image's whole 256 GiB disk, on a box giving it 32 GiB
 root = job("11", 32, "test \"$(df -BG --output=size / | tail -1 | tr -dc 0-9)\" -gt 200")
-box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"candidate\"'", timeout=360)
+# an attempt that died is not waited for (its unit's log says why)
+box.wait_until_succeeds(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state | IN(\"candidate\", \"unknown\", \"cancelled\")'", timeout=360)
+box.succeed(f"commonty-ci-executor reconcile < {root}/reconcile.json | jq -e '.state == \"candidate\"'")
 box.succeed(f"commonty-ci-fixture verify {root}")
 # the attempt unit ends (and its dataset goes) just after its result
 box.wait_until_succeeds("test -z \"$(find /data/ci-disks -type f ! -name .admit.lock -print -quit)\"", timeout=60)
