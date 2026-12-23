@@ -33,9 +33,7 @@ box.succeed("git -C /tmp/source init -b main && git -C /tmp/source -c user.name=
             "&& git -C /tmp/source -c user.name=fixture -c user.email=fixture@example.invalid commit -m fixture")
 image_hash = box.succeed("cat " + nix["imageHashFile"]).strip()
 box.succeed(f"COMMONTY_CI_FIXTURE_NETWORK=Outbound COMMONTY_CI_FIXTURE_TIMEOUT=300 commonty-ci-fixture prepare /tmp/owner /tmp/source {image_hash}")
-# an attempt that died is not waited for (its unit's log says why)
-box.wait_until_succeeds("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state | IN(\"candidate\", \"unknown\", \"cancelled\")'", timeout=360)
-box.succeed("commonty-ci-executor reconcile < /tmp/owner/reconcile.json | jq -e '.state == \"candidate\"'")
+await_candidate("commonty-ci-executor reconcile < /tmp/owner/reconcile.json", 360)
 box.succeed("commonty-ci-fixture verify /tmp/owner")
 box.succeed(f"journalctl --no-pager | grep -F 'runs on {nix['engine']}'")
 # what the job asked of the box and its LAN never arrived (a refused
