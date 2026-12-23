@@ -29,8 +29,10 @@ touch_at() {
 # read whole first: under walk.sh's pipefail a `grep -q` that stops early
 # fails the pipe that feeds it, and a screen that says it reads as not
 says() { local d; d=$(dump); grep -qF -- "$1" <<<"$d"; }
+# within `$3` seconds (90): an app answering by itself takes one, a way to a
+# service that never answers 15 (accounts.md, No answer) and the screen's read
 expect() {
-  most=90 until_ok "the sign-in saying: $1" says "$1" || { dump >&2; log >&2; return 1; }
+  most=${3:-90} until_ok "the sign-in saying: $1" says "$1" || { dump >&2; log >&2; return 1; }
   say "sign-in: $2: $1"
 }
 # a button or a link by its words; the nth field
@@ -52,7 +54,7 @@ $adb shell input text nobodyhere
 field 2
 $adb shell input text not-a-real-password
 button 'Sign in'
-expect "cannot be reached" "a password sign-in reached for the service"
+expect "cannot be reached" "a password sign-in reached for the service" 25
 
 # this phone showing its own code: its key is made in the phone's keystore
 # before the service is asked. From a fresh screen, so what it says is its own
@@ -61,7 +63,7 @@ button 'I have a username and password'
 gone_quiet() { ! says "cannot be reached"; }
 most=30 until_ok "a fresh sign-in screen" gone_quiet
 button 'Show a code for a signed-in device'
-expect "cannot be reached" "showing a code reached for the service"
+expect "cannot be reached" "showing a code reached for the service" 25
 
 # the camera: the first screen's own button opens it, and closing it is not
 # an error

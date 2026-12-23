@@ -87,6 +87,11 @@ const USERS_PENDING: &str = "users-pending.json";
 const ASK_AGAIN_FIRST: Duration = Duration::from_secs(2);
 const ASK_AGAIN_MOST: Duration = Duration::from_secs(5 * 60);
 
+/// How long signing in waits for the services, all its calls together: past
+/// this the person is told, and tries again (accounts.md, No answer)
+pub(crate) const SIGN_IN_WAIT: Duration = Duration::from_secs(15);
+pub(crate) const NO_ANSWER: &str = "Commonty's servers cannot be reached. Check your connection, then try again.";
+
 // every file of `from` moved into `to`; the first error, after trying all
 fn move_all(from: &Path, to: &Path) -> std::io::Result<()> {
     let items = match std::fs::read_dir(from) {
@@ -1100,7 +1105,9 @@ impl Device {
         if boxes.is_empty() {
             return Err("the users service cannot be reached, and no box is known".into());
         }
-        let st = self.users()?.read_copy(&BoxesLog(boxes))?;
+        let users = self.users()?;
+        let st = commonty_accounts::budget::wait(move || users.read_copy(&BoxesLog(boxes)))
+            .unwrap_or_else(|| Err("no box answered in time".into()))?;
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
         Ok(st)
     }
@@ -1218,6 +1225,22 @@ impl Device {
     }
 
     pub fn sign_in(&self, way: &SignIn) -> Result<Step, String> {
+        let total = Duration::from_millis(self.sign_in_wait.load(std::sync::atomic::Ordering::SeqCst));
+        commonty_accounts::budget::within(total, total * 2 / 3, || self.sign_in_now(way)).map_err(|e| {
+            if !e.contains("cannot be reached") {
+                return e;
+            }
+            eprintln!("sign-in: {e}");
+            NO_ANSWER.into()
+        })
+    }
+
+    /// The tests' shorter wait for an answer
+    pub fn set_sign_in_wait(&self, total: Duration) {
+        self.sign_in_wait.store(total.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn sign_in_now(&self, way: &SignIn) -> Result<Step, String> {
         // a sign-up that stopped after its keys were made goes on with Create
         if self.set_up() && !matches!(way, SignIn::Create { .. } | SignIn::Guest { .. }) {
             return self.sign_in_again(way);
