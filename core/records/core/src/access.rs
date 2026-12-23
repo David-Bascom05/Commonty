@@ -3,6 +3,21 @@
 use crate::{Hash, LogId};
 use std::collections::BTreeMap;
 
+/// What a writer may write, where that is not everything
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// the only tables its writes may touch
+    pub tables: Vec<String>,
+    /// the most one of its logs may hold, in bytes of batches
+    pub bytes: u64,
+}
+
+impl Limits {
+    pub fn table(&self, name: &str) -> bool {
+        self.tables.iter().any(|t| t == name)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Access {
     /// how many changes made this list; a checkpoint holds only at its own
@@ -14,6 +29,7 @@ pub struct Access {
     since: BTreeMap<LogId, u64>,
     /// what each log must have applied before its first write
     starts: BTreeMap<LogId, Vec<(LogId, u64)>>,
+    limits: BTreeMap<LogId, Limits>,
 }
 
 impl Access {
@@ -27,6 +43,14 @@ impl Access {
             self.version += 1;
             self.since.insert(log, self.version);
         }
+    }
+    /// Restricts `log`: said when it is admitted, before any batch of it is
+    /// judged, so every device judges each batch the same
+    pub fn limit(&mut self, log: LogId, limits: Limits) {
+        self.limits.insert(log, limits);
+    }
+    pub fn limits(&self, log: &LogId) -> Option<&Limits> {
+        self.limits.get(log)
     }
     /// Takes `log` as this device's own before the list names it, so a device
     /// that has reached no box can write. It is no writer to anyone else: the

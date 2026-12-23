@@ -5,8 +5,9 @@
 //! `STORE_SEEDS` and `STORE_FROM` choose more.
 use commonty_records::replica::set;
 use commonty_records::Kind;
+use commonty_records::{Limits, Refused};
 use commonty_records_store::seal::Keys;
-use commonty_records_store::{Standing, Store};
+use commonty_records_store::{Error, Standing, Store};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::keys::{GenKeys, KeySigner, Ring};
 use ed25519_dalek::SigningKey;
@@ -153,6 +154,16 @@ fn history(seed: u64) {
             70..=79 => store.checkpoint(&boxes).unwrap_or_else(|e| panic!("seed {seed}: checkpoint {e} {log:?}")),
             80..=86 => d.store = None,
             87..=93 => now += rng.below(100) * DAY,
+            94..=96 => {
+                // limited to the table they use, or freed: the rule changes,
+                // not what they may do here
+                let other = rng.below(DEVICES as u64) as usize;
+                let limits = (rng.below(2) == 0).then(|| Limits { tables: vec!["mail".into()], bytes: 1 << 30 });
+                match store.limit(&boxes, public(other), limits) {
+                    Ok(()) | Err(Error::Refused(Refused::NotAllowed)) => {}
+                    Err(e) => panic!("seed {seed}: limit {e} {log:?}"),
+                }
+            }
             _ => {
                 if (0..DEVICES).filter(|m| listed(&gone, *m)).count() > 2 {
                     gone.lock().unwrap().insert(public(n));

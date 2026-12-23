@@ -20,6 +20,8 @@ pub struct Head {
     pub count: u64,
     pub last: Hash,
     pub num: u64,
+    /// how much those batches took, in bytes
+    pub bytes: u64,
 }
 
 pub type Frontier = BTreeMap<LogId, Head>;
@@ -123,6 +125,7 @@ impl Checkpoint {
             w.varint(h.count);
             w.raw(&h.last);
             w.varint(h.num);
+            w.varint(h.bytes);
         }
         w.varint(self.floor.len() as u64);
         for (log, n) in &self.floor {
@@ -176,9 +179,9 @@ impl Checkpoint {
             _ => return None,
         };
         let mut frontier = Frontier::new();
-        for _ in 0..r.count(50)? {
+        for _ in 0..r.count(51)? {
             let log = r.array()?;
-            let head = Head { count: r.varint()?, last: r.array()?, num: r.varint()? };
+            let head = Head { count: r.varint()?, last: r.array()?, num: r.varint()?, bytes: r.varint()? };
             frontier.insert(log, head);
         }
         let mut floor = BTreeMap::new();

@@ -65,7 +65,7 @@ impl Store {
         self.keep_local("unsent", &[])
     }
 
-    fn keep_unsent(&self, more: &[Op]) -> Result<(), Error> {
+    pub(crate) fn keep_unsent(&self, more: &[Op]) -> Result<(), Error> {
         let mut w = Writer(self.read_local("unsent"));
         for op in more {
             w.bytes(op.table.as_bytes());
@@ -82,7 +82,7 @@ impl Store {
 
     /// Notes what each writer has sent, and removes those silent too long
     pub(crate) fn set_aside(&mut self, first: &dyn PieceStore, now: u64) -> Result<(), Error> {
-        if !self.admitted() {
+        if !self.admitted() || self.limited() {
             return Ok(());
         }
         let held = self.read_local("heard");
@@ -195,8 +195,17 @@ impl Store {
             again.retain(|o: &Op| !(o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member));
             again.push(op);
         }
+        // what a limit set meanwhile forbids is kept for the person
+        if let Some(limits) = self.replica.access().limits(&self.replica.log).cloned() {
+            let (may, may_not): (Vec<Op>, Vec<Op>) = again.into_iter().partition(|o| limits.table(&o.table));
+            again = may;
+            unsure.extend(may_not);
+        }
         for some in again.chunks(AT_ONCE) {
-            self.write(some.to_vec(), 0)?;
+            match self.write(some.to_vec(), 0) {
+                Err(Error::Refused(commonty_records::Refused::NotAllowed)) => unsure.extend_from_slice(some),
+                written => written?,
+            }
         }
         unsure.retain(|o| o.kind != Kind::Counter);
         if !unsure.is_empty() {

@@ -52,9 +52,11 @@ crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub access: A
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub aside: std::collections::BTreeSet<LogId>
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub head: Hash
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub length: u64
+crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub limited: std::collections::BTreeMap<[u8; 32], Limits>
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub signers: std::collections::BTreeMap<LogId, [u8; 32]>
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Admit { log: LogId, signer: [u8; 32], start: Vec<(LogId, u64)> }
+crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Limit { signer: [u8; 32], limits: Option<Limits> }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: Remove { log: LogId, count: u64, last: Hash }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Change :: SetAside { log: LogId, count: u64, last: Hash }
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link
@@ -63,10 +65,11 @@ crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub numb
 crate::chain: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Link :: pub prev: Hash
 crate::chain: impl Chain
 crate::chain: impl Chain :: pub fn next(&self, change: Change) -> Link
-crate::chain: impl Chain :: pub fn take(&mut self, plain: &[u8]) -> bool
+crate::chain: impl Chain :: pub fn take(&mut self, plain: &[u8], by: &[u8; 32]) -> bool
 crate::chain: impl Link
 crate::chain: impl Link :: pub fn decode(bytes: &[u8]) -> Option<Link>
 crate::chain: impl Link :: pub fn encode(&self) -> Vec<u8>
+crate::chain: pub const MOST_LOGS: usize
 crate::envelope: pub const MOST: usize
 crate::envelope: pub fn bound(name: &str, generation: u64, signer: &[u8; 32]) -> Vec<u8>
 crate::envelope: pub fn read<'a>(name: &str, bytes: &'a[u8]) -> Option<Envelope<'a>>
@@ -122,6 +125,8 @@ crate::store: impl Store
 crate::store: impl Store :: pub fn admitted(&self) -> bool
 crate::store: impl Store :: pub fn chain(&self) -> &Chain
 crate::store: impl Store :: pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::store: impl Store :: pub fn limit(&mut self, boxes: &[&dyn PieceStore], signer: [u8; 32], limits: Option<Limits>) -> Result<(), Error>
+crate::store: impl Store :: pub fn limited(&self) -> bool
 crate::store: impl Store :: pub fn log(&self) -> LogId
 crate::store: impl Store :: pub fn open(dir: &Path, keys: Keys, accepts: Accepts) -> Result<Store, Error>
 crate::store: impl Store :: pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error>

@@ -23,6 +23,9 @@ pub enum Refused {
     /// syncs first
     Behind,
     TooBig,
+    /// past what this writer is limited to: a table it may not write, or more
+    /// bytes than its log may hold
+    NotAllowed,
     /// own batches are missing from the journal (a box holds more than we do)
     Forked,
     /// the journal could not be written: the write is not confirmed
@@ -33,6 +36,8 @@ struct Held {
     hash: Hash,
     sealed: Vec<u8>,
     batch: Batch,
+    /// the plain batch's length
+    size: u64,
 }
 
 #[derive(Clone, Default)]
@@ -271,7 +276,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if variants.iter().any(|v| v.hash == hash) {
             return false;
         }
-        variants.push(Held { hash, sealed: sealed.to_vec(), batch });
+        variants.push(Held { hash, sealed: sealed.to_vec(), batch, size: plain.len() as u64 });
         true
     }
 
@@ -341,10 +346,16 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         rules::saw_all(&needs)
     }
 
+    /// Whether a batch of `size` bytes after `head` is within what its writer
+    /// is limited to
+    fn allowed(&self, b: &Batch, size: u64, head: Head) -> bool {
+        self.access.limits(&b.log).is_none_or(|l| head.bytes.saturating_add(size) <= l.bytes && b.ops.iter().all(|o| l.table(&o.table)))
+    }
+
     fn ready(&self, fold: &Fold, held: &Held) -> bool {
         let b = &held.batch;
         let head = fold.applied.get(&b.log).copied().unwrap_or_default();
-        if b.prev != head.last || b.num <= head.num || b.num > self.most_num(b) {
+        if b.prev != head.last || b.num <= head.num || b.num > self.most_num(b) || !self.allowed(b, held.size, head) {
             return false;
         }
         // what a writer had seen never shrinks, and covers what its joining
@@ -380,7 +391,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     if let Some(ack) = b.ack {
                         fold.acks.entry(ack).or_default().entry(log).or_insert(n);
                     }
-                    fold.applied.insert(log, Head { count: n + 1, last: held.hash, num: b.num });
+                    fold.applied.insert(log, Head { count: n + 1, last: held.hash, num: b.num, bytes: fold.applied.get(&log).map_or(0, |h| h.bytes).saturating_add(held.size) });
                     fold.seen.insert(log, b.seen.clone());
                     moved = true;
                 }
@@ -424,13 +435,21 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Writes own batches again on top of what is here now. Only for a log
     /// none of whose batches has left this device (a number sent twice with
     /// two contents is a fork). The journal changes at once or not at all.
-    pub fn rewrite_own(&mut self) -> Result<(), Refused> {
+    /// Gives back the changes this log is now limited from making.
+    pub fn rewrite_own(&mut self) -> Result<Vec<Op>, Refused> {
         let own: Vec<(u64, Batch)> = self.held.range((self.log, 0)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some((*n, v.first()?.batch.clone()))).collect();
         self.held.retain(|(log, _), _| *log != self.log);
         self.refold();
+        let mut refused = Vec::new();
         for (_, old) in own {
             let time = old.ops.first().map_or(0, |o| o.time);
-            let (n, plain, batch) = self.next(old.ops, time)?;
+            let (n, plain, batch) = match self.next(old.ops.clone(), time) {
+                Err(Refused::NotAllowed) => {
+                    refused.extend(old.ops);
+                    continue;
+                }
+                made => made?,
+            };
             let sealed = self.seal.seal(&self.log, n, &plain);
             self.take_own(n, &plain, sealed, batch);
         }
@@ -438,7 +457,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if self.broken {
             return Err(Refused::Disk);
         }
-        Ok(())
+        Ok(refused)
     }
 
     /// The batch these changes make here and now
@@ -480,12 +499,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if plain.len() > MOST_BATCH {
             return Err(Refused::TooBig);
         }
+        if !self.allowed(&batch, plain.len() as u64, head) {
+            return Err(Refused::NotAllowed);
+        }
         Ok((n, plain, batch))
     }
 
     fn take_own(&mut self, n: u64, plain: &[u8], sealed: Vec<u8>, batch: Batch) {
         self.ack = None;
-        self.held.insert((self.log, n), vec![Held { hash: hash(plain), sealed, batch }]);
+        self.held.insert((self.log, n), vec![Held { hash: hash(plain), sealed, batch, size: plain.len() as u64 }]);
         let mut fold = std::mem::take(&mut self.fold);
         self.advance(&mut fold, None);
         self.fold = fold;

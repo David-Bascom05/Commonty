@@ -2,10 +2,10 @@
 //! box never changes or loses at once what it holds, sees nothing of it, and a
 //! removed device stops counting.
 use commonty_records::replica::set;
-use commonty_records::{Kind, Op};
+use commonty_records::{Kind, Limits, Op, Refused};
 use commonty_records_store::seal::Keys;
 use commonty_records_store::chain::{Change, Chain};
-use commonty_records_store::{envelope, Standing, Store};
+use commonty_records_store::{envelope, Error, Standing, Store};
 use commonty_storage::boxes::{owner_prefix, DirStore, PieceStore, Scoped};
 use commonty_storage::keys::{GenKeys, KeySigner, Ring};
 use commonty_storage_net::remote::{RemoteStore, Route};
@@ -416,4 +416,96 @@ fn a_change_nobody_read_from_one_since_removed_does_not_block_the_next() {
     a.remove(&w.all(), other).unwrap();
     assert!(a.chain().access.cut(&other).is_some());
     assert!(a.chain().access.cut(&b.log()).is_some());
+}
+
+fn note(record: u8, text: &str) -> Vec<Op> {
+    vec![set("notes", [record; 16], "text", Kind::Latest, b"", Some(text.as_bytes()))]
+}
+
+fn notes(s: &Store) -> usize {
+    (0..=255).filter(|r| s.replica.cells().record("notes", &[*r; 16]).next().is_some()).count()
+}
+
+fn signer(n: u8) -> [u8; 32] {
+    KeySigner::public(&key(n))
+}
+
+fn not_allowed(r: Result<(), Error>) -> bool {
+    matches!(r, Err(Error::Refused(Refused::NotAllowed)))
+}
+
+/// Threats: a member writes outside what they were given, fills the store, or
+/// takes their own limit off, or another writer out
+#[test]
+fn a_limited_member_writes_its_tables_up_to_its_size_and_changes_no_one() {
+    let w = world(1);
+    let mut a = w.device("a", 11);
+    a.sync(&w.all()).unwrap();
+    a.write(title("owner's"), 1).unwrap();
+    let only_notes = Limits { tables: vec!["notes".into()], bytes: 4096 };
+    a.limit(&w.all(), signer(12), Some(only_notes.clone())).unwrap();
+
+    let mut b = w.device("b", 12);
+    b.sync(&w.all()).unwrap();
+    assert!(b.limited());
+    b.write(note(1, "mine"), 2).unwrap();
+    assert!(not_allowed(b.write(title("taken over"), 3)));
+    let mut written = 1;
+    while b.write(note(written + 1, "more"), 4).is_ok() {
+        written += 1;
+        assert!(written < 100, "no end to it");
+    }
+    assert!(written > 4, "{written}");
+    b.sync(&w.all()).unwrap();
+    a.sync(&w.all()).unwrap();
+    assert_eq!((notes(&a), read(&a).as_deref()), (written as usize, Some("owner's")));
+
+    let (mine, theirs) = (b.log(), a.log());
+    assert!(not_allowed(b.remove(&w.all(), theirs)));
+    assert!(not_allowed(b.limit(&w.all(), signer(12), None)));
+    assert!(not_allowed(b.limit(&w.all(), signer(11), Some(only_notes))));
+
+    // a client that signs such links anyway: they take their numbers and
+    // change nothing, so the owner can still change who may write
+    let space = &w.boxes[0].0;
+    let forger = World::keys(12);
+    for change in [Change::Remove { log: theirs, count: 0, last: [0; 32] }, Change::Limit { signer: signer(12), limits: None }] {
+        a.sync(&w.all()).unwrap();
+        let link = a.chain().next(change);
+        let name = forger.link_name(link.number);
+        space.put(&name, &forger.seal_as(&name, &link.encode()).unwrap()).unwrap();
+    }
+    a.sync(&w.all()).unwrap();
+    assert!(a.admitted() && a.chain().limited.contains_key(&signer(12)));
+    a.remove(&w.all(), mine).unwrap();
+    assert!(a.chain().access.cut(&mine).is_some());
+}
+
+/// Threat: a member limited after writing goes on as before; and lifting it
+#[test]
+fn a_limit_set_later_holds_from_there_and_can_be_lifted() {
+    let w = world(1);
+    let mut a = w.device("a", 11);
+    let mut b = w.device("b", 12);
+    a.sync(&w.all()).unwrap();
+    b.sync(&w.all()).unwrap();
+    b.write(title("before"), 1).unwrap();
+    b.sync(&w.all()).unwrap();
+    a.limit(&w.all(), signer(12), Some(Limits { tables: vec!["notes".into()], bytes: 1 << 20 })).unwrap();
+    // written before it heard: kept for the person, not counted
+    b.write(title("after"), 2).unwrap();
+    b.sync(&w.all()).unwrap();
+    b.sync(&w.all()).unwrap();
+    a.sync(&w.all()).unwrap();
+    assert_eq!(read(&a).as_deref(), Some("before"));
+    assert_eq!(read(&b).as_deref(), Some("before"));
+    assert_eq!(b.unsent().len(), 1);
+    assert!(not_allowed(b.write(title("again"), 3)));
+
+    a.limit(&w.all(), signer(12), None).unwrap();
+    b.sync(&w.all()).unwrap();
+    b.write(title("free"), 4).unwrap();
+    b.sync(&w.all()).unwrap();
+    a.sync(&w.all()).unwrap();
+    assert_eq!(read(&a).as_deref(), Some("free"));
 }

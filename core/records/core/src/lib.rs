@@ -17,7 +17,7 @@ pub mod state;
 pub mod view;
 pub mod words;
 
-pub use access::Access;
+pub use access::{Access, Limits};
 pub use batch::{Batch, Kind, Op, OpRef};
 pub use checkpoint::Checkpoint;
 pub use disk::Disk;

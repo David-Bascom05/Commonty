@@ -36,7 +36,7 @@ fn samples() -> Vec<Vec<u8>> {
     for (i, o) in ops.iter().enumerate() {
         cells.apply(o, 4, OpRef { log: [1; 16], n: 0, index: i as u32 });
     }
-    let frontier = [([1; 16], Head { count: 9, last: [5; 32], num: 40 })].into_iter().collect();
+    let frontier = [([1; 16], Head { count: 9, last: [5; 32], num: 40, bytes: 900 })].into_iter().collect();
     let cp = Checkpoint { access: 3, after: Some([9; 32]), frontier, floor: [([1; 16], 2)].into_iter().collect(), pages: pages(&cells) };
     let mut journal = frame(1, &batch.encode());
     journal.extend(frame(3, &cp.encode()));

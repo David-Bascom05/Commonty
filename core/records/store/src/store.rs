@@ -5,7 +5,7 @@ use crate::journal::Journal;
 use crate::seal::Keys;
 use commonty_records::codec::{Reader, Writer};
 use commonty_records::replica::head_pages;
-use commonty_records::{Access, Op, Refused, Replica, LogId};
+use commonty_records::{Access, Limits, Op, Refused, Replica, LogId};
 use commonty_storage::boxes::PieceStore;
 use std::collections::BTreeSet;
 use std::io;
@@ -135,11 +135,12 @@ impl Store {
         let mut chain = Chain::default();
         let mut links = Vec::new();
         while !r.done() {
-            let plain = r.bytes().and_then(|sealed| commonty_records::Seal::open_local(&keys, sealed)).ok_or(Error::Chain)?;
-            if !chain.take(&plain) {
+            let sealed = r.bytes().ok_or(Error::Chain)?;
+            let (plain, signer) = keys.open_as(&keys.link_name(chain.length), sealed).ok_or(Error::Chain)?;
+            if !chain.take(&plain, &signer) {
                 return Err(Error::Chain);
             }
-            links.push(plain);
+            links.push(sealed.to_vec());
         }
         let log = new_log(dir)?;
         keys.expect(&chain, log);
@@ -169,19 +170,21 @@ impl Store {
 
     fn save_links(&self) -> Result<(), Error> {
         let mut w = Writer::default();
-        for plain in &self.links {
-            w.bytes(&commonty_records::Seal::seal_local(&self.keys, plain));
+        for sealed in &self.links {
+            w.bytes(sealed);
         }
         let dir = self.links_file.parent().ok_or(Error::Chain)?;
         commonty_storage::boxes::atomic_write(dir, "access", &w.0, None)?;
         Ok(())
     }
 
-    fn take_link(&mut self, plain: Vec<u8>) -> Result<(), Error> {
-        if !self.chain.take(&plain) {
+    /// `sealed` as a box holds the next link
+    fn take_link(&mut self, sealed: Vec<u8>) -> Result<(), Error> {
+        let (plain, signer) = self.keys.open_as(&self.keys.link_name(self.chain.length), &sealed).ok_or(Error::Chain)?;
+        if !self.chain.take(&plain, &signer) {
             return Err(Error::Chain);
         }
-        self.links.push(plain);
+        self.links.push(sealed);
         self.save_links()?;
         self.keys.expect(&self.chain, self.replica.log);
         self.replica.set_access(own(&self.chain, self.replica.log));
@@ -206,13 +209,13 @@ impl Store {
             if standing == Standing::Never {
                 break;
             }
-            if !ahead.take(&plain) {
+            if !ahead.take(&plain, &signer) {
                 return Err(Error::Chain);
             }
-            pending.push(plain);
+            pending.push(bytes);
             if standing == Standing::Now || first {
-                for plain in pending.drain(..) {
-                    self.take_link(plain)?;
+                for sealed in pending.drain(..) {
+                    self.take_link(sealed)?;
                 }
             }
         }
@@ -238,7 +241,7 @@ impl Store {
                 _ => Err(e.into()),
             };
         }
-        self.take_link(plain)?;
+        self.take_link(sealed)?;
         Ok(true)
     }
 
@@ -246,21 +249,35 @@ impl Store {
     /// box takes each number once, so the next change has to follow it or
     /// there is never another. Followed only if it can hurt no one: its own
     /// joining, the removal of one no longer listed, or a setting aside,
-    /// which is undone by joining again
+    /// which is undone by joining again, or a limit that leaves a listed
+    /// device free, after which the rule before it is put back
     fn build_on_departed(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
+        let mut before = std::collections::BTreeMap::new();
         loop {
             let name = self.keys.link_name(self.chain.length);
-            let Some((plain, signer)) = get(b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes)) else { break };
+            let Some(sealed) = get(b, &name)? else { break };
+            let Some((plain, signer)) = self.keys.open_as(&name, &sealed) else { break };
             let harmless = match crate::chain::Link::decode(&plain).map(|l| l.change) {
                 Some(Change::Admit { signer: admitted, .. }) => admitted == signer,
                 Some(Change::Remove { log, .. }) => self.chain.signers.get(&log).is_some_and(|s| (self.accepts)(s) != Standing::Now),
+                Some(Change::Limit { signer: limited, limits }) => {
+                    before.entry(limited).or_insert_with(|| self.chain.limited.get(&limited).cloned());
+                    // someone must be left to say otherwise
+                    let free = |s: &[u8; 32]| (self.accepts)(s) == Standing::Now && if *s == limited { limits.is_none() } else { !self.chain.limited.contains_key(s) };
+                    self.chain.signers.values().any(free)
+                }
                 Some(Change::SetAside { .. }) => true,
                 None => false,
             };
-            if (self.accepts)(&signer) != Standing::Before || !harmless || !self.chain.clone().take(&plain) {
+            if (self.accepts)(&signer) != Standing::Before || !harmless || !self.chain.clone().take(&plain, &signer) {
                 break;
             }
-            self.take_link(plain)?;
+            self.take_link(sealed)?;
+        }
+        for (signer, limits) in before {
+            if !self.limited() && self.chain.limited.get(&signer) != limits.as_ref() {
+                self.append(b, Change::Limit { signer, limits })?;
+            }
         }
         Ok(())
     }
@@ -285,7 +302,7 @@ impl Store {
     /// Cuts the logs of writers no longer listed (a member who left, a device
     /// taken off the account), at what this device has of them
     fn drop_departed(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
-        if !self.admitted() || (self.accepts)(&self.keys.device.public()) != Standing::Now {
+        if !self.admitted() || self.limited() || (self.accepts)(&self.keys.device.public()) != Standing::Now {
             return Ok(());
         }
         let gone: Vec<LogId> = self
@@ -306,6 +323,9 @@ impl Store {
     /// Removes `log`: what this device has seen of it stays. Syncs first.
     pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error> {
         self.sync(boxes)?;
+        if self.limited() {
+            return Err(Error::Refused(Refused::NotAllowed));
+        }
         let first = boxes.iter().find(|b| b.takes_records().unwrap_or(false)).ok_or(Error::NoBox)?;
         for _ in 0..64 {
             self.read_chain(*first)?;
@@ -318,6 +338,37 @@ impl Store {
             }
         }
         Err(Error::Chain)
+    }
+
+    /// Whether this device is limited in what it writes
+    pub fn limited(&self) -> bool {
+        self.chain.limited.contains_key(&self.keys.device.public())
+    }
+
+    /// Limits what the device `signer` may write, or lifts its limit. Logs it
+    /// has are set aside at what this device holds of them, so it joins again
+    /// under the new rule. Any device that is not limited may do this to
+    /// another, as it may remove one.
+    pub fn limit(&mut self, boxes: &[&dyn PieceStore], signer: [u8; 32], limits: Option<Limits>) -> Result<(), Error> {
+        self.sync(boxes)?;
+        if self.limited() || signer == self.keys.device.public() {
+            return Err(Error::Refused(Refused::NotAllowed));
+        }
+        let first = boxes.iter().find(|b| b.takes_records().unwrap_or(false)).ok_or(Error::NoBox)?;
+        for _ in 0..64 {
+            self.read_chain(*first)?;
+            if self.chain.limited.get(&signer) == limits.as_ref() {
+                break;
+            }
+            self.append(*first, Change::Limit { signer, limits: limits.clone() })?;
+        }
+        // an open log still under the old rule
+        let old: Vec<LogId> = self.chain.access.open().filter(|l| self.chain.signers.get(*l) == Some(&signer) && self.chain.access.limits(l) != limits.as_ref()).copied().collect();
+        for log in old {
+            let head = self.replica.applied().get(&log).copied().unwrap_or_default();
+            self.append(*first, Change::SetAside { log, count: head.count, last: head.last })?;
+        }
+        self.sync(boxes)
     }
 
     /// Both ways with every box that holds records. The first of them orders
@@ -337,11 +388,11 @@ impl Store {
         }
         // a box that lost links gets them back
         for b in &able {
-            for (number, plain) in self.links.iter().enumerate() {
+            // as they were signed: putting one back gives it no new authority
+            for (number, sealed) in self.links.iter().enumerate() {
                 let name = self.keys.link_name(number as u64);
                 if get(*b, &name)?.is_none() {
-                    let sealed = self.keys.seal_as(&name, plain).ok_or(Error::Keys)?;
-                    b.put(&name, &sealed)?;
+                    b.put(&name, sealed)?;
                 }
             }
         }
@@ -362,7 +413,10 @@ impl Store {
         if self.replica.stuck() {
             let dir = self.keys.log_dir(&self.replica.log);
             if able.iter().try_fold(true, |none, b| names(*b, &dir).map(|n| none && n.is_empty()))? {
-                self.replica.rewrite_own().map_err(Error::Refused)?;
+                let refused = self.replica.rewrite_own().map_err(Error::Refused)?;
+                if !refused.is_empty() {
+                    self.keep_unsent(&refused)?;
+                }
             }
         }
         if self.replica.batches().count() >= CHECKPOINT_BATCHES || self.replica.held_bytes() >= CHECKPOINT_BYTES {
