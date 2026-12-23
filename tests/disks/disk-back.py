@@ -11,17 +11,9 @@ def monitor(command):
     return said
 
 
-def unplug():
+def unplug(n):
     # the whole device goes, as a pulled USB disk does, not only its backing
-    qtree = monitor("info qtree")
-    name = None
-    for line in qtree.splitlines():
-        if "dev: virtio-blk-pci" in line:
-            name = line.split('id "')[1].split('"')[0]
-        if 'serial = "data0"' in line:
-            break
-    assert name, f"the data disk's device has no name to unplug it by:\n{qtree}"
-    monitor(f"device_del {name}")
+    monitor(f"device_del disk{n}")
     box.wait_until_succeeds("test ! -e /dev/disk/by-id/virtio-data0", timeout=60)
 
 
@@ -42,7 +34,7 @@ def poke():
 
 with subtest("what happens without the mend: the pool stays suspended with its disk back"):
     box.succeed("systemctl stop commonty-disk-back.timer && systemctl mask --runtime commonty-disk-back.service")
-    unplug()
+    unplug(0)
     poke()
     plug(1)
     box.sleep(20)
@@ -58,7 +50,7 @@ with subtest("with it, the disk is taken back and served again"):
     assert box.succeed("systemctl show -p InvocationID --value serves.service") != before
 
 with subtest("a replug is noticed by itself"):
-    unplug()
+    unplug(1)
     poke()
     plug(2)
     box.wait_until_succeeds("grep -qx ONLINE /proc/spl/kstat/zfs/data0/state", timeout=180)

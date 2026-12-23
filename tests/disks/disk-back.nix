@@ -19,7 +19,11 @@ in
       virtualisation.emptyDiskImages = [
         {
           size = 512;
-          driveConfig.deviceExtraOpts.serial = "data0";
+          driveConfig.deviceExtraOpts = {
+            serial = "data0";
+            # what the test pulls it by
+            id = "disk0";
+          };
         }
       ];
       boot.supportedFilesystems = [ "zfs" ];
