@@ -26,7 +26,9 @@ touch_at() {
   # shellcheck disable=SC2086
   $adb shell input tap $at
 }
-says() { dump | grep -qF -- "$1"; }
+# read whole first: under walk.sh's pipefail a `grep -q` that stops early
+# fails the pipe that feeds it, and a screen that says it reads as not
+says() { local d; d=$(dump); grep -qF -- "$1" <<<"$d"; }
 expect() {
   most=90 until_ok "the sign-in saying: $1" says "$1" || { dump >&2; log >&2; return 1; }
   say "sign-in: $2: $1"
@@ -53,7 +55,11 @@ button 'Sign in'
 expect "cannot be reached" "a password sign-in reached for the service"
 
 # this phone showing its own code: its key is made in the phone's keystore
-# before the service is asked
+# before the service is asked. From a fresh screen, so what it says is its own
+button 'Back to scanning'
+button 'I have a username and password'
+gone_quiet() { ! says "cannot be reached"; }
+most=30 until_ok "a fresh sign-in screen" gone_quiet
 button 'Show a code for a signed-in device'
 expect "cannot be reached" "showing a code reached for the service"
 
@@ -61,9 +67,10 @@ expect "cannot be reached" "showing a code reached for the service"
 # an error
 button 'Back to scanning'
 button 'Scan a code from your computer'
-camera() { $adb shell dumpsys window | grep -m1 mCurrentFocus | grep -qE "GrantPermissions|CaptureActivity"; }
+focus() { local d; d=$($adb shell dumpsys window); grep -m1 mCurrentFocus <<<"$d" | tr -d '\r'; }
+camera() { local f; f=$(focus); grep -qE "GrantPermissions|CaptureActivity" <<<"$f"; }
 most=60 until_ok "the camera's screen" camera || { dump >&2; log >&2; exit 1; }
-say "sign-in: the scan button opened $($adb shell dumpsys window | grep -m1 mCurrentFocus | tr -d '\r' | awk '{print $NF}')"
+say "sign-in: the scan button opened $(focus | awk '{print $NF}')"
 closed() { says "Join with an invite" || { $adb shell input keyevent KEYCODE_BACK; false; }; }
 most=60 until_ok "back on the first screen" closed
 
