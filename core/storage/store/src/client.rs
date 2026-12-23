@@ -6011,7 +6011,7 @@ impl Client {
                             throttle: self.throttle.as_ref(),
                             now,
                             full: repair::FullCheck::ALWAYS,
-                            quiet: &quiet,
+                            quiet: &quiet, frames: &repair::Unmetered
                         },
                     ));
                 }
