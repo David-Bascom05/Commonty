@@ -127,7 +127,7 @@ fn try_lock(file: &File) -> io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keys::{DeviceKey, FileDeviceKey, Key, KeySigner, Keys};
+    use crate::keys::{DeviceKey, FileDeviceKey, Key, KeySigner};
     use std::sync::Arc;
 
     // a part of a client that asks, as it goes, whether the folder is still held
@@ -165,7 +165,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (dir, held) = (tmp.path().join("device"), Arc::new(Mutex::new(Vec::new())));
         let key = Arc::new(Asks(FileDeviceKey::from_secret([7; 32]), dir.clone(), held.clone()));
-        let keys = Keys::from_master([9; 32]);
+        let keys = crate::keys::Keys::from_master([9; 32]);
         drop(crate::Client::create_with(&dir, "laptop", keys, key).unwrap());
         assert_eq!(*held.lock().unwrap(), [true]);
         assert!(try_lock(&File::open(dir.join(LOCK)).unwrap()).unwrap(), "free once the client is gone");
