@@ -103,34 +103,6 @@ impl Client {
         }
         Ok(())
     }
-
-    // The last catalog a device told, taken in from each box that answers:
-    // around its removal, since from then on nobody reads it. `read`: what
-    // was taken in already
-    pub(super) fn take_last_catalog(&mut self, device: u64, read: &mut BTreeSet<Hash>) -> Result<(), Error> {
-        let name = format!("index/{device:016x}");
-        let mut any = false;
-        for sealed in self.stores.values().filter_map(|s| s.get(&name).ok()).collect::<Vec<_>>() {
-            if !read.insert(*blake3::hash(&sealed).as_bytes()) {
-                continue;
-            }
-            let Some(c) = self.open_catalog(&name, &sealed).filter(|c| c.device == device) else { continue };
-            self.cat.absorb(&c);
-            any = true;
-        }
-        if any {
-            self.rebuild_parents();
-            self.find_coming();
-            self.save()?;
-        }
-        Ok(())
-    }
-
-    // a catalog sealed under any generation its device knew
-    pub(super) fn open_catalog(&self, name: &str, sealed: &[u8]) -> Option<Catalog> {
-        let plain = self.ring.gens.values().rev().find_map(|k| crypto::open(&k.index, name.as_bytes(), sealed).ok())?;
-        Catalog::decode(&plain).ok()
-    }
 }
 
 enum Copying {

@@ -1800,9 +1800,6 @@ impl Client {
             .find(|m| m.id == d)
             .cloned()
             .ok_or_else(|| Error::NotFound(format!("{name} among the account's devices")))?;
-        // what it told the boxes until now stays the account's
-        let mut read = BTreeSet::new();
-        self.take_last_catalog(d, &mut read)?;
         let (g, old) = self.ring.current();
         let (g, old) = (g, old.clone());
         let secret: Key = random_bytes()?;
@@ -1832,8 +1829,6 @@ impl Client {
         }
         self.ring.gens.insert(g + 1, new);
         self.save_keys()?;
-        // and what it told while it was being removed
-        self.take_last_catalog(d, &mut read)?;
         self.cat.retired.insert(d);
         for s in self.stores.values() {
             let _ = s.delete(&format!("index/{d:016x}"));
@@ -5421,7 +5416,19 @@ impl Client {
                     continue;
                 }
                 let Ok(sealed) = s.get(name) else { continue };
-                let Some(c) = self.open_catalog(name, &sealed) else { continue };
+                // sealed under the newest generation its device knew
+                let Some(plain) = self
+                    .ring
+                    .gens
+                    .values()
+                    .rev()
+                    .find_map(|k| crypto::open(&k.index, name.as_bytes(), &sealed).ok())
+                else {
+                    continue;
+                };
+                let Ok(c) = Catalog::decode(&plain) else {
+                    continue;
+                };
                 // a mark counts only for the catalog it names
                 if let Some(m) = mark.filter(|m| *m == change_key_of(&c)) {
                     self.taken.insert(c.device, m.to_string());

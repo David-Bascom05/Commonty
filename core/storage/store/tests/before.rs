@@ -231,18 +231,6 @@ fn taken_off_first_or_taken_in_first_every_device_has_it_all() {
     }
 }
 
-// What a device told the boxes is the account's, also when the one that
-// takes it off had not heard of it yet
-#[test]
-fn a_device_taken_off_leaves_what_it_had_told() {
-    let (w, mut old) = world(4096);
-    let mut other = w.client("another");
-    old.sync().unwrap();
-    other.revoke("phone").unwrap();
-    other.sync().unwrap();
-    check(&w.client("later"), 4096);
-}
-
 // Only a storage's own word says that all in it was sent, and a change takes
 // it away before it is made
 #[test]
