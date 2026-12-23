@@ -3,6 +3,7 @@
 //! again after a growing wait, and nothing disappears because a question
 //! failed (app.md, How it works).
 use crate::device::Device;
+use crate::signin::Speak;
 use crate::testing::*;
 use commonty_accounts::transport::{Answer, Http, Transport};
 use commonty_accounts_worker::local::serve;
@@ -156,4 +157,57 @@ fn an_unlock_without_the_users_service_shows_what_was_known_and_asks_again() {
         assert_eq!(wait.as_secs(), 2);
         d.lock(Why::Asked);
     }));
+}
+
+// Another read of the log (the sync behind Home) answered between the
+// unlock's question, which failed, and the next one asked: it is not an
+// answer about this device, which is still asked about, and locks
+#[test]
+fn another_reads_answer_is_not_an_answer_about_this_device() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World {
+        url: url.clone(),
+        owner,
+        admins: vec![admin_public],
+        boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")),
+        tmp,
+    };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()) });
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite, name: "david".into() }).unwrap();
+    let shown = laptop.sign_in(&SignIn::Prepare).unwrap();
+    laptop.sign_in(&SignIn::Create { pin: pin(), check: Zeroizing::new(typed_groups(&shown).to_string()) }).unwrap();
+
+    let phone = w.device_over("phone", net.clone());
+    phone.sign_in(&SignIn::Hold { invite: laptop.test_invite(None), name: "ann".into() }).unwrap();
+    let shown = phone.sign_in(&SignIn::Prepare).unwrap();
+    phone.sign_in(&SignIn::Create { pin: pin(), check: Zeroizing::new(typed_groups(&shown).to_string()) }).unwrap();
+    let ann = phone.account_key().unwrap();
+    phone.lock(Why::Asked);
+
+    // ann is removed from the fleet
+    let me = laptop.with_client(|c| Ok(c.device_key())).unwrap();
+    laptop.users().unwrap().remove_member(&laptop.account_key().unwrap(), &Speak(me.as_ref()), &ann).unwrap();
+
+    // ann's phone, started with the users service away: shown, and asking
+    net.set(AWAY);
+    drop(phone);
+    let phone = w.device_over("phone", net.clone());
+    let before = phone.users_answered();
+    phone.unlock_now(Some(PIN), &|k| phone.check_standing(k.as_ref())).unwrap();
+    // the service is back, and the first to hear from it is not the asking
+    net.set(UP);
+    phone.fresh_state().unwrap();
+    assert!(phone.users_answered() > before);
+    assert!(!phone.confirm_standing(before, &|_| {}), "a removed device is found removed");
+    assert!(phone.session().is_none(), "a removed device locks");
 }
