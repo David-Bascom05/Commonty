@@ -39,7 +39,6 @@ STILL = {
     "core/git/remote/src/repo.rs": 3,
     "core/git/remote/src/runs.rs": 1,
     "core/loopback/src/kept.rs": 2,
-    "core/network/src/kept.rs": 1,
     "core/photos/store/src/cache.rs": 1,
     "core/storage/net/src/allowance.rs": 1,
     "core/storage/net/src/bin/commonty-storage.rs": 1,

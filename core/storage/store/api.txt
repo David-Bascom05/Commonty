@@ -835,10 +835,12 @@ crate::inbox: pub fn unread(dir: &Path) -> Option<(usize, u64)>
 crate::kept: pub fn every_damage(whole: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_
 crate::kept: pub fn give_up_damaged<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<()>
 crate::kept: pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>>
+crate::kept: pub fn read_or_last<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<Option<(T, bool)>>
 crate::kept: pub fn read_twice<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<Option<T>>
 crate::kept: pub fn set_aside(path: &Path, bytes: &[u8]) -> io::Result<PathBuf>
 crate::kept: pub fn twins(path: &Path) -> [PathBuf; 2]
 crate::kept: pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()>
+crate::kept: pub fn write_keeping_last(path: &Path, bytes: &[u8]) -> io::Result<()>
 crate::kept: pub fn write_twice(path: &Path, bytes: &[u8]) -> io::Result<()>
 crate::keys: #[derive(Clone)] pub struct Keys
 crate::keys: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Signers
