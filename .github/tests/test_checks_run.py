@@ -54,22 +54,13 @@ ALLOWED = {
 # built as part of the VM tests that boot them (their very derivation)
 BUILT_BY_VM_TESTS = {"ci-image-nixos", "ci-image-ubuntu-full", "compute-image-nixos"}
 
-# tests of the runner's old self-hosted setup that fail on main: not run
-# until .github/runner goes or they are rewritten
-FAILING = {
-    ".github/runner/test_runner.py": [
-        "test_only_own_branches_and_dispatches_reach_the_kvm_runner",
-        "test_vm_required_fails_for_forks_and_for_anything_but_success",
-    ],
-}
-
 # every other test file, and the line that runs it: (file with the line, line)
 FILES = {
     "workers/*/*.test.mjs": ("tests/default.nix", None),  # in a `node --test` line
     ".github/tests/test_*.py": (".github/workflows/os.yml", "discover -s .github/tests -p 'test_*.py'"),
     ".github/release/test_*.py": (".github/workflows/os.yml", "discover -s .github/release -p 'test_*.py'"),
     ".github/storage/test_*.py": (".github/workflows/storage.yml", "discover -s .github/storage -p 'test_*.py'"),
-    ".github/runner/test_*.py": (".github/workflows/os.yml", "test_runner.Setup"),
+    ".github/runner/test_*.py": (".github/workflows/os.yml", "discover -s .github/runner -p 'test_*.py'"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
     # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
@@ -92,6 +83,27 @@ FILES = {
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
     "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)
+}
+
+# scripts under tests/ that nothing runs, and why not: everything else under
+# tests/ that is Python or JavaScript is read by a check (a VM test's
+# <area>/<name>.py, a helper a .nix or .sh names), as Scripts holds
+UNUSED = {
+    # a debugging run of the Windows guest that ends by raising; no check
+    # names it (docs/internal/windows-runner-handoff.md)
+    "tests/ci/ci-vm-windows-debug.py": "a debugging script, not a test",
+    # Playwright walks of the Pages window; CI has no Playwright, and adding
+    # it is a new dependency for David to decide on (or the walks move to the
+    # app's own walk, app/check-native-ui.sh)
+    "tests/pages/window-walk.js": "needs Playwright",
+    "tests/pages/window-space.js": "needs Playwright",
+    # the unlock service's first stand-in; the VM tests run the real Worker
+    # (tests/disks/worker.nix) and nothing has read this since
+    "tests/unlock/worker.py": "superseded by workers/unlock/worker.js",
+    # a tuned adapter's making, on the laptop with a GPU and a teacher model
+    # (tests/monty/tuning/README.md)
+    "tests/monty/tuning/distill_label.py": "by hand: a GPU and a teacher model",
+    "tests/monty/tuning/train_lora.py": "by hand: a GPU",
 }
 
 # the crates each check of os.yml's rust-checks tests (app.yml and storage.yml
@@ -200,11 +212,29 @@ class Files(unittest.TestCase):
             else:
                 self.assertIn(line, text(where), f)
 
-    def test_the_failing_ones_are_still_failing_ones(self):
-        for f, names in FAILING.items():
-            for name in names:
-                self.assertIn(f"def {name}(", text(f))
-                self.assertNotIn(f".{name}", workflows())
+    def test_every_script_under_tests_is_read_by_a_check(self):
+        default = text("tests/default.nix")
+        # a VM test is vm "<area>" "<name>" (its script <area>/<name>.py, or another's: script = "<name>")
+        pairs = set(re.findall(r'"([a-z0-9-]+)"\s+"([a-z0-9-]+)"', default))
+        scripts = set(re.findall(r'script\s*=\s*"([a-z0-9-]+)"', default))
+        readers = {f: (ROOT / f).read_text(errors="replace") for f in subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "tests", ".github", "app/check-native-ui.sh"],
+            capture_output=True, text=True, check=True).stdout.split()
+            if f.endswith((".nix", ".sh", ".py", ".yml")) and f != ".github/tests/test_checks_run.py"}
+        left = []
+        for path in sorted(glob.glob(f"{ROOT}/tests/**/*.py", recursive=True) + glob.glob(f"{ROOT}/tests/**/*.js", recursive=True)):
+            f = os.path.relpath(path, ROOT)
+            parts = f.split("/")
+            if {"node_modules", "target"} & set(parts):
+                continue
+            stem = parts[-1].rsplit(".", 1)[0]
+            used = (len(parts) == 3 and ((parts[1], stem) in pairs or stem in scripts)) or any(
+                parts[-1] in t and g != f for g, t in readers.items())
+            if f in UNUSED:
+                self.assertFalse(used, f"{f} is read by a check now: take it off UNUSED")
+            elif not used:
+                left.append(f)
+        self.assertEqual(left, [], "nothing reads these: a check, or UNUSED with why not")
 
     def test_every_crate_s_tests_are_run(self):
         ran = set(re.findall(r"-p (commonty[a-z-]*)", workflows()))

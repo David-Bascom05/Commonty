@@ -170,13 +170,8 @@ jobs:
         run: python3 -B -m unittest discover -s .github/tests -p 'test_*.py'
       - name: The release's own tests
         run: python3 -m unittest discover -s .github/release -p 'test_*.py'
-      # the other two still expect the self-hosted KVM runner (the allow list
-      # in test_checks_run.py)
       - name: The runner's scripts
-        working-directory: .github/runner
-        run: >-
-          python3 -B -m unittest test_runner.Setup
-          test_runner.Workflows.test_a_vm_test_is_never_advisory_or_inconclusive
+        run: python3 -B -m unittest discover -s .github/runner -p 'test_*.py'
       - name: Checks
         run: >-
           nix build -L --no-link --keep-going
