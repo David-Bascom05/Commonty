@@ -298,7 +298,8 @@ fn a_broken_file_ends_its_track_not_the_player() {
     assert_eq!(p.status().track.as_ref(), Some(&good_ref), "the queue reached the good track");
     let got = clock.take(4410);
     assert!(peak(&got) > 0.4, "and it plays");
-    assert!(p.status().last_error.is_some());
+    let said = p.status().last_error.map(|(_, e)| e).unwrap_or_default();
+    assert!(said.contains("would not play"), "the message names the song that would not play: {said}");
 }
 
 /// A source that counts what is read from it.

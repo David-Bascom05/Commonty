@@ -303,7 +303,8 @@ impl Inner {
     fn advance(&mut self) {
         if let Some(c) = self.current.take() {
             if let (Some(e), Some(item)) = (&c.error, self.item(c.index)) {
-                self.last_error = Some((item.track_ref.clone(), e.clone()));
+                let title = item.track.tags().title.unwrap_or_else(|| "A song".into());
+                self.last_error = Some((item.track_ref.clone(), format!("\"{title}\" would not play: {e}")));
             }
             self.dead.push(c);
         }
