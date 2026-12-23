@@ -60,7 +60,9 @@ pub fn locked_key(dir: &Path) -> Result<(u64, Key), Error> {
 }
 
 // A file saved while locked, sealed and kept until the next unlock. Names
-// sort in the order they were saved, so a later save of a path wins.
+// sort in the order they were saved, so a later save of a path wins: by the
+// second, then by a number counted up within it. The clock set back changes
+// no order: a save is never named before one already waiting.
 pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error> {
     let (gen, public) = locked_key(dir)?;
     let mut plain = Writer::default();
@@ -70,10 +72,25 @@ pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<Stri
     w.raw(ITEM_MAGIC);
     w.u64(gen);
     w.raw(&seal_to(&public, &plain.buf)?);
-    let seq: [u8; 8] = random_bytes()?;
-    let name = format!("{now:016x}-{}", crate::stripe::hex(&seq));
+    let (at, seq) = next_in_order(&items(dir)?, now);
+    // two programs saving at once may count the same: never one name for both
+    let tail: [u8; 8] = random_bytes()?;
+    let name = format!("{at:016x}-{seq:016x}{}", crate::stripe::hex(&tail));
     atomic_write(dir, &format!("{INBOX}/{name}"), &w.buf, None)?;
     Ok(name)
+}
+
+// The second and the number after every item waiting. App 0.13 and before
+// wrote a random number there: past its end the next second is taken
+fn next_in_order(waiting: &[String], now: u64) -> (u64, u64) {
+    let last = waiting.iter().filter_map(|n| {
+        let seq = u64::from_str_radix(n.get(17..33)?, 16).ok()?;
+        Some((saved_at(n), seq))
+    });
+    match last.max() {
+        Some((at, seq)) if at >= now => seq.checked_add(1).map_or((at.saturating_add(1), 0), |s| (at, s)),
+        _ => (now, 0),
+    }
 }
 
 // Every item in the inbox, oldest first

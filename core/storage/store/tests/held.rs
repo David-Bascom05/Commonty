@@ -236,6 +236,32 @@ fn a_save_that_cannot_be_read_holds_back_none_after_it() {
     assert_eq!(c.get("alone").unwrap(), b"kept");
 }
 
+// Saves within one second were taken in by a random number, so an older one
+// could end up current; a clock set back did the same
+#[test]
+fn saves_are_taken_in_the_order_they_were_made() {
+    let tmp = TempDir::new().unwrap();
+    let dir = tmp.path().join("d");
+    legacy(&dir, &[]);
+    let mut c = Client::open_with(&dir, held(9), commonty_storage::FleetConfig::TOOL).unwrap();
+    attach(&mut c, &Arc::new(MemStore::new(1 << 30)));
+    c.sync().unwrap();
+    // one of app 0.13's waits already, with the highest number it could draw
+    let first = inbox::save_locked(&dir, "a", b"from before", 10).unwrap();
+    let inbox_dir = dir.join("inbox");
+    fs::rename(inbox_dir.join(&first), inbox_dir.join(format!("{:016x}-{}", 10, "f".repeat(16)))).unwrap();
+    let mut names = vec![];
+    for i in 0..20u8 {
+        // the clock goes back half way
+        names.push(inbox::save_locked(&dir, "a", &[i], if i < 10 { 10 } else { 7 }).unwrap());
+    }
+    assert!(names.windows(2).all(|w| w[0] < w[1]), "{names:?}");
+    assert_eq!(c.take_inbox().unwrap(), 21);
+    assert_eq!(c.get("a").unwrap(), [19]);
+    // nothing waits any more: the clock alone counts
+    assert_eq!(inbox::saved_at(&inbox::save_locked(&dir, "a", b"x", 8).unwrap()), 8);
+}
+
 #[test]
 fn locked_saves_wait_when_the_account_moved_on() {
     let tmp = TempDir::new().unwrap();
