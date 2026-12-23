@@ -92,11 +92,6 @@ UNUSED = {
     # a debugging run of the Windows guest that ends by raising; no check
     # names it (docs/internal/windows-runner-handoff.md)
     "tests/ci/ci-vm-windows-debug.py": "a debugging script, not a test",
-    # Playwright walks of the Pages window; CI has no Playwright, and adding
-    # it is a new dependency for David to decide on (or the walks move to the
-    # app's own walk, app/check-native-ui.sh)
-    "tests/pages/window-walk.js": "needs Playwright",
-    "tests/pages/window-space.js": "needs Playwright",
     # the unlock service's first stand-in; the VM tests run the real Worker
     # (tests/disks/worker.nix) and nothing has read this since
     "tests/unlock/worker.py": "superseded by workers/unlock/worker.js",

@@ -182,6 +182,9 @@ crate::walk_movies: pub fn piece(path: &str) -> Result<Vec<u8>, String>
 crate::walk_movies: pub fn ready()
 crate::walk_movies: pub fn set(v: &Value)
 crate::walk_org: impl Records for Mem
+crate::walk_pages: pub fn on() -> bool
+crate::walk_pages: pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String>
+crate::walk_pages: pub fn set(world: &Value)
 crate::walk_passwords: pub fn on() -> bool
 crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::webdata: pub const CAP: u64
