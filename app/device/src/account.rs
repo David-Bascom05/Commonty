@@ -289,8 +289,14 @@ impl Device {
     pub fn account_view(&self) -> Option<AccountView> {
         let b = self.bound().filter(|b| !b.joining)?;
         let account = b.key()?;
-        let st = self.last_known()?;
-        let i = rules::find(&st.signin, &account)?;
+        let st = self.last_known();
+        let told = st.as_ref().and_then(|st| Some((st, rules::find(&st.signin, &account)?)));
+        let Some((st, i)) = told else {
+            // a removed account is none; one the log here does not tell of
+            // (it is damaged, or cannot be read now) is still this device's
+            let removed = st.is_some_and(|st| commonty_accounts_core::log::is_removed(&st.names, &account));
+            return (!removed).then(|| self.account_by_itself(b));
+        };
         let me = self
             .with_client(|c| Ok(c.device_key().public()))
             .ok();
@@ -318,7 +324,7 @@ impl Device {
                 vouched: st.signin.accounts[i].vouched.contains(&w.key),
             })
             .collect();
-        let recovery_unfinished = self.recovery_unfinished(&st, &account);
+        let recovery_unfinished = self.recovery_unfinished(st, &account);
         Some(AccountView {
             username: st.username(&account).unwrap_or(b.username),
             recovery_unfinished,
@@ -390,6 +396,38 @@ impl Device {
                 }
             },
         })
+    }
+
+    // The account as this device and its storage know it, with no users log
+    // to go by: what only the log tells is left out, and asks for nothing
+    fn account_by_itself(&self, b: Bound) -> AccountView {
+        let ways = self.with_client(|c| {
+            let me = c.device_key().public();
+            Ok(c.account()
+                .devices()
+                .iter()
+                .map(|m| WayView { key: hex::encode(m.sign), kind: "device".into(), name: m.name.clone(), this_device: m.sign == me, vouched: false })
+                .collect())
+        });
+        AccountView {
+            username: b.username,
+            ways: ways.unwrap_or_default(),
+            reminder: false,
+            admin: false,
+            recovery_unfinished: false,
+            recovery_used_elsewhere: self.with_client(|c| Ok(c.stripped)).unwrap_or(false),
+            removals: Vec::new(),
+            vouched: false,
+            device_changes_left: self
+                .with_client(|c| Ok(commonty_storage::account::DEVICE_RUN.saturating_sub(c.account().device_run()) as u64))
+                .unwrap_or(commonty_storage::account::DEVICE_RUN as u64),
+            checkpoint_due: false,
+            old_boxes: Vec::new(),
+            recovery_check_due: false,
+            root_ask: None,
+            closed: None,
+            kind: None,
+        }
     }
 
     /// What an admin does for the fleet: the members as the checked log

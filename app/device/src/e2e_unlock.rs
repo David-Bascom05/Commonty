@@ -272,3 +272,105 @@ fn a_service_that_fails_takes_nothing_away_and_is_not_read_as_export_only() {
         d.lock(Why::Asked);
     }
 }
+
+// The users log kept here is damaged from its first record on, or cannot be
+// read or put right, and there is no network: the app opens, shows the
+// account, opens the files it has and keeps new ones; only what needs the
+// log (members, uploads) is refused. With the service back all is as before
+#[test]
+fn a_damaged_users_log_and_no_network_leave_the_app_and_its_files() {
+    use commonty_accounts_core::policy::Purpose;
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World {
+        url: url.clone(),
+        owner,
+        admins: vec![admin_public],
+        boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")),
+        tmp,
+    };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let net = Arc::new(Flaky { real: Http::new(&url), mode: AtomicU8::new(UP), released: (Mutex::new(true), Condvar::new()) });
+    let open = || w.device_over("laptop", net.clone());
+
+    let d = open();
+    d.sign_in(&SignIn::Hold { invite, name: "david".into() }).unwrap();
+    let shown = d.sign_in(&SignIn::Prepare).unwrap();
+    d.sign_in(&SignIn::Create { pin: pin(), check: Zeroizing::new(typed_groups(&shown).to_string()) }).unwrap();
+    d.save_locked("notes/old.txt", b"from before").unwrap();
+    d.lock(Why::Asked);
+    drop(d);
+
+    let dir = w.tmp.path().join("laptop");
+    let log = dir.join("users-log.jsonl");
+    let whole = std::fs::read(&log).unwrap();
+    let mut damaged = whole.clone();
+    damaged[40] ^= 0x15;
+    let read = |d: &Device, name: &str| d.with_client(|c| c.get(name).map_err(|e| e.to_string()));
+    let mut kept = vec![("notes/old.txt".to_string(), b"from before".to_vec())];
+    for (n, how) in ["damaged", "damaged, no room", "cannot be read"].into_iter().enumerate() {
+        net.set(AWAY);
+        std::fs::write(&log, &damaged).unwrap();
+        let blocked = dir.join("users-log.bad");
+        if n != 0 {
+            let _ = std::fs::remove_file(&blocked);
+            std::fs::create_dir(&blocked).unwrap();
+        }
+        if n == 2 {
+            std::fs::remove_file(&log).unwrap();
+            std::fs::create_dir(&log).unwrap();
+        }
+        let d = open();
+        let before = d.users_answered();
+        d.unlock(Some(PIN)).unwrap_or_else(|e| panic!("{how}: {e}"));
+        let shown = |d: &Device| {
+            let a = d.status().account.unwrap_or_else(|| panic!("{how}: no account shown"));
+            (a.username, a.ways.iter().filter(|w| w.this_device).count(), a.ways.len())
+        };
+        assert_eq!(shown(&d), ("david".to_string(), 1, 1), "{how}");
+        // saved as an app saves, and as a watched folder does
+        let (app, folder) = (format!("notes/{n}.txt"), format!("photos/{n}.jpg"));
+        d.with_client_mut(|c| c.put(&app, app.as_bytes()).and_then(|_| c.save()).map_err(|e| e.to_string())).unwrap();
+        d.save_locked(&folder, folder.as_bytes()).unwrap();
+        kept.push((app.clone(), app.into_bytes()));
+        for (name, bytes) in &kept {
+            assert_eq!(read(&d, name).as_ref(), Ok(bytes), "{how}: {name}");
+        }
+        kept.push((folder.clone(), folder.into_bytes()));
+        // what the log decides is refused, and not as if the account were less
+        let why = d.require_account_purpose(Purpose::ContentWrite).unwrap_err();
+        assert!(!why.contains("export-only"), "{how}: {why}");
+        assert!(d.fresh_state().is_err(), "{how}");
+        d.sync_now().unwrap().unwrap();
+        assert_eq!(shown(&d), ("david".to_string(), 1, 1), "{how}: after a sync");
+        d.lock(Why::Asked);
+        drop(d);
+
+        // room, a file that can be read, and the service: as before
+        if n == 2 {
+            std::fs::remove_dir(&log).unwrap();
+            std::fs::write(&log, &damaged).unwrap();
+        }
+        if n != 0 {
+            std::fs::remove_dir(&blocked).unwrap();
+        }
+        net.set(UP);
+        let d = open();
+        d.unlock(Some(PIN)).unwrap();
+        assert!(d.users_answered() > before);
+        d.require_account_purpose(Purpose::ContentWrite).unwrap();
+        all_there(&d);
+        for (name, bytes) in &kept {
+            assert_eq!(read(&d, name).as_ref(), Ok(bytes), "{how}, mended: {name}");
+        }
+        assert!(std::fs::read(&log).unwrap().starts_with(&whole), "{how}: whole again");
+        d.lock(Why::Asked);
+    }
+}
