@@ -157,6 +157,14 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    fn a_new_secret_is_random_and_a_guests_key_comes_from_it() {
+        let (a, b) = (new_secret().unwrap(), new_secret().unwrap());
+        assert_ne!(*a, *b);
+        assert!(*a != [0; 16] && *a != [1; 16]);
+        assert_ne!(*guest_seed(&a), *guest_seed(&b));
+    }
+
     proptest! {
         // whatever is pasted: an answer, never a panic; and only a code's
         // own letters make one
