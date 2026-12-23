@@ -487,12 +487,12 @@ pub fn lock(host: &std::sync::Mutex<Host>) -> std::sync::MutexGuard<'_, Host> {
 
 /// One order, start to end: checked and reserved under the lock, worked
 /// outside it, written down under it again, called `what` when it worked
-/// if not the order's own event
+/// if not the order's own event. Work that panics is an order that failed
 pub fn work_as(host: &std::sync::Mutex<Host>, what: Option<&'static str>, begin: impl FnOnce(&mut Host) -> Result<Job, String>) -> Result<Value, String> {
     let job = begin(&mut lock(host))?;
     let id = job.order.id().to_string();
     let what = what.or_else(|| crate::now::event_of(job.order.verb()));
-    let done = job.run();
+    let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job.run())).unwrap_or_else(|_| Err("the order's work broke off".into()));
     lock(host).finish(&id, what, done)
 }
 
@@ -909,6 +909,35 @@ mod tests {
         assert_eq!(free_uid((100, 103), [100, 102].into_iter()), Some(101));
         assert_eq!(free_uid((100, 101), [100, 101].into_iter()), None);
         assert_eq!(free_uid((100, 101), std::iter::empty()), Some(100));
+    }
+
+    #[test]
+    fn work_that_panics_is_a_failed_order_and_the_computer_takes_the_next() {
+        let dir = scratch("panic");
+        let config: Config = serde_json::from_value(json!({
+            "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+            "state": dir.join("state"), "run": dir.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "/c", "mkfs_fat": "/m", "mcopy": "/mc",
+            "cpu_millis": 3000, "memory": 5u64 << 30,
+        }))
+        .unwrap();
+        let mut h = Host::open(config).unwrap().with_time(Arc::new(|_, _| panic!("broken off")));
+        let settings = crate::computer::tests::sample();
+        let id = settings.id.clone();
+        let r: Record = serde_json::from_value(json!({
+            "settings": serde_json::to_value(&settings).unwrap(), "user": "u", "ssh_keys": [], "uid": 100,
+            "generation": 1, "backing": "/x", "running": false, "saves": 0, "trashed": null
+        }))
+        .unwrap();
+        h.state.computers.insert(id.clone(), r);
+        let host = std::sync::Mutex::new(h);
+        // a close reads the signed time first
+        let close = || work_as(&host, None, |h| h.begin(Order::Delete { id: id.clone(), closing: true }));
+        assert_eq!(close(), Err("the order's work broke off".into()));
+        assert!(!lock(&host).is_busy(&id));
+        assert_eq!(lock(&host).state.computers[&id].events.last().unwrap().what, "failed");
+        assert_eq!(close(), Err("the order's work broke off".into()), "taken again, not busy");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn scratch(name: &str) -> PathBuf {
