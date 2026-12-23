@@ -542,7 +542,13 @@ impl Client {
             .filter(|r| !self.chunk_stored(&r.id))
             .count();
         if waiting > 0 {
-            if !self.pending.is_empty() {
+            // the last small pieces sit in a bundle nobody has closed: the
+            // commit closes it itself and tells the sender (sync-on-save,
+            // writes.rs), so it waits on the upload and not on the clock sync
+            self.seal_open()?;
+            if self.pending.is_empty() {
+                self.note_write()?;
+            } else {
                 self.commit_log()?;
             }
             return Err(Error::NotUploaded(format!("{waiting} chunks of backup {id}")));

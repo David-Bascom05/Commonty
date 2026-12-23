@@ -18,6 +18,10 @@ use zeroize::Zeroizing;
 use commonty_app_device::testing::*;
 use crate::prelude::*;
 
+// a small silent video made by ffmpeg, picked as Import picks it, added,
+// listed on Movies' home, and played as the window plays it, by ranges, every
+// byte the file's own. On Linux, where the checks have ffmpeg
+#[cfg(target_os = "linux")]
 #[test]
 fn movies_add_a_silent_video_list_and_play_it() {
     crate::register();

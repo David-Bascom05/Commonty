@@ -53,6 +53,7 @@ crate::phone: pub fn backup(store: &mut dyn Sink, device: &str, time: u64, input
 crate::progress: #[derive(Default)] pub struct Progress
 crate::progress: #[derive(Default)] pub struct Progress :: pub files: AtomicU64
 crate::progress: #[derive(Default)] pub struct Progress :: pub files_total: AtomicU64
+crate::progress: #[derive(Default)] pub struct Progress :: pub locked: std::sync::Arc<AtomicBool>
 crate::progress: #[derive(Default)] pub struct Progress :: pub paused: AtomicBool
 crate::progress: #[derive(Default)] pub struct Progress :: pub phase: AtomicU8
 crate::progress: #[derive(Default)] pub struct Progress :: pub power_paused: AtomicBool
@@ -150,7 +151,10 @@ crate::store: impl Sink for ClientStore
 crate::store: impl Sink for MemSink
 crate::store: pub const CHECKS: &str
 crate::store: pub fn backup_id(device: &str, time: &str) -> Result<BackupId>
+crate::store: pub fn while_locked<T>(stop: &AtomicBool, locked: &AtomicBool, poll: std::time::Duration, mut step: impl FnMut() -> std::result::Result<T, String>) -> std::result::Result<T, String>
 crate::store: pub struct ClientStore
+crate::store: pub struct ClientStore :: pub locked: Arc<AtomicBool>
+crate::store: pub struct ClientStore :: pub poll: std::time::Duration
 crate::store: pub struct ClientStore :: pub retry: std::time::Duration
 crate::store: pub struct ClientStore :: pub stop: Arc<AtomicBool>
 crate::store: pub struct MemSink

@@ -32,7 +32,7 @@ struct Job {
     // stops a commit still waiting on its last bundles
     halt: Arc<AtomicBool>,
     // how it ended: done (the backup's id and what it left out) or the error
-    ended: Option<Result<(String, Vec<(String, String)>), String>>,
+    ended: Option<Result<(String, Vec<(String, String)>, Value), String>>,
 }
 
 #[derive(Default)]
@@ -202,6 +202,25 @@ impl BackupsExt for Device {
                 Ok(self.backups_view())
             }
             #[cfg(desktop)]
+            // the first-use question: the usual folders of the home folder, each with its size,
+            // none chosen until the member says
+            "suggest" => {
+                let plan = Plan { folders: vec![], exclude: vec![self.dir.clone()], mac: system() == "macos", home: home() };
+                let found: Vec<PathBuf> = home()
+                    .map(|h| ["Documents", "Desktop", "Pictures", "Downloads", "Music", "Videos", "Movies"].iter().map(|n| h.join(n)).filter(|p| p.is_dir()).collect())
+                    .unwrap_or_default();
+                let sized = folders::sizes(&found, &plan);
+                Ok(json!({ "folders": sized.into_iter().map(|(p, b)| json!({ "path": p, "size": b })).collect::<Vec<_>>() }))
+            }
+            "chooseFolders" => {
+                let paths: Vec<PathBuf> = action["paths"].as_array().map(|a| a.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect()).unwrap_or_default();
+                if paths.is_empty() || paths.iter().any(|p| !p.is_dir()) {
+                    return Err("pick folders on this computer".into());
+                }
+                let me = self.backup_me()?;
+                self.write_shared(|s| settings::add_folders(s, &me, &paths))?;
+                Ok(self.backups_view())
+            }
             "addFolders" => {
                 use tauri_plugin_dialog::DialogExt;
                 let picked = app.dialog().file().set_title("Folders to back up").blocking_pick_folders().unwrap_or_default();
@@ -280,7 +299,10 @@ impl BackupsExt for Device {
     fn folder_plan(&self) -> Result<Plan, String> {
         let me = self.backup_me()?;
         let folders: Vec<PathBuf> = lock(cache()).shared.devices.get(&me).map(|d| d.folders.iter().map(PathBuf::from).collect()).unwrap_or_default();
-        let folders = if folders.is_empty() { home().into_iter().collect() } else { folders };
+        // nothing is taken before the member has seen and confirmed which folders
+        if folders.is_empty() {
+            return Err("Choose which folders to back up first.".into());
+        }
         Ok(Plan { folders, exclude: vec![self.dir.clone()], mac: system() == "macos", home: home() })
     }
 
@@ -292,18 +314,18 @@ impl BackupsExt for Device {
         let pieces: Vec<&[u8]> = sample.chunks(commonty_app_backup::engine::estimate::SAMPLE_PIECE as usize).collect();
         let ratio = if pieces.is_empty() { 1.0 } else { commonty_app_backup::engine::estimate::compression_ratio(&pieces) };
         let factor = self.with_client_lent(|c| Ok(c.backup_estimate(1 << 20, &[], &Default::default())))?;
-        let usage = self.storage_usage().ok().map(|u| (u.used, u.limit));
-        if let Some(u) = usage {
-            lock(cache()).usage = Some(u);
-        }
-        let (used, limit) = usage.unwrap_or((0, 0));
         let likely = (scanned.bytes as f64 * ratio).ceil() as u64;
         let takes = (likely as u128 * factor.on_boxes.max(1) as u128 / factor.stored.max(1) as u128) as u64;
-        let free = limit.saturating_sub(used);
+        // the one room check every app shares (app/device boxes.rs, storage_room)
+        let room = self.storage_room(takes).ok();
+        if let Some(r) = &room {
+            lock(cache()).usage = Some((r.used, r.limit));
+        }
+        let (used, limit, short, left_after) = room.map_or((0, 0, 0, 0), |r| (r.used, r.limit, r.short, r.left_after));
         Ok(json!({
             "folders": plan.folders.iter().map(|f| f.display().to_string()).collect::<Vec<_>>(),
             "files": scanned.files, "used": scanned.bytes, "likely": likely, "takes": takes,
-            "stored": used, "limit": limit, "short": takes.saturating_sub(free), "leftAfter": free.saturating_sub(takes),
+            "stored": used, "limit": limit, "short": short, "leftAfter": left_after,
             "unreadable": scanned.unreadable.len(),
             "fullDiskAccess": system() == "macos" && !scanned.unreadable.is_empty(),
         }))
@@ -522,8 +544,9 @@ fn job_view(j: &Job) -> Value {
     let mut v = j.progress.view(j.kind);
     match &j.ended {
         None => {}
-        Some(Ok((id, skipped))) => {
+        Some(Ok((id, skipped, checked))) => {
             v["done"] = json!(id);
+            v["checked"] = checked.clone();
             v["skipped"] = json!(skipped.iter().take(50).map(|(p, w)| json!({ "path": p, "why": w })).collect::<Vec<_>>());
         }
         Some(Err(e)) => v["failed"] = json!(e),
@@ -551,7 +574,7 @@ fn ticker(app: &tauri::AppHandle) {
     }
 }
 
-fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&str>, on_demand: bool, progress: &Arc<Progress>, halt: Arc<AtomicBool>) -> Result<(String, Vec<(String, String)>), String> {
+fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&str>, on_demand: bool, progress: &Arc<Progress>, halt: Arc<AtomicBool>) -> Result<(String, Vec<(String, String)>, Value), String> {
     progress.set_phase(0);
     let scanned = folders::scan(plan, progress);
     if progress.stop.load(Relaxed) {
@@ -559,6 +582,8 @@ fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&st
     }
     let mut store = ClientStore::new(lend(app));
     store.stop = halt;
+    // locked meanwhile: it waits and goes on by itself after the unlock
+    store.locked = progress.locked.clone();
     let parent = match parent {
         Some(id) => {
             let bid = parse_id(id)?;
@@ -574,18 +599,29 @@ fn run_folders(app: &tauri::AppHandle, me: &str, plan: &Plan, parent: Option<&st
     progress.set_phase(3);
     let mut s = out.snapshot;
     let plan_rb = commonty_app_backup::engine::check::plan_for(&s, false);
-    if let Ok(ids) = commonty_app_backup::engine::check::chunks_to_read(&store, &s, plan_rb, parent.as_ref()) {
-        if let Ok(rb) = commonty_app_backup::engine::check::read_back(&store, &ids) {
-            let kind = match plan_rb {
-                commonty_app_backup::engine::check::ReadBackPlan::Full => snap::CheckKind::Full,
-                commonty_app_backup::engine::check::ReadBackPlan::Added => snap::CheckKind::Added,
-            };
-            if let Err(e) = commonty_app_backup::engine::check::record_check(&mut store, &mut s, kind, &rb, commonty_app_device::device::now()) {
-                eprintln!("backups: the check of {id} was not recorded: {e}");
+    // what the page may say about the read-back: only what happened
+    let mut checked = json!({ "state": "wait", "why": "the read-back did not run" });
+    match commonty_app_backup::engine::check::chunks_to_read(&store, &s, plan_rb, parent.as_ref()) {
+        Ok(ids) => match commonty_app_backup::engine::check::read_back(&store, &ids) {
+            Ok(rb) => {
+                let kind = match plan_rb {
+                    commonty_app_backup::engine::check::ReadBackPlan::Full => snap::CheckKind::Full,
+                    commonty_app_backup::engine::check::ReadBackPlan::Added => snap::CheckKind::Added,
+                };
+                match commonty_app_backup::engine::check::record_check(&mut store, &mut s, kind, &rb, commonty_app_device::device::now()) {
+                    Ok(()) if rb.bad.is_empty() => checked = json!({ "state": "ok", "chunks": rb.checked }),
+                    Ok(()) => checked = json!({ "state": "bad", "bad": rb.bad.len() }),
+                    Err(e) => {
+                        eprintln!("backups: the check of {id} was not recorded: {e}");
+                        checked = json!({ "state": "wait", "why": "the result was not recorded" });
+                    }
+                }
             }
-        }
+            Err(e) => eprintln!("backups: the read-back of {id}: {e}"),
+        },
+        Err(e) => eprintln!("backups: what to read back of {id}: {e}"),
     }
-    Ok((id, out.skipped))
+    Ok((id, out.skipped, checked))
 }
 
 // what the page shows read again behind it, then the page told

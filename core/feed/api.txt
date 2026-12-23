@@ -77,6 +77,7 @@ crate::hub: impl Hub :: pub fn recheck(&self) -> usize
 crate::hub: impl Hub :: pub fn run_id(&self) -> u64
 crate::hub: impl Hub :: pub fn set_carry(&self, carry: Arc<dyn Carry>)
 crate::hub: impl Hub :: pub fn stored(&self, name: &str, body: &[u8]) -> bool
+crate::hub: impl Hub :: pub fn stored_by(&self, name: &str, body: &[u8], from: &Key) -> bool
 crate::hub: impl Hub :: pub fn told(&self, name: &str) -> bool
 crate::hub: impl Out
 crate::hub: pub const BARE_EVERY: u64
