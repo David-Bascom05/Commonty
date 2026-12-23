@@ -21,24 +21,89 @@ pub const SKEW: u64 = 120;
 // a Stale answer to a request signed before the box started: this, then the
 // second it started
 pub const STARTED: &str = "signed before this box started at ";
-const MOST_NONCES: usize = 1 << 16;
-#[derive(Default)]
+// Requests taken are remembered while they could be repeated, so there is room
+// for so many at once: this many for the members, as many for the fleet's own
+// boxes, a sixteenth for everyone else (about 15 MB in all when full). Within
+// the first two nobody holds more than is still free, so one alone gets half,
+// but each always gets 1/128, however full it is: a member that asks without
+// end locks out neither the others nor repair, nor repair a member
+// (2026-12-23). Both are few and known, so that too is bounded
+const REQUEST_ROOM: usize = 1 << 17;
+
+// Whose room a request takes: a member's, whichever of their devices sent it
+// (a share a device would be as many shares as a member adds devices), a box's
+// of the fleet or its Worker's, or the one all others share
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Party {
+    Fleet(Key),
+    Member(Key),
+    Other,
+}
+
 struct ReplayCache {
-    seen: HashSet<(Key, [u8; 16])>,
-    expires: BTreeMap<u64, Vec<(Key, [u8; 16])>>,
+    room: usize,
+    // who sent it and its nonce, hashed
+    seen: HashSet<[u8; 16]>,
+    // by the last second it could be repeated in
+    expires: BTreeMap<(u64, Party), Vec<[u8; 16]>>,
+    held: HashMap<Party, usize>,
+    // by Party's kind
+    pools: [usize; 3],
 }
 impl ReplayCache {
-    fn admit(&mut self, key: (Key, [u8; 16]), signed: u64, now: u64, cap: usize) -> Result<(), &'static str> {
-        while self.expires.first_key_value().is_some_and(|(expiry, _)| *expiry < now) {
-            if let Some((_, keys)) = self.expires.pop_first() {
-                for key in keys { self.seen.remove(&key); }
+    fn new(room: usize) -> ReplayCache {
+        ReplayCache { room, seen: HashSet::new(), expires: BTreeMap::new(), held: HashMap::new(), pools: [0; 3] }
+    }
+
+    fn admit(&mut self, party: Party, from: &Key, nonce: &[u8; 16], signed: u64, now: u64) -> Result<(), &'static str> {
+        while self.expires.first_key_value().is_some_and(|((expiry, _), _)| *expiry < now) {
+            let Some(((_, of), ids)) = self.expires.pop_first() else { break };
+            for id in &ids {
+                self.seen.remove(id);
+            }
+            self.pools[of.pool()] -= ids.len();
+            if let Some(n) = self.held.get_mut(&of) {
+                *n -= ids.len();
+                if *n == 0 {
+                    self.held.remove(&of);
+                }
             }
         }
-        if self.seen.contains(&key) { return Err("repeated request"); }
-        if self.seen.len() >= cap { return Err("request admission capacity exhausted"); }
-        self.seen.insert(key);
-        self.expires.entry(signed.saturating_add(SKEW)).or_default().push(key);
+        let mut h = blake3::Hasher::new();
+        h.update(from);
+        h.update(nonce);
+        let mut id = [0; 16];
+        id.copy_from_slice(&h.finalize().as_bytes()[..16]);
+        if self.seen.contains(&id) {
+            return Err("repeated request");
+        }
+        let held = self.held.get(&party).copied().unwrap_or(0);
+        let left = match party {
+            Party::Other => self.room / 16,
+            _ => self.room,
+        }
+        .saturating_sub(self.pools[party.pool()]);
+        let refused = match party {
+            Party::Other => left == 0,
+            _ => held >= left.max(self.room / 128),
+        };
+        if refused {
+            return Err("request admission capacity exhausted");
+        }
+        self.seen.insert(id);
+        self.expires.entry((signed.saturating_add(SKEW), party)).or_default().push(id);
+        self.held.insert(party, held + 1);
+        self.pools[party.pool()] += 1;
         Ok(())
+    }
+}
+impl Party {
+    fn pool(self) -> usize {
+        match self {
+            Party::Fleet(_) => 0,
+            Party::Member(_) => 1,
+            Party::Other => 2,
+        }
     }
 }
 // pieces sent ahead of their stripe record wait this long for it
@@ -231,7 +296,7 @@ impl PieceServer {
             checked: Mutex::new(HashMap::new()),
             roles,
             listed: None,
-            nonces: Mutex::new(ReplayCache::default()),
+            nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
             arbiter: None,
@@ -405,7 +470,28 @@ impl PieceServer {
 
     // `from` is a device (or the root) of an owner this box serves
     fn signs_for_any(&self, from: &Key) -> bool {
-        self.served().iter().any(|o| self.serves(o) && self.owner_signs(o, from))
+        self.member_of(from).is_some()
+    }
+
+    // the owner this box serves whose device (or root) `from` is
+    fn member_of(&self, from: &Key) -> Option<Key> {
+        self.served().into_iter().find(|o| self.serves(o) && self.owner_signs(o, from))
+    }
+
+    // Whose room a request takes, by who signed it, never by the name it asks
+    // for: asking in another's space takes nothing of theirs
+    fn party(&self, req: &Request) -> Party {
+        if self.peer_role(&req.from).is_some() {
+            return Party::Fleet(req.from);
+        }
+        let named = owner_parts(&req.name).map(|(o, _)| o).filter(|o| self.serves(o) && self.owner_signs(o, &req.from));
+        named.or_else(|| self.member_of(&req.from)).map_or(Party::Other, Party::Member)
+    }
+
+    // tests: room for this many requests at once instead (REQUEST_ROOM)
+    pub fn with_request_room(self, room: usize) -> PieceServer {
+        *self.nonces.lock().unwrap_or_else(|e| e.into_inner()) = ReplayCache::new(room);
+        self
     }
 
     pub fn key(&self) -> Key {
@@ -467,8 +553,9 @@ impl PieceServer {
         if req.time <= started {
             return Some(format!("{STARTED}{started}"));
         }
+        let party = self.party(req);
         let mut seen = self.nonces.lock().unwrap_or_else(|e| e.into_inner());
-        seen.admit((req.from, req.nonce), req.time, t, MOST_NONCES).err().map(str::to_owned)
+        seen.admit(party, &req.from, &req.nonce, req.time, t).err().map(str::to_owned)
     }
 
     // who signs for `owner` here, by the account kept in its space; kept in
@@ -1358,15 +1445,47 @@ pub fn move_to_owner_space(root: &std::path::Path, owners: &[Key]) -> io::Result
 #[cfg(test)]
 mod replay_resource_tests {
     use super::*;
+    const A: Party = Party::Member([1; 32]);
+    const B: Party = Party::Member([2; 32]);
+    fn ask(c: &mut ReplayCache, party: Party, n: u32, at: u64) -> Result<(), &'static str> {
+        let mut nonce = [0; 16];
+        nonce[..4].copy_from_slice(&n.to_le_bytes());
+        let from = match party {
+            Party::Fleet(k) | Party::Member(k) => k,
+            Party::Other => [9; 32],
+        };
+        c.admit(party, &from, &nonce, at, at)
+    }
+    // how many of `party`'s are taken before one is refused
+    fn flood(c: &mut ReplayCache, party: Party, at: u64) -> u32 {
+        (0..).find(|n| ask(c, party, *n, at).is_err()).unwrap()
+    }
+
     #[test]
     fn full_cache_refuses_new_work_without_forgetting_live_replays() {
-        let mut cache = ReplayCache::default();
-        let a = ([1;32], [1;16]); let b = ([1;32], [2;16]);
-        assert_eq!(cache.admit(a, 100, 100, 1), Ok(()));
-        assert!(cache.admit(b, 100, 100, 1).is_err());
-        assert_eq!(cache.seen.len(), 1);
-        assert_eq!(cache.admit(a, 100, 220, 1), Err("repeated request"));
-        assert_eq!(cache.admit(b, 221, 221, 1), Ok(()));
-        assert_eq!(cache.seen.len(), 1);
+        let mut cache = ReplayCache::new(4);
+        assert_eq!(flood(&mut cache, A, 100), 2);
+        assert_eq!(cache.admit(A, &[1; 32], &[0; 16], 100, 220), Err("repeated request"));
+        assert_eq!(cache.seen.len(), 2);
+        assert_eq!(ask(&mut cache, A, 7, 221), Ok(()));
+        assert_eq!((cache.seen.len(), cache.held[&A], cache.pools), (1, 1, [0, 1, 0]), "the old ones are gone");
+    }
+
+    // One member asking without end, or many of them, leave room for whoever
+    // comes next; the fleet's boxes and strangers have rooms of their own
+    #[test]
+    fn threat_nobody_fills_the_room_of_others() {
+        let mut c = ReplayCache::new(1 << 10);
+        assert_eq!(flood(&mut c, A, 100), 512, "one alone: half");
+        assert_eq!(flood(&mut c, B, 100), 256, "the next: half of the rest");
+        for n in 10..60 {
+            assert!(flood(&mut c, Party::Member([n; 32]), 100) >= 8, "member {n} finds no room");
+        }
+        assert_eq!(flood(&mut c, Party::Fleet([3; 32]), 100), 512, "repair is not held up by members");
+        assert_eq!(flood(&mut c, Party::Other, 100), 64);
+        assert_eq!(flood(&mut c, Party::Fleet([4; 32]), 100), 256);
+        // all of it comes back
+        assert_eq!(ask(&mut c, A, 0, 300), Ok(()));
+        assert_eq!((c.seen.len(), c.held.len(), c.expires.len(), c.pools), (1, 1, 1, [0, 1, 0]));
     }
 }

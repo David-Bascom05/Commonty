@@ -3351,6 +3351,42 @@ fn one_daemon_shares_repair_state_and_separate_daemons_do_not() {
     assert!(Arc::ptr_eq(&a.throttle, &b.throttle) && Arc::ptr_eq(&a.peers, &b.peers));
 }
 
+// A box remembers the requests it took for two minutes, in one room for
+// everybody: a member whose device asked without end (one sync over some ten
+// thousand bundles) had every other member refused, and repair with them
+#[test]
+fn threat_a_member_asking_without_end_locks_out_no_one() {
+    let _scenario = scenario_resources();
+    let w = World::new(1);
+    let other = Keys::generate().unwrap();
+    let (a, b, peer) = (owner_signer(&w.keys), owner_signer(&other), key(7));
+    let server = PieceServer::new(w.boxes[0].disk.clone(), key(8), &[w.keys.owner(), other.owner()],
+        &[peer.verifying_key().to_bytes()], &[], 1 << 30).with_request_room(256);
+    let me = server.key();
+    let ask = |by: &SigningKey, op: Op, name: &str| {
+        let frame = Request::new(op, name, 0, 0, me, vec![]).seal(by, now() + 1).unwrap();
+        let id = commonty_storage_net::wire::request_id(&frame).unwrap();
+        Answer::open(&server.handle(&frame), &me, &id).unwrap().status
+    };
+    let mine = format!("{}index/1", owner_prefix(&w.keys.owner()));
+    // in its own space, outside any, and as if in the other's
+    let mut taken = 0;
+    while ask(&a, if taken % 2 == 0 { Op::Exists } else { Op::Free }, if taken % 2 == 0 { mine.as_str() } else { "" }) != Status::Stale {
+        taken += 1;
+        assert!(taken <= 128, "one member holds more than half the room");
+    }
+    assert_eq!(taken, 128);
+    assert_eq!(ask(&b, Op::Free, ""), Status::Ok, "the other member");
+    assert_eq!(ask(&b, Op::List, &format!("{}index/", owner_prefix(&other.owner()))), Status::Ok);
+    assert_eq!(ask(&peer, Op::Free, ""), Status::Ok, "the fleet's own work");
+    // a stranger's requests take none of theirs
+    for _ in 0..40 {
+        ask(&key(70), Op::Binding, "");
+    }
+    assert_eq!(ask(&b, Op::Free, ""), Status::Ok);
+    assert_eq!(ask(&peer, Op::Free, ""), Status::Ok);
+}
+
 // The reach book (docs/design/addresses.md, Reach records): a box answers it
 // to the boxes of the list and to members' devices, sealed to the asker's
 // one-time key, never to a stranger or the Worker; a box's repair pulls it

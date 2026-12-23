@@ -1080,6 +1080,10 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   The nonces a box took go with a restart, so it takes nothing signed at or
   before the second it started; it says that second in its refusal, signed,
   and a sender whose clock is behind signs again just after it, once.
+  The room to remember them is shared out: the members' and the fleet's own
+  boxes' are apart, and within each nobody holds more than is still free, nor
+  ever finds less than 1/128 of it (`server.rs`, `REQUEST_ROOM`). A member's
+  devices count as one, so no member locks out another, nor repair.
 - A box that falls silent: files left with no spare piece are repaired after
   10 minutes, others after about a day. When it returns, one of the two copies
   of each rebuilt piece is removed, after the owner's next sync. Which one
