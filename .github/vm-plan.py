@@ -111,15 +111,20 @@ def landed():
     return set(git("rev-list", "--first-parent", "origin/main").split())
 
 
+# main's full run: by the schedule, or started by hand on main
+FULL = ("schedule", "workflow_dispatch")
+
+
 def nightly_runs():
-    runs = api(f"repos/{REPO}/actions/workflows/vm.yml/runs?event=schedule&branch=main&status=completed&per_page=20")
-    return runs["workflow_runs"]
+    runs = [r for event in FULL for r in api(
+        f"repos/{REPO}/actions/workflows/vm.yml/runs?event={event}&branch=main&status=completed&per_page=20")["workflow_runs"]]
+    return sorted(runs, key=lambda r: r["created_at"], reverse=True)
 
 
 def is_nightly(r, main, now):
-    """GitHub's own data says this is main's scheduled run, recent enough"""
+    """GitHub's own data says this is main's full run, recent enough"""
     age = now - datetime.fromisoformat(r["created_at"].replace("Z", "+00:00"))
-    return (r.get("event") == "schedule" and r.get("head_branch") == "main" and r.get("status") == "completed"
+    return (r.get("event") in FULL and r.get("head_branch") == "main" and r.get("status") == "completed"
             and (r.get("path") or "").split("@")[0] == SIGNER
             and r["repository"]["id"] == r["head_repository"]["id"]
             and r.get("head_sha") in main and timedelta(0) <= age <= MAX_AGE)
@@ -131,7 +136,7 @@ def download(run_id, attempt, into):
 
 
 def verified(path, r, main):
-    """the file is signed by vm.yml, run by the schedule on main, in this very
+    """the file is signed by vm.yml, run on main by what started this run, in this very
     run and attempt, at a commit main itself was"""
     out = json.loads(run("gh", "attestation", "verify", path, "--repo", REPO, "--signer-workflow",
                          f"{REPO}/{SIGNER}", "--source-ref", "refs/heads/main", "--deny-self-hosted-runners",
@@ -139,7 +144,7 @@ def verified(path, r, main):
     invocation = f"{SERVER}/{REPO}/actions/runs/{r['id']}/attempts/{r['run_attempt']}"
     for a in out:
         c = a["verificationResult"]["signature"]["certificate"]
-        if (c.get("buildTrigger") == "schedule" and c.get("sourceRepositoryRef") == "refs/heads/main"
+        if (c.get("buildTrigger") == r["event"] and c.get("sourceRepositoryRef") == "refs/heads/main"
                 and c.get("buildSignerURI") == f"{SERVER}/{REPO}/{SIGNER}@refs/heads/main"
                 and c.get("sourceRepositoryDigest") == r["head_sha"] and r["head_sha"] in main
                 and c.get("runInvocationURI") == invocation):

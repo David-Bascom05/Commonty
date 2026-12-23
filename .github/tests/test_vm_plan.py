@@ -70,8 +70,9 @@ class Baseline(unittest.TestCase):
                 return json.dumps([{"verificationResult": {"signature": {"certificate": c}}} for c in certs])
             path = args[2]
             if "/workflows/vm.yml/runs?" in path:
-                self.assertIn("event=schedule&branch=main&status=completed", path)
-                return json.dumps({"workflow_runs": runs})
+                self.assertIn("&branch=main&status=completed", path)
+                event = path.split("event=")[1].split("&")[0]
+                return json.dumps({"workflow_runs": [r for r in runs if r["event"] == event]})
             self.assertIn("/attempts/1/jobs?", path)
             return json.dumps({"jobs": jobs})
 
@@ -90,12 +91,19 @@ class Baseline(unittest.TestCase):
             self.assertEqual(verify[verify.index(flag) + 1], value)
 
     def test_only_a_completed_scheduled_run_of_vm_yml_on_main_is_a_baseline(self):
-        for change in ({"event": "push"}, {"event": "workflow_dispatch"}, {"event": "pull_request"},
+        for change in ({"event": "push"}, {"event": "pull_request"},
                        {"head_branch": "feature"}, {"head_branch": "queue/1"}, {"status": "in_progress"},
                        {"path": ".github/workflows/app.yml"}, {"head_repository": {"id": 2}},
                        {"head_sha": "c" * 40}):
             with self.subTest(change):
                 self.none(runs=[dict(RUN, **change)])
+
+    def test_a_full_run_started_by_hand_on_main_counts_the_same(self):
+        by_hand = dict(RUN, event="workflow_dispatch")
+        signed = dict(CERT, buildTrigger="workflow_dispatch")
+        self.assertEqual(set(self.baseline(runs=[by_hand], certs=[signed])["tests"]), {"a", "b", "boxed"})
+        self.none(runs=[by_hand], certs=[CERT])
+        self.none(runs=[dict(by_hand, head_branch="queue/1")], certs=[signed])
 
     def test_an_old_or_re_run_baseline_is_none(self):
         self.none(runs=[dict(RUN, created_at="2026-12-21T23:00:00Z")])

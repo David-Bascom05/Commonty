@@ -42,7 +42,7 @@ class Workflows(unittest.TestCase):
         # a bounded share of the account's twenty jobs, so the queue's other
         # workflows and main's are not starved: ten between the two
         self.assertIn("max-parallel: ${{ needs.list.outputs.candidates == '[]' && 10 || 4 }}", js["early"])
-        self.assertIn("max-parallel: ${{ github.event_name == 'schedule' && 8 || needs.list.outputs.early == '[]' "
+        self.assertIn("max-parallel: ${{ github.event_name != 'push' && github.ref == 'refs/heads/main' && 8 || needs.list.outputs.early == '[]' "
                       "&& 10 || 6 }}", js["vm"])
         self.assertIn("max-parallel: 1", js["vm-windows"])
         self.assertIn("check: ${{ fromJSON(needs.list.outputs.early) }}", js["early"])
@@ -76,7 +76,7 @@ class Workflows(unittest.TestCase):
         self.assertIn('select(startswith("ci-vm-windows") | not)', js["list"])
         self.assertNotIn("vm-windows", js["vm-required"])
         # not on the nightly run either, which ends before the release window
-        self.assertIn("if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && github.event_name != 'schedule' }}",
+        self.assertIn("if: ${{ !cancelled() && needs.list.result == 'success' && !startsWith(github.ref, 'refs/heads/queue/') && !(github.event_name != 'push' && github.ref == 'refs/heads/main') }}",
                       js["vm-windows"])
         # the same machine, KVM and steps as the gating jobs: one action
         for name in ("early", "vm", "vm-windows"):
@@ -175,7 +175,7 @@ class Workflows(unittest.TestCase):
             for name, job in jobs(path.read_text()).items():
                 self.assertEqual("id-token: write" in job, (path.name, name) == ("vm.yml", "sign"), (path.name, name))
         sign = jobs((WORKFLOWS / "vm.yml").read_text())["sign"]
-        self.assertIn("github.event_name == 'schedule' && github.ref == 'refs/heads/main'", sign)
+        self.assertIn("github.event_name != 'push' && github.ref == 'refs/heads/main'", sign)
         self.assertNotIn("actions/checkout", sign)
         self.assertNotIn("python", sign)
         self.assertNotIn("nix", sign.split("steps:")[1])
