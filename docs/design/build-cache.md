@@ -56,7 +56,7 @@ Cloudflare change, and its terms limit caching big files: David checks both.
 
 ## Writing
 
-- Only main writes. A limited key for `ci-cache` alone (read, list, add,
+- Only main writes, once a week and by hand after the crates change. A limited key for `ci-cache` alone (read, list, add,
   replace, delete; at most 4 GB; ends in a year). David makes it on the box
   (`commonty-s3-box key`), sees the secret once, and saves it as a GitHub
   secret in an environment only `main` may use.
@@ -86,3 +86,15 @@ Cloudflare change, and its terms limit caching big files: David checks both.
 1. **The home box's upload speed**, to be measured.
 2. **The cache in front.** Without it this proves storage, not speed.
 3. **Which box**, and its tunnel's address.
+
+## Built and not yet
+
+Built, tried on this computer only: `commonty-s3`; the box's program and
+service (`commonty.buildCache`, off); CI asking the cache first once the
+variable `COMMONTY_CACHE` is set; the weekly filling job. Parts made from now
+are 256 MiB: the ones pinned today are larger and are left out.
+
+To switch on: a tunnel and its token for the box, `buildCache` in its
+settings, the key made there and saved as the secrets
+`COMMONTY_CACHE_KEY_ID` and `COMMONTY_CACHE_KEY_SECRET` in the environment
+`cache-write` (main only), and the variable.
