@@ -178,6 +178,9 @@ pub struct Syncing {
     snapped: HashSet<(DocId, DeviceKey)>,
     // what could not be read or was refused, newest last, to be said
     problems: Vec<String>,
+    // how many objects from other devices the pulls have taken in: the window asks this (and only this) to know
+    // whether the open page may have changed
+    remote: u64,
     // objects refused, with where the list of pages and the account stood: tried again
     // once either has changed, never marked seen
     refused_at: HashMap<String, (u64, Vec<u8>)>,
@@ -368,6 +371,11 @@ impl Pages {
     /// fresh start), each checked before it is taken; one that fails is left
     /// out, counted in `refused`, and never read again. Returns how many
     /// were taken
+    /// How many objects from other devices have been taken in since this opened: a counter, nothing is read
+    pub fn remote(&self) -> u64 {
+        self.sync.remote
+    }
+
     pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String> {
         let chain = o.chain();
         let side = sidebar_id(PRIVATE);
@@ -441,6 +449,7 @@ impl Pages {
                     continue;
                 }
                 self.sync.seen.insert(path.clone());
+                self.sync.remote += 1;
                 self.sync.refused_at.remove(&path);
                 if what == Put::Update {
                     self.sync.ledgers.entry(id).or_default().took(&signed.header);

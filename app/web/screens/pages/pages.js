@@ -809,20 +809,30 @@ function shift(was, now, at) {
   return pre + Math.min(at - pre, now.length - pre - suf);
 }
 
-// Another person typing on the page (their changes come in with the app's sync): the open page asks every
-// few seconds whether it has changed since what it holds, and when it has, takes it in without moving the
-// caret, the selection or what this person typed and has not yet been kept. While edits wait to be kept, or
-// a word is being composed, it asks nothing: the answer would be about a page that is about to change
-function watchOthers(page, mirror, rev, title, body, focusAt) {
+// Another person typing on the page (their changes come in with the app's sync, which the live change feed
+// starts): the open page asks the app every few seconds for one number, how many objects from other devices
+// it has taken in (a counter in memory: no box, no disk, no page is read), and only when that moved reads the
+// page and takes the change in without moving the caret, the selection or what this person typed and has not
+// yet been kept. It asks nothing while the window is hidden (and at once when it is shown again), while edits
+// wait to be kept, or a word is being composed: the answer would be about a page that is about to change
+function watchOthers(page, mirror, rev, count, title, body, focusAt) {
   let composing = false;
   body.addEventListener("compositionstart", () => { composing = true; });
   body.addEventListener("compositionend", () => { composing = false; });
+  // what the app had taken in when this page was read
+  let seen = count;
   const tick = async () => {
-    if (!body.isConnected || shown !== page) return;
-    setTimeout(tick, 2500);
-    if (composing || waiting()) return;
+    if (!body.isConnected || shown !== page) { document.removeEventListener("visibilitychange", shownAgain); return; }
+    timer = document.hidden ? null : setTimeout(tick, 2500);
+    if (document.hidden || composing || waiting()) return;
     let fresh;
-    try { fresh = await ask({ do: "read", page, since: rev }); } catch { return; }
+    try {
+      const n = (await ask({ do: "remote" })).n;
+      if (seen === null) { seen = n; return; }
+      if (n === seen) return;
+      fresh = await ask({ do: "read", page, since: rev });
+      seen = n;
+    } catch { return; }
     // what was typed while the answer came is not in it: look again next time
     if (fresh.same || waiting() || !body.isConnected || shown !== page) return;
     rev = fresh.rev;
@@ -856,7 +866,10 @@ function watchOthers(page, mirror, rev, title, body, focusAt) {
       if (mirror.blocks[i]) focusAt(mirror.blocks[i].id, "end");
     }
   };
-  setTimeout(tick, 2500);
+  let timer = setTimeout(tick, 2500);
+  // hidden: no timer runs; shown again: look now
+  const shownAgain = () => { if (!document.hidden && timer === null) tick(); };
+  document.addEventListener("visibilitychange", shownAgain);
 }
 
 let drawBlocks = () => {};
@@ -898,7 +911,7 @@ function pageView(page, data, spaces) {
     if (focus) focusAt(focus, at);
   };
   drawBlocks(mirror);
-  watchOthers(page, mirror, data.rev, title, body, focusAt);
+  watchOthers(page, mirror, data.rev, data.remote ?? null, title, body, focusAt);
   // clicking the empty space under the last block adds one
   const tail = el("button", { type: "button", className: "tail", ariaLabel: "Add a block",
     onclick: () => {

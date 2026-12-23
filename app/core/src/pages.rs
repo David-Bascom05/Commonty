@@ -171,6 +171,8 @@ impl Pages {
     pub fn handle(&mut self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("open") => Ok(self.open()),
+            // a counter only: no document is read, nothing is hashed, no box is asked
+            Some("remote") => Ok(json!({ "n": self.remote() })),
             Some("read") => self.read(action["page"].as_str().ok_or("no page")?, action["since"].as_str()),
             Some("add_page") => self.add_page(action),
             Some("edit") => self.edit(action),
@@ -231,7 +233,7 @@ impl Pages {
             format!("{:016x}", h.finish())
         };
         if since.is_some_and(|s| s == rev) { return Ok(json!({ "same": true, "rev": rev })); }
-        Ok(json!({ "title": node.title, "icon": node.icon, "blocks": blocks, "rev": rev }))
+        Ok(json!({ "title": node.title, "icon": node.icon, "blocks": blocks, "rev": rev, "remote": self.remote() }))
     }
 
     fn add_page(&mut self, a: &Value) -> Result<Value, String> {
@@ -958,6 +960,30 @@ pub(crate) mod tests {
         assert_eq!(na["rev"], nb["rev"]);
         // and the same afterwards
         assert_eq!(read(&mut a, na["rev"].as_str())["same"], true);
+    }
+
+    #[test]
+    fn the_window_asks_a_counter_whether_another_device_wrote() {
+        let (mut ma, mut mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, blk) = first(&mut a);
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": blk, "text": "x" }]));
+        a.push(&mut ma).unwrap();
+        let mut b = Pages::new(mb.device());
+        let n0 = b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap();
+        // typing here is not another device
+        b.pull(&mb).unwrap();
+        let n1 = b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap();
+        assert!(n1 > n0, "what a pull took in moves the counter");
+        assert_eq!(b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap(), n1, "asking moves nothing");
+        b.pull(&mb).unwrap();
+        assert_eq!(b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap(), n1, "a pull that took nothing in moves nothing");
+        let blk_b = b.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].as_str().unwrap().to_string();
+        edit(&mut b, &page, json!([{ "do": "set_text", "block": blk_b, "text": "y" }]));
+        b.push(&mut mb).unwrap();
+        assert_eq!(b.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap(), n1, "an edit here is not another device's");
+        a.pull(&ma).unwrap();
+        assert!(a.handle(&json!({ "do": "remote" })).unwrap()["n"].as_u64().unwrap() > 0);
     }
 
     #[test]

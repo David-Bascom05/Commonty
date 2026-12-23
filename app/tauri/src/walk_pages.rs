@@ -10,6 +10,8 @@ use std::sync::Mutex;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
+// how many times another person has "typed" (walk_remote): what the window's cheap question is answered with
+static REMOTE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -90,7 +92,9 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
     let p = guard.get_or_insert_with(|| seed(&spaces()));
     match action["do"].as_str().unwrap_or_default() {
         // another person's typing on the open page, as the sync would bring it in: not something the window sent
+        "remote" => return Ok(json!({ "n": REMOTE.load(Ordering::SeqCst) })),
         "walk_remote" => {
+            REMOTE.fetch_add(1, Ordering::SeqCst);
             let page = p.handle(&json!({ "do": "open" }))?["last"].as_str().ok_or("no page is open")?.to_string();
             return p.handle(&json!({ "do": "edit", "page": page, "edits": action["edits"] }));
         }
@@ -103,6 +107,9 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         _ => {}
     }
     let mut out = p.handle(action)?;
+    if action["do"] == "read" {
+        out["remote"] = json!(REMOTE.load(Ordering::SeqCst));
+    }
     if action["do"] == "open" && PROBLEMS.load(Ordering::SeqCst) {
         out["problems"] = json!(["…/0000000000000099 (an update) not a Pages object (its header is missing or wrong)"]);
     }
