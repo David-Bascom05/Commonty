@@ -521,6 +521,7 @@ impl Linux {
 
     fn drop_staged(&self, device: &Device) {
         drop_staged(&self.fs, &device.storage_dir());
+        self.fs.folders_settled();
     }
 
     fn commit(&self, device: &Device) {
@@ -716,6 +717,7 @@ pub(crate) fn take_leftovers(leftovers: &Mutex<Option<Vec<String>>>, fs: &Fs, cl
     // as they were flushed; what of one's own stored version they did not
     // write read again from the boxes
     let open = |sealed: &[u8]| client.open_small(sealed).map_err(|e| e.to_string());
+    fs.read_back_folders(&open);
     let back = fs.reopen_kept(&open);
     for (at, base, s) in back {
         fs.wait_whole(at, base, s);

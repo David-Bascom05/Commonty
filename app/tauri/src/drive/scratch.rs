@@ -59,7 +59,7 @@ pub(crate) struct KeptKey {
     pub sealed_to: (u64, [u8; 32]),
 }
 
-fn own_key(master: &[u8; 32], own: u64) -> zeroize::Zeroizing<[u8; 32]> {
+pub(crate) fn own_key(master: &[u8; 32], own: u64) -> zeroize::Zeroizing<[u8; 32]> {
     let mut h = blake3::Hasher::new_derive_key("commonty drive scratch key v1");
     h.update(master);
     h.update(&own.to_le_bytes());

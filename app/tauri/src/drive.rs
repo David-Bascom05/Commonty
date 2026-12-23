@@ -28,6 +28,7 @@ mod linux;
 #[cfg(target_os = "linux")]
 mod read;
 #[cfg(target_os = "linux")]
+mod folderlog;
 mod scratch;
 #[cfg(target_os = "linux")]
 mod walk_load;

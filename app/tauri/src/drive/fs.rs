@@ -222,6 +222,7 @@ struct Restored {
 pub(crate) struct Flusher {
     todo: Mutex<(Vec<Arc<Scratch>>, u64, Option<Instant>)>,
     wake: Condvar,
+    folders: Arc<super::folderlog::Log>,
 }
 
 const FLUSH_AFTER: Duration = Duration::from_secs(1);
@@ -231,8 +232,8 @@ const FLUSH_BYTES: u64 = 64 << 20;
 const _: () = assert!(FLUSH_AFTER.as_secs() <= 1 && FLUSH_BYTES <= 64 << 20);
 
 impl Flusher {
-    fn new() -> Arc<Flusher> {
-        let f = Arc::new(Flusher { todo: Mutex::new((Vec::new(), 0, None)), wake: Condvar::new() });
+    fn new(folders: Arc<super::folderlog::Log>) -> Arc<Flusher> {
+        let f = Arc::new(Flusher { todo: Mutex::new((Vec::new(), 0, None)), wake: Condvar::new(), folders });
         let weak = Arc::downgrade(&f);
         std::thread::spawn(move || loop {
             let Some(f) = weak.upgrade() else { return };
@@ -266,6 +267,9 @@ impl Flusher {
                     eprintln!("drive: a closed file not flushed: {e:?}");
                 }
             }
+            if let Err(e) = f.folders.flush() {
+                eprintln!("drive: the folder log not flushed: {e}");
+            }
         });
         f
     }
@@ -275,6 +279,13 @@ impl Flusher {
     /// the first close it holds
     pub fn due(&self) -> Option<Instant> {
         lock(&self.todo).2.map(|first| first + FLUSH_AFTER)
+    }
+
+    // a change to names: flushed with the next batch
+    fn touch(&self) {
+        let mut t = lock(&self.todo);
+        t.2.get_or_insert_with(Instant::now);
+        self.wake.notify_all();
     }
 
     fn add(&self, s: Arc<Scratch>) {
@@ -378,6 +389,11 @@ pub(crate) struct Fs {
     restored: Mutex<Vec<Restored>>,
     // the closed files written to the system and not flushed yet
     pub(crate) flusher: Arc<Flusher>,
+    // names changed here and not sent yet, kept across a kill
+    folders: Arc<super::folderlog::Log>,
+    // a log from before not read back yet: it is never emptied till it is
+    folders_waiting: AtomicBool,
+    replay: Mutex<Vec<super::folderlog::Change>>,
     kept_key: Mutex<Option<Arc<KeptKey>>>,
     // during a move: the root each written file under it was in
     moved_from: Mutex<HashMap<StageId, Root>>,
@@ -489,6 +505,7 @@ impl Below for StoredBelow {
 
 impl Fs {
     pub fn new(dir: &Path, backend: Arc<dyn Backend>) -> Fs {
+        let folders = Arc::new(super::folderlog::Log::new(dir));
         use std::os::unix::fs::MetadataExt;
         let me = std::fs::metadata("/proc/self").ok();
         let start = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_micros() as u64);
@@ -512,7 +529,10 @@ impl Fs {
             freeing: Mutex::new(Default::default()),
             restored: Mutex::new(Vec::new()),
             known: AtomicBool::new(false),
-            flusher: Flusher::new(),
+            flusher: Flusher::new(folders.clone()),
+            folders_waiting: AtomicBool::new(folders.any()),
+            folders,
+            replay: Mutex::new(Vec::new()),
             kept_key: Mutex::new(None),
             moved_from: Mutex::new(HashMap::new()),
             unwhole: Mutex::new(Vec::new()),
@@ -1067,6 +1087,7 @@ impl Fs {
         let (spot, _) = self.create_at(parent, name)?;
         let snap = self.snap();
         lock(&self.stage).record(&snap.tree, Event::Made { at: Target::Store(spot.clone()) }, &program(pid), self.backend.now()).map_err(errno)?;
+        self.logged(super::folderlog::Change::Made(spot.clone()))?;
         self.backend.kick();
         let key = Key::Store(spot);
         let e = self.entry(&key).ok_or(Errno::EIO)?;
@@ -1102,8 +1123,9 @@ impl Fs {
             if folder && !self.children_in(&snap, &stage, &e.key).is_empty() {
                 return Err(Errno::ENOTEMPTY);
             }
-            stage.record(&snap.tree, Event::Deleted { at: Target::Store(spot) }, &program(pid), self.backend.now()).map_err(errno)?;
+            stage.record(&snap.tree, Event::Deleted { at: Target::Store(spot.clone()) }, &program(pid), self.backend.now()).map_err(errno)?;
         }
+        self.logged(super::folderlog::Change::Deleted(spot))?;
         self.backend.kick();
         Ok(())
     }
@@ -1138,6 +1160,7 @@ impl Fs {
     /// A program's fsync of a folder: what was deleted or made in the
     /// drive's own folders (scratches, staged saves) on the disk
     pub fn fsyncdir(&self) -> Res<()> {
+        self.folders.flush().map_err(|e| read_errno(&ReadErr::io(e)))?;
         let mut dirs = vec![self.scratch_dir.clone()];
         if let Some(storage) = self.dir.parent() {
             dirs.push(storage.join(commonty_storage::staging::STAGING));
@@ -1201,6 +1224,16 @@ impl Fs {
 
     #[allow(clippy::too_many_arguments)]
     fn rename_in(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32) -> Res<()> {
+        let mut logged: Vec<super::folderlog::Change> = Vec::new();
+        let r = self.rename_staged(parent, name, newparent, newname, noreplace, exchange, pid, &mut logged);
+        for c in logged {
+            self.logged(c)?;
+        }
+        r
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rename_staged(&self, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, noreplace: bool, exchange: bool, pid: u32, logged: &mut Vec<super::folderlog::Change>) -> Res<()> {
         if exchange {
             return Err(Errno::EINVAL);
         }
@@ -1251,8 +1284,10 @@ impl Fs {
             // an empty folder replaced goes first
             if over.as_ref().is_some_and(|o| o.kind == Kind::Folder) {
                 stage.record(&snap.tree, Event::Deleted { at: Target::Store(b.clone()) }, &program(pid), self.backend.now()).map_err(errno)?;
+                logged.push(super::folderlog::Change::Deleted(b.clone()));
             }
             stage.record(&snap.tree, Event::Renamed { from: Target::Store(a.clone()), to: Target::Store(b.clone()) }, &program(pid), self.backend.now()).map_err(errno)?;
+            logged.push(super::folderlog::Change::Renamed(a.clone(), b.clone()));
         }
         lock(&self.inodes).moved(&a, &b);
         for h in lock(&self.handles).values() {
@@ -1447,6 +1482,34 @@ impl Fs {
             }
         }
         Ok(())
+    }
+
+    // a change to names kept on the disk before the call returns (a kill
+    // after it loses nothing), flushed with the next batch
+    fn logged(&self, c: super::folderlog::Change) -> Res<()> {
+        let Some(k) = self.kept_key() else { return Ok(()) };
+        self.folders.append(&k, &c).map_err(|e| read_errno(&ReadErr::io(e)))?;
+        self.flusher.touch();
+        Ok(())
+    }
+
+    /// The names changed before a kill, read at the unlock; made again
+    /// before the files read back are put in their places
+    pub fn read_back_folders(&self, open: OpenKey) {
+        if !self.folders_waiting.load(Ordering::SeqCst) {
+            return;
+        }
+        let back = self.folders.read_back(open);
+        lock(&self.replay).extend(back);
+        self.folders_waiting.store(false, Ordering::SeqCst);
+    }
+
+    /// Nothing waits to be sent and what was kept from before is read back
+    /// and made again: the folder log goes
+    pub fn folders_settled(&self) {
+        if !self.folders_waiting.load(Ordering::SeqCst) && lock(&self.replay).is_empty() && lock(&self.stage).is_empty() && lock(&self.restored).is_empty() {
+            self.folders.clear();
+        }
     }
 
     fn restored_or_staged_spot(&self, at: &Spot) -> bool {
@@ -1648,6 +1711,29 @@ impl Fs {
         let mut waiting = lock(&self.restored);
         let before = waiting.len();
         let mut stage = lock(&self.stage);
+        // the names changed before a kill first, in the order made, once
+        // the places they are in are known
+        let replay = std::mem::take(&mut *lock(&self.replay));
+        if !replay.is_empty() {
+            for c in &replay {
+                let e = match c {
+                    super::folderlog::Change::Made(s) => Event::Made { at: Target::Store(s.clone()) },
+                    super::folderlog::Change::Deleted(s) => Event::Deleted { at: Target::Store(s.clone()) },
+                    super::folderlog::Change::Renamed(a, b) => Event::Renamed { from: Target::Store(a.clone()), to: Target::Store(b.clone()) },
+                };
+                let _ = stage.record(&snap.tree, e, "restored", now);
+            }
+            // kept in the log until sent: the log is written again as it is
+            if let Some(k) = self.kept_key() {
+                self.folders.clear();
+                for c in &replay {
+                    if let Err(e) = self.folders.append(&k, c) {
+                        eprintln!("drive: the folder log not written again: {e}");
+                    }
+                }
+                let _ = self.folders.flush();
+            }
+        }
         let mut refused = Vec::new();
         waiting.retain_mut(|Restored { at, base, scratch: s, told }| {
             let tree_has = match &at.root {

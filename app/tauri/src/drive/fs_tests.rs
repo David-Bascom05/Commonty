@@ -2231,6 +2231,7 @@ fn drive_child() {
     let fs = Arc::new(Fs::new(&dev.join("drive"), fake.clone()));
     // the unlock: what was kept from before back, then the folder known
     let open = |sealed: &[u8]| c.open_small(sealed).map_err(|e| e.to_string());
+    fs.read_back_folders(&open);
     let back = fs.reopen_kept(&open);
     eprintln!("the app started: {} files read back from before", back.len());
     for (at, base, s) in back {
@@ -2451,4 +2452,71 @@ fn a_scratch_after_the_keys_move_on_never_opens_with_the_old_ones() {
     assert_ne!(one, two, "a new key once the keys moved on");
     assert!(w.c.open_small(&one).is_ok(), "the first opens with the keys it was sealed to");
     assert!(w.c.open_small(&two).is_err(), "the second never opens with the old generation's keys");
+}
+
+// Names changed here and not sent, the app killed at once (files-drive.md,
+// Durable writes): a folder made, an empty one too, is there again; a
+// folder renamed is under its new name with what was in it; a folder
+// deleted never comes back
+#[test]
+fn folder_changes_survive_a_kill() {
+    let mut w = world();
+    w.put_up(&[("old/kept.txt", b"kept")]);
+    let files = w.ino(&["Files"]);
+    w.fs.mkdir(files, OsStr::new("empty"), 0).unwrap();
+    w.fs.mkdir(files, OsStr::new("repo"), 0).unwrap();
+    let repo = w.ino(&["Files", "repo"]);
+    w.fs.mkdir(repo, OsStr::new(".git"), 0).unwrap();
+    let git = w.ino(&["Files", "repo", ".git"]);
+    for d in ["objects", "refs"] {
+        w.fs.mkdir(git, OsStr::new(d), 0).unwrap();
+    }
+    let mut head = open_new(&w, &["Files", "repo", ".git"], "HEAD");
+    head.write(&w, 0, b"ref: refs/heads/main\n");
+    head.close(&w);
+    w.fs.mkdir(files, OsStr::new("gone"), 0).unwrap();
+    w.fs.rmdir(files, OsStr::new("gone"), 0).unwrap();
+    w.fs.rename(files, OsStr::new("old"), files, OsStr::new("new"), false, false, 0).unwrap();
+    killed_and_started_again(&mut w);
+    let names = w.names(w.ino(&["Files"]));
+    assert!(names.contains(&"empty".to_string()), "an empty folder made here: {names:?}");
+    assert!(!names.contains(&"gone".to_string()), "a folder deleted never comes back");
+    assert!(names.contains(&"new".to_string()) && !names.contains(&"old".to_string()), "renamed: {names:?}");
+    assert_eq!(w.read_all(&["Files", "new", "kept.txt"]).unwrap(), b"kept");
+    assert_eq!(w.names(w.ino(&["Files", "repo", ".git"])), ["HEAD", "objects", "refs"], "git init, then a kill: still a repository");
+    // sent: the folders are kept, and the log empties once nothing waits
+    w.commit(SETTLE_DELETE + 1);
+    w.fs.folders_settled();
+    assert!(w.c.folders().iter().any(|f| f == "empty"));
+}
+
+// How fast each program's writes go through the mounted drive and on the
+// plain disk beside it: steps acknowledged in ten seconds. Run by hand:
+// cargo test -p commonty-app --lib -- --ignored measure_programs_through_the_drive --nocapture
+#[test]
+#[ignore]
+fn measure_programs_through_the_drive() {
+    let fusermount = ["/run/wrappers/bin/fusermount3", "/usr/bin/fusermount3", "/bin/fusermount3"].into_iter().find(|p| std::path::Path::new(p).exists());
+    let Some(fusermount) = fusermount.filter(|_| std::path::Path::new("/dev/fuse").exists()) else { return };
+    let work = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/drive/killwork.py");
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mnt = w.dir.path().join("mnt");
+    std::fs::create_dir(&mnt).unwrap();
+    let session = super::fuse::mount(w.fs.clone(), &mnt).unwrap();
+    let plain = w.dir.path().join("plain");
+    for mode in ["sqlite-delete", "sqlite-wal", "git", "editor"] {
+        for (place, root) in [("drive", mnt.join("Files").join(mode)), ("disk", plain.join(mode))] {
+            std::fs::create_dir_all(&root).unwrap();
+            let log = w.dir.path().join(format!("{mode}-{place}.log"));
+            let mut p = std::process::Command::new("python3").arg(&work).args(["write", mode]).arg(&root).arg(&log).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            std::thread::sleep(Duration::from_secs(10));
+            let _ = p.kill();
+            let _ = p.wait();
+            let n = std::fs::read_to_string(&log).map_or(0, |l| l.split_whitespace().count());
+            println!("{mode} on the {place}: {n} in 10 s");
+        }
+    }
+    drop(session);
+    let _ = std::process::Command::new(fusermount).args(["-u", "-z"]).arg(&mnt).status();
 }
