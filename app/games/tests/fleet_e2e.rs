@@ -465,8 +465,15 @@ mod fleet {
         fn mods_get(&self, _: &str) -> Result<Vec<u8>, String> {
             Err("no mod sources here".into())
         }
-        fn dir(&self) -> Option<PathBuf> {
-            Some(self.dir.clone())
+        // the list kept on this device (the app seals it)
+        fn kept(&self) -> Result<Option<Vec<u8>>, String> {
+            Ok(std::fs::read(self.dir.join("games-kept")).ok())
+        }
+        fn keep(&self, bytes: &[u8]) {
+            std::fs::write(self.dir.join("games-kept"), bytes).unwrap();
+        }
+        fn here(&self) -> Option<u64> {
+            Some(1)
         }
         fn store_read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
             Ok(std::fs::read(self.file(path)).ok())
@@ -702,7 +709,7 @@ mod fleet {
         println!("the owner's other device finishes the move");
         let (other, desk) = person("david", david, 2, "david-desktop", vec![]);
         let other: Arc<dyn Source> = other;
-        desk.load_for(&*other).unwrap();
+        desk.load_for(&other).unwrap();
         let note = commonty_app_games::games_worlds::move_path(&id);
         let owed = other.store_read(&note).unwrap().expect("the move is noted beside its worlds");
         desk.worlds_pass(&other, None);

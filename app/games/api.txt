@@ -34,32 +34,19 @@ crate::games: impl Games
 crate::games: impl Games :: pub fn forget(&self, ended: u64)
 crate::games: impl Games :: pub fn handle(&'static self, src: Arc<dyn Source>, a: &Value) -> Result<Value, String>
 crate::games: impl Games :: pub fn known(&self, src: &dyn Source, id: &str) -> Result<Known, String>
-<<<<<<< ours
 crate::games: impl Games :: pub fn list_asked(&self, src: &dyn Source) -> Option<u64>
 crate::games: impl Games :: pub fn list_heard(&self, src: &dyn Source, answer: Result<Value, String>)
 crate::games: impl Games :: pub fn load_for(&'static self, src: &Arc<dyn Source>) -> Result<(), String>
+crate::games: impl Games :: pub fn offered(&self, src: &dyn Source, who: &str) -> bool
 crate::games: impl Games :: pub fn owned(&self, src: &dyn Source) -> Vec<String>
 crate::games: impl Games :: pub fn roll_end(&self, src: &dyn Source, id: &str, why: Option<String>)
 crate::games: impl Games :: pub fn roll_start(&self, src: &dyn Source, id: &str) -> bool
+crate::games: impl Games :: pub fn running(&self, src: &dyn Source) -> Vec<Value>
+crate::games: impl Games :: pub fn stopped(&self, src: &dyn Source, entry: &Value)
 crate::games: impl Games :: pub fn take_end(&self, src: &dyn Source)
 crate::games: impl Games :: pub fn take_start(&self, src: &dyn Source) -> bool
 crate::games: impl Games :: pub fn took(&self, src: &dyn Source, id: &str, why: Option<String>)
 crate::games: impl Games :: pub fn worlds_due(&self, src: &dyn Source) -> bool
-=======
-crate::games: impl Games :: pub fn list_asked(&self) -> Option<u64>
-crate::games: impl Games :: pub fn list_heard(&self, now: u64, answer: Result<Value, String>)
-crate::games: impl Games :: pub fn load_for(&self, src: &dyn Source) -> Result<(), String>
-crate::games: impl Games :: pub fn offered(&self, dir: &std::path::Path, who: &str) -> bool
-crate::games: impl Games :: pub fn owned(&self) -> Vec<String>
-crate::games: impl Games :: pub fn roll_end(&self, id: &str, why: Option<String>)
-crate::games: impl Games :: pub fn roll_start(&self, id: &str) -> bool
-crate::games: impl Games :: pub fn running(&self) -> Vec<Value>
-crate::games: impl Games :: pub fn stopped(&self, entry: &Value)
-crate::games: impl Games :: pub fn take_end(&self, now: u64)
-crate::games: impl Games :: pub fn take_start(&self) -> bool
-crate::games: impl Games :: pub fn took(&self, id: &str, why: Option<String>)
-crate::games: impl Games :: pub fn worlds_due(&self, now: u64) -> bool
->>>>>>> theirs
 crate::games: impl Live
 crate::games: impl Live :: pub fn new(device: &Device) -> Live
 crate::games: impl Source for Live
@@ -76,11 +63,8 @@ crate::games: pub fn no_room(list: &Value, g: &Game, place: &str) -> Option<Stri
 crate::games: pub fn plain(e: String) -> String
 crate::games: pub fn players_from(f: &commonty_network::records::Facts, thing: &str) -> Vec<(String, String, bool)>
 crate::games: pub fn port(g: &Game, settings: &Value) -> u16
-<<<<<<< ours
-crate::games: pub fn seal_before(dir: &std::path::Path, key: &Sealer) -> Result<(), String>
-=======
 crate::games: pub fn resize_ask(id: &str, a: &Value) -> Result<Value, String>
->>>>>>> theirs
+crate::games: pub fn seal_before(dir: &std::path::Path, key: &Sealer) -> Result<(), String>
 crate::games: pub fn settings_ask(game: &str, a: &Value) -> Result<Value, String>
 crate::games: pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value
 crate::games: pub struct Known
@@ -149,13 +133,10 @@ crate::games_worlds: impl Games :: pub fn roll_back(&'static self, src: &Arc<dyn
 crate::games_worlds: impl Games :: pub fn upload(&'static self, src: &Arc<dyn Source>, id: &str, picked: &std::path::Path) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn worlds_of(&self, src: &dyn Source, id: &str) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn worlds_pass(&'static self, src: &Arc<dyn Source>, only: Option<&str>)
-<<<<<<< ours
 crate::games_worlds: impl Part
-=======
 crate::games_worlds: impl Uploads
 crate::games_worlds: impl Uploads :: pub fn name_setting(self) -> Option<&'static str>
 crate::games_worlds: impl Uploads :: pub fn of(game: &str) -> Option<Uploads>
->>>>>>> theirs
 crate::games_worlds: pub const FOLDER: &str
 crate::games_worlds: pub const PASS_EVERY: u64
 crate::games_worlds: pub const PIECE: u64

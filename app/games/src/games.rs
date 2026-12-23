@@ -1595,7 +1595,7 @@ impl Source for Live {
     }
 
     fn store_history(&self, path: &str) -> Result<Vec<(String, u64, u64)>, String> {
-        self.device().with_client(|c| match c.history(path) {
+        self.on()?.with_client(|c| match c.history(path) {
             Ok(h) => Ok(h.iter().filter(|e| !e.deleted).map(|e| (commonty_storage::client::show_version(&e.version), e.time, e.size)).collect()),
             Err(commonty_storage::Error::NotFound(_)) => Ok(vec![]),
             Err(e) => Err(e.to_string()),
@@ -1715,6 +1715,7 @@ mod tests {
         fn store_write(&self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
         fn store_put(&self, _: &str, _: &std::path::Path) -> Result<String, String> { Err("none".into()) }
         fn store_versions(&self, _: &str) -> Result<Vec<String>, String> { Ok(vec![]) }
+        fn store_history(&self, _: &str) -> Result<Vec<(String, u64, u64)>, String> { Ok(vec![]) }
         fn store_piece(&self, _: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> { Err("none".into()) }
         fn store_list(&self, _: &str) -> Vec<String> { vec![] }
         fn scratch(&self) -> Result<PathBuf, String> { Err("none".into()) }
@@ -1972,18 +1973,18 @@ mod tests {
     // listed only once the controller says Games is offered, to this account
     #[test]
     fn games_is_offered_only_when_the_controller_says_so() {
-        let dir = tempfile::tempdir().unwrap();
+        let src = Fake::default();
         let games = Games::default();
-        assert!(!games.offered(dir.path(), "dana"), "never heard");
+        assert!(!games.offered(&src, "dana"), "never heard");
         let keep = |list: Value| {
             let kept = Kept { who: "dana".into(), list: Some(list), ..Kept::default() };
-            std::fs::write(dir.path().join(KEPT), serde_json::to_vec(&kept).unwrap()).unwrap();
+            src.keep(&serde_json::to_vec(&kept).unwrap());
         };
         keep(json!({ "games": [] }));
-        assert!(!games.offered(dir.path(), "dana"), "a controller that does not say");
+        assert!(!games.offered(&src, "dana"), "a controller that does not say");
         keep(json!({ "games": [], "offered": true }));
-        assert!(games.offered(dir.path(), "dana"));
-        assert!(!games.offered(dir.path(), "sam"), "another account's");
+        assert!(games.offered(&src, "dana"));
+        assert!(!games.offered(&src, "sam"), "another account's");
     }
 
     // the settings a moved server is given: what its old box showed, no passwords
