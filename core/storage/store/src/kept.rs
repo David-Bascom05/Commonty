@@ -80,6 +80,103 @@ pub fn set_aside(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     Err(io::Error::other("no name left to set it aside"))
 }
 
+// a file of `write_twice`: this, the hash of what follows, and the bytes
+const MARK: &[u8; 8] = b"CTYKEPT1";
+
+fn beside(path: &Path, end: &str) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(end);
+    PathBuf::from(p)
+}
+
+/// The two files a doubly kept `path` is, in the order they are written
+pub fn twins(path: &Path) -> [PathBuf; 2] {
+    [beside(path, ".twin"), beside(path, ".kept")]
+}
+
+fn checked(bytes: &[u8]) -> Option<&[u8]> {
+    let (sum, held) = bytes.strip_prefix(MARK)?.split_at_checked(32)?;
+    (blake3::hash(held).as_bytes() == sum).then_some(held)
+}
+
+fn damage(path: &Path) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("{} is damaged", path.display()))
+}
+
+/// What must not be forgotten (a number an older answer is known by), kept in
+/// two files, each with its own hash: damage to one costs nothing. `parse`
+/// must refuse bytes any part of which it cannot read, never leave a part
+/// out. None only when nothing was ever kept; when no whole copy is left, an
+/// error of the kind `InvalidData`.
+///
+/// The file at `path` itself is an earlier version's, without a hash. It is
+/// read when neither of the two is there, and left for that version
+pub fn read_twice<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<Option<T>> {
+    let [newer, older] = twins(path);
+    let held = [read(&newer)?, read(&older)?];
+    // written first, so of two whole ones it is the newer
+    let Some(bytes) = held.iter().flatten().find_map(|b| checked(b)) else {
+        if held.iter().any(Option::is_some) {
+            return Err(damage(path));
+        }
+        let Some(plain) = read(path)? else { return Ok(None) };
+        let v = parse(&plain).ok_or_else(|| damage(path))?;
+        write_twice(path, &plain)?;
+        return Ok(Some(v));
+    };
+    let v = parse(bytes).ok_or_else(|| damage(path))?;
+    for (at, held) in [&newer, &older].into_iter().zip(&held) {
+        if held.as_deref().and_then(checked) != Some(bytes) {
+            if let Some(held) = held {
+                set_aside(at, held)?;
+            }
+            write(at, &marked(bytes))?;
+        }
+    }
+    Ok(Some(v))
+}
+
+fn marked(bytes: &[u8]) -> Vec<u8> {
+    [&MARK[..], blake3::hash(bytes).as_bytes(), bytes].concat()
+}
+
+/// Written for [`read_twice`]
+pub fn write_twice(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let marked = marked(bytes);
+    twins(path).iter().try_for_each(|p| write(p, &marked))
+}
+
+/// What [`read_twice`] calls damaged taken away, a copy of each file kept
+/// beside: only where the person has just proved again who they are
+pub fn give_up_damaged<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<()> {
+    match read_twice(path, parse) {
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {}
+        other => return other.map(|_| ()),
+    }
+    let [newer, older] = twins(path);
+    for p in [path, &newer, &older] {
+        if let Some(bytes) = read(p)? {
+            set_aside(p, &bytes)?;
+            std::fs::remove_file(p)?;
+        }
+    }
+    Ok(())
+}
+
+/// For tests: `whole` cut at every length and with every byte changed, two
+/// ways. Whoever reads a kept file answers each as it answers `whole`, or
+/// with an error: never with less
+#[doc(hidden)]
+pub fn every_damage(whole: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_ {
+    let cut = (0..whole.len()).map(|n| whole[..n].to_vec());
+    let changed = (0..whole.len()).flat_map(|n| [0x01, 0xff].map(|x| (n, x))).map(|(n, x)| {
+        let mut b = whole.to_vec();
+        b[n] ^= x;
+        b
+    });
+    cut.chain(changed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +215,60 @@ mod tests {
         let two = set_aside(&at, b"damaged again").unwrap();
         assert_eq!((std::fs::read(&one).unwrap(), std::fs::read(&two).unwrap()), (b"damaged".to_vec(), b"damaged again".to_vec()));
         assert_eq!(std::fs::read(&at).unwrap(), b"damaged", "the file itself is left");
+    }
+
+    fn number(b: &[u8]) -> Option<u64> {
+        std::str::from_utf8(b).ok()?.parse().ok()
+    }
+
+    #[test]
+    fn no_damage_to_one_file_or_both_gives_another_answer() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let at = dir.path().join("seen");
+        assert_eq!(read_twice(&at, number).unwrap(), None);
+        write_twice(&at, b"71").unwrap();
+        let [newer, older] = twins(&at);
+        let whole = read(&newer).unwrap().unwrap();
+        for bad in every_damage(&whole) {
+            for (one, two) in [(&bad, &whole), (&whole, &bad)] {
+                std::fs::write(&newer, one).unwrap();
+                std::fs::write(&older, two).unwrap();
+                assert_eq!(read_twice(&at, number).unwrap(), Some(71));
+                assert_eq!((read(&newer).unwrap().unwrap(), read(&older).unwrap().unwrap()), (whole.clone(), whole.clone()), "put right");
+            }
+            std::fs::write(&newer, &bad).unwrap();
+            std::fs::write(&older, &bad).unwrap();
+            assert_eq!(read_twice(&at, number).unwrap_err().kind(), io::ErrorKind::InvalidData);
+            assert_eq!(read(&newer).unwrap().unwrap(), bad, "left as it is");
+        }
+        // one gone and the other damaged is damage, not nothing
+        std::fs::remove_file(&older).unwrap();
+        assert!(read_twice(&at, number).is_err());
+        give_up_damaged(&at, number).unwrap();
+        assert_eq!(read_twice(&at, number).unwrap(), None);
+    }
+
+    #[test]
+    fn the_newer_of_two_stands_and_an_earlier_versions_file_is_taken_over() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let at = dir.path().join("seen");
+        write(&at, b"6").unwrap();
+        assert_eq!(read_twice(&at, number).unwrap(), Some(6));
+        assert_eq!(read(&at).unwrap().unwrap(), b"6", "left for the version it is from");
+        // a crash between the two writes
+        write(&twins(&at)[0], &marked(b"7")).unwrap();
+        assert_eq!(read_twice(&at, number).unwrap(), Some(7));
+        // whole: given up by nobody
+        give_up_damaged(&at, number).unwrap();
+        assert_eq!(read_twice(&at, number).unwrap(), Some(7));
+        // the earlier version's own, damaged
+        let other = dir.path().join("other");
+        write(&other, b"").unwrap();
+        assert!(read_twice(&other, number).is_err());
+        // one that cannot be read now is no damage, and is left
+        let third = dir.path().join("third");
+        std::fs::create_dir(&twins(&third)[1]).unwrap();
+        assert_ne!(read_twice(&third, number).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert!(give_up_damaged(&third, number).is_err() && twins(&third)[1].is_dir());
     }
 }
