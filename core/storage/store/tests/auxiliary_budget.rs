@@ -1,5 +1,6 @@
 use commonty_storage::{Client,boxes::{MemStore,PieceStore},keys::Keys,recovery::{self,Envelope}};
 use std::sync::Arc;
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn auxiliary_archives_refuse_before_unbounded_local_or_remote_reads() {
     let dir=tempfile::TempDir::new().unwrap();let (mut client,_)=Client::init(dir.path(),"auxiliary budget").unwrap();
@@ -27,6 +28,7 @@ fn newest_snapshot(store:&MemStore,keys:&Keys)->recovery::Snapshot {
     Envelope::open_recovery_with(&newest,keys,&|p|store.get(&p.name()).map_err(|e|commonty_storage::Error::NotFound(e.to_string()))).unwrap()
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn holder_listed_archives_never_enter_the_signed_snapshot() {
     let dir=tempfile::TempDir::new().unwrap();let (mut client,secret)=Client::init(dir.path(),"auxiliary trust").unwrap();

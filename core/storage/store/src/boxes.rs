@@ -1584,6 +1584,7 @@ impl PieceStore for Scoped {
 mod bootstrap_tests {
     use super::*;
     // audit-retention-hardware P2: the one-time capture of an old store restarted from the beginning
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn interrupted_legacy_capture_resumes_after_its_last_checkpoint() {
         let dir = tempfile::tempdir().unwrap();

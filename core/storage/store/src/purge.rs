@@ -576,6 +576,12 @@ mod tests {
         World { _t: t, root, store, c, ns }
     }
 
+    // replaced and deleted versions are there with home-loss protection, and
+    // gone at once without it
+    fn older_as_kept(w: &World) -> bool {
+        holds(&w.root, OLDER) == crate::protection::ON
+    }
+
     fn purge(w: &World, prefix: &str, seq: u64) -> Vec<u8> {
         Purge::sign(w.c.owner(), prefix, seq, w.c.device_key().as_ref()).encode()
     }
@@ -595,7 +601,7 @@ mod tests {
     #[test]
     fn a_signed_purge_removes_the_public_copy_and_its_retained_versions() {
         let w = world();
-        assert!(holds(&w.root, OLDER));
+        assert!(older_as_kept(&w));
         put(&w, &purge(&w, "git/pub/demo/", 3)).unwrap();
         purged(&w);
         // the same purge again is done already; an older one never runs
@@ -637,7 +643,7 @@ mod tests {
         // a box that holds no account for the owner purges nothing
         std::fs::remove_file(w.root.join(format!(".retained-v1/accounts/{}", hex::encode(owner)))).unwrap();
         assert!(put(&w, &good.encode()).unwrap_err().to_string().contains("no account"));
-        assert!(holds(&w.root, SECRET) && holds(&w.root, OLDER));
+        assert!(holds(&w.root, SECRET) && older_as_kept(&w));
     }
 
     // a Git repository record as core/git/remote/src/record.rs writes one,
@@ -678,7 +684,7 @@ mod tests {
         put_record(&w, "public4", &record(&w, true, 4, device.as_ref()));
         let e = put(&w, &purge(&w, "git/pub/demo/", 3)).unwrap_err();
         assert!(e.to_string().contains("made public again"), "{e}");
-        assert!(holds(&w.root, SECRET) && holds(&w.root, OLDER));
+        assert!(holds(&w.root, SECRET) && older_as_kept(&w));
         // private again at 5: that purge runs
         put(&w, &purge(&w, "git/pub/demo/", 5)).unwrap();
         assert!(!holds(&w.root, SECRET) && !holds(&w.root, OLDER));
@@ -704,6 +710,7 @@ mod tests {
         assert!(!holds(&w.root, SECRET) && !holds(&w.root, OLDER));
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn a_history_purge_drops_exactly_the_versions_it_names_and_never_more() {
         let w = world();
@@ -742,6 +749,7 @@ mod tests {
         }
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn a_purge_cut_short_at_any_step_finishes_on_the_next_try_or_poll() {
         let mut steps = 0;

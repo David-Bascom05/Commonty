@@ -3,6 +3,7 @@
 #[path="support/hardware_probe.rs"]
 mod probe;
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn unchanged_admission_performs_no_payload_or_recovery_metadata_io() {
     for history in [0,3] {
@@ -12,6 +13,7 @@ fn unchanged_admission_performs_no_payload_or_recovery_metadata_io() {
     }
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn one_small_edit_does_not_reread_the_unchanged_megabyte() {
     let bytes=probe::changed_commit_reads_only_new_payload();

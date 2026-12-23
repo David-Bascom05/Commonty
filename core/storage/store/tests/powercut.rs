@@ -3,10 +3,11 @@
 //!
 //! - what `put` or `delete` answered Ok for is so after any of those;
 //! - a name reads as its old value, its new one or nothing it never held;
-//! - every value `put` answered Ok for stays retained, deleted or not;
+//! - every value `put` answered Ok for stays retained, deleted or not (with
+//!   home-loss protection, src/protection.rs);
 //! - the store still opens, and takes the next write.
 //!
-//! Two promises do not hold today. Each has a test here that says so and fails
+//! Two promises do not hold with home-loss protection today. Each has a test here that says so and fails
 //! once it is fixed (`known_*`); the other tests allow exactly that much.
 #![cfg(target_os = "linux")]
 
@@ -14,6 +15,7 @@
 mod powercut;
 
 use commonty_storage::boxes::{says_absent, DirStore, PieceStore};
+use commonty_storage::protection;
 use powercut::{broken_by, cut, drive, every_call, fault, faults, kill, scratch, Bench, Disk, Image, Promises};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -89,6 +91,10 @@ const NONE: Known = Known { unflushed_delete: false, unflushed_retry: false };
 
 /// What each disk is held to today
 fn known(disk: Disk) -> Known {
+    // without home-loss protection a delete and a repeated put are flushed
+    if !protection::ON {
+        return NONE;
+    }
     Known { unflushed_delete: true, unflushed_retry: disk == Disk::Strict }
 }
 
@@ -187,7 +193,7 @@ impl Promises for Work {
                 out.push(format!("{name}: holds {held:?}, allowed {values:?}"));
             }
         }
-        for (name, value) in &allowed.retained {
+        for (name, value) in allowed.retained.iter().filter(|_| protection::ON) {
             let digest = blake3::hash(value.as_bytes()).to_hex();
             match store.read_retained(name, &digest) {
                 Ok(bytes) if bytes == value.as_bytes() => {}
@@ -240,12 +246,14 @@ fn a_box_killed_at_any_call_loses_nothing_answered() {
     every_call(&WRITES, kill, true, &disks(&WRITES));
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_power_cut_while_an_updated_box_first_opens_loses_nothing() {
     power_cut(&UPDATE, Disk::Ordered);
     power_cut(&UPDATE, Disk::Strict);
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_fault_while_an_updated_box_first_opens_loses_nothing() {
     every_call(&UPDATE, fault, false, &disks(&UPDATE));
@@ -254,6 +262,7 @@ fn a_fault_while_an_updated_box_first_opens_loses_nothing() {
 
 /// Found by this file. `DirStore::delete` removes the name and flushes no
 /// directory. Fixed: take `unflushed_delete` and this test out
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn known_a_delete_answered_ok_can_come_back_after_a_power_cut() {
     let bench = Bench::new(&WRITES);
@@ -269,6 +278,7 @@ fn known_a_delete_answered_ok_can_come_back_after_a_power_cut() {
 /// the name unflushed, and sent again it is answered Ok as unchanged. A
 /// journalling disk commits the name within seconds; POSIX never has to.
 /// Fixed: take `unflushed_retry` and this test out
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn known_a_put_sent_again_is_answered_without_a_flush() {
     let unlinks = faults(&WRITES, |c| c.name.starts_with("unlink").then(|| fault(c)).flatten());

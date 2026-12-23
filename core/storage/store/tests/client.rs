@@ -1043,6 +1043,7 @@ fn a_budgeted_flush_goes_a_bundle_at_a_time() {
 // counts as done: a best-effort or failed one is tried again by such a flush
 // within the hour (storage-speed-net: each try took a minute), and its
 // warning is said every time meanwhile
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_flush_with_nothing_new_commits_no_recovery_and_never_claims_protection() {
     let t = tempfile::TempDir::new().unwrap();
@@ -1227,6 +1228,7 @@ mod pins {
 
     // Once protected, newer pins that move or drop a pinned home are not
     // taken, however they are numbered and whoever of the account signed them
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn protected_homes_are_never_moved_or_dropped_by_newer_pins() {
         let t = tempfile::TempDir::new().unwrap();
@@ -1398,6 +1400,7 @@ mod pins {
 // with the app only, who never pins a home, gets protected admission once
 // the boxes' observed homes put its boxes in three homes; and protection,
 // once established, never falls back to best effort when those homes fold.
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn observed_homes_give_an_app_only_owner_protected_admission() {
     use commonty_storage::boxes::MemStore;
@@ -1500,6 +1503,7 @@ fn deleted_files_still_count_against_the_allowance_while_retained() {
 // everything else from being protected: it is on its way, said as such, and
 // covered by itself once it arrives (found on a first device that never
 // reached "protected": "recovery chunk missing").
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
     use commonty_storage::boxes::MemStore;
@@ -1559,6 +1563,7 @@ fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
 // Data stored while every box counted as one home is moved once the boxes'
 // homes are known: by the owner's own device, a part with each sync (never
 // all at once), each sync going on by itself until it is protected.
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn data_stored_under_one_home_is_spread_a_part_at_a_time() {
     use commonty_storage::boxes::MemStore;

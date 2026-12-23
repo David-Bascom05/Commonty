@@ -49,6 +49,7 @@ fn preparation_requires_exact_history_and_final_authority_witness() {
     assert!(!certify(&dropped_anchor,required).placement_covered_digests(&dropped_anchor).unwrap().contains(blake3::hash(&old).as_bytes()));
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn offline_recovery_discovers_embedded_original_catalog_when_outer_catalog_omits_it(){
     use commonty_storage::{boxes::{DirStore,PieceStore},keys::Keys};

@@ -1802,6 +1802,7 @@ mod resource_tests {
     // a commit in the journal is never asked of the boxes again: every pass
     // asked every box for every commit, most of a device's catch-up
     // (storage-speed-net)
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn journaled_commits_are_not_read_from_the_boxes_again() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"journal").unwrap();
@@ -1818,6 +1819,7 @@ mod resource_tests {
         assert_eq!(reads,0,"journaled commits read from the boxes again");
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn signed_history_index_is_rebuilt_after_tampering_and_never_masks_scrub_corruption() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"index").unwrap();
@@ -1835,6 +1837,7 @@ mod resource_tests {
         assert!(!client.protection_status().current_protected);
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn plaintext_sampling_resumes_a_bounded_cycle_without_early_success() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"plaintext cursor").unwrap();
@@ -1845,6 +1848,7 @@ mod resource_tests {
         let second=client.verify_recovery_sample(40).unwrap();assert!(second.success);assert!(!second.pending);assert_eq!(second.checked_versions,8);assert_eq!(second.last_success,100);
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn ciphertext_scrub_resumes_without_reporting_partial_success() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"cursor").unwrap();
@@ -1886,6 +1890,7 @@ mod resource_tests {
         assert!(checked>75_000,"{checked} objects verified");
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn failed_verification_is_visible_without_retrying_each_sync() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"retry").unwrap();

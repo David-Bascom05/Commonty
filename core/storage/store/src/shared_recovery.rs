@@ -365,6 +365,7 @@ mod tests {
         let auth=Authorization{gate_message,gate_signature,ticket_message,ticket_signature,proof:writer.sign(&Authorization::proof_message(&commit,&challenge)).to_vec()};
         store.authorize_shared(&e.namespace,commit,&serde_json::to_vec(&auth).unwrap()).unwrap();
     }
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn compromised_names_service_cannot_rotate_retained_namespace_without_old_key() {
         let store=MemStore::retaining(1<<20);let names=SigningKey::from_bytes(&[33;32]);let owner=[34;32];
@@ -411,12 +412,14 @@ mod tests {
         store.authorize_shared(&a.namespace,*blake3::hash(&a_bytes).as_bytes(),&early).unwrap();
         store.commit_recovery(&name(&a_bytes).unwrap(),&a_bytes,&[]).unwrap();
     }
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn shared_challenges_are_per_caller_in_memory(){
         let store=MemStore::retaining(1<<20);let names=SigningKey::from_bytes(&[33;32]);let owner=[34;32];
         store.trust_shared(owner,names.public()).unwrap();
         concurrent_challenges_stay_independent(&store,&names,owner);
     }
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn shared_challenges_are_per_caller_on_disk(){
         let dir=tempfile::tempdir().unwrap();let names=SigningKey::from_bytes(&[33;32]);let owner=[34;32];
@@ -431,6 +434,7 @@ mod tests {
     // the authority's pins travel as chunks; the signed envelope and the
     // certificate stay small, an unread list never passes for an empty one,
     // and an altered chunk fails.
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn a_large_shared_library_travels_as_chunks(){
         use crate::recovery::MetadataChunk;
