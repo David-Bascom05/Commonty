@@ -22,7 +22,7 @@ ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=Tr
 # what every job reads besides its own files
 SHARED = [".github/changes.py", ".github/tests/test_changes.py", ".github/apt-update.sh", ".github/units.py", ".github/tests/test_units.py",
           ".github/api.py", ".github/tests/test_api.py", ".github/tests/test_build_scripts.py", ".github/actions/cargo-cache", ".github/tests/test_cache.py",
-          ".github/macos", ".github/tests/test_macos.py"]
+          ".github/macos", ".github/tests/test_macos.py", ".github/tests/test_web.py"]
 RUST = ["Cargo.toml", "Cargo.lock"]
 
 
@@ -104,11 +104,11 @@ JOBS = {
 
 # Notes, never read by the app's builds or tests: no app job for them
 DOCS = ["*.md"]
-# The VM tests (vm.yml) read the whole flake: every file but the notes, the
-# Lean proofs and the other workflows' own files; vm.yml and what every job
-# reads are theirs too
-VM_UNREAD = DOCS + ["docs", "proofs", ".github"]
-VM_READ = SHARED + [".github/workflows/vm.yml", ".github/tests/test_workflows.py"]
+# The VM tests (vm.yml) read the whole flake: every file but the notes and the
+# Lean proofs. A change to anything under .github runs every one of them: the
+# workflows and scripts decide what runs (.github/vm-plan.py)
+VM_UNREAD = DOCS + ["docs", "proofs"]
+VM_READ = SHARED + [".github"]
 APP_JOBS = ("app", "android", "packaging")
 
 # Windows and the Macs ("platforms") run the app's cargo tests only; the walk
@@ -278,6 +278,10 @@ def plan(files, reasons_of):
             read = [f for f in files if job not in APP_JOBS or not needs([f], DOCS)]
             out[job] = needs(read, prefixes)
     out["platforms"] = files is None or (out["app"] and bool(reasons_of(files)))
+    # the flake's checks that no other workflow runs (os.yml, rust-checks)
+    # build every crate and more: any file but notes and proofs
+    out["rust_checks"] = files is None or any(
+        needs([f], SHARED + [".github/workflows/os.yml"]) or not needs([f], VM_UNREAD + [".github"]) for f in files)
     out["vm"] = files is None or any(needs([f], VM_READ) or not needs([f], VM_UNREAD) for f in files)
     return out
 
