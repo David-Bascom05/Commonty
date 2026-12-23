@@ -60,10 +60,10 @@ pub struct Inner {
 /// shown, and the groups of it to type back
 pub type Replacing = (Keys, Keys, u64, Vec<u8>);
 
-// what status() says of two files, as last read; None: could not be read
+// what status() says of the saves kept here, as last read; None: could
+// not be read. A count and a time, no secret: said while locked too
 #[derive(Clone, Default)]
 struct StatusFiles {
-    lost: Option<Vec<String>>,
     unread: Option<Option<(usize, u64)>>,
 }
 
@@ -137,6 +137,9 @@ pub struct Parts {
     // never from the disk. None for a file that could not be read: unknown,
     // never "none"
     status_files: Mutex<StatusFiles>,
+    // the names of files not on the boxes: the person's, so held for the
+    // sitting only. None: not noted in it; Some(None): could not be read
+    lost: crate::sitting::Held<Option<Option<Vec<String>>>>,
     /// the client's read copies, what reads run on (reads.rs)
     pub views: crate::reads::Views,
     /// services whose files a sync changed, for the window (lib.rs tells it)
@@ -286,7 +289,8 @@ impl Device {
             feed: Default::default(),
             sender: Default::default(),
             homes_short: Default::default(),
-            status_files: Mutex::new(StatusFiles { lost: Some(Vec::new()), unread: Some(None) }),
+            status_files: Mutex::new(StatusFiles { unread: Some(None) }),
+            lost: Default::default(),
             views: Default::default(),
             content_ok: Default::default(),
             changed: Default::default(),
@@ -354,6 +358,7 @@ impl Device {
         let guest = self.bound().is_some_and(|b| b.guest);
         let crash_waiting = crate::crash::waiting(&settings);
         let files = self.status_files.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let lost = self.lost.with(|| self.sitting(), |l| l.clone()).flatten();
         Status {
             set_up: self.set_up(),
             unlocked,
@@ -381,8 +386,8 @@ impl Device {
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
-            not_on_boxes_unknown: unlocked && files.lost.is_none(),
-            not_on_boxes: if unlocked { files.lost.unwrap_or_default() } else { Vec::new() },
+            not_on_boxes_unknown: lost == Some(None),
+            not_on_boxes: lost.flatten().unwrap_or_default(),
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
             unread_saves_unknown: files.unread.is_none(),
             unread_saves: files.unread.flatten().map(|(count, oldest)| commonty_app_core::commands::UnreadSaves { count, oldest }),
@@ -692,6 +697,7 @@ impl Device {
     // what status() says of files not on the boxes, read where it changes
     // (a sync, the missing check, an unlock): a disk read here, none there
     pub(crate) fn note_lost(&self, c: &Client) {
+        let of = self.sitting();
         let lost = match c.files_not_on_boxes_read() {
             Ok(names) => Some(names.into_iter().filter(|n| !n.starts_with('.')).collect()),
             Err(e) => {
@@ -699,7 +705,13 @@ impl Device {
                 None
             }
         };
-        self.status_files.lock().unwrap_or_else(|e| e.into_inner()).lost = lost;
+        self.put_lost(of, lost);
+    }
+
+    // kept only while sitting `of`, in which it was read, still stands: a
+    // read that ends after a lock puts nothing back
+    fn put_lost(&self, of: Option<u64>, lost: Option<Vec<String>>) {
+        let _ = self.lost.with(|| self.sitting().filter(|n| Some(*n) == of), |l| *l = Some(lost));
     }
 
     // what status() says of saves kept here that could not be read, read
@@ -1027,6 +1039,7 @@ impl Device {
         inner.locked(why);
         if locked {
             self.views.forget();
+            self.lost.forget(inner.lock.epoch().saturating_sub(1));
             // waited for on a thread of its own: the state is held here
             let told = crate::hooks::forget(self, inner.lock.epoch().saturating_sub(1));
             std::thread::spawn(told);
@@ -2140,6 +2153,30 @@ mod tests {
             (after.not_on_boxes, after.not_on_boxes_unknown, after.unread_saves, after.unread_saves_unknown),
             (before.not_on_boxes, false, before.unread_saves, false)
         );
+    }
+
+    // the names of files not on the boxes are held for the sitting: a lock
+    // forgets them, a read begun before it puts nothing back after it, and
+    // the next sitting notes them again
+    #[test]
+    fn files_not_on_the_boxes_are_forgotten_at_a_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = device(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let first = d.sitting();
+        let names = || Some(vec!["album/a.jpg".to_string()]);
+        d.put_lost(first, names());
+        assert_eq!(d.status().not_on_boxes, ["album/a.jpg"]);
+        d.lock(commonty_app_core::lock::Why::Asked);
+        assert!(d.status().not_on_boxes.is_empty(), "named while locked");
+        d.put_lost(first, names());
+        assert!(d.status().not_on_boxes.is_empty(), "a read that ended after the lock put them back");
+        d.unlock(Some("654321")).unwrap();
+        d.put_lost(first, names());
+        assert!(d.status().not_on_boxes.is_empty(), "the last sitting's read put them into this one");
+        d.put_lost(d.sitting(), names());
+        assert_eq!(d.status().not_on_boxes, ["album/a.jpg"]);
     }
 
     // a save the inbox could not take in is said at once, with no sync after
