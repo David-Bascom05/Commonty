@@ -89,6 +89,8 @@ impl Device {
             if crate::hooks::stopping() {
                 return;
             }
+            // the apps' saves that are due go into storage first (saves.rs)
+            self.give_saves();
             let Ok((writes, count, unsent, waiting, stored)) = self.with_client_mut_bg(|c| {
                 c.upload_elsewhere = true;
                 let writes = c.writes();

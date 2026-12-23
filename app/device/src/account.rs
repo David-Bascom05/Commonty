@@ -955,13 +955,16 @@ impl Device {
         let old = staged.join("old");
         std::fs::rename(&live, &old).map_err(|e| e.to_string())?;
         std::fs::rename(staged.join(crate::device::STORAGE), &live).map_err(|e| e.to_string())?;
-        // saved while locked: sealed to the account, not the old key, so the
-        // new storage takes it in at the unlock
-        if let Ok(items) = std::fs::read_dir(old.join(commonty_storage::inbox::INBOX)) {
-            let to = live.join(commonty_storage::inbox::INBOX);
-            let _ = std::fs::create_dir_all(&to);
-            for item in items.flatten() {
-                let _ = std::fs::rename(item.path(), to.join(item.file_name()));
+        // saved while locked, and the apps' saves still waiting (saves.rs):
+        // sealed to the account, not the old key, so the new storage takes
+        // them in at the unlock
+        for folder in [commonty_storage::inbox::INBOX, crate::saves::FOLDER] {
+            if let Ok(items) = std::fs::read_dir(old.join(folder)) {
+                let to = live.join(folder);
+                let _ = std::fs::create_dir_all(&to);
+                for item in items.flatten() {
+                    let _ = std::fs::rename(item.path(), to.join(item.file_name()));
+                }
             }
         }
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;

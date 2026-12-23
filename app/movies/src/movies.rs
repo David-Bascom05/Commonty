@@ -445,10 +445,11 @@ impl MoviesExt for Device {
                 let store = action["store"].as_bool().unwrap_or(false);
                 // kept here at once; the person's own storage written with the
                 // library free, so pictures and the player never wait on it
-                let title = o.lib.write().unwrap_or_else(|e| e.into_inner()).place_here(v, Place::new(at, of, now, &this_device()))?;
+                let title = o.lib.write().unwrap_or_else(|e| e.into_inner()).place_here(v, Place::new(at, of, now, &this_device()), store)?;
                 if store {
                     let (name, record) = o.lib.read().unwrap_or_else(|e| e.into_inner()).record_of(&title)?;
                     Movies::store_record_as(&mine, &name, record)?;
+                    o.lib.write().unwrap_or_else(|e| e.into_inner()).sent(&title)?;
                 }
                 // watched to the end, with auto-remove: its download goes, and
                 // the window asks for the next episodes
@@ -1025,9 +1026,23 @@ fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
     for _ in 0..3 {
         let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
         let got = Movies::fetch(from, b, mine)?;
-        if o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got)? { return Ok(()); }
+        if o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got)? { return send_unsent(o, mine); }
     }
     o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(b, mine)
+}
+
+// A place kept here whose save to the person's own storage failed is sent at
+// the next sync, with the library free as the save itself is
+fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
+    let titles = o.lib.read().unwrap_or_else(|e| e.into_inner()).unsent();
+    for title in titles {
+        let (name, record) = o.lib.read().unwrap_or_else(|e| e.into_inner()).record_of(&title)?;
+        match Movies::store_record_as(mine, &name, record) {
+            Ok(()) => o.lib.write().unwrap_or_else(|e| e.into_inner()).sent(&title)?,
+            Err(e) => eprintln!("movies: the place in {title} not sent yet: {e}"),
+        }
+    }
+    Ok(())
 }
 
 // Every picture the screens draw, kept on this device, read with the library free
