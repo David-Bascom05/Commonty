@@ -1694,6 +1694,142 @@ fn data_stored_under_one_home_is_spread_a_part_at_a_time() {
     }
 }
 
+// A file saved while one box of three did not answer is cut for two; the next
+// sync of its device cuts it anew for three and drops the old pieces. A device
+// that knows only those opens it all the same, and its own sync meets no
+// error, whichever of two such bundles is named first.
+#[test]
+fn a_file_cut_anew_by_another_device_opens_before_and_after_a_sync() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::{atomic::Ordering, Arc};
+    let mut orders = std::collections::BTreeSet::new();
+    for round in 0..24 {
+        let t = tempfile::TempDir::new().unwrap();
+        let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(sized())).collect();
+        let attach = |c: &mut Client| {
+            for (i, b) in boxes.iter().enumerate() {
+                c.attach(100 + i as u64, "claimed", "claimed", &format!("box{i}"), b.clone());
+            }
+        };
+        let (mut a, key) = Client::init(&t.path().join("a"), "a").unwrap();
+        attach(&mut a);
+        a.sync().unwrap();
+        let mut b = Client::recover(&t.path().join("b"), "b", &key).unwrap();
+        attach(&mut b);
+        b.sync().unwrap();
+        boxes[2].offline.store(true, Ordering::SeqCst);
+        let (one, two) = (format!("first {round}"), format!("second {round}"));
+        a.put("one", one.as_bytes()).unwrap();
+        a.flush().unwrap();
+        let first: Vec<_> = a.cat.bundles.keys().copied().collect();
+        a.put("two", two.as_bytes()).unwrap();
+        a.sync().unwrap();
+        let second = a.cat.bundles.keys().find(|k| !first.contains(k)).copied().unwrap();
+        orders.insert(first[0] < second);
+        b.sync().unwrap();
+        boxes[2].offline.store(false, Ordering::SeqCst);
+        let report = a.sync().unwrap();
+        assert!(report.flush.is_none(), "{report:?}");
+        assert_eq!(b.get("one").unwrap(), one.as_bytes(), "before its sync");
+        let report = b.sync().unwrap();
+        assert!(report.flush.is_none(), "{report:?}");
+        assert_eq!(b.get("two").unwrap(), two.as_bytes(), "after its sync");
+        if orders.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(orders.len(), 2, "both orders of the bundles' names");
+}
+
+// The same for a flush without a sync (the app's sender): it takes the other
+// device's record over and fails on nothing.
+#[test]
+fn a_flush_takes_over_what_another_device_cut_anew() {
+    use commonty_storage::boxes::MemStore;
+    use std::sync::{atomic::Ordering, Arc};
+    let t = tempfile::TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(sized())).collect();
+    let attach = |c: &mut Client| {
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, "claimed", "claimed", &format!("box{i}"), b.clone());
+        }
+    };
+    let (mut a, key) = Client::init(&t.path().join("a"), "a").unwrap();
+    attach(&mut a);
+    a.sync().unwrap();
+    boxes[2].offline.store(true, Ordering::SeqCst);
+    a.put("one", b"cut for two boxes").unwrap();
+    a.sync().unwrap();
+    let mut b = Client::recover(&t.path().join("b"), "b", &key).unwrap();
+    attach(&mut b);
+    b.sync().unwrap();
+    boxes[2].offline.store(false, Ordering::SeqCst);
+    a.sync().unwrap();
+    b.flush().unwrap();
+    assert_eq!(b.get("one").unwrap(), b"cut for two boxes");
+}
+
+fn sized() -> commonty_storage::boxes::MemStore {
+    let store = commonty_storage::boxes::MemStore::default();
+    store.capacity.store(1 << 30, std::sync::atomic::Ordering::SeqCst);
+    store
+}
+
+// Both records of a bundle there, the pieces of neither readable (boxes
+// away): an error, after a bounded number of requests, and no second search
+// for a file opened again until a sync takes something in.
+#[test]
+fn a_file_no_record_can_read_is_looked_for_once() {
+    use commonty_storage::boxes::{MemStore, PieceStore};
+    use std::sync::{atomic::Ordering, Arc};
+    let t = tempfile::TempDir::new().unwrap();
+    let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(sized())).collect();
+    let attach = |c: &mut Client| {
+        for (i, b) in boxes.iter().enumerate() {
+            c.attach(100 + i as u64, "claimed", "claimed", &format!("box{i}"), b.clone());
+        }
+    };
+    let (mut a, key) = Client::init(&t.path().join("a"), "a").unwrap();
+    attach(&mut a);
+    a.sync().unwrap();
+    boxes[2].offline.store(true, Ordering::SeqCst);
+    a.put("one", b"cut for two boxes").unwrap();
+    a.sync().unwrap();
+    let mut b = Client::recover(&t.path().join("b"), "b", &key).unwrap();
+    attach(&mut b);
+    b.sync().unwrap();
+    let old: Vec<_> = boxes[..2].iter().map(|s| (s, s.list("stripes/").unwrap()))
+        .flat_map(|(s, names)| names.into_iter().map(|n| (s.clone(), s.get(&n).unwrap(), n))).collect();
+    boxes[2].offline.store(false, Ordering::SeqCst);
+    a.sync().unwrap();
+    for (store, bytes, name) in &old {
+        store.put(name, bytes).unwrap();
+    }
+    for store in &boxes {
+        for name in store.list("pieces/").unwrap() {
+            store.delete(&name).unwrap();
+        }
+    }
+    let gets = || boxes.iter().map(|s| s.reads.load(Ordering::Relaxed)).sum::<u64>();
+    let open = |b: &Client| {
+        let before = gets();
+        assert!(b.get("one").is_err());
+        gets() - before
+    };
+    let first = open(&b);
+    assert!(first < 60, "{first}");
+    let again = open(&b);
+    assert!(again + 3 <= first, "looked again: {again} of {first}");
+    for _ in 0..20 {
+        assert_eq!(open(&b), again);
+    }
+    // another device's news: looked for again
+    a.put("two", b"news").unwrap();
+    a.sync().unwrap();
+    b.sync().unwrap();
+    assert!(open(&b) > again);
+}
+
 // A device back after a week: a thousand small changes of another device's to
 // take in. It has nothing of its own to protect, so it reads catalogs and
 // records, never what is stored back: not because it learned the boxes' homes
@@ -1805,4 +1941,60 @@ fn recovery_checks_run_though_every_sync_takes_something_in() {
     for check in checks {
         assert!(dir.join(check).exists(), "{check} never ran");
     }
+}
+
+// A folder box a device never read the other devices' catalogs from (on
+// Windows its listing once named them with '\', so it skipped them): once it
+// does read them, a sync and a clean-up keep every file of both devices
+#[test]
+fn a_device_that_never_saw_the_others_catalogs_deletes_nothing_of_theirs() {
+    use commonty_storage::boxes::DirStore;
+    let t = TempDir::new().unwrap();
+    let (mut a, _) = init_client(&t.path().join("a"), "laptop");
+    let mut places = Vec::new();
+    for b in ["b1", "b2", "b3"] {
+        places.push((a.add_box(&t.path().join(b), "r", b, b).unwrap(), b));
+    }
+    let (theirs, mine) = (data(800_000, 70), data(700_000, 71));
+    a.put("laptop's", &theirs).unwrap();
+    a.sync().unwrap();
+    let mut b = Client::create(&t.path().join("b"), "phone", Keys::from_master(*root(&a).master())).unwrap();
+    for (place, n) in &places {
+        b.attach(*place, "r", n, n, Arc::new(DirStore::open(&t.path().join(n)).unwrap()));
+    }
+    // the laptop's catalogs out of the phone's sight, as its listing hid them
+    let hidden = t.path().join("hidden");
+    let index = |n: &str| t.path().join(n).join("index");
+    for (_, n) in &places {
+        std::fs::create_dir_all(hidden.join(n)).unwrap();
+        std::fs::rename(index(n), hidden.join(n).join("index")).unwrap();
+    }
+    b.put("phone's", &mine).unwrap();
+    b.sync().unwrap();
+    b.gc().unwrap();
+    b.clean_strays();
+    // the laptop's catalogs seen at last, beside the phone's own
+    for (_, n) in &places {
+        for f in std::fs::read_dir(hidden.join(n).join("index")).unwrap() {
+            let f = f.unwrap();
+            std::fs::rename(f.path(), index(n).join(f.file_name())).unwrap();
+        }
+    }
+    b.sync().unwrap();
+    b.gc().unwrap();
+    b.clean_strays();
+    a.sync().unwrap();
+    a.gc().unwrap();
+    a.clean_strays();
+    for c in [&a, &b] {
+        assert_eq!(c.get("laptop's").unwrap(), theirs);
+        assert_eq!(c.get("phone's").unwrap(), mine);
+    }
+    let mut r = Client::create(&t.path().join("r"), "reader", Keys::from_master(*root(&a).master())).unwrap();
+    for (place, n) in &places {
+        r.attach(*place, "r", n, n, Arc::new(DirStore::open(&t.path().join(n)).unwrap()));
+    }
+    r.sync().unwrap();
+    assert_eq!(r.get("laptop's").unwrap(), theirs);
+    assert_eq!(r.get("phone's").unwrap(), mine);
 }
