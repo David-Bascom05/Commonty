@@ -2,7 +2,8 @@
 //! (app-core's `Pages`, in memory) over a made-up world: a few pages, a
 //! database, a page in a shared space. Storage is not here: the walk is the
 //! window's own screens. A few walk-only actions say what the window sent
-//! (`walk_sent`) and make the sidebar's "could not be taken" notice appear
+//! (`walk_sent`), make the sidebar's "could not be taken" notice appear and
+//! make the command fail (`pagesFail`, as locked or a full disk would)
 use commonty_app_core::pages::Pages;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +11,8 @@ use std::sync::Mutex;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static PROBLEMS: AtomicBool = AtomicBool::new(false);
+// the pages command failing, as it does locked or with a full disk
+static FAIL: AtomicBool = AtomicBool::new(false);
 static WORLD: Mutex<Option<Pages>> = Mutex::new(None);
 // what the window sent to edit: (page, how many edits, their kinds), in order
 static SENT: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -26,6 +29,9 @@ pub fn set(world: &Value) {
     }
     if let Some(on) = world["pagesProblems"].as_bool() {
         PROBLEMS.store(on, Ordering::SeqCst);
+    }
+    if let Some(on) = world["pagesFail"].as_bool() {
+        FAIL.store(on, Ordering::SeqCst);
     }
 }
 
@@ -83,13 +89,16 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
     match action["do"].as_str().unwrap_or_default() {
         // what the window sent so far, for the steps to read
         "walk_sent" => return Ok(Value::Array(SENT.lock().unwrap_or_else(|e| e.into_inner()).clone())),
-        "edit" | "db_edit" => {
-            let kinds: Vec<&str> = action["edits"].as_array().into_iter().flatten().filter_map(|e| e["do"].as_str()).collect();
-            SENT.lock().unwrap_or_else(|e| e.into_inner()).push(json!({ "page": action["page"], "edits": kinds.len(), "kinds": kinds }));
-        }
+        "edit" | "db_edit" if FAIL.load(Ordering::SeqCst) => return Err("locked".into()),
         _ => {}
     }
     let mut out = p.handle(action)?;
+    // what was kept, in the order it came (a refused or failed call is not here)
+    if matches!(action["do"].as_str(), Some("edit" | "db_edit")) {
+        let kinds: Vec<&str> = action["edits"].as_array().into_iter().flatten().filter_map(|e| e["do"].as_str()).collect();
+        let texts: Vec<&str> = action["edits"].as_array().into_iter().flatten().filter(|e| e["do"] == "set_text").filter_map(|e| e["text"].as_str()).collect();
+        SENT.lock().unwrap_or_else(|e| e.into_inner()).push(json!({ "page": action["page"], "edits": kinds.len(), "kinds": kinds, "texts": texts }));
+    }
     if action["do"] == "open" && PROBLEMS.load(Ordering::SeqCst) {
         out["problems"] = json!(["…/0000000000000099 (an update) not a Pages object (its header is missing or wrong)"]);
     }

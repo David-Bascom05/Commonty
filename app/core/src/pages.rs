@@ -207,6 +207,7 @@ impl Pages {
         json!({ "tree": tree, "last": last,
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
             "problems": self.problems(),
+            "unreadable": self.unreadable(),
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
     }
 
@@ -842,7 +843,14 @@ pub(crate) mod tests {
         fn device(&self) -> DeviceKey { self.key.verifying_key().to_bytes() }
         fn chain(&self) -> Chain { Chain { start: 0, links: self.links.clone() } }
         fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.borrow_mut().insert(name.into(), bytes.to_vec()); Ok(()) }
-        fn kept(&self, name: &str) -> Option<Vec<u8>> { self.disk.borrow().get(name).cloned() }
+        fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> { Ok(self.disk.borrow().get(name).cloned()) }
+        fn set_aside(&mut self, name: &str) -> Result<String, String> {
+            let mut d = self.disk.borrow_mut();
+            let bytes = d.remove(name).ok_or("nothing to set aside")?;
+            let to = (1..).map(|n| format!("{name}.unreadable-{n}")).find(|t| !d.contains_key(t)).unwrap();
+            d.insert(to.clone(), bytes);
+            Ok(to)
+        }
     }
 
     fn key(n: u8) -> ed25519_dalek::SigningKey { ed25519_dalek::SigningKey::from_bytes(&[n; 32]) }
@@ -981,7 +989,7 @@ pub(crate) mod tests {
         drop(a);
         assert!(files.borrow().is_empty());
         let mut back = Pages::new(ma.device());
-        assert!(back.restore(&ma).unwrap());
+        assert!(back.restore(&mut ma).unwrap());
         let r = back.handle(&json!({ "do": "read", "page": page })).unwrap();
         assert_eq!((r["title"].as_str(), r["blocks"][0]["text"].as_str()), (Some("Draft"), Some("second, typed offline")));
         // and when the box is back they go out, once
@@ -1005,7 +1013,7 @@ pub(crate) mod tests {
         // the lock: everything kept on this device, nothing sent
         a.save(&mut ma, true).unwrap();
         let mut back = Pages::new(ma.device());
-        assert!(back.restore(&ma).unwrap());
+        assert!(back.restore(&mut ma).unwrap());
         back.pull(&ma).unwrap();
         let sent = back.push(&mut ma).unwrap();
         let mut other = Pages::new(mb.device());
@@ -1024,13 +1032,13 @@ pub(crate) mod tests {
         edit(&mut a, &page, json!([{ "do": "set_title", "title": "Kept wrongly" }, { "do": "set_text", "block": blk, "text": "text" }]));
         a.after_edit(&mut ma, 0).unwrap();
         a.save(&mut ma, true).unwrap();
-        let mut state: Value = serde_json::from_slice(&ma.kept("state").unwrap()).unwrap();
+        let mut state: Value = serde_json::from_slice(&ma.kept("state").unwrap().unwrap()).unwrap();
         let sent_as: Vec<(String, i64)> = a.all_ids().iter().map(|i| (hex(i), a.doc_ref(i).unwrap().own_counter() as i64)).collect();
         state["pushed"] = json!(sent_as);
         state.as_object_mut().unwrap().remove("repair");
         ma.keep("state", &serde_json::to_vec(&state).unwrap()).unwrap();
         let mut back = Pages::new(ma.device());
-        assert!(back.restore(&ma).unwrap());
+        assert!(back.restore(&mut ma).unwrap());
         back.pull(&ma).unwrap();
         assert!(back.push(&mut ma).unwrap() >= 2, "an old state's claim that all was sent is not believed");
         assert!(!files.borrow().is_empty());
@@ -1076,7 +1084,7 @@ pub(crate) mod tests {
         a.save(&mut ma, true).unwrap();
         drop(a);
         let mut back = Pages::new(ma.device());
-        back.restore(&ma).unwrap();
+        back.restore(&mut ma).unwrap();
         back.pull(&ma).unwrap();
         back.push(&mut ma).unwrap();
         let mut other = Pages::new(mb.device());
@@ -1184,13 +1192,76 @@ pub(crate) mod tests {
         a.save(&mut ma, true).unwrap();
         drop(a);
         let mut again = Pages::new(ma.device());
-        assert!(again.restore(&ma).unwrap());
+        assert!(again.restore(&mut ma).unwrap());
         again.pull(&ma).unwrap();
         assert!(again.push(&mut ma).unwrap() >= 2, "the kept edits go out after the pull");
         let mut other = Pages::new(mb.device());
         other.pull(&mb).unwrap();
         let r = other.handle(&json!({ "do": "read", "page": page })).unwrap();
         assert_eq!((r["title"].as_str(), r["blocks"][0]["text"].as_str()), (Some("Trip plan"), Some("tickets")));
+    }
+
+    // what this device kept and this build cannot read is never written over
+    #[test]
+    fn a_kept_file_that_cannot_be_read_is_never_written_over() {
+        let (mut ma, _, _) = two();
+        ma.keep("state", b"not a state").unwrap();
+        ma.keep("journal", b"[a journal of edits no box has").unwrap();
+        // what the app does: a restore that fails is not the end of Pages
+        let mut p = Pages::new(ma.device());
+        let _ = p.restore(&mut ma);
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "typed after" }]));
+        p.after_edit(&mut ma, 0).unwrap();
+        let on_disk: Vec<Vec<u8>> = ma.disk.borrow().values().cloned().collect();
+        assert!(on_disk.iter().any(|f| f == b"not a state"), "the unreadable state is still on the disk");
+        assert!(on_disk.iter().any(|f| f == b"[a journal of edits no box has"), "the unreadable journal is still on the disk");
+        // under names of their own, and said
+        let names: Vec<String> = ma.disk.borrow().keys().cloned().collect();
+        assert!(names.iter().any(|n| n.starts_with("state.unreadable-")) && names.iter().any(|n| n.starts_with("journal.unreadable-")), "{names:?}");
+        assert_eq!(p.unreadable().len(), 2, "{:?}", p.unreadable());
+        assert_eq!(p.handle(&json!({ "do": "open" })).unwrap()["unreadable"].as_array().unwrap().len(), 2);
+        // and the new edit is kept in a journal of its own
+        let mut next = Pages::new(ma.device());
+        assert!(next.restore(&mut ma).unwrap());
+        assert_eq!(next.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "typed after");
+        assert!(next.unreadable().is_empty(), "nothing is unreadable the second time");
+    }
+
+    #[test]
+    fn a_kept_file_that_will_not_open_is_not_taken_for_nothing_kept() {
+        // a file there that the device's key does not open (the store says so): not "nothing kept"
+        struct Locked(Vec<String>);
+        impl Objects for Locked {
+            fn list(&self, _: &str) -> Vec<String> { vec![] }
+            fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("none".into()) }
+            fn put(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Err("none".into()) }
+            fn sign(&self, _: &[u8]) -> [u8; 64] { [0; 64] }
+            fn device(&self) -> DeviceKey { [1; 32] }
+            fn chain(&self) -> Chain { Chain::default() }
+            fn keep(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
+            fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> { if self.0.iter().any(|n| n == name) { Err("it does not open with this device's key".into()) } else { Ok(None) } }
+            fn set_aside(&mut self, name: &str) -> Result<String, String> { self.0.retain(|n| n != name); Ok(format!("{name}.unreadable-1")) }
+        }
+        let mut o = Locked(vec!["state".into()]);
+        let mut p = Pages::new([1; 32]);
+        assert!(!p.restore(&mut o).unwrap());
+        assert_eq!(p.unreadable().len(), 1);
+        assert!(p.unreadable()[0].contains("does not open") && p.unreadable()[0].contains("state.unreadable-1"));
+        // and when it cannot be moved either, Pages is not opened: an error, so nothing is written over it
+        struct Stuck;
+        impl Objects for Stuck {
+            fn list(&self, _: &str) -> Vec<String> { vec![] }
+            fn get(&self, _: &str) -> Result<Vec<u8>, String> { Err("none".into()) }
+            fn put(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Err("none".into()) }
+            fn sign(&self, _: &[u8]) -> [u8; 64] { [0; 64] }
+            fn device(&self) -> DeviceKey { [1; 32] }
+            fn chain(&self) -> Chain { Chain::default() }
+            fn keep(&mut self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
+            fn kept(&self, _: &str) -> Result<Option<Vec<u8>>, String> { Err("unreadable".into()) }
+        }
+        let err = Pages::new([1; 32]).restore(&mut Stuck).unwrap_err();
+        assert!(err.contains("Pages stays closed"), "{err}");
     }
 
     #[test]
@@ -1203,13 +1274,13 @@ pub(crate) mod tests {
         p.prefs.resume = Some(false);
         p.save(&mut ma, true).unwrap();
         let mut q = Pages::new(ma.device());
-        assert!(q.restore(&ma).unwrap());
+        assert!(q.restore(&mut ma).unwrap());
         let r = q.handle(&json!({ "do": "read", "page": page })).unwrap();
         assert_eq!((r["blocks"][0]["text"].as_str(), r["icon"].as_str()), (Some("saved"), Some("🏠")));
         assert_eq!(q.prefs.resume, Some(false));
         // restored and nothing to send: nothing goes out
         assert_eq!(q.push(&mut ma).unwrap(), 0);
-        assert!(!Pages::new(ma.device()).restore(&mem(&ma.w, 5, vec![])).unwrap(), "a device with nothing kept restores nothing");
+        assert!(!Pages::new(ma.device()).restore(&mut mem(&ma.w, 5, vec![])).unwrap(), "a device with nothing kept restores nothing");
     }
 
     fn hex_dev(d: &DeviceKey) -> String { d.iter().map(|b| format!("{b:02x}")).collect() }

@@ -567,6 +567,7 @@ crate::pages: pub struct Pages :: pub prefs: Prefs
 crate::pages: pub use sync_::
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
+crate::pages_boxes: pub fn aside(dir: &Path, name: &str) -> Result<String, String>
 crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages_boxes: pub struct Boxes<'a>
 crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a mut Client

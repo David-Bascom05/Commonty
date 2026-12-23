@@ -92,7 +92,13 @@ pub trait Objects {
     /// A file of this device's own, sealed to its key and on disk before this
     /// returns; what is kept so an edit survives a failed save, a lock and a crash
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
-    fn kept(&self, name: &str) -> Option<Vec<u8>>;
+    /// What `keep` kept: None when nothing was, an error when something is there that cannot be read
+    fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
+    /// A kept file this device cannot read, moved to a name of its own so nothing is written over
+    /// it; the name it now has
+    fn set_aside(&mut self, _name: &str) -> Result<String, String> {
+        Err("not supported".into())
+    }
 }
 
 // the end of an object's path, enough to find it
@@ -181,6 +187,8 @@ pub struct Syncing {
     // objects refused, with where the list of pages and the account stood: tried again
     // once either has changed, never marked seen
     refused_at: HashMap<String, (u64, Vec<u8>)>,
+    // kept files this build could not read, set aside: said to the person, newest last
+    unreadable: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -522,61 +530,112 @@ impl Pages {
     /// Reads back what `save` kept: the documents, what has been taken and
     /// what was written, then the journal's edits on top. False when
     /// nothing was kept
-    pub fn restore(&mut self, o: &dyn Objects) -> Result<bool, String> {
-        let state = o.kept(STATE);
-        let journal = o.kept(JOURNAL);
-        if state.is_none() && journal.is_none() { return Ok(false); }
+    pub fn restore(&mut self, o: &mut dyn Objects) -> Result<bool, String> {
+        let state = self.read_kept(o, STATE)?;
+        let journal = self.read_kept(o, JOURNAL)?;
+        let mut found = false;
         if let Some(bytes) = state {
-            let s: Saved = serde_json::from_slice(&bytes).map_err(err)?;
-            for (k, b) in &s.sidebars {
-                let d = Doc::load(sidebar_id(k), &self.device, &unb64(b)?).map_err(err)?;
-                self.sidebars.insert(k.clone(), d);
-            }
-            for (i, b) in &s.pages {
-                let id = unhex(i).ok_or("a kept page")?;
-                self.pages.insert(id, Doc::load(id, &self.device, &unb64(b)?).map_err(err)?);
-            }
-            let id = |i: &String| unhex(i).ok_or_else(|| "a kept id".to_string());
-            for (i, c) in &s.pushed { self.sync.pushed.insert(id(i)?, *c); self.sync.journaled.insert(id(i)?, *c); }
-            for (i, c) in &s.own_seq { self.sync.own_seq.insert(id(i)?, *c); }
-            self.sync.seen = s.seen.into_iter().collect();
-            let header = |doc: DocId, device: DeviceKey, at: u64, seq: u64| update::Header { doc, kind: DocKind::Page, device, seq, at, body_len: 0, body_hash: [0; 32] };
-            for (i, d, at, seq) in &s.ledgers { if let Some(d) = unhex32(d) { let id = id(i)?; self.sync.ledgers.entry(id).or_default().took(&header(id, d, *at, *seq)); } }
-            for (i, d, at, seq) in &s.snap_ledgers { if let Some(d) = unhex32(d) { let id = id(i)?; self.sync.snap_ledgers.entry(id).or_default().took(&header(id, d, *at, *seq)); self.sync.snap_writers.entry(id).or_default().insert(d); } }
-            for (i, ws) in &s.writers { self.sync.writers.insert(id(i)?, ws.iter().filter_map(|w| unhex32(w)).collect()); }
-            for (i, c) in &s.since { self.sync.since.insert(id(i)?, *c); }
-            for (i, c) in &s.snap_seq { self.sync.snap_seq.insert(id(i)?, *c); }
-            for (i, c) in s.snaps { self.sync.snaps.insert(id(&i)?, c); }
-            for (i, c) in &s.deleted_upto { self.sync.deleted_upto.insert(id(i)?, *c); }
-            for (i, d) in &s.snapped { if let Some(d) = unhex32(d) { self.sync.snapped.insert((id(i)?, d)); } }
-            self.prefs = Prefs { resume: s.resume, shortcuts: s.shortcuts };
-            self.last = s.last;
-            self.sync.refused = s.refused;
-            // A state written before the first pull stopped guessing may say that edits were sent
-            // which never left this device (the page list, read back from the disk, taken for one
-            // read from storage). Nothing in it is believed to be sent: all of this device's changes go
-            // again (what is there already is taken again without harm), and every object is read again
-            if s.repair < 1 {
-                self.sync.pushed.clear();
-                self.sync.seen.clear();
+            // taken whole or not at all: a state that fails half way leaves nothing of itself behind
+            let mut fresh = Pages::new(self.device);
+            fresh.spaces = std::mem::take(&mut self.spaces);
+            fresh.sync.unreadable = std::mem::take(&mut self.sync.unreadable);
+            match fresh.apply_state(&bytes) {
+                Ok(()) => { *self = fresh; found = true; }
+                Err(e) => {
+                    self.spaces = std::mem::take(&mut fresh.spaces);
+                    self.sync.unreadable = std::mem::take(&mut fresh.sync.unreadable);
+                    self.set_aside(o, STATE, &e)?;
+                }
             }
         }
         if let Some(bytes) = journal {
-            let j: Vec<(String, String)> = serde_json::from_slice(&bytes).map_err(err)?;
-            for (i, b) in j {
-                let (id, body) = (unhex(&i).ok_or("a kept id")?, unb64(&b)?);
-                // a journaled edit of a document the state does not hold yet: the document begins here
-                if id != sidebar_id(PRIVATE) && !self.pages.contains_key(&id) { self.pages.insert(id, Doc::new(id, &self.device).map_err(err)?); }
-                if let Some(d) = if id == sidebar_id(PRIVATE) { self.sidebar(PRIVATE).ok() } else { self.pages.get_mut(&id) } {
-                    d.import(&body).map_err(err)?;
-                }
-                self.sync.journal.push((id, body));
+            match self.apply_journal(&bytes) {
+                Ok(()) => found = true,
+                Err(e) => self.set_aside(o, JOURNAL, &e)?,
             }
-            for id in self.all_ids() {
-                if let Some(c) = self.doc_ref(&id).map(|d| d.own_counter()) { self.sync.journaled.insert(id, c); }
-            }
-            if !self.sync.journal.is_empty() { self.sync.flusher.edited(0); }
         }
-        Ok(true)
+        Ok(found)
+    }
+
+    // a kept file read, or set aside when it is there and cannot be read
+    fn read_kept(&mut self, o: &mut dyn Objects, name: &str) -> Result<Option<Vec<u8>>, String> {
+        match o.kept(name) {
+            Ok(b) => Ok(b),
+            Err(e) => {
+                self.set_aside(o, name, &e)?;
+                Ok(None)
+            }
+        }
+    }
+
+    // What was kept and cannot be read is moved to a name of its own and never written over; said
+    // to the person (`unreadable`). When it cannot even be moved, Pages is not opened at all: an
+    // edit must not write over it
+    fn set_aside(&mut self, o: &mut dyn Objects, name: &str, why: &str) -> Result<(), String> {
+        let to = o.set_aside(name).map_err(|e| format!("what this device kept ({name}) cannot be read ({why}) and could not be set aside ({e}): Pages stays closed so nothing is written over it"))?;
+        let said = format!("what this device kept ({name}) could not be read ({why}); it is kept aside as {to}");
+        eprintln!("pages: {said}");
+        self.sync.unreadable.push(said);
+        Ok(())
+    }
+
+    /// What kept files could not be read and were set aside, for the window to say
+    pub fn unreadable(&self) -> &[String] {
+        &self.sync.unreadable
+    }
+
+    fn apply_state(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let s: Saved = serde_json::from_slice(bytes).map_err(err)?;
+        for (k, b) in &s.sidebars {
+            let d = Doc::load(sidebar_id(k), &self.device, &unb64(b)?).map_err(err)?;
+            self.sidebars.insert(k.clone(), d);
+        }
+        for (i, b) in &s.pages {
+            let id = unhex(i).ok_or("a kept page")?;
+            self.pages.insert(id, Doc::load(id, &self.device, &unb64(b)?).map_err(err)?);
+        }
+        let id = |i: &String| unhex(i).ok_or_else(|| "a kept id".to_string());
+        for (i, c) in &s.pushed { self.sync.pushed.insert(id(i)?, *c); self.sync.journaled.insert(id(i)?, *c); }
+        for (i, c) in &s.own_seq { self.sync.own_seq.insert(id(i)?, *c); }
+        self.sync.seen = s.seen.into_iter().collect();
+        let header = |doc: DocId, device: DeviceKey, at: u64, seq: u64| update::Header { doc, kind: DocKind::Page, device, seq, at, body_len: 0, body_hash: [0; 32] };
+        for (i, d, at, seq) in &s.ledgers { if let Some(d) = unhex32(d) { let id = id(i)?; self.sync.ledgers.entry(id).or_default().took(&header(id, d, *at, *seq)); } }
+        for (i, d, at, seq) in &s.snap_ledgers { if let Some(d) = unhex32(d) { let id = id(i)?; self.sync.snap_ledgers.entry(id).or_default().took(&header(id, d, *at, *seq)); self.sync.snap_writers.entry(id).or_default().insert(d); } }
+        for (i, ws) in &s.writers { self.sync.writers.insert(id(i)?, ws.iter().filter_map(|w| unhex32(w)).collect()); }
+        for (i, c) in &s.since { self.sync.since.insert(id(i)?, *c); }
+        for (i, c) in &s.snap_seq { self.sync.snap_seq.insert(id(i)?, *c); }
+        for (i, c) in s.snaps { self.sync.snaps.insert(id(&i)?, c); }
+        for (i, c) in &s.deleted_upto { self.sync.deleted_upto.insert(id(i)?, *c); }
+        for (i, d) in &s.snapped { if let Some(d) = unhex32(d) { self.sync.snapped.insert((id(i)?, d)); } }
+        self.prefs = Prefs { resume: s.resume, shortcuts: s.shortcuts };
+        self.last = s.last;
+        self.sync.refused = s.refused;
+        // A state written before the first pull stopped guessing may say that edits were sent
+        // which never left this device (the page list, read back from the disk, taken for one
+        // read from storage). Nothing in it is believed to be sent: all of this device's changes go
+        // again (what is there already is taken again without harm), and every object is read again
+        if s.repair < 1 {
+            self.sync.pushed.clear();
+            self.sync.seen.clear();
+        }
+            Ok(())
+    }
+
+    fn apply_journal(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let j: Vec<(String, String)> = serde_json::from_slice(bytes).map_err(err)?;
+        for (i, b) in j {
+            let (id, body) = (unhex(&i).ok_or("a kept id")?, unb64(&b)?);
+            // a journaled edit of a document the state does not hold yet: the document begins here
+            if id != sidebar_id(PRIVATE) && !self.pages.contains_key(&id) { self.pages.insert(id, Doc::new(id, &self.device).map_err(err)?); }
+            if let Some(d) = if id == sidebar_id(PRIVATE) { self.sidebar(PRIVATE).ok() } else { self.pages.get_mut(&id) } {
+                d.import(&body).map_err(err)?;
+            }
+            self.sync.journal.push((id, body));
+        }
+        for id in self.all_ids() {
+            if let Some(c) = self.doc_ref(&id).map(|d| d.own_counter()) { self.sync.journaled.insert(id, c); }
+        }
+        if !self.sync.journal.is_empty() { self.sync.flusher.edited(0); }
+        Ok(())
     }
 }

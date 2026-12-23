@@ -201,3 +201,7 @@
 .pages-screen .psaid { margin: 18px 4px 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--panel); font-size: 12px; color: var(--ink-3); }
 .pages-screen .psaid summary { cursor: pointer; color: var(--danger, var(--ink-2)); }
 .pages-screen .psaid p { margin: 6px 0 0; overflow-wrap: anywhere; font-family: var(--mono, monospace); }
+.pages-screen .punsaved { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 20; max-width: min(560px, 90vw); padding: 10px 16px; border-radius: var(--r); background: var(--danger, #b3261e); color: #fff; font: 600 14px var(--sans); box-shadow: 0 10px 28px rgba(22, 48, 79, .3); }
+.pages-screen .plost { margin: 18px 4px 0; padding: 10px 12px; border-radius: var(--r-sm); background: var(--panel); border-left: 4px solid var(--danger, #b3261e); font-size: 13px; color: var(--ink-2); }
+.pages-screen .plost p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.pages-screen .plostwhat { font-family: var(--mono, monospace); font-size: 12px; color: var(--ink-3); }

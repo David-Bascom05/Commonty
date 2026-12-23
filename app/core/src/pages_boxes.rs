@@ -19,6 +19,21 @@ pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(),
     std::fs::rename(&tmp, dir.join(name)).map_err(|e| e.to_string())
 }
 
+/// A kept file moved to a name of its own (`<name>.unreadable-<n>`, the first not taken), never
+/// written over, and the name it has now
+pub fn aside(dir: &Path, name: &str) -> Result<String, String> {
+    let from = dir.join(name);
+    for n in 1..1000 {
+        let to = format!("{name}.unreadable-{n}");
+        if dir.join(&to).exists() {
+            continue;
+        }
+        std::fs::rename(&from, dir.join(&to)).map_err(|e| e.to_string())?;
+        return Ok(to);
+    }
+    Err("too many unreadable files are already set aside".into())
+}
+
 /// Storage and this device's disk
 pub struct Boxes<'a> {
     pub client: &'a mut Client,
@@ -56,9 +71,17 @@ impl Objects for Boxes<'_> {
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         keep_file(self.dir, &self.seal, name, bytes)
     }
-    fn kept(&self, name: &str) -> Option<Vec<u8>> {
-        let sealed = std::fs::read(self.dir.join(name)).ok()?;
-        self.client.device_key().unseal(&sealed).ok()
+    fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        let sealed = match std::fs::read(self.dir.join(name)) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        // there, and not opened by this device's key: an error, never "nothing kept"
+        self.client.device_key().unseal(&sealed).map(Some).map_err(|_| "it does not open with this device's key".to_string())
+    }
+    fn set_aside(&mut self, name: &str) -> Result<String, String> {
+        aside(self.dir, name)
     }
 }
 
@@ -91,7 +114,10 @@ impl Objects for Disk<'_> {
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         keep_file(self.dir, &self.seal, name, bytes)
     }
-    fn kept(&self, _name: &str) -> Option<Vec<u8>> {
-        None
+    fn kept(&self, _name: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+    fn set_aside(&mut self, name: &str) -> Result<String, String> {
+        aside(self.dir, name)
     }
 }
