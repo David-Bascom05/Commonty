@@ -98,11 +98,13 @@ class Said(unittest.TestCase):
     def test_a_miss_warns_and_what_is_compiled_after_it_is_counted(self):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "init", "-q"], cwd=d, check=True)
-            unit = os.path.join(d, "target", "debug", ".fingerprint")
+            debug = os.path.join(d, "target", "debug")
 
-            def built(name, at=None):
-                os.makedirs(os.path.join(unit, name), exist_ok=True)
-                stamp = os.path.join(unit, name, "invoked.timestamp")
+            def built(name, at=None, old=False):
+                crate, unit = name.split("-")
+                at_dir = os.path.join(debug, ".fingerprint", name) if old else os.path.join(debug, "build", crate, unit, "fingerprint")
+                os.makedirs(at_dir, exist_ok=True)
+                stamp = os.path.join(at_dir, "invoked.timestamp")
                 with open(stamp, "w"):
                     pass
                 if at:
@@ -115,7 +117,8 @@ class Said(unittest.TestCase):
             later = os.stat(os.path.join(d, "target", cache.RESTORED)).st_mtime + 5
             for name in ("syn-aaaa", "syn-bbbb", "serde-cccc"):
                 built(name, later)
-            self.assertIn("compiled 2 crates (3 builds of them)", self.run_cache(d, "report", "target").stderr)
+            built("libc-dddd", later, old=True)
+            self.assertIn("compiled 3 crates (4 builds of them)", self.run_cache(d, "report", "target").stderr)
 
 
 class Grow(unittest.TestCase):

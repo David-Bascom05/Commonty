@@ -1,0 +1,42 @@
+# commonty-projects-monty: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl IndexProvider for ProjectsMonty
+crate: impl MontyApp for ProjectsMonty
+crate: pub const PRIORITIES: &[&str]
+crate: pub const STATUSES: &[&str]
+crate: pub const VERSION: u32
+crate: pub fn manifest() -> Manifest
+crate: pub fn request_set() -> RequestSet
+crate: pub fn requests() -> Vec<(&'static str, Effect)>
+crate: pub mod data
+crate: pub struct ProjectsMonty
+crate: pub struct ProjectsMonty :: pub issues: Vec<Issue>
+crate: pub struct ProjectsMonty :: pub screen: Option<ProjectsScreen>
+crate: pub struct ProjectsMonty :: pub teams: Vec<Team>
+crate: pub use data::
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Issue
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Issue :: pub assignee: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Issue :: pub key: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Issue :: pub mine: bool
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Issue :: pub project: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Issue :: pub space: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Issue :: pub status: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Issue :: pub title: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Issue :: pub updated: u64
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ProjectsScreen
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ProjectsScreen :: pub filter: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ProjectsScreen :: pub issue: Option<Issue>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ProjectsScreen :: pub issue_description: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ProjectsScreen :: pub place: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ProjectsScreen :: pub selected: Vec<Issue>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ProjectsScreen :: pub team: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ProjectsScreen :: pub title: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ProjectsScreen :: pub view: Option<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct ProjectsScreen :: pub visible: Vec<Issue>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Team
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Team :: pub key: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Team :: pub name: String
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Team :: pub projects: Vec<String>
+crate::data: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Team :: pub space: String
+crate::data: impl ProjectsScreen
+crate::data: impl ProjectsScreen :: pub fn state(&self) -> AppState
+crate::data: pub fn items(teams: &[Team], issues: &[Issue], space: &str) -> Vec<IndexItem>

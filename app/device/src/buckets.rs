@@ -186,12 +186,22 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
     }))
 }
 
-/// The one server, started if it is not.
+/// The one server, started if it is not. Opened with its slot free: a lock
+/// takes the slot while holding the device's state, which opening reads.
 fn address<H: Holds>(held: &H, port: u16) -> Result<(Arc<Local>, std::net::SocketAddr), String> {
     let device = held.device();
-    let mut slot = device.s3.lock().unwrap_or_else(|p| p.into_inner());
+    let slot = || device.s3.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(up) = slot().as_ref() {
+        return Ok((up.local.clone(), up.running.address));
+    }
+    let sitting = device.sitting().ok_or("Commonty is locked")?;
+    let local = Arc::new(Local::open(Arc::new(Files(Own(held.clone()))), Box::new(Kept(held.clone())))?);
+    let mut slot = slot();
+    // a lock since then: nothing is served past it
+    if device.sitting() != Some(sitting) {
+        return Err("Commonty is locked".into());
+    }
     if slot.is_none() {
-        let local = Arc::new(Local::open(Arc::new(Files(Own(held.clone()))), Box::new(Kept(held.clone())))?);
         let running = local.serve(port)?;
         *slot = Some(Address { local, running });
     }

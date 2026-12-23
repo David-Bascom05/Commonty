@@ -4,6 +4,8 @@
 //! or a password's is made from what that way gives back, only while it is
 //! used. Each speaks for the account at the users service and opens its
 //! files at the boxes; revoking one cuts it off at both.
+mod add;
+pub use add::Offering;
 use crate::device::{now, Device};
 use crate::devkey::HeldKey;
 use crate::signin::{self, owner_key, read_bound, write_bound, Bound, Mailbox, Speak, Users};
@@ -23,7 +25,7 @@ use commonty_app_core::commands::{
 use commonty_storage::boxes::{DirStore, PieceStore, Scoped};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{
-    finish_join_in, join_mailbox_name, join_mailbox_name_for, join_with_way_at, request_join_in,
+    join_with_way_at,
     Access, Client,
 };
 use commonty_storage::keys::{DeviceKey, FileDeviceKey, KeySigner, Keys};
@@ -70,10 +72,8 @@ pub enum Pending {
         // a guest's link, not a member's invite: its key is the link's
         guest: bool,
     },
-    Joining {
-        name: String,
-        code: String,
-    },
+    Joining(Box<add::Waiting>),
+
 }
 
 /// the users log as this device checked it, kept so a restart never takes
@@ -87,21 +87,31 @@ const USERS_PENDING: &str = "users-pending.json";
 const ASK_AGAIN_FIRST: Duration = Duration::from_secs(2);
 const ASK_AGAIN_MOST: Duration = Duration::from_secs(5 * 60);
 
-fn read_pending_steps(dir: &Path) -> Vec<commonty_accounts_worker::wire::Signed> {
-    std::fs::read(dir.join(USERS_PENDING)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+// every file of `from` moved into `to`; the first error, after trying all
+fn move_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    let items = match std::fs::read_dir(from) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    std::fs::create_dir_all(to)?;
+    let mut all = Ok(());
+    for item in items {
+        let moved = item.and_then(|i| std::fs::rename(i.path(), to.join(i.file_name())));
+        all = all.and(moved);
+    }
+    all
+}
+
+type Steps = Vec<commonty_accounts_worker::wire::Signed>;
+
+fn read_pending_steps(dir: &Path) -> Result<Steps, String> {
+    let steps = commonty_storage::kept::read_twice(&dir.join(USERS_PENDING), |b| serde_json::from_slice::<Steps>(b).ok());
+    steps.map(Option::unwrap_or_default).map_err(|e| format!("what waits for the users service cannot be read: {e}"))
 }
 
 fn write_pending_steps(dir: &Path, all: &[commonty_accounts_worker::wire::Signed]) -> Result<(), String> {
-    let path = dir.join(USERS_PENDING);
-    if all.is_empty() {
-        return match std::fs::remove_file(&path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
-            _ => Ok(()),
-        };
-    }
-    let tmp = dir.join(format!("{USERS_PENDING}.tmp"));
-    std::fs::write(&tmp, serde_json::to_vec(all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    let bytes = serde_json::to_vec(all).map_err(|e| e.to_string())?;
+    commonty_storage::kept::write_twice(&dir.join(USERS_PENDING), &bytes).map_err(|e| e.to_string())
 }
 
 // The users log as boxes hold it: the first box that answers, its pages read
@@ -166,7 +176,7 @@ impl Device {
         let owner = owner_key(&self.cfg)?;
         let u = Arc::new(
             Users::new(Box::new(self.cfg.transport.clone()), owner, self.cfg.admins.clone())
-                .kept_at(self.dir.join(USERS_LOG_FILE)),
+                .kept_at(self.dir.join(USERS_LOG_FILE))?,
         );
         u.set_names_key(self.cfg.names_key);
         *slot = Some(u.clone());
@@ -248,14 +258,7 @@ impl Device {
                 }),
                 None,
             ),
-            Pending::Joining { name, code } => (
-                None,
-                Some(Joining {
-                    name: name.clone(),
-                    code: code.clone(),
-                    qr: signin::qr(code),
-                }),
-            ),
+            Pending::Joining(w) => (None, Some(w.view())),
             _ => (None, None),
         }
     }
@@ -286,8 +289,14 @@ impl Device {
     pub fn account_view(&self) -> Option<AccountView> {
         let b = self.bound().filter(|b| !b.joining)?;
         let account = b.key()?;
-        let st = self.last_known()?;
-        let i = rules::find(&st.signin, &account)?;
+        let st = self.last_known();
+        let told = st.as_ref().and_then(|st| Some((st, rules::find(&st.signin, &account)?)));
+        let Some((st, i)) = told else {
+            // a removed account is none; one the log here does not tell of
+            // (it is damaged, or cannot be read now) is still this device's
+            let removed = st.is_some_and(|st| commonty_accounts_core::log::is_removed(&st.names, &account));
+            return (!removed).then(|| self.account_by_itself(b));
+        };
         let me = self
             .with_client(|c| Ok(c.device_key().public()))
             .ok();
@@ -315,7 +324,7 @@ impl Device {
                 vouched: st.signin.accounts[i].vouched.contains(&w.key),
             })
             .collect();
-        let recovery_unfinished = self.recovery_unfinished(&st, &account);
+        let recovery_unfinished = self.recovery_unfinished(st, &account);
         Some(AccountView {
             username: st.username(&account).unwrap_or(b.username),
             recovery_unfinished,
@@ -387,6 +396,38 @@ impl Device {
                 }
             },
         })
+    }
+
+    // The account as this device and its storage know it, with no users log
+    // to go by: what only the log tells is left out, and asks for nothing
+    fn account_by_itself(&self, b: Bound) -> AccountView {
+        let ways = self.with_client(|c| {
+            let me = c.device_key().public();
+            Ok(c.account()
+                .devices()
+                .iter()
+                .map(|m| WayView { key: hex::encode(m.sign), kind: "device".into(), name: m.name.clone(), this_device: m.sign == me, vouched: false })
+                .collect())
+        });
+        AccountView {
+            username: b.username,
+            ways: ways.unwrap_or_default(),
+            reminder: false,
+            admin: false,
+            recovery_unfinished: false,
+            recovery_used_elsewhere: self.with_client(|c| Ok(c.stripped)).unwrap_or(false),
+            removals: Vec::new(),
+            vouched: false,
+            device_changes_left: self
+                .with_client(|c| Ok(commonty_storage::account::DEVICE_RUN.saturating_sub(c.account().device_run()) as u64))
+                .unwrap_or(commonty_storage::account::DEVICE_RUN as u64),
+            checkpoint_due: false,
+            old_boxes: Vec::new(),
+            recovery_check_due: false,
+            root_ask: None,
+            closed: None,
+            kind: None,
+        }
     }
 
     /// What an admin does for the fleet: the members as the checked log
@@ -636,9 +677,8 @@ impl Device {
     /// waits to be sent
     pub fn send_root_step(&self) -> Result<(), String> {
         let path = self.dir.join(ROOT_STEP);
-        let Ok(bytes) = std::fs::read(&path) else {
-            return Ok(());
-        };
+        let kept = commonty_storage::kept::read(&path).map_err(|e| format!("the replacement of the recovery key cannot be read now: {e}"))?;
+        let Some(bytes) = kept else { return Ok(()) };
         // a step not taken within a day is dropped: nothing changed, and a
         // replacement the owner may have given up on never lands later
         let age = std::fs::metadata(&path)
@@ -650,13 +690,12 @@ impl Device {
             let _ = std::fs::remove_file(&path);
             return Err("the saved replacement was not taken within a day: start again".into());
         }
-        let Ok(step) = serde_json::from_slice::<commonty_accounts_worker::wire::Signed>(&bytes) else {
-            let _ = std::fs::remove_file(&path);
-            return Ok(());
-        };
-        let Some(new) = step.root.as_deref().and_then(|h| hex_key(h).ok()) else {
-            let _ = std::fs::remove_file(&path);
-            return Ok(());
+        let read = serde_json::from_slice::<commonty_accounts_worker::wire::Signed>(&bytes).ok();
+        let read = read.and_then(|s| Some((hex_key(s.root.as_deref()?).ok()?, s)));
+        let Some((new, step)) = read else {
+            // the boxes have the new key already: the owner has to know
+            commonty_storage::kept::set_aside(&path, &bytes).and_then(|_| std::fs::remove_file(&path)).map_err(|e| e.to_string())?;
+            return Err("the replacement of your recovery key was damaged on this device before the users service had it: replace the key again".into());
         };
         // taken already (a stop after sending, before this file went)
         let account = self.bound().and_then(|b| b.key());
@@ -714,17 +753,23 @@ impl Device {
     /// service (a revoke there locks it too), and a sign-in recorded at most
     /// once a day. Not reaching the service is not an error
     pub fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String> {
+        self.judge_standing(key).map(|_| ())
+    }
+
+    /// `check_standing`, and whether this device was judged at all: false
+    /// when there was no log to judge it by
+    fn judge_standing(&self, key: &dyn KeySigner) -> Result<bool, String> {
         let Some(b) = self.bound().filter(|b| !b.joining) else {
-            return Ok(());
+            return Ok(true);
         };
         let Some(account) = b.key() else {
-            return Ok(());
+            return Ok(true);
         };
         let st = match self.fresh_state() {
             Ok(st) => st,
             Err(e) => {
                 eprintln!("the users service: {e}");
-                return Ok(());
+                return Ok(false);
             }
         };
         if commonty_accounts_core::log::is_removed(&st.names, &account) {
@@ -747,7 +792,7 @@ impl Device {
                 eprintln!("signed in today, not recorded: {e}");
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// How many reads the users service has answered: taken before an
@@ -756,9 +801,11 @@ impl Device {
         self.users().map(|u| u.answered()).unwrap_or(0)
     }
 
-    /// Behind an unlock: the users service asked again, after a wait that
-    /// doubles, until it has answered since `before` or this sitting ends. A
-    /// device it then says was removed locks. True once it answered, when the
+    /// Behind an unlock: this device asked about again, after a wait that
+    /// doubles, until the users service has answered since `before` or this
+    /// sitting ends. Another read's answer is not one about this device: it
+    /// is judged here before the asking ends. A device then found removed
+    /// locks. True once it answered, when the
     /// window is to read the account again
     pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool {
         if self.bound().is_none_or(|b| b.joining) {
@@ -773,17 +820,16 @@ impl Device {
             if self.session() != Some(sitting) {
                 return false;
             }
-            // the unlock's own question, or a sync's, answered meanwhile
-            if self.users_answered() > before {
-                return true;
-            }
             if let Ok(key) = self.with_client(|c| Ok(c.device_key())) {
-                if let Err(e) = self.check_standing(key.as_ref()) {
-                    eprintln!("{e}");
-                    self.lock(Why::Asked);
-                    return false;
-                }
-                if self.users_answered() > before {
+                let judged = match self.judge_standing(key.as_ref()) {
+                    Ok(judged) => judged,
+                    Err(e) => {
+                        eprintln!("{e}");
+                        self.lock(Why::Asked);
+                        return false;
+                    }
+                };
+                if judged && self.users_answered() > before {
                     self.content_allowed_again();
                     return true;
                 }
@@ -861,7 +907,7 @@ impl Device {
             | SignIn::SecurityKey { name, .. }
             | SignIn::NativePasskey { name, .. }
             | SignIn::Password { name, .. } => Some(name),
-            SignIn::Poll { .. } => None,
+            SignIn::Poll { .. } | SignIn::Add { .. } | SignIn::Stop => None,
             _ => return Err("this device is already signed in".into()),
         };
         if self.inner().lock.is_unlocked() {
@@ -878,7 +924,9 @@ impl Device {
             | SignIn::SecurityKey { pin, .. }
             | SignIn::NativePasskey { pin, .. }
             | SignIn::Password { pin, .. } => (pin.clone(), false),
+            SignIn::Add { pin, .. } => (pin.clone(), false),
             SignIn::Poll { pin } => (pin.clone(), true),
+            SignIn::Stop => (None, true),
             _ => (None, false),
         };
         if poll {
@@ -896,7 +944,9 @@ impl Device {
         }
         let step = match way {
             SignIn::Join { name, pin } => self.join(name, pin),
+            SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
+            SignIn::Stop => self.stop_joining(),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
@@ -938,27 +988,29 @@ impl Device {
     // signed in on the new key and storage: they take the old ones' place
     fn again_taken(&self, p: &Option<Zeroizing<String>>, mut step: Step) -> Result<Step, String> {
         use std::sync::atomic::Ordering;
-        let old_key = std::fs::read_to_string(self.dir.join(crate::device::DEVICE_PUBLIC))
-            .ok()
-            .and_then(|h| hex_key(h.trim()).ok());
+        // read before anything changes: without it the old key would stay
+        let old_key = commonty_storage::kept::read(&self.dir.join(crate::device::DEVICE_PUBLIC))
+            .map_err(|e| format!("this device's old key cannot be read now: {e}"))?
+            .and_then(|h| hex_key(String::from_utf8_lossy(&h).trim()).ok());
         // the new storage's client goes; the device is opened again from
         // where it will live, under the new key
         self.lock(commonty_app_core::lock::Why::Asked);
         crate::devkey::promote(self.store.as_ref(), pin(p))?;
         self.again.store(false, Ordering::SeqCst);
+        if let Err(e) = crate::trust::begin_again(&self.dir) {
+            eprintln!("what this device remembers of others was left as it is: {e}");
+        }
         let live = self.dir.join(crate::device::STORAGE);
         let staged = self.dir.join(crate::device::AGAIN);
         let old = staged.join("old");
         std::fs::rename(&live, &old).map_err(|e| e.to_string())?;
         std::fs::rename(staged.join(crate::device::STORAGE), &live).map_err(|e| e.to_string())?;
-        // saved while locked: sealed to the account, not the old key, so the
-        // new storage takes it in at the unlock
-        if let Ok(items) = std::fs::read_dir(old.join(commonty_storage::inbox::INBOX)) {
-            let to = live.join(commonty_storage::inbox::INBOX);
-            let _ = std::fs::create_dir_all(&to);
-            for item in items.flatten() {
-                let _ = std::fs::rename(item.path(), to.join(item.file_name()));
-            }
+        // saved while locked, and the apps' saves still waiting (saves.rs):
+        // sealed to the account, not the old key, so the new storage takes
+        // them in at the unlock
+        let mut moved = Ok(());
+        for folder in [commonty_storage::inbox::INBOX, commonty_storage::inbox::INBOX_HELD, crate::saves::FOLDER] {
+            moved = move_all(&old.join(folder), &live.join(folder)).and(moved);
         }
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
         // what an unlock does behind Home: the boxes reached, a sync
@@ -980,7 +1032,16 @@ impl Device {
                 step.pending = Some(format!("Remove this device's old key in Settings, Devices ({e})."));
             }
         }
-        let _ = std::fs::remove_dir_all(&staged);
+        match moved {
+            Ok(()) => {
+                let _ = std::fs::remove_dir_all(&staged);
+            }
+            // the only copy of what was saved while locked is in there
+            Err(e) => {
+                eprintln!("saves made while locked stay in {}: {e}", old.display());
+                step.pending.get_or_insert_with(|| "Some files saved while locked could not be taken over. They are still on this device.".into());
+            }
+        }
         Ok(step)
     }
 
@@ -1009,16 +1070,17 @@ impl Device {
         // a sync never holds the client long for uploads: the uploader
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(crate::device::FLUSH_BUDGET);
-        // Photos' and Movies' (hooks.rs)
-        crate::hooks::keep_keys(&self.dir, &client, inner.lock.epoch());
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
         let epoch = inner.lock.epoch();
+        self.begin_sitting(epoch);
         drop(inner);
         // the sitting known at once: reads that never wait go by it
         let _ = self.session();
+        // Photos' and Movies' (hooks.rs)
+        crate::hooks::keep_keys(self);
         let _ = self.fresh_state();
         self.net.start_transport(&transport, &self.cfg.transport_relays, epoch);
         Ok(())
@@ -1068,13 +1130,16 @@ impl Device {
     /// Users Worker steps signed while it was out of reach, sent at every
     /// unlock and sync until it takes them (or refuses them for good)
     fn queue_users_step(&self, s: commonty_accounts_worker::wire::Signed) -> Result<(), String> {
-        let mut all = read_pending_steps(&self.dir);
+        let mut all = read_pending_steps(&self.dir)?;
         all.push(s);
         write_pending_steps(&self.dir, &all)
     }
 
     pub fn send_users_pending(&self) {
-        let all = read_pending_steps(&self.dir);
+        let all = match read_pending_steps(&self.dir) {
+            Ok(all) => all,
+            Err(e) => return eprintln!("{e}"),
+        };
         if all.is_empty() {
             return;
         }
@@ -1163,7 +1228,9 @@ impl Device {
             SignIn::Create { pin, check } => self.create(pin, check),
             SignIn::Guest { display, pin } => self.guest_create(display, pin),
             SignIn::Join { name, pin } => self.join(name, pin),
+            SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
+            SignIn::Stop => self.stop_joining(),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
@@ -1282,13 +1349,13 @@ impl Device {
         let device = Arc::new(device);
         // the keys made by an earlier try, with this root
         let earlier = if dir.join("account").exists() {
-            Client::open_with(&dir, device.clone()).ok().filter(|c| c.account().root() == root.owner())
+            Client::open_with(&dir, device.clone(), self.cfg.fleet()).ok().filter(|c| c.account().root() == root.owner())
         } else {
             None
         };
         let client = match earlier {
             Some(c) => c,
-            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device).map_err(|e| e.to_string())?,
+            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device, self.cfg.fleet()).map_err(|e| e.to_string())?,
         };
         self.signed_in(
             client,
@@ -1379,98 +1446,17 @@ impl Device {
         let dir = self.signin_dir();
         let device = Arc::new(device);
         let earlier = if dir.join("account").exists() {
-            Client::open_with(&dir, device.clone()).ok().filter(|c| c.account().root() == root.owner())
+            Client::open_with(&dir, device.clone(), self.cfg.fleet()).ok().filter(|c| c.account().root() == root.owner())
         } else {
             None
         };
         let client = match earlier {
             Some(c) => c,
-            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device).map_err(|e| e.to_string())?,
+            None => Client::init_keys_with(&dir, &signin::device_name(), &root, device, self.cfg.fleet()).map_err(|e| e.to_string())?,
         };
         self.signed_in(client, Bound { username: name, account: hex::encode(account), joining: false, guest: true }, transport)?;
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
         Ok(Step { done: true, ..Step::default() })
-    }
-
-    // a new device of an account: its request in the mailbox, a code to show
-    fn join(&self, name: &str, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
-        let users = self.users()?;
-        let device = Arc::new(self.device_key(p)?);
-        let st = self.state_for_sign_in(device.clone())?;
-        let account = st
-            .member_named(name)
-            .ok_or("there is no account by that name")?;
-        let mailbox = self.mailbox(users.clone(), device.clone());
-        let dir = self.signin_dir();
-        let code = request_join_in(&dir, &signin::device_name(), device.as_ref(), &mailbox)
-            .map_err(|e| e.to_string())?;
-        // this device's co-signature, for the approving device to send
-        let w = Way {
-            key: device.public(),
-            kind: DEVICE,
-        };
-        let jname = join_mailbox_name(&dir).map_err(|e| e.to_string())?;
-        let proof = device.sign(&way_bytes(&users.owner(), &account, &w));
-        mailbox
-            .put(&format!("{jname}.way"), &proof)
-            .map_err(|e| e.to_string())?;
-        self.keep_bound(
-            &Bound {
-                username: name.to_string(),
-                account: hex::encode(account),
-                joining: true,
-                guest: false,
-            },
-        )?;
-        *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::Joining {
-            name: name.to_string(),
-            code: code.clone(),
-        };
-        Ok(Step {
-            joining: Some(Joining {
-                name: name.to_string(),
-                qr: signin::qr(&code),
-                code,
-            }),
-            ..Step::default()
-        })
-    }
-
-    // whether a device already in approved it: if so, signed in
-    fn poll(&self, p: &Option<Zeroizing<String>>) -> Result<Step, String> {
-        let again = self.again.load(std::sync::atomic::Ordering::SeqCst);
-        let b = self.bound().filter(|b| b.joining || again).ok_or("this device is not joining")?;
-        let users = self.users()?;
-        let device = Arc::new(self.device_key(p)?);
-        let transport = device.transport_secret();
-        let mailbox = self.mailbox(users, device.clone());
-        let connect = |r: &BoxRec, a: Access| reach(r, &a);
-        match finish_join_in(&self.signin_dir(), device, &mailbox, &connect) {
-            Ok((client, fingerprint)) => {
-                self.signed_in(
-                    client,
-                    Bound {
-                        joining: false,
-                        ..b
-                    },
-                    transport,
-                )?;
-                *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Pending::None;
-                Ok(Step {
-                    done: true,
-                    fingerprint: Some(fingerprint),
-                    ..Step::default()
-                })
-            }
-            Err(commonty_storage::Error::Refused(_)) => {
-                let (_, joining) = self.pending_view();
-                Ok(Step {
-                    joining,
-                    ..Step::default()
-                })
-            }
-            Err(e) => Err(e.to_string()),
-        }
     }
 
     // everything lost but the recovery key
@@ -1492,7 +1478,7 @@ impl Device {
         let transport = device.transport_secret();
         let dir = self.signin_dir();
         let mut client =
-            Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage)
+            Client::create_with_for(&dir, &signin::device_name(), root.clone(), device.clone(), storage, self.cfg.fleet())
                 .map_err(|e| e.to_string())?;
         // each box kept by its own record (how it is reached), not as a
         // store in memory: the feed and the private networks follow boxes
@@ -1687,31 +1673,12 @@ impl Device {
         let users = self.users()?;
         let me: Arc<dyn DeviceKey> = self.with_client(|c| Ok(c.device_key()))?;
         let step = match m {
-            Manage::Approve { code } => {
-                let mailbox: Arc<dyn PieceStore> = Arc::new(self.mailbox(users.clone(), me.clone()));
-                let jname = join_mailbox_name_for(code).map_err(|e| e.to_string())?;
-                let proof = mailbox
-                    .get(&format!("{jname}.way"))
-                    .map_err(|_| "no device is waiting with that code")?;
-                let approved = self.with_client_mut(|c| {
-                    c.approve_in(code, Some(mailbox.clone())).map_err(|e| e.to_string())
-                })?;
-                // the users Worker's step: sent now, or with it out of reach
-                // kept here and sent once it is back
-                let w = Way { key: approved.sign, kind: DEVICE };
-                let st = self.fresh_state()?;
-                let step = users.add_way_proven_signed(&st, &account, &Speak(me.as_ref()), w, hex::encode(proof));
-                match users.send_signed(&step) {
-                    Ok(()) => {}
-                    Err(e) if Users::unreachable(&e) => self.queue_users_step(step)?,
-                    Err(e) => return Err(format!("{} can open the files, but the users service did not take it: {e}", approved.name)),
-                }
-                Step {
-                    fingerprint: Some(approved.fingerprint),
-                    done: true,
-                    ..Step::default()
-                }
-            }
+            Manage::Approve { code } => self.let_in(&users, &account, &me, code, None)?,
+            Manage::Offer => self.offer(&users, &account, &b.username, &me)?,
+            Manage::Read { code } => self.read_code(&users, &b.username, &me, code)?,
+            Manage::Watch => self.watch(&users, &me)?,
+            Manage::Allow => self.allow(&users, &account, &me)?,
+            Manage::Deny => self.deny(&users, &me),
             Manage::Revoke { key, pin } => {
                 self.ask_again(pin)?;
                 let key = hex_key(key)?;
@@ -2160,6 +2127,19 @@ impl Device {
             fn free(&self) -> std::io::Result<u64> {
                 self.0.free()
             }
+            fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+                commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+            }
+            fn space(&self) -> std::io::Result<(u64, u64)> {
+                self.free().map(|f| (f, 0))
+            }
+            fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+                Ok(vec![])
+            }
+            fn takes_checkpoints(&self) -> std::io::Result<bool> {
+                Ok(true)
+            }
+            commonty_storage::no_retention!();
         }
         let hold = commonty_mail_box::HttpHold::new(self.cfg.mail_url.as_deref().unwrap(), box_key);
         let store = Space(DirStore::open(dir).unwrap(), format!("o/{}/", hex::encode(owner)));

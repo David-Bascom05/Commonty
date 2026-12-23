@@ -185,7 +185,10 @@ export function build(out, rel, { root = ROOT } = {}) {
   };
   const css = asset("site.css", readFileSync(join(HERE, "static", "site.css")));
   const js = asset("site.js", readFileSync(join(HERE, "static", "site.js")));
+  // made by app/logo/generate.py
   const icon = asset("icon.svg", readFileSync(join(HERE, "static", "icon.svg")));
+  const touch = asset("apple-touch-icon.png", readFileSync(join(HERE, "static", "apple-touch-icon.png")));
+  const social = asset("social.png", readFileSync(join(HERE, "static", "social.png")));
   // fonts keep their names: the stylesheet asks for them by name
   const fonts = join(root, "app", "web", "fonts");
   for (const f of ["PublicSans.woff2", "IBMPlexMono-Medium.woff2", "IBMPlexMono-SemiBold.woff2", "OFL.txt"]) {
@@ -194,7 +197,7 @@ export function build(out, rel, { root = ROOT } = {}) {
 
   const r = releaseValues(rel);
   const releaseJson = JSON.stringify(rel).replace(/</g, "\\u003c");
-  const base = { ...r, css, js, icon, width: "", releaseJson };
+  const base = { ...r, css, js, icon, touch, social, width: "", releaseJson };
   const files = {};
   const page = (path, template, values) => {
     const html = render(pages[template], { ...base, ...values, path }, partials, logos);
@@ -207,6 +210,9 @@ export function build(out, rel, { root = ROOT } = {}) {
   page("/box/", "box", { title: "Run a box · Commonty", description: "Turn a spare computer into a box for your Commonty.", theme: "#070D18", width: "w1180" });
   page("/privacy/", "privacy", { title: "Privacy · Commonty", description: "What nobody but you can read, and the few things that can be seen.", theme: "#070D18", width: "w1100" });
   page("/404", "404", { title: "Not found · Commonty", description: "This page doesn't exist.", theme: "#070D18" });
+
+  // where a signed-in device's QR code leads when the app did not open it
+  page("/add/", "add", { title: "Add a device · Commonty", description: "Add this device to your Commonty.", theme: "#070D18" });
 
   // the policy
   const policySrc = readFileSync(join(root, "docs", "policies", "privacy.md"), "utf8");
@@ -257,6 +263,12 @@ export function build(out, rel, { root = ROOT } = {}) {
     writeFileSync(join(out, file), html);
   }
   writeFileSync(join(out, "docs", "search.json"), JSON.stringify(index));
+  // which Android app opens commonty.org/add links: the one the passkeys'
+  // host names, for links only
+  const links = JSON.parse(readFileSync(join(root, "app", "android", "assetlinks.json"), "utf8"))
+    .map((l) => ({ ...l, relation: ["delegate_permission/common.handle_all_urls"] }));
+  mkdirSync(join(out, ".well-known"), { recursive: true });
+  writeFileSync(join(out, ".well-known", "assetlinks.json"), JSON.stringify(links));
     writeFileSync(join(out, "_headers"), headersFile());
   writeFileSync(join(out, "_redirects"), `/docs/ /docs/${ordered[0].slug}/ 302\n/docs /docs/${ordered[0].slug}/ 302\n`);
   // what the next deploy reads as its floor: never an older release

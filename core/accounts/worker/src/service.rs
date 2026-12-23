@@ -684,6 +684,8 @@ pub struct Service {
     pub(crate) guestbook: crate::guestbook::Book,
     // sign-in attempts per account and source, in memory only (limits.rs)
     limits: crate::limits::Limits,
+    // allowance tokens (allowance.rs)
+    pub(crate) allowance: crate::allowance::Allowance,
     // closed accounts whose expiry the rules refused (never expected): not
     // asked again until a restart, so the alarm does not ring for them
     stuck: std::collections::BTreeSet<Key>,
@@ -748,6 +750,7 @@ impl Service {
             ordered: crate::ordered::Ordered::default(),
             guestbook: crate::guestbook::Book::default(),
             limits: Default::default(),
+            allowance: Default::default(),
             stuck: Default::default(),
             source: None,
         }
@@ -871,6 +874,7 @@ impl Service {
         self.visibility.supply(key, value.clone());
         self.ordered.supply(key, value.clone());
         self.guestbook.supply(key, value.clone());
+        self.allowance.supply(key, value.clone());
         self.access.supply(key, value);
     }
 
@@ -881,6 +885,10 @@ impl Service {
 
     // the keys under a prefix an answer asked to list
     pub fn supply_list(&mut self, prefix: &str, keys: Vec<String>) {
+        if prefix == crate::allowance::SPENT {
+            self.allowance.supply_list(prefix, keys);
+            return;
+        }
         self.access.listed = Some((prefix.to_string(), keys));
     }
 
@@ -2446,6 +2454,9 @@ impl Service {
             "git/number" if post => self.git_number(body, now),
             "ordered" if post => self.order_list(body, now),
             "ordered/read" if post => self.read_list(body, now),
+            "allowance/key" if method == "GET" => self.allowance_key(query, now),
+            "allowance/issue" if post => self.allowance_issue(body, now, rng),
+            "allowance/check" if post => self.allowance_check(body, now),
             "git/visibility" if post => self.git_visibility(body, now),
             "guests" if post => self.guests_step(body, now),
             "guests/read" if post => self.guests_read(body, now),

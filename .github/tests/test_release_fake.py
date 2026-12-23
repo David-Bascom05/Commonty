@@ -44,8 +44,16 @@ class Fake(unittest.TestCase):
         self.assertEqual(files, set(constant(".github/release/gate.py", "FLOOR")))
         self.assertLessEqual(rust("FLOOR_CHECKS") | set(constant(".github/release/gate.py", "FLOOR_CHECKS")), jobs)
         must = re.search(r"pub const MUST_RUN: [^=]+= &\[(.*?)\];", checks, re.S).group(1)
-        for wf, names in re.findall(r'"\.github/workflows/([a-z]+)\.yml", &\[([^\]]*)\]', must):
-            self.assertLessEqual(set(re.findall(r'"([^"]+)"', names)), set(fake[wf]))
+        rust_must = {wf: re.findall(r'"([^"]+)"', names)
+                     for wf, names in re.findall(r'"\.github/workflows/([a-z]+)\.yml", &\[([^\]]*)\]', must)}
+        # both gates ask the same jobs to have run
+        self.assertEqual(rust_must, {p.rsplit("/", 1)[-1][:-4]: v
+                                     for p, v in constant(".github/release/gate.py", "MUST_RUN").items()})
+        for wf, names in rust_must.items():
+            for name in names:
+                # "<id> (*)": any job of that matrix
+                known = [j for j in fake[wf] if j == name or (name.endswith(" (*)") and j.startswith(name[:-2]))]
+                self.assertTrue(known, f"{wf}: {name}")
 
 
 if __name__ == "__main__":

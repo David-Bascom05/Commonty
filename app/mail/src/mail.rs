@@ -19,6 +19,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
 use commonty_app_core::commands::{Alias, Mail, MailEntry, MailFilter, MailList, MailMessage};
@@ -231,8 +232,8 @@ pub trait MailExt {
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String>;
     fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>;
     fn mail_link(&self, id: &str, index: usize) -> Result<String, String>;
-    fn load_seen_keys(&self, users: &commonty_app_device::signin::Users);
-    fn save_seen_keys(&self, users: &commonty_app_device::signin::Users);
+    fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
+    fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
 }
 
 impl MailExt for Device {
@@ -343,6 +344,7 @@ impl MailExt for Device {
             // an unreadable filter is left alone; mail comes in unfiltered
             let filter = filter_of(c).unwrap_or_default();
             let mut taken = Vec::new();
+            let mut new = 0;
             for b in c.cat.boxes.clone() {
                 let Some(store) = c.store(b.place).cloned() else {
                     continue;
@@ -378,6 +380,7 @@ impl MailExt for Device {
                         _ => None,
                     };
                     keep(c, &mut index, &filter, &opened, username.as_deref(), &account)?;
+                    new += 1;
                     taken.push((store.clone(), name));
                 }
             }
@@ -393,13 +396,19 @@ impl MailExt for Device {
             };
             lists::write_index(c, &read, &index)?;
             c.save().map_err(|e| e.to_string())?;
-            // A local catalogue save is not a protected handoff. The app's
-            // uploader may still be working; keep every raw queue copy until
-            // data, catalogue and encrypted keys have durable admission.
-            c.flush().map_err(|e| e.to_string())?;
-            let protection=c.commit_recovery().map_err(|e|format!("mail recovery handoff pending: {e}"))?;
-            if protection.established && !protection.current_protected {
-                return Err("mail recovery handoff is pending protected placement".into());
+            // The message is kept and shown from here on. What happens to the
+            // copies waiting for it (the mail service's and the boxes' queue)
+            // is another matter: acknowledging lets the service drop its own,
+            // so it waits until the boxes hold the message and the inbox as
+            // safely as the account's other files (holds_safely). Until then
+            // they are kept and this is tried again at the next look
+            let published = match c.sync() {
+                Ok(r) => r.published > 0 && !r.more,
+                Err(e) => { eprintln!("mail taken in, not yet on the boxes: {e}"); false }
+            };
+            if let Err(e) = c.commit_recovery() { eprintln!("mail taken in, protection pending: {e}"); }
+            if !published || !c.holds_safely() {
+                return Ok(new);
             }
             let hold=self.mail_hold(c.device_key())?;
             let mut acknowledged=std::collections::BTreeSet::new();
@@ -414,7 +423,7 @@ impl MailExt for Device {
                 }
                 let _ = store.delete(name);
             }
-            Ok(taken.len())
+            Ok(new)
         })
     }
 
@@ -428,6 +437,8 @@ impl MailExt for Device {
                 let (list, behind) = listed(self, filter)?;
                 let protection_warning = if behind {
                     Some("Showing your mail as this device last had it.".into())
+                } else if !commonty_storage::protection::ON {
+                    None
                 } else if protection.established && !protection.current_protected {
                     Some(PENDING.into())
                 } else if !protection.established {
@@ -648,9 +659,9 @@ impl MailExt for Device {
                 return Ok(Sent::AliasOf(who));
             }
         }
-        self.load_seen_keys(&users);
+        self.load_seen_keys(&users)?;
         let verified = users.verified_mail_key(&st, &to_account);
-        self.save_seen_keys(&users);
+        self.save_seen_keys(&users)?;
         let (gen, recipient) = verified?;
         if !found["mail"].is_null() && found["mail"]["key"].as_str() != Some(hex::encode(recipient).as_str()) {
             return Err("the mail service holds another key for that member: not sent".into());
@@ -813,24 +824,18 @@ impl MailExt for Device {
     }
 
     // the newest member mail keys seen, kept in the app's data folder
-    fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) {
-        let Ok(b) = std::fs::read(self.dir.join("mail-keys-seen.json")) else {
-            return;
-        };
-        let v: Vec<(String, u64, u64)> = serde_json::from_slice(&b).unwrap_or_default();
-        let seen: Vec<(Key, u64, u64)> = v
-            .into_iter()
-            .filter_map(|(k, s, g)| commonty_accounts::users::hex32(&k).ok().map(|k| (k, s, g)))
-            .collect();
-        users.remember_mail_keys(&seen);
+    fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String> {
+        let row = |(k, s, g): (String, u64, u64)| Some((commonty_accounts::users::hex32(&k).ok()?, s, g));
+        users.remember_mail_keys(&trust::read(&self.dir, trust::MAIL_KEYS, row)?);
+        Ok(())
     }
 
-    fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) {
+    fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String> {
         let v: Vec<(String, u64, u64)> = users
             .mail_keys_seen()
             .into_iter()
             .map(|(k, s, g)| (hex::encode(k), s, g))
             .collect();
-        let _ = std::fs::write(self.dir.join("mail-keys-seen.json"), serde_json::to_vec(&v).unwrap_or_default());
+        trust::write(&self.dir, trust::MAIL_KEYS, &v)
     }
 }

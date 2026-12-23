@@ -1,0 +1,24 @@
+# commonty-monty-w9: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl MontyApp for W9App
+crate: impl W9App
+crate: impl W9App :: pub fn new(m: Manifest) -> W9App
+crate: impl W9App :: pub fn with_state(mut self, s: AppState) -> W9App
+crate: pub const PENDING_SCREENS: &[&str]
+crate: pub fn all() -> Vec<W9App>
+crate: pub fn backups() -> Manifest
+crate: pub fn computers() -> Manifest
+crate: pub fn devices() -> Manifest
+crate: pub fn games() -> Manifest
+crate: pub fn home() -> Manifest
+crate: pub fn home_state(place: &str, apps_off: &[&str]) -> AppState
+crate: pub fn network() -> Manifest
+crate: pub fn requests() -> RequestSet
+crate: pub fn settings() -> Manifest
+crate: pub fn settings_state(place: &str, apps_off: &[&str]) -> AppState
+crate: pub fn settings_tab(place: &str) -> Option<&'static str>
+crate: pub fn window_screen(route: &str) -> String
+crate: pub mod phrases
+crate: pub struct W9App(pub Manifest, pub Option<AppState>)
+crate::phrases: pub const NO_CASE_YET: &[&str]
+crate::phrases: pub const PHRASES: &[(&str, &[&str])]
+crate::phrases: pub fn eval_jsonl() -> String

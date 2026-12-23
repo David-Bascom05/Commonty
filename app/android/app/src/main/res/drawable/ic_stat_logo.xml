@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- made by app/logo/generate.py from app/logo/logo.svg: do not edit -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:scaleX="1.1111"
+        android:scaleY="1.1111"
+        android:translateX="-8"
+        android:translateY="-9.9444">
+        <path
+            android:pathData="M11 23c0-5 3-9 7-9s7 4 7 9"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="4" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M15,24.5a3,3 0 1,0 6,0a3,3 0 1,0 -6,0z" />
+    </group>
+</vector>

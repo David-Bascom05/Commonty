@@ -33,6 +33,7 @@ fn push(actor: u8, rung: Rung) -> Push {
 
 fn pr(author: u8, approvals: Vec<(u8, Rung, bool)>) -> Pull {
     Pull {
+        queued: false,
         author: key(author),
         last_pusher: key(author),
         approvals: approvals.into_iter().map(|(w, r, c)| Approval { who: key(w), rung: r, current: c }).collect(),
@@ -79,7 +80,7 @@ fn rulesets_read_back() {
             Rule::PullRequest { approvals: 2, dismiss_stale: true, code_owners: true, last_push: true, resolved: false, methods: 3 },
             Rule::Checks { names: vec![b"test".to_vec()], strict: true, elsewhere: true },
             Rule::Deployments { envs: vec![b"staging".to_vec()] },
-            Rule::MergeQueue,
+            Rule::MergeQueue { depth: 3 },
             Rule::Workflows { paths: vec![b".commonty/workflows/ci.yml".to_vec()] },
             Rule::Message(Pattern { op: Op::StartsWith, negate: false, text: b"[".to_vec() }),
             Rule::AuthorEmail(Pattern { op: Op::EndsWith, negate: false, text: b"@example.com".to_vec() }),

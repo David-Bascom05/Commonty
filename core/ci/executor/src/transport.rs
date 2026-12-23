@@ -114,6 +114,9 @@ pub struct PublicJob {
     pub revision: String,
     pub workflow: String,
     pub job_name: String,
+    /// the matrix leg's name, when not the job's id
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub event: String,
     /// `owner/name`, from the signed context
     pub repository: Option<String>,
@@ -200,10 +203,12 @@ pub fn stage(config: &Config, ciphertext: &[u8], now: u64) -> Result<Staged, Str
         &config.runtime.join("inbox").join(format!("{id}.json")),
         &bytes,
     )?;
-    let public = (!input.private).then(|| PublicJob {
+    // what the box's check must name, of a private job too
+    let public = Some(PublicJob {
         revision: input.revision.clone(),
         workflow: input.workflow.clone(),
         job_name: input.job_name.clone(),
+        name: input.resolved.as_ref().map(|r| r.name.clone()).filter(|n| !n.is_empty()),
         event: input.event.clone(),
         repository: input.context.as_ref().and_then(|c| c.github["repository"].as_str().map(str::to_string)),
     });
@@ -446,3 +451,21 @@ pub fn staged_owner(config: &Config, id: &str) -> Option<String> {
     let (record, _) = paths(config, id).ok()?;
     adapter::read_json::<Record>(&record).ok()?.owner_key
 }
+/// Kept back for the host's own services and caches
+const HOST_MEMORY: u64 = 4 << 30;
+const JOBS_AT_ONCE: u32 = 4;
+
+/// What the box gives all its jobs together: its cores, and its memory
+/// (`MemTotal` of `meminfo`) less the host's part; one job when unknown
+pub fn capacity(cores: u64, meminfo: &str, jobs: Option<u32>) -> commonty_ci_workflow::images::Capacity {
+    let total = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:")?.trim().strip_suffix("kB")?.trim().parse::<u64>().ok())
+        .map_or(0, |k| k.saturating_mul(1024));
+    commonty_ci_workflow::images::Capacity {
+        cpu_millis: cores.saturating_mul(1000),
+        memory_bytes: total.saturating_sub(HOST_MEMORY),
+        jobs: jobs.unwrap_or(JOBS_AT_ONCE).max(1),
+    }
+}
+
