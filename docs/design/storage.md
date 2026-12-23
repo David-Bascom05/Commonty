@@ -1170,6 +1170,18 @@ sync). Three rules, each a test:
    asked of the boxes nearest first, one at a time, stopping once a read
    succeeds.
 
+   A box that vanishes without a word costs a read about a second, not the
+   transport's timeouts. A read is first asked in a hurry: a box from which
+   nothing at all arrives for a second, an acknowledgement included, is gone
+   around (another piece, the range rebuilt from k others) and left out of
+   hurried reads for 10 s, twice as long each time, at most 5 minutes. A slow
+   transfer is not silence. If the read cannot be served without it, it is
+   then waited for as before, so no read fails sooner than it did. Before
+   this (2026-12-23) each such read waited 40 s, the first 60 s
+   (`a_read_does_not_wait_for_a_box_that_vanished`,
+   `a_silent_box_is_gone_around_and_waited_for_only_when_needed`). Not for a
+   box reached only by the plain network route.
+
 What still asks every reachable box, and why: the sync (each device's
 catalog may be newest on any box, and this device's catalog is told to all
 of them so any one can be lost), uploads and repair (pieces go to distinct

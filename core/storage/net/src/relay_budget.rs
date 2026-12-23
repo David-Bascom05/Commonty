@@ -16,11 +16,22 @@
 //! - A refusal here costs nothing: no request leaves, and the caller sees a
 //!   `WouldBlock` error it treats as the box being out of reach for now.
 //!
-//! Counts are in memory: a restart starts the minute and the day again, which
-//! the Worker's own count of the box does not.
+//! A wait for one box alone (its mailbox spent, or not connected) is here
+//! too, so every store of that box in the process waits.
+//!
+//! Counts are in memory unless the budget is `kept` in a file: a process that
+//! lasts keeps them itself, while the command line, a new process each time,
+//! would otherwise start a fresh budget and ask a box that is off again with
+//! every command (2026-12-23: about 45 requests a second from one laptop
+//! reading in a loop).
 
-use crate::backoff::Backoff;
+use crate::backoff::{Backoff, CAP};
+use crate::wire::Key;
 use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Read, Seek, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +64,8 @@ pub enum Urgency {
     Urgent,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct State {
     minute: u64,
     in_minute: u32,
@@ -63,17 +75,82 @@ struct State {
     quiet_until: u64,
     sent: u64,
     refused: u64,
+    // the node's own wait and each box's: failures and until when
+    node: (u32, u64),
+    boxes: BTreeMap<String, (u32, u64)>,
 }
 
 pub struct RelayBudget {
     caps: Caps,
     st: Mutex<State>,
-    backoff: Backoff,
+    file: Option<PathBuf>,
+}
+
+// more than a fleet's worth of boxes: a longer file is not ours
+const MOST_KEPT: u64 = 64 << 10;
+
+// the file locked, so commands running at once count one budget
+fn open_locked(path: &Path) -> std::io::Result<File> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+    commonty_storage::boxes::exclusive_file_lock(file)
 }
 
 impl RelayBudget {
     pub fn new(caps: Caps) -> RelayBudget {
-        RelayBudget { caps, st: Mutex::new(State::default()), backoff: Backoff::new() }
+        RelayBudget { caps, st: Mutex::new(State::default()), file: None }
+    }
+
+    /// One whose counts and waits are in `path`, for every process that
+    /// names it. A file that cannot be read starts again; one that cannot be
+    /// opened leaves this process counting for itself
+    pub fn kept(caps: Caps, path: PathBuf) -> RelayBudget {
+        RelayBudget { file: Some(path), ..RelayBudget::new(caps) }
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
+        let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(mut file) = self.file.as_ref().and_then(|p| open_locked(p).ok()) else {
+            return f(&mut st);
+        };
+        let mut bytes = Vec::new();
+        if (&file).take(MOST_KEPT).read_to_end(&mut bytes).is_ok() && !bytes.is_empty() {
+            *st = serde_json::from_slice(&bytes).unwrap_or_default();
+        }
+        let out = f(&mut st);
+        if let Ok(bytes) = serde_json::to_vec(&*st) {
+            let _ = file.rewind().and_then(|_| file.set_len(0)).and_then(|_| file.write_all(&bytes));
+        }
+        out
+    }
+
+    /// Seconds the box `key` is still left alone through the relay, if any
+    pub fn box_waiting(&self, key: &Key, now: u64) -> Option<u64> {
+        let key = crate::wire::hex(key);
+        self.with(|st| st.boxes.get(&key).and_then(|&(f, u)| Backoff::kept(f, u).waiting(now)))
+    }
+
+    /// The relay refused or failed for this box alone: the seconds it waits
+    pub fn box_failed(&self, key: &Key, now: u64, retry_after: Option<u64>) -> u64 {
+        let key = crate::wire::hex(key);
+        self.with(|st| {
+            // waits long over are forgotten, so the file stays small
+            st.boxes.retain(|_, &mut (_, until)| until.saturating_add(CAP) > now);
+            let (fails, until) = st.boxes.get(&key).copied().unwrap_or_default();
+            let b = Backoff::kept(fails, until);
+            let wait = b.failed(now, retry_after);
+            st.boxes.insert(key, b.to_keep());
+            wait
+        })
+    }
+
+    pub fn box_ok(&self, key: &Key) {
+        let key = crate::wire::hex(key);
+        self.with(|st| {
+            st.boxes.remove(&key);
+        });
     }
 
     pub fn caps(&self) -> Caps {
@@ -83,8 +160,11 @@ impl RelayBudget {
     // One request's place in the budget at `now`, taken when there is one;
     // else the seconds until there may be
     pub fn take(&self, urgency: Urgency, now: u64) -> Result<(), u64> {
-        let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(wait) = self.backoff.waiting(now) {
+        self.with(|st| Self::taken(self.caps, st, urgency, now))
+    }
+
+    fn taken(own: Caps, st: &mut State, urgency: Urgency, now: u64) -> Result<(), u64> {
+        if let Some(wait) = Backoff::kept(st.node.0, st.node.1).waiting(now) {
             st.refused += 1;
             return Err(wait);
         }
@@ -103,9 +183,9 @@ impl RelayBudget {
             st.refused += 1;
             return Err(st.quiet_until - now);
         }
-        let caps = if quiet { QUIET } else { self.caps };
+        let caps = if quiet { QUIET } else { own };
         let used_day = if quiet { st.quiet_day } else { st.in_day };
-        let minute_cap = caps.minute.min(self.caps.minute);
+        let minute_cap = caps.minute.min(own.minute);
         if used_day >= caps.day {
             st.refused += 1;
             return Err((day + 1) * 86_400 - now);
@@ -127,32 +207,37 @@ impl RelayBudget {
     // the Worker refused (429) or failed (5xx): nothing through the relay
     // for the seconds returned
     pub fn refused(&self, now: u64, retry_after: Option<u64>) -> u64 {
-        self.backoff.failed(now, retry_after)
+        self.with(|st| {
+            let b = Backoff::kept(st.node.0, st.node.1);
+            let wait = b.failed(now, retry_after);
+            st.node = b.to_keep();
+            wait
+        })
     }
 
     // the Worker answered: the backoff starts again from nothing
     pub fn answered(&self) {
-        self.backoff.ok();
+        self.with(|st| st.node = Default::default());
     }
 
     // What the storage Worker said of the fleet's budget: "quiet <until>"
     // (UTC seconds). Quiet ends only at its time, never on a word without it.
     pub fn heard(&self, header: Option<&str>, now: u64) {
         let Some(until) = header.and_then(parse_quiet) else { return };
-        let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
-        if until > now && until <= now.saturating_add(QUIET_MOST) && until > st.quiet_until {
-            st.quiet_until = until;
-        }
+        self.with(|st| {
+            if until > now && until <= now.saturating_add(QUIET_MOST) && until > st.quiet_until {
+                st.quiet_until = until;
+            }
+        })
     }
 
     pub fn quiet(&self, now: u64) -> bool {
-        now < self.st.lock().unwrap_or_else(|e| e.into_inner()).quiet_until
+        now < self.with(|st| st.quiet_until)
     }
 
     // requests sent through the relay since this node started, and refused here
     pub fn counts(&self) -> (u64, u64) {
-        let st = self.st.lock().unwrap_or_else(|e| e.into_inner());
-        (st.sent, st.refused)
+        self.with(|st| (st.sent, st.refused))
     }
 }
 
@@ -167,6 +252,11 @@ static GLOBAL: OnceLock<Arc<RelayBudget>> = OnceLock::new();
 // This process's budget: a box's caps unless `init` said otherwise first
 pub fn global() -> Arc<RelayBudget> {
     GLOBAL.get_or_init(|| Arc::new(RelayBudget::new(BOX))).clone()
+}
+
+// The command line's: a box's caps, counted in `path` across its runs
+pub fn init_kept(path: PathBuf) {
+    let _ = GLOBAL.set(Arc::new(RelayBudget::kept(BOX, path)));
 }
 
 // A device's app sets its caps at start, before any relay request
@@ -296,5 +386,39 @@ mod tests {
         assert!(b.refused(T, Some(600)) >= 600, "Retry-After honoured");
         b.answered();
         assert!(b.take(Urgency::Background, T).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+
+    // The command line is a new process each time: its counts and its waits
+    // are the last one's
+    #[test]
+    fn a_kept_budget_goes_on_where_the_last_run_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay-budget.json");
+        let run = || RelayBudget::kept(Caps { minute: 3, day: 5 }, path.clone());
+        let now = 1_000_000 * 60;
+        for _ in 0..3 {
+            assert!(run().take(Urgency::Urgent, now).is_ok());
+        }
+        assert!(run().take(Urgency::Urgent, now).is_err(), "the minute's cap, across runs");
+        for i in 0..2 {
+            assert!(run().take(Urgency::Urgent, now + 60 + i).is_ok());
+        }
+        assert!(run().take(Urgency::Urgent, now + 120).is_err(), "the day's cap, across runs");
+
+        let off = [7; 32];
+        let first = run().box_failed(&off, now, None);
+        assert!(run().box_waiting(&off, now).is_some(), "a box that is off stays left alone");
+        assert!(run().box_failed(&off, now + first, None) > first, "and longer each time");
+        assert!(run().box_waiting(&[8; 32], now).is_none(), "another box is not");
+        run().box_ok(&off);
+        assert!(run().box_waiting(&off, now).is_none());
+
+        std::fs::write(&path, b"not ours").unwrap();
+        assert!(run().take(Urgency::Urgent, now + 180).is_ok(), "a damaged file starts again");
     }
 }

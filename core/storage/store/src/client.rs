@@ -20,8 +20,12 @@ use drive::{is_folder_entry, Base};
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
+// how long a box found silent is left out of hurried reads, the first time
+// and at most
+const QUIET_FIRST: Duration = Duration::from_secs(10);
+const QUIET_MOST: Duration = Duration::from_secs(300);
 const CAPS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
-use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
+use crate::boxes::{atomic_write, patience, DirStore, Faults, PieceStore};
 use crate::catalog::{
     frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec,
     BundleState, Catalog, ChunkLoc, ChunkRef, Entry, Setting, Stray,
@@ -64,6 +68,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 // Process-wide admission also bounds different clients/bundles, not just
 // duplicate reads of one bundle. No payload is retained in these lock slots.
@@ -377,6 +382,9 @@ pub struct Client {
     // pieces' headers as read, shared with the read copies (by fingerprint,
     // so one header never stands for another piece)
     headers: Arc<Mutex<HashMap<Hash, Arc<Header>>>>,
+    // the places a hurried read found silent: until when they are left out of
+    // hurried reads, and for how long the next time
+    quiet: Arc<Mutex<HashMap<u64, (Instant, Duration)>>>,
     // fixed time for tests and the simulation; otherwise the clock
     pub clock: Option<u64>,
     // injected crashes for the device's own files
@@ -906,6 +914,7 @@ impl Client {
             disk_places: Vec::new(),
             parents: BTreeSet::new(),
             headers: Arc::new(Mutex::new(HashMap::new())),
+            quiet: Default::default(),
             clock: None,
             faults: None,
             resync: false,
@@ -2446,6 +2455,7 @@ impl Client {
             disk_places: self.disk_places.clone(),
             parents: self.parents.clone(),
             headers: self.headers.clone(),
+            quiet: self.quiet.clone(),
             clock: self.clock,
             faults: self.faults.clone(),
             arbiter: self.arbiter.clone(),
@@ -4126,6 +4136,46 @@ impl Client {
         best
     }
 
+    fn is_quiet(&self, place: u64) -> bool {
+        let quiet = self.quiet.lock().unwrap_or_else(|e| e.into_inner());
+        quiet.get(&place).is_some_and(|(until, _)| Instant::now() < *until)
+    }
+
+    // the ranker's distance, a silent place behind every other that has one
+    fn distance(&self, place: u64) -> u64 {
+        if self.is_quiet(place) {
+            u64::MAX - 1
+        } else {
+            self.ranker.distance(place)
+        }
+    }
+
+    // one read from the box at `place`, in a hurry or not (boxes::patience).
+    // A silent box is left out of hurried reads for a while, longer each time
+    fn asked<T>(&self, place: u64, hurry: bool, f: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        if hurry && self.is_quiet(place) {
+            return Err(Error::Io(patience::silent()));
+        }
+        let r = patience::hurried(hurry, f);
+        let mut quiet = self.quiet.lock().unwrap_or_else(|e| e.into_inner());
+        match &r {
+            Ok(_) => {
+                quiet.remove(&place);
+            }
+            Err(Error::Io(e)) if patience::was_silent(e) => {
+                let wait = quiet.get(&place).map_or(QUIET_FIRST, |(_, last)| (*last * 2).min(QUIET_MOST));
+                quiet.insert(place, (Instant::now() + wait, wait));
+            }
+            Err(_) => {}
+        }
+        r
+    }
+
+    // whether a holder of any piece of this stripe was found silent
+    fn any_silent(&self, stripe: &Stripe) -> bool {
+        stripe.holders.iter().any(|h| self.is_quiet(h.place))
+    }
+
     fn holders_of(&self, stripe: &Stripe, piece: u32) -> Vec<Holder> {
         let mut hs: Vec<Holder> = stripe
             .holders
@@ -4133,7 +4183,7 @@ impl Client {
             .filter(|h| h.piece == piece as u64)
             .copied()
             .collect();
-        hs.sort_by_key(|h| (self.ranker.distance(h.place), std::cmp::Reverse(h.gen)));
+        hs.sort_by_key(|h| (self.distance(h.place), std::cmp::Reverse(h.gen)));
         hs
     }
 
@@ -4177,6 +4227,7 @@ impl Client {
         piece: u32,
         offset: u64,
         len: u64,
+        hurry: bool,
     ) -> Result<Vec<u8>, Error> {
         let mut last = Error::NotEnoughPieces { have: 0, need: 1 };
         for h in self.holders_of(stripe, piece) {
@@ -4184,7 +4235,7 @@ impl Client {
                 continue;
             };
             let name = piece_name(&stripe.bundle, stripe.k, stripe.m, piece);
-            let attempt = (|| {
+            let attempt = self.asked(h.place, hurry, || {
                 let head = self.header(store.as_ref(), &name, stripe, piece)?;
                 let (first, start, span) = piece::block_span(&head, offset, len);
                 let bytes = store.get_range(&name, head.size() as u64 + start, span)?;
@@ -4194,7 +4245,7 @@ impl Client {
                 piece::check_blocks(&head, first, &bytes)?;
                 let from = (offset - start) as usize;
                 Ok(bytes[from..from + len as usize].to_vec())
-            })();
+            });
             match attempt {
                 Ok(b) => return Ok(b),
                 Err(e) => last = e,
@@ -4221,18 +4272,37 @@ impl Client {
             parts.push((piece, within, take));
             pos += take;
         }
-        let near = nearest(&self.piece_distances(stripe), stripe.k as u64);
-        let read: Vec<Vec<u8>> = parts
-            .par_iter()
-            .map(|&(p, o, l)| {
-                if near.len() == stripe.k as usize && !near.contains(&(p as u64)) {
-                    if let Ok(b) = self.decode_range(stripe, &near, p, o, l) {
-                        return Ok(b);
+        let k = stripe.k as usize;
+        let read = |hurry: bool| -> Result<Vec<Vec<u8>>, Error> {
+            let near = nearest(&self.piece_distances(stripe), stripe.k as u64);
+            parts
+                .par_iter()
+                .map(|&(p, o, l)| {
+                    if near.len() == k && !near.contains(&(p as u64)) {
+                        if let Ok(b) = self.decode_range(stripe, &near, p, o, l, hurry) {
+                            return Ok(b);
+                        }
                     }
-                }
-                self.read_piece_range(stripe, p, o, l)
-            })
-            .collect::<Result<_, _>>()?;
+                    let got = self.read_piece_range(stripe, p, o, l, hurry);
+                    if got.is_err() && hurry {
+                        // its holder is not there: the range from k others
+                        let mut distance = self.piece_distances(stripe);
+                        distance[p as usize] = u64::MAX;
+                        let others = nearest(&distance, stripe.k as u64);
+                        if others.len() == k {
+                            return self.decode_range(stripe, &others, p, o, l, true);
+                        }
+                    }
+                    got
+                })
+                .collect()
+        };
+        // in a hurry first, so a silent box costs a second and not its whole
+        // timeout; then, if one was needed after all, waiting for it
+        let read = match read(true) {
+            Err(_) if self.any_silent(stripe) => read(false)?,
+            r => r?,
+        };
         Ok(read.concat())
     }
 
@@ -4245,13 +4315,14 @@ impl Client {
         piece: u32,
         offset: u64,
         len: u64,
+        hurry: bool,
     ) -> Result<Vec<u8>, Error> {
         let plen = stripe.piece_len;
         let a = offset / 64 * 64;
         let b = (offset + len).div_ceil(64).saturating_mul(64).min(plen);
         let got: Vec<(u64, Vec<u8>)> = from
             .par_iter()
-            .map(|&i| Ok((i, self.read_piece_range(stripe, i as u32, a, b - a)?)))
+            .map(|&i| Ok((i, self.read_piece_range(stripe, i as u32, a, b - a, hurry)?)))
             .collect::<Result<_, Error>>()?;
         let mut pieces: Vec<Option<Vec<u8>>> = vec![None; stripe.n() as usize];
         for (i, bytes) in got {
@@ -4267,13 +4338,14 @@ impl Client {
         Ok(data[piece as usize][from..from + len as usize].to_vec())
     }
 
-    fn fetch_piece(&self, stripe: &Stripe, piece: u32) -> Option<Vec<u8>> {
+    fn fetch_piece(&self, stripe: &Stripe, piece: u32, hurry: bool) -> Option<Vec<u8>> {
         let fp = stripe.fingerprints.get(piece as usize)?;
         for h in self.holders_of(stripe, piece) {
             let Some(store) = self.stores.get(&h.place) else {
                 continue;
             };
-            if let Ok(file) = store.get(&piece_name(&stripe.bundle, stripe.k, stripe.m, piece)) {
+            let name = piece_name(&stripe.bundle, stripe.k, stripe.m, piece);
+            if let Ok(file) = self.asked(h.place, hurry, || Ok(store.get(&name)?)) {
                 if let Ok((head, data)) = piece::verify(&file, fp) {
                     if head.len == stripe.piece_len {
                         return Some(data.to_vec());
@@ -4293,7 +4365,7 @@ impl Client {
                     .holders
                     .iter()
                     .filter(|h| h.piece == i as u64 && self.stores.contains_key(&h.place))
-                    .map(|h| self.ranker.distance(h.place))
+                    .map(|h| self.distance(h.place))
                     .min()
                     .unwrap_or(u64::MAX)
             })
@@ -4312,7 +4384,7 @@ impl Client {
         // returns (net.rs files_survive_a_box_going_away_and_coming_back hung
         // so on GitHub, 2026-12-21)
         let got: Vec<(u64, Option<Vec<u8>>)> = std::thread::scope(|scope| {
-            let each: Vec<_> = first.iter().map(|&i| scope.spawn(move || (i, self.fetch_piece(stripe, i as u32)))).collect();
+            let each: Vec<_> = first.iter().map(|&i| scope.spawn(move || (i, self.fetch_piece(stripe, i as u32, true)))).collect();
             each.into_iter().map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
         });
         for (i, p) in got {
@@ -4324,7 +4396,18 @@ impl Client {
                 break;
             }
             if pieces[i as usize].is_none() && !first.contains(&i) {
-                pieces[i as usize] = self.fetch_piece(stripe, i as u32);
+                pieces[i as usize] = self.fetch_piece(stripe, i as u32, true);
+            }
+        }
+        // too few without the silent ones: wait for them after all
+        if self.any_silent(stripe) {
+            for i in by_distance(&distance) {
+                if pieces.iter().flatten().count() >= k {
+                    break;
+                }
+                if pieces[i as usize].is_none() {
+                    pieces[i as usize] = self.fetch_piece(stripe, i as u32, false);
+                }
             }
         }
         let all = erasure::restore_data(&pieces, k, m, stripe.piece_len as usize)?;

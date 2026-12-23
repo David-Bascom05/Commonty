@@ -18,6 +18,8 @@ Wrong access and lost records first.
 | 7 | No Cloudflare traffic per message while a direct path or a box relay works | transport.md, What it must show |
 | 8 | The relay stays in its caps: 200 frames a box a day, 100 a device; 1,000 a box's mailbox | cloudflare-budget.md, Per path caps |
 | 9 | A follower whose box is gone moves on: 1 s, doubling to 30 s | feed.md, Following |
+| 10 | A read that has other boxes to ask waits about 1 s for a box that vanished | storage.md, Reading on the device |
+| 11 | A box that is off is asked through the relay about 7 times an hour by each app or box that lasts | cloudflare-budget.md; backoff.rs |
 
 Not promised anywhere, and each should be. These are proposals for David:
 
@@ -40,6 +42,8 @@ Not promised anywhere, and each should be. These are proposals for David:
 | 7 | `transport-nat` (frames counted), `workers/budget` | one house |
 | 8 | `relay_budget.rs`, `worker.test.mjs`, `budget.test.mjs` | |
 | 9 | `feed.rs` moves to the next box | the backoff; a half-dead connection; what was missed after a cut |
+| 10 | `a_read_does_not_wait_for_a_box_that_vanished` (real transport; 40 s before) | the plain network route; a sync or upload beside the box |
+| 11 | `an_hour_with_a_box_off` (on demand, 1 h): app 7, two boxes 12 | the change feed, the book asks, `/storage/where` |
 
 Until `paths.rs`, nothing checked **which path** two nodes on one network
 take: `transport-nat` is two homes behind two NATs, `transport.rs` loopback.

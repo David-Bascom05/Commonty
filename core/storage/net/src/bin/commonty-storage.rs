@@ -584,6 +584,11 @@ fn main() -> ExitCode {
             }
         };
     }
+    // a new process for every command: the relay's budget and waits are kept
+    // with the device's state, or each would start its own
+    if let Some(dir) = commonty_storage::cli::dir_named() {
+        commonty_storage_net::relay_budget::init_kept(dir.join("relay-budget.json"));
+    }
     let nearest = Arc::new(Nearest::default());
     let ranker = nearest.clone();
     let open = move |spec: &str, access: Access, adding: Option<&Path>| {

@@ -8,6 +8,7 @@ use crate::server::PieceServer;
 use crate::wire::{Key, MOST_FRAME};
 use commonty_transport::{Conn, Kind, NodeAddr, NodeKey, Peer, Roster, Transport, Trust};
 use futures_util::future::BoxFuture;
+use commonty_storage::boxes::patience;
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex, RwLock};
@@ -27,6 +28,10 @@ const EXCHANGE: Duration = Duration::from_secs(180);
 // a box that does not answer on the transport by then is tried on the next
 // route
 const DIAL: Duration = Duration::from_secs(10);
+
+// a hurried request (boxes::patience) is given up once nothing has arrived
+// from the box for this long, or a connection to it is not made within it
+const QUIET: Duration = Duration::from_secs(1);
 
 // Who a box lets connect: the boxes of the fleet (by the signed boxes list
 // or its settings), the Worker's checkers, and the devices of owners it
@@ -354,6 +359,36 @@ impl Link {
         read_frame(&mut s.recv).await
     }
 
+    // one try in a hurry: given up as soon as the box is silent. The
+    // connection is kept: a box that was only slow goes on using it
+    async fn hurried(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
+        let c = tokio::time::timeout(QUIET, self.conn(to)).await.map_err(|_| patience::silent())??;
+        let answer = async {
+            let mut s = c.open().await?;
+            s.send.write_all(frame).await?;
+            s.send.shutdown().await?;
+            read_frame(&mut s.recv).await
+        };
+        let silence = async {
+            let (mut heard, mut since) = (c.heard(), tokio::time::Instant::now());
+            while since.elapsed() < QUIET {
+                tokio::time::sleep(QUIET / 10).await;
+                if c.heard() != heard {
+                    (heard, since) = (c.heard(), tokio::time::Instant::now());
+                }
+            }
+        };
+        tokio::select! {
+            a = answer => {
+                if a.is_err() {
+                    self.forget(&to.key);
+                }
+                a
+            }
+            _ = silence => Err(patience::silent()),
+        }
+    }
+
     async fn exchange_async(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
         match self.once(to, frame).await {
             Ok(a) => Ok(a),
@@ -368,9 +403,18 @@ impl Link {
     // one frame to the box at `to`, its answer back; waited on from a plain
     // thread (a caller inside some runtime gets one of its own for the wait)
     pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
+        // read here: the wait may be on a thread of its own
+        let hurry = patience::is_hurried();
         let wait = || {
             self.rt.block_on(async {
-                tokio::time::timeout(EXCHANGE, self.exchange_async(to, frame))
+                let ask = async {
+                    if hurry {
+                        self.hurried(to, frame).await
+                    } else {
+                        self.exchange_async(to, frame).await
+                    }
+                };
+                tokio::time::timeout(EXCHANGE, ask)
                     .await
                     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no answer"))?
             })

@@ -238,6 +238,12 @@ impl Connection for Side {
         Some(MOST_DATAGRAM)
     }
 
+    // a pipe in memory loses nothing: the peer is always there
+    fn heard(&self) -> u64 {
+        static HEARD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        HEARD.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn path(&self) -> Path {
         Path::Other
     }

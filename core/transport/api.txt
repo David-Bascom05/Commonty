@@ -66,6 +66,7 @@ crate: pub trait Connection: Send + Sync :: fn accept(&self) -> BoxFuture<'_, Re
 crate: pub trait Connection: Send + Sync :: fn alpn(&self) -> &[u8]
 crate: pub trait Connection: Send + Sync :: fn close(&self, reason: &str)
 crate: pub trait Connection: Send + Sync :: fn closed(&self) -> BoxFuture<'_, ()>
+crate: pub trait Connection: Send + Sync :: fn heard(&self) -> u64
 crate: pub trait Connection: Send + Sync :: fn key(&self) -> NodeKey
 crate: pub trait Connection: Send + Sync :: fn max_datagram(&self) -> Option<usize>
 crate: pub trait Connection: Send + Sync :: fn open(&self) -> BoxFuture<'_, Result<Stream, Error>>

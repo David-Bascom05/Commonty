@@ -255,6 +255,7 @@ crate::boxes: pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) 
 crate::boxes: pub fn says_absent(e: &io::Error) -> bool
 crate::boxes: pub fn sync_dir(path: &Path) -> io::Result<()>
 crate::boxes: pub fn sync_file(path: &Path) -> io::Result<()>
+crate::boxes: pub mod patience
 crate::boxes: pub struct DirStore
 crate::boxes: pub struct DirStore :: pub faults: Option<Arc<Faults>>
 crate::boxes: pub struct DirStore :: pub offline: AtomicBool
@@ -286,6 +287,12 @@ crate::boxes: pub trait PieceStore: Send + Sync :: fn retirement_proof(&self, _n
 crate::boxes: pub trait PieceStore: Send + Sync :: fn shared_challenge(&self, _namespace: &str) -> io::Result<[u8; 32]>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn space(&self) -> io::Result<(u64, u64)>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn takes_checkpoints(&self) -> io::Result<bool>
+crate::boxes::patience: impl std::error::Error for Silent
+crate::boxes::patience: impl std::fmt::Display for Silent
+crate::boxes::patience: pub fn hurried<T>(yes: bool, f: impl FnOnce() -> T) -> T
+crate::boxes::patience: pub fn is_hurried() -> bool
+crate::boxes::patience: pub fn silent() -> io::Error
+crate::boxes::patience: pub fn was_silent(e: &io::Error) -> bool
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc :: pub bundle: Hash
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc :: pub key: Option<Hash>
@@ -381,6 +388,7 @@ crate::catalog: pub fn record_payload(entries: &[Entry]) -> Vec<u8>
 crate::catalog: pub type OpenRecord = dyn Fn(&[u8]) -> Option<Vec<u8>>
 crate::cli: #[derive(Parser)] pub struct Cli
 crate::cli: pub fn default_dir() -> PathBuf
+crate::cli: pub fn dir_named() -> Option<PathBuf>
 crate::cli: pub fn main_with(open: &Opener, ranker: Option<Arc<dyn Ranker>>, locator: Option<&Locator>, account: Option<&AccountHook>) -> ExitCode
 crate::cli: pub fn open_connected(dir: &Path, open: &Opener) -> Result<Client, Error>
 crate::cli: pub fn run(cli: Cli, open: &Opener, ranker: Option<Arc<dyn Ranker>>, locator: Option<&Locator>, account: Option<&AccountHook>) -> Result<(), Error>

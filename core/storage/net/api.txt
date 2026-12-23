@@ -113,9 +113,11 @@ crate::backoff: #[derive(Default)] pub struct Backoff
 crate::backoff: impl Backoff
 crate::backoff: impl Backoff :: pub const fn new_const() -> Backoff
 crate::backoff: impl Backoff :: pub fn failed(&self, now: u64, retry_after: Option<u64>) -> u64
+crate::backoff: impl Backoff :: pub fn kept(fails: u32, until: u64) -> Backoff
 crate::backoff: impl Backoff :: pub fn new() -> Backoff
 crate::backoff: impl Backoff :: pub fn ok(&self)
 crate::backoff: impl Backoff :: pub fn sleep_for(&self, now: u64) -> Duration
+crate::backoff: impl Backoff :: pub fn to_keep(&self) -> (u32, u64)
 crate::backoff: impl Backoff :: pub fn waiting(&self, now: u64) -> Option<u64>
 crate::backoff: pub const BASE: u64
 crate::backoff: pub const CAP: u64
@@ -571,9 +573,13 @@ crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Cap
 crate::relay_budget: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Caps :: pub minute: u32
 crate::relay_budget: impl RelayBudget
 crate::relay_budget: impl RelayBudget :: pub fn answered(&self)
+crate::relay_budget: impl RelayBudget :: pub fn box_failed(&self, key: &Key, now: u64, retry_after: Option<u64>) -> u64
+crate::relay_budget: impl RelayBudget :: pub fn box_ok(&self, key: &Key)
+crate::relay_budget: impl RelayBudget :: pub fn box_waiting(&self, key: &Key, now: u64) -> Option<u64>
 crate::relay_budget: impl RelayBudget :: pub fn caps(&self) -> Caps
 crate::relay_budget: impl RelayBudget :: pub fn counts(&self) -> (u64, u64)
 crate::relay_budget: impl RelayBudget :: pub fn heard(&self, header: Option<&str>, now: u64)
+crate::relay_budget: impl RelayBudget :: pub fn kept(caps: Caps, path: PathBuf) -> RelayBudget
 crate::relay_budget: impl RelayBudget :: pub fn new(caps: Caps) -> RelayBudget
 crate::relay_budget: impl RelayBudget :: pub fn quiet(&self, now: u64) -> bool
 crate::relay_budget: impl RelayBudget :: pub fn refused(&self, now: u64, retry_after: Option<u64>) -> u64
@@ -589,6 +595,7 @@ crate::relay_budget: pub fn default_urgency() -> Urgency
 crate::relay_budget: pub fn effective(store: Urgency) -> Urgency
 crate::relay_budget: pub fn global() -> Arc<RelayBudget>
 crate::relay_budget: pub fn init(caps: Caps)
+crate::relay_budget: pub fn init_kept(path: PathBuf)
 crate::relay_budget: pub fn quiet_now() -> bool
 crate::relay_budget: pub fn refusal(wait: u64) -> std::io::Error
 crate::relay_budget: pub fn stretch(every: u64, quiet: bool) -> u64

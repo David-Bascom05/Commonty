@@ -3740,3 +3740,239 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     assert!(old_budget.counts().0 <= u64::from(caps.minute));
     assert_eq!(all_pieces_somewhere(&w), stripes);
 }
+
+// A box served over the transport on a runtime of its own. Vanishing stops
+// that runtime being driven with its sockets left open: what a box switched
+// off looks like from outside, silence and no goodbye.
+struct OnTransport {
+    addr: commonty_transport::NodeAddr,
+    vanish: std::sync::mpsc::Sender<()>,
+}
+
+fn on_transport(w: &World, i: usize) -> OnTransport {
+    use commonty_storage_net::link::{serve, BoxTrust, ALPN};
+    use commonty_transport::iroh::{Config, IrohTransport};
+    use commonty_transport::{Roster, Transport};
+    let b = &w.boxes[i];
+    let (key, server) = (b.key.to_bytes(), b.server.clone());
+    let (ready, at) = std::sync::mpsc::channel();
+    let (vanish, gone) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let t = rt.block_on(async {
+            let mut c = Config::new(key, Arc::new(BoxTrust { boxes: Roster::new(), servers: vec![server.clone()] }));
+            c.alpns = vec![ALPN.to_vec()];
+            c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+            IrohTransport::bind(c).await.unwrap()
+        });
+        ready.send(t.addr()).unwrap();
+        rt.spawn(serve(t.clone(), server));
+        rt.block_on(async {
+            tokio::task::spawn_blocking(move || {
+                let _ = gone.recv();
+            })
+            .await
+            .unwrap()
+        });
+        // held, never driven again, until the test's process ends
+        loop {
+            std::thread::park();
+        }
+    });
+    OnTransport { addr: at.recv().unwrap(), vanish }
+}
+
+#[test]
+fn a_read_does_not_wait_for_a_box_that_vanished() {
+    let _scenario = scenario_resources();
+    use commonty_storage_net::link::{roster_of, Link};
+    use commonty_transport::iroh::{Config, IrohTransport};
+    use commonty_transport::Roster;
+    use std::time::Instant;
+    let w = World::new(4);
+    let boxes: Vec<OnTransport> = (0..4).map(|i| on_transport(&w, i)).collect();
+    let owner = owner_signer(&w.keys);
+    let named: Vec<(String, [u8; 32])> = w.boxes.iter().enumerate().map(|(i, b)| (format!("box{i}"), b.key.verifying_key().to_bytes())).collect();
+    // one app on one device, running for as long as it is used
+    let app = |name: &str| {
+        let roster = Roster::new();
+        roster.replace(roster_of(&named));
+        let mut c = Config::new(owner.to_bytes(), roster);
+        c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+        let link = Link::new(w.rt.handle().clone());
+        link.set(w.rt.block_on(IrohTransport::bind(c)).unwrap());
+        let mut c = Client::create(&w.dir.path().join(name), name, Keys::from_master(*w.keys.master())).unwrap();
+        // the app's order of boxes: nearest first by what each has answered
+        let nearest = Arc::new(commonty_storage_net::remote::Nearest::default());
+        c.ranker = nearest.clone();
+        for (i, b) in w.boxes.iter().enumerate() {
+            let k = b.key.verifying_key().to_bytes();
+            let r = RemoteStore::new(k, c.access().signer, vec![Route::Net(boxes[i].addr.clone())]).with_link(link.clone());
+            let r = nearest.track(place_id(&k), r);
+            c.attach(place_id(&k), &b.region, &b.home, &format!("box{i}"), Arc::new(Scoped::new(Arc::new(r), &w.keys.owner())));
+        }
+        c
+    };
+
+    let mut writer = app("desktop");
+    let files: Vec<(String, Vec<u8>)> = (0..8).map(|i| (format!("f{i}"), data(600_000, 100 + i))).collect();
+    for (p, d) in &files {
+        writer.put(p, d).unwrap();
+        writer.flush().unwrap();
+    }
+    writer.sync().unwrap();
+    let mut c = app("laptop");
+    c.sync().unwrap();
+    // every connection open, as an app that has been running has them
+    let start = Instant::now();
+    for (p, d) in &files[..4] {
+        assert_eq!(&c.get(p).unwrap(), d, "{p}");
+    }
+    println!("all boxes up: 4 reads in {:?}", start.elapsed());
+
+    // the box this device reads from first
+    let first = c.places_nearest_first()[0];
+    let gone = (0..4).find(|&i| place_id(&w.boxes[i].key.verifying_key().to_bytes()) == first).unwrap();
+    boxes[gone].vanish.send(()).unwrap();
+    let start = Instant::now();
+    let mut worst = std::time::Duration::ZERO;
+    for (p, d) in &files[4..] {
+        let t = Instant::now();
+        assert_eq!(&c.get(p).unwrap(), d, "{p}");
+        println!("{p}: {:?}", t.elapsed());
+        worst = worst.max(t.elapsed());
+    }
+    println!("one box vanished: 4 reads in {:?}, the slowest {worst:?}", start.elapsed());
+    assert!(worst < std::time::Duration::from_secs(2), "a read waited {worst:?} for a box that vanished");
+}
+
+// A relay whose box `off` is not connected (502), the others answered by their
+// own servers; every ask for the box that is off is noted with its minute
+fn relay_without(w: &World, off: usize) -> (String, Arc<std::sync::Mutex<Vec<u64>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let servers: std::collections::HashMap<String, Arc<PieceServer>> = w
+        .boxes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != off)
+        .map(|(_, b)| (commonty_storage_net::wire::hex(&b.key.verifying_key().to_bytes()), b.server.clone()))
+        .collect();
+    let servers = Arc::new(servers);
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (noted, began) = (asked.clone(), std::time::Instant::now());
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let (servers, noted) = (servers.clone(), noted.clone());
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let to = line.split_whitespace().nth(1).and_then(|p| p.strip_prefix("/relay/send/")).unwrap_or("").to_string();
+                    let mut len = 0;
+                    loop {
+                        let mut h = String::new();
+                        r.read_line(&mut h).unwrap();
+                        if h.trim().is_empty() {
+                            break;
+                        }
+                        if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                            len = v.trim().parse().unwrap();
+                        }
+                    }
+                    let mut body = vec![0; len];
+                    r.read_exact(&mut body).unwrap();
+                    let (status, answer) = match servers.get(&to) {
+                        Some(server) => ("200 OK", server.handle(&body)),
+                        None => {
+                            noted.lock().unwrap().push(began.elapsed().as_secs() / 60);
+                            ("502 Bad Gateway", b"that box is not connected".to_vec())
+                        }
+                    };
+                    let mut w = &s;
+                    write!(w, "HTTP/1.1 {status}\r\ncontent-length: {}\r\n\r\n", answer.len()).unwrap();
+                    w.write_all(&answer).unwrap();
+                }
+            });
+        }
+    });
+    (url, asked)
+}
+
+// Requests to the relay for a box that is off, from a lasting app and from two
+// boxes' repair, over a real hour (their waits run on the wall clock). The app
+// here asks every box every second, far more than an app does. On demand:
+// cargo test -p commonty-storage-net --test net an_hour_with_a_box_off -- --ignored --nocapture
+#[test]
+#[ignore = "an hour of real time"]
+fn an_hour_with_a_box_off() {
+    use commonty_storage::boxes::PieceStore;
+    use commonty_storage_net::relay_budget::{RelayBudget, BOX, DEVICE};
+    use std::time::{Duration, Instant};
+    let minutes: u64 = std::env::var("AWAY_MINUTES").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    let (mut w, listed) = World::listed(3);
+    let mut c = w.device("laptop");
+    c.put("a", &data(2_000_000, 7)).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    w.stop(2);
+    let (app_relay, from_app) = relay_without(&w, 2);
+    let (box_relay, from_boxes) = relay_without(&w, 2);
+
+    let app_budget = Arc::new(RelayBudget::new(DEVICE));
+    let owner: Arc<dyn KeySigner> = Arc::new(owner_signer(&w.keys));
+    let app: Vec<RemoteStore> = w
+        .boxes
+        .iter()
+        .map(|b| {
+            let k = b.key.verifying_key().to_bytes();
+            let routes = vec![Route::Direct(format!("http://{}", b.addr)), Route::Relay(app_relay.clone())];
+            RemoteStore::new(k, owner.clone(), routes).with_budget(app_budget.clone())
+        })
+        .collect();
+    let boxes: Vec<_> = (0..2)
+        .map(|i| {
+            let b = &w.boxes[i];
+            let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
+                "listen": "127.0.0.1:0",
+                "data": b.disk.root(),
+                "key_file": w.dir.path().join(format!("box{i}.key")),
+                "owners": [commonty_storage_net::wire::hex(&w.keys.owner())],
+                "region": b.region,
+                "home": b.home,
+                "name": format!("box{i}"),
+                "relay": box_relay,
+            }))
+            .unwrap();
+            Repairer::new(&cfg, &b.key, b.disk.clone())
+                .unwrap()
+                .with_listed(listed.clone())
+                .with_relay_budget(Arc::new(RelayBudget::new(BOX)))
+        })
+        .collect();
+
+    let began = Instant::now();
+    let mut second = 0;
+    while began.elapsed() < Duration::from_secs(minutes * 60) {
+        if second % 300 == 0 {
+            for b in &boxes {
+                b.round();
+            }
+        }
+        for s in &app {
+            let _ = s.free();
+        }
+        second += 1;
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    for (who, asked) in [("the app", from_app), ("two boxes", from_boxes)] {
+        let asked = asked.lock().unwrap();
+        let per_minute: Vec<usize> = (0..minutes).map(|m| asked.iter().filter(|a| **a == m).count()).collect();
+        println!("{who}: {} asks in {minutes} minutes for the box that is off, by minute {per_minute:?}", asked.len());
+        assert!(asked.len() as u64 <= 12 + minutes / 3, "{who} does not slow down");
+    }
+}

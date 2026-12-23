@@ -2,11 +2,11 @@
 // read copies, small state kept on the device, and reads that ask one box.
 // Each test is the code side of a threat in that section's table; the Lean
 // side is proofs/model/Storage/LocalRead.lean and OneBox.lean.
-use commonty_storage::boxes::MemStore;
+use commonty_storage::boxes::{patience, MemStore, PieceStore};
 use commonty_storage::client::{Client, KEEP_FILE_MAX, KEEP_TOTAL_MAX};
 use commonty_storage::keys::Keys;
 use commonty_storage::stripe::piece_name;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tempfile::TempDir;
 
@@ -296,4 +296,93 @@ fn an_open_copy_still_has_its_keys() {
     assert!(!copy.ring().gens.is_empty());
     assert_ne!(copy.device_key().sign(b"m"), [0u8; 64]);
     assert!(!copy.stores().is_empty());
+}
+
+// A box that gives up a hurried request as silent and answers one that waits:
+// one that was only slow, or a far one on a cold connection
+struct Slow {
+    inner: Arc<MemStore>,
+    slow: AtomicBool,
+    // requests that waited for it
+    waited: AtomicU64,
+}
+
+impl Slow {
+    fn ask(&self) -> std::io::Result<&MemStore> {
+        if self.slow.load(Ordering::SeqCst) {
+            if patience::is_hurried() {
+                return Err(patience::silent());
+            }
+            self.waited.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(&self.inner)
+    }
+}
+
+impl PieceStore for Slow {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.put(name, bytes)
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.ask()?.get(name)
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        self.ask()?.get_range(name, offset, len)
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        self.inner.exists(name)
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        self.inner.list(prefix)
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        self.inner.list_page(prefix, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.inner.space()
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.inner.disks()
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        self.inner.takes_checkpoints()
+    }
+    commonty_storage::no_retention!();
+    fn free(&self) -> std::io::Result<u64> {
+        self.inner.free()
+    }
+}
+
+// Reading in a hurry never fails a read that waiting would have served: with
+// one box silent the others are enough and it is not waited for; with every
+// box silent each is waited for after all
+#[test]
+fn a_silent_box_is_gone_around_and_waited_for_only_when_needed() {
+    let mut w = world(3);
+    let file = data(200_000, 40);
+    w.c.put("docs/silent.bin", &file).unwrap();
+    let (_d, mut r) = reader(&mut w);
+    let slow: Vec<Arc<Slow>> = w
+        .boxes
+        .iter()
+        .map(|b| Arc::new(Slow { inner: b.clone(), slow: AtomicBool::new(false), waited: AtomicU64::new(0) }))
+        .collect();
+    for (i, s) in slow.iter().enumerate() {
+        r.attach(100 + i as u64, &format!("region{}", i % 3), &format!("home{i}"), &format!("box{i}"), s.clone());
+    }
+    let waited = || slow.iter().map(|s| s.waited.load(Ordering::SeqCst)).sum::<u64>();
+
+    // equal distances: place 100, the first box, is read first
+    slow[0].slow.store(true, Ordering::SeqCst);
+    assert_eq!(r.get("docs/silent.bin").unwrap(), file);
+    assert_eq!(waited(), 0, "a box that was not needed was waited for");
+
+    for s in &slow {
+        s.slow.store(true, Ordering::SeqCst);
+    }
+    assert_eq!(r.get("docs/silent.bin").unwrap(), file);
+    assert!(waited() > 0);
 }

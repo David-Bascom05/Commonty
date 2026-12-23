@@ -31,6 +31,16 @@ impl Backoff {
         Backoff { st: Mutex::new(State { fails: 0, until: 0 }) }
     }
 
+    // one kept from another run: its failures and until when
+    pub fn kept(fails: u32, until: u64) -> Backoff {
+        Backoff { st: Mutex::new(State { fails, until }) }
+    }
+
+    pub fn to_keep(&self) -> (u32, u64) {
+        let st = self.st.lock().unwrap_or_else(|e| e.into_inner());
+        (st.fails, st.until)
+    }
+
     // seconds still to wait at `now`, if any
     pub fn waiting(&self, now: u64) -> Option<u64> {
         let st = self.st.lock().unwrap_or_else(|e| e.into_inner());

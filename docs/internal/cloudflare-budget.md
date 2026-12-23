@@ -204,6 +204,11 @@ members' devices at one box          600   all but RELAY_RESERVED (40%), which i
                                            owner's devices
 ```
 
+The command line is a new process for every command, so its counts and its
+waits for a box are kept in `relay-budget.json` beside the device's state,
+shared by commands running at once: its 200 a day are a day's, not a
+command's. An app or a box's service lasts and counts in memory.
+
 No one sender can lock others out of a box: past its share its frames are
 refused and only its own (the mailbox says `x-commonty-spent: sender`).
 The reserve is kept within each minute as well as each day, so `box` (the

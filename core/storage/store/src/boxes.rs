@@ -93,6 +93,53 @@ pub fn page_of(mut names: Vec<String>, after: &str, limit: usize) -> io::Result<
     Ok(names.into_iter().filter(|n| n.as_str() > after).take(limit).collect())
 }
 
+/// Asking a box in a hurry (docs/design/storage.md, Reading on the device): a
+/// read that has other places to ask marks its requests so, and whatever
+/// carries one gives it up as `silent` once nothing at all has arrived from
+/// the box for about a second. The mark is the calling thread's, so it passes
+/// through every wrapper of a `PieceStore` without any of them knowing
+pub mod patience {
+    use std::cell::Cell;
+    use std::io;
+
+    thread_local!(static HURRIED: Cell<bool> = const { Cell::new(false) });
+
+    /// `f` with its requests in a hurry, or not
+    pub fn hurried<T>(yes: bool, f: impl FnOnce() -> T) -> T {
+        struct Back(bool);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                HURRIED.set(self.0);
+            }
+        }
+        let _back = Back(HURRIED.replace(yes));
+        f()
+    }
+
+    pub fn is_hurried() -> bool {
+        HURRIED.get()
+    }
+
+    #[derive(Debug)]
+    struct Silent;
+    impl std::fmt::Display for Silent {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("the box is silent")
+        }
+    }
+    impl std::error::Error for Silent {}
+
+    /// a hurried request given up: the box was not refused and did not fail,
+    /// so it counts as not asked
+    pub fn silent() -> io::Error {
+        io::Error::new(io::ErrorKind::WouldBlock, Silent)
+    }
+
+    pub fn was_silent(e: &io::Error) -> bool {
+        e.get_ref().is_some_and(|i| i.is::<Silent>())
+    }
+}
+
 pub trait PieceStore: Send + Sync {
     // whole or not at all: a crash leaves the old blob or none, never part
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()>;

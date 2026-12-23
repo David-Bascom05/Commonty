@@ -333,6 +333,10 @@ pub trait Connection: Send + Sync {
     fn recv_datagram(&self) -> BoxFuture<'_, Result<Bytes, Error>>;
     fn max_datagram(&self) -> Option<usize>;
     fn path(&self) -> Path;
+    /// a count that grows as anything arrives from the peer, an
+    /// acknowledgement included: one that stands still while something is
+    /// asked of it means a peer that is not there
+    fn heard(&self) -> u64;
     fn close(&self, reason: &str);
     /// resolves once the connection has ended, from either side
     fn closed(&self) -> BoxFuture<'_, ()>;

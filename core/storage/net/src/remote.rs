@@ -1,6 +1,6 @@
 use crate::server::spot_answer;
 use crate::wire::{hex, names_of, now, request_id, Answer, Key, Op, Request, Status, MOST_FRAME};
-use commonty_storage::boxes::PieceStore;
+use commonty_storage::boxes::{patience, PieceStore};
 use commonty_storage::client::Ranker;
 use commonty_storage::keys::KeySigner;
 use commonty_storage::{piece, spot};
@@ -150,9 +150,6 @@ pub struct RemoteStore {
     urgency: Urgency,
     // when the routes before a preferred relay were last tried again
     probed: AtomicU64,
-    // how long this box is left alone through the relay after the relay
-    // refused or failed for it alone (its mailbox spent, not connected)
-    box_backoff: crate::backoff::Backoff,
 }
 
 // a relay preferred since the last answer: the routes before it are tried
@@ -190,7 +187,6 @@ impl RemoteStore {
             budget: None,
             urgency: crate::relay_budget::default_urgency(),
             probed: AtomicU64::new(0),
-            box_backoff: crate::backoff::Backoff::new(),
         }
     }
 
@@ -290,7 +286,7 @@ impl RemoteStore {
         };
         let urgency = crate::relay_budget::effective(self.urgency);
         if let Some(b) = &budget {
-            if let Some(wait) = self.box_backoff.waiting(now()) {
+            if let Some(wait) = b.box_waiting(&self.key, now()) {
                 return Err(crate::relay_budget::refusal(wait));
             }
             b.take(urgency, now()).map_err(crate::relay_budget::refusal)?;
@@ -313,7 +309,7 @@ impl RemoteStore {
             b.heard(resp.headers().get(crate::relay_budget::HEADER).and_then(|v| v.to_str().ok()), now());
             let one_box = resp.headers().get(crate::relay_budget::SPENT_HEADER).is_some() || status == 502 || status == 504;
             if one_box {
-                let wait = self.box_backoff.failed(now(), crate::backoff::retry_after(&resp));
+                let wait = b.box_failed(&self.key, now(), crate::backoff::retry_after(&resp));
                 b.answered();
                 if status == 429 {
                     return Err(crate::relay_budget::refusal(wait));
@@ -325,7 +321,7 @@ impl RemoteStore {
                 }
             } else {
                 b.answered();
-                self.box_backoff.ok();
+                b.box_ok(&self.key);
             }
         }
         let body = resp
@@ -438,6 +434,9 @@ impl RemoteStore {
                         _ => last = io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
                     },
                 },
+                // a hurried request given up: the caller asks elsewhere, and
+                // comes back without the hurry if it has to
+                Err(e) if patience::was_silent(&e) => return Err(e),
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => held = Some(e),
                 Err(e) => last = e,
             }
@@ -922,7 +921,7 @@ mod tests {
         // box a's mailbox spent: a waits, at most CAP, b goes on
         let e = sa.free().unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::WouldBlock);
-        let wait = sa.box_backoff.waiting(now()).unwrap();
+        let wait = budget.box_waiting(&a, now()).unwrap();
         assert!(wait <= crate::backoff::CAP, "a Retry-After past the cap: {wait}");
         assert_eq!(sa.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
         assert_eq!(n(&ha), 1, "a box held back asks the Worker nothing");
@@ -936,7 +935,7 @@ mod tests {
         assert!(budget.take(crate::relay_budget::Urgency::Background, now()).is_ok(), "the node's own budget is not held");
         // the Worker refusing this node: a third box is held back too
         let sc = store([0xcc; 32]);
-        sa.box_backoff.ok();
+        budget.box_ok(&a);
         assert_eq!(sa.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
         assert_eq!(n(&ha), 2);
         assert_eq!(sc.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
