@@ -13,11 +13,13 @@ use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
 use commonty_app_device::testing::{box_gate, place_id, runtime, serve_box, Kind};
-use commonty_storage::boxes::DirStore;
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::keys::{DeviceKey, KeySigner};
 use commonty_accounts::codes::{invite_key, new_secret};
 use commonty_accounts::transport::Http;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::{Action, Entry, Key};
+use commonty_mail_box::Hold;
 use commonty_accounts_worker::local::{pump, serve};
 use commonty_accounts_worker::mailside::MailSide;
 use commonty_accounts_worker::service::Service;
@@ -405,8 +407,9 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
 }
 
 // Mail taken in through the app's own path (`Reach` and the network): kept,
-// shown, and the mail service's copy dropped once the boxes hold it
-fn mail_taken_in_on(kind: Kind) {
+// shown, and the mail service's copy dropped only once the boxes hold it as
+// safely as they can
+fn mail_taken_in_on(kind: Kind, protected: bool) {
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let names = SigningKey::from_bytes(&[91; 32]);
@@ -474,23 +477,35 @@ fn mail_taken_in_on(kind: Kind) {
     let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
     let r = agent.post(&format!("{mail}/test/email")).header("x-from", "shop@example.net").header("x-to", "ann@commonty.org").send(&raw[..]).unwrap();
     assert_eq!(r.status().as_u16(), 200);
-    // the box's mail program fetches it into its queue for ann
-    let queue = box_dir.join("o").join(hex::encode(owner));
-    DirStore::create(&queue).unwrap();
-    assert_eq!(ann.test_box_fetch(&queue), 1);
-    let queued = || std::fs::read_dir(queue.join("mail")).map(|d| d.count()).unwrap_or(0);
-    assert_eq!(queued(), 1);
+    // the box's mail program puts it in its queue for ann
+    let space = DirStore::create(&box_dir).unwrap();
+    let account = svc.lock().unwrap().state().account_named("ann").unwrap();
+    let device_key = ann.with_client(|c| Ok(c.device_key())).unwrap();
+    let service_side = commonty_mail_box::HttpHold::new(&mail, Box::new(Signer(device_key.clone())));
+    let held = || {
+        let listed = service_side.call("list", json!({ "account": hex::encode(account) }), 1 << 20).unwrap();
+        let commonty_mail_box::Answer::Json(listed) = listed else { panic!("the hold's list") };
+        listed.as_array().unwrap().len()
+    };
+    let at_the_box = NoAck(commonty_mail_box::HttpHold::new(&mail, Box::new(Signer(device_key.clone()))));
+    assert!(commonty_mail_box::round(&at_the_box, &hex::encode(account), &hex::encode(owner), &space, None).is_err());
+    let queued = || space.list(&commonty_mail_box::mail_prefix(&hex::encode(owner))).map(|names| names.len()).unwrap_or(0);
+    assert_eq!((held(), queued()), (1, 1));
+
+    // the account protected, as a box can say it is, with its files not yet
+    // covered (one home cannot cover them)
+    if protected {
+        ann.with_client_mut(|c| c.store(place_id(&public)).unwrap().latch_protection("").map_err(|e| e.to_string())).unwrap();
+    }
 
     assert_eq!(ann.take_in_mail().unwrap(), 1);
     let l = list(&ann, MailFilter::default());
     assert_eq!(l["entries"][0]["subject"], "Your order");
-    // still at the mail service? another box asking it says
-    let another = tmp.path().join("another");
-    DirStore::create(&another).unwrap();
-    // one home: protection is best effort, and the copies go as soon as the
-    // boxes hold the message
-    assert_eq!(ann.test_box_fetch(&another), 0, "the mail service's copy");
-    assert_eq!(queued(), 0, "the box's copy");
+    // best effort (one home): both copies go as soon as the boxes hold the
+    // message. Protected and not yet covered: neither does
+    let kept = usize::from(protected);
+    assert_eq!(held(), kept, "the mail service's copy");
+    assert_eq!(queued(), kept, "the box's copy");
     // looked again: nothing new, nothing lost
     assert_eq!(ann.take_in_mail().unwrap(), 0);
     assert_eq!(list(&ann, MailFilter::default())["entries"].as_array().unwrap().len(), 1);
@@ -498,15 +513,46 @@ fn mail_taken_in_on(kind: Kind) {
 
 #[test]
 fn mail_on_a_box_with_a_retention_service_is_taken_in() {
-    mail_taken_in_on(Kind::Retaining);
+    mail_taken_in_on(Kind::Retaining, false);
 }
 
 #[test]
 fn mail_on_a_box_without_a_retention_service_is_taken_in() {
-    mail_taken_in_on(Kind::Plain);
+    mail_taken_in_on(Kind::Plain, false);
 }
 
 #[test]
 fn mail_on_a_box_of_0_46_is_taken_in() {
-    mail_taken_in_on(Kind::V046);
+    mail_taken_in_on(Kind::V046, false);
+}
+
+#[test]
+fn a_protected_account_keeps_the_mail_services_copy_until_protection_covers_it() {
+    mail_taken_in_on(Kind::Retaining, true);
+}
+
+// A box's mail program as the mail service sees one that has stored a message
+// and not acknowledged it: the message is then in the box's queue and still
+// at the service, so what the device's own acknowledgement does can be seen.
+// (A fetcher signing with the device's key would count as the device)
+struct NoAck(commonty_mail_box::HttpHold);
+
+impl commonty_mail_box::Hold for NoAck {
+    fn call(&self, op: &str, fields: Value, most: u64) -> Result<commonty_mail_box::Answer, String> {
+        if op == "ack" {
+            return Err("left unacknowledged".into());
+        }
+        self.0.call(op, fields, most)
+    }
+}
+
+struct Signer(Arc<dyn DeviceKey>);
+
+impl KeySigner for Signer {
+    fn public(&self) -> Key {
+        self.0.public()
+    }
+    fn sign(&self, message: &[u8]) -> [u8; 64] {
+        self.0.sign(message)
+    }
 }
