@@ -328,8 +328,12 @@ class App(unittest.TestCase):
         action = (GITHUB / "actions" / "cargo-unify" / "action.yml").read_text()
         self.assertRegex(action, r"NIGHTLY: nightly-\d{4}-\d\d-\d\d\n")
         # these would change what rustc and build scripts see
-        for switch in ("RUSTC_BOOTSTRAP", "RUSTUP_TOOLCHAIN", "rustup default", "rustup override"):
+        for switch in ("RUSTC_BOOTSTRAP", "rustup default", "rustup override"):
             self.assertNotIn(switch, action)
+        # and this only says again what the job installed: without it rustc goes
+        # by the rust-toolchain.toml in a crate's own folder
+        said = re.findall(r"RUSTUP_TOOLCHAIN=(.*?)\" >>", action)
+        self.assertEqual(said, ["$(rustup show active-toolchain | cut -d' ' -f1)"])
 
     def test_every_tested_system_starts_at_once(self):
         for job in ("linux", "walk", "android", "platforms-lint"):
