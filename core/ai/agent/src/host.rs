@@ -60,6 +60,8 @@ pub enum Refused {
     TooMany,
     NoSuchSession,
     NoSuchAsk,
+    /// the work could not be begun (the device is locked)
+    Locked,
 }
 
 fn text_of(m: &Message) -> String {
@@ -98,7 +100,9 @@ fn summary(c: &ToolCall) -> String {
 }
 
 impl Host {
-    pub fn start(&self, made: Made, now: u64) -> Result<String, Refused> {
+    /// `spawn` starts the session's work on a thread of the caller's choosing, true when it began (the app
+    /// hands it the device's `behind`, so a lock ends it)
+    pub fn start(&self, made: Made, now: u64, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> bool) -> Result<String, Refused> {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         if sessions.len() >= MOST_SESSIONS {
             return Err(Refused::TooMany);
@@ -112,7 +116,7 @@ impl Host {
         let shared = Arc::new(Shared { events: Mutex::new(vec![]), more: Condvar::new() });
         let asks = Arc::new(Mutex::new(Asks::default()));
         let (sh, ak) = (shared.clone(), asks.clone());
-        std::thread::spawn(move || {
+        let began = spawn(Box::new(move || {
             let Made { mut model, mut tools, member, program, mode, max_turns } = made;
             let mut messages: Vec<Message> = vec![];
             let mut pending: Option<String> = None;
@@ -157,7 +161,10 @@ impl Host {
                 }
             }
             sh.push(json!({ "type": "stopped" }));
-        });
+        }));
+        if !began {
+            return Err(Refused::Locked);
+        }
         sessions.insert(id.clone(), Live { commands: tx, shared, asks });
         Ok(id)
     }
@@ -229,6 +236,11 @@ mod tests {
             if self.0.is_empty() { Err("out of turns".into()) } else { Ok(self.0.remove(0)) }
         }
     }
+    /// the tests' own thread: the app hands the device's `behind` instead
+    fn plain(f: Box<dyn FnOnce() + Send>) -> bool {
+        std::thread::spawn(f);
+        true
+    }
     fn call(id: &str, name: &str, args: Value) -> ToolCall {
         ToolCall { id: id.into(), name: name.into(), arguments: args.to_string() }
     }
@@ -261,7 +273,7 @@ mod tests {
             Turn { text: String::new(), calls: vec![call("1", "Edit", json!({ "path": "n.txt", "text": "hello" }))] },
             Turn { text: "wrote it".into(), calls: vec![] },
         ];
-        let id = h.start(made(&d, Mode::AcceptEdits, turns), 1).unwrap();
+        let id = h.start(made(&d, Mode::AcceptEdits, turns), 1, plain).unwrap();
         h.send(&id, "make a file").unwrap();
         let ev = until_type(&h, &id, "done");
         assert_eq!(fs::read_to_string(d.join("n.txt")).unwrap(), "hello");
@@ -280,7 +292,7 @@ mod tests {
             Turn { text: "done".into(), calls: vec![] },
         ];
         // Ask mode: a change is asked about
-        let id = h.start(made(&d, Mode::Ask, turns), 1).unwrap();
+        let id = h.start(made(&d, Mode::Ask, turns), 1, plain).unwrap();
         h.send(&id, "go").unwrap();
         let ev = until_type(&h, &id, "ask");
         assert!(!d.join("a.txt").exists(), "nothing ran before the answer");
@@ -304,7 +316,7 @@ mod tests {
             Turn { text: String::new(), calls: vec![call("1", "Edit", json!({ "path": "a.txt", "text": "1" })), call("2", "Edit", json!({ "path": "b.txt", "text": "2" }))] },
             Turn { text: "done".into(), calls: vec![] },
         ];
-        let id = h.start(made(&d, Mode::Ask, turns), 1).unwrap();
+        let id = h.start(made(&d, Mode::Ask, turns), 1, plain).unwrap();
         h.send(&id, "go").unwrap();
         let first = until_type(&h, &id, "ask");
         let a1 = first.iter().find(|e| e["type"] == "ask").unwrap()["ask"].as_str().unwrap().to_string();
@@ -334,7 +346,7 @@ mod tests {
             Turn { text: String::new(), calls: vec![call("1", "Edit", json!({ "path": "a.txt", "text": "x" }))] },
             Turn { text: "ok, not doing that".into(), calls: vec![] },
         ];
-        let id = h.start(made(&d, Mode::Ask, turns), 1).unwrap();
+        let id = h.start(made(&d, Mode::Ask, turns), 1, plain).unwrap();
         h.send(&id, "go").unwrap();
         let ev = until_type(&h, &id, "ask");
         let ask = ev.iter().find(|e| e["type"] == "ask").unwrap()["ask"].as_str().unwrap().to_string();
@@ -350,9 +362,9 @@ mod tests {
         let d = scratch("many");
         let h = Host::default();
         for _ in 0..MOST_SESSIONS {
-            h.start(made(&d, Mode::Plan, vec![]), 1).unwrap();
+            h.start(made(&d, Mode::Plan, vec![]), 1, plain).unwrap();
         }
-        assert_eq!(h.start(made(&d, Mode::Plan, vec![]), 1).err(), Some(Refused::TooMany));
+        assert_eq!(h.start(made(&d, Mode::Plan, vec![]), 1, plain).err(), Some(Refused::TooMany));
         assert_eq!(h.send("nope", "x"), Err(Refused::NoSuchSession));
         assert_eq!(h.stop("nope"), Err(Refused::NoSuchSession));
     }

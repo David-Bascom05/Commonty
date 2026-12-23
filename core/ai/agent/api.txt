@@ -72,6 +72,7 @@ crate::folder: impl Folder :: pub fn write(&self, p: &str, text: &str) -> Result
 crate::folder: pub const MAX_READ: usize
 crate::folder: pub struct Folder
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Locked
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NoSuchAsk
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NoSuchSession
 crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: TooMany
@@ -81,7 +82,7 @@ crate::host: impl Host :: pub fn answer(&self, id: &str, ask: &str, a: Answer) -
 crate::host: impl Host :: pub fn count(&self) -> usize
 crate::host: impl Host :: pub fn events(&self, id: &str, from: usize, ms: u64) -> Result<Vec<Value>, Refused>
 crate::host: impl Host :: pub fn send(&self, id: &str, message: &str) -> Result<(), Refused>
-crate::host: impl Host :: pub fn start(&self, made: Made, now: u64) -> Result<String, Refused>
+crate::host: impl Host :: pub fn start(&self, made: Made, now: u64, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> bool) -> Result<String, Refused>
 crate::host: impl Host :: pub fn stop(&self, id: &str) -> Result<(), Refused>
 crate::host: impl Host :: pub fn waiting(&self) -> Vec<(String, String, String)>
 crate::host: impl Shared

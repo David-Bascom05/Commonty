@@ -50,21 +50,19 @@ fn limit(resource: libc::__rlimit_resource_t, value: u64) -> std::io::Result<()>
     if unsafe { libc::setrlimit(resource, &l) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
 }
 
-fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let mut buf = [0u8; 8192];
-        while let Ok(n) = r.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            // what is over the bound is read and dropped, so the command never blocks on a full pipe
-            if out.len() <= MAX_OUTPUT {
-                out.extend_from_slice(&buf[..n]);
-            }
+/// What a pipe says, up to the bound: the rest is read and dropped, so the command never blocks on a full pipe
+fn drain(mut r: impl Read) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    while let Ok(n) = r.read(&mut buf) {
+        if n == 0 {
+            break;
         }
-        out
-    })
+        if out.len() <= MAX_OUTPUT {
+            out.extend_from_slice(&buf[..n]);
+        }
+    }
+    out
 }
 
 impl Sandbox for ProcessSandbox {
@@ -91,27 +89,35 @@ impl Sandbox for ProcessSandbox {
         }
         let mut child = c.spawn().map_err(|e| format!("the sandbox could not be made, so the command did not run: {e}"))?;
         let pgid = child.id() as libc::pid_t;
-        let out = drain(child.stdout.take().ok_or("no output")?);
-        let err = drain(child.stderr.take().ok_or("no output")?);
+        let (stdout, stderr) = (child.stdout.take().ok_or("no output")?, child.stderr.take().ok_or("no output")?);
         let started = Instant::now();
-        let mut timed_out = false;
-        let status = loop {
-            match child.try_wait().map_err(|e| e.to_string())? {
-                Some(s) => break s,
-                None if started.elapsed() > Duration::from_secs(self.seconds) => {
-                    timed_out = true;
-                    // SAFETY: killing the group the child made for itself
-                    unsafe { libc::killpg(pgid, libc::SIGKILL) };
-                    break child.wait().map_err(|e| e.to_string())?;
+        let seconds = self.seconds;
+        // the readers end with this call (a scope), the command with its group
+        let (status, timed_out, out, err) = std::thread::scope(|sc| {
+            let out = sc.spawn(|| drain(stdout));
+            let err = sc.spawn(|| drain(stderr));
+            let mut timed_out = false;
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(s)) => break Ok(s),
+                    Ok(None) if started.elapsed() > Duration::from_secs(seconds) => {
+                        timed_out = true;
+                        // SAFETY: killing the group the child made for itself
+                        unsafe { libc::killpg(pgid, libc::SIGKILL) };
+                        break child.wait().map_err(|e| e.to_string());
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                    Err(e) => break Err(e.to_string()),
                 }
-                None => std::thread::sleep(Duration::from_millis(10)),
-            }
-        };
-        // anything it left running in its group goes too
-        // SAFETY: as above
-        unsafe { libc::killpg(pgid, libc::SIGKILL) };
-        let mut output = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
-        let e = String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned();
+            };
+            // anything it left running in its group goes too, which also ends the pipes
+            // SAFETY: as above
+            unsafe { libc::killpg(pgid, libc::SIGKILL) };
+            (status, timed_out, out.join().unwrap_or_default(), err.join().unwrap_or_default())
+        });
+        let status = status?;
+        let mut output = String::from_utf8_lossy(&out).into_owned();
+        let e = String::from_utf8_lossy(&err).into_owned();
         if !e.is_empty() {
             output.push_str(&e);
         }

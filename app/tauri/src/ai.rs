@@ -464,7 +464,7 @@ impl AiDevice for Device {
                             .with(Box::new(commonty_ai_agent::nettool::NetTools { fetch: SessionFetch }))
                             .with(Box::new(commonty_ai_agent::runtool::RunTools { sandbox: commonty_ai_agent::sandbox::ProcessSandbox { folder: root, seconds: 120, memory: 2 << 30, network: commonty_ai_agent::sandbox::Network::Cut, path: "/usr/bin:/bin".into() } }));
                         let made = commonty_ai_agent::host::Made { model: Box::new(ProviderModel { app: self.1.clone(), key, model }), tools: Box::new(tools), member: commonty_ai::rules::Rules::default(), program: None, mode: *mode, max_turns: 20 };
-                        let id = ai.sessions.start(made, now()).map_err(|e| format!("{e:?}"))?;
+                        let id = ai.sessions.start(made, now(), |f| self.0.behind("ai", move |_| f())).map_err(|e| format!("{e:?}"))?;
                         Ok(json!({ "session": id }))
                     }
                     Sdk::SessionSend { session, message } => {
@@ -512,9 +512,9 @@ impl AiDevice for Device {
             .map(|(k, m)| (k.to_string(), m.to_string()))
             .ok_or("name a model as route \"<key id>:<model>\"; models on devices and boxes are not available yet")?;
         let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
-        let app = app.clone();
-        std::thread::spawn(move || {
-            let d = app.state::<Device>();
+        // for this sitting, on a thread of its own: not begun while locked
+        let started = self.behind("ai", move |s| {
+            let d = s.device();
             let keys = d.ai_keys();
             let settings = d.ai_settings();
             let limit = Limit { provider: Some(key), ..Default::default() };
@@ -542,6 +542,9 @@ impl AiDevice for Device {
             };
             let _ = tx.send(line(json!({ "type": "done" })));
         });
+        if !started {
+            return Err("Commonty is locked".into());
+        }
         Ok(Reply::Then(json!({ "ok": true, "stream": "events" }), vec![Box::new(Lines { rx, held: vec![], at: 0 })]))
     }
 
