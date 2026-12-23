@@ -38,3 +38,7 @@ regexes = ['''DedicatedServerClientSecret=''']
 description = "the Android app's Firebase API key in fleet.json (docs/design/feed.md, Setting up FCM): Google treats it as public, the app carries it"
 regexTarget = "match"
 regexes = ['''AIzaSyBRq6xW8PUL9r58E2xu6ljvQrWl4wtJx8A''']
+
+[[allowlists]]
+description = "users logs a test's own service held (app/device/tests/data/releases): public keys, hashes and signatures"
+paths = ['''^app/device/tests/data/releases/0\.[0-9]+/(log\.json|data/users-log\.jsonl)$''']
