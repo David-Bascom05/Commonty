@@ -40,6 +40,36 @@ pub struct Ai {
     pub(crate) endpoint: Mutex<Option<crate::ai_endpoint::Running>>,
 }
 
+/// The Net tool's fetch for an agent session: https only, no redirect followed (so a rule on a
+/// domain means the host reached), a bounded body, the page as text. Whether the link is one
+/// the rules may judge is checked before this is called (`commonty_ai_agent::net`)
+pub struct SessionFetch;
+
+impl commonty_ai_agent::nettool::Fetch for SessionFetch {
+    fn get(&mut self, url: &str) -> Result<String, String> {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .https_only(true)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_body(Some(Duration::from_secs(30)))
+            .user_agent(concat!("commonty-app/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into();
+        let mut resp = agent.get(url).call().map_err(|e| format!("the page could not be reached: {e}"))?;
+        let status = resp.status().as_u16();
+        if (300..400).contains(&status) {
+            return Err(format!("the page moved ({status}); a redirect is not followed, ask for the address it names"));
+        }
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::Read::take(resp.body_mut().as_reader(), 1 << 20), &mut text).map_err(|e| format!("the page could not be read as text: {e}"))?;
+        if status != 200 {
+            return Err(format!("the page answered {status}"));
+        }
+        Ok(text)
+    }
+}
+
 /// The HTTPS client providers are reached with: no redirect is followed,
 /// so a key never goes to another host; HTTP only to this computer or the
 /// home network, and only for a base the member typed
@@ -431,6 +461,7 @@ impl AiDevice for Device {
                         let root = folder.root().to_path_buf();
                         let tools = commonty_ai_agent::toolbox::Toolbox::default()
                             .with(Box::new(commonty_ai_agent::filetools::FileTools { folder }))
+                            .with(Box::new(commonty_ai_agent::nettool::NetTools { fetch: SessionFetch }))
                             .with(Box::new(commonty_ai_agent::runtool::RunTools { sandbox: commonty_ai_agent::sandbox::ProcessSandbox { folder: root, seconds: 120, memory: 2 << 30, network: commonty_ai_agent::sandbox::Network::Cut, path: "/usr/bin:/bin".into() } }));
                         let made = commonty_ai_agent::host::Made { model: Box::new(ProviderModel { app: self.1.clone(), key, model }), tools: Box::new(tools), member: commonty_ai::rules::Rules::default(), program: None, mode: *mode, max_turns: 20 };
                         let id = ai.sessions.start(made, now()).map_err(|e| format!("{e:?}"))?;

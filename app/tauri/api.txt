@@ -61,6 +61,7 @@ crate::ai: impl AiDevice for Device
 crate::ai: impl Http for Https
 crate::ai: impl Runner for AppRunner<'_>
 crate::ai: impl commonty_ai_agent::Model for ProviderModel
+crate::ai: impl commonty_ai_agent::nettool::Fetch for SessionFetch
 crate::ai: impl std::io::Read for Lines
 crate::ai: pub const APPS: &str
 crate::ai: pub const KEYS: &str
@@ -70,6 +71,7 @@ crate::ai: pub struct AppRunner<'a>
 crate::ai: pub struct AppRunner<'a> :: pub http: &'a dyn Http
 crate::ai: pub struct AppRunner<'a> :: pub keys: &'a[Key]
 crate::ai: pub struct Https
+crate::ai: pub struct SessionFetch
 crate::ai_endpoint: #[cfg(target_os = "linux")] pub fn owner_in(table: &str, peer: SocketAddr, ours: SocketAddr) -> Result<Option<u32>, ()>
 crate::ai_endpoint: #[cfg(target_os = "linux")] pub fn peer_uid(peer: SocketAddr, ours: SocketAddr) -> Option<u32>
 crate::ai_endpoint: impl Drop for Running
