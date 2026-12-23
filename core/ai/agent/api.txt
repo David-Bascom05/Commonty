@@ -15,6 +15,7 @@ crate: pub mod filetools
 crate: pub mod folder
 crate: pub mod net
 crate: pub mod runtool
+crate: pub mod toolbox
 crate: pub struct Session<'a>
 crate: pub struct Session<'a> :: pub max_turns: usize
 crate: pub struct Session<'a> :: pub member: &'a Rules
@@ -85,3 +86,7 @@ crate::runtool: pub struct RunTools<S: Sandbox>
 crate::runtool: pub struct RunTools<S: Sandbox> :: pub sandbox: S
 crate::runtool: pub trait Sandbox
 crate::runtool: pub trait Sandbox :: fn exec(&mut self, command: &str) -> Result<Outcome, String>
+crate::toolbox: #[derive(Default)] pub struct Toolbox
+crate::toolbox: impl Toolbox
+crate::toolbox: impl Toolbox :: pub fn with(mut self, set: Box<dyn Tools>) -> Toolbox
+crate::toolbox: impl Tools for Toolbox
