@@ -390,6 +390,14 @@ impl Games {
         if pending.as_ref().is_some_and(|m| m.from == from && src.now() < m.at + ASKED_WITHIN) {
             return Err("a move of it is under way".into());
         }
+        // a note of a move from this box that never happened would have the
+        // copy below skipped
+        if pending.as_ref().is_some_and(|m| m.from == from) {
+            if self.fresh_box(src, &k.id)? != from {
+                return Err("it has moved already".into());
+            }
+            self.set_move(src, &k.id, None)?;
+        }
         // moved before and its world not yet put there: this box holds none
         // of it, so what was to be put is what moves on
         let carried = pending.clone().filter(|m| m.from != from);
