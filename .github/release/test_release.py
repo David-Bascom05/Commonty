@@ -334,6 +334,28 @@ class Holds(unittest.TestCase):
         # many holds in one day are one day
         self.assertEqual(self.h.held_days([c("2026-12-21"), c("2026-12-21")], "2026-12-21"), 1)
 
+    def test_each_hold_has_an_issue_of_its_own_that_says_what_it_waits_for(self):
+        titles = {self.h.TITLES[w].format(what=w) for w in ("workers", "os", "boxes")}
+        self.assertEqual(len(titles), 3)
+        self.assertIn("does not report", self.h.body("boxes"))
+        self.assertIn("--urgent", self.h.body("boxes"))
+        self.assertIn("Cloudflare", self.h.body("os"))
+        self.assertNotIn("Cloudflare", self.h.body("boxes"))
+
+    def test_two_nights_are_held_for_a_silent_box_and_the_second_says_the_third_goes(self):
+        cap = self.h.CAPS["boxes"]
+        go, said = self.h.decide(1, cap, "night")
+        self.assertFalse(go)
+        self.assertIn("in 2 nights", said)
+        go, said = self.h.decide(2, cap, "night")
+        self.assertFalse(go)
+        self.assertIn("goes ahead regardless the next night", said)
+        self.assertTrue(self.h.decide(3, cap)[0])
+        # and the third night still sees the first two
+        c = [self.comment("2026-12-19"), self.comment("2026-12-20")]
+        asked = [x for x in c if x["created_at"] >= self.h.since("2026-12-21", cap)]
+        self.assertTrue(self.h.decide(self.h.held_days(asked, "2026-12-21"), cap)[0])
+
     def test_the_cap_fires_however_many_comments_the_issue_has(self):
         old = [self.comment(f"2026-11-{d:02d}") for d in range(1, 29) for _ in range(6)]
         recent = [self.comment("2026-12-20")]
@@ -546,8 +568,19 @@ class Workflow(unittest.TestCase):
         self.assertIn("type: boolean\n        default: false", self.text)
         self.assertIn("(github.event_name == 'workflow_dispatch' && !inputs.urgent) && '--dry-run'", self.text)
         self.assertIn("if: steps.budget.outputs.override != 'hold'", self.text)
-        # every hold is said, by both jobs
-        self.assertEqual(self.text.count("holds.py held --what"), 2)
+        # every hold is said, by both jobs, and lifted when it is over
+        for what in ("workers", "os", "boxes"):
+            self.assertEqual(self.text.count(f"holds.py held --what {what} "), 1, what)
+            self.assertEqual(self.text.count(f"holds.py clear --what {what}\n"), 1, what)
+        self.assertEqual(self.text.count("holds.py held --what"), 3)
+
+    def test_the_box_os_asks_whether_every_box_is_up_before_it_builds_them(self):
+        ask = self.text.index('commonty" alerts up --repo . --key "$key"')
+        self.assertLess(ask, self.text.index('commonty" release --repo . --key "$key" --yes'))
+        # held means nothing is signed; a question that failed is no "up"
+        step = self.text[ask : self.text.index("signed=true", ask)]
+        self.assertIn("grep -qx 'go=true' <<< \"$held\" || exit 0", step)
+        self.assertIn('exit "$status"', step)
 
     def test_boxes_check_what_the_workflow_attests(self):
         """fleet.json's provenance rule names this very workflow, trigger and environment"""

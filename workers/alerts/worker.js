@@ -54,6 +54,8 @@ const MOST_CHECKS = 32;
 const MOST_FIRST = 256;
 // a release, as `ssh-keygen -Y sign` signed it (core/cli/src/shared/release.rs)
 const RELEASE_PURPOSE = 'commonty-release';
+// a question of whoever may sign releases: nothing it signs is ever a release
+const UP_PURPOSE = 'commonty-release-boxes-up';
 // start times kept: older releases' are dropped, never the newest's
 const KEEP_ROLLOUTS = 16;
 // how far past the last release announced a new one may be (releases count up by one)
@@ -134,10 +136,10 @@ function ciRule(env) {
 }
 
 // 'person' or 'ci' for a release signed with one of those keys, else null
-async function releaseSigner(env, words, armored) {
-  if (await signedByAdmin(peopleKeys(env), words, armored, RELEASE_PURPOSE)) return 'person';
+async function releaseSigner(env, words, armored, purpose = RELEASE_PURPOSE) {
+  if (await signedByAdmin(peopleKeys(env), words, armored, purpose)) return 'person';
   const rule = ciRule(env);
-  if (rule?.keys?.length && await signedByAdmin(rule.keys.join('\n'), words, armored, RELEASE_PURPOSE)) return 'ci';
+  if (rule?.keys?.length && await signedByAdmin(rule.keys.join('\n'), words, armored, purpose)) return 'ci';
   return null;
 }
 
@@ -671,6 +673,7 @@ export class Fleet {
     if (path === '/observed') return this.observed(body);
     if (path === '/release') return this.released(body);
     if (path === '/outcome') return this.outcome(body);
+    if (path === '/up') return this.up(body);
     return this.admin(body);
   }
 
@@ -681,6 +684,24 @@ export class Fleet {
     const parsed = JSON.parse(message);
     if (!fresh(parsed.at)) return [null, text(403, 'stale: check the clock, and sign again')];
     return [parsed, null];
+  }
+
+  // Which of a release's own boxes (its first wave) have not reported within
+  // the time a silent box is mailed, asked before one is built
+  // (docs/internal/releases.md, OS releases). It changes nothing: the waves
+  // hold no box back for one that is off
+  async up({ message, signature }) {
+    if (typeof message !== 'string' || !(await releaseSigner(this.env, message, String(signature), UP_PURPOSE))) return text(403, 'not signed by a release key');
+    const { at, boxes } = JSON.parse(message);
+    if (!fresh(at)) return text(403, 'stale: check the clock, and sign again');
+    if (!Array.isArray(boxes) || !boxes.length || boxes.length > MOST_FIRST || !boxes.every((n) => typeof n === 'string' && NAME.test(n))) return text(400, 'not a list of boxes');
+    const list = (await this.storage.get('list'))?.boxes ?? {};
+    const silent = [];
+    for (const name of [...new Set(boxes)].sort()) {
+      const v = Object.hasOwn(list, name) ? await this.viewOf(name) : null;
+      if (!v?.known || now() - v.when >= seconds(this.env.SILENCE, SILENCE)) silent.push({ name, when: v?.when || null });
+    }
+    return text(200, JSON.stringify({ silent }));
   }
 
   // the whole list of boxes, each with its key and who owns it
@@ -1259,6 +1280,7 @@ export default {
     try {
       if (path === '/api/boxes') return await tell(env.FLEET, 'fleet', '/boxes', body);
       if (path === '/api/admin') return await tell(env.FLEET, 'fleet', '/admin', body);
+      if (path === '/api/up') return await tell(env.FLEET, 'fleet', '/up', body);
       if (path === '/v1/release') return await tell(env.FLEET, 'fleet', '/release', body);
       if (path === '/api/rollout' && typeof body.box === 'string' && NAME.test(body.box)) {
         return await tell(env.BOX, body.box, '/question', body);

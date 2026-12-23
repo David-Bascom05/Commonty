@@ -139,7 +139,7 @@ pub(super) fn boxes(repo: &Path) -> Result<BTreeMap<String, String>> {
     Ok(out)
 }
 
-fn now() -> Result<u64> {
+pub(super) fn now() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
 }
 

@@ -340,7 +340,7 @@ emails an inbox outside Commonty.
 
 | Alert          | When                                                |
 |----------------|-----------------------------------------------------|
-| Box silent     | No report for 15 minutes (it reports every 5)       |
+| Box silent     | No report for 20 minutes (it reports every 5)       |
 | Low space      | Warning at 80% full, urgent at 90%                  |
 | Disk trouble   | Errors or an unhealthy pool                         |
 | Service        | A unit fails, or restarts 3 times in an hour        |
@@ -544,7 +544,7 @@ Built 2026-12-08 (workers/alerts, `Fleet.rollout`; proofs/model/Fleet/Waves.lean
 - The next wave starts a day after the one before began, once nine in ten of
   that wave's weighed boxes have been healthy on the release for a full day,
   with fresh reports throughout; a reboot or a gap starts the day again.
-  Weighed: reachable (reported in the last 15 minutes) and on or trying the
+  Weighed: reachable (reported in the last 20 minutes) and on or trying the
   release. A box that is offline, or has not taken the release, is not
   weighed, so it never blocks a wave. Elapsed time is not success: some box
   must have been healthy on it for a day, in that wave or one before.

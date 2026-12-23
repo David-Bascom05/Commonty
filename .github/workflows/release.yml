@@ -237,6 +237,7 @@ jobs:
         env:
           CD_KEY: ${{ secrets.CD_RELEASE_KEY }}
           DISPATCH: ${{ github.event_name == 'workflow_dispatch' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           key=$RUNNER_TEMP/cd-release
@@ -257,6 +258,22 @@ jobs:
             exit 1
           fi
           nix build .#commonty -o "$RUNNER_TEMP/cli"
+          # every box of the fleet's own up first: else held, said in an issue
+          # and asked again next hour, and past the cap it goes ahead (holds.py)
+          if [ "$DISPATCH" != true ]; then
+            status=0
+            said=$("$RUNNER_TEMP/cli/bin/commonty" alerts up --repo . --key "$key") || status=$?
+            echo "$said" | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$status" = 3 ]; then
+              held=$(python3 .github/release/holds.py held --what boxes --why "The box OS release of $GITHUB_SHA held: $said")
+              echo "$held" | tee -a "$GITHUB_STEP_SUMMARY"
+              grep -qx 'go=true' <<< "$held" || exit 0
+            elif [ "$status" = 0 ]; then
+              python3 .github/release/holds.py clear --what boxes
+            else
+              exit "$status"
+            fi
+          fi
           "$RUNNER_TEMP/cli/bin/commonty" release --repo . --key "$key" --yes --no-upload --out "$RUNNER_TEMP/release" 2>&1 | tail -n 40
           echo "signed=true" >> "$GITHUB_OUTPUT"
       - name: Build provenance for release.json

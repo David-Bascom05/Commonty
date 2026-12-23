@@ -20,6 +20,9 @@ pub enum Alerts {
     Publish(Signed),
     /// Every box the service watches: last report, and what is wrong
     Status(Signed),
+    /// Whether each of the fleet's own boxes has reported lately, asked before
+    /// a release is built; signed with a release key. 3 when one has not
+    Up(Signed),
     /// Send the weekly summary now
     Weekly(Signed),
     /// Explicitly resume a rollout paused after a release failure
@@ -92,6 +95,44 @@ impl Fleet {
     }
 }
 
+const UP: &str = "commonty-release-boxes-up";
+
+/// The fleet's own boxes (fleet/boxes) that have not reported within the time
+/// a silent box is mailed, each with since when, as the alerts service says
+pub fn silent(args: &Signed) -> Result<Vec<String>> {
+    let mut boxes: Vec<String> = fs::read_dir(args.repo.join(FLEET).join("boxes"))
+        .context("reading fleet/boxes")?
+        .filter_map(|f| Some(f.ok()?.file_name().to_str()?.strip_suffix(".json")?.to_string()))
+        .collect();
+    boxes.sort();
+    let url = fleet(&args.repo)?
+        .alerts_url
+        .context("fleet.json names no alerts service (alertsUrl)")?;
+    let answer = unlock::post(args, &url, UP, "up", json!({ "boxes": boxes }))?;
+    said_silent(&answer, unlock::now()?)
+}
+
+fn said_silent(answer: &str, now: u64) -> Result<Vec<String>> {
+    #[derive(Deserialize)]
+    struct Answer {
+        silent: Vec<Silent>,
+    }
+    #[derive(Deserialize)]
+    struct Silent {
+        name: String,
+        when: Option<u64>,
+    }
+    let answer: Answer = serde_json::from_str(answer).context("the service's answer")?;
+    Ok(answer
+        .silent
+        .iter()
+        .map(|b| match b.when {
+            Some(at) => format!("{} (last heard {} minutes ago)", b.name, now.saturating_sub(at) / 60),
+            None => format!("{} (never heard)", b.name),
+        })
+        .collect())
+}
+
 fn fleet(repo: &Path) -> Result<Fleet> {
     let text =
         fs::read_to_string(repo.join(FLEET).join("fleet.json")).context("reading fleet.json")?;
@@ -105,6 +146,15 @@ pub fn run(command: &Alerts) -> Result<()> {
                 bail!("fleet.json names no alerts service (alertsUrl)");
             }
             Ok(())
+        }
+        Alerts::Up(args) => {
+            let silent = silent(args)?;
+            if silent.is_empty() {
+                println!("every box of the fleet has reported lately");
+                return Ok(());
+            }
+            println!("not reporting: {}", silent.join(", "));
+            std::process::exit(3);
         }
         Alerts::Status(args) => {
             let answer = send(args, "admin", json!({ "action": "status" }))?
@@ -429,6 +479,16 @@ fn deploy(args: &Deploy) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_silent_box_is_named_with_since_when() {
+        assert!(said_silent(r#"{"silent":[]}"#, 9_000).unwrap().is_empty());
+        let said = said_silent(r#"{"silent":[{"name":"home1","when":3000},{"name":"home3","when":null}]}"#, 9_000).unwrap();
+        assert_eq!(said, ["home1 (last heard 100 minutes ago)", "home3 (never heard)"]);
+        // an answer that is not one is no "all up"
+        assert!(said_silent("not here", 0).is_err());
+        assert!(said_silent("{}", 0).is_err());
+    }
 
     // the bindings the service had on 2026-12-19, CONTROL added by hand
     fn live() -> Vec<Value> {

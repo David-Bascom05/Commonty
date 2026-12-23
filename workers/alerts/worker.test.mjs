@@ -1007,6 +1007,38 @@ test('a box down longer than its silence is mailed; a box in a reboot loop is ke
   assert.equal(s.mail.filter((m) => /reboot loop/.test(m.text)).length, 1);
 });
 
+test('whoever signs releases is told which boxes are silent, and nobody else', async () => {
+  const s = service();
+  const box = { home1: boxKey(), home2: boxKey() };
+  await s.publish(Object.fromEntries(Object.entries(box).map(([n, k]) => [n, { key: k.public, owner: 'admin' }])));
+  const up = async (boxes, key = admin, namespace = 'commonty-release-boxes-up', at = now()) => {
+    const message = JSON.stringify({ at, boxes });
+    const [status, said] = await s.post('/api/up', { message, signature: key.sign(message, namespace) });
+    return status === 200 ? JSON.parse(said).silent : status;
+  };
+  // listed and never heard: silent once the time has passed, as it is mailed
+  later(16 * 60);
+  assert.deepEqual((await up(['home1', 'home2'])).map((b) => b.name), ['home1', 'home2']);
+  await s.report('home1', box.home1, []);
+  await s.report('home2', box.home2, []);
+  assert.deepEqual(await up(['home1', 'home2']), []);
+  // one falls silent; a member's box the release does not name is not asked about
+  later(14 * 60);
+  await s.report('home1', box.home1, []);
+  const heard = now() - 14 * 60;
+  later(2 * 60);
+  const [silent] = await up(['home1', 'home2']);
+  assert.equal(silent.name, 'home2');
+  assert.ok(Math.abs(silent.when - heard) <= 3);
+  assert.deepEqual(await up(['home1']), []);
+  // a box the service does not know is not up
+  assert.deepEqual(await up(['home9']), [{ name: 'home9', when: null }]);
+  assert.equal(await up(['home1'], stranger), 403);
+  assert.equal(await up(['home1'], admin, 'commonty-release'), 403);
+  assert.equal(await up(['home1'], admin, undefined, now() - 3600), 403);
+  assert.equal(await up([]), 400);
+});
+
 test('a published release is mailed once, before any box asks, and only a signed one', async () => {
   const s = service();
   const notice = (counter, key = admin, namespace = 'commonty-release') => {

@@ -143,6 +143,20 @@ in waves a day apart (docs/design/os.md, Updates in waves). `commonty release
 --urgent` signs one with `"urgent": true`, which every box takes at once.
 Agents from before the order ignore both.
 
+Neither the train nor `commonty release` builds a box OS release while one of
+the fleet's own boxes (`fleet/boxes`) has not reported for 20 minutes, the
+time after which a silent box is mailed: it would come back to boxes of
+another release. The question goes to the alerts Worker, signed with the
+release key (`commonty alerts up`). From the laptop it names the box and
+stops; `--urgent` goes on. The train says it in an issue, which mails the
+admins, asks again each hour of the night, and after two held nights in a row
+goes ahead anyway, which the second night's mail says
+(`.github/release/holds.py`), so that a broken box never holds a security fix
+for long. The waves are as they were: once a release is
+out, a box that is off holds nobody back, and members' boxes are never asked
+about. A change of kernel or early boot restarts a box only in its night
+window (3 to 5), so boxes of two releases run side by side until then.
+
 The upload keeps under GitHub's secondary rate limit: three files at a time,
 a second apart, and on a 403 or 429 for a rate limit every upload waits as
 long as `Retry-After` or `x-ratelimit-reset` says (a minute, doubling, if
