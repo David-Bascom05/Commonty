@@ -729,7 +729,7 @@ pub use sync_::{sync_unlocked, Chain, KeptError, Objects};
 use sync_::Syncing;
 
 /// The block kinds the window draws
-pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider", "file", "photo", "pagelink", "toc"];
+pub const KINDS: &[&str] = &["text", "h1", "h2", "h3", "bullet", "number", "todo", "quote", "code", "divider", "file", "photo", "pagelink", "toc", "callout"];
 
 fn plain(b: &Block) -> String {
     b.text.iter().map(|s| s.text.as_str()).collect()

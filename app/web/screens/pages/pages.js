@@ -30,6 +30,7 @@ export const KINDS = [
   { type: "photo", label: "Photo from Photos", hint: "" },
   { type: "pagelink", label: "Link to page", hint: "" },
   { type: "toc", label: "Table of contents", hint: "" },
+  { type: "callout", label: "Callout", hint: "" },
 ];
 
 // "## title" typed at the start of a block: its kind and what is left

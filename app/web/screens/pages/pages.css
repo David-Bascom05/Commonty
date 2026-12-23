@@ -267,3 +267,5 @@
 .pages-screen .ptocitem:hover { color: var(--navy); text-decoration: underline; }
 .pages-screen .ptocitem.h2 { padding-left: 26px; }
 .pages-screen .ptocitem.h3 { padding-left: 42px; }
+.pages-screen .blk.callout { padding: 10px 14px; border-radius: var(--r-sm); background: var(--panel); border-left: 4px solid var(--green); }
+.pages-screen .blk.callout .txt { color: var(--ink); }
