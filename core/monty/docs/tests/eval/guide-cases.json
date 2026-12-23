@@ -10,7 +10,7 @@
     { "id": "g-checksum", "question": "how do I check the download fingerprint", "retrieve": ["install#check-the-download"] },
     { "id": "g-join", "question": "how do I join with an invite", "retrieve": ["join#make-your-account"], "facts": ["Join with an invite"] },
     { "id": "g-recovery", "question": "what is the recovery key for", "retrieve": ["join#your-recovery-key"], "facts": ["nobody, including us, can reset it"] },
-    { "id": "g-approve", "question": "sign in on another device", "retrieve": ["join#sign-in-on-another-device"], "facts": ["Approve from another device"] },
+    { "id": "g-approve", "question": "sign in on another device", "retrieve": ["join#sign-in-on-another-device"], "facts": ["a device that's already signed in"] },
     { "id": "g-none-1", "question": "what is the capital of France", "none": true },
     { "id": "g-none-2", "question": "how do I configure a kubernetes cluster", "none": true },
     { "id": "g-sem-1", "question": "my laptop runs Ubuntu, what do I download", "retrieve": ["install#linux"], "semantic": true },

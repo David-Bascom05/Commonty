@@ -171,7 +171,7 @@ fn read_vectors(bytes: &[u8], bundle_hash: &str, embedder: &str, chunks: usize) 
     if body.len() != h.dim.checked_mul(h.count)?.checked_mul(4)? {
         return None;
     }
-    let data: Vec<f32> = body.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let data: Vec<f32> = body.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
     if data.iter().any(|x| !x.is_finite()) {
         return None;
     }

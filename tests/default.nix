@@ -880,6 +880,18 @@ in
         HOME=$TMPDIR node --test monty.test.mjs
         touch $out
       '';
+  # the panel's model: what a message, an answer and a button do to what the member sees
+  monty-window =
+    pkgs.runCommand "monty-window-test"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        cp ${../app/web/monty/model.js} model.js
+        cp ${../app/web/monty/model.test.mjs} model.test.mjs
+        HOME=$TMPDIR node --test model.test.mjs
+        touch $out
+      '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
   # the window's side of W9: where its places are, and the state Settings and Home share

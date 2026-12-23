@@ -31,13 +31,12 @@ fn apps_that_are_not_there_yet_stay_quiet() {
     }
     // while the full registry, with them, is valid and larger
     let full = registry().unwrap();
-    let with = full.available(&SpaceView::new(&["passwords", "files"]));
-    assert!(with.places.iter().any(|(m, _)| m.app == "passwords"), "the manifest works once its app is on");
+    let with = full.available(&SpaceView::new(&["music", "files"]));
+    assert!(with.places.iter().any(|(m, _)| m.app == "music"), "the manifest works once its app is on");
 }
 
 #[test]
 fn the_present_apps_offer_places_and_tours() {
-    let r = registry().unwrap();
     let r = live().unwrap();
     let a = r.available(&space());
     assert!(a.places.len() >= 20, "{} places", a.places.len());
@@ -55,7 +54,9 @@ fn passwords_and_account_screens_publish_no_forbidden_action() {
             assert!(!ids::forbidden_action(&a.id) && !ids::forbidden_action(&a.request), "{}", a.id);
         }
     }
-    let pw = r.app("passwords").unwrap();
+    let r = live().unwrap();
+    // Passwords is on main: it is live, with places and routines only
+    let pw = r.app("passwords").expect("Passwords is live");
     assert!(pw.actions.is_empty() && !pw.state.shares && !pw.index.offered());
 }
 

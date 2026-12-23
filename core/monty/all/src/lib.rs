@@ -3,8 +3,8 @@
 //! Every service publishes its manifest in its own crate; this crate gathers
 //! them, validates them together (one manifest per app, every place a routine
 //! names exists, no id twice) and says which apps this build has. A manifest
-//! for an app that is not in the build (Passwords, Music, Dictation, AI,
-//! Pages, Projects, until their apps land) is built and tested but stays
+//! for an app that is not in the build (Music, Dictation, AI, Pages,
+//! Projects, until their apps land; Passwords went live when its app landed) is built and tested but stays
 //! quiet: its places, routines and actions are listed only for a space whose
 //! services include it, and `Present` does not.
 
@@ -16,11 +16,11 @@ use commonty_monty_api::{Effect, Limits, Manifest, Problem, Registry, RequestSet
 /// is not here publishes nothing to the panel.
 pub const PRESENT: &[&str] = &[
     "files", "photos", "movies", "mail", "git", "settings", "backups", "network", "devices",
-    "computers", "games", "home", "help",
+    "computers", "games", "home", "help", "passwords",
 ];
 
 /// Apps whose manifests are written and tested but whose app is not there yet.
-pub const NOT_YET: &[&str] = &["passwords", "music", "dictation", "ai", "pages", "projects"];
+pub const NOT_YET: &[&str] = &["music", "dictation", "ai", "pages", "projects"];
 
 fn add(set: &mut RequestSet, from: &RequestSet) {
     for name in from.names() {

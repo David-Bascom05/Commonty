@@ -114,10 +114,9 @@ fn every_mail_routine_runs_to_an_end() {
     for (_, r) in &avail.routines {
         let s = adapt::script(r);
         let mut e = Engine::new();
-        let mut now = 0;
         let ctx = Ctx::default();
-        e.start(s.clone(), &ctx, now);
-        for _ in 0..50 {
+        e.start(s.clone(), &ctx, 0);
+        for now in 0..50 {
             if matches!(e.status(), Some(Status::Done | Status::Stopped)) {
                 break;
             }
@@ -125,7 +124,6 @@ fn every_mail_routine_runs_to_an_end() {
                 e.interrupt(now);
                 e.resume(How::Skip, &Ctx { place: s.steps.iter().find_map(|x| x.needs_place.clone()).unwrap_or_default(), ..Ctx::default() }, now);
             }
-            now += 1;
         }
         assert!(matches!(e.status(), Some(Status::Done | Status::Stopped)), "{} did not finish", r.id);
     }
