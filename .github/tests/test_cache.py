@@ -2,11 +2,15 @@
 # The rules of .github/actions/cargo-cache/cache.py: which caches main's
 # caches job deletes, and how file times come back after a restore.
 # Run: python3 -B .github/tests/test_cache.py
+import contextlib
+import io
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "actions", "cargo-cache"))
@@ -43,6 +47,113 @@ class Stale(unittest.TestCase):
                   c("determinatesystem-magic-nix-cache-X64-Linux-4cad", "2026-12-20T00:00:00Z", 4),
                   c("lean-build-abc", "2026-12-20T00:00:00Z", 5)]
         self.assertEqual({x["id"] for x in cache.stale(caches)}, {1, 2, 3, 4})
+
+
+def sized(key, gb, at="2026-12-22T00:00:00Z", i=0):
+    return dict(c(key, at, i), size_in_bytes=int(gb * cache.GB))
+
+
+class Budget(unittest.TestCase):
+    def test_what_main_saves_fits_github_s_10_gb_with_room(self):
+        self.assertLessEqual(sum(cache.BUDGET.values()), cache.ROOM)
+        self.assertLess(cache.ROOM, 10 * cache.GB)
+
+    def test_a_cache_over_its_line_is_said(self):
+        fine = sized("cargo-macOS26-ARM64-platforms-1.92.0-aaaa-sha1", 1.0)
+        fat = sized("cargo-Linux-X64-android-1.92.0-aaaa-sha1", 2.0)
+        got = cache.over([fine, fat])
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("cargo-Linux-X64-android", got[0])
+
+    def test_all_of_them_over_the_room_is_said(self):
+        got = cache.over([sized(f"other-{i}", 3.5) for i in range(3)])
+        self.assertIn("GitHub's 10", " ".join(got))
+
+    def test_no_job_restores_the_bundles_caches(self):
+        bundle = sized("cargo-Linux-X64-bundle-1.92.0-aaaa-sha1", 1.0, i=1)
+        test = sized("cargo-Linux-X64-linux-test-1.92.0-aaaa-sha1", 1.0, i=2)
+        self.assertEqual([x["id"] for x in cache.stale([bundle, test])], [1])
+
+    def test_storage_keeps_its_newest_cache(self):
+        old = sized("v0-rust-storage-feedback-Linux-x64-aaaa-1", 0.5, "2026-12-21T00:00:00Z", 1)
+        new = sized("v0-rust-storage-feedback-Linux-x64-aaaa-2", 0.5, "2026-12-22T00:00:00Z", 2)
+        self.assertEqual([x["id"] for x in cache.stale([old, new])], [1])
+        self.assertIn(cache.STORAGE.removeprefix("v0-rust-").rstrip("-"),
+                      open(os.path.join(os.path.dirname(HERE), "workflows", "storage.yml")).read())
+
+
+class Said(unittest.TestCase):
+    def test_hit_or_miss_and_which(self):
+        self.assertEqual(cache.said("", "p-1", "p-"), "miss")
+        self.assertIn("very commit", cache.said("p-1", "p-1", "p-"))
+        self.assertIn("this lock", cache.said("p-0", "p-1", "p-"))
+        self.assertIn("older", cache.said("q-0", "p-1", "p-"))
+
+    def run_cache(self, d, *args):
+        env = dict(os.environ, GITHUB_SHA="0" * 40)
+        script = os.path.join(os.path.dirname(HERE), "actions", "cargo-cache", "cache.py")
+        return subprocess.run([sys.executable, "-B", script, *args], cwd=d, env=env, capture_output=True,
+                              text=True, check=True)
+
+    def test_a_miss_warns_and_what_is_compiled_after_it_is_counted(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "init", "-q"], cwd=d, check=True)
+            unit = os.path.join(d, "target", "debug", ".fingerprint")
+
+            def built(name, at=None):
+                os.makedirs(os.path.join(unit, name), exist_ok=True)
+                stamp = os.path.join(unit, name, "invoked.timestamp")
+                with open(stamp, "w"):
+                    pass
+                if at:
+                    os.utime(stamp, (at, at))
+
+            built("old-0123", cache.OLD)
+            out = self.run_cache(d, "restore", "target", "")
+            self.assertIn("::warning", out.stdout)
+            self.assertIn("cache: miss", out.stderr)
+            later = os.stat(os.path.join(d, "target", cache.RESTORED)).st_mtime + 5
+            for name in ("syn-aaaa", "syn-bbbb", "serde-cccc"):
+                built(name, later)
+            self.assertIn("compiled 2 crates (3 builds of them)", self.run_cache(d, "report", "target").stderr)
+
+
+class Grow(unittest.TestCase):
+    def restored(self, ref, matched):
+        with tempfile.TemporaryDirectory() as d:
+            here = os.getcwd()
+            os.chdir(d)
+            try:
+                os.makedirs("target/debug")
+                pathlib.Path("target/debug/old-crate").write_text("x")
+                with mock.patch.dict(os.environ, {"GITHUB_REF": ref}), contextlib.redirect_stderr(io.StringIO()), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    cache.restore("target", matched, "cargo-a-lock1-src2", "cargo-a-lock1-")
+                return os.path.exists("target/debug/old-crate")
+            finally:
+                os.chdir(here)
+
+    def test_main_never_saves_one_lock_file_s_build_on_top_of_another_s(self):
+        self.assertFalse(self.restored("refs/heads/main", "cargo-a-lock0-src1"))
+        self.assertTrue(self.restored("refs/heads/main", "cargo-a-lock1-src1"))
+        # a queue run saves nothing: it builds on whatever is nearest
+        self.assertTrue(self.restored("refs/heads/queue/7", "cargo-a-lock0-src1"))
+
+
+class Prune(unittest.TestCase):
+    def test_what_no_run_reads_goes_and_the_executables_stay(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "target")
+            files = ["debug/deps/walls-0123", "debug/incremental/x/a.o", "quick/bundle/deb/a.deb",
+                     "debug/build/bundle-0123/output"]
+            for name in files:
+                p = os.path.join(target, name)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w") as f:
+                    f.write("x")
+            os.environ.setdefault("GITHUB_SHA", "0" * 40)
+            cache.prune(target)
+            self.assertEqual([os.path.exists(os.path.join(target, n)) for n in files], [True, False, False, True])
 
 
 class Times(unittest.TestCase):

@@ -668,6 +668,9 @@ impl PieceServer {
             return Answer::status(Status::Stale, &why);
         }
         *seen = role == Role::Peer;
+        if let Some(l) = self.listed.as_ref().filter(|l| l.has(&req.from)) {
+            l.heard_from(&req.from);
+        }
         if !shape_ok(req) {
             return Answer::status(Status::Bad, "not a usable name");
         }

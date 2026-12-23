@@ -1094,9 +1094,14 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   before the second it started; it says that second in its refusal, signed,
   and a sender whose clock is behind signs again just after it, once.
 - A box that falls silent: files left with no spare piece are repaired after
-  10 minutes, others after about a day. When it returns, one of the two copies
-  of each rebuilt piece is removed, after the owner's next sync. Which one
-  stays is decided by box number, not age.
+  10 minutes, others after about a day. When it returns, each rebuilt piece is
+  there twice. The older copy's box stays the kept one while its copy is
+  whole; a rebuilt copy on a box with a lower number goes after the owner's
+  next sync, one with a higher number stays as a double.
+- A box that holds only doubles of a stripe counts as one that holds nothing:
+  when no other has room, it takes the next lost piece, and its doubles stay.
+  Boxes of 0.46 find no room there; a newer one does it for them after twice
+  the wait.
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
   boxes to prove they hold random pieces, grants the repair leases, and raises
