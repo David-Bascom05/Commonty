@@ -24,6 +24,7 @@
 // held is stale. Both are refused, and what is held is unchanged.
 
 use crate::book::{self, Records, Signed};
+use crate::marks::Marks;
 use crate::records::{Facts, Key, Org, Server};
 use commonty_storage::kept;
 use std::sync::atomic::Ordering::SeqCst;
@@ -288,13 +289,13 @@ struct Held {
     // by thing: the highest invite list version ever taken, kept after the
     // list goes with its placement and on disk, never lowered, so an old
     // list (guests since revoked) is stale when the server is placed again
-    invite_marks: BTreeMap<String, u64>,
+    invite_marks: Marks<String>,
     // by (owner, name): the newest
     placements: BTreeMap<(String, String), (book::Placement, Signed)>,
     // by (owner, name): the highest count ever taken, kept after the
     // placement runs out and on disk, never lowered, so an older placement
     // said again (after a move or a tombstone ran out) is still stale
-    marks: BTreeMap<(String, String), u64>,
+    marks: Marks<(String, String)>,
     // records refused as early that may be held (MOST_EARLY): tried again
     // after each take, since the one that sent them never sends them again
     early: Vec<Early>,
@@ -340,9 +341,6 @@ pub struct Keeper {
     // what the disk keeps did not all read, and is not written over until it
     // does or is known to be damaged
     owed: std::sync::atomic::AtomicBool,
-    // while the disk's records are taken in, the marks they are of are away:
-    // nobody else's record is taken then
-    merging: RwLock<()>,
     /// how many times what is held changed
     pub changes: std::sync::atomic::AtomicU64,
 }
@@ -380,7 +378,7 @@ impl OnDisk {
 
 // the marks alone, kept twice beside the records: an older signed record is
 // told from a new one by them, and nobody can give them again
-type Marks = (BTreeMap<String, u64>, BTreeMap<String, u64>);
+type KeptMarks = (BTreeMap<String, u64>, BTreeMap<String, u64>);
 
 fn marks_file(records: &std::path::Path) -> PathBuf {
     records.with_extension("marks")
@@ -456,16 +454,15 @@ impl Keeper {
                 access: BTreeMap::new(),
                 guests: None,
                 invites: BTreeMap::new(),
-                invite_marks: BTreeMap::new(),
+                invite_marks: Marks::default(),
                 placements: BTreeMap::new(),
-                marks: BTreeMap::new(),
+                marks: Marks::default(),
                 early: Vec::new(),
             }),
             signers,
             file: None,
             saving: Mutex::new(()),
             owed: Default::default(),
-            merging: RwLock::new(()),
             changes: Default::default(),
         };
         let Some(path) = file else { return k };
@@ -479,33 +476,23 @@ impl Keeper {
         k
     }
 
-    // What the disk keeps, each record checked again; then the marks, which
-    // outlive what ran out. All that reads is taken, whatever does not
+    // What the disk keeps, now or later than others came. The marks first:
+    // they are joined to those held and never taken out, so each record, from
+    // the disk as from anybody, is judged by the highest number seen
+    // (marks.rs). Then the records, each checked again. All that reads is
+    // taken, whatever does not
     fn take_kept(&self, at: u64) -> std::io::Result<()> {
         let Some(path) = &self.file else { return Ok(()) };
-        let _alone = self.merging.write().unwrap_or_else(|e| e.into_inner());
-        self.take_files(path, at)
-    }
-
-    fn take_files(&self, path: &std::path::Path, at: u64) -> std::io::Result<()> {
         let records = kept::read_or_last(path, OnDisk::read);
-        let marks = kept::read_twice(&marks_file(path), |b| serde_json::from_slice::<Marks>(b).ok());
-        let mut all: Vec<Marks> = marks.as_ref().ok().cloned().flatten().into_iter().collect();
-        // read late, after others came: the marks held would refuse the very
-        // records they are of, so they wait until those are in
-        {
-            let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
-            let waiting = (std::mem::take(&mut h.marks), std::mem::take(&mut h.invite_marks));
-            all.push((waiting.0.into_iter().map(|((o, n), s)| (format!("{o}/{n}"), s)).collect(), waiting.1));
-        }
+        let marks = kept::read_twice(&marks_file(path), |b| serde_json::from_slice::<KeptMarks>(b).ok());
+        self.join_marks(marks.as_ref().ok().cloned().flatten().unwrap_or_default());
         let held = match records {
             Ok(Some((d, last))) => {
                 if last {
                     eprintln!("network: the kept records are damaged; those before their last change stand");
                 }
-                let recs: Vec<Vec<u8>> = d.records.into_iter().map(String::into_bytes).collect();
-                self.check_in(&recs, at, LOCAL);
-                all.push((d.marks, d.invite_marks));
+                self.join_marks((d.marks, d.invite_marks));
+                self.check_in(&d.records.into_iter().map(String::into_bytes).collect::<Vec<_>>(), at, LOCAL);
                 Ok(())
             }
             Ok(None) => Ok(()),
@@ -519,22 +506,18 @@ impl Keeper {
                 Err(e)
             }
         };
-        let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
-        for (marks, invites) in all {
-            for (key, seq) in marks {
-                if let Some((o, n)) = key.split_once('/') {
-                    let m = h.marks.entry((o.to_string(), n.to_string())).or_insert(0);
-                    *m = (*m).max(seq);
-                }
-            }
-            for (thing, v) in invites {
-                if h.invite_marks.len() < MOST_PLACEMENTS || h.invite_marks.contains_key(&thing) {
-                    let m = h.invite_marks.entry(thing).or_insert(0);
-                    *m = (*m).max(v);
-                }
-            }
-        }
         held.and(marks.map(|_| ()))
+    }
+
+    fn join_marks(&self, (marks, invites): KeptMarks) {
+        let mut h = self.held.write().unwrap_or_else(|e| e.into_inner());
+        let named = marks.into_iter().filter_map(|(k, n)| k.split_once('/').map(|(o, name)| ((o.to_string(), name.to_string()), n)));
+        // what ran out is remembered past MOST_PLACEMENTS, as it was
+        h.marks.join(named, usize::MAX);
+        h.invite_marks.join(invites, MOST_PLACEMENTS);
+        let Held { marks, invite_marks, placements, invites, .. } = &mut *h;
+        placements.retain(|k, (p, _)| !marks.outdates(k, p.seq));
+        invites.retain(|t, (list, _)| !invite_marks.outdates(t, list.version));
     }
 
     /// How many early records wait (`MOST_EARLY` at most).
@@ -564,10 +547,7 @@ impl Keeper {
     /// page past what is held, or no room): its sender is to be asked for
     /// everything again.
     pub fn take_from(&self, recs: &[Vec<u8>], now: u64, from: Sender) -> (Vec<Vec<u8>>, Vec<Refused>, bool) {
-        let (out, changed) = {
-            let _with_marks = self.merging.read().unwrap_or_else(|e| e.into_inner());
-            self.check_in(recs, now, from)
-        };
+        let (out, changed) = self.check_in(recs, now, from);
         if changed {
             self.save();
         }
@@ -692,10 +672,10 @@ impl Keeper {
         if !placed_server(h, &list.thing, now) {
             return Err(Refused::Early);
         }
-        if h.invite_marks.get(&list.thing).is_some_and(|m| *m >= list.version) {
+        if !h.invite_marks.passes(&list.thing, list.version, h.invites.get(&list.thing).map(|(l, _)| (l.version, false))) {
             return Err(Refused::Stale);
         }
-        if !h.invite_marks.contains_key(&list.thing) && h.invite_marks.len() >= MOST_PLACEMENTS {
+        if !h.invite_marks.has(&list.thing) && h.invite_marks.len() >= MOST_PLACEMENTS {
             return Err(Refused::Stale);
         }
         match h.invites.get(&list.thing) {
@@ -707,7 +687,7 @@ impl Keeper {
             }
             _ => {}
         }
-        h.invite_marks.insert(list.thing.clone(), list.version);
+        h.invite_marks.raise(list.thing.clone(), list.version);
         h.invites.insert(list.thing.clone(), (list, rec));
         Ok(())
     }
@@ -894,14 +874,13 @@ impl Keeper {
                 // replaces what came before, however long that was to last.
                 // The same count is the same decision said again: taken
                 // only when it lasts longer than the one held
-                let renewal = |h: &Held| h.placements.get(&k).is_none_or(|(held, _)| held.until < p.until);
-                if h.marks.get(&k).is_some_and(|m| *m > p.seq || (*m == p.seq && !renewal(h))) {
+                if !h.marks.passes(&k, p.seq, h.placements.get(&k).map(|(held, _)| (held.seq, held.until < p.until))) {
                     return Err(Refused::Stale);
                 }
-                if !h.marks.contains_key(&k) && h.marks.len() >= MOST_PLACEMENTS {
+                if !h.marks.has(&k) && h.marks.len() >= MOST_PLACEMENTS {
                     return Err(Refused::Stale);
                 }
-                h.marks.insert(k.clone(), p.seq);
+                h.marks.raise(k.clone(), p.seq);
                 h.placements.insert(k, (p, s));
                 Ok(())
             }
@@ -1000,15 +979,15 @@ impl Keeper {
                     if let Some(b) = kept::read(path)? {
                         kept::set_aside(path, &b)?;
                     }
-                    kept::give_up_damaged(&marks_file(path), |b| serde_json::from_slice::<Marks>(b).ok())?;
+                    kept::give_up_damaged(&marks_file(path), |b| serde_json::from_slice::<KeptMarks>(b).ok())?;
                 }
                 other => other?,
             }
             self.owed.store(false, SeqCst);
         }
-        let (marks, invite_marks): Marks = {
+        let (marks, invite_marks): KeptMarks = {
             let h = self.held();
-            (h.marks.iter().map(|((o, n), s)| (format!("{o}/{n}"), *s)).collect(), h.invite_marks.clone())
+            (h.marks.iter().map(|((o, n), s)| (format!("{o}/{n}"), *s)).collect(), h.invite_marks.iter().map(|(t, v)| (t.clone(), *v)).collect())
         };
         // the marks first: a record is never on the disk without its mark
         let bytes = serde_json::to_vec(&(&marks, &invite_marks))?;
