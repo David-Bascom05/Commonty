@@ -52,7 +52,7 @@ impl World {
 }
 
 fn texts(c: &Client, n: &str) -> Vec<String> {
-    let mut t: Vec<String> = c.heads_of(n).iter().map(|v| String::from_utf8(c.read_version(v).unwrap()).unwrap()).collect();
+    let mut t: Vec<String> = c.heads_of(n).iter().map(|v| String::from_utf8(c.read_version(v).unwrap_or_else(|e| panic!("{n}: {e:?}"))).unwrap()).collect();
     t.sort();
     t
 }
