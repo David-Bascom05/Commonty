@@ -4765,10 +4765,18 @@ impl Client {
 
     // Deletes pieces earlier upload attempts left where no stripe record puts
     // them; those on unreachable boxes wait for the next try. Returns how many went.
+    // None of a bundle that is not stored yet: its pieces may be on their way
+    // now, or its next attempt may write where this one deletes, and a box may
+    // carry out a deletion late. A bundle sent straight from its source is not
+    // in the catalog before it is stored: that one says so itself (Sending)
     pub fn clean_strays(&mut self) -> usize {
         let mut left = Vec::new();
         let mut gone = 0;
         for x in std::mem::take(&mut self.cat.strays) {
+            if upload::is_sending(&x.bundle) || self.cat.bundles.get(&x.bundle).is_some_and(|b| b.stripe.is_none()) {
+                left.push(x);
+                continue;
+            }
             let Some(store) = self.stores.get(&x.place).cloned() else {
                 left.push(x);
                 continue;
