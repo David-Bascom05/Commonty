@@ -92,6 +92,25 @@ grants anything new.
   checks each, keeps the newer ones, passes them to every linked box, and
   tells each follower only what it may have. A box with records links to
   the other boxes even with no follower.
+- Records come in any order (a box's own takes run side by side, and pass
+  on what each kept as it goes), and a record can need another the box has
+  not taken yet: an account chain the signed head that counts its account,
+  an invite list its server's placement. The keeper holds such a record for
+  its sender, checked as far as it can be and never checked again: only a
+  chain valid by its own keys or a list its signer speaks for; 32 and 256
+  KiB per sender, 4 copies per account or server, 512 and 4 MiB in all; a
+  sender pushes out only its own, and each runs out after an hour. It is
+  looked at again only when a batch keeps what it waits for (a head or log
+  page, a placement), by what it waits for. What it cannot hold (a log
+  page past what it has, or no room), the box asks for again: `Again` to
+  the box that sent it, or to every linked box when a device or the box's
+  own program sent it, each within its own wait, kept by the box's key: 5 s,
+  doubling while asking brings nothing new up to an hour, back to 5 s only
+  when that box's own records after asking kept something. A box answers
+  `Again` with every record it holds, in order, at most once in 5 s per
+  link. A box that closes its link within 10 s of being first asked is an
+  older release that does not know `Again`: it is not asked for a day
+  (network-vm, 2026-12-22).
 
 ## Away and push
 
