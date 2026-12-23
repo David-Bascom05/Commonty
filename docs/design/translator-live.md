@@ -42,6 +42,26 @@ translator (translator.md).
 - **Solid words are never taken back.** Words still open are not shown: with
   only the likely ones shown, 18 to 30% of them changed, to gain 0.3 to 0.5 s.
 
+## What the times leave out
+
+"Solid after 0.95 s" starts where the sound given to the listener stood when
+the text handed to the translator first held the word, and stops when its
+translation is final. The listener's computing is in it; its wait for enough
+sound to know the word is not. Nor are the microphone, the screen's drawing or
+Bluetooth: the sound is a recording fed in at real speed. A translated word is
+matched by its share of the line, not by its meaning.
+
+On an English meeting whose words have known times (AMI ES2004a, 613 moments)
+the same moments give:
+
+| | Median | Slowest tenth |
+| --- | --- | --- |
+| Our clock | 0.99 s | 1.91 s |
+| From the end of the spoken word | 1.68 s | 2.59 s |
+
+The Mandarin talk has no such word times; with the 0.44 s below it is about
+1.4 s, an estimate.
+
 ## The plan for one second
 
 From a word said to its translation on the screen, live on the phone, ten
@@ -188,6 +208,11 @@ laptop GPU with the same layout):
   22.87% of the words wrong, at 0.14 to 0.15 s of one core for each second of
   sound. It takes about 235 MB and gives back all but 40 MB when closed; a
   second opening did not add to that by more than 3 MB.
+
+  Live on the Pixel 9 beside the translator, the first 20.6 minutes of a
+  30-minute run (the cable came out; the rest is not read yet): 2,588 runs of
+  the model, median 113 ms, slowest 232 ms, none over the 240 ms of a piece.
+  It was never more than 235 ms behind the sound, and no sound was missing.
 
 - **ONNX Runtime is built from source**, 1.32.0, with only the operators this
   model uses and without the part that reports to Microsoft, which their own
@@ -342,8 +367,28 @@ them. From a word said to its translation heard, without Bluetooth:
 | The rule above, silence not cut | 3.6 s | 6.4 s | 7.2 s |
 | The rule above | 2.8 s | 4.5 s | 5.4 s |
 
+The other way, ten minutes of an English meeting (AMI ES2004a) heard in Mandarin
+(`cmn-cn-x-ccc-local`, measured alone), pieces up to a mark or from 7
+characters on:
+
+| | Median | Slowest tenth | Furthest behind |
+| --- | --- | --- | --- |
+| The rule above, silence not cut | 6.2 s | 9.7 s | 7.8 s, and 2.2% of the words as text only |
+| The rule above | 3.6 s | 5.3 s | 4.7 s |
+
+The listener's part is taken as 0.69 s here and as 0.44 s for Mandarin speech.
+
 - **The goal of 2 s is not met.** 1.8 s (median) pass before a piece can be
   spoken; the rest is speaking it and the line before it.
+- **Where that time goes** (means, Mandarin to English / English to Mandarin):
+  listener 0.44 / 0.69 s, until the translation is final 1.13 / 1.13 s,
+  collecting the piece 0.28 / 0.31 s, the voice's first sound 0.08 / 0.08 s,
+  waiting behind the piece before 0.56 / 0.87 s, speaking the words before it
+  in its piece 0.55 / 0.66 s.
+- **Words are not spoken before they are final.** Replayed from the same runs,
+  speaking each word when it is first written gains 0.71 s, and 30% of the
+  words then differ from the final text; with two newer words behind it the
+  gain is 0.15 / 0.36 s for 5 / 16%.
 - Nobody has listened to the speech with its silence cut.
 - The voice itself is quick: first sound after 77 ms (median) beside the
   translator, 100 ms for the slowest tenth.
