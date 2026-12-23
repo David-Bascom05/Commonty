@@ -238,7 +238,7 @@ class AppPlan(unittest.TestCase):
         run = plan[plan.index("        run: |"):]
         script = run[:run.index("\n\n")].replace("$GITHUB_OUTPUT", "/dev/null")
         env = {"APP": "true", "PLATFORMS": "true", "ANDROID": "true", "PACKAGING": "true", "QUEUE": "true",
-               "OFF_MAIN": "true", "MAIN": "false", "APP_TAG": "false", "DISPATCH": "false",
+               "OFF_MAIN": "true", "TESTS": "true", "MAIN": "false", "APP_TAG": "false", "DISPATCH": "false",
                "LINUX_PROVEN": "false", "WALK_PROVEN": "false", "PLATFORMS_PROVEN": "false", "ANDROID_PROVEN": "false",
                # a unit to test and a section to walk (units.py)
                "UNITS": "commonty-app", "WALK": "true"}
@@ -255,6 +255,16 @@ class AppPlan(unittest.TestCase):
     def test_a_proven_tree_skips_its_jobs_off_main(self):
         out = self.outputs(LINUX_PROVEN="true", PLATFORMS_PROVEN="true")
         self.assertEqual((out["run_linux"], out["run_platforms"]), ("false", "false"))
+
+    def test_main_tests_only_in_a_full_run(self):
+        # main's cache builds run no walk; a full run by hand (a dispatch on
+        # main with no base) skips nothing, not even a proven tree's job
+        cache = self.outputs(OFF_MAIN="false", TESTS="false", MAIN="true", QUEUE="false", ANDROID_PROVEN="true")
+        self.assertEqual((cache["run_walk"], cache["run_android"]), ("false", "false"))
+        full = self.outputs(OFF_MAIN="false", TESTS="true", MAIN="true", QUEUE="false", DISPATCH="true",
+                            LINUX_PROVEN="true", WALK_PROVEN="true", PLATFORMS_PROVEN="true", ANDROID_PROVEN="true")
+        self.assertEqual(full, {"run_linux": "true", "run_walk": "true", "run_platforms": "true",
+                                "run_android": "true", "run_bundle": "true"})
 
     def test_the_workflow_reads_no_pull_request_labels(self):
         with open(os.path.join(os.path.dirname(HERE), "workflows", "app.yml")) as f:
