@@ -1345,3 +1345,43 @@ fn a_members_game_server_and_its_chip_ins() {
     assert!(chip(&mut engine, 4, 0, 0, None).unwrap_err().contains("no such game server"));
     assert!(chip(&mut engine, 2, 0, 0, None).is_err(), "nor the owner");
 }
+
+// Two reservations signed at the same moment: the controller takes one
+// request at a time, each against what the one before it saved, so together
+// they never pass half of the member's boxes.
+#[test]
+fn reservations_made_at_once_never_pass_the_half_together() {
+    use commonty_control_worker::protocol::{Observed, ResourceRequest};
+    use commonty_control_worker::scheduler::{Lifecycle as Life, Node};
+    let w = world();
+    let signer = key(250);
+    let mut engine = Engine::new(1, now()).unwrap();
+    let none = || ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] };
+    // two boxes of 8 cores and 32 GB, each with room for 6: half of both is 8
+    for id in [1u64, 2] {
+        let key = hexkey(id as u8 + 60);
+        let capabilities = ["compute", "compute-cpu:6000", "compute-memory:24576", "box-cpu:8000", "box-memory:32768"].map(String::from).into();
+        engine.state.nodes.insert(id, Node {
+            id, epoch: 1, key: key.clone(), name: format!("home{id}"), endpoint: None, origins: Default::default(),
+            legacy_home: Default::default(), architecture: "x86_64".into(), capabilities, capacity: none(), headroom: none(),
+            installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Life::Active, sequence: 0, seen: now(),
+            admission_backoff: 0, observed: Observed { kvm: true, compute_images: vec!["nixos".into()], ..Default::default() }, report_minute: 0, reports: 0,
+        });
+        engine.pinned.insert(key.clone());
+        let joined = serde_json::from_value(json!({
+            "owner_key": "", "record_digest": "", "owner_tag": commonty_control_worker::engine::tagger(&signer).tag(&key, &w.david),
+            "sealed": [], "sealed_for": [], "lifecycle": "Active", "joined_at": 100, "names_count": 0,
+        }))
+        .unwrap();
+        engine.fleet.boxes.insert(key, joined);
+    }
+    let st = w.u.state().unwrap();
+    let count = w.u.records().len() as u64;
+    let create = |n: u8| json!({ "id": format!("{n}123456789abcdef"), "name": format!("c{n}"), "os": "nixos", "cpuMillis": 3000, "memory": 1u64 << 30,
+        "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "myHardwareOnly", "user": "dana",
+        "sshKeys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU0Y8HmuLpbvNrIoEhYri"] }).to_string();
+    let answers: Vec<_> = (1..=3).map(|n| ask(&mut engine, &signer, &key(2), "computer-create", create(n), Some((&st, count)), &w.fleet)).collect();
+    assert!(answers[0].is_ok() && answers[1].is_ok(), "{answers:?}");
+    assert!(answers[2].as_ref().unwrap_err().contains("half of what your boxes have"), "{answers:?}");
+    assert_eq!(engine.compute.kept.len(), 2);
+}
