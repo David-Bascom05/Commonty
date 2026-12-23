@@ -199,6 +199,9 @@ Built:
   `publish.rs`): each chunk has an opener that reads it alone, so the box holds
   no key of the space. An opener carries the space's salt, so only a space
   that is public as a whole may give them.
+- Publishing and withdrawing (`publish`, `withdraw`) through the Worker's
+  order, and a box's asking (`Asked`). No box program runs them yet, and the
+  app does not call them.
 
 Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
 the device making the public list; a box running any

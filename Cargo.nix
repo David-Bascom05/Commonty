@@ -6939,12 +6939,24 @@ rec {
         libName = "commonty_buckets_files";
         dependencies = [
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
             name = "commonty-accounts-keys";
             packageId = "commonty-accounts-keys";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-buckets";
             packageId = "commonty-buckets";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "hex";
@@ -6966,16 +6978,8 @@ rec {
         ];
         devDependencies = [
           {
-            name = "commonty-accounts";
-            packageId = "commonty-accounts";
-          }
-          {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
-          }
-          {
-            name = "commonty-accounts-limited";
-            packageId = "commonty-accounts-limited";
           }
           {
             name = "commonty-accounts-worker";
@@ -6984,10 +6988,6 @@ rec {
           {
             name = "commonty-storage";
             packageId = "commonty-storage";
-          }
-          {
-            name = "ed25519-dalek";
-            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "ssh-key";

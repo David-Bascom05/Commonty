@@ -8,6 +8,12 @@ crate: pub struct Files<S>(pub S)
 crate: pub trait Spaces: Send + Sync
 crate: pub trait Spaces: Send + Sync :: fn buckets(&self) -> Vec<Bucket>
 crate: pub trait Spaces: Send + Sync :: fn open(&self, bucket: &Bucket, writing: bool, f: &mut dyn FnMut(&mut Content<'_>)) -> Result<(), Failed>
+crate::publish: impl Asked
+crate::publish: impl Asked :: pub fn new(users: Arc<Users>, account: [u8; 32], id: [u8; 32]) -> Asked
+crate::publish: impl Asked :: pub fn order(&self) -> Option<Order>
 crate::publish: impl Chunks for FromBoxes
 crate::publish: pub fn list(content: &Content<'_>, bucket: &Bucket, number: u64, listing: bool, immutable: bool, last: Option<&List>) -> Result<List, String>
+crate::publish: pub fn publish(users: &Users, account: &[u8; 32], by: &dyn Speaker, id: &[u8; 32], member: &SigningKey, mut list: List) -> Result<Signed, String>
+crate::publish: pub fn withdraw(users: &Users, account: &[u8; 32], by: &dyn Speaker, id: &[u8; 32]) -> Result<(), String>
+crate::publish: pub struct Asked
 crate::publish: pub struct FromBoxes(pub Vec<BoxStore>)

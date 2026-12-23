@@ -106,6 +106,15 @@ impl World {
         }
     }
 
+    /// Another client of the same Worker, as a box is.
+    fn users_again(&self) -> Users {
+        let admin = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
+        let admins = vec![admin.public_key().to_openssh().unwrap()];
+        let users = Users::new(Box::new(self.transport.clone()), Speaker::public(&key(200)), admins);
+        users.set_names_key(Some(Speaker::public(&key(77))));
+        users
+    }
+
     fn content<T>(&self, f: impl FnOnce(&mut Content<'_>) -> T) -> T {
         let mut content = Content::open(
             &self.users,
@@ -307,4 +316,37 @@ fn a_box_serves_a_bucket_made_public_and_holds_no_key_of_it() {
     let mut swapped = chunk.clone();
     swapped.key = parts[1].0.key.clone();
     assert!(checked(&boxes, &swapped, 0, chunk.len).is_none());
+}
+
+#[test]
+fn a_bucket_is_public_only_while_the_worker_says_this_list_is() {
+    use commonty_buckets::public::{Public, Request};
+    use commonty_buckets_files::publish::{list, publish, withdraw, Asked};
+
+    let world = Arc::new(World::new());
+    let store = Files(Held(world.clone()));
+    assert_eq!(store.put(&DOCS, "a", object(b"one", "e1", "k"), &Expect::Absent), Ok(true));
+    let (member, id) = (key(9), [3; 32]);
+    let made = || world.content(|c| list(c, &DOCS, 0, false, false, None)).unwrap();
+    let first = publish(&world.users, &world.owner, &world.way, &id, &member, made()).unwrap();
+
+    // a box asks afresh for each question here, and serves at the Worker's time
+    let status = |signed: &commonty_buckets::public::Signed| {
+        let order = Asked::new(Arc::new(world.users_again()), world.owner, id).order().unwrap();
+        let public = Public::new(vec![], move |_| Some(order));
+        public.add("h", member.verifying_key().to_bytes(), 0);
+        assert!(public.take("h", signed));
+        let headers: Vec<(String, String)> = Vec::new();
+        let request = Request { method: "GET", host: "h", path: "/a", query: "", headers: &headers, address: [127, 0, 0, 1].into() };
+        public.serve(&request, order.at).status
+    };
+    assert_eq!(status(&first), 200);
+    let second = publish(&world.users, &world.owner, &world.way, &id, &member, made()).unwrap();
+    assert_eq!(status(&second), 200);
+    assert_eq!(status(&first), 404, "the list before is not served");
+    withdraw(&world.users, &world.owner, &world.way, &id).unwrap();
+    withdraw(&world.users, &world.owner, &world.way, &id).unwrap();
+    assert_eq!(status(&second), 404);
+    // someone else's key orders nothing
+    assert!(publish(&world.users, &world.owner, &key(8), &id, &member, made()).is_err());
 }
