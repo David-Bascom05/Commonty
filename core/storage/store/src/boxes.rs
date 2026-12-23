@@ -641,6 +641,9 @@ impl PieceStore for DirStore {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a recovery commitment pins this value"));
         }
         if at("unchanged", crate::retention::captured_unchanged(&self.root,name,bytes))? {
+            // the put before may have failed after its rename, its name not
+            // flushed: Ok is said only of what a power cut leaves
+            at("flush", crate::retention::sync_parents(&self.root, self.root.join(name).parent().unwrap_or(&self.root)))?;
             at("observe", crate::retention_lifecycle::observe_publish(&self.root,name,blake3::hash(bytes).to_hex().as_str()))?;
             return Ok(());
         }
