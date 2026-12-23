@@ -175,6 +175,11 @@ independent expiry evidence.
 
 - Offline first. Each device keeps the file index and the files it has used,
   saves locally, and syncs when it can. A phone does not hold every file.
+- The folder stays readable for the version before this one, its unsent saves
+  and locked saves with it: a save logs its bundle's whole record (a bundle
+  takes at most 1024 chunks, and 192 once that many wait to be sent, which
+  keeps that short), and a locked save that could not be
+  taken in waits outside the inbox (`inbox-held/`).
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
 - One program at a time works on a device's folder: whoever opens it to write

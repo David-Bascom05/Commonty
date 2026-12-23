@@ -63,6 +63,12 @@ of the chain:
 
 Pending, failed, cancelled or missing all refuse.
 
+**No test reaches a live service.** The step after the checkout in every test
+job (`.github/no_live.py`) sends each host of ours that `fleet/fleet.json`
+pins to nowhere on that runner, and stops the job if one still leads
+somewhere. Only what deploys (`release.yml`) and the queue itself do without
+it. `.github/tests/test_no_live.py` holds every new job to it.
+
 ## The train
 
 `.github/workflows/release.yml`, on GitHub's runners:

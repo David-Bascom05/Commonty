@@ -971,7 +971,7 @@ impl Device {
         // sealed to the account, not the old key, so the new storage takes
         // them in at the unlock
         let mut moved = Ok(());
-        for folder in [commonty_storage::inbox::INBOX, crate::saves::FOLDER] {
+        for folder in [commonty_storage::inbox::INBOX, commonty_storage::inbox::INBOX_HELD, crate::saves::FOLDER] {
             moved = move_all(&old.join(folder), &live.join(folder)).and(moved);
         }
         self.unlock_now(pin(p), &|k| self.check_standing(k.as_ref()))?;
