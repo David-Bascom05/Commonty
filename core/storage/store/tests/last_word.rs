@@ -1,43 +1,20 @@
 // A device taken off the account: what it had told the boxes stays, and what
 // it writes afterwards replaces nothing.
+#[path = "support/door.rs"]
+mod door;
+
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Keys;
-use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use door::Door;
 use std::sync::Arc;
 use tempfile::TempDir;
-
-// a box that can be away
-struct Box2(MemStore, AtomicBool);
-
-impl Box2 {
-    fn new() -> Arc<Box2> {
-        Arc::new(Box2(MemStore::new(1 << 40), AtomicBool::new(false)))
-    }
-    fn away(&self, on: bool) {
-        self.1.store(on, Ordering::SeqCst);
-    }
-    fn there(&self) -> io::Result<&MemStore> {
-        if self.1.load(Ordering::SeqCst) { Err(io::Error::other("away")) } else { Ok(&self.0) }
-    }
-}
-
-impl PieceStore for Box2 {
-    fn put(&self, n: &str, b: &[u8]) -> io::Result<()> { self.there()?.put(n, b) }
-    fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.there()?.get(n) }
-    fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> { self.there()?.get_range(n, o, l) }
-    fn exists(&self, n: &str) -> io::Result<bool> { self.there()?.exists(n) }
-    fn delete(&self, n: &str) -> io::Result<()> { self.there()?.delete(n) }
-    fn list(&self, p: &str) -> io::Result<Vec<String>> { self.there()?.list(p) }
-    fn free(&self) -> io::Result<u64> { self.there()?.free() }
-}
 
 struct World {
     dir: TempDir,
     recovery: String,
-    near: Arc<Box2>,
-    far: Arc<Box2>,
+    near: Arc<Door>,
+    far: Arc<Door>,
 }
 
 const T: u64 = 1_798_000_000;
@@ -49,7 +26,7 @@ impl World {
         let dir = TempDir::new().unwrap();
         let (mut phone, recovery) = Client::init(&dir.path().join("phone"), "phone").unwrap();
         phone.clock = Some(T);
-        let w = World { dir, recovery, near: Box2::new(), far: Box2::new() };
+        let w = World { dir, recovery, near: Door::new(Arc::new(MemStore::new(1 << 40))), far: Door::new(Arc::new(MemStore::new(1 << 40))) };
         w.reach(&mut phone);
         for n in ["changed", "deleted", "kept"] {
             phone.put(n, b"one").unwrap();
@@ -68,9 +45,9 @@ impl World {
         self.reach(&mut c);
         c
     }
-    fn index_of(&self, c: &Client, b: &Box2) -> bool {
+    fn index_of(&self, c: &Client, b: &Door) -> bool {
         let id = c.devices().iter().find(|d| d.1 == "phone").unwrap().0;
-        b.0.exists(&format!("index/{id:016x}")).unwrap()
+        b.inner.exists(&format!("index/{id:016x}")).unwrap()
     }
 }
 
