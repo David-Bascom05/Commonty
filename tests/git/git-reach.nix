@@ -1,5 +1,6 @@
 # The box's git service as a box runs it (os/services/git), beside the real
-# storage service: it answers, and sees only what it serves. `git-reach` is a
+# storage service: what a device pushes is cloned from it, and it sees only
+# what it serves. `git-reach` is a
 # program under the git service's own settings, `git-open` the same one with
 # the settings under test left out, so the test knows its checks can fail.
 { inputs, self }:
@@ -61,19 +62,20 @@ in
         # its capability changes what the checks see
         publicRelay.enable = false;
       };
-      environment.etc.names.text = "";
       commonty.git = {
         enable = true;
         package = packages.git-box;
         site = null;
         tunnel = false;
-        namesFile = "/etc/names";
+        namesFile = "/var/lib/git-names";
+        every = 2;
         stateDir = "/var/lib/git-served";
         movedFrom = "/var/lib/git-before";
       };
       # as sops leaves a secret of the storage user's
       systemd.tmpfiles.rules = [
         "d /run/secrets 0751 root root -"
+        "f /var/lib/git-names 0644 root root -"
         "f /run/secrets/test 0400 commonty-storage commonty-storage - x"
         # what the service kept while it ran as the storage server's user
         "d /var/lib/git-before 0700 commonty-storage commonty-storage -"
@@ -83,6 +85,7 @@ in
       systemd.services.git-open = program (
         removeAttrs asGit [ "InaccessiblePaths" "PrivateUsers" ] // { User = "commonty-storage"; Group = "commonty-storage"; }
       );
-      environment.systemPackages = [ pkgs.curl ];
+      # the owner's device, on the box itself: its box is this one's store
+      environment.systemPackages = [ pkgs.curl pkgs.git pkgs.git-lfs packages.git-testing packages.storage ];
     };
 }
