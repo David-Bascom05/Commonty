@@ -1,0 +1,16 @@
+[package]
+name = "commonty-control-sim"
+description = "The control plane's simulator: the real controller, box services and agent against restarts, lost answers and replays (docs/design/testing/control.md)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+commonty-sim = { path = "../../sim" }
+commonty-control-worker = { path = "../worker", features = ["library"] }
+commonty-control-agent = { path = "../agent" }
+commonty-compute-box = { path = "../../compute/box" }
+ed25519-dalek = "2"
+serde_json = "1"

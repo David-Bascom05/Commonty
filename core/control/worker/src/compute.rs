@@ -186,6 +186,11 @@ pub struct Kept {
     /// else succeeds meanwhile)
     #[serde(default, skip_serializing_if = "is_false")]
     pub resize_failed: bool,
+    /// a create, start, stop, delete or restore failed or ended unknown:
+    /// told until one of those succeeds, whatever a rebuild or a resize
+    /// does meanwhile
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unsettled: bool,
 }
 
 /// What a resize replaced
@@ -426,6 +431,18 @@ impl Ask {
     }
 }
 
+impl BoxOrders {
+    /// Whether an order of computer `id` with one of these verbs waits
+    fn waits(&self, id: &str, verbs: &[&str]) -> bool {
+        self.waiting.iter().any(|w| {
+            serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
+                let of = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id")));
+                of.is_some_and(|of| of == id) && v["do"].as_str().is_some_and(|d| verbs.contains(&d))
+            })
+        })
+    }
+}
+
 impl Computers {
     /// The member's computers
     pub fn of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)> {
@@ -623,6 +640,7 @@ impl Computers {
                 invites_seen: 0,
                 resizing: None,
                 resize_failed: false,
+                unsettled: false,
             },
         );
         Ok(())
@@ -667,17 +685,23 @@ impl Computers {
                         k.resizing = None;
                         k.resize_failed = false;
                     }
-                    // a refused resize stays told until one succeeds
-                    if !k.resize_failed {
+                    // a refused resize stays told until one succeeds, and
+                    // what is unsettled until something settles it
+                    if ["create", "start", "stop", "delete", "restore"].contains(&what) {
+                        k.unsettled = false;
+                    }
+                    if !k.resize_failed && !k.unsettled {
                         k.failed.clear();
                     }
                     k.unmade = false;
                     if what == "delete" && v["closing"] == true && k.closing {
                         k.closing_confirmed = true;
                     }
-                    // its box runs it now, unless a later order is on its way
-                    let later = orders.waiting.iter().any(|w| w.order.contains(&format!("\"{id}\"")));
-                    if what == "start" && !later {
+                    // its box runs it now, unless a later order to stop it
+                    // is on its way (a rebuild or a resize behind it says
+                    // nothing of this: after a start that failed, it would
+                    // stay shown as stopped while it ran)
+                    if what == "start" && !orders.waits(id, &["stop", "delete"]) {
                         k.running = true;
                     }
                 }
@@ -691,6 +715,7 @@ impl Computers {
                         e.truncate(at);
                     }
                     k.failed = if e.is_empty() { "its box gave no reason".into() } else { e };
+                    k.unsettled |= ["create", "start", "stop", "delete", "restore"].contains(&what);
                     match what {
                         // only the box's own refusal says it was not made
                         "create" if !d.unknown => {

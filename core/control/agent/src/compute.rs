@@ -52,6 +52,14 @@ pub enum Judged {
 /// agent asked again after a restart) or one the service never answered is
 /// judged from the status alone, and told as unknown when that cannot be.
 pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -> commonty_control_worker::compute::Done {
+    hand_on_with(&mut |line| ask(socket, line), order)
+}
+
+/// `hand_on`, with the compute service behind `ask`: a line in, its answer
+pub fn hand_on_with(
+    ask: &mut dyn FnMut(&str) -> Result<serde_json::Value, String>,
+    order: &commonty_control_worker::wire::Envelope,
+) -> commonty_control_worker::compute::Done {
     use commonty_control_worker::compute::Done;
     let seq = order.sequence;
     let unknown = |e: String| Done { seq, error: Some(format!("outcome unknown: {e}")), unknown: true };
@@ -59,12 +67,13 @@ pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -
         Ok(l) => l,
         Err(e) => return unknown(e.to_string()),
     };
-    let status = || match ask(socket, r#"{"ask":"status"}"#) {
+    let first = ask(&line);
+    let mut status = || match ask(r#"{"ask":"status"}"#) {
         Ok(s) if s.get("ok").is_some() => judged(&order.payload, &s["ok"]),
         Ok(s) => Judged::Unknown(s["error"].as_str().unwrap_or("no status").to_string()),
         Err(e) => Judged::Unknown(e),
     };
-    match ask(socket, &line) {
+    match first {
         Ok(v) if v.get("ok").is_some() => Done { seq, error: None, unknown: false },
         // a definite refusal, unless the box holds it as ordered anyway
         Ok(v) if v["stale"] != true => {
@@ -99,9 +108,14 @@ pub fn judged(order: &str, status: &serde_json::Value) -> Judged {
         ("create" | "start" | "stop" | "delete" | "restore", None) => false,
         ("create", Some(_)) => true,
         ("start", Some(c)) => c["running"] == true,
-        ("stop", Some(c)) => c["running"] == false,
+        // down is not stopped: one still wanted running comes up again. One
+        // in Trash was not stopped by this order: the box refused it, and
+        // saying done would hide why the computer is there
+        ("stop", Some(c)) => c["running"] == false && c["wanted"] != true && c["trashed"].is_null(),
         ("delete", Some(c)) => !c["trashed"].is_null(),
-        ("restore", Some(c)) => c["trashed"].is_null(),
+        // back from Trash, stopped: after a delete that failed it never
+        // left, and may still run
+        ("restore", Some(c)) => c["trashed"].is_null() && c["wanted"] != true,
         // what the status cannot show (a save, a resize, a rebuild) or a
         // verb this agent does not know: never taken as done
         (other, _) => return Judged::Unknown(format!("the status cannot show a {other:?}")),

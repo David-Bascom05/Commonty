@@ -231,6 +231,19 @@ pub struct Job {
     pub time: TimeFn,
 }
 
+/// What the service makes of an envelope handed to it (`Host::offer_at`)
+pub enum Offer {
+    /// taken here already: the agent asks what came of it from the status
+    Stale,
+    /// an earlier work on its computer has not ended (a start after the box
+    /// came back, a game server waking): offered again once it has. Nothing
+    /// is taken: refused outright, the order was lost, and a stop was even
+    /// told as done while the computer was still on its way up
+    Busy,
+    /// refused, or its work
+    Work(Result<Job, String>),
+}
+
 /// What a finished job does to the record
 // one at a time, handed straight to the record
 #[allow(clippy::large_enum_variant)]
@@ -280,9 +293,14 @@ impl Host {
     /// An envelope from the controller, taken once: its sequence is kept
     /// before the work starts, so a crash midway never takes it again
     pub fn take(&mut self, envelope: &Envelope) -> Result<Job, String> {
+        self.take_at(envelope, now())
+    }
+
+    /// `take`, at a time the caller says (the order simulator)
+    pub fn take_at(&mut self, envelope: &Envelope, now: u64) -> Result<Job, String> {
         let pins = &self.config.pins;
         let last = if self.state.epoch == pins.controller_epoch { self.state.sequence } else { 0 };
-        let order = order::verify(pins, envelope, last, now())?;
+        let order = order::verify(pins, envelope, last, now)?;
         self.state.epoch = pins.controller_epoch;
         self.state.sequence = envelope.sequence;
         self.save()?;
@@ -292,10 +310,27 @@ impl Host {
     /// An order the controller signed for this box that was taken here
     /// already: its agent asks what came of it from the status instead
     pub fn stale(&self, envelope: &Envelope) -> bool {
+        self.stale_at(envelope, now())
+    }
+
+    pub fn stale_at(&self, envelope: &Envelope, now: u64) -> bool {
         let pins = &self.config.pins;
         self.state.epoch == pins.controller_epoch
             && envelope.sequence <= self.state.sequence
-            && order::verify(pins, envelope, 0, now()).is_ok()
+            && order::verify(pins, envelope, 0, now).is_ok()
+    }
+
+    /// An envelope as the service takes it (main.rs, `answer`)
+    pub fn offer_at(&mut self, envelope: &Envelope, now: u64) -> Offer {
+        let pins = &self.config.pins;
+        let working = order::verify(pins, envelope, 0, now).is_ok_and(|o| self.is_busy(o.id()));
+        if working {
+            return Offer::Busy;
+        }
+        if self.stale_at(envelope, now) {
+            return Offer::Stale;
+        }
+        Offer::Work(self.take_at(envelope, now))
     }
 
     /// Check an order against the record and reserve what it needs
@@ -429,6 +464,11 @@ impl Host {
 
     /// What the box holds, for its owner and the controller: nothing secret
     pub fn status(&self) -> Value {
+        self.status_with(&|id| running(&self.config, id))
+    }
+
+    /// `status`, asking `up` whether a computer's VM is running
+    pub fn status_with(&self, up: &dyn Fn(&str) -> bool) -> Value {
         let list: Vec<Value> = self
             .state
             .computers
@@ -437,7 +477,7 @@ impl Host {
                 json!({
                     "id": r.settings.id,
                     "os": r.settings.os,
-                    "running": r.trashed.is_none() && running(&self.config, &r.settings.id),
+                    "running": r.trashed.is_none() && up(&r.settings.id),
                     "wanted": r.running,
                     "asleep": r.asleep,
                     "trashed": r.trashed,

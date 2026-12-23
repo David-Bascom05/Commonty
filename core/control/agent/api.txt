@@ -12,6 +12,7 @@ crate::compute: #[derive(Debug, PartialEq, Eq)] pub enum Judged :: Unknown(Strin
 crate::compute: pub const IMAGES: &str
 crate::compute: pub const SOCKET: &str
 crate::compute: pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -> commonty_control_worker::compute::Done
+crate::compute: pub fn hand_on_with(ask: &mut dyn FnMut(&str) -> Result<serde_json::Value, String>, order: &commonty_control_worker::wire::Envelope) -> commonty_control_worker::compute::Done
 crate::compute: pub fn images(dir: &Path) -> Vec<String>
 crate::compute: pub fn judged(order: &str, status: &serde_json::Value) -> Judged
 crate::feed: #[cfg(not(unix))] pub fn tell(_: &Path, _: &str)

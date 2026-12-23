@@ -161,6 +161,7 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub trashed: u64
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub trashed_by_close: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub unmade: bool
+crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Kept :: pub unsettled: bool
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy :: pub always_on: Res
 crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Policy :: pub games_elsewhere: u64
@@ -173,6 +174,7 @@ crate::compute: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::compute: impl Ask
 crate::compute: impl Ask :: pub fn check(&self) -> Result<(), String>
 crate::compute: impl Ask :: pub fn os_word(&self) -> &str
+crate::compute: impl BoxOrders
 crate::compute: impl Candidate
 crate::compute: impl Candidate :: pub fn capacity(&self) -> Option<Res>
 crate::compute: impl Computers

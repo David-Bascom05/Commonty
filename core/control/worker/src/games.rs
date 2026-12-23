@@ -357,6 +357,7 @@ impl Computers {
             invites_seen: 0,
             resizing: None,
             resize_failed: false,
+            unsettled: false,
         };
         let settings = Self::game_settings(&ask.id, &k, &me);
         self.push(on.id, &on.key, serde_json::json!({ "do": "create", "settings": settings, "user": LOGIN, "ssh_keys": ask.ssh_keys }), now)?;
