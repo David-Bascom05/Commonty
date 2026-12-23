@@ -75,7 +75,9 @@ class Workflows(unittest.TestCase):
         # the same machine, KVM and steps as the gating jobs: one action
         for name in ("vm", "vm-windows"):
             self.assertEqual(js[name].count("uses: ./.github/actions/vm-test"), 1, name)
-            self.assertNotIn("run:", js[name].split("steps:")[1], name)
+            # but the one that shuts the live hosts out (test_no_live.py)
+            steps = js[name].split("steps:")[1].replace("run: python3 .github/no_live.py", "")
+            self.assertNotIn("run:", steps, name)
 
     # A merge queue means one pull request gets runs (David, 2026-12-22):
     # pushing to a pull request, draft or ready, starts no test. The heavy
