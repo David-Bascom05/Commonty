@@ -1,6 +1,8 @@
 # commonty-buckets: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod client
+crate: pub mod disk
 crate: pub mod http
+crate: pub mod kept
 crate: pub mod local
 crate: pub mod md5
 crate: pub mod public
@@ -28,8 +30,26 @@ crate::client: pub struct Want :: pub floor: u64
 crate::client: pub struct Want :: pub max: Duration
 crate::client: pub struct Want :: pub sha256: Option<String>
 crate::client: pub struct Want :: pub window: Duration
+crate::disk: impl Disk
+crate::disk: impl Disk :: pub fn file(&self, bucket: &Bucket, name: &str) -> Option<(fs::File, u64)>
+crate::disk: impl Disk :: pub fn open(dir: &Path) -> std::io::Result<Disk>
+crate::disk: impl Store for Disk
+crate::disk: pub fn write_whole(to: &Path, bytes: &[u8]) -> std::io::Result<()>
+crate::disk: pub struct Disk
 crate::http: pub fn public_router(public: Arc<Public>, chunks: Arc<dyn Chunks>) -> Router
 crate::http: pub fn router(server: Arc<Server>) -> Router
+crate::kept: impl Keep for Keys
+crate::kept: impl Kept
+crate::kept: impl Kept :: pub fn router(&self, open: Option<Open>) -> Router
+crate::kept: impl Reading
+crate::kept: pub fn id_of(name: &str) -> Bucket
+crate::kept: pub fn open(dir: &Path) -> Result<Kept, String>
+crate::kept: pub struct Kept
+crate::kept: pub struct Kept :: pub local: Local
+crate::kept: pub struct Open
+crate::kept: pub struct Open :: pub at_once: usize
+crate::kept: pub struct Open :: pub bucket: String
+crate::kept: pub struct Open :: pub month_bytes: u64
 crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May
 crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May :: Add
 crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May :: Change
@@ -53,6 +73,7 @@ crate::local: impl Local :: pub fn keep_used(&self) -> Result<(), String>
 crate::local: impl Local :: pub fn keys(&self) -> Vec<Shown>
 crate::local: impl Local :: pub fn make_key(&self, name: &str, bucket: &str, under: &str, may: May, life: u64, max_bytes: u64, now: u64) -> Result<Made, String>
 crate::local: impl Local :: pub fn open(store: Arc<dyn Store>, keep: Box<dyn Keep>) -> Result<Local, String>
+crate::local: impl Local :: pub fn open_at(place: Place, store: Arc<dyn Store>, keep: Box<dyn Keep>) -> Result<Local, String>
 crate::local: impl Local :: pub fn remove_bucket(&self, name: &str, now: u64) -> Result<(), String>
 crate::local: impl Local :: pub fn replace_key(&self, old: &str, now: u64) -> Result<Made, String>
 crate::local: impl Local :: pub fn serve(&self, port: u16) -> Result<Running, String>

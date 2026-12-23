@@ -95,6 +95,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Local {
     pub fn open(store: Arc<dyn Store>, keep: Box<dyn Keep>) -> Result<Local, String> {
+        Local::open_at(Place::Device, store, keep)
+    }
+
+    /// The same where the keys are checked at `place`: a box that keeps its
+    /// own keys for a bucket it keeps (bin/commonty-s3-box).
+    pub fn open_at(place: Place, store: Arc<dyn Store>, keep: Box<dyn Keep>) -> Result<Local, String> {
         // state that cannot be read is not replaced with none
         let state: State = match keep.load()? {
             Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("the buckets' state: {e}"))?,
@@ -102,7 +108,7 @@ impl Local {
         };
         let head = Arc::new(Mutex::new(Some(state.keys.head())));
         let asked = head.clone();
-        let server = Server::new(store, state.buckets.clone(), Place::Device, move || *lock(&asked));
+        let server = Server::new(store, state.buckets.clone(), place, move || *lock(&asked));
         {
             let mut keys = server.keys.write().unwrap_or_else(|p| p.into_inner());
             keys.list = state.keys.clone();

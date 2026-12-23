@@ -10,7 +10,9 @@
 //! and a box's wiring.
 
 pub mod client;
+pub mod disk;
 pub mod http;
+pub mod kept;
 pub mod local;
 pub mod md5;
 pub mod public;
