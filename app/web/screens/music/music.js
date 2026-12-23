@@ -75,7 +75,17 @@ function startPolling() {
   stopPolling();
   poll = setInterval(() => {
     if (!page?.isConnected) return stopPolling();
-    ask({ do: "status" }).then((s) => {
+    ask({ do: "status" }).then(async (s) => {
+      // casting: the bar shows the speaker's place, and the next song follows the one that ended
+      if (castTo && s) {
+        const k = await ask({ do: "castStatus" }).catch(() => null);
+        if (!k) { castTo = ""; } else {
+          const ended = castWas === "PLAYING" && (k.state === "STOPPED" || k.state === "NO_MEDIA_PRESENT") && k.length && k.ms >= k.length - 3000;
+          castWas = k.state;
+          s = { ...s, playing: k.state === "PLAYING" || k.state === "TRANSITIONING", ms: k.ms ?? s.ms, length: k.length ?? s.length };
+          if (ended) { castWas = ""; ask({ do: "castStart", advance: "next" }).catch(() => {}); }
+        }
+      }
       status = s;
       drawBar();
       // where the person has got to in a podcast episode, kept every 15 seconds
@@ -148,6 +158,7 @@ function draw(l) {
 // the menu opens under the button that asked for it, kept inside the window
 // the speaker picker: this device, and the speakers found on this network when it was opened
 let castTo = "";
+let castWas = "";
 function speakerMenu(button) {
   document.querySelector(".mu-pop")?.remove();
   const pop = el("div", { className: "mu-pop", role: "menu" }, el("button", { type: "button", role: "menuitem", text: "This device", onclick: () => { pop.remove(); ask({ do: "castStop" }).then(() => { castTo = ""; drawBar(); }, fail); } }), el("p", { className: "mu-modal-note", text: "Looking for speakers…" }));
@@ -440,7 +451,18 @@ function drawBar() {
   const cur = s?.podcast ? { title: s.podcast.title, artist: s.podcast.show, art: null, lyrics: false } : s?.track ? songs().get(s.track) : null;
   const playing = Boolean(s?.playing);
   const btn = (label, name, onclick, extra = "") => el("button", { type: "button", className: `mu-ctl ${extra}`, ariaLabel: label, onclick, disabled: !s?.track && label !== "Shuffle" }, icon(name));
-  const control = (op, more = {}) => () => ask({ do: "control", op, ...more }).then((n) => { status = n; drawBar(); }, fail);
+  const control = (op, more = {}) => () => {
+    if (castTo) {
+      // the speaker is what is played: the controls go to it
+      const playingNow = Boolean(status?.playing);
+      const go = op === "next" || op === "previous" ? ask({ do: "castStart", advance: op })
+        : op === "seek" ? ask({ do: "castDo", op: "seek", ms: more.ms })
+        : op === "toggle" || op === "play" || op === "pause" ? ask({ do: "castDo", op: op === "toggle" ? (playingNow ? "pause" : "play") : op })
+        : ask({ do: "control", op, ...more });
+      return go.then(() => ask({ do: "status" })).then((n) => { status = n; drawBar(); }, fail);
+    }
+    return ask({ do: "control", op, ...more }).then((n) => { status = n; drawBar(); }, fail);
+  };
   const pct = s?.length ? Math.min(100, (s.ms / s.length) * 100) : 0;
   const seek = el("input", { type: "range", className: "mu-seek", min: 0, max: 1000, value: s?.length ? Math.round((s.ms / s.length) * 1000) : 0, ariaLabel: "Position", disabled: !s?.length,
     onchange: () => control("seek", { ms: Math.round((seek.value / 1000) * s.length) })() });

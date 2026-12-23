@@ -601,9 +601,13 @@ impl MusicExt for Device {
             }
             // play what is playing on a speaker, from where it is; this device goes quiet
             Some("castStart") => {
-                let id = action["id"].as_str().ok_or("no speaker")?;
+                let current = casting().lock().unwrap_or_else(|e| e.into_inner()).cast.as_ref().map(|k| k.renderer.id.clone());
+                let id = action["id"].as_str().map(str::to_string).or(current).ok_or("no speaker")?;
+                let id = id.as_str();
                 let renderer = casting().lock().unwrap_or_else(|e| e.into_inner()).found.iter().find(|r| r.id == id).cloned().ok_or("that speaker was not found")?;
                 let p = player()?;
+                // to the next or the previous song of the queue, from its start; this device stays quiet
+                match action["advance"].as_str() { Some("next") => { p.pause(); p.next().map_err(refused)?; } Some("previous") => { p.pause(); p.previous().map_err(refused)?; } _ => {} }
                 let (track, at) = { let s = p.status(); (s.track.ok_or("nothing is playing")?, s.position_ms) };
                 let item = Maker { lib: o.lib.clone(), backend: backend(), offline_only: false }.item(&track).map_err(|e| e.to_string())?;
                 p.pause();
