@@ -300,3 +300,39 @@ fn a_log_older_than_a_day_is_shown_but_not_decided_on() {
     let (st, stale) = again.display_state();
     assert!(stale && st.account_named("david").is_some());
 }
+
+// a Worker that fails to answer: the edge's error page for it
+#[derive(Clone)]
+struct Failing {
+    inner: Local,
+    with: Arc<Mutex<Option<u16>>>,
+}
+
+impl Transport for Failing {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        match *self.with.lock().unwrap() {
+            Some(status) => Ok(Answer { status, body: b"error code: 1101".to_vec() }),
+            None => self.inner.call(method, path, body),
+        }
+    }
+}
+
+#[test]
+fn a_server_error_is_no_answer_and_the_log_held_stands() {
+    let t = Failing { inner: worker(), with: Default::default() };
+    let u = Users::new(Box::new(t.clone()), fleet(), admins());
+    sign_up(&u, 1, "david");
+    // (200: an answer cut off, or a network's sign-in page)
+    for status in [200, 500, 502, 503, 530] {
+        *t.with.lock().unwrap() = Some(status);
+        let st = u.state().unwrap_or_else(|e| panic!("{status}: {e}"));
+        assert!(st.account_named("david").is_some(), "{status}");
+    }
+    // a device with no log yet has nothing to stand on, and says why
+    let new = Users::new(Box::new(t.clone()), fleet(), admins());
+    let why = new.state().unwrap_err();
+    assert!(Users::unreachable(&why), "{why}");
+    // a refusal is an answer
+    *t.with.lock().unwrap() = Some(403);
+    assert!(u.state().is_err());
+}

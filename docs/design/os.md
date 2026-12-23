@@ -116,6 +116,13 @@ does not exist yet. It is never written to a disk. Until the box enrols, whoever
 has the whole machine can open it. Enrolling replaces the disk key, so the
 recovery copy changes too, and erases the one-time key from the TPM.
 
+A data disk that is not there while the box enrols cannot be moved to the new
+key then. The box keeps that disk's old key two ways on its boot partition:
+encrypted to the recovery key (`recovery-<pool>.age`), and under a pad only the
+box's two halves make (`left-<pool>`). Enrolling and the box's checks name the
+disk, and the first hourly run that sees it, with the unlock service
+answering, moves it to the box's key and removes both files.
+
 ## Access
 
 - SSH on admin boxes, with a key held in the admin's laptop TPM behind a PIN,

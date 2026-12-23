@@ -171,6 +171,7 @@ pub struct Content<'a> {
     recovery_checks: std::sync::Mutex<recovery::Checks>,
     recovery_work_budget: u64,
     recovery_scrub: bool,
+    store_first: bool,
     recovery_known:BTreeSet<String>,
     recovery_frontier:BTreeSet<String>,
     recovery_sources:BTreeMap<String,String>,
@@ -423,7 +424,7 @@ impl<'a> Content<'a> {
             }
         }
         Ok(Self { users, account, owner: chain.create.whose, way, namespace, boxes, receipt, manifest_bytes, manifest, keys, reader_keys, current, key,
-            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write,bootstrap:false,bootstrap_anchors:vec![],protection_witnesses:vec![],recovery_checks:Default::default(),recovery_work_budget:64*1024*1024,recovery_scrub:false,recovery_known:Default::default(),recovery_frontier:Default::default(),recovery_sources:Default::default() })
+            sealed_under, pending: BTreeSet::new(), changes: chain.changes, checked: Default::default(), head, write,bootstrap:false,bootstrap_anchors:vec![],protection_witnesses:vec![],recovery_checks:Default::default(),recovery_work_budget:64*1024*1024,recovery_scrub:false,store_first:false,recovery_known:Default::default(),recovery_frontier:Default::default(),recovery_sources:Default::default() })
     }
 
     pub fn authorize_creation(&mut self,creation:&Creation)->Result<(),String>{
@@ -431,6 +432,9 @@ impl<'a> Content<'a> {
         if creation.anchors.is_empty(){return Err("creation witness has no durable bootstrap authority".into());}
         self.bootstrap_anchors=creation.anchors.clone();self.bootstrap=true;Ok(())
     }
+    /// The app's: a write is stored as best it can be and protected after
+    /// (maintain_recovery), never refused for want of protection
+    pub fn set_store_first(&mut self){self.store_first=true;}
     pub fn recovery_protected(&self)->bool{!self.bootstrap || self.boxes.iter().any(|b|b.store.retention_protected(&prefix(&self.namespace)).unwrap_or(false))}
 
     /// Who wrote a file: its signed entry's account, once checked against
@@ -580,7 +584,7 @@ impl<'a> Content<'a> {
         let protected=self.recovery_protected();
         let independent:Vec<_>=distinct.iter().copied().filter(|b|b.home.is_some_and(|h|h!=0 && homes.insert(h)) && b.store.retention_capability().unwrap_or(false)).take(3).collect();
         if independent.len()==3{return Ok(independent);}
-        if protected{return Err("protected shared writes await capacity in three independent homes".into());}
+        if protected && !self.store_first{return Err("protected shared writes await capacity in three independent homes".into());}
         Ok(distinct.into_iter().cycle().take(3).collect())
     }
     // A file's signed entry under the current epoch: a fresh file key
@@ -734,11 +738,17 @@ impl<'a> Content<'a> {
         let name = format!("{}manifests/{}", prefix(&self.namespace), hex::encode(self.head.ciphertext));
         let accepted = self.distinct_boxes()?.iter().filter(|b| b.store.put(&name, &sealed).is_ok()).count();
         if accepted < 2 { return Err("not enough boxes accepted the encrypted shared manifest".into()); }
-        self.commit_recovery_manifest(&sealed)?;
+        let admitted = match self.commit_recovery_manifest(&sealed) {
+            Ok(()) => true,
+            // stored, and admitted later (maintain_recovery); until then the
+            // older manifests stay
+            Err(e) if self.store_first => { eprintln!("shared protection pending: {e}"); false }
+            Err(e) => return Err(e),
+        };
         let previous = self.receipt.as_ref().map(|r| r.request.version.parsed().map(|h| h.ciphertext).map_err(|e| e.message())).transpose()?.unwrap_or([0; 32]);
         let receipt = self.users.content_commit(&self.namespace, &self.account, self.way, &previous, &self.head, operation)?;
         self.receipt = Some(receipt.clone());
-        self.retire_legacy_manifests(&name);
+        if admitted { self.retire_legacy_manifests(&name); }
         self.manifest_bytes = sealed.len() as u64;
         self.head.sequence = self.head.sequence.saturating_add(1);
         self.sealed_under = Some(self.current.clone());

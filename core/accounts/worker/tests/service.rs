@@ -1430,6 +1430,22 @@ fn the_roots_table_follows_rotations_and_drops_removed_members() {
     assert_eq!(table(&mut w)["roots"][&ann], json!(hex::encode([0u8; 32])), "a removed member's root is no key");
 }
 
+// A guest has no storage (games.md, Guests): the roots table is who boxes
+// and the storage Worker serve, so a guest's registered root is not in it
+#[test]
+fn a_guest_is_not_in_the_roots_table() {
+    use commonty_accounts_worker::removed::roots_by_storage;
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    w.one(signed(&names_act(2, 2, Action::InviteGuest(public(5))), 61)).unwrap();
+    w.one(signed(&names_act(5, 1, Action::Claim(name("sam"))), 5)).unwrap();
+    w.one(register(5, 1, 70, 71)).unwrap();
+    let table = |w: &World| roots_by_storage(&check_log(fleet(), &admins(), &w.records()).unwrap());
+    assert!(table(&w).contains_key(&public(60)), "a member is");
+    assert!(!table(&w).contains_key(&public(70)), "a guest is not");
+}
+
 fn cancel_removal(account: u8, by: u8, seq: u64, key: u8) -> Signed {
     let act = Act::SignIn(Step {
         account: public(account),
@@ -2799,6 +2815,167 @@ fn app_0_12_still_registers_and_signs_in_and_its_files_open_for_the_new_app() {
     assert_eq!((got, stretch), (export, password::Stretch::Legacy));
 }
 
+// Allowance tokens (allowance.rs): a member's month in one blind batch, once;
+// a box's checks are fixed-size, spend each token once, and the Worker keeps
+// only per-account months and spent-token hashes
+#[test]
+fn allowance_tokens_are_given_once_a_month_and_spent_once() {
+    use commonty_accounts_worker::allowance::{self as al, Token};
+    let mut w = World::new();
+    owner_in(&mut w);
+    let seed = [44u8; 32];
+    let storage = SigningKey::from_bytes(&[93; 32]);
+    w.s.set_allowance(Some(seed), Some(storage.verifying_key().to_bytes()));
+    w.now = 1_797_724_800; // 2026-12-20
+    let month = al::month_of(w.now);
+    // as the glue does: rows read, prefixes listed, then asked again
+    let go = |w: &mut World, path: &str, body: &Value| -> Result<Value, (u16, String)> {
+        for _ in 0..4 {
+            let r = w.call("POST", path, None, body.to_string().as_bytes());
+            if r.need.is_empty() && r.list.is_none() {
+                return if r.status == 200 { Ok(serde_json::from_str(&r.body).unwrap()) } else { Err((r.status, r.body)) };
+            }
+            for k in r.need {
+                let v = w.store.0.get(&k).cloned();
+                w.s.supply(&k, v);
+            }
+            if let Some(p) = r.list {
+                let keys = w.store.0.keys().filter(|k| k.starts_with(&p)).cloned().collect();
+                w.s.supply_list(&p, keys);
+            }
+        }
+        panic!("asked to read forever")
+    };
+    let issue = |w: &mut World, p: &al::Pending, device: u8, time: u64| {
+        let account = public(OWNER);
+        let sig = signing(device).sign(&al::issue_bytes(&account, &public(device), time, p.month, &p.blinded));
+        let body = json!({ "account": hex::encode(account), "by": hex::encode(public(device)), "time": time, "month": p.month,
+            "blinded": p.blinded.iter().map(hex::encode).collect::<Vec<_>>(), "signature": hex::encode(sig.to_bytes()) });
+        go(w, "/v1/allowance/issue", &body)
+    };
+    let p = al::blind(month, al::MONTH_UNITS as usize, &mut OsRng).unwrap();
+    let t0 = w.now;
+    let a = issue(&mut w, &p, 50, t0).unwrap();
+    let key: [u8; 32] = hex::decode(a["key"].as_str().unwrap()).unwrap().try_into().unwrap();
+    // the published key is the one the batch was made under
+    let k = w.call("GET", "/v1/allowance/key", None, b"");
+    assert_eq!(serde_json::from_str::<Value>(&k.body).unwrap()["key"], a["key"]);
+    let ev: Vec<[u8; 32]> = a["evaluated"].as_array().unwrap().iter().map(|e| hex::decode(e.as_str().unwrap()).unwrap().try_into().unwrap()).collect();
+    let tokens = al::finish(&p, &key, &ev, &hex::decode(a["proof"].as_str().unwrap()).unwrap()).unwrap();
+    // asked again with the same batch (a lost answer): the same tokens
+    let again = issue(&mut w, &p, 50, t0).unwrap();
+    assert_eq!(again["evaluated"], a["evaluated"]);
+    // a second batch this month: refused, after a restart too
+    let p2 = al::blind(month, al::MONTH_UNITS as usize, &mut OsRng).unwrap();
+    refused(issue(&mut w, &p2, 50, t0), "given already");
+    let mut back = w.restarted();
+    back.set_allowance(Some(seed), Some(storage.verifying_key().to_bytes()));
+    w.s = back;
+    refused(issue(&mut w, &p2, 50, t0), "given already");
+    // the wrong count, not a device of the account, a stale clock
+    let short = al::blind(month, 3, &mut OsRng).unwrap();
+    refused(issue(&mut w, &short, 50, t0), "fixed number");
+    refused(issue(&mut w, &p2, 77, t0), "NotSpeaker");
+    refused(issue(&mut w, &p2, 50, t0 - 1000), "clock");
+
+    // a box of the storage Worker's list checks a padded batch
+    let boxk = SigningKey::from_bytes(&[94; 32]);
+    let bk = boxk.verifying_key().to_bytes();
+    let entry_sig = storage.sign(al::box_message("home1", &bk, 7).as_bytes());
+    // the storage Worker's current list, as the glue reads it before a check
+    let list = |entries: &[(&str, &SigningKey)]| -> String {
+        json!({ "boxes": entries.iter().map(|(n, k)| {
+            let key = k.verifying_key().to_bytes();
+            json!({ "name": n, "key": hex::encode(key), "at": 7, "sig": hex::encode(storage.sign(al::box_message(n, &key, 7).as_bytes()).to_bytes()) })
+        }).collect::<Vec<_>>() }).to_string()
+    };
+    w.s.set_allowance_storage(Some("http://storage.invalid".into()));
+    assert_eq!(w.s.allowance_boxes_due("/v1/allowance/check", w.now).as_deref(), Some("http://storage.invalid/storage/boxes"));
+    assert!(w.s.allowance_boxes_due("/v1/allowance/issue", w.now).is_none());
+    let check = |w: &mut World, entries: Vec<String>, signer: &SigningKey, time: u64| {
+        let sig = signer.sign(&al::check_bytes(&bk, time, &entries));
+        let body = json!({ "box": { "name": "home1", "key": hex::encode(bk), "at": 7, "sig": hex::encode(entry_sig.to_bytes()) },
+            "time": time, "entries": entries, "signature": hex::encode(sig.to_bytes()) });
+        go(w, "/v1/allowance/check", &body)
+    };
+    let pad = |real: &[Token]| -> Vec<String> {
+        let mut v: Vec<String> = real.iter().map(|t| t.to_string()).collect();
+        while v.len() < al::BATCH {
+            v.push(Token::dummy(month, &mut OsRng).to_string());
+        }
+        v
+    };
+    let now = w.now;
+    // no list at hand: no answer; a list without the box: refused
+    refused(check(&mut w, pad(&tokens[..3]), &boxk, now), "not at hand");
+    let other = SigningKey::from_bytes(&[96; 32]);
+    w.s.set_allowance_boxes(&list(&[("home2", &other)]), now);
+    refused(check(&mut w, pad(&tokens[..3]), &boxk, now), "current list");
+    // a list a stranger signed changes nothing
+    let forged = json!({ "boxes": [{ "name": "home1", "key": hex::encode(bk), "at": 7, "sig": hex::encode([1u8; 64]) }] }).to_string();
+    w.s.set_allowance_boxes(&forged, now);
+    refused(check(&mut w, pad(&tokens[..3]), &boxk, now), "current list");
+    w.s.set_allowance_boxes(&list(&[("home1", &boxk), ("home2", &other)]), now);
+    assert!(w.s.allowance_boxes_due("/v1/allowance/check", now).is_none());
+    let v = check(&mut w, pad(&tokens[..3]), &boxk, now).unwrap();
+    let verdicts: Vec<bool> = v["verdicts"].as_array().unwrap().iter().map(|b| b.as_bool().unwrap()).collect();
+    assert_eq!(verdicts.len(), al::BATCH);
+    assert_eq!(verdicts.iter().filter(|b| **b).count(), 3);
+    assert!(verdicts[..3].iter().all(|b| *b));
+    // spent once: the same tokens again, and twice within one batch
+    let v = check(&mut w, pad(&[tokens[0], tokens[3], tokens[3]]), &boxk, now).unwrap();
+    assert_eq!(v["verdicts"][0], false);
+    assert_eq!(v["verdicts"][1], true);
+    assert_eq!(v["verdicts"][2], false);
+    // a batch of the wrong size, a box the storage Worker did not list
+    let mut odd = pad(&[]);
+    odd.pop();
+    refused(check(&mut w, odd, &boxk, now), "fixed number");
+    refused(check(&mut w, pad(&[]), &SigningKey::from_bytes(&[95; 32]), now), "ignature");
+    // at most a few checks an hour
+    for _ in 2..al::CHECKS_AN_HOUR {
+        check(&mut w, pad(&[]), &boxk, now).unwrap();
+    }
+    refused(check(&mut w, pad(&[]), &boxk, now), "too many");
+    // nor more under the same name with another key
+    let dup = SigningKey::from_bytes(&[97; 32]);
+    let dk = dup.verifying_key().to_bytes();
+    w.s.set_allowance_boxes(&list(&[("home1", &boxk), ("home1", &dup)]), now);
+    let entries = pad(&[]);
+    let sig = dup.sign(&al::check_bytes(&dk, now, &entries));
+    let body = json!({ "box": { "name": "home1", "key": hex::encode(dk), "at": 7,
+        "sig": hex::encode(storage.sign(al::box_message("home1", &dk, 7).as_bytes()).to_bytes()) },
+        "time": now, "entries": entries, "signature": hex::encode(sig.to_bytes()) });
+    refused(go(&mut w, "/v1/allowance/check", &body), "too many");
+    // the canary: what the Worker keeps is per-account months and token
+    // hashes, never a token's input or output, the box or a copy
+    for (k, v) in &w.store.0 {
+        if k.starts_with(al::SPENT) {
+            assert_eq!(v, "1");
+            for t in &tokens {
+                assert!(!k.contains(&hex::encode(t.input)) && !k.contains(&hex::encode(&t.output[..16])));
+            }
+            assert!(!k.contains(&hex::encode(bk)));
+        }
+        if k.starts_with(al::ISSUED) {
+            for t in &tokens {
+                assert!(!v.contains(&hex::encode(t.input)));
+            }
+        }
+    }
+    assert_eq!(w.store.0.keys().filter(|k| k.starts_with(al::SPENT)).count(), 4);
+    // next month's first check sweeps nothing still counting; the month
+    // after drops December's spent set, and December's tokens no longer count
+    w.now = al::month_start(202702) + 10;
+    let later = w.now;
+    // the list read two hours ago no longer counts
+    refused(check(&mut w, pad(&tokens[4..5]), &boxk, later), "not at hand");
+    w.s.set_allowance_boxes(&list(&[("home1", &boxk)]), later);
+    let v = check(&mut w, pad(&tokens[4..5]), &boxk, later).unwrap();
+    assert_eq!(v["verdicts"][0], false, "a token of an ended month");
+    assert_eq!(w.store.0.keys().filter(|k| k.starts_with(al::SPENT)).count(), 0);
+}
+
 // Closing an account (closing.rs; docs/design/accounts.md, Closing an
 // account): a member with an address, a recovery key (3) and a device (4)
 fn closer_in(w: &mut World) {
@@ -3112,6 +3289,20 @@ fn closing_notices_go_to_every_address_and_erasing_touches_no_one_elses() {
     // the current address ann@new.example: nobody else's, so forgotten
     assert_eq!(erased["email"], "ann@new.example");
     assert_eq!(erased["forget"], true);
+}
+
+// Deployed before its seed is set: tokens are off, said plainly, and nothing
+// else changes. A box then takes no paid copy (it can read no month's key)
+// and keeps its owner's and the fleet's
+#[test]
+fn without_the_allowance_seed_only_tokens_are_off() {
+    let mut w = World::new();
+    w.s.set_allowance(None, Some([7; 32]));
+    let k = w.call("GET", "/v1/allowance/key", None, b"");
+    assert_eq!((k.status, k.body.contains("no allowance key")), (503, true), "{}", k.body);
+    let check = json!({ "box": "", "entries": [], "time": w.now, "signature": "" }).to_string();
+    assert!(w.call("POST", "/v1/allowance/check", None, check.as_bytes()).status >= 400);
+    assert_eq!(w.call("GET", "/v1/info", None, b"").status, 200);
 }
 
 // Shared content's rows in the object's memory and storage (content.rs)

@@ -1,0 +1,786 @@
+// A workflow run on the owner's device (docs/design/ci.md, Jobs that depend
+// on jobs): the workflow's jobs as a graph (commonty_ci_workflow::graph),
+// queued for the sender one leg at a time, as the jobs before them finish.
+// Kept beside the queue (`<app dir>/ci/runs/<key>.json`) until its last job
+// is done. A job's outputs come back from the box that ran it, which may be
+// anyone's for a public repository: they only fill in values (never an
+// expression, resolve.rs), and never change who may run a job or with what
+// secrets, which the trigger rules settled when the event was dispatched.
+
+use crate::dispatch::{job_id, JobSpec, Queue};
+use commonty_ci_workflow::expr::Contexts;
+use commonty_ci_workflow::graph::{Conclusion, Graph, JobState, OnFailure, Progress, Ready, Resolved};
+use commonty_ci_workflow::images;
+use commonty_ci_workflow::report::{Report, FILE, FOLDER, MOST_REPORT};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Run {
+    /// the workflow file as it was at the run's commit
+    source: String,
+    /// each job as the dispatcher made it, by id
+    jobs: BTreeMap<String, JobSpec>,
+    progress: Progress,
+    /// the legs queued and not done: job id as queued -> (job, leg)
+    out: BTreeMap<String, (String, usize)>,
+    /// the failed job as its check names it, once one that counts has
+    #[serde(default)]
+    failed_name: Option<String>,
+    /// the leg that failed by a step and still runs its clean-up
+    #[serde(default)]
+    failing: Option<String>,
+    /// legs, as their checks name them, that already passed on this commit
+    #[serde(default)]
+    proven: BTreeSet<String>,
+}
+
+/// What a finished job moved
+#[derive(Debug, Default, PartialEq)]
+pub struct Moved {
+    /// jobs queued now
+    pub queued: Vec<JobSpec>,
+    /// queued or running jobs to stop (`fail-fast`, or a stop at the first
+    /// failure), by job id
+    pub cancel: Vec<String>,
+    /// jobs that never start because the run stopped
+    pub stopped: Vec<JobSpec>,
+    /// the failed job's name, when the run stops the others for it
+    pub because: Option<String>,
+    /// the whole run's result, once its last job is done
+    pub finished: Option<Conclusion>,
+}
+
+/// A run still going, as everything that shows or gates on it reads it: it
+/// has failed once a job that counts has, whatever still runs
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Live {
+    pub repo: String,
+    pub commit: String,
+    pub workflow: String,
+    /// the failed job's name
+    pub failed: Option<String>,
+    pub running: usize,
+}
+
+impl Live {
+    pub fn words(&self) -> String {
+        match (&self.failed, self.running) {
+            (None, _) => "running".into(),
+            (Some(_), 0) => "failed".into(),
+            (Some(_), n) => format!("failed, {n} still running"),
+        }
+    }
+}
+
+/// The runs still going, as entries of a repository's run list
+pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::Value> {
+    crate::dispatch::Queue::at(dir)
+        .runs()
+        .live(repo)
+        .iter()
+        .map(|l| serde_json::json!({ "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true }))
+        .collect()
+}
+
+/// A run that failed, kept for the notification
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub repo: String,
+    pub commit: String,
+    pub workflow: String,
+    pub job: String,
+    pub at: u64,
+}
+
+const NOTICES: &str = "failed.json";
+const MOST_NOTICES: usize = 50;
+
+pub struct Runs {
+    dir: PathBuf,
+}
+
+fn key_ok(key: &str) -> Result<(), String> {
+    if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("not a run key".into());
+    }
+    Ok(())
+}
+
+/// The contexts a job's `if:`, matrix and names are read with
+fn contexts(spec: &JobSpec) -> Contexts {
+    let mut c = Contexts::default();
+    let inputs = spec.context.github["event"]["inputs"].as_object().cloned().unwrap_or_default();
+    c.set("github", spec.context.github.clone());
+    c.set("inputs", serde_json::Value::Object(inputs));
+    c.set("vars", serde_json::json!({}));
+    c
+}
+
+/// The spec of one leg of a job that may start
+fn leg_spec(run: &Run, key: &str, ready: &Ready, now: u64) -> Result<JobSpec, String> {
+    let mut spec = run.jobs.get(&ready.job).cloned().ok_or("a job the run does not have")?;
+    if ready.leg > 0 {
+        // '#' is in no job id, so no job's name is another's leg
+        spec.job = job_id(&spec.repo, &spec.commit, &spec.workflow, &format!("{}#{}", spec.job_name, ready.leg), &spec.event, spec.run_id);
+    }
+    spec.runs_on = ready.runs_on.clone();
+    spec.image = images::pick(&images::builtin(), &ready.runs_on).map(|i| i.name.clone());
+    spec.environment = ready.environment.clone();
+    spec.timeout_minutes = ready.timeout_minutes;
+    spec.name = Some(ready.name.clone());
+    spec.resolved = (ready.resolved != Resolved::default()).then(|| ready.resolved.clone());
+    spec.run_key = Some(key.to_string());
+    spec.queued = now;
+    Ok(spec)
+}
+
+impl Runs {
+    pub fn at(app_dir: &Path) -> Runs {
+        Runs { dir: app_dir.join("ci").join("runs") }
+    }
+
+    fn path(&self, key: &str) -> Result<PathBuf, String> {
+        key_ok(key)?;
+        Ok(self.dir.join(format!("{key}.json")))
+    }
+
+    fn load(&self, key: &str) -> Result<Option<Run>, String> {
+        match std::fs::read(self.path(key)?) {
+            Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn artifacts(&self, key: &str) -> Result<PathBuf, String> {
+        key_ok(key)?;
+        Ok(self.dir.with_file_name("artifacts").join(key))
+    }
+
+    /// Keeps what a job uploaded for the jobs after it, while its run is
+    /// going: regular files under their artifact's folder, nothing else
+    pub fn keep_artifacts(&self, spec: &JobSpec, tar: &[u8]) -> Result<(), String> {
+        let Some(key) = &spec.run_key else { return Ok(()) };
+        if self.load(key)?.is_none() {
+            return Ok(());
+        }
+        let dir = self.artifacts(key)?;
+        let mut archive = tar::Archive::new(tar);
+        for entry in archive.entries().map_err(|e| e.to_string())? {
+            let mut entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+            let parts: Vec<_> = path.components().filter(|c| *c != std::path::Component::CurDir).collect();
+            let plain = parts.len() > 1
+                && parts.iter().all(|c| matches!(c, std::path::Component::Normal(n) if !n.eq_ignore_ascii_case(".git")))
+                && parts[0].as_os_str() != FOLDER;
+            if !plain || !entry.header().entry_type().is_file() {
+                continue;
+            }
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            entry.unpack_in(&dir).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// The kept artifacts as a commit in the repository at `bare`
+    pub fn artifacts_commit(&self, spec: &JobSpec, bare: &Path) -> Result<Option<String>, String> {
+        let Some(key) = &spec.run_key else { return Ok(None) };
+        let dir = self.artifacts(key)?;
+        if !dir.is_dir() {
+            return Ok(None);
+        }
+        let index = self.dir.with_file_name("artifacts").join(format!(".{key}.index"));
+        let git = |args: &[&str]| -> Result<String, String> {
+            let o = std::process::Command::new("git")
+                .arg("--git-dir")
+                .arg(bare)
+                .arg("--work-tree")
+                .arg(&dir)
+                .args(["-c", "core.autocrlf=false", "-c", "core.hooksPath=/dev/null"])
+                .args(args)
+                .current_dir(&dir)
+                .env("GIT_INDEX_FILE", &index)
+                .env("GIT_AUTHOR_NAME", "commonty")
+                .env("GIT_AUTHOR_EMAIL", "ci@commonty.invalid")
+                .env("GIT_COMMITTER_NAME", "commonty")
+                .env("GIT_COMMITTER_EMAIL", "ci@commonty.invalid")
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !o.status.success() {
+                return Err(String::from_utf8_lossy(&o.stderr).into_owned());
+            }
+            Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+        };
+        let _ = std::fs::remove_file(&index);
+        let made = git(&["add", "-A", "-f", "."])
+            .and_then(|_| git(&["write-tree"]))
+            .and_then(|tree| git(&["commit-tree", &tree, "-m", "the run's artifacts"]));
+        let _ = std::fs::remove_file(&index);
+        made.map(Some)
+    }
+
+    /// Queues what may start now and keeps the run; the queue is written
+    /// first, so a stop in between queues the same jobs again, not none
+    fn advance(&self, key: &str, graph: &Graph, mut run: Run, queue: &Queue, now: u64) -> Result<Moved, String> {
+        let first = run.jobs.values().next().ok_or("a run of no job")?.clone();
+        let base = contexts(&first);
+        let mut moved = Moved::default();
+        let before: Vec<String> = run.progress.jobs.iter().filter(|(_, s)| **s == JobState::Stopped).map(|(j, _)| j.clone()).collect();
+        loop {
+            let mut passed = false;
+            for ready in graph.advance(&mut run.progress, &base)? {
+                if run.proven.contains(&ready.name) && !graph.needed(&ready.job) {
+                    run.progress.report(&ready.job, ready.leg, Conclusion::Success, BTreeMap::new())?;
+                    passed = true;
+                    continue;
+                }
+                let mut spec = leg_spec(&run, key, &ready, now)?;
+                // a job after others may download what they uploaded; which
+                // commit holds it is the sender's to say
+                if let Some(r) = spec.resolved.as_mut().filter(|r| !r.needs.is_empty()) {
+                    if self.artifacts(key)?.is_dir() {
+                        r.artifacts = Some(String::new());
+                    }
+                }
+                queue.put(&spec)?;
+                run.out.insert(spec.job.clone(), (ready.job.clone(), ready.leg));
+                moved.queued.push(spec);
+            }
+            if !passed {
+                break;
+            }
+        }
+        // said once, the moment it is so
+        if let Some(job) = run.progress.failed.clone() {
+            if !self.noticed(&first) {
+                let name = run.failed_name.get_or_insert(job).clone();
+                self.notice(&first, &name, now)?;
+            }
+        }
+        if run.progress.stop_on_failure {
+            moved.because = run.failed_name.clone();
+        }
+        for (id, state) in &run.progress.jobs {
+            if *state == JobState::Stopped && !before.contains(id) {
+                moved.stopped.extend(run.jobs.get(id).cloned());
+            }
+        }
+        for (job, leg) in graph.to_cancel(&run.progress)? {
+            moved.cancel.extend(run.out.iter().filter(|(_, at)| **at == (job.clone(), leg)).map(|(id, _)| id.clone()));
+        }
+        moved.finished = graph.conclusion(&run.progress)?;
+        let path = self.path(key)?;
+        if moved.finished.is_some() {
+            let _ = std::fs::remove_dir_all(self.artifacts(key)?);
+            match std::fs::remove_file(path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        } else {
+            std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+            let tmp = self.dir.join(format!(".{key}.part"));
+            std::fs::write(&tmp, serde_json::to_vec(&run).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+        }
+        Ok(moved)
+    }
+
+    /// One workflow's jobs for one event (`specs`, as the dispatcher made
+    /// them): the ones that need nothing are queued
+    pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String> {
+        let first = specs.first().ok_or("a run of no job")?;
+        let key = job_id(&first.repo, &first.commit, &first.workflow, "", &first.event, first.run_id);
+        let graph = Graph::parse(source)?;
+        let run = Run {
+            source: String::from_utf8(source.to_vec()).map_err(|_| "the workflow is not text")?,
+            progress: Progress { stop_on_failure: on_failure == OnFailure::Stop, ..graph.start()? },
+            jobs: specs.into_iter().map(|s| (s.job_name.clone(), s)).collect(),
+            out: BTreeMap::new(),
+            failed_name: None,
+            failing: None,
+            proven: BTreeSet::new(),
+        };
+        self.advance(&key, &graph, run, queue, now)
+    }
+
+    /// The legs of `spec`'s run that already passed on its commit, by the
+    /// name of their checks (what a merge queue proved, its base does not
+    /// repeat): they count as passed, now or once they may start. A job that
+    /// others need still runs, for its outputs and artifacts
+    pub fn prove(&self, spec: &JobSpec, names: BTreeSet<String>, queue: &Queue, now: u64) -> Result<Moved, String> {
+        let Some(key) = &spec.run_key else { return Ok(Moved::default()) };
+        let Some(mut run) = self.load(key)? else { return Ok(Moved::default()) };
+        let graph = Graph::parse(run.source.as_bytes())?;
+        for queued in queue.list() {
+            let named = queued.name.as_ref().unwrap_or(&queued.job_name);
+            let Some((job, leg)) = run.out.get(&queued.job).cloned() else { continue };
+            if names.contains(named) && !graph.needed(&job) {
+                queue.take(&queued.job)?;
+                run.out.remove(&queued.job);
+                run.progress.report(&job, leg, Conclusion::Success, BTreeMap::new())?;
+            }
+        }
+        run.proven = names;
+        self.advance(key, &graph, run, queue, now)
+    }
+
+    /// A queued job is done: what may start now is queued. A job of no run
+    /// kept here, or one already reported, moves nothing.
+    pub fn report(&self, spec: &JobSpec, conclusion: Conclusion, outputs: BTreeMap<String, String>, queue: &Queue, now: u64) -> Result<Moved, String> {
+        let Some(key) = &spec.run_key else { return Ok(Moved::default()) };
+        let Some(mut run) = self.load(key)? else { return Ok(Moved::default()) };
+        let Some((job, leg)) = run.out.remove(&spec.job) else { return Ok(Moved::default()) };
+        if conclusion == Conclusion::Failure && run.failed_name.is_none() && Graph::parse(run.source.as_bytes())?.counts(&job) {
+            run.failed_name = Some(spec.name.clone().unwrap_or_else(|| job.clone()));
+        }
+        // outputs too large for GitHub fail the job, and nothing of them is kept
+        if run.progress.report(&job, leg, conclusion, outputs).is_err() {
+            run.progress.report(&job, leg, Conclusion::Failure, BTreeMap::new())?;
+        }
+        let graph = Graph::parse(run.source.as_bytes())?;
+        self.advance(key, &graph, run, queue, now)
+    }
+
+    /// A step of a job still running failed: the run has failed now, though
+    /// the job goes on to its clean-up steps
+    pub fn failing(&self, spec: &JobSpec, queue: &Queue, now: u64) -> Result<Moved, String> {
+        let Some(key) = &spec.run_key else { return Ok(Moved::default()) };
+        let Some(mut run) = self.load(key)? else { return Ok(Moved::default()) };
+        let Some((job, _)) = run.out.get(&spec.job).cloned() else { return Ok(Moved::default()) };
+        let graph = Graph::parse(run.source.as_bytes())?;
+        if run.progress.failed.is_some() || !graph.counts(&job) {
+            return Ok(Moved::default());
+        }
+        run.failed_name = Some(spec.name.clone().unwrap_or_else(|| job.clone()));
+        run.progress.failed = Some(job);
+        run.failing = Some(spec.job.clone());
+        self.advance(key, &graph, run, queue, now)
+    }
+
+    /// Whether a leg queued or sent is to be stopped now, and the failed job
+    /// it is stopped for (none: its matrix's `fail-fast`)
+    pub fn to_stop(&self, spec: &JobSpec) -> Option<Option<String>> {
+        let run = self.load(spec.run_key.as_ref()?).ok()??;
+        let at = run.out.get(&spec.job)?.clone();
+        let graph = Graph::parse(run.source.as_bytes()).ok()?;
+        graph.to_cancel(&run.progress).ok()?.contains(&at).then(|| run.progress.stops(&at.0).then(|| run.failed_name.clone()).flatten())
+    }
+
+    /// The runs of `repo` still going
+    pub fn live(&self, repo: &str) -> Vec<Live> {
+        let mut out: Vec<Live> = std::fs::read_dir(&self.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| self.load(e.file_name().to_str()?.strip_suffix(".json")?).ok()?)
+            .filter_map(|run| {
+                let spec = run.jobs.values().next()?;
+                // the leg failing by a step is still on its box, and counts
+                // as failed, not as still running
+                let failing = usize::from(run.failing.as_ref().is_some_and(|j| run.out.contains_key(j)));
+                (spec.repo == repo).then(|| {
+                    Live {
+                        repo: repo.into(),
+                        commit: spec.commit.clone(),
+                        workflow: spec.workflow.clone(),
+                        failed: run.failed_name.clone(),
+                        running: run.progress.running().saturating_sub(failing),
+                    }
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| (&a.commit, &a.workflow).cmp(&(&b.commit, &b.workflow)));
+        out
+    }
+
+    /// The runs that failed lately, newest last
+    pub fn notices(&self) -> Vec<Notice> {
+        std::fs::read(self.dir.with_file_name(NOTICES)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    fn noticed(&self, spec: &JobSpec) -> bool {
+        self.notices().iter().any(|n| n.repo == spec.repo && n.commit == spec.commit && n.workflow == spec.workflow)
+    }
+
+    fn notice(&self, spec: &JobSpec, job: &str, at: u64) -> Result<(), String> {
+        let mut all = self.notices();
+        all.retain(|n| !(n.repo == spec.repo && n.commit == spec.commit && n.workflow == spec.workflow));
+        all.push(Notice { repo: spec.repo.clone(), commit: spec.commit.clone(), workflow: spec.workflow.clone(), job: job.into(), at });
+        let extra = all.len().saturating_sub(MOST_NOTICES);
+        all.drain(..extra);
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        std::fs::write(self.dir.with_file_name(NOTICES), serde_json::to_vec(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+    }
+}
+
+/// The report a job's last step left in its artifacts; a box that sent none,
+/// or one that cannot be read, gave no outputs
+pub fn report_of(artifacts: &[u8]) -> Report {
+    let mut archive = tar::Archive::new(artifacts);
+    let Ok(entries) = archive.entries() else { return Report::default() };
+    for entry in entries {
+        let Ok(mut entry) = entry else { break };
+        let at_report = entry.path().is_ok_and(|p| {
+            let parts: Vec<_> = p.components().filter(|c| *c != std::path::Component::CurDir).map(|c| c.as_os_str()).collect();
+            parts == [FOLDER, FILE]
+        });
+        if !at_report || !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        if entry.by_ref().take(MOST_REPORT as u64 + 1).read_to_end(&mut bytes).is_err() {
+            break;
+        }
+        return Report::read(&bytes).unwrap_or_default();
+    }
+    Report::default()
+}
+
+/// What a run shows beside its log and artifacts, as a page of Markdown: the
+/// log's annotations, the job's outputs and its step summary; nothing to
+/// show is no page
+pub fn summary(log: &[u8], artifacts: &[u8]) -> Option<String> {
+    let annotations = commonty_ci_workflow::report::annotations_of_log(&String::from_utf8_lossy(log));
+    let report = report_of(artifacts);
+    let mut out = String::new();
+    if !annotations.is_empty() {
+        out.push_str("## Annotations\n\n");
+        for a in &annotations {
+            let at = match (&a.file, a.line) {
+                (Some(f), Some(l)) => format!(" ({f}:{l})"),
+                (Some(f), None) => format!(" ({f})"),
+                _ => String::new(),
+            };
+            let title = a.title.as_ref().map(|t| format!("{t}: ")).unwrap_or_default();
+            out.push_str(&format!("- **{:?}**{at}: {title}{}\n", a.level, a.message.replace('\n', "\n  ")));
+        }
+        out.push('\n');
+    }
+    if !report.outputs.is_empty() {
+        out.push_str("## Outputs\n\n");
+        for (name, value) in &report.outputs {
+            out.push_str(&format!("- `{name}`: {}\n", value.replace('\n', "\n  ")));
+        }
+        out.push('\n');
+    }
+    out.push_str(&report.summary);
+    (!out.trim().is_empty()).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dispatch::{dispatch, Dispatch};
+    use commonty_ci_core::trigger::SecretMode;
+    use commonty_ci_workflow::event::{Event, Repo, ZERO};
+    use commonty_ci_workflow::{Settings, Who};
+
+    const WORKFLOW: &[u8] = br#"
+on: push
+jobs:
+  plan:
+    runs-on: nixos
+    outputs:
+      crates: ${{ steps.list.outputs.crates }}
+    steps: [{id: list, run: list}]
+  test:
+    needs: plan
+    name: test ${{ matrix.crate }}
+    runs-on: nixos
+    timeout-minutes: 45
+    strategy:
+      max-parallel: 2
+      matrix:
+        crate: ${{ fromJSON(needs.plan.outputs.crates) }}
+    steps: [{run: test}]
+  done:
+    needs: [plan, test]
+    if: ${{ always() }}
+    runs-on: nixos
+    steps: [{run: done}]
+"#;
+
+    fn start(dir: &Path) -> (Queue, Vec<JobSpec>) {
+        let repo = Repo { owner: "ann".into(), name: "tool".into(), default_branch: "main".into(), public: false };
+        let event = Event::push(&repo, "refs/heads/main", ZERO, &"b".repeat(40), false, "ann", None, vec![]);
+        let queue = Queue::at(dir);
+        let settings = Settings::default();
+        let d = Dispatch {
+            repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
+            allowance_left: false, now: 10, actions: None, pull: None,
+        };
+        let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), WORKFLOW.to_vec())], &event, &queue).unwrap();
+        assert!(invalid.is_empty(), "{invalid:?}");
+        (queue, specs)
+    }
+
+    fn done(queue: &Queue, spec: &JobSpec, conclusion: Conclusion, outputs: &[(&str, &str)]) -> Moved {
+        queue.take(&spec.job).unwrap();
+        let outputs = outputs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        queue.runs().report(spec, conclusion, outputs, queue, 20).unwrap()
+    }
+
+    fn names(specs: &[JobSpec]) -> Vec<&str> {
+        specs.iter().map(|s| s.name.as_deref().unwrap()).collect()
+    }
+
+    const FIVE: &str = r#"
+on: push
+jobs:
+  a: {runs-on: nixos, steps: [{run: a}]}
+  b: {runs-on: nixos, steps: [{run: b}]}
+  c: {runs-on: nixos, steps: [{run: c}]}
+  lint: {runs-on: nixos, continue-on-error: true, steps: [{run: l}]}
+  e: {needs: c, runs-on: nixos, steps: [{run: e}]}
+  report: {needs: [a, b, c, e], if: 'always()', runs-on: nixos, steps: [{run: r}]}
+"#;
+
+    fn of(dir: &Path, workflow: &str) -> (Queue, Vec<JobSpec>) {
+        let repo = Repo { owner: "ann".into(), name: "tool".into(), default_branch: "main".into(), public: false };
+        let event_of = Event::push(&repo, "refs/heads/main", ZERO, &"b".repeat(40), false, "ann", None, vec![]);
+        let queue = Queue::at(dir);
+        let settings = Settings::default();
+        let d = Dispatch {
+            repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
+            allowance_left: false, now: 10, actions: None, pull: None,
+        };
+        let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event_of, &queue).unwrap();
+        assert!(invalid.is_empty(), "{invalid:?}");
+        (queue, specs)
+    }
+
+    fn job<'a>(specs: &'a [JobSpec], name: &str) -> &'a JobSpec {
+        specs.iter().find(|s| s.job_name == name).unwrap()
+    }
+
+    fn live(queue: &Queue) -> String {
+        let live = queue.runs().live("tool");
+        format!("{} {}", live[0].words(), live[0].failed.clone().unwrap_or_default())
+    }
+
+    #[test]
+    fn the_first_job_of_five_to_fail_fails_the_run_while_the_others_go_on() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = of(tmp.path(), FIVE);
+        assert_eq!(live(&queue), "running ");
+        let moved = done(&queue, job(&first, "a"), Conclusion::Failure, &[]);
+        assert!(moved.cancel.is_empty() && moved.stopped.is_empty());
+        assert_eq!(moved.because, None);
+        assert_eq!(live(&queue), "failed, 3 still running a");
+        assert_eq!(queue.runs().notices().len(), 1);
+        // a second failure is not a second notice, and the first stays named
+        done(&queue, job(&first, "b"), Conclusion::Failure, &[]);
+        assert_eq!(live(&queue), "failed, 2 still running a");
+        assert_eq!(queue.runs().notices()[0].job, "a");
+        // the jobs that need what passed still run
+        let after = done(&queue, job(&first, "c"), Conclusion::Success, &[]);
+        assert_eq!(names(&after.queued), ["e"]);
+    }
+
+    #[test]
+    fn a_workflow_that_stops_frees_the_rest_and_still_cleans_up() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stop = format!("# commonty: on-failure=stop\n{FIVE}");
+        let (queue, first) = of(tmp.path(), &stop);
+        let moved = done(&queue, job(&first, "a"), Conclusion::Failure, &[]);
+        assert_eq!(moved.because.as_deref(), Some("a"));
+        let mut cancel = moved.cancel.clone();
+        cancel.sort();
+        let mut others: Vec<String> = ["b", "c", "lint"].iter().map(|n| job(&first, n).job.clone()).collect();
+        others.sort();
+        assert_eq!(cancel, others);
+        // never started: e
+        assert_eq!(moved.stopped.iter().map(|s| s.job_name.as_str()).collect::<Vec<_>>(), ["e"]);
+        let mut queued = Vec::new();
+        for n in ["b", "c", "lint"] {
+            queued.extend(done(&queue, job(&first, n), Conclusion::Cancelled, &[]).queued);
+        }
+        assert_eq!(names(&queued), ["report"]);
+        let end = done(&queue, &queued[0], Conclusion::Success, &[]);
+        assert_eq!(end.finished, Some(Conclusion::Failure));
+        assert!(queue.runs().live("tool").is_empty());
+    }
+
+    #[test]
+    fn a_job_that_may_fail_does_not_count() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = of(tmp.path(), &format!("# commonty: on-failure=stop\n{FIVE}"));
+        let moved = done(&queue, job(&first, "lint"), Conclusion::Failure, &[]);
+        assert!(moved.cancel.is_empty());
+        assert_eq!(live(&queue), "running ");
+        assert!(queue.runs().notices().is_empty());
+        let moved = done(&queue, job(&first, "b"), Conclusion::Failure, &[]);
+        assert_eq!(moved.cancel.len(), 2);
+        assert_eq!(live(&queue), "failed, 2 still running b");
+    }
+
+    #[test]
+    fn a_failed_step_fails_the_run_before_the_job_ends() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let stop = format!("# commonty: on-failure=stop\n{FIVE}");
+        let (queue, first) = of(tmp.path(), &stop);
+        let a = job(&first, "a");
+        let moved = queue.runs().failing(a, &queue, 20).unwrap();
+        // the failing job itself goes on to its clean-up steps
+        assert_eq!(moved.cancel.len(), 3);
+        assert!(!moved.cancel.contains(&a.job));
+        assert_eq!(queue.runs().to_stop(job(&first, "b")), Some(Some("a".into())));
+        assert_eq!(queue.runs().to_stop(a), None);
+        assert_eq!(live(&queue), "failed, 3 still running a");
+        assert_eq!(queue.runs().failing(a, &queue, 20).unwrap(), Moved::default());
+        // a job that may fail says nothing
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = of(tmp.path(), &stop);
+        queue.runs().failing(job(&first, "lint"), &queue, 20).unwrap();
+        assert_eq!(live(&queue), "running ");
+    }
+
+    #[test]
+    fn a_failed_matrix_leg_fails_the_run_and_fail_fast_keeps_its_meaning() {
+        let workflow = |fail_fast: bool| format!("# commonty: on-failure=stop\non: push\njobs:\n  t:\n    runs-on: nixos\n    strategy: {{fail-fast: {fail_fast}, matrix: {{n: [1, 2, 3]}}}}\n    steps: [{{run: t}}]\n  other: {{runs-on: nixos, steps: [{{run: o}}]}}\n");
+        for fail_fast in [true, false] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let (queue, first) = of(tmp.path(), &workflow(fail_fast));
+            let leg = first.iter().find(|s| s.job_name == "t").unwrap();
+            let moved = done(&queue, leg, Conclusion::Failure, &[]);
+            // the other job stops; the matrix's own legs only with fail-fast
+            assert_eq!(moved.cancel.len(), if fail_fast { 3 } else { 1 }, "{fail_fast}");
+            assert_eq!(live(&queue), "failed, 3 still running t (1)", "{fail_fast}");
+        }
+    }
+
+    #[test]
+    fn what_already_passed_on_the_commit_does_not_run_again() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let four = "on: push\njobs:\n  a: {runs-on: nixos, steps: [{run: a}]}\n  b: {runs-on: nixos, steps: [{run: b}]}\n  c: {runs-on: nixos, steps: [{run: c}]}\n  e: {needs: c, runs-on: nixos, steps: [{run: e}]}\n";
+        let (queue, first) = of(tmp.path(), four);
+        let passed = ["a", "e", "c"].map(String::from).into();
+        let moved = queue.runs().prove(job(&first, "a"), passed, &queue, 20).unwrap();
+        assert!(moved.queued.is_empty());
+        // e needs c, so c runs again for it
+        let mut waiting: Vec<String> = queue.list().into_iter().map(|s| s.job_name).collect();
+        waiting.sort();
+        assert_eq!(waiting, ["b", "c"]);
+        done(&queue, job(&first, "b"), Conclusion::Success, &[]);
+        // e passed already: it is counted the moment it may start
+        let after = done(&queue, job(&first, "c"), Conclusion::Success, &[]);
+        assert!(after.queued.is_empty());
+        assert_eq!(after.finished, Some(Conclusion::Success));
+
+        // a leg of a matrix by its own check's name, and a run all proven ends
+        let tmp = tempfile::TempDir::new().unwrap();
+        let matrix = "on: push\njobs:\n  t:\n    runs-on: nixos\n    strategy: {matrix: {n: [1, 2]}}\n    steps: [{run: t}]\n";
+        let (queue, first) = of(tmp.path(), matrix);
+        queue.runs().prove(&first[0], ["t (2)".to_string()].into(), &queue, 20).unwrap();
+        assert_eq!(names(&queue.list()), ["t (1)"]);
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = of(tmp.path(), matrix);
+        let end = queue.runs().prove(&first[0], ["t (1)", "t (2)"].map(String::from).into(), &queue, 20).unwrap();
+        assert_eq!(end.finished, Some(Conclusion::Success));
+        assert!(queue.list().is_empty() && queue.runs().live("tool").is_empty());
+    }
+
+    #[test]
+    fn a_run_is_queued_a_leg_at_a_time_as_what_it_needs_finishes() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = start(tmp.path());
+        assert_eq!(names(&first), ["plan"]);
+        assert_eq!(queue.list(), first);
+        let moved = done(&queue, &first[0], Conclusion::Success, &[("crates", r#"["a","b","c"]"#)]);
+        assert_eq!(names(&moved.queued), ["test a", "test b"]);
+        let a = &moved.queued[0];
+        assert_eq!(a.timeout_minutes, Some(45));
+        assert_eq!(a.resolved.as_ref().unwrap().matrix["crate"], "a");
+        assert_eq!(a.resolved.as_ref().unwrap().needs["plan"]["result"], "success");
+        assert_ne!(a.job, moved.queued[1].job);
+        // the same report again moves nothing
+        assert_eq!(queue.runs().report(&first[0], Conclusion::Failure, Default::default(), &queue, 20).unwrap(), Moved::default());
+        let after = done(&queue, a, Conclusion::Success, &[]);
+        assert_eq!(names(&after.queued), ["test c"]);
+        // fail-fast: the other leg still out is to be stopped
+        let failed = done(&queue, &after.queued[0], Conclusion::Failure, &[]);
+        assert_eq!(failed.cancel, [moved.queued[1].job.clone()]);
+        assert_eq!(failed.finished, None);
+        let stopped = done(&queue, &moved.queued[1], Conclusion::Cancelled, &[]);
+        assert_eq!(names(&stopped.queued), ["done"]);
+        assert_eq!(stopped.queued[0].resolved.as_ref().unwrap().needs["test"]["result"], "failure");
+        let end = done(&queue, &stopped.queued[0], Conclusion::Success, &[]);
+        assert_eq!(end.finished, Some(Conclusion::Failure));
+        assert!(std::fs::read_dir(tmp.path().join("ci/runs")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_failed_job_leaves_the_ones_that_need_it_unqueued() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = start(tmp.path());
+        let moved = done(&queue, &first[0], Conclusion::Failure, &[]);
+        assert_eq!(names(&moved.queued), ["done"]);
+        assert_eq!(moved.queued[0].resolved.as_ref().unwrap().needs["test"]["result"], "skipped");
+    }
+
+    #[test]
+    fn what_a_job_uploaded_goes_to_the_jobs_after_it_until_the_run_ends() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (queue, first) = start(tmp.path());
+        let mut upload = tar::Builder::new(Vec::new());
+        for path in ["bundle/app.bin", ".commonty-report/report.json", "loose-file", "x/.git/config"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(3);
+            header.set_mode(0o644);
+            header.set_entry_type(tar::EntryType::Regular);
+            upload.append_data(&mut header, path, &b"abc"[..]).unwrap();
+        }
+        queue.runs().keep_artifacts(&first[0], &upload.into_inner().unwrap()).unwrap();
+        let moved = done(&queue, &first[0], Conclusion::Success, &[("crates", r#"["a"]"#)]);
+        let next = &moved.queued[0];
+        assert_eq!(next.resolved.as_ref().unwrap().artifacts.as_deref(), Some(""));
+        let bare = tmp.path().join("bare.git");
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&bare).status().unwrap().success());
+        let commit = queue.runs().artifacts_commit(next, &bare).unwrap().unwrap();
+        let listed = std::process::Command::new("git").arg("--git-dir").arg(&bare).args(["ls-tree", "-r", "--name-only", &commit]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&listed.stdout), "bundle/app.bin\n");
+        // the run over, nothing is kept
+        let last = done(&queue, next, Conclusion::Success, &[]);
+        let end = done(&queue, &last.queued[0], Conclusion::Success, &[]);
+        assert_eq!(end.finished, Some(Conclusion::Success));
+        assert_eq!(queue.runs().artifacts_commit(next, &bare).unwrap(), None);
+    }
+
+    #[test]
+    fn a_run_shows_its_annotations_outputs_and_summary() {
+        let log = serde_json::json!({"type": "step_finished", "output": "Standard Output:\n::error file=a.rs,line=3::broke\n"}).to_string();
+        let body = serde_json::to_vec(&Report { outputs: [("v".to_string(), "1".to_string())].into(), summary: "# Built".into() }).unwrap();
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        header.set_entry_type(tar::EntryType::Regular);
+        tar.append_data(&mut header, format!("{FOLDER}/{FILE}"), &body[..]).unwrap();
+        let page = summary(log.as_bytes(), &tar.into_inner().unwrap()).unwrap();
+        assert_eq!(page, "## Annotations\n\n- **Error** (a.rs:3): broke\n\n## Outputs\n\n- `v`: 1\n\n# Built");
+        assert_eq!(summary(b"", b""), None);
+    }
+
+    #[test]
+    fn a_report_is_read_from_its_own_place_in_the_artifacts_only() {
+        let tar = |path: &str, body: &[u8]| {
+            let mut b = tar::Builder::new(Vec::new());
+            let mut h = tar::Header::new_gnu();
+            h.set_size(body.len() as u64);
+            h.set_mode(0o644);
+            b.append_data(&mut h, path, body).unwrap();
+            b.into_inner().unwrap()
+        };
+        let body = br#"{"outputs":{"a":"1"},"summary":""}"#;
+        assert_eq!(report_of(&tar(".commonty-report/report.json", body)).outputs["a"], "1");
+        assert_eq!(report_of(&tar("./.commonty-report/report.json", body)).outputs["a"], "1");
+        assert!(report_of(&tar("x/.commonty-report/report.json", body)).outputs.is_empty());
+        assert!(report_of(&tar(".commonty-report/report.json", b"nonsense")).outputs.is_empty());
+        assert!(report_of(b"not a tar").outputs.is_empty());
+    }
+}

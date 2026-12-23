@@ -306,5 +306,27 @@ fn one_box_away_stops_no_public_push_and_going_private_still_holds() {
     let waits = w.ask("laptop", Request::GitPublic { repo: "garden".into() }).unwrap_err();
     assert!(waits.contains("users service"), "{waits}");
     order.away.store(false, std::sync::atomic::Ordering::SeqCst);
-    commonty_git::order::set(&owner, None);
+
+    // public again, and in the app, whose way to the users service was taken
+    // away by a lock: nothing goes out in the clear by the rules of before
+    // the ordering, though every box answers and the last record says public
+    w.ask("laptop", Request::GitPublic { repo: "garden".into() }).unwrap();
+    commonty_git::order::expect();
+    commonty_git::order::forget(0);
+    assert!(!commonty_git::order::is_set(&owner));
+    let late = noise(48 * 1024, 11);
+    w.commit("desktop", "b", "late.bin", &late);
+    let refused = w.fails("desktop", &w.p("b"), "git", &["push", "origin", "main"]);
+    assert!(refused.contains(commonty_git::order::NOT_THERE), "{refused}");
+    assert!(!holds(&w, "box1", &late[1000..1064]) && !holds(&w, "box2", &late[1000..1064]));
+    // the next sitting has it again: the same push goes. The old sitting's
+    // forget, come late, takes nothing from it
+    commonty_git::order::set_for(&owner, order.clone(), || Some(1));
+    commonty_git::order::forget(0);
+    w.git("desktop", "b", &["push", "-q", "origin", "main"]);
+    assert!(holds(&w, "box1", &late[1000..1064]));
+    // one that comes after its own sitting is over is not put in
+    commonty_git::order::forget(1);
+    commonty_git::order::set_for(&owner, order.clone(), || None);
+    assert!(!commonty_git::order::is_set(&owner));
 }

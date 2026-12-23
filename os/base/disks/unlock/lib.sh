@@ -31,6 +31,19 @@ write_pool_key() {
     -kdfopt salt:commonty -kdfopt "info:pool:$pool" -binary -out "$file" HKDF
 }
 
+# <hex> <file>: as bytes
+hex_to_file() {
+  local i
+  for ((i = 0; i < ${#1}; i += 2)); do printf '%b' "\\x${1:i:2}"; done >"$2"
+}
+
+# <box key> <pool>: that pool's key, as hex
+pool_key_hex() {
+  write_pool_key "$1" "$2" "$work/pool.key"
+  od -An -v -tx1 "$work/pool.key" | tr -d ' \n'
+  rm -f "$work/pool.key"
+}
+
 efi_flag() {
   local f=/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c
   [ -r "$f" ] && [ "$(od -An -tu1 -j4 -N1 "$f" | tr -d ' ')" = "$2" ]

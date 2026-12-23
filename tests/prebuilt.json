@@ -1,0 +1,14 @@
+{
+  "parts": [
+    {
+      "url": "https://github.com/David-Bascom05/Commonty/releases/download/ci-inputs-vm-crates-aa87ada36a46/crates.tar.part-000",
+      "sha256": "e8ac0ee8dceac821b0cd4a752c8c2ea01186c3221b1fa87f8ba016df22573409",
+      "size": 1992294400
+    },
+    {
+      "url": "https://github.com/David-Bascom05/Commonty/releases/download/ci-inputs-vm-crates-aa87ada36a46/crates.tar.part-001",
+      "sha256": "58adf5a45de08c5be7f7b0de91554c9e9727eb84edde9c245cd75c72d4aaf9ac",
+      "size": 224317440
+    }
+  ]
+}

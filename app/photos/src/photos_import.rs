@@ -92,6 +92,15 @@ const PROGRAM_QUIET: std::time::Duration = std::time::Duration::from_secs(15);
 fn draft() -> &'static Mutex<BTreeMap<PathBuf, Draft>> { static D: OnceLock<Mutex<BTreeMap<PathBuf, Draft>>> = OnceLock::new(); D.get_or_init(Default::default) }
 fn progress() -> &'static Mutex<BTreeMap<PathBuf, Progress>> { static P: OnceLock<Mutex<BTreeMap<PathBuf, Progress>>> = OnceLock::new(); P.get_or_init(Default::default) }
 
+/// Locked: the files picked and the names in what failed go; an import under
+/// way stops at its next step and says so
+pub(crate) fn forget(dir: &std::path::Path) {
+    draft().lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
+    if let Some(p) = progress().lock().unwrap_or_else(|e| e.into_inner()).get_mut(dir) {
+        p.failed.clear();
+    }
+}
+
 fn names(paths: &[PathBuf]) -> Vec<String> { paths.iter().map(|p| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())).collect() }
 
 /// What photos_import.rs adds to the device (an extension: the device itself is commonty-app-device's)

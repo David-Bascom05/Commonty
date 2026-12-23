@@ -12,10 +12,14 @@
 use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::Config;
+use commonty_app_device::testing::{box_gate, place_id, runtime, serve_box, Kind};
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::keys::{DeviceKey, KeySigner};
 use commonty_accounts::codes::{invite_key, new_secret};
 use commonty_accounts::transport::Http;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::log::{Action, Entry, Key};
+use commonty_mail_box::Hold;
 use commonty_accounts_worker::local::{pump, serve};
 use commonty_accounts_worker::mailside::MailSide;
 use commonty_accounts_worker::service::Service;
@@ -433,6 +437,157 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
             .mail(&Mail::Send { to: "bob".into(), subject: "a".into(), body: "b".into(), confirm: None })
             .unwrap_err();
         assert!(err.contains("older"), "{err}");
+    }
+}
+
+// Mail taken in through the app's own path (`Reach` and the network): kept,
+// shown, and the mail service's copy dropped only once the boxes hold it as
+// safely as they can
+fn mail_taken_in_on(kind: Kind, protected: bool) {
+    let rt = runtime();
+    let tmp = tempfile::tempdir().unwrap();
+    let names = SigningKey::from_bytes(&[91; 32]);
+    let users_key = SigningKey::from_bytes(&[92; 32]);
+    let hold = SigningKey::from_bytes(&[93; 32]);
+    let owner_key = [5; 32];
+    let (admin, admin_public) = commonty_app_device::testing::ssh_key(tmp.path());
+    let mut service = Service::new(owner_key, vec![admin_public.clone()]);
+    service.set_mail(Some(MailSide { names: names.clone(), users: users_key.clone(), link_origin: "https://commonty.org".into() }));
+    let (addr, svc) = serve(service).unwrap();
+    let url = format!("http://{addr}");
+    let (_node, port) = mail_worker(&url, &tmp.path().join("notices"), &names, &users_key, &hold);
+    let mail = format!("http://127.0.0.1:{port}");
+    let u = Users::http(&url, owner_key, vec![admin_public.clone()]);
+    let first = invite_key(&new_secret().unwrap());
+    first_invite(&u, &admin, Speaker::public(&first));
+    u.hold(&first, "david").unwrap();
+    let laptop = SigningKey::from_bytes(&[6; 32]);
+    let david = u.sign_up(&first, "david", &SigningKey::from_bytes(&[4; 32]), &laptop, None).unwrap();
+
+    let dir = tmp.path().join("ann");
+    let ann = Device::with_parts(
+        &dir,
+        Box::new(FileStore::new(dir.join("keys"))),
+        Config {
+            transport: Arc::new(Http::new(&url)),
+            owner: Some(owner_key),
+            admins: vec![admin_public.clone()],
+            boxes: vec![],
+            mail_url: Some(mail.clone()),
+            mail_keys: vec![hold.verifying_key().to_bytes()],
+            names_key: None,
+            users_url: None,
+            storage_url: None,
+            storage_key: None,
+            transport_relays: Vec::new(),
+            domain: "commonty.org".into(),
+        },
+        None,
+        None,
+    );
+    let secret = new_secret().unwrap();
+    u.invite(&david, &laptop, &Speaker::public(&invite_key(&secret)), None, None).unwrap();
+    ann.sign_in(&SignIn::Hold { invite: commonty_accounts::codes::invite_code(&secret), name: "ann".into() }).unwrap();
+    ann.test_sign_up(pin()).unwrap();
+
+    let owner = ann.test_storage_root();
+    let key = SigningKey::from_bytes(&[21; 32]);
+    let public = key.verifying_key().to_bytes();
+    let names_public = Speaker::public(&names);
+    let box_dir = tmp.path().join("box");
+    let spec = serve_box(&rt, &box_dir, kind, owner, box_gate(public, owner_key, names_public, &url), key);
+    // a box takes nothing signed in the second it started
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    ann.with_client_mut(|c| {
+        c.know_box(place_id(&public), &spec, "box").map_err(|e| e.to_string())?;
+        ann.net.connect(c);
+        c.sync().map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .unwrap();
+    pump(&svc, &mail, now());
+
+    let raw = b"From: Shop <shop@example.net>\r\nTo: ann@commonty.org\r\nSubject: Your order\r\n\r\nwelcome ann\r\n";
+    let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let r = agent.post(&format!("{mail}/test/email")).header("x-from", "shop@example.net").header("x-to", "ann@commonty.org").send(&raw[..]).unwrap();
+    assert_eq!(r.status().as_u16(), 200);
+    // the box's mail program puts it in its queue for ann
+    let space = DirStore::create(&box_dir).unwrap();
+    let account = svc.lock().unwrap().state().account_named("ann").unwrap();
+    let device_key = ann.with_client(|c| Ok(c.device_key())).unwrap();
+    let service_side = commonty_mail_box::HttpHold::new(&mail, Box::new(Signer(device_key.clone())));
+    let held = || {
+        let listed = service_side.call("list", json!({ "account": hex::encode(account) }), 1 << 20).unwrap();
+        let commonty_mail_box::Answer::Json(listed) = listed else { panic!("the hold's list") };
+        listed.as_array().unwrap().len()
+    };
+    let at_the_box = NoAck(commonty_mail_box::HttpHold::new(&mail, Box::new(Signer(device_key.clone()))));
+    assert!(commonty_mail_box::round(&at_the_box, &hex::encode(account), &hex::encode(owner), &space, None).is_err());
+    let queued = || space.list(&commonty_mail_box::mail_prefix(&hex::encode(owner))).map(|names| names.len()).unwrap_or(0);
+    assert_eq!((held(), queued()), (1, 1));
+
+    // the account protected, as a box can say it is, with its files not yet
+    // covered (one home cannot cover them)
+    if protected {
+        ann.with_client_mut(|c| c.store(place_id(&public)).unwrap().latch_protection("").map_err(|e| e.to_string())).unwrap();
+    }
+
+    assert_eq!(ann.take_in_mail().unwrap(), 1);
+    let l = list(&ann, MailFilter::default());
+    assert_eq!(l["entries"][0]["subject"], "Your order");
+    // best effort (one home): both copies go as soon as the boxes hold the
+    // message. Protected and not yet covered: neither does
+    let kept = usize::from(protected);
+    assert_eq!(held(), kept, "the mail service's copy");
+    assert_eq!(queued(), kept, "the box's copy");
+    // looked again: nothing new, nothing lost
+    assert_eq!(ann.take_in_mail().unwrap(), 0);
+    assert_eq!(list(&ann, MailFilter::default())["entries"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn mail_on_a_box_with_a_retention_service_is_taken_in() {
+    mail_taken_in_on(Kind::Retaining, false);
+}
+
+#[test]
+fn mail_on_a_box_without_a_retention_service_is_taken_in() {
+    mail_taken_in_on(Kind::Plain, false);
+}
+
+#[test]
+fn mail_on_a_box_of_0_46_is_taken_in() {
+    mail_taken_in_on(Kind::V046, false);
+}
+
+#[test]
+fn a_protected_account_keeps_the_mail_services_copy_until_protection_covers_it() {
+    mail_taken_in_on(Kind::Retaining, true);
+}
+
+// A box's mail program as the mail service sees one that has stored a message
+// and not acknowledged it: the message is then in the box's queue and still
+// at the service, so what the device's own acknowledgement does can be seen.
+// (A fetcher signing with the device's key would count as the device)
+struct NoAck(commonty_mail_box::HttpHold);
+
+impl commonty_mail_box::Hold for NoAck {
+    fn call(&self, op: &str, fields: Value, most: u64) -> Result<commonty_mail_box::Answer, String> {
+        if op == "ack" {
+            return Err("left unacknowledged".into());
+        }
+        self.0.call(op, fields, most)
+    }
+}
+
+struct Signer(Arc<dyn DeviceKey>);
+
+impl KeySigner for Signer {
+    fn public(&self) -> Key {
+        self.0.public()
+    }
+    fn sign(&self, message: &[u8]) -> [u8; 64] {
+        self.0.sign(message)
     }
 }
 

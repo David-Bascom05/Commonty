@@ -18,6 +18,38 @@ pub struct World {
     pub username: String,
 }
 
+/// The users service's order of repositories' records, here in memory, for
+/// a test's own devices: the app writes nothing in the clear without one
+/// (commonty_git::order), and none of these accounts has a way to the
+/// service. Set again after every lock, which takes it away
+#[derive(Default)]
+pub struct MemoryOrder(std::sync::Mutex<std::collections::BTreeMap<[u8; 32], commonty_git::order::Head>>, std::sync::atomic::AtomicBool);
+
+impl commonty_git::order::Order for MemoryOrder {
+    fn current(&self, repo: &[u8; 32]) -> Result<(Option<commonty_git::order::Head>, bool), String> {
+        Ok((self.0.lock().unwrap_or_else(|e| e.into_inner()).get(repo).copied(), self.1.load(std::sync::atomic::Ordering::SeqCst)))
+    }
+    fn order(&self, repo: &[u8; 32], seq: u64, meta: &[u8; 32], public: bool) -> Result<commonty_git::order::Head, String> {
+        let mut heads = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let next = commonty_git::order::rule::next(heads.get(repo), seq, meta, public, &[0; 32]).map_err(|r| format!("{r:?}"))?;
+        heads.insert(*repo, next);
+        Ok(next)
+    }
+    fn migrated(&self) -> Result<(), String> {
+        self.1.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+// the worlds' order, one for the process: every world's owner has it, put
+// back before each action, as a lock or a restart takes it away
+fn ordered(owner: &[u8; 32]) {
+    static ORDER: std::sync::OnceLock<std::sync::Arc<MemoryOrder>> = std::sync::OnceLock::new();
+    if !commonty_git::order::is_set(owner) {
+        commonty_git::order::set(owner, Some(ORDER.get_or_init(Default::default).clone()));
+    }
+}
+
 impl World {
     /// Made once in `root`, then opened again as it is
     pub fn at(root: &Path, username: &str) -> Result<World, String> {
@@ -91,6 +123,7 @@ impl World {
             eprintln!("walk: git {action:?} waited {waited} ms for the client");
         }
         let mut c = Client::open(&self.storage()).map_err(|e| format!("storage: {e}"))?;
+        ordered(&c.owner());
         // each box as far away as the walk says (`BOX_MS`)
         for b in c.cat.boxes.clone() {
             if let Some(s) = c.store(b.place).cloned() {
@@ -158,6 +191,32 @@ impl World {
         let remote = format!("commonty://{}/{repo}", self.username);
         self.stock_git(&work, &["push", "--quiet", &remote, branch])
     }
+
+    /// A merge of `branch` into main with `path` slipped in, forced onto `to`:
+    /// the right parents, the wrong tree
+    pub fn push_forged(&self, repo: &str, branch: &str, path: &str, to: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", "-B", "forged", "main"])?;
+        self.stock_git(&work, &["merge", "--quiet", "--no-ff", "--no-commit", branch])?;
+        std::fs::write(work.join(path), "nobody reviewed this\n").map_err(|e| format!("{path}: {e}"))?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", "Merge"])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", "--force", &remote, &format!("forged:{to}")])
+    }
+
+    /// A commit writing `path` on `branch`, pushed
+    pub fn push_file(&self, repo: &str, branch: &str, path: &str, text: &str) -> Result<(), String> {
+        let work = self.root.join(format!("work-{repo}"));
+        self.stock_git(&work, &["checkout", "--quiet", branch])?;
+        let to = work.join(path);
+        std::fs::create_dir_all(to.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
+        std::fs::write(to, text).map_err(|e| format!("{path}: {e}"))?;
+        self.stock_git(&work, &["add", "-A"])?;
+        self.stock_git(&work, &["commit", "--quiet", "-m", path])?;
+        let remote = format!("commonty://{}/{repo}", self.username);
+        self.stock_git(&work, &["push", "--quiet", &remote, branch])
+    }
 }
 
 /// How long each request to one of the world's boxes takes, in ms (the
@@ -202,6 +261,63 @@ impl PieceStore for Far {
     }
     fn free(&self) -> std::io::Result<u64> {
         self.0.free()
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        self.0.list_page(prefix, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.0.space()
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        self.0.disks()
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        self.0.takes_checkpoints()
+    }
+    fn retention_capability(&self) -> std::io::Result<bool> {
+        self.0.retention_capability()
+    }
+    fn commit_recovery(&self, name: &str, bytes: &[u8], deps: &[(String, [u8; 32])]) -> std::io::Result<()> {
+        self.0.commit_recovery(name, bytes, deps)
+    }
+    fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> {
+        self.0.commit_recovery_listed(name, bytes, list)
+    }
+    fn retention_protected(&self, ns: &str) -> std::io::Result<bool> {
+        self.0.retention_protected(ns)
+    }
+    fn latch_protection(&self, ns: &str) -> std::io::Result<()> {
+        self.0.latch_protection(ns)
+    }
+    fn protection_receipt(&self, ns: &str) -> std::io::Result<Vec<u8>> {
+        self.0.protection_receipt(ns)
+    }
+    fn authority_key(&self) -> std::io::Result<[u8; 32]> {
+        self.0.authority_key()
+    }
+    fn shared_challenge(&self, ns: &str) -> std::io::Result<[u8; 32]> {
+        self.0.shared_challenge(ns)
+    }
+    fn authorize_shared(&self, ns: &str, commit: [u8; 32], auth: &[u8]) -> std::io::Result<()> {
+        self.0.authorize_shared(ns, commit, auth)
+    }
+    fn retirement_proof(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.0.retirement_proof(name)
+    }
+    fn recovery_receipt(&self, name: &str, epoch: u64) -> std::io::Result<Vec<u8>> {
+        self.0.recovery_receipt(name, epoch)
+    }
+    fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.admit_recovery_certificate(name, bytes)
+    }
+    fn reserve_capacity(&self, ns: &str, desired: u64) -> std::io::Result<u64> {
+        self.0.reserve_capacity(ns, desired)
+    }
+    fn capacity_grant(&self, ns: &str) -> std::io::Result<u64> {
+        self.0.capacity_grant(ns)
+    }
+    fn charged_usage(&self, ns: &str) -> std::io::Result<u64> {
+        self.0.charged_usage(ns)
     }
 }
 

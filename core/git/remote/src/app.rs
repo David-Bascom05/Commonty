@@ -7,7 +7,8 @@
 use crate::device::Settings;
 use crate::gitcli::Git;
 use crate::repo::{self, Fresh, Loaded};
-pub use commonty_git_view::search::Card;
+pub use commonty_held::Held;
+use commonty_git_view::search::Card;
 use commonty_git_view::search::{Index, RepoIndex};
 use commonty_git_view::{Error as ViewError, RefInfo, Repo};
 use crate::storage::Storage;
@@ -110,6 +111,26 @@ pub enum Action {
     RunDelete { repo: String, run: String },
     // a run's output, or a release's file, saved to the computer's Downloads
     RunSave { repo: String, run: String, name: String },
+    // a run's summary.md, to show
+    RunSummary { repo: String, run: String },
+    // the repository's CI secrets (values are set, never read back) and what
+    // a failed job does to the others (ci.md, Failing at once)
+    Secrets { repo: String },
+    SecretSet {
+        repo: String,
+        name: String,
+        value: String,
+        #[serde(default)]
+        branches: Vec<String>,
+        #[serde(default)]
+        workflows: Vec<String>,
+    },
+    SecretDelete { repo: String, name: String },
+    OnFailure {
+        repo: String,
+        #[serde(default)]
+        choice: Option<String>,
+    },
     Releases { repo: String },
     ReleaseNew {
         repo: String,
@@ -233,6 +254,38 @@ pub enum Action {
         text: String,
     },
     Merge { repo: String, number: u64, method: String },
+    // a comment on a line of a pull request's change, or a reply in such a
+    // conversation (`reply`, its first comment's id; path and line unused)
+    LineComment {
+        #[serde(default)]
+        owner: Option<String>,
+        repo: String,
+        number: u64,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        line: u32,
+        #[serde(default)]
+        start: Option<u32>,
+        #[serde(default)]
+        old: bool,
+        text: String,
+        #[serde(default)]
+        reply: Option<String>,
+    },
+    // a pull request's change as a diff, from the member's own copy
+    PullDiff { repo: String, number: u64 },
+    // the merge queue (git.md, Merge queue): a pull request in or out, one
+    // pass of it, and its setting (the depth; left out, off)
+    Queue { repo: String, number: u64, on: bool },
+    QueuePass { repo: String },
+    QueueSetting {
+        repo: String,
+        #[serde(default)]
+        depth: Option<u8>,
+        #[serde(default)]
+        checks: Vec<String>,
+    },
     // a pull request from this fork's `head` into its original's `base`
     // (git.md, Pull requests: from a branch, or from a fork)
     NewForkPull {
@@ -338,7 +391,8 @@ impl Ops {
 // window asks for `Refresh` behind them
 type Mirrored = (Card, BTreeMap<String, String>, u64);
 type CopyRead<'a> = dyn Fn(&Card, &BTreeMap<String, String>) -> Result<Value, String> + 'a;
-static MIRRORED: std::sync::Mutex<BTreeMap<PathBuf, Mirrored>> = std::sync::Mutex::new(BTreeMap::new());
+// Held for a sitting: a lock clears them, and none comes back after it
+static MIRRORED: Held<BTreeMap<PathBuf, Mirrored>> = Held::new(BTreeMap::new());
 // pushes made in this process, by owner and repository
 static PUSHES: std::sync::Mutex<BTreeMap<(crate::record::Key, String), u64>> = std::sync::Mutex::new(BTreeMap::new());
 
@@ -368,11 +422,11 @@ static MOVED: std::sync::Mutex<Moves> = std::sync::Mutex::new((0, BTreeMap::new(
 
 // every copy's card forgotten in memory, as after a restart (the UI walk's
 // cold start); the cards kept on the device stay
-pub fn forget_all() {
+pub fn forget_all(ended: u64) {
     let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
     listed.0 += 1;
     listed.1.clear();
-    MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    MIRRORED.forget(ended);
 }
 
 // The git folders whose copies' cards in MIRRORED are every repository the
@@ -457,10 +511,16 @@ pub struct Local {
     // usernames and their keys as the names log has them: whose another
     // member's repository is, and who wrote what
     pub names: Option<std::sync::Arc<dyn crate::collabapp::Names + Send + Sync>>,
+    // the number of the sitting this is for while it stands (the app's); a command's
+    // own process has none, and holds what it holds until it ends
+    still: std::sync::Arc<dyn Fn() -> Option<u64> + Send + Sync>,
 }
 
 // A file name in the computer's Downloads folder, not one already there:
 // "name", then "name (2)", ... Only the last part of `name` is used.
+/// The most of a run's summary shown
+const MOST_SUMMARY: u64 = 256 << 10;
+
 fn downloads(name: &str) -> Result<PathBuf, String> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).ok_or("no home folder to save into")?;
     let dir = PathBuf::from(home).join("Downloads");
@@ -498,7 +558,18 @@ impl Local {
             counter: None,
             names_key: None,
             names: None,
+            still: std::sync::Arc::new(|| Some(0)),
         }
+    }
+
+    // for one sitting of the app: nothing is held in memory past it
+    pub fn within(mut self, still: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Local {
+        self.still = std::sync::Arc::new(still);
+        self
+    }
+
+    fn cards<R>(&self, f: impl FnOnce(&mut BTreeMap<PathBuf, Mirrored>) -> R) -> Option<R> {
+        MIRRORED.with(|| (self.still)(), f)
     }
 
     pub fn with_github(mut self, url: &str, api: &str) -> Local {
@@ -570,8 +641,7 @@ impl Local {
     fn mirrored(&self, repo: &str, got: &Result<(Card, BTreeMap<String, String>), String>, stamped: u64, moves: Option<u64>) {
         let dir = self.bare(repo);
         let key = commonty_git_core::name::repo_key(repo);
-        let mut m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
-        match got {
+        self.cards(|m| match got {
             Ok((card, conflicts)) => {
                 m.insert(dir, (card.clone(), conflicts.clone(), stamped));
                 let mut moved = MOVED.lock().unwrap_or_else(|e| e.into_inner());
@@ -582,8 +652,7 @@ impl Local {
             Err(_) => {
                 m.remove(&dir);
             }
-        }
-        drop(m);
+        });
         match got {
             Ok((card, conflicts)) => self.keep_card(repo, card, conflicts),
             Err(_) => {
@@ -613,7 +682,7 @@ impl Local {
         if !dir.join("HEAD").exists() || MOVED.lock().unwrap_or_else(|e| e.into_inner()).1.contains_key(&commonty_git_core::name::repo_key(repo)) {
             return None;
         }
-        if let Some((card, conflicts, _)) = MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).get(&dir).cloned() {
+        if let Some((card, conflicts, _)) = self.cards(|m| m.get(&dir).cloned()).flatten() {
             return Some((card, conflicts));
         }
         #[derive(Deserialize)]
@@ -718,7 +787,7 @@ impl Local {
     // asking storage; mirrored first only when this app has not yet
     pub fn known(&self, c: &mut dyn Storage, repo: &str) -> Result<(Card, BTreeMap<String, String>), String> {
         let dir = self.bare(repo);
-        let hit = MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).get(&dir).cloned();
+        let hit = self.cards(|m| m.get(&dir).cloned()).flatten();
         match hit {
             Some((card, conflicts, s)) if dir.join("HEAD").exists() && s == stamp(c, repo) => Ok((card, conflicts)),
             _ => self.mirror(c, repo),
@@ -729,7 +798,7 @@ impl Local {
     // pushed since by git, say) it is brought up to date and asked again
     fn read_copy(&self, c: &mut dyn Storage, repo: &str, read: &CopyRead) -> Result<Value, String> {
         let dir = self.bare(repo);
-        let cached = MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&dir);
+        let cached = self.cards(|m| m.contains_key(&dir)) == Some(true);
         let (card, conflicts) = self.known(c, repo)?;
         match read(&card, &conflicts) {
             Err(_) if cached => {
@@ -741,7 +810,7 @@ impl Local {
     }
 
     pub fn forget(&self, repo: &str) {
-        MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.bare(repo));
+        self.cards(|m| m.remove(&self.bare(repo)));
         let _ = std::fs::remove_file(self.kept(repo).join("card.json"));
     }
 
@@ -886,6 +955,7 @@ impl Local {
         let wrote_in = match &a {
             Action::NewIssue { owner: Some(o), repo, .. }
             | Action::Comment { owner: Some(o), repo, .. }
+            | Action::LineComment { owner: Some(o), repo, .. }
             | Action::Review { owner: Some(o), repo, .. }
             | Action::SetIssue { owner: Some(o), repo, .. } => Some((o.clone(), repo.clone())),
             _ => None,
@@ -921,8 +991,7 @@ impl Local {
                     Vec::new()
                 } else {
                     // the cards of the copies this app has, at once
-                    let m = MIRRORED.lock().unwrap_or_else(|e| e.into_inner());
-                    m.iter().filter(|(d, _)| d.parent() == Some(repos.as_path())).map(|(_, (card, _, _))| card.clone()).collect()
+                    self.cards(|m| m.iter().filter(|(d, _)| d.parent() == Some(repos.as_path())).map(|(_, (card, _, _))| card.clone()).collect()).unwrap_or_default()
                 };
                 if cards.is_empty() {
                     let listed = repo::list_seen(c, Some(&self.dir.join("kept")));
@@ -934,7 +1003,7 @@ impl Local {
                     }
                     // a repository gone since (deleted on another device) leaves the list
                     let names: BTreeSet<PathBuf> = listed.iter().map(|m| self.bare(&m.repo)).collect();
-                    MIRRORED.lock().unwrap_or_else(|e| e.into_inner()).retain(|d, _| d.parent() != Some(repos.as_path()) || names.contains(d));
+                    self.cards(|m| m.retain(|d, _| d.parent() != Some(repos.as_path()) || names.contains(d)));
                     // every one read: the cards are the whole list from now on
                     if cards.len() == listed.len() {
                         let mut l = LISTED.lock().unwrap_or_else(|e| e.into_inner());
@@ -1110,6 +1179,52 @@ impl Local {
                 crate::collabapp::write(c, &h, &repo, &[commonty_git_core::collab::Body::Comment { thread: number, text: text.into_bytes() }])?;
                 Ok(Value::Null)
             }
+            Action::LineComment { owner, repo, number, path, line, start, old, text, reply } => {
+                use commonty_git_core::collab::{Body, Place};
+                let owner = owner.unwrap_or_else(|| self.username.clone());
+                let h = crate::collabapp::held(c, self, &owner, &repo, false)?.ok_or("no such pull request")?;
+                let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
+                if t.locked != 0 && !h.mine {
+                    return Err("this conversation is locked".into());
+                }
+                let rev = t.revisions.len() as u64;
+                if rev == 0 {
+                    return Err("not a pull request with a revision".into());
+                }
+                let (at, reply) = match reply {
+                    Some(id) => (None, Some(crate::collabapp::ref_of(&id)?)),
+                    None => (Some(Place { path: path.into_bytes(), line, start: start.unwrap_or(line), new_side: !old }), None),
+                };
+                if reply.is_some_and(|r| !t.comments.iter().any(|c| c.at == r && c.line.is_some())) {
+                    return Err("no such conversation on a line".into());
+                }
+                let body = Body::Line { thread: number, rev, at, reply, text: text.into_bytes() };
+                if !body.shape_ok() {
+                    return Err("not a comment on a line: the line range or text is not one it takes".into());
+                }
+                crate::collabapp::write(c, &h, &repo, &[body])?;
+                Ok(Value::Null)
+            }
+            Action::PullDiff { repo, number } => {
+                let h = crate::collabapp::held(c, self, &self.username.clone(), &repo, false)?.ok_or("no such pull request")?;
+                let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
+                let rev = t.revisions.last().ok_or("not a pull request with a revision")?;
+                self.fill(c, &repo)?;
+                let out = Git::at(&self.bare(&repo))
+                    .cmd()
+                    .args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", &format!("{}...{}", crate::record::hex(&rev.base), crate::record::hex(&rev.head))])
+                    .output()
+                    .map_err(|e| format!("git: {e}"))?;
+                if !out.status.success() {
+                    return Err(format!("git diff: {}", String::from_utf8_lossy(&out.stderr).trim()));
+                }
+                const MOST: usize = 4 << 20;
+                Ok(json!({
+                    "rev": rev.n,
+                    "diff": String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(MOST)]),
+                    "truncated": out.stdout.len() > MOST,
+                }))
+            }
             Action::SetIssue { owner, repo, number, field, key, value } => {
                 use commonty_git_core::collab::Field;
                 let owner = owner.unwrap_or_else(|| self.username.clone());
@@ -1163,6 +1278,9 @@ impl Local {
                 let m = crate::collabapp::method(&method)?;
                 crate::collabapp::merge(c, self, &h, &repo, number, m)
             }
+            Action::Queue { repo, number, on } => crate::queue::set_queued(c, self, &repo, number, on),
+            Action::QueuePass { repo } => crate::queue::run(c, self, &repo),
+            Action::QueueSetting { repo, depth, checks } => crate::queue::set_depth(c, self, &repo, depth, &checks),
             Action::Fork { owner, repo, name } => self.fork(c, &owner, &repo, name),
             Action::Notifications { most } => Ok(crate::notify::list(c, self, most.unwrap_or(100).min(500))),
             Action::NotificationsRead { upto } => crate::notify::read_up_to(self, upto).map(|_| Value::Null),
@@ -1195,7 +1313,10 @@ impl Local {
                     })
                     .collect();
                 list.sort_by_key(|r| std::cmp::Reverse(r["started"].as_u64().unwrap_or(0)));
-                Ok(Value::Array(list))
+                // first the runs still going, as the command line's list has them
+                let mut going = crate::runs::cards(&self.dir, &repo);
+                going.append(&mut list);
+                Ok(Value::Array(going))
             }
             Action::RunDelete { repo, run } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
@@ -1206,6 +1327,35 @@ impl Local {
                 let dest = downloads(&name)?;
                 crate::ci::read(c, &repo, &run, &name, &dest)?;
                 Ok(serde_json::json!({ "path": dest }))
+            }
+            Action::RunSummary { repo, run } => {
+                let dest = self.dir.join(format!("summary-{}.tmp", std::process::id()));
+                let read = crate::ci::read(c, &repo, &run, "summary.md", &dest);
+                let text = read.and_then(|_| {
+                    use std::io::Read as _;
+                    let mut text = Vec::new();
+                    let file = std::fs::File::open(&dest).map_err(|e| e.to_string())?;
+                    file.take(MOST_SUMMARY).read_to_end(&mut text).map_err(|e| e.to_string())?;
+                    Ok(String::from_utf8_lossy(&text).into_owned())
+                });
+                let _ = std::fs::remove_file(&dest);
+                Ok(serde_json::json!({ "text": text? }))
+            }
+            Action::Secrets { repo } => to_json(crate::secrets::list(c, &repo)?),
+            Action::SecretSet { repo, name, value, branches, workflows } => {
+                let value = zeroize::Zeroizing::new(value);
+                crate::secrets::set(c, &repo, &name, &value, &branches, &workflows, repo::now())?;
+                Ok(Value::Null)
+            }
+            Action::SecretDelete { repo, name } => {
+                crate::secrets::delete(c, &repo, &name)?;
+                Ok(Value::Null)
+            }
+            Action::OnFailure { repo, choice } => {
+                if let Some(choice) = &choice {
+                    crate::secrets::set_on_failure(c, &repo, crate::secrets::choice(choice))?;
+                }
+                Ok(json!({ "onFailure": crate::secrets::on_failure(c, &repo) }))
             }
             Action::Releases { repo } => to_json(crate::releases::list(c, &repo)?),
             Action::ReleaseNew { repo, tag, name, notes, prerelease } => {
@@ -1582,6 +1732,26 @@ mod tests {
             "cloneUrl": format!("commonty://david/{repo}"), "conflicts": [] })).unwrap();
         local.keep_card(repo, &card, &BTreeMap::new());
         card
+    }
+
+    // The app locks while a repository is brought up to date: its card is on
+    // the disk for the next sitting, and not in memory after the lock
+    #[test]
+    fn a_card_that_comes_after_a_lock_is_not_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let still = open.clone();
+        let local = Local::new(tmp.path(), "david").within(move || still.load(std::sync::atomic::Ordering::SeqCst).then_some(7));
+        let card = copy(&local, "late-orchard");
+        let held = |l: &Local| MIRRORED.with(|| Some(7), |m| m.contains_key(&l.bare("late-orchard"))).unwrap();
+        let got = Ok((card, BTreeMap::new()));
+        local.mirrored("late-orchard", &got, 0, None);
+        assert!(held(&local), "held while the sitting stands");
+        open.store(false, std::sync::atomic::Ordering::SeqCst);
+        MIRRORED.with(|| Some(7), |m| m.remove(&local.bare("late-orchard")));
+        local.mirrored("late-orchard", &got, 0, None);
+        assert!(!held(&local));
+        assert!(local.kept("late-orchard").join("card.json").exists());
     }
 
     // Git's home takes its fresh look after a restart (GitColdRestartNew)

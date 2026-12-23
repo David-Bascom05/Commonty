@@ -24,8 +24,8 @@ crate::movies: impl commonty_movies_core::probe::At for LocalFile
 crate::movies: impl<R: std::io::Read> std::io::Read for Counted<R>
 crate::movies: pub fn copy_of(tracks: &[library::Track], how: &str) -> Option<(commonty_movies_convert::plan::Copy, String)>
 crate::movies: pub fn family(record: &str) -> Result<Namespace, String>
-crate::movies: pub fn forget(device: &Device)
-crate::movies: pub fn forget_keys(dir: &std::path::Path)
+crate::movies: pub fn forget(device: &Device, ended: u64)
+crate::movies: pub fn forget_keys(dir: &std::path::Path, ended: u64)
 crate::movies: pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64)
 crate::movies: pub fn recap(device: &Device)
 crate::movies: pub fn recent_held(device: &Device) -> u64

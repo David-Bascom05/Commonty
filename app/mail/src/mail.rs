@@ -343,6 +343,7 @@ impl MailExt for Device {
             // an unreadable filter is left alone; mail comes in unfiltered
             let filter = filter_of(c).unwrap_or_default();
             let mut taken = Vec::new();
+            let mut new = 0;
             for b in c.cat.boxes.clone() {
                 let Some(store) = c.store(b.place).cloned() else {
                     continue;
@@ -378,6 +379,7 @@ impl MailExt for Device {
                         _ => None,
                     };
                     keep(c, &mut index, &filter, &opened, username.as_deref(), &account)?;
+                    new += 1;
                     taken.push((store.clone(), name));
                 }
             }
@@ -393,13 +395,19 @@ impl MailExt for Device {
             };
             lists::write_index(c, &read, &index)?;
             c.save().map_err(|e| e.to_string())?;
-            // A local catalogue save is not a protected handoff. The app's
-            // uploader may still be working; keep every raw queue copy until
-            // data, catalogue and encrypted keys have durable admission.
-            c.flush().map_err(|e| e.to_string())?;
-            let protection=c.commit_recovery().map_err(|e|format!("mail recovery handoff pending: {e}"))?;
-            if protection.established && !protection.current_protected {
-                return Err("mail recovery handoff is pending protected placement".into());
+            // The message is kept and shown from here on. What happens to the
+            // copies waiting for it (the mail service's and the boxes' queue)
+            // is another matter: acknowledging lets the service drop its own,
+            // so it waits until the boxes hold the message and the inbox as
+            // safely as the account's other files (holds_safely). Until then
+            // they are kept and this is tried again at the next look
+            let published = match c.sync() {
+                Ok(r) => r.published > 0 && !r.more,
+                Err(e) => { eprintln!("mail taken in, not yet on the boxes: {e}"); false }
+            };
+            if let Err(e) = c.commit_recovery() { eprintln!("mail taken in, protection pending: {e}"); }
+            if !published || !c.holds_safely() {
+                return Ok(new);
             }
             let hold=self.mail_hold(c.device_key())?;
             let mut acknowledged=std::collections::BTreeSet::new();
@@ -414,7 +422,7 @@ impl MailExt for Device {
                 }
                 let _ = store.delete(name);
             }
-            Ok(taken.len())
+            Ok(new)
         })
     }
 

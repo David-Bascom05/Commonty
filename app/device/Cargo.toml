@@ -22,6 +22,7 @@ commonty-ci-workflow = { path = "../../core/ci/workflow" }
 commonty-mail = { path = "../../core/mail/seal" }
 commonty-photos-store = { path = "../../core/photos/store" }
 commonty-storage = { path = "../../core/storage/store" }
+commonty-held = { path = "../../core/held" }
 commonty-storage-net = { path = "../../core/storage/net" }
 commonty-transport = { path = "../../core/transport" }
 commonty-feed = { path = "../../core/feed" }

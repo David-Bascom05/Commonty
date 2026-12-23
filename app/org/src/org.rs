@@ -175,10 +175,6 @@ fn summary(grants: &[Value]) -> Option<String> {
     Some(if grants.len() > 1 { format!("{first} +{}", grants.len() - 1) } else { first })
 }
 
-fn title_of(kind: Kind, name: &str) -> String {
-    if kind == Kind::Family { "Family".into() } else { name.to_string() }
-}
-
 fn storage_name(s: StorageMode) -> &'static str {
     match s {
         StorageMode::Shared => "shared",
@@ -211,7 +207,7 @@ pub fn summary_view(id: &Key, name: &str, a: &Access, me: &Key) -> Value {
         "id": hex::encode(id),
         "name": name,
         "kind": kind_name(a.kind),
-        "title": title_of(a.kind, name),
+        "title": name,
         "role": role_of(a, me).map(role_name),
         "grantsOnly": role_of(a, me).is_none(),
         "sections": sections(a, me).into_iter().map(service_name).collect::<Vec<_>>(),
@@ -241,7 +237,7 @@ pub fn spaces(username: &str, orgs: &[Value], current: Option<&str>) -> Value {
 /// One organisation as the window shows it to `me`. Someone with grants
 /// only is given what they were granted and nothing of anyone else
 pub fn view(id: &Key, name: &str, a: &Access, me: &Key, names: &Names) -> Value {
-    let title = title_of(a.kind, name);
+    let title = name.to_string();
     let username = |k: &Key| (names.name_of)(k).unwrap_or_else(|| hex::encode(&k[..4]));
     let mine_role = role_of(a, me);
     let rungs: Vec<(String, u8)> = std::iter::once(("everything".to_string(), rung_level(a, me, &Where::Everything)))
@@ -884,9 +880,9 @@ mod tests {
         assert!(run(json!({ "do": "add", "id": id, "username": "sam", "role": "member" })).is_err());
         assert!(run(json!({ "do": "grant", "id": id, "who": { "person": hex::encode(SAM) }, "rung": "read", "at": "everything" })).is_err());
         assert!(!belongs(&mem.read(&ID).unwrap().access, &SAM));
-        // a family: titled Family, storage shared, a leaver's things go
-        let v = view(&ID, "bascoms", &mem.read(&ID).unwrap().access, &DAVID, &names);
-        assert_eq!((v["title"].as_str(), v["settings"]["storage"].as_str(), v["settings"]["leaving"].as_str()), (Some("Family"), Some("shared"), Some("go")));
+        // a family: titled by its name, storage shared, a leaver's things go
+        let v = view(&ID, "ourfamily", &mem.read(&ID).unwrap().access, &DAVID, &names);
+        assert_eq!((v["title"].as_str(), v["settings"]["storage"].as_str(), v["settings"]["leaving"].as_str()), (Some("ourfamily"), Some("shared"), Some("go")));
     }
 
     // acme with sam a member, ravi with a Git grant, and a team with sam in it
@@ -1063,9 +1059,9 @@ mod tests {
         // a remembered space one no longer belongs to: one's own
         assert_eq!(spaces("david", &[], Some(&id))["current"], Value::Null);
         // families before the rest
-        let fam = summary_view(&[8; 32], "bascoms", &new_access(DAVID, Kind::Family, now()), &DAVID);
+        let fam = summary_view(&[8; 32], "ourfamily", &new_access(DAVID, Kind::Family, now()), &DAVID);
         let s = spaces("david", &[summary_view(&ID, "acme", &a, &DAVID), fam], None);
-        assert_eq!(s["spaces"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect::<Vec<_>>(), ["david", "Family", "acme"]);
+        assert_eq!(s["spaces"].as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap()).collect::<Vec<_>>(), ["david", "ourfamily", "acme"]);
     }
 
     #[test]

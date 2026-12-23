@@ -141,6 +141,9 @@ pub enum Field {
     Dismissed = 15,
     // 0 off, else the merge method (Method) to use once the rules allow
     AutoMerge = 16,
+    // a pull request in the merge queue: the head it was queued at, empty
+    // when not queued (queue.rs)
+    Queue = 17,
     // repository-wide (thread 0)
     // key: a label's name; 3 colour bytes then its description, empty deletes it
     LabelDef = 32,
@@ -174,6 +177,7 @@ impl Field {
             14 => Field::Reaction,
             15 => Field::Dismissed,
             16 => Field::AutoMerge,
+            17 => Field::Queue,
             32 => Field::LabelDef,
             33 => Field::MilestoneDef,
             34 => Field::Posting,
@@ -555,6 +559,7 @@ fn value_ok(s: &Set) -> bool {
         }
         Field::Dismissed => ref_key(k).is_some() && text_ok(v),
         Field::AutoMerge => k.is_empty() && one_byte(v, 3),
+        Field::Queue => k.is_empty() && (v.is_empty() || oid_ok(v)),
         Field::LabelDef => {
             !k.is_empty() && k.len() <= 50 && line_ok(k) && (v.is_empty() || (v.len() >= 3 && line_ok(&v[3..]) && v.len() <= 3 + 100))
         }
@@ -942,6 +947,11 @@ pub struct Thread {
     pub assignees: Vec<Key>,
     pub reviewers: Vec<Key>,
     pub auto_merge: u8,
+    // in the merge queue: the head queued and when
+    pub queued: Option<(Vec<u8>, u64)>,
+    // every head ever queued by someone allowed to: a merge the queue made is
+    // judged by these, so later records never undo it
+    pub queued_heads: Vec<Vec<u8>>,
     pub revisions: Vec<Revision>,
     pub comments: Vec<Comment>,
     pub reviews: Vec<Review>,
@@ -994,6 +1004,8 @@ fn may_set(acc: &Access, r: Rung, who: &Key, f: Field, value: &[u8], thread_auth
         Field::Title | Field::Body | Field::State => own_thread || r >= Rung::Comment,
         Field::Draft | Field::AutoMerge => kind == Some(Kind::Pull) && (own_thread || r >= Rung::Write),
         Field::Base => kind == Some(Kind::Pull) && (own_thread || r >= Rung::Write),
+        // queueing is merging: never the author's by itself
+        Field::Queue => kind == Some(Kind::Pull) && r >= Rung::Write,
         Field::Locked | Field::Milestone | Field::Label | Field::Assignee | Field::Reviewer => r >= Rung::Comment,
         Field::Pinned | Field::Dismissed => r >= Rung::Write,
         Field::Edit => own_target || r >= Rung::Write,
@@ -1058,6 +1070,8 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
                     assignees: vec![],
                     reviewers: vec![],
                     auto_merge: 0,
+                    queued: None,
+                    queued_heads: vec![],
                     revisions: vec![],
                     comments: vec![],
                     reviews: vec![],
@@ -1228,6 +1242,15 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
             }
         }
         let writes: Vec<(u64, Ref, bool)> = group.iter().zip(&allowed).map(|((_, r, s), ok)| (s.seq, r.at, *ok && !over.contains(&r.at))).collect();
+        if field == Field::Queue {
+            if let Some(t) = thread {
+                for ((_, _, s), (_, _, counted)) in group.iter().zip(&writes) {
+                    if *counted && !s.value.is_empty() {
+                        out.threads[t].queued_heads.push(s.value.clone());
+                    }
+                }
+            }
+        }
         if let Some(w) = register(&writes) {
             let (_, r, s) = group[w];
             out.regs.push((reg.clone(), s.seq, r.at));
@@ -1253,7 +1276,10 @@ pub fn fold(acc: &Access, records: &[Rec]) -> Fold {
                 who.dedup();
             }
         }
+        t.queued_heads.sort();
+        t.queued_heads.dedup();
         if t.merged.is_some() {
+            t.queued = None;
             t.state = 1;
         }
     }
@@ -1307,6 +1333,7 @@ fn apply(out: &mut Fold, thread: Option<usize>, field: Field, key: &[u8], value:
             Field::Base => th.base = value.to_vec(),
             Field::Milestone => th.milestone = value.to_vec(),
             Field::AutoMerge => th.auto_merge = value[0],
+            Field::Queue => th.queued = (!value.is_empty()).then(|| (value.to_vec(), r.time)),
             Field::Label => {
                 if on(value) {
                     th.labels.push(key.to_vec());

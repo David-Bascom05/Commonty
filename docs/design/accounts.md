@@ -190,9 +190,8 @@ Decided with David 2026-12-06; not implemented yet.
   approved device (the app on a computer or phone), a security key, or a
   passkey where the app can use one itself.
 - A new device is approved from one already in, with a QR code or a typed
-  code (as storage's device join), as Signal, WhatsApp and Apple do: the new
-  device shows both, the device already in scans or types it and decides. It
-  then unlocks with its own login: Face ID, fingerprint, Windows Hello or PIN.
+  code, as Signal, WhatsApp and Apple do (Adding a device, below). It then
+  unlocks with its own login: Face ID, fingerprint, Windows Hello or PIN.
 - Passkeys only where the app runs them itself: Android (Google Password
   Manager and others) and Windows (Windows Hello, a phone). Security keys
   (YubiKey and similar) everywhere, talked to directly. A passkey or security
@@ -246,6 +245,94 @@ Decided with David 2026-12-06; not implemented yet.
 - Email goes to a member's own outside address for two things only: an
   invite, and a new way in added to the account (accounts' Worker hands each
   to the mail side; email.md).
+
+## Adding a device
+
+Decided with David 2026-12-22, after adding his phone with app 0.12 went
+badly: the phone asked for his username and then showed a code his laptop
+could not scan.
+
+Two directions, one protocol (`commonty_storage::adding`, over the join in
+storage.md):
+
+- **The signed-in device shows the code** (the usual way, for a phone).
+  Settings, Account, Add a device shows a QR code at once, with a 16-letter
+  code under it. The QR code is `https://commonty.org/add#<code>`: the code is
+  after the `#`, which no server is sent, so a phone's camera app opens
+  Commonty where it is installed and the download page where it is not. The
+  new phone's first screen offers **Scan a code from your computer**; no
+  username is typed.
+- **The new device shows the code** (a computer with no camera). No username
+  is typed: the signed-in device scans or types the code and tells the new
+  one whose account it is.
+
+Then, in both:
+
+1. The new device posts its request (its keys and name, MACed with the code's
+   secret, as any join) and a commitment to a random number.
+2. The signed-in device takes that request, the only one it will approve, and
+   posts a random number of its own.
+3. The new device posts the number it committed to. Both screens show six
+   digits made of the two numbers, the request and the account.
+4. The signed-in device says what is asking (its name and kind) and asks.
+   **No** is the default. **Approve** lets in that request and no other.
+
+The messages are in the join mailbox (the users Worker's, or a box's when it
+is out of reach), each written once, under names derived from the code's
+secret. The account's name and the number of the signed-in device are kept
+where an owner's device writes and anyone with the name reads, as an
+approval's box list is, so boxes built before this keep them too. No new
+cryptography: BLAKE3 keyed MACs, key derivation and a commitment, and the
+join's sealing.
+
+The short code is a 72-bit secret with a check letter. A code is good for 5
+minutes and one device; the signed-in device refuses it after that and takes
+its messages away, as it does on No or when the screen is left. A new device
+waits at most 10 minutes. 72 bits are far more than can be searched in that
+time, by the users Worker or anyone else.
+
+Threats, each with its test (`core/storage/store/tests/adding.rs`,
+`app/device/src/e2e_adding.rs`; the order of the messages is modelled in
+`proofs/model/Accounts/AddDevice.lean`):
+
+- The users Worker, a box or anyone in the middle swapping a key, a number or
+  the account's name: every message is MACed with the code's secret, which
+  none of them has (`a_swapped_key_or_changed_message_is_refused`). The new
+  device also checks the account against the users log before asking, and
+  takes an approval only from it
+  (`an_approval_of_another_account_is_refused_by_the_phone`).
+- A photograph or a shared screenshot of the code: it gives nothing without
+  the press on the signed-in device, and the request shown there is the one
+  the person must recognise.
+- Someone who used the code first: the person's own device is told the code
+  was already used (`a_second_phone_with_the_same_code_is_told_it_was_used`),
+  and theirs shows digits it does not.
+- Someone who holds the code and stands between the two devices, showing each
+  its own messages: they must commit to each side before learning the other's
+  number, so the digits differ but for one chance in a million
+  (`a_thief_between_the_two_cannot_make_the_digits_agree`).
+- A request put in place of the one on screen, between looking and pressing:
+  not approved, and the new device is told
+  (`a_request_put_in_place_of_the_one_shown_is_not_approved_and_the_phone_is_told`).
+- A name written to mislead on the approval screen: control and
+  text-reordering characters are dropped and 40 characters shown
+  (`an_older_app_s_request_is_shown_without_digits`).
+
+What it does not stop: a person who presses Approve for a device that is not
+theirs, without looking at the digits.
+
+The 0.12 app, for one release:
+
+- A 0.12 phone and a new computer: the phone cannot use the computer's QR
+  code (it has no scanner before signing in; its camera app opens the
+  download page or the newer app). Update the phone, or on the phone type the
+  username and show its code, which the computer takes under "Or the new
+  device shows a code". There are no digits then, and the screen says so.
+- A 0.12 signed-in device and a new computer: the new computer's code needs
+  the username for the older app, which says no device is waiting. The new
+  computer's screen offers to type it ("The other device says no device is
+  waiting?"), and the older app then approves as before. It cannot show a
+  code for a new phone: update it.
 
 ## Losing things
 

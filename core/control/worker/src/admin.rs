@@ -218,9 +218,10 @@ impl Engine {
 }
 
 impl Engine {
-    /// Each service as placed now: instances wanted and placed, how many
-    /// homes they are in, and what it waits for or lacks. Boxes appear by
-    /// number only.
+    /// Each service as placed now: instances wanted and placed, and what it
+    /// waits for or lacks. Boxes appear by number only. A service that runs
+    /// more than once is placed by the boxes, and its homes are theirs and
+    /// the app's to say (docs/design/addresses.md, Copies across homes).
     pub fn status(&self) -> serde_json::Value {
         let services: Vec<_> = self
             .state
@@ -233,17 +234,13 @@ impl Engine {
                     .values()
                     .filter(|a| a.service == s.contract.id && a.desired)
                     .collect();
-                let homes: std::collections::BTreeSet<_> = on
-                    .iter()
-                    .filter_map(|a| self.state.nodes.get(&a.box_id).map(|n| n.home.clone()))
-                    .collect();
                 serde_json::json!({
                     "service": s.contract.id,
                     "mode": s.contract.mode,
                     "desired": s.desired,
                     "placed": on.iter().map(|a| a.box_id).collect::<Vec<_>>(),
                     "ready": on.iter().filter(|a| a.ready).count(),
-                    "homes": homes.len(),
+                    "byBoxes": s.contract.mode == crate::contracts::Mode::Replicated,
                     "waiting": self.state.queued.get(&s.contract.id),
                     "paused": s.paused,
                 })

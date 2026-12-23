@@ -24,20 +24,23 @@ crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub o
 crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub place: Place
 crate::games: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Invited :: pub thing: String
 crate::games: #[derive(Default)] pub struct Games
+crate::games: impl Form
 crate::games: impl Games
+crate::games: impl Games :: pub fn forget(&self, ended: u64)
 crate::games: impl Games :: pub fn handle(&'static self, src: Arc<dyn Source>, a: &Value) -> Result<Value, String>
 crate::games: impl Games :: pub fn known(&self, src: &dyn Source, id: &str) -> Result<Known, String>
-crate::games: impl Games :: pub fn list_asked(&self) -> Option<u64>
-crate::games: impl Games :: pub fn list_heard(&self, now: u64, answer: Result<Value, String>)
-crate::games: impl Games :: pub fn load_for(&self, src: &dyn Source) -> Result<(), String>
-crate::games: impl Games :: pub fn owned(&self) -> Vec<String>
-crate::games: impl Games :: pub fn roll_end(&self, id: &str, why: Option<String>)
-crate::games: impl Games :: pub fn roll_start(&self, id: &str) -> bool
-crate::games: impl Games :: pub fn take_end(&self, now: u64)
-crate::games: impl Games :: pub fn take_start(&self) -> bool
-crate::games: impl Games :: pub fn took(&self, id: &str, why: Option<String>)
-crate::games: impl Games :: pub fn worlds_due(&self, now: u64) -> bool
+crate::games: impl Games :: pub fn list_asked(&self, src: &dyn Source) -> Option<u64>
+crate::games: impl Games :: pub fn list_heard(&self, src: &dyn Source, answer: Result<Value, String>)
+crate::games: impl Games :: pub fn load_for(&'static self, src: &Arc<dyn Source>) -> Result<(), String>
+crate::games: impl Games :: pub fn owned(&self, src: &dyn Source) -> Vec<String>
+crate::games: impl Games :: pub fn roll_end(&self, src: &dyn Source, id: &str, why: Option<String>)
+crate::games: impl Games :: pub fn roll_start(&self, src: &dyn Source, id: &str) -> bool
+crate::games: impl Games :: pub fn take_end(&self, src: &dyn Source)
+crate::games: impl Games :: pub fn take_start(&self, src: &dyn Source) -> bool
+crate::games: impl Games :: pub fn took(&self, src: &dyn Source, id: &str, why: Option<String>)
+crate::games: impl Games :: pub fn worlds_due(&self, src: &dyn Source) -> bool
 crate::games: impl Live
+crate::games: impl Live :: pub fn new(device: &Device) -> Live
 crate::games: impl Source for Live
 crate::games: impl State
 crate::games: pub const KEPT: &str
@@ -49,6 +52,7 @@ crate::games: pub fn live() -> &'static Games
 crate::games: pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String
 crate::games: pub fn players_from(f: &commonty_network::records::Facts, thing: &str) -> Vec<(String, String, bool)>
 crate::games: pub fn port(g: &Game, settings: &Value) -> u16
+crate::games: pub fn seal_before(dir: &std::path::Path, key: &Sealer) -> Result<(), String>
 crate::games: pub fn settings_ask(game: &str, a: &Value) -> Result<Value, String>
 crate::games: pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value
 crate::games: pub struct Known
@@ -61,13 +65,15 @@ crate::games: pub struct Known :: pub node: String
 crate::games: pub struct Known :: pub owner: Option<String>
 crate::games: pub struct Known :: pub place: Place
 crate::games: pub struct Known :: pub thing: String
-crate::games: pub struct Live(pub tauri::AppHandle)
+crate::games: pub struct Live(Option<Sitting>)
 crate::games: pub trait Source: Send + Sync
 crate::games: pub trait Source: Send + Sync :: fn ask(&self, carrier: &[u8; 32], ask: &Value, wait: Duration) -> Result<Value, String>
 crate::games: pub trait Source: Send + Sync :: fn controller(&self, op: &str, payload: &Value) -> Result<Value, String>
-crate::games: pub trait Source: Send + Sync :: fn dir(&self) -> Option<PathBuf>
+crate::games: pub trait Source: Send + Sync :: fn here(&self) -> Option<u64>
 crate::games: pub trait Source: Send + Sync :: fn invited(&self) -> Vec<Invited>
 crate::games: pub trait Source: Send + Sync :: fn invites(&self, thing: &str) -> Option<Value>
+crate::games: pub trait Source: Send + Sync :: fn keep(&self, bytes: &[u8])
+crate::games: pub trait Source: Send + Sync :: fn kept(&self) -> Result<Option<Vec<u8>>, String>
 crate::games: pub trait Source: Send + Sync :: fn later(&self, f: Box<dyn FnOnce() + Send>)
 crate::games: pub trait Source: Send + Sync :: fn me(&self) -> Result<(String, [u8; 32]), String>
 crate::games: pub trait Source: Send + Sync :: fn mods_get(&self, url: &str) -> Result<Vec<u8>, String>
@@ -98,12 +104,14 @@ crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, E
 crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub bytes: u64
 crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub save: u64
 crate::games_worlds: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct World :: pub version: String
+crate::games_worlds: impl Drop for Part
 crate::games_worlds: impl Games
 crate::games_worlds: impl Games :: #[cfg(not(target_os = "android"))] pub fn download(&self, src: &dyn Source, id: &str, a: &Value, to: &std::path::Path) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn backup_now(&'static self, src: &Arc<dyn Source>, id: &str) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn roll_back(&'static self, src: &Arc<dyn Source>, id: &str, a: &Value) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn worlds_of(&self, src: &dyn Source, id: &str) -> Result<Value, String>
 crate::games_worlds: impl Games :: pub fn worlds_pass(&'static self, src: &Arc<dyn Source>, only: Option<&str>)
+crate::games_worlds: impl Part
 crate::games_worlds: pub const FOLDER: &str
 crate::games_worlds: pub const PASS_EVERY: u64
 crate::games_worlds: pub const PIECE: u64

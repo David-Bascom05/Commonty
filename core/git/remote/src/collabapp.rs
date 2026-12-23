@@ -247,6 +247,7 @@ pub fn thread(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: 
                 "dismissed": r.dismissed.as_ref().map(|d| text(d)),
             }))
             .collect::<Vec<_>>());
+        v["queued"] = json!(t.queued.as_ref().map(|(head, since)| json!({ "head": hex(head), "since": since })));
         v["merged"] = json!(t.merged.as_ref().map(|m| json!({ "by": who(names, &m.by), "time": m.time, "commit": hex(&m.commit) })));
         if let Some(l) = last {
             v["checks"] = json!(checks_for(c, h, repo, &hex(&l.head)));
@@ -555,7 +556,6 @@ pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u
     if prs.iter().find(|p| p.number == number).is_some_and(|p| commonty_git_core::stack::stacked(&prs, p)) {
         return Err("the pull request below this one in its stack must merge first".into());
     }
-    let kept = local.kept(repo);
     let (l, _) = local.fill(c, repo)?;
     let git = Git::at(&local.bare(repo));
     let base_ref = format!("refs/heads/{}", text(&t.base));
@@ -581,21 +581,34 @@ pub fn merge(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u
         (Some(m), false) => m,
         _ => return Err("this branch has conflicts with its base: merge the base into it and push".into()),
     };
+    land(c, local, h, repo, number, &merged, method)?;
+    Ok(json!({ "merged": merged }))
+}
+
+// Moves a pull request's base to `merged`, judged with the pull request's
+// facts, records the merge, and retargets those stacked on it, as GitHub
+// does
+pub(crate) fn land(c: &mut dyn Storage, local: &Local, h: &Held, repo: &str, number: u64, merged: &str, method: Method) -> Result<(), String> {
+    let t = h.fold.threads.iter().find(|t| t.number == number).ok_or("no such pull request")?;
+    let prs = stack_prs(c, local, h, repo);
+    let kept = local.kept(repo);
+    let (l, _) = local.fill(c, repo)?;
+    let git = Git::at(&local.bare(repo));
+    let base_ref = format!("refs/heads/{}", text(&t.base));
     let listed: BTreeMap<String, String> = l.listing().into_iter().collect();
     let fresh = Fresh::sync(c, crate::device::Settings::seen(&local.dir, repo));
-    let updates = [repo::Update { src: Some(merged.clone()), dst: base_ref.clone(), force: false }];
+    let updates = [repo::Update { src: Some(merged.to_string()), dst: base_ref, force: false }];
     let (answers, _): (repo::Answers, Loaded) = repo::push_with(c, &git, repo, &local.username, &updates, &listed, &fresh, &kept, &|_, _| false, Some((number, method, &h.served, local.names_key.as_ref())));
     for (_, a) in answers {
         a?;
     }
     let rev = t.revisions.len() as u64;
-    let mut records = vec![Body::Merged { thread: number, rev, method, commit: oid_bytes(&merged) }];
+    let mut records = vec![Body::Merged { thread: number, rev, method, commit: oid_bytes(merged) }];
     // those stacked on it move to its base, as GitHub retargets them
     for (n, base) in commonty_git_core::stack::retarget(&prs, number) {
         records.push(set(h, n, Field::Base, vec![], base, &c.owner())?);
     }
-    write(c, h, repo, &records)?;
-    Ok(json!({ "merged": merged }))
+    write(c, h, repo, &records)
 }
 
 // usernames for keys, as far as the repositories' owners and the names this

@@ -516,17 +516,24 @@ mod tests {
         let before=updates();
         store.put("o/a/new","small".as_bytes()).unwrap();let row=ready(&store);
         assert!(updates()-before<64,"one small write re-examined {} accounting entries",updates()-before);
-        assert_eq!(accounted(&usage(&store).unwrap()),actual_bytes(dir.path()));
+        assert_eq!(accounted(&settled(&store)),actual_bytes(dir.path()));
         assert!(row.payload_bytes>0);
     }
     #[test]
     fn incremental_accounting_matches_inode_walk_after_alias_replacement_and_removal(){
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();
-        store.put("o/a/pieces/one",&[1;1024]).unwrap();let first=usage(&store).unwrap();assert_eq!(first["o/a"].payload_bytes,1024);assert_eq!(accounted(&first),actual_bytes(dir.path()));
-        store.put("o/b/pieces/two",&[1;1024]).unwrap();let next=usage(&store).unwrap();assert_eq!(next.values().map(|r|r.payload_bytes).sum::<u64>(),1024);assert_eq!(accounted(&next),actual_bytes(dir.path()));
+        store.put("o/a/pieces/one",&[1;1024]).unwrap();let first=settled(&store);assert_eq!(first["o/a"].payload_bytes,1024);assert_eq!(accounted(&first),actual_bytes(dir.path()));
+        store.put("o/b/pieces/two",&[1;1024]).unwrap();let next=settled(&store);assert_eq!(next.values().map(|r|r.payload_bytes).sum::<u64>(),1024);assert_eq!(accounted(&next),actual_bytes(dir.path()));
         fs::write(dir.path().join("scratch"),[4;333]).unwrap();fs::rename(dir.path().join("scratch"),dir.path().join("renamed")).unwrap();let next=after_pass(&store);assert_eq!(accounted(&next),actual_bytes(dir.path()));
         fs::remove_file(dir.path().join("renamed")).unwrap();assert_eq!(accounted(&after_pass(&store)),actual_bytes(dir.path()));
-        store.put("o/a/pieces/one",&[3;2048]).unwrap();assert_eq!(accounted(&usage(&store).unwrap()),actual_bytes(dir.path()));
+        store.put("o/a/pieces/one",&[3;2048]).unwrap();assert_eq!(accounted(&settled(&store)),actual_bytes(dir.path()));
+    }
+    // the totals once reconciliation has finished: by its progress, not by how long a loaded
+    // machine took (the two-second admission wait returns "pending" by design, and a test that
+    // unwraps it fails when the runner is slow, not when the accounting is wrong)
+    fn settled(store:&DirStore)->BTreeMap<String,Usage>{
+        for _ in 0..100_000{match usage(store){Ok(rows)=>return rows,Err(e)=>assert_eq!(e.kind(),io::ErrorKind::WouldBlock)}}
+        panic!("accounting never settled")
     }
     // a full pass begun after this call has completed, then the totals
     fn after_pass(store:&DirStore)->BTreeMap<String,Usage>{
@@ -539,7 +546,7 @@ mod tests {
     fn an_out_of_band_change_is_picked_up_by_the_next_pass(){
         let dir=tempfile::tempdir().unwrap();let store=DirStore::create_local(dir.path()).unwrap();store.put("o/a/pieces/one",b"old").unwrap();
         let first=after_pass(&store);assert_eq!(accounted(&first),actual_bytes(dir.path()));
-        store.put("o/a/pieces/two",&[1;100]).unwrap();assert_eq!(accounted(&usage(&store).unwrap()),actual_bytes(dir.path()),"a store write is noted, not waited for");
+        store.put("o/a/pieces/two",&[1;100]).unwrap();assert_eq!(accounted(&settled(&store)),actual_bytes(dir.path()),"a store write is noted, not waited for");
         fs::write(dir.path().join("external"),[8;777]).unwrap();
         assert_eq!(accounted(&after_pass(&store)),actual_bytes(dir.path()));
         fs::remove_file(dir.path().join("external")).unwrap();

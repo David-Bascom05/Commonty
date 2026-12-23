@@ -1094,6 +1094,21 @@ impl commonty_storage::boxes::PieceStore for GatedStore {
     fn delete(&self, name: &str) -> std::io::Result<()> { self.request(commonty_storage_net::wire::Op::Delete, name, 0, 0, &[]).map(|_| ()) }
     fn list(&self,prefix:&str)->std::io::Result<Vec<String>>{Ok(commonty_storage_net::wire::names_of(&self.request(commonty_storage_net::wire::Op::List,prefix,0,0,&[])?))}
     fn free(&self) -> std::io::Result<u64> { commonty_storage::boxes::PieceStore::free(self.disk.as_ref()) }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    fn commit_recovery_listed(&self, _: &str, _: &[u8], _: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 struct Boxes {
@@ -1696,6 +1711,18 @@ impl commonty_storage::boxes::PieceStore for Flaky {
     fn delete(&self, name: &str) -> std::io::Result<()> { self.inner.delete(name) }
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.inner.list(prefix).map(|names|names.into_iter().filter(|name|self.hidden.as_ref()!=Some(name)).collect()) }
     fn free(&self) -> std::io::Result<u64> { self.inner.free() }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
 }
 
 // A rewrite after a member leaves is resumable: one cut short leaves the old
@@ -2033,34 +2060,40 @@ fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
             Arc::new(move |e| { let _ = tx.send(e); }));
         (f, rx, spaces)
     };
-    // the next change or refusal, past connections
-    let next = |rx: &mpsc::Receiver<Event>, within: Duration| loop {
-        match rx.recv_timeout(within) {
+    // What a follower is told next, past its connections coming and going.
+    // Everything asked for here does come, so the bound only ends a hung test:
+    // nothing passes by hearing nothing in time. A refused follower's box
+    // closes its link and it dials again, to be told `Refused` each time, so
+    // silence is never what a removed member gets.
+    let next = |rx: &mpsc::Receiver<Event>| loop {
+        match rx.recv_timeout(Duration::from_secs(60)) {
             Ok(Event::Connected(_)) | Ok(Event::Lost) | Ok(Event::Records(_)) => continue,
-            Ok(e) => return Some(e),
-            Err(_) => return None,
+            Ok(e) => break e,
+            Err(e) => panic!("told nothing: {e}"),
         }
     };
-    let connected = |f: &Follower| {
-        for _ in 0..200 {
-            if f.connected().is_some() { std::thread::sleep(Duration::from_millis(50)); return; }
+    // the box's yes has come: the follow is in place, and what is stored from
+    // here on is signalled to it
+    let followed = |f: &Follower| {
+        for _ in 0..6000 {
+            if f.cursor(&album).is_some() { return; }
             std::thread::sleep(Duration::from_millis(10));
         }
-        panic!("never connected");
+        panic!("never followed");
     };
     let (mf, mrx, mspaces) = follow(&key(12), member_seed);
-    connected(&mf);
+    followed(&mf);
     hub.stored(&format!("{album}head"), b"h1");
-    assert!(matches!(next(&mrx, Duration::from_secs(2)), Some(Event::Changed { .. })), "a member hears of a change");
+    assert!(matches!(next(&mrx), Event::Changed { .. }), "a member hears of a change");
 
     // taken out: the key set's epoch moves, the Worker names no reader yet
     w.change(json!({"do":"remove", "key":hex::encode(ravi)}));
     gate.later.fetch_add(commonty_storage_net::shared::GATE_FOR, Ordering::SeqCst);
     hub.stored(&format!("{album}head"), b"h2");
-    assert_eq!(next(&mrx, Duration::from_millis(500)), None, "nothing more for a removed member");
+    assert!(matches!(next(&mrx), Event::Refused { .. }), "a removed member is told no, and not of the change");
     // nor following again with the old reader key
     mf.follow_again(mspaces.clone());
-    assert!(matches!(next(&mrx, Duration::from_secs(2)), Some(Event::Refused { .. })));
+    assert!(matches!(next(&mrx), Event::Refused { .. }));
 
     // the owner takes the new key and names the new reader; the guest, still
     // in, follows with it and hears of the next change; the member does not
@@ -2072,14 +2105,16 @@ fn a_removed_member_follows_an_album_no_more_and_a_reader_still_in_does() {
     assert_ne!(guest_seed, member_seed);
     gate.later.fetch_add(commonty_storage_net::shared::GATE_FOR, Ordering::SeqCst);
     let (gf, grx, _) = follow(&gw, guest_seed);
-    connected(&gf);
+    followed(&gf);
     hub.stored(&format!("{album}head"), b"h3");
-    assert!(matches!(next(&grx, Duration::from_secs(2)), Some(Event::Changed { .. })), "a reader still in hears");
+    assert!(matches!(next(&grx), Event::Changed { .. }), "a reader still in hears");
     mf.follow_again(mspaces);
-    assert!(matches!(next(&mrx, Duration::from_secs(2)), Some(Event::Refused { .. })));
+    assert!(matches!(next(&mrx), Event::Refused { .. }));
+    // the box holds the guest alone: there is nobody else to signal
+    assert_eq!(hub.followers(), 1);
     hub.stored(&format!("{album}head"), b"h4");
-    assert!(matches!(next(&grx, Duration::from_secs(2)), Some(Event::Changed { .. })));
-    assert_eq!(next(&mrx, Duration::from_millis(300)), None);
+    assert!(matches!(next(&grx), Event::Changed { .. }));
+    assert!(mrx.try_iter().all(|e| !matches!(e, Event::Changed { .. } | Event::Gap { .. })));
 }
 
 #[test]
@@ -2321,6 +2356,54 @@ fn shared_plaintext_sampling_reaches_deleted_versions_embedded_in_a_wrapper() {
         fn authority_key(&self)->std::io::Result<[u8;32]>{self.inner.authority_key()}
         fn retention_capability(&self)->std::io::Result<bool>{self.inner.retention_capability()}
         fn retention_protected(&self,n:&str)->std::io::Result<bool>{self.inner.retention_protected(n)}
+        fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+            commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+        }
+        fn space(&self) -> std::io::Result<(u64, u64)> {
+            self.free().map(|f| (f, 0))
+        }
+        fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+            Ok(vec![])
+        }
+        fn takes_checkpoints(&self) -> std::io::Result<bool> {
+            Ok(true)
+        }
+        fn commit_recovery(&self, _: &str, _: &[u8], _: &[(String, [u8; 32])]) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn commit_recovery_listed(&self, _: &str, _: &[u8], _: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn latch_protection(&self, _: &str) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn protection_receipt(&self, _: &str) -> std::io::Result<Vec<u8>> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn shared_challenge(&self, _: &str) -> std::io::Result<[u8; 32]> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn authorize_shared(&self, _: &str, _: [u8; 32], _: &[u8]) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn recovery_receipt(&self, _: &str, _: u64) -> std::io::Result<Vec<u8>> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn admit_recovery_certificate(&self, _: &str, _: &[u8]) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn reserve_capacity(&self, _: &str, _: u64) -> std::io::Result<u64> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+        fn capacity_grant(&self, _: &str) -> std::io::Result<u64> {
+            Ok(0)
+        }
+        fn charged_usage(&self, _: &str) -> std::io::Result<u64> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
     }
     let w=world();let way=key(2);let mut device=w.honest("nested owner",w.david,key(2));settle(&mut [&mut device],&w.record);
     let stores:Vec<_>=(0..3).map(|_|{let s=Arc::new(MemStore::retaining(64<<20));s.trust_shared(w.fleet,Speaker::public(&key(77))).unwrap();s}).collect();

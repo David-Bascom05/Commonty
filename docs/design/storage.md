@@ -177,6 +177,9 @@ independent expiry evidence.
   saves locally, and syncs when it can. A phone does not hold every file.
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
+- One program at a time works on a device's folder: whoever opens it to write
+  holds the system's file lock in it, which goes with the process, and a
+  command that finds it held says which program has it (`folder.rs`).
 
 ## Keys
 
@@ -881,8 +884,10 @@ Existing history behavior (subject to the retention requirement above):
   in force, by its storage name. A removed member's root is no key at all
   there, and once the box has seen the removal it never serves them again,
   whatever a later read says. A new member is served from the first read of
-  the log that holds them (a name the box does not know asks the log again
-  after two seconds at most), and a removed one is refused from the first
+  the log that holds them (a name the box does not know reads the log again,
+  past the users Worker's kept answers, once the last read is 5 seconds old;
+  since anyone can send such a name, a box does this six times, then once a
+  minute, so a new member waits a minute at most), and a removed one is refused from the first
   read that says so (each repair round reads it, and so does every check of
   a root). After a start a box asks the log first; with the log unreadable,
   the members it held before count for ten minutes only, and never a new
@@ -1080,10 +1085,29 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   The nonces a box took go with a restart, so it takes nothing signed at or
   before the second it started; it says that second in its refusal, signed,
   and a sender whose clock is behind signs again just after it, once.
+  The room to remember them is shared out: the members' and the fleet's own
+  boxes' are apart, and within each nobody holds more than is still free, nor
+  ever finds less than 1/128 of it (`server.rs`, `REQUEST_ROOM`). A member's
+  devices count as one, so no member locks out another, nor repair.
+  A device several accounts list is refused only when all of them are full, so
+  listing somebody else's device cuts nobody off.
 - A box that falls silent: files left with no spare piece are repaired after
-  10 minutes, others after about a day. When it returns, one of the two copies
-  of each rebuilt piece is removed, after the owner's next sync. Which one
-  stays is decided by box number, not age.
+  10 minutes, others after about a day. When it returns, each rebuilt piece is
+  there twice. The older copy's box stays the kept one while its copy is
+  whole; a rebuilt copy on a box with a lower number goes after the owner's
+  next sync, one with a higher number stays as a double.
+- A box that holds only doubles of a stripe counts as one that holds nothing:
+  when no other has room, it takes the next lost piece, and its doubles stay.
+  Boxes of 0.46 find no room there; a newer one does it for them after twice
+  the wait.
+- A round ends whatever the other boxes do. One that stops answering while it
+  runs, or costs it a minute in vain, is not asked again in it: each piece of
+  it then counts as not answered for, as after an ask in vain. Only a small question left unanswered does that,
+  never a whole piece that did not get through a slow line. After 10
+  minutes, time lost in vain aside, nobody is asked, and the next round goes
+  on at the stripe where this one stopped; those left say `waiting`. For four
+  boxes the worst is 43 minutes, all others hanging in the middle of it: the
+  first asks 6, the round 10, 7 for each of the three, a last late answer 6.
 - Repair is throttled so it does not swamp a home connection.
 - A Cloudflare Worker checks without tracking every piece: it asks random
   boxes to prove they hold random pieces, grants the repair leases, and raises

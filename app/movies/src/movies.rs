@@ -119,8 +119,8 @@ fn importing() -> &'static Mutex<HashMap<PathBuf, Importing>> {
 }
 
 /// Forget the open library and what Import held (the device locked).
-pub fn forget(device: &Device) {
-    forget_keys(&device.dir);
+pub fn forget(device: &Device, ended: u64) {
+    forget_keys(&device.dir, ended);
     crate::movies_convert::forget();
     crate::movies_cast::locked();
     open().lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| k.0 != device.dir);
@@ -445,10 +445,11 @@ impl MoviesExt for Device {
                 let store = action["store"].as_bool().unwrap_or(false);
                 // kept here at once; the person's own storage written with the
                 // library free, so pictures and the player never wait on it
-                let title = o.lib.write().unwrap_or_else(|e| e.into_inner()).place_here(v, Place::new(at, of, now, &this_device()))?;
+                let title = o.lib.write().unwrap_or_else(|e| e.into_inner()).place_here(v, Place::new(at, of, now, &this_device()), store)?;
                 if store {
                     let (name, record) = o.lib.read().unwrap_or_else(|e| e.into_inner()).record_of(&title)?;
                     Movies::store_record_as(&mine, &name, record)?;
+                    o.lib.write().unwrap_or_else(|e| e.into_inner()).sent(&title)?;
                 }
                 // watched to the end, with auto-remove: its download goes, and
                 // the window asks for the next episodes
@@ -936,9 +937,10 @@ pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, ep
     });
 }
 
-/// The device locked, by any way: the kept keys go.
-pub fn forget_keys(dir: &std::path::Path) {
+/// The device locked, by any way: the kept keys of the sitting `ended` go.
+pub fn forget_keys(dir: &std::path::Path, ended: u64) {
     let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
+    if k.0.get(dir).is_some_and(|k| k.epoch > ended) { return; }
     k.0.remove(dir);
     k.1 += 1;
 }
@@ -963,7 +965,7 @@ fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     let dir = device.dir.join("movies");
     // the keys kept from this sitting's unlock: a sync holding the client
     // never holds the library up. Else the client's (the first time here)
-    let epoch = device.session().ok_or("locked")?;
+    let epoch = device.sitting().ok_or("locked")?;
     let ready = kept().lock().unwrap_or_else(|e| e.into_inner()).0.get(&device.dir)
         .filter(|k| k.epoch == epoch).map(|k| (k.key.clone(), k.fp.clone()));
     let (key, fp_key) = match ready {
@@ -980,7 +982,14 @@ fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     lib.read().unwrap_or_else(|e| e.into_inner()).set_safe(commonty_app_device::plans::safe(device.dir.clone()));
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
     let o = Opened { lib, token, space: space.to_string() };
-    open().lock().unwrap_or_else(|e| e.into_inner()).insert(k, o.clone());
+    // asked with the map held, which `forget` takes: a lock begun by now finds
+    // this one, and after a lock none is put in
+    let mut all = open().lock().unwrap_or_else(|e| e.into_inner());
+    if device.sitting() != Some(epoch) {
+        return Err("locked".into());
+    }
+    all.insert(k, o.clone());
+    drop(all);
     Ok(o)
 }
 
@@ -1025,9 +1034,23 @@ fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
     for _ in 0..3 {
         let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
         let got = Movies::fetch(from, b, mine)?;
-        if o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got)? { return Ok(()); }
+        if o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got)? { return send_unsent(o, mine); }
     }
     o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(b, mine)
+}
+
+// A place kept here whose save to the person's own storage failed is sent at
+// the next sync, with the library free as the save itself is
+fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
+    let titles = o.lib.read().unwrap_or_else(|e| e.into_inner()).unsent();
+    for title in titles {
+        let (name, record) = o.lib.read().unwrap_or_else(|e| e.into_inner()).record_of(&title)?;
+        match Movies::store_record_as(mine, &name, record) {
+            Ok(()) => o.lib.write().unwrap_or_else(|e| e.into_inner()).sent(&title)?,
+            Err(e) => eprintln!("movies: the place in {title} not sent yet: {e}"),
+        }
+    }
+    Ok(())
 }
 
 // Every picture the screens draw, kept on this device, read with the library free

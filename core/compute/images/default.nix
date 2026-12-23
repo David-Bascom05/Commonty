@@ -11,7 +11,11 @@ let
     config =
       (import (pkgs.path + "/nixos") {
         system = pkgs.stdenv.hostPlatform.system;
-        configuration = ./. + "/${os}.nix";
+        configuration = {
+          imports = [ (./. + "/${os}.nix") ];
+          # empty but in a VM test's package set (core/test-build)
+          nixpkgs.overlays = lib.optional (pkgs ? commontyTestBuild) pkgs.commontyTestBuild.overlay;
+        };
       }).config;
     format = "qcow2";
     partitionTableType = "legacy";

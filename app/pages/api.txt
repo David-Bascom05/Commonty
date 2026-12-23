@@ -1,0 +1,10 @@
+# commonty-app-pages: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl PagesExt for Device
+crate: impl commonty_app_device::hooks::Service for PagesService
+crate: pub fn forget()
+crate: pub fn register()
+crate: pub fn writes(action: &Value) -> bool
+crate: pub mod prelude
+crate: pub trait PagesExt
+crate: pub trait PagesExt :: fn pages(&self, action: &Value) -> Result<Value, String>
+crate::prelude: pub use crate::PagesExt

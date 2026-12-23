@@ -33,6 +33,7 @@ fn input(source: &str, private: bool) -> Input {
         secrets: vec![],
         context: None,
         actions: None,
+        resolved: None, cache: None,
     }
 }
 
@@ -101,13 +102,13 @@ fn a_public_job_takes_the_box_bundle_of_its_commit_before_it_runs() {
             qemu: "/not-invoked".into(), qemu_img: "/not-invoked".into(),
             images: BTreeMap::from([(i.target.image.clone(), vm::Image {
                 path: "/installed".into(), os: Os::Linux, architecture: Architecture::X86_64, firmware: None,
-                virtual_size: 512, name: None, previous: false,
+                virtual_size: 512, name: None, previous: false, engines: commonty_vmm::qemu_only(),
             })]),
-            host_os: Os::Linux, host_architecture: Architecture::X86_64, apple_hardware: false,
-            maximum_cpu_millis: 1000, maximum_memory_bytes: 1 << 30, maximum_scratch_bytes: 1 << 30, windows: None,
+            host_os: Os::Linux, host_architecture: Architecture::X86_64, apple_hardware: false, nested_virtualization: true,
+            maximum_cpu_millis: 1000, maximum_memory_bytes: 1 << 30, maximum_scratch_bytes: 1 << 30, windows: None, cloud_hypervisor: None, engines: Default::default(),
         },
         systemd_run: "/not-invoked".into(), systemctl: "/not-invoked".into(), executable: "/not-invoked".into(),
-        user: "ci".into(), installed_dir: None, zfs: None, disks: None,
+        user: "ci".into(), installed_dir: None, zfs: None, disks: None, caches: None, jobs_at_once: None,
     };
     transport::initialize(&config).unwrap();
     let mut info = TransportInfo {

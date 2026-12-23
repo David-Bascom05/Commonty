@@ -22,9 +22,10 @@
 name: release
 
 on:
-  workflow_run:
-    workflows: [app, os, proofs, deps, storage]
-    types: [completed]
+  # every merge: main runs no CI, the queue's run of the merged tree finished
+  # before the merge, and gate.py reads it (docs/design/ci.md)
+  push:
+    branches: [main]
   # each hour from 23:15 to 02:15 in New York, before the boxes' 3-5 am
   # window: the first whose main has passed its checks releases, the later
   # ones find it done (one a night)
@@ -48,15 +49,10 @@ permissions: {}
 
 jobs:
   gate:
-    # only a completed, successful run for a push to main in this repository
-    # can start it; the gate then asks GitHub about every required check
+    # a merge to main in this repository, the schedule or a dispatch on main;
+    # the gate then asks GitHub about the queue's run of that commit
     if: >-
-      github.repository == 'David-Bascom05/Commonty' &&
-      (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.head_repository.full_name == 'David-Bascom05/Commonty' &&
-        github.event.workflow_run.conclusion == 'success'))
+      github.repository == 'David-Bascom05/Commonty' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -76,13 +72,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           rev=
-          if [ "$EVENT" = workflow_run ]; then
-            # the other required workflows may still be running: then a later
-            # one's completion starts the train
+          if [ "$EVENT" = push ]; then
+            # the merge itself: the queue's run of its tree finished before it
             if python3 .github/release/gate.py check "$RUN_SHA"; then rev=$RUN_SHA; fi
           else
             rev=$(python3 .github/release/gate.py newest --depth 30)
