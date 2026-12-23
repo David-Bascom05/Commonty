@@ -55,7 +55,9 @@ impl ReplayCache {
         ReplayCache { room, seen: HashSet::new(), expires: BTreeMap::new(), held: HashMap::new(), pools: [0; 3] }
     }
 
-    fn admit(&mut self, party: Party, from: &Key, nonce: &[u8; 16], signed: u64, now: u64) -> Result<(), &'static str> {
+    // `parties`: whose room it may take, one or several (PieceServer::parties);
+    // refused only when none of them has any left
+    fn admit(&mut self, parties: &[Party], from: &Key, nonce: &[u8; 16], signed: u64, now: u64) -> Result<(), &'static str> {
         while self.expires.first_key_value().is_some_and(|((expiry, _), _)| *expiry < now) {
             let Some(((_, of), ids)) = self.expires.pop_first() else { break };
             for id in &ids {
@@ -77,19 +79,18 @@ impl ReplayCache {
         if self.seen.contains(&id) {
             return Err("repeated request");
         }
-        let held = self.held.get(&party).copied().unwrap_or(0);
-        let left = match party {
-            Party::Other => self.room / 16,
-            _ => self.room,
-        }
-        .saturating_sub(self.pools[party.pool()]);
-        let refused = match party {
-            Party::Other => left == 0,
-            _ => held >= left.max(self.room / 128),
+        let held = |p: &Party| self.held.get(p).copied().unwrap_or(0);
+        let fits = |p: &Party| {
+            let pool = self.pools[p.pool()];
+            match p {
+                Party::Other => pool < self.room / 16,
+                _ => held(p) < self.room.saturating_sub(pool).max(self.room / 128),
+            }
         };
-        if refused {
+        let Some(party) = parties.iter().copied().filter(|p| fits(p)).min_by_key(|p| held(p)) else {
             return Err("request admission capacity exhausted");
-        }
+        };
+        let held = held(&party);
         self.seen.insert(id);
         self.expires.entry((signed.saturating_add(SKEW), party)).or_default().push(id);
         self.held.insert(party, held + 1);
@@ -470,22 +471,24 @@ impl PieceServer {
 
     // `from` is a device (or the root) of an owner this box serves
     fn signs_for_any(&self, from: &Key) -> bool {
-        self.member_of(from).is_some()
+        self.served().iter().any(|o| self.serves(o) && self.owner_signs(o, from))
     }
 
-    // the owner this box serves whose device (or root) `from` is
-    fn member_of(&self, from: &Key) -> Option<Key> {
-        self.served().into_iter().find(|o| self.serves(o) && self.owner_signs(o, from))
-    }
-
-    // Whose room a request takes, by who signed it, never by the name it asks
-    // for: asking in another's space takes nothing of theirs
-    fn party(&self, req: &Request) -> Party {
+    // Whose room a request takes, by who signed it; asking in another's space
+    // takes nothing of theirs. An account's list of devices is its owner's
+    // word alone, and may name somebody else's device: so with no space named
+    // it is every account that lists it, and a member who lists another's
+    // device and uses up the room cuts nobody off
+    fn parties(&self, req: &Request) -> Vec<Party> {
         if self.peer_role(&req.from).is_some() {
-            return Party::Fleet(req.from);
+            return vec![Party::Fleet(req.from)];
         }
-        let named = owner_parts(&req.name).map(|(o, _)| o).filter(|o| self.serves(o) && self.owner_signs(o, &req.from));
-        named.or_else(|| self.member_of(&req.from)).map_or(Party::Other, Party::Member)
+        let signs = |o: &Key| self.serves(o) && self.owner_signs(o, &req.from);
+        if let Some(o) = owner_parts(&req.name).map(|(o, _)| o).filter(|o| signs(o)) {
+            return vec![Party::Member(o)];
+        }
+        let lists: Vec<Party> = self.served().into_iter().filter(|o| signs(o)).map(Party::Member).collect();
+        if lists.is_empty() { vec![Party::Other] } else { lists }
     }
 
     // tests: room for this many requests at once instead (REQUEST_ROOM)
@@ -545,7 +548,16 @@ impl PieceServer {
     // reader whose clock is behind the box's signs again just after it
     // (remote.rs), so a skew within SKEW costs one round trip, not a refusal.
     fn fresh(&self, req: &Request) -> Option<String> {
-        let t = now();
+        self.fresh_by(req, now)
+    }
+
+    // The clock is read once, with the seen nonces held: read before, a
+    // request could wait for them past the second its nonce was forgotten in
+    // and be taken again
+    fn fresh_by(&self, req: &Request, clock: impl Fn() -> u64) -> Option<String> {
+        let parties = self.parties(req);
+        let mut seen = self.nonces.lock().unwrap_or_else(|e| e.into_inner());
+        let t = clock();
         if req.time.abs_diff(t) > SKEW {
             return Some(format!("stale request: signed {}, the box's clock {t}", req.time));
         }
@@ -553,9 +565,7 @@ impl PieceServer {
         if req.time <= started {
             return Some(format!("{STARTED}{started}"));
         }
-        let party = self.party(req);
-        let mut seen = self.nonces.lock().unwrap_or_else(|e| e.into_inner());
-        seen.admit(party, &req.from, &req.nonce, req.time, t).err().map(str::to_owned)
+        seen.admit(&parties, &req.from, &req.nonce, req.time, t).err().map(str::to_owned)
     }
 
     // who signs for `owner` here, by the account kept in its space; kept in
@@ -1454,7 +1464,7 @@ mod replay_resource_tests {
             Party::Fleet(k) | Party::Member(k) => k,
             Party::Other => [9; 32],
         };
-        c.admit(party, &from, &nonce, at, at)
+        c.admit(&[party], &from, &nonce, at, at)
     }
     // how many of `party`'s are taken before one is refused
     fn flood(c: &mut ReplayCache, party: Party, at: u64) -> u32 {
@@ -1465,7 +1475,7 @@ mod replay_resource_tests {
     fn full_cache_refuses_new_work_without_forgetting_live_replays() {
         let mut cache = ReplayCache::new(4);
         assert_eq!(flood(&mut cache, A, 100), 2);
-        assert_eq!(cache.admit(A, &[1; 32], &[0; 16], 100, 220), Err("repeated request"));
+        assert_eq!(cache.admit(&[A], &[1; 32], &[0; 16], 100, 220), Err("repeated request"));
         assert_eq!(cache.seen.len(), 2);
         assert_eq!(ask(&mut cache, A, 7, 221), Ok(()));
         assert_eq!((cache.seen.len(), cache.held[&A], cache.pools), (1, 1, [0, 1, 0]), "the old ones are gone");
@@ -1487,5 +1497,48 @@ mod replay_resource_tests {
         // all of it comes back
         assert_eq!(ask(&mut c, A, 0, 300), Ok(()));
         assert_eq!((c.seen.len(), c.held.len(), c.expires.len(), c.pools), (1, 1, 1, [0, 1, 0]));
+    }
+
+    // Two accounts list one device: neither alone can have it refused
+    #[test]
+    fn a_device_two_accounts_list_is_refused_only_with_both_full() {
+        let mut c = ReplayCache::new(1 << 10);
+        flood(&mut c, A, 100);
+        for n in 0..200u8 {
+            assert_eq!(c.admit(&[A, B], &[5; 32], &[n; 16], 100, 100), Ok(()));
+        }
+        assert_eq!((c.held[&A], c.held[&B]), (512, 200), "the one with room pays");
+        flood(&mut c, B, 100);
+        assert!(c.admit(&[A, B], &[5; 32], &[250; 16], 100, 100).is_err());
+    }
+
+    // A request waits for the seen nonces while the clock goes on: past the
+    // second its nonce is forgotten in, it is old, not new
+    #[test]
+    fn threat_a_replay_that_waited_for_the_lock_is_not_taken() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DirStore::create_local(dir.path()).unwrap());
+        let s = PieceServer::new(store, SigningKey::from_bytes(&[8; 32]), &[], &[], &[], 1 << 20);
+        s.started.store(0, Ordering::Relaxed);
+        let mut req = Request::new(Op::Binding, "", 0, 0, s.key(), vec![]);
+        req.time = 1_000;
+        let clock = AtomicU64::new(1_000);
+        let read = || clock.load(Ordering::SeqCst);
+        assert_eq!(s.fresh_by(&req, read), None);
+        clock.store(1_000 + SKEW, Ordering::SeqCst);
+        assert_eq!(s.fresh_by(&req, read).as_deref(), Some("repeated request"));
+        std::thread::scope(|scope| {
+            let mut held = s.nonces.lock().unwrap();
+            let replay = scope.spawn(|| s.fresh_by(&req, read));
+            // it is waiting by now; the clock jumps, and the nonce is forgotten
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let later = 1_001 + SKEW;
+            clock.store(later, Ordering::SeqCst);
+            held.admit(&[A], &[1; 32], &[7; 16], later, later).unwrap();
+            assert_eq!(held.seen.len(), 1);
+            drop(held);
+            assert!(replay.join().unwrap().is_some_and(|why| why.starts_with("stale request")));
+        });
     }
 }

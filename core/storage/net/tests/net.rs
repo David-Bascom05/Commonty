@@ -3387,6 +3387,46 @@ fn threat_a_member_asking_without_end_locks_out_no_one() {
     assert_eq!(ask(&peer, Op::Free, ""), Status::Ok);
 }
 
+// An account's list of devices is its owner's word: a member who lists another
+// member's device, and then uses up the room, must not have that device's
+// requests counted there and refused
+#[test]
+fn threat_listing_anothers_device_does_not_cut_it_off() {
+    use commonty_storage::account::{Account, Member, ACCOUNT};
+    let _scenario = scenario_resources();
+    let w = World::new(1);
+    let victim = Keys::generate().unwrap();
+    let laptop = key(60);
+    let any = commonty_storage::keys::GenKeys::from_secret([0; 32], &[6; 32]);
+    // both accounts name the victim's laptop; whichever the box lists first
+    for keys in [&w.keys, &victim] {
+        let m = Member { id: 1, name: "laptop".into(), sign: laptop.verifying_key().to_bytes(), seal: [9; 32] };
+        let mut account = Account::new(keys.owner());
+        account.append(keys.signer(), 0, keys.recovery_public(), vec![m], &any, None, &[]).unwrap();
+        Scoped::new(w.boxes[0].disk.clone(), &keys.owner()).put(ACCOUNT, &account.encode()).unwrap();
+    }
+    let server = PieceServer::new(w.boxes[0].disk.clone(), key(8), &[w.keys.owner(), victim.owner()], &[], &[], 1 << 30)
+        .with_request_room(256);
+    let me = server.key();
+    let ask = |by: &SigningKey, op: Op, name: &str| {
+        let frame = Request::new(op, name, 0, 0, me, vec![]).seal(by, now() + 1).unwrap();
+        let id = commonty_storage_net::wire::request_id(&frame).unwrap();
+        Answer::open(&server.handle(&frame), &me, &id).unwrap().status
+    };
+    // the other member fills all it can, with its own key
+    let mut filled = 0;
+    while ask(w.keys.signer(), Op::Free, "") != Status::Stale {
+        filled += 1;
+        assert!(filled <= 128);
+    }
+    for _ in 0..20 {
+        assert_eq!(ask(&laptop, Op::Free, ""), Status::Ok);
+        // taken in, then refused as this box shares nothing: not for want of room
+        assert_eq!(ask(&laptop, Op::Get, &format!("s/{}/files/one/x", "ab".repeat(32))), Status::Refused);
+        assert_eq!(ask(&laptop, Op::List, &format!("{}index/", owner_prefix(&victim.owner()))), Status::Ok);
+    }
+}
+
 // The reach book (docs/design/addresses.md, Reach records): a box answers it
 // to the boxes of the list and to members' devices, sealed to the asker's
 // one-time key, never to a stranger or the Worker; a box's repair pulls it

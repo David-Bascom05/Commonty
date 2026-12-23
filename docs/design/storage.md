@@ -1084,6 +1084,8 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   boxes' are apart, and within each nobody holds more than is still free, nor
   ever finds less than 1/128 of it (`server.rs`, `REQUEST_ROOM`). A member's
   devices count as one, so no member locks out another, nor repair.
+  A device several accounts list is refused only when all of them are full, so
+  listing somebody else's device cuts nobody off.
 - A box that falls silent: files left with no spare piece are repaired after
   10 minutes, others after about a day. When it returns, one of the two copies
   of each rebuilt piece is removed, after the owner's next sync. Which one
