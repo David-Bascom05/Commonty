@@ -73,11 +73,12 @@ fn conflict_name(path: &str, n: u32) -> String {
 }
 
 /// Where a save on `base` goes: its own name while that is still the
-/// version it began from (or no file is there and none was), else the
-/// first conflict name that holds no file. An error reading a head fails
+/// version it began from, or holds no file (nothing there to replace), else
+/// the first conflict name that holds no file. An error reading a head fails
 /// the save: it is never taken for no file
 pub fn save_target(path: &str, base: Option<VersionId>, head: &dyn Fn(&str) -> Result<Option<VersionId>, String>) -> Result<String, String> {
-    if head(path)? == base {
+    let there = head(path)?;
+    if there.is_none() || there == base {
         return Ok(path.to_string());
     }
     for n in 1..1000 {
