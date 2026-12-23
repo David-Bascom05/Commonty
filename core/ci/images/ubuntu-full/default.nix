@@ -7,7 +7,14 @@
 # it came and checked by its SHA-256, the rest from one pinned, hashed
 # bundle. The disk is a chain of qcow2 layers, one per stage of the
 # template (plan.sh); the last one, ours, makes it a runner guest.
-{ pkgs, lib, ... }:
+{
+  pkgs,
+  lib,
+  # GitHub's finished disk as published (stored.sh), for the test alone; null
+  # while none is
+  storedPin ? if builtins.pathExists ./stored.json then lib.importJSON ./stored.json else null,
+  ...
+}:
 let
   # Ubuntu's packages from the snapshot, or the same file from Launchpad
   ubuntuFetch = pkgs.callPackage ../ubuntu-fetch.nix { };
@@ -132,7 +139,8 @@ let
 
   # one stage: the disk so far, booted, provisioned, and what it wrote kept
   # as a compressed qcow2 over it
-  stage = n: previous: payload': pkgs.runCommand "ubuntu-full-stage-${toString n}" {
+  stage = n: previous: payload': stageWith "${bundle}/blobs ${downloads}${lib.optionalString (n > source.stages) " ${served}/blobs"}" n previous payload';
+  stageWith = blobs: n: previous: payload': pkgs.runCommand "ubuntu-full-stage-${toString n}" {
     requiredSystemFeatures = [ "kvm" ];
     nativeBuildInputs = [ pkgs.gnutar pkgs.coreutils ];
   } ''
@@ -141,7 +149,7 @@ let
     export SIZE=${if n == 1 then source.disk else ""} MEM=3584 CPUS=$NIX_BUILD_CORES
     # ours (the last stage) asks the network for nothing
     export INDEX=${if n > source.stages then "${served}/index.json" else "${bundle}/index-${toString n}.json"}
-    export BLOBS="${bundle}/blobs ${downloads}${lib.optionalString (n > source.stages) " ${served}/blobs"}"
+    export BLOBS="${blobs}"
     export TIME=${toString (lock.time.${toString n} or 1765152000)} RESULTS=$out/results
     mkdir -p $out
     bash ${./stage-vm.sh}
@@ -203,6 +211,31 @@ let
     ln -s ${last}/disk.qcow2 $out/ubuntu-full.qcow2
     ln -s ${last}/results $out/results
   '';
+  # The test alone may start from GitHub's finished disk as published: the
+  # stages before ours, flattened, in parts, each held to its hash in
+  # stored.json (stored.sh). It stands for the recipe only while GitHub's last
+  # stage is the very derivation it was made from, so any change to the
+  # recipe, the lock, the replay or what builds them is built from the recipe
+  # again. What a box builds (`image`) never reads it.
+  recipe = builtins.unsafeDiscardStringContext (lib.last layers).drvPath;
+  fresh = storedPin != null && storedPin.recipe == recipe;
+  storedDisk = pkgs.runCommand "ubuntu-full-github-stored" { } ''
+    mkdir $out
+    cat ${lib.concatMapStringsSep " " (p: pkgs.fetchurl { inherit (p) url hash; }) storedPin.parts} > $out/disk.qcow2
+    echo "${storedPin.sha256}  $out/disk.qcow2" | sha256sum -c -
+  '';
+  # ours over the stored disk: it asks for the closure alone, so nothing of
+  # the recording is downloaded
+  lastStored = stageWith "${served}/blobs" (source.stages + 1) "${storedDisk}/disk.qcow2" ours;
+  testImage =
+    if fresh then
+      pkgs.runCommand "commonty-ci-ubuntu-full-test" { } ''
+        mkdir -p $out
+        ln -s ${lastStored}/disk.qcow2 $out/ubuntu-full.qcow2
+        ln -s ${lastStored}/results $out/results
+      ''
+    else
+      image;
   # replay.py and lock.py, offline (replay-test.sh)
   replayTest = pkgs.runCommand "ubuntu-full-replay-test" { nativeBuildInputs = [ pkgs.zstd pkgs.gnutar ]; } ''
     PYTHON=${python}/bin/python3 REPLAY=${./replay.py} LOCK=${./lock.py} CURL=${lib.getExe pkgs.curl} \
@@ -211,4 +244,6 @@ let
 in
 {
   inherit record seed payload base python image layers replayTest;
+  inherit testImage recipe;
+  github = lib.last layers;
 }

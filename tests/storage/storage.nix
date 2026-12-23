@@ -117,6 +117,7 @@ let
     cp ${../../workers/storage/worker.js} $out/storage/worker.js
     cp ${../../workers/storage/local.mjs} $out/storage/local.mjs
     cp ${../../workers/storage/serve.mjs} $out/storage/serve.mjs
+    cp ${../../workers/storage/socket.mjs} $out/storage/socket.mjs
     cp ${../../workers/unlock/worker.js} $out/unlock/worker.js
   '';
   # what enrolment makes on a real box (os/base/disks/unlock/enrol.sh): the TPM's

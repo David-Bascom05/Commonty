@@ -228,11 +228,15 @@ fn answer(conn: TcpStream, from: SocketAddr, port: u16, granted: bool, sh: &Shar
         }
         if let Ok(mut l) = sh.last.lock() { *l = Instant::now(); }
         let total = sh.total;
+        // said back when asked to close: ffmpeg 8 otherwise sends its next
+        // request down the connection closed here, and what it was reading
+        // ends early (a film cut short, nothing after a seek near its end)
+        let closing = if close { "Connection: close\r\n" } else { "" };
         let Some((start, len)) = range(asked.as_deref(), total) else {
             write!(w, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total}\r\nContent-Length: 0\r\n\r\n")?;
             continue;
         };
-        write!(w, "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\n\r\n", sh.kind, start + len - 1)?;
+        write!(w, "HTTP/1.1 206 Partial Content\r\nContent-Type: {}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {start}-{}/{total}\r\nContent-Length: {len}\r\nCache-Control: no-store\r\n{closing}\r\n", sh.kind, start + len - 1)?;
         if method == "GET" {
             // in parts, so a long answer never sits whole in memory; a
             // client that goes away ends it

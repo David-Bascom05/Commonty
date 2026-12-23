@@ -1414,6 +1414,7 @@ dependencies = [
  "commonty-app-movies",
  "commonty-app-org",
  "commonty-app-pages",
+ "commonty-app-passwords",
  "commonty-app-photos",
  "commonty-app-updater",
  "commonty-ci-client",
@@ -1672,6 +1673,7 @@ dependencies = [
  "commonty-mail",
  "commonty-mail-box",
  "commonty-storage",
+ "commonty-storage-net",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "hex",
@@ -1754,6 +1756,21 @@ dependencies = [
  "commonty-storage",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "commonty-app-passwords"
+version = "0.1.0"
+dependencies = [
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-app-keystore",
+ "commonty-loopback",
+ "commonty-passwords",
+ "commonty-storage",
+ "serde_json",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]
@@ -2293,6 +2310,33 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "commonty-passwords"
+version = "0.1.0"
+dependencies = [
+ "aes 0.9.4",
+ "argon2",
+ "base64 0.22.1",
+ "cbc",
+ "chacha20 0.10.2",
+ "commonty-loopback",
+ "flate2",
+ "getrandom 0.2.17",
+ "getrandom 0.4.3",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "quick-xml",
+ "rsa",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "tempfile",
+ "tungstenite",
+ "zeroize",
 ]
 
 [[package]]

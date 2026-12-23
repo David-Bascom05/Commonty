@@ -110,20 +110,25 @@ fn secret_fields_are_only_taken() {
     let text = all_scripts();
     assert_eq!(text.matches("function take(").count(), 1, "one take()");
     for id in [
-        "pin", "create-pin", "signin-pin", "again", "password", "recovery", "key-pin", "manage-key-pin", "new-password",
+        "pin", "create-pin", "signin-pin", "older-pin", "again", "password", "recovery", "key-pin", "manage-key-pin", "new-password",
     ] {
         assert!(!text.contains(&format!("$(\"{id}\").value")), "{id} read directly");
         assert!(!text.contains(&format!("getElementById(\"{id}\")")), "{id} read directly");
         assert!(!text.contains(&format!("querySelector(\"#{id}\")")), "{id} read directly");
-        assert!(text.contains(&format!("take(\"{id}\")")), "{id} never taken");
+        // the PIN fields of the lock card are taken inside lockCard(), by the
+        // id each caller gives it (the lock screen's "pin")
+        let taken = text.contains(&format!("take(\"{id}\")")) || (id == "pin" && text.contains("id: \"pin\"") && text.contains("take(id)"));
+        assert!(taken, "{id} never taken");
     }
     // a taken value goes into an object literal of a call, never into a name
     for line in text.lines().filter(|l| l.contains("take(\"")) {
         assert!(!line.trim_start().starts_with("const ") || line.contains("invoke("), "{line}");
         assert!(!line.contains("let "), "{line}");
     }
-    // the unlock call takes the PIN in the call itself
-    assert!(text.contains("invoke(\"unlock\", { pin: status.needsPin ? take(\"pin\") : null })"));
+    // the lock card takes the PIN in the call to its caller's unlock itself,
+    // and the lock screen sends what it is given
+    assert!(text.contains("const call = unlock(status.needsPin ? take(id) : null);"));
+    assert!(text.contains("await invoke(\"unlock\", { pin });"));
 }
 
 // the vendored mp4box.js is the pinned copy its VENDOR file names, with only
@@ -198,6 +203,10 @@ fn no_screens_css_reaches_outside_its_screen() {
         ("movies", ".wide"),
         ("movies", ".grow"),
         ("photos", ".grow"),
+        // came in with main since: Settings' `.adding` is also a Movies shelf state, and Sign-in's
+        // `.check-number` is also under Settings' `.adding`
+        ("settings", ".adding"),
+        ("signin", ".check-number"),
     ];
     // the selectors of a stylesheet, its comments and at-rules' bodies left out
     fn selectors(css: &str) -> Vec<String> {

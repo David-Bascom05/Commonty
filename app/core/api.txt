@@ -77,7 +77,16 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, Partial
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub error: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub pending: usize
 crate::commands: #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)] pub struct SharedProtection :: pub protected: usize
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub check: Option<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub code: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub kind: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub name: String
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub older: bool
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub qr: Vec<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Adding :: pub state: String
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub adding: Option<Adding>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub check: Option<Vec<u8>>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub done: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub fingerprint: Option<String>
@@ -87,6 +96,7 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub recovery: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub error: Option<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub unstored: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub waiting: usize
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin :: CancelInvite { key: String }
@@ -110,10 +120,12 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Save { id: String, index: usize }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Send { to: String, subject: String, body: String, confirm: Option<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: SwitchAlias { name: String, on: bool }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: TakeIn
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Mail :: Unattach { index: usize }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: AddPasskey { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: AddSecurityKey { pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Allow
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Approve { code: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: AskRecovery { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: CancelAskRecovery { pin: Option<Zeroizing<String>> }
@@ -121,17 +133,22 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: CloseAccount { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: ConfirmAskRecovery { check: Zeroizing<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: DecideRemoval { key: String, recovery: Zeroizing<String>, remove: bool, pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Deny
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: DisputeRemoval { key: String, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: ExportAll { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: FinishAskRecovery { key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: FinishRecovery { old: Zeroizing<String>, new: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: NewRecovery { key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Offer
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Read { code: String }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: RenewWithRecovery { recovery: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: ReplaceRecovery { check: Zeroizing<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: RestoreAccount { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Revoke { key: String, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: SetPassword { password: Zeroizing<String>, pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Manage :: Watch
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Add { code: Option<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Create { pin: Option<Zeroizing<String>>, check: Zeroizing<String> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Guest { display: String, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Hold { invite: String, name: String }
@@ -142,6 +159,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Prepare
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Recovery { name: String, key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: SecurityKey { name: String, pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Stop
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias :: pub on: bool
@@ -175,6 +193,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holdin
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holding :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Holding :: pub until: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub check: Option<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub code: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Joining :: pub qr: Vec<String>
@@ -283,6 +302,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayVie
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayView :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayView :: pub this_device: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayView :: pub vouched: bool
+crate::commands: pub const ADD_LINK: &str
 crate::commands: pub const COMMANDS: &[&str]
 crate::commands: pub const VIEW_LIMIT: usize
 crate::commands: pub fn permission(command: &str) -> String
@@ -426,6 +446,12 @@ crate::lock: pub const DEFAULT_IDLE_MINUTES: u64
 crate::lock: pub const OFF_SCREEN_MOST: u64
 crate::lock: pub fn in_front(answer: Result<&serde_json::Value, &str>) -> bool
 crate::lock: pub fn phone_locked(answer: Result<&serde_json::Value, &str>) -> bool
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :: pub date: String
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :: pub from: String
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :: pub from_address: String
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :: pub subject: String
+crate::message: #[derive(Clone, Debug, Default, PartialEq)] pub struct Headers :: pub to: String
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub attachments: Vec<Part>
 crate::message: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Shown :: pub blocked: usize
@@ -461,6 +487,7 @@ crate::message: pub fn display_name(from: &str) -> String
 crate::message: pub fn extension(name: &str) -> String
 crate::message: pub fn fits(files: &[Attached], body: &str) -> bool
 crate::message: pub fn frame_document(body: &str) -> String
+crate::message: pub fn headers(raw: &[u8]) -> Headers
 crate::message: pub fn link(raw: &[u8], index: usize) -> Result<String, String>
 crate::message: pub fn mime_for(name: &str) -> &'static str
 crate::message: pub fn plain(s: &str) -> String
@@ -607,6 +634,10 @@ crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] 
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub developer: bool
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub home_order: crate::apps::Order
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub idle_minutes: u64
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords: bool
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords_fingerprint: bool
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords_icons: bool
+crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub passwords_minutes: u32
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub previews: std::collections::BTreeMap<String, bool>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub services: Option<Vec<String>>
 crate::settings: #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)] pub struct Settings :: pub space: Option<String>
@@ -618,8 +649,10 @@ crate::settings: impl Settings :: pub fn service_on(&self, service: &str) -> boo
 crate::settings: impl Settings :: pub fn set(&mut self, name: &str, value: &serde_json::Value) -> Result<(), String>
 crate::settings: pub const AGENT_SERVICES: &[&str]
 crate::settings: pub const DEFAULT_CACHE_MB: u64
+crate::settings: pub const DEFAULT_PASSWORDS_MINUTES: u32
 crate::settings: pub const MOST_CACHE_MB: u64
 crate::settings: pub const MOST_IDLE_MINUTES: u64
+crate::settings: pub const PASSWORDS_MINUTES: &[u32]
 crate::settings: pub const PREVIEW_SERVICES: &[&str]
 crate::spam: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Filter
 crate::spam: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)] pub struct Filter :: pub ham: u64
@@ -630,6 +663,8 @@ crate::spam: impl Filter :: pub fn decode(b: &[u8]) -> Filter
 crate::spam: impl Filter :: pub fn encode(&self) -> Vec<u8>
 crate::spam: impl Filter :: pub fn is_spam(&self, text: &str) -> bool
 crate::spam: impl Filter :: pub fn merge(&mut self, other: &Filter)
+crate::spam: impl Filter :: pub fn merge3(base: Option<&Filter>, a: &Filter, b: &Filter) -> Filter
+crate::spam: impl Filter :: pub fn read(b: &[u8]) -> Option<Filter>
 crate::spam: impl Filter :: pub fn retrain(&mut self, text: &str, now_spam: bool)
 crate::spam: impl Filter :: pub fn score(&self, text: &str) -> Option<f64>
 crate::spam: impl Filter :: pub fn train(&mut self, text: &str, spam: bool)
