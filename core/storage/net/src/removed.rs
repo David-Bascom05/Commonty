@@ -1137,6 +1137,22 @@ mod tests {
         let quiet = tempfile::tempdir().unwrap();
         start_in(quiet.path()).heard_now(head.at + 500 * HOUR, Some((head.count, hash)));
         assert!(served(&start_in(quiet.path()), 500.5) && served(&start_in(quiet.path()), 523.9) && !served(&start_in(quiet.path()), 524.1));
+        // a clock far ahead for once, with the service there or away, then
+        // right again: refused, and from the next answer a full day again
+        for there in [true, false] {
+            let fast = tempfile::tempdir().unwrap();
+            let l = start_in(fast.path());
+            l.heard_now(head.at, Some((head.count, hash)));
+            if there {
+                l.heard_now(head.at + 90_000 * HOUR, Some((head.count, hash)));
+            } else {
+                assert!(!served(&l, 90_000.0));
+            }
+            assert!(!served(&l, 1.0) && !served(&start_in(fast.path()), 1.0));
+            let l = start_in(fast.path());
+            l.heard_now(head.at + HOUR, Some((head.count, hash)));
+            assert!(served(&l, 2.0) && served(&start_in(fast.path()), 24.9) && !served(&start_in(fast.path()), 25.1));
+        }
         // a copy that lacks what the service had said then is as old as it says
         for (count, hash) in [(head.count + 1, hash), (head.count, [9; 32])] {
             let behind = tempfile::tempdir().unwrap();
