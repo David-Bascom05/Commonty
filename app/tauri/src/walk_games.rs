@@ -281,8 +281,14 @@ impl Source for Stand {
         Err("the walk reaches no mod source".into())
     }
 
-    fn dir(&self) -> Option<PathBuf> {
-        None
+    fn kept(&self) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+
+    fn keep(&self, _: &[u8]) {}
+
+    fn here(&self) -> Option<u64> {
+        Some(0)
     }
 
     fn store_read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {

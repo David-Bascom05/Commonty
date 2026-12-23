@@ -1,0 +1,72 @@
+# One line per published id: kind id | sentence | sentence ...
+# kinds: go (place), run (routine), do (action; ` => a;b` gives the arguments), hand (app).
+# At least five sentences per id (W3's `check`). Written the way people talk.
+
+go passwords.browse | open my passwords | take me to the vault | where are my logins | show me my password vault | go to passwords
+go passwords.trash | restore a deleted password | where do deleted passwords go | open the password trash | I deleted a login by mistake | show my password bin
+go passwords.generator | make me a strong password | I want a passphrase | open the password generator | generate a random password | I need a new username and password
+go passwords.sends | send someone a secret that expires | open bitwarden sends | share a password that disappears | where are my sends | make a send for a file
+go passwords.emergency | set up emergency access | who can get into my vault if I cannot | add a trusted emergency contact | open emergency access | I want someone to inherit my passwords
+go passwords.import-export | import from lastpass | export my vault | move my passwords from another manager | bring in my chrome passwords | get a backup copy of my passwords
+go passwords.settings | how long does the vault stay unlocked | open password settings | change the vault timeout | turn off website icons | go to settings for passwords
+go passwords.bitwarden-apps | what is the address for the bitwarden app | where is the server address for bitwarden | show me the bitwarden apps page | I need the url for the bitwarden extension | does this device trust the certificate
+run passwords.connect-bitwarden-app | connect the bitwarden browser extension | how do I use my passwords in chrome | set up the bitwarden app on my phone | point bitwarden at commonty | walk me through connecting bitwarden
+run passwords.tour | show me around passwords | give me a tour of the vault | how does the passwords app work | walk me through passwords | what can I do in passwords
+hand passwords | is my password strong enough | which of my logins are reused | do I have a password for netflix | what is my wifi password | tell me which accounts are weak
+
+go music.home | open music | take me to the music app | go to music home | show my music | back to music
+go music.library | show me my albums | open my music library | where is my collection | browse my music | show everything I own in music
+go music.artists | list every artist | show me all the bands | open artists | who are the singers in my library | browse by artist
+go music.songs | show all my songs | list every track | open the songs list | I want to see all songs | show my tracks as a list
+go music.genres | browse by genre | show me the genres | open music genres | sort my music by style | what genres do I have
+go music.playlists | go to my playlists | open playlists | show my mixes | where are my playlists | list my imported playlists
+go music.podcasts | my podcast episodes | open podcasts | show new episodes | go to my shows | what podcasts am I following
+go music.radio | internet radio | open the radio | show radio stations | I want to listen to the radio | go to stations
+go music.discover | help me find new music | open discover | show me something new to listen to | browse catalogues | where can I discover music
+go music.import | add my mp3s | open music import | upload songs | bring in music files | import a folder of music
+go music.now-playing | show the lyrics | what is in my queue | open now playing | show the song that is playing | which speakers are on
+go music.settings | music settings | change the music quality | open the subsonic settings | where do I set music downloads | go to settings for music
+run music.import-tour | how do I add my mp3s | show me how to import music | walk me through bringing in my music | how do I get my old music in | tour of importing music
+run music.cast-tour | play this on the kitchen speaker | how do I cast music | show me how to pick a speaker | send the music to another room | walk me through speakers
+run music.subsonic-setup | connect a subsonic app | use another music app with my library | how do I turn on subsonic | set up symfonium with commonty | walk me through the subsonic server
+do music.play | play the white album => album:The White Album | put on the white album => album:The White Album | I want to hear the white album => album:The White Album | play the white album please => album:The White Album | queue up abbey road and play it => album:Abbey Road
+do music.play-playlist | play my running playlist => playlist:Running | start the running playlist => playlist:Running | put on my running mix => playlist:Running | I want to hear my running playlist => playlist:Running | shuffle my running songs => playlist:Running
+do music.pause | pause the music | pause | stop the music for a second | hold the music | pause what is playing
+do music.resume | carry on playing | resume the music | keep playing | unpause | continue the song
+do music.next | skip this song | next song | play the next track | skip | go to the next one
+do music.previous | go back a song | previous song | play the last one again | back a track | go to the previous track
+do music.queue-add | add this album to the queue => album:Abbey Road | queue this album => album:Abbey Road | play this album next => album:Abbey Road | put abbey road in my queue => album:Abbey Road | add the selected album to the end of the queue => album:Abbey Road
+do music.volume | turn the volume down to 20 => 20 | set the volume to 50 => 50 | make it louder, 80 => 80 | volume to 10 => 10 | put the volume at 35 => 35
+hand music | who played drums on this album | what is this song about | recommend something like this | when was this band formed | tell me about this artist
+
+go dictation.home | open dictation | start the dictation app | go to speech to text | open the microphone page | take me to dictation
+go dictation.library | find my old transcripts | open my dictation library | where are my saved dictations | show my history of dictations | search my transcripts
+go dictation.meetings | where are my meeting notes | open meeting notes | show my recorded meetings | go to meeting transcripts | find the notes from my last meeting
+go dictation.settings | dictation settings | open the dictation hotkey settings | change how dictation behaves | go to dictation preferences | where do I set the history period
+go dictation.languages | dictate in chinese | change the dictation language | set dictation to spanish | which languages can dictation hear | open dictation languages
+go dictation.vocabulary | teach it a new word | add a name to dictation | fix a word dictation gets wrong | open the dictation vocabulary | add my custom words
+go dictation.models | download a speech model | which speech models are installed | remove a dictation model | open the dictation models page | how big are the speech models
+go dictation.helper | let my laptop do the recognition | open the dictation helper switch | use another device for speech | offload dictation to my computer | where do I let my devices help
+run dictation.set-hotkey | change the dictation shortcut | set the dictation hotkey | which key starts dictation | how do I bind a key for dictation | walk me through the dictation shortcut
+run dictation.get-model | download whisper | how do I get a speech model | walk me through installing a dictation model | I need the offline speech model | show me where to download a model
+run dictation.use-helper | my phone is too slow at dictating | how do I use my computer to help my phone dictate | walk me through the dictation helper | make dictation faster on my phone | set up a helper device for speech
+do dictation.start | start dictating | begin dictation | start listening | take dictation | I want to speak now
+do dictation.stop | stop listening | stop dictating | end the dictation | that is enough, stop | finish dictation
+hand dictation | summarise my last meeting | what did we decide in standup | write up my meeting notes | translate my last dictation | find where I mentioned the budget
+
+go ai.chats | show my past chats | open my conversations | where are my recent chats | list my chats | go to ai chats
+go ai.new-chat | start a new chat | open a blank chat | I want to talk to the ai | new conversation | begin a fresh chat
+go ai.connectors | which of my apps can the ai read | open connectors | what data can the ai see | change what the ai can access | go to the connectors page
+go ai.models | what models do I have | show the ai models | which model runs on my laptop | open the models page | list my local models
+go ai.providers | add an api key | open ai providers | where do I put my openai key | show the providers I added | go to providers
+go ai.rules | what is the ai allowed to do | show the ai rules | open the ai limits page | where are the allow and deny rules | what may the ai change
+go ai.routes | where does the ai run | open ai routes | which devices may run my ai | choose where ai jobs go | show the places the ai can run
+go ai.agent | show my agent sessions | open the agent | where are my coding sessions | go to agent | list running agents
+go ai.allowance | how much ai have I used | show my ai allowance | what credits do I have | how many tokens are left | open usage
+go ai.monty-memory | what do you remember about me | show your memory | what notes do you keep | open monty's memory | what have you stored about me
+run ai.add-provider-tour | I want to use my openai key | how do I add my own api key | walk me through adding a provider | set up claude with my key | connect an outside ai provider
+run ai.keep-private | stop the ai leaving my devices | keep ai on my own devices | make ai only run locally | how do I stop my data going to a box | walk me through private ai
+run ai.memory-tour | turn off your memory | how do I stop you remembering things | show me how to clear memory | where do I switch memory off | walk me through your memory settings
+do ai.start-chat | start a chat about my holiday plans => my holiday plans | open a new chat about dinner ideas => dinner ideas | begin a chat about my resume => my resume | new chat: help me plan a birthday => help me plan a birthday | chat with the ai about exercise => exercise
+do ai.open-chat | open my chat about taxes => chat:Taxes | go back to the taxes chat => chat:Taxes | continue the chat on taxes => chat:Taxes | show me the taxes conversation => chat:Taxes | reopen the chat called taxes => chat:Taxes
+hand ai | why is the sky blue | write me a poem | explain how rust lifetimes work | what is the capital of peru | help me write an email to my landlord

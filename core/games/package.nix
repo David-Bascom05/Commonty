@@ -23,9 +23,9 @@ let
   members =
     lib.getAttrs [ "commonty-games-core" "commonty-games-mods" "commonty-games-runner" ]
       (rust.workspace {
-        commonty-games-core = crate ./core [ ];
+        commonty-games-core = crate ./core [ ./core/tests ];
         commonty-games-mods = crate ./mods [ ./mods/tests ];
-        commonty-games-runner = crate ./runner [ ];
+        commonty-games-runner = crate ./runner [ ./runner/tests ];
       }).workspaceMembers;
 in
 if runTests then

@@ -81,7 +81,7 @@ let
       export PATH=/tmp/usrmerge:$PATH
     '';
   };
-  root = vm.runInLinuxImage (pkgs.stdenv.mkDerivation {
+  root = vm.runInLinuxImage (pkgs.stdenv.mkDerivation ({
     name = "ubuntu-slim-root";
     diskImage = disk;
     diskImageFormat = "qcow2";
@@ -137,7 +137,19 @@ let
         -all-time 0 -mkfs-time 0 -no-exports -no-xattrs \
         -e nix proc sys dev tmp build run
     '';
-  });
+  }
+  # the build VM has one CPU unless asked: mksquashfs then compresses the root
+  # on one. A VM test's build asks (core/test-build); what a box builds is as
+  # it was
+  // lib.optionalAttrs (pkgs ? commontyTestBuild) { enableParallelBuilding = true; }));
+  # GitHub's ubuntu-24.04 carries an NDK, which workflows that say
+  # runs-on: ubuntu-24.04 read at ANDROID_NDK_LATEST_HOME; the version the
+  # app is built with (app/android.nix)
+  ndkVersion = "28.2.13676358";
+  ndk = "${(pkgs.androidenv.composeAndroidPackages {
+    includeNDK = true;
+    ndkVersions = [ ndkVersion ];
+  }).androidsdk}/libexec/android-sdk/ndk/${ndkVersion}";
   # the engine, inside the Ubuntu root: the store, the executor's files and
   # the job's directory bound in at the same paths
   enter = pkgs.writeShellScript "ubuntu-enter" ''
@@ -146,7 +158,7 @@ let
       r=/ubuntu
       b() { [ -e "$1" ] || return 0; mkdir -p "$r$1"; ${pkgs.util-linux}/bin/mount --rbind "$1" "$r$1"; }
       # /etc/commonty-ci links into /etc/static
-      for d in /nix /proc /sys /dev /etc/static /etc/commonty-ci /var/lib/commonty-ci; do b "$d"; done
+      for d in /nix /proc /sys /dev /etc/static /etc/nix /etc/commonty-ci /var/lib/commonty-ci /var/cache/commonty; do b "$d"; done
       mkdir -p "$r/tmp" "$r/run"
       ${pkgs.util-linux}/bin/mount -t tmpfs -o mode=1777 tmpfs "$r/tmp"
       ${pkgs.util-linux}/bin/mount -t tmpfs tmpfs "$r/run"
@@ -173,9 +185,13 @@ in
       mount -t overlay overlay -o lowerdir=/run/ubuntu-lower,upperdir=/var/lib/ubuntu/upper,workdir=/var/lib/ubuntu/work /ubuntu
     '';
   };
+  # the SDK is unfree, as in images/android.nix
+  nixpkgs.config.allowUnfree = true;
+  nixpkgs.config.android_sdk.accept_license = true;
   commonty.ciGuest = {
+    env = { ANDROID_NDK_HOME = ndk; ANDROID_NDK_ROOT = ndk; ANDROID_NDK_LATEST_HOME = ndk; };
     wrapEngine = enter;
     pathFirst = [ "/usr/local/sbin" "/usr/local/bin" "/usr/sbin" "/usr/bin" "/sbin" "/bin" ];
   };
-  system.extraDependencies = [ root ];
+  system.extraDependencies = [ root ndk ];
 }

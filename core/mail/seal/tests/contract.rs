@@ -196,3 +196,14 @@ fn hex_is_lowercase_and_round_trips() {
     assert!(unhex("abc").is_none());
     assert!(unhex("zz").is_none());
 }
+
+#[test]
+fn a_merged_inbox_holds_every_message_of_both_sides() {
+    use commonty_mail::index::Index;
+    let side = |id: &str| {
+        Index::decode(format!(r#"{{"entries":[{{"id":"{id}","received":1,"from":"a","to":"b","subject":"s","date":"d","size":1,"checks":{},"member":false}}]}}"#, serde_json::to_string(&commonty_mail::summary::Checks::default()).unwrap()).as_bytes()).unwrap()
+    };
+    let merged = Index::merge3(None, &side("1"), &side("2"));
+    assert_eq!(merged.entries.len(), 2);
+    assert_eq!(merged, Index::merge3(None, &side("2"), &side("1")));
+}

@@ -120,6 +120,32 @@ pub fn decode_header(value: &str) -> String {
         .unwrap_or_else(|| value.to_string())
 }
 
+/// What a message says about itself, for an inbox entry rebuilt from it
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Headers {
+    pub from: String,
+    pub from_address: String,
+    pub to: String,
+    pub subject: String,
+    pub date: String,
+}
+
+pub fn headers(raw: &[u8]) -> Headers {
+    let Some(m) = parse(raw) else { return Headers::default() };
+    let line = |s: &str| plain(s).trim().to_string();
+    let address = |a: Option<&Address>| line(a.and_then(Address::first).and_then(|a| a.address()).unwrap_or_default()).to_lowercase();
+    let from_address = address(m.from());
+    let name = m.from().and_then(Address::first).and_then(|a| a.name()).map(line).unwrap_or_default();
+    let from = if name.is_empty() { from_address.clone() } else { format!("{name} <{from_address}>") };
+    Headers {
+        from,
+        from_address,
+        to: address(m.to()),
+        subject: line(m.subject().unwrap_or_default()),
+        date: m.date().map(|d| d.to_rfc822()).unwrap_or_default(),
+    }
+}
+
 /// The display name of a From header, decoded; empty when it has none
 pub fn display_name(from: &str) -> String {
     let raw = format!("From: {}\r\n\r\n", from.replace(['\r', '\n'], " "));

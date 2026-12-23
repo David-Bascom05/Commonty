@@ -7,6 +7,19 @@ use crate::member::hex;
 use crate::open::{Opened, Origin};
 use crate::summary::Checks;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+// one field: the side that changed it from `base`; joined when both did, or
+// when there is no base
+fn pick<T: Copy + PartialEq>(base: Option<T>, a: T, b: T, join: impl Fn(T, T) -> T) -> T {
+    if a == b || base == Some(b) {
+        a
+    } else if base == Some(a) {
+        b
+    } else {
+        join(a, b)
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -98,6 +111,31 @@ impl Entry {
         }
     }
 
+    // one message's entry on two sides
+    fn merge(base: Option<&Entry>, a: Entry, b: Entry) -> Entry {
+        // what the message is does not change; where two entries differ in
+        // it, one vouched for wins over one rebuilt from the message alone
+        let identity = |e: &Entry| {
+            let mut e = e.clone();
+            (e.read, e.spam, e.labels, e.attachments) = (false, None, vec![], 0);
+            (e.unverified, serde_json::to_vec(&e).unwrap_or_default())
+        };
+        let mut out = if identity(&a) <= identity(&b) { a.clone() } else { b.clone() };
+        out.read = pick(base.map(|e| e.read), a.read, b.read, |x, y| x || y);
+        // None < spam < not spam
+        let rank = |s: Option<bool>| s.map_or(0, |spam| if spam { 1 } else { 2 });
+        out.spam = pick(base.map(|e| e.spam), a.spam, b.spam, |x, y| if rank(x) >= rank(y) { x } else { y });
+        out.attachments = a.attachments.max(b.attachments);
+        out.labels = a.labels.iter().chain(&b.labels).cloned().collect();
+        out.labels.sort();
+        out.labels.dedup();
+        out.labels.retain(|l| {
+            let had = base.map(|e| e.labels.contains(l));
+            pick(had, a.labels.contains(l), b.labels.contains(l), |x, y| x || y)
+        });
+        out
+    }
+
     fn matches(&self, f: &Filter) -> bool {
         let text = |t: &str| {
             let t = t.to_lowercase();
@@ -145,27 +183,38 @@ impl Index {
             .count()
     }
 
-    // Two devices' indexes, merged: every message either saw, read if read on
-    // either, the latest spam mark and labels of either (both kept)
+    // Two devices' indexes, merged, when what they were made from is not
+    // known: every message either saw, read if read on either, "not spam"
+    // over "spam", the labels of both
     pub fn merge(&mut self, other: &Index) {
-        for e in &other.entries {
-            match self.get_mut(&e.id) {
-                Some(mine) => {
-                    mine.read |= e.read;
-                    if mine.spam.is_none() {
-                        mine.spam = e.spam;
-                    }
-                    for l in &e.labels {
-                        if !mine.labels.contains(l) {
-                            mine.labels.push(l.clone());
-                        }
-                    }
-                }
-                None => {
-                    self.add(e.clone());
-                }
-            }
+        *self = Index::merge3(None, self, other);
+    }
+
+    // Two sides made from `base`, merged: a field one side changed is taken,
+    // so a mark taken off stays off; one both changed is joined as above.
+    // The same either way round, and merging a result with its sides again
+    // changes nothing. A message is never dropped for being missing from a
+    // side: no release can delete an entry, and a list that lost some was a
+    // list not read
+    pub fn merge3(base: Option<&Index>, a: &Index, b: &Index) -> Index {
+        let by_id = |i: &Index| -> HashMap<String, Entry> {
+            i.entries.iter().map(|e| (e.id.clone(), e.clone())).collect()
+        };
+        let was = base.map(by_id).unwrap_or_default();
+        let mut all = by_id(a);
+        for (id, theirs) in by_id(b) {
+            match all.remove(&id) {
+                Some(mine) => all.insert(id.clone(), Entry::merge(was.get(&id), mine, theirs)),
+                None => all.insert(id, theirs),
+            };
         }
+        let mut entries: Vec<Entry> = all.into_values().collect();
+        for e in &mut entries {
+            e.labels.sort();
+            e.labels.dedup();
+        }
+        entries.sort_by(|x, y| (y.received, &y.id).cmp(&(x.received, &x.id)));
+        Index { entries }
     }
 
     pub fn encode(&self) -> Vec<u8> {

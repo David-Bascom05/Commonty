@@ -1,0 +1,636 @@
+//! `--door-test`: what a locked app answers (docs/design/testing/device-core.md,
+//! promise 1). The real page, isolation frame, capabilities, commands and
+//! device, under Xvfb only (headless.rs), on a device of its own that holds
+//! one marked file and reaches no network. Every call in the table is made
+//! before any unlock and again after a lock:
+//!
+//! - a call not listed in OPEN is refused;
+//! - no answer to a locked app, and no refusal, carries the marker;
+//! - every call is one the app knows (a stale row or a page sending a shape
+//!   the app does not take fails);
+//! - every call answers within CALL_MOST.
+//!
+//! Between the two, the device is unlocked with its PIN and the marker is
+//! read back, so the two locked rounds cannot pass on an empty device.
+#[allow(unused_imports)]
+use crate::services::prelude::*;
+use commonty_app_device::device::Device;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
+use tauri::Manager;
+
+static ON: AtomicBool = AtomicBool::new(false);
+static LOADED: AtomicBool = AtomicBool::new(false);
+/// The page's reports: a call's number, whether it was answered, and what with
+type Said = (u64, bool, String);
+static SAID: (Mutex<Vec<Said>>, Condvar) = (Mutex::new(Vec::new()), Condvar::new());
+
+const PIN: &str = "654321";
+/// In a file's name and in its contents
+const MARKER: &str = "door-marker-9c41";
+const CALL_MOST: Duration = Duration::from_secs(10);
+
+pub fn on() -> bool {
+    ON.load(Ordering::SeqCst)
+}
+
+pub fn seen_status() {
+    LOADED.store(true, Ordering::SeqCst);
+}
+
+pub fn start() {
+    if !std::env::args().any(|a| a == "--door-test") {
+        return;
+    }
+    ON.store(true, Ordering::SeqCst);
+    commonty_git::local_only();
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(90));
+        eprintln!("door test: no verdict within ninety seconds");
+        crate::testexit::end(1);
+    });
+}
+
+fn fail(why: String) -> ! {
+    eprintln!("door test: FAILED: {why}");
+    crate::testexit::end(1);
+}
+
+/// A device set up before per-device keys (as agenttest's), with the marked
+/// file in its storage, whose services are a port nothing listens on
+pub fn device(dir: &Path) -> Device {
+    use commonty_storage::client::Client;
+    use commonty_storage::keys::Keys;
+    let storage = dir.join(commonty_app_device::device::STORAGE);
+    let keys = Keys::generate().unwrap_or_else(|e| fail(format!("keys: {e}")));
+    let mut c = Client::create(&storage, "laptop", keys.clone()).unwrap_or_else(|e| fail(format!("storage: {e}")));
+    for (i, b) in ["box1", "box2"].iter().enumerate() {
+        c.add_box(&dir.join(b), &format!("r{i}"), &format!("h{i}"), b).unwrap_or_else(|e| fail(format!("a box: {e}")));
+    }
+    c.put(&format!("{MARKER}.txt"), MARKER.as_bytes()).unwrap_or_else(|e| fail(format!("the marked file: {e}")));
+    c.save().unwrap_or_else(|e| fail(format!("storage: {e}")));
+    drop(c);
+    for f in ["recovery-pending", "account", "ring", "device-key", "inbox-key"] {
+        let _ = std::fs::remove_file(storage.join(f));
+    }
+    std::fs::write(storage.join("key"), keys.master()).unwrap_or_else(|e| fail(e.to_string()));
+    let bound = commonty_app_device::signin::Bound { username: "ann".into(), account: "5a".repeat(32), joining: false, guest: false };
+    commonty_app_device::signin::write_bound(dir, &bound).unwrap_or_else(|e| fail(e));
+    let nowhere = "http://127.0.0.1:9";
+    let cfg = || commonty_app_device::signin::Config {
+        transport: std::sync::Arc::new(commonty_accounts::transport::Http::new(nowhere)),
+        owner: Some([7; 32]),
+        admins: Vec::new(),
+        boxes: Vec::new(),
+        mail_url: None,
+        mail_keys: Vec::new(),
+        names_key: None,
+        users_url: None,
+        storage_url: None,
+        storage_key: None,
+        transport_relays: Vec::new(),
+        domain: "commonty.org".into(),
+    };
+    let open = || Device::with_parts(dir, Box::new(commonty_app_keystore::FileStore::new(dir.join("keys"))), cfg(), None, None);
+    // the first unlock of such a device makes its key under the PIN given
+    let first = open();
+    first.unlock_now(Some(PIN), &|_| Ok(())).unwrap_or_else(|e| fail(format!("the first unlock: {e}")));
+    first.lock(commonty_app_core::lock::Why::Asked);
+    drop(first);
+    open()
+}
+
+/// The page's report of a call, through `set_setting`
+pub fn said(name: &str, value: &Value) -> bool {
+    if !on() || name != "door-test" {
+        return false;
+    }
+    let answer = (value["n"].as_u64().unwrap_or(0), value["ok"] == true, value["text"].as_str().unwrap_or_default().to_string());
+    SAID.0.lock().unwrap_or_else(|e| e.into_inner()).push(answer);
+    SAID.1.notify_all();
+    true
+}
+
+fn parsed(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|e| fail(format!("a row: {text}: {e}")))
+}
+
+/// Each call the window can make, as the page makes it: the command and its
+/// arguments. A new command, or a new action of one, needs a row (the tests
+/// below)
+pub fn calls() -> Vec<(&'static str, Value)> {
+    let key = "ab".repeat(32);
+    let id = "cd".repeat(16);
+    let pin = "000000";
+    let mut all = vec![
+        ("status", json!({})),
+        ("list_things", json!({})),
+        ("list_things", json!({ "space": "" })),
+        ("open_thing", json!({ "name": format!("{MARKER}.txt"), "namespace": null })),
+        ("unlock", json!({ "pin": pin })),
+        ("lock", json!({})),
+        ("activity", json!({})),
+        ("set_setting", json!({ "name": "idleMinutes", "value": 30 })),
+        ("my_boxes", json!({})),
+        ("rename_box", json!({ "id": key, "name": "x" })),
+        ("remove_box", json!({ "id": key })),
+        ("add_box", json!({ "id": "home" })),
+        ("storage_usage", json!({})),
+        ("try_now", json!({})),
+        ("change_pin", json!({ "pin": pin, "newPin": "111111" })),
+        ("scan_code", json!({})),
+        ("opened_code", json!({})),
+    ];
+    let ways = [
+        json!({ "way": "hold", "invite": "AB-CD", "name": "ann" }),
+        json!({ "way": "prepare" }),
+        json!({ "way": "create", "pin": pin, "check": "a b" }),
+        json!({ "way": "guest", "display": "ann", "pin": pin }),
+        json!({ "way": "join", "name": "ann", "pin": pin }),
+        json!({ "way": "poll", "pin": pin }),
+        json!({ "way": "recovery", "name": "ann", "key": "x", "pin": pin }),
+        json!({ "way": "securityKey", "name": "ann", "pin": pin, "keyPin": null }),
+        json!({ "way": "nativePasskey", "name": "ann", "pin": pin }),
+        json!({ "way": "password", "name": "ann", "password": "x", "pin": pin }),
+        json!({ "way": "add", "code": null, "pin": pin }),
+        json!({ "way": "stop" }),
+    ];
+    all.extend(ways.into_iter().map(|way| ("sign_in", json!({ "way": way }))));
+    let manage = [
+        json!({ "do": "approve", "code": "x" }),
+        json!({ "do": "offer" }),
+        json!({ "do": "read", "code": "x" }),
+        json!({ "do": "watch" }),
+        json!({ "do": "allow" }),
+        json!({ "do": "deny" }),
+        json!({ "do": "revoke", "key": key, "pin": pin }),
+        json!({ "do": "addSecurityKey", "pin": pin, "keyPin": null }),
+        json!({ "do": "addPasskey", "pin": pin }),
+        json!({ "do": "setPassword", "password": "long enough a password", "pin": pin }),
+        json!({ "do": "newRecovery", "key": "x", "pin": pin }),
+        json!({ "do": "replaceRecovery", "check": "x" }),
+        json!({ "do": "checkRecovery", "key": "x" }),
+        json!({ "do": "askRecovery", "pin": pin }),
+        json!({ "do": "confirmAskRecovery", "check": "x" }),
+        json!({ "do": "cancelAskRecovery", "pin": pin }),
+        json!({ "do": "finishAskRecovery", "key": "x", "pin": pin }),
+        json!({ "do": "finishRecovery", "old": "x", "new": "y", "pin": pin }),
+        json!({ "do": "decideRemoval", "key": key, "recovery": "x", "remove": true, "pin": pin }),
+        json!({ "do": "renewWithRecovery", "recovery": "x", "pin": pin }),
+        json!({ "do": "disputeRemoval", "key": key, "pin": pin }),
+        json!({ "do": "closeAccount", "recovery": "x", "pin": pin }),
+        json!({ "do": "restoreAccount", "pin": pin }),
+        json!({ "do": "exportAll", "pin": pin }),
+    ];
+    all.extend(manage.into_iter().map(|a| ("manage", json!({ "action": a }))));
+    let mail = [
+        json!({ "do": "list", "filter": { "unread": true } }),
+        json!({ "do": "takeIn" }),
+        json!({ "do": "open", "id": id }),
+        json!({ "do": "mark", "id": id, "read": true, "spam": null }),
+        json!({ "do": "label", "id": id, "label": "x", "on": true }),
+        json!({ "do": "send", "to": "bo", "subject": "x", "body": "x" }),
+        json!({ "do": "attach" }),
+        json!({ "do": "unattach", "index": 0 }),
+        json!({ "do": "save", "id": id, "index": 0 }),
+        json!({ "do": "openLink", "id": id, "index": 0 }),
+        json!({ "do": "aliases" }),
+        json!({ "do": "makeAlias", "name": "shop.k7d2" }),
+        json!({ "do": "switchAlias", "name": "shop.k7d2", "on": false }),
+    ];
+    all.extend(mail.into_iter().map(|a| ("mail", json!({ "action": a }))));
+    let admin = [
+        json!({ "do": "members" }),
+        json!({ "do": "invites" }),
+        json!({ "do": "invite", "email": "a@example.com" }),
+        json!({ "do": "cancelInvite", "key": key }),
+        json!({ "do": "makeAdmin", "key": key }),
+        json!({ "do": "makeMember", "key": key }),
+        json!({ "do": "remove", "key": key }),
+        json!({ "do": "extendExport", "key": key, "deadline": 1 }),
+        json!({ "do": "removeDeclared", "key": key }),
+    ];
+    all.extend(admin.into_iter().map(|a| ("admin", json!({ "action": a }))));
+    let agent = [
+        json!({ "do": "state" }),
+        json!({ "do": "turnOn" }),
+        json!({ "do": "turnOff" }),
+        json!({ "do": "answer", "id": 1, "allow": true }),
+        json!({ "do": "service", "name": "git", "on": true }),
+        json!({ "do": "level", "key": "ab".repeat(16), "service": "git", "level": "all" }),
+        json!({ "do": "stop", "key": "ab".repeat(16) }),
+    ];
+    all.extend(agent.into_iter().map(|a| ("agent", json!({ "action": a }))));
+    // these take their arguments by name and pass over the rest: each row
+    // gets every one, well formed, so a refusal is for the lock, not the row
+    let fields = concat!(
+        r#"{"server":"s","invited":[],"managers":[],"name":"shop.internal","port":80,"local":40000,"on":true,"#,
+        r#""code":"K7D2P","change":"x","repo":"me/x","branch":"main","workflow":"ci","job":"x","app":"games","ids":[],"keys":["mail"],"#,
+        r#""game":"x","settings":{},"placement":"mine","text":"x","q":"x","after":0,"line":"x","image":"nixos","cores":2,"memory":4,"disk":32,"#,
+        r#""where":"mine","what":"folders","view":"timeline","month":202512,"dpr":1,"fit":"800x600","px":16,"x":0,"y":0,"at":0,"#,
+        r#""rung":"view","days":30,"source":"takeout","show":false,"folder":false,"to":"y","answer":"x","url":"https://example.invalid/","#,
+        r#""pin":"654321","token":"x","file":"","session":"x","grantee":"bo","waitDays":7,"item":{"type":1,"name":"x"},"data":"","#,
+        r#""section":"private","page":"x","block":"x","row":"x","column":"x","value":"x","title":"x","icon":"x","type":"text","prop":"x"}"#,
+    );
+    let mut fields: Value = serde_json::from_str(fields).unwrap_or_else(|e| fail(format!("the rows' fields: {e}")));
+    for (name, value) in [("id", &id), ("key", &key), ("who", &key), ("album", &id), ("person", &key), ("org", &id)] {
+        fields[name] = json!(value);
+    }
+    let by_do: &[(&str, &[&str])] = &[
+        ("pages", &[
+            "open", "read", "add_page", "edit", "export", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
+            "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page",
+            "delete_page", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
+            "add_block", "split", "merge", "delete_block", "add_row", "delete_row", "set_cell", "add_column", "set_column", "remove_column",
+        ]),
+        ("passwords", &[
+            "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
+            "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
+            "attachmentAdd", "attachmentGet", "attachmentDelete", "sends", "sendSave", "sendDelete", "emergency", "emergencyGrant",
+            "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder",
+        ]),
+        ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
+        ("apps", &["read", "set", "order", "stop"]),
+        ("crash", &["next", "send", "discard", "always"]),
+        ("network", &["status", "forward", "unforward", "system", "invites"]),
+        ("computers", &["list", "known", "create", "now", "terminal", "start", "stop", "restart", "rebuild", "restore", "delete", "purge"]),
+        ("games", &["servers", "server", "create", "configure", "console", "command", "say", "modSearch", "modInstall", "backupNow", "rollBack", "download", "start", "stop", "delete", "purge", "revoke", "ban", "kick", "modRemove", "modSwitch"]),
+        ("guests", &["list", "create", "revoke", "chipIn", "takeBack", "join", "leave"]),
+        ("photos", &[
+            "session", "open", "month", "ahead", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
+            "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "caption", "edit", "trashDays", "emptyTrash", "albums",
+            "albumNew", "albumAdd", "albumRemove", "albumDelete", "backupView", "backupRemove", "backupAdd", "backupNow", "importState",
+            "importClear", "importPick", "importStart", "sharedList", "sharedOpen", "sharedRefresh", "sharedSync", "sharedNew",
+            "sharedAdd", "sharedRemove", "sharedMembers", "sharedInvite", "sharedUninvite",
+        ]),
+        ("movies", &[
+            "open", "refresh", "warm", "lookup", "download", "importPick", "importDropped", "importRun", "convert", "convertStop",
+            "castFind", "castStart", "castState", "castStop", "castAbort", "castControl", "castForget", "subtitle", "setUp", "title", "downloads", "downloadRemove", "prefs", "place", "rate",
+            "list", "trash", "restore", "rename", "still",
+        ]),
+    ];
+    for (command, dos) in by_do {
+        for d in *dos {
+            let mut action = fields.clone();
+            action["do"] = json!(d);
+            all.push((command, json!({ "action": action })));
+        }
+    }
+    // Monty's are typed: each with its own fields
+    let face = r#"{"do":"face","visible":true,"idle_s":0,"panel_open":false,"point_running":false,"modal":false,"form_focus":false,"other_app_front":false,"reduced_motion":false,"minute":0,"month":1,"dom":1,"day":0}"#;
+    let monty = [
+        r#"{"do":"send","text":"x"}"#, r#"{"do":"press","id":1}"#, r#"{"do":"answer","ask_id":1,"choice":"x"}"#, r#"{"do":"close"}"#,
+        r#"{"do":"memory_list"}"#, r#"{"do":"memory_edit","id":"1","text":"x"}"#, r#"{"do":"memory_delete","id":"1"}"#,
+        r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, face,
+    ];
+    all.extend(monty.iter().map(|a| ("monty", json!({ "action": parsed(a) }))));
+    // Git's and organisations' actions are typed: exactly their fields,
+    // grouped by shape, every value one the window's edge takes
+    let repo = |d: &str, more: &str| format!(r#"{{"do":"{d}","repo":"x"{more}}}"#);
+    let mut git: Vec<String> = ["repos", "library", "libraryPicker"].iter().map(|d| format!(r#"{{"do":"{d}"}}"#)).collect();
+    git.extend(
+        ["repo", "refresh", "branches", "tags", "tree", "readme", "commits", "last", "paths", "describe", "create", "delete", "runs", "releases", "releaseNew", "packages", "images", "caches", "cacheDelete", "actions", "actionUpdates", "issues"]
+            .iter()
+            .map(|d| repo(d, if *d == "releaseNew" { r#","tag":"v1""# } else { "" })),
+    );
+    let commit = "1".repeat(40);
+    git.extend([
+        repo("blob", r#","path":"a""#),
+        repo("commit", &format!(r#","id":"{commit}""#)),
+        repo("visibility", r#","public":true"#),
+        repo("rename", r#","to":"y""#),
+        repo("newBranch", r#","name":"b","from":"main""#),
+        repo("deleteBranch", r#","name":"b""#),
+        repo("runDelete", r#","run":"a1""#),
+        repo("runSave", r#","run":"a1","name":"a""#),
+        repo("releaseDelete", r#","tag":"v1""#),
+        repo("releaseSave", r#","tag":"v1","name":"a""#),
+        repo("libraryAdd", r#","path":"a","ref":"main","visibility":"me""#),
+        repo("packageDelete", r#","kind":"npm","name":"a","version":"1""#),
+        repo("packageSave", r#","kind":"npm","name":"a","version":"1","file":"a.tgz""#),
+        repo("actionUpdate", &format!(r#","uses":"a/b@v1","to":"{commit}""#)),
+        repo("actionAdd", r#","uses":"a/b@v1""#),
+        repo("issue", r#","number":1"#),
+        repo("newIssue", r#","title":"t""#),
+        repo("newPull", r#","title":"t","base":"main","head":"b""#),
+        repo("newForkPull", r#","title":"t","base":"main","head":"b""#),
+        repo("comment", r#","number":1,"text":"t""#),
+        repo("setIssue", r#","number":1,"field":"state","value":"closed""#),
+        repo("review", r#","number":1,"verdict":"approve""#),
+        repo("merge", r#","number":1,"method":"merge""#),
+        repo("revise", r#","number":1"#),
+        repo("watch", ""),
+        repo("fork", r#","owner":"bo""#),
+    ]);
+    git.extend([
+        repo("runSummary", r#","run":"a1""#),
+        repo("secrets", ""),
+        repo("secretSet", r#","name":"A","value":"v""#),
+        repo("secretDelete", r#","name":"A""#),
+        repo("onFailure", ""),
+        repo("queue", r#","number":1,"on":true"#),
+        repo("queuePass", ""),
+        repo("queueSetting", r#","on":true"#),
+        repo("lineComment", r#","number":1,"path":"a","line":1,"text":"t""#),
+        repo("pullDiff", r#","number":1"#),
+    ]);
+    git.extend(
+        [
+            r#"{"do":"search","q":"x"}"#,
+            r#"{"do":"searchCode","q":"x"}"#,
+            r#"{"do":"notifications"}"#,
+            r#"{"do":"notificationsRead","upto":1}"#,
+            r#"{"do":"libraryUpdate","name":"a"}"#,
+            r#"{"do":"librarySave","definition":"x"}"#,
+            r#"{"do":"libraryChange","name":"a","change":{}}"#,
+            r#"{"do":"libraryDefinition","id":"bo/a","version":1}"#,
+            r#"{"do":"public","path":"search/repos"}"#,
+        ]
+        .map(String::from),
+    );
+    all.extend(git.iter().map(|a| ("git", json!({ "action": parsed(a), "space": "" }))));
+    let org = |d: &str, more: &str| format!(r#"{{"do":"{d}","id":"{id}"{more}}}"#);
+    let person = format!(r#","person":"{key}""#);
+    let grant = format!(r#","who":{{"person":"{key}"}},"at":"everything""#);
+    let orgs = [
+        r#"{"do":"list"}"#.to_string(),
+        r#"{"do":"spaces"}"#.to_string(),
+        r#"{"do":"found","name":"bo","kind":"family"}"#.to_string(),
+        org("read", ""),
+        org("add", r#","username":"bo""#),
+        org("setRole", &format!(r#"{person},"role":"member""#)),
+        org("grant", &format!(r#"{grant},"rung":"read""#)),
+        org("ungrant", &grant),
+        org("remove", &person),
+        org("leave", ""),
+        org("addTeam", r#","name":"t""#),
+        org("dropTeam", r#","team":1"#),
+        org("join", r#","team":1,"usernames":["bo"]"#),
+        org("part", &format!(r#"{person},"team":1"#)),
+        org("editTeam", r#","team":1"#),
+        org("configure", r#","storage":"own","leaving":"keep""#),
+        org("hide", r#","apps":[]"#),
+        org("open", r#","service":"files""#),
+    ];
+    all.extend(orgs.iter().map(|a| ("org", json!({ "action": parsed(a) }))));
+    all
+}
+
+/// The calls a locked app answers, by command and action, and why each may.
+/// Each is still held to carry no marker. A call added here is a decision
+const OPEN: &[(&str, &str)] = &[
+    // the lock screen
+    ("status", ""),
+    ("lock", ""),
+    ("activity", ""),
+    // whether the services answer: one flag
+    ("try_now", ""),
+    // the code of a link that opened the app, for signing in
+    ("opened_code", ""),
+    // this device's settings, apps and their order
+    ("set_setting", ""),
+    ("apps", "read"),
+    ("apps", "set"),
+    ("apps", "order"),
+    // what the page draws when the lock changes: no program is listed
+    ("agent", "state"),
+    ("agent", "answer"),
+    // crash reports are sent or thrown away without unlocking
+    ("crash", "next"),
+    ("crash", "send"),
+    ("crash", "discard"),
+    ("crash", "always"),
+    // the last list from memory: `null` while locked (held below)
+    ("computers", "known"),
+    // only ever end something
+    ("photos", "closeHidden"),
+    ("movies", "convertStop"),
+    // draws the words it is given; nothing of the library is read
+    ("photos", "textLayer"),
+];
+
+/// Open calls whose whole answer while locked is fixed
+const ANSWERS: &[(&str, &str, &str)] = &[
+    ("opened_code", "", "null"),
+    ("computers", "known", "null"), ("crash", "next", "null")];
+
+/// A locked app refuses with "locked". These refusals say something else: the
+/// call stops before the lock is reached, at a step that gives nothing. A new
+/// one is read and added by hand, so no row passes for a reason nobody saw
+const OTHER_REFUSALS: &[&str] = &[
+    // the public users log is asked before the device key (which the lock holds)
+    "the users service cannot be reached",
+    "this device is already signed in",
+    "this device is not joining",
+    "refused: wrong PIN",
+    "pick a username first",
+    "open the invite link again",
+    "that is not a valid recovery key",
+    "no security key here",
+    "this system runs no passkeys",
+    // nothing by that name
+    "nothing of games is running",
+    "no such program",
+    "not an organisation's record",
+    // the row's made-up value refused
+    "type the code the box shows",
+    "pause, resume or retire",
+    "no camera to read the code with",
+];
+
+fn open(command: &str, args: &Value) -> bool {
+    let what = args["action"]["do"].as_str().unwrap_or("");
+    OPEN.contains(&(command, what))
+}
+
+/// A refusal that says the call itself was not understood, not that the app
+/// is locked
+fn not_understood(refusal: &str) -> bool {
+    ["invalid args", "unknown variant", "unknown field", "missing field", "not allowed by", "Plugin not found", "not a command of this app", "computers action", "control action", "network action", "git action", "apps action"]
+        .iter()
+        .any(|m| refusal.contains(m))
+}
+
+fn ask(window: &tauri::WebviewWindow, n: u64, command: &str, args: &Value) -> Option<(bool, String)> {
+    let script = format!(
+        "(async () => {{ const say = (ok, v) => window.__TAURI__.core.invoke('set_setting', {{ name: 'door-test', value: {{ n: {n}, ok, text: String(v).slice(0, 4000) }} }});\
+           try {{ say(true, JSON.stringify(await window.__TAURI__.core.invoke({command}, {args})) ?? ''); }} catch (e) {{ say(false, e && e.message || e); }} }})();",
+        command = json!(command),
+    );
+    window.eval(script).ok()?;
+    wait(n)
+}
+
+fn wait(n: u64) -> Option<(bool, String)> {
+    let end = Instant::now() + CALL_MOST;
+    let mut said = SAID.0.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        if let Some((_, ok, text)) = said.iter().find(|a| a.0 == n) {
+            return Some((*ok, text.clone()));
+        }
+        let left = end.checked_duration_since(Instant::now())?;
+        said = SAID.1.wait_timeout(said, left).unwrap_or_else(|e| e.into_inner()).0;
+    }
+}
+
+fn locked_round(window: &tauri::WebviewWindow, when: &str, n: &mut u64, bad: &mut Vec<String>, refused: &mut Vec<String>) {
+    for (command, args) in calls() {
+        *n += 1;
+        let before = bad.len();
+        let what = args["action"]["do"].as_str().or(args["way"]["way"].as_str()).unwrap_or("");
+        let row = format!("{when}: {command} {what}");
+        let Some((ok, text)) = ask(window, *n, command, &args) else {
+            bad.push(format!("{row}: no answer within {} s", CALL_MOST.as_secs()));
+            eprintln!("door test: {}", bad[bad.len() - 1]);
+            continue;
+        };
+        if !ok {
+            refused.push(text.clone());
+        }
+        if text.contains(MARKER) {
+            bad.push(format!("{row}: the answer carries the marked file: {text}"));
+        }
+        if ok && !open(command, &args) {
+            bad.push(format!("{row}: answered while locked: {text}"));
+        }
+        if !ok && not_understood(&text) {
+            bad.push(format!("{row}: not a call the app takes: {text}"));
+        } else if !ok && !text.contains("locked") && !OTHER_REFUSALS.iter().any(|r| text.contains(r)) {
+            bad.push(format!("{row}: refused, but not for the lock: {text}"));
+        }
+        let what = args["action"]["do"].as_str().unwrap_or("");
+        if ANSWERS.iter().any(|a| ok && a.0 == command && a.1 == what && a.2 != text) {
+            bad.push(format!("{row}: answered {text} while locked"));
+        }
+        for b in &bad[before..] {
+            eprintln!("door test: {b}");
+        }
+    }
+}
+
+pub fn run(app: tauri::AppHandle) {
+    if !on() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let began = Instant::now();
+        while !LOADED.load(Ordering::SeqCst) {
+            if began.elapsed() > Duration::from_secs(60) {
+                fail("the page never called status".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let Some(window) = app.get_webview_window("main") else { fail("no window".into()) };
+        let (mut n, mut bad, mut refused) = (0, Vec::new(), Vec::new());
+        locked_round(&window, "before an unlock", &mut n, &mut bad, &mut refused);
+        // a PIN change on a locked device must not have gone through
+        n += 1;
+        match ask(&window, n, "unlock", &json!({ "pin": PIN })) {
+            Some((true, _)) => {}
+            other => bad.push(format!("the PIN no longer unlocks: {other:?}")),
+        }
+        n += 1;
+        match ask(&window, n, "list_things", &json!({})) {
+            Some((true, t)) if t.contains(MARKER) => {}
+            other => bad.push(format!("unlocked, the marked file is not listed: {other:?}")),
+        }
+        n += 1;
+        match ask(&window, n, "lock", &json!({})) {
+            Some((true, _)) => {}
+            other => bad.push(format!("lock: {other:?}")),
+        }
+        if app.state::<Device>().status().unlocked {
+            bad.push("still unlocked after lock".into());
+        }
+        locked_round(&window, "after a lock", &mut n, &mut bad, &mut refused);
+        for r in OTHER_REFUSALS.iter().filter(|r| !refused.iter().any(|t| t.contains(*r))) {
+            bad.push(format!("no call is refused with {r:?} any more: take it out of OTHER_REFUSALS"));
+            eprintln!("door test: {}", bad[bad.len() - 1]);
+        }
+        if bad.is_empty() {
+            println!("door test: {n} calls, a locked app gave nothing away ({} ms)", began.elapsed().as_millis());
+            crate::testexit::end(0);
+        }
+        fail(format!("{} of {n} calls", bad.len()));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_app_core::commands::{Admin, Mail, Manage, SignIn, COMMANDS};
+    use commonty_app_core::git::Git;
+    use commonty_app_core::org::Org;
+    use std::collections::BTreeSet;
+
+    fn rows(command: &str, key: &str) -> BTreeSet<String> {
+        calls()
+            .iter()
+            .filter(|c| c.0 == command)
+            .filter_map(|c| c.1["action"][key].as_str().or_else(|| c.1["way"][key].as_str()).map(String::from))
+            .collect()
+    }
+
+    // the names serde says it takes, from the type itself
+    fn variants<T: serde::de::DeserializeOwned>(tag: &str) -> BTreeSet<String> {
+        let mut v = serde_json::Map::new();
+        v.insert(tag.into(), json!("\u{1}"));
+        let Err(e) = serde_json::from_value::<T>(Value::Object(v)) else { panic!("took anything") };
+        let said = e.to_string();
+        let (_, names) = said.split_once("expected").expect("serde names the variants");
+        names.split('`').skip(1).step_by(2).map(String::from).collect()
+    }
+
+    #[test]
+    fn every_command_has_a_call() {
+        let called: BTreeSet<&str> = calls().iter().map(|c| c.0).collect();
+        let commands: BTreeSet<&str> = COMMANDS.iter().copied().collect();
+        let missing: Vec<&&str> = commands.difference(&called).collect();
+        assert!(missing.is_empty(), "no door-test row for the command(s) {missing:?}: add how the page calls each to `calls()` in doortest.rs, and have it refuse a locked app (`Device::unlocked_here`)");
+        let gone: Vec<&&str> = called.difference(&commands).collect();
+        assert!(gone.is_empty(), "door-test rows for {gone:?}, which app/core's COMMANDS does not have");
+    }
+
+    #[test]
+    fn every_typed_action_has_a_call() {
+        assert_eq!(rows("sign_in", "way"), variants::<SignIn>("way"));
+        assert_eq!(rows("manage", "do"), variants::<Manage>("do"));
+        assert_eq!(rows("mail", "do"), variants::<Mail>("do"));
+        assert_eq!(rows("admin", "do"), variants::<Admin>("do"));
+        assert_eq!(rows("git", "do"), variants::<Git>("do"));
+        assert_eq!(rows("org", "do"), variants::<Org>("do"));
+        for (command, args) in calls() {
+            match command {
+                "sign_in" => drop(serde_json::from_value::<SignIn>(args["way"].clone()).unwrap()),
+                "manage" => drop(serde_json::from_value::<Manage>(args["action"].clone()).unwrap()),
+                "mail" => drop(serde_json::from_value::<Mail>(args["action"].clone()).unwrap()),
+                "admin" => drop(serde_json::from_value::<Admin>(args["action"].clone()).unwrap()),
+                "git" => drop(commonty_app_git::git::action(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
+                "org" => drop(serde_json::from_value::<Org>(args["action"].clone()).unwrap_or_else(|e| panic!("{args}: {e}"))),
+                _ => {}
+            }
+        }
+    }
+
+    // every action the pages name outright is in the table
+    #[test]
+    fn every_action_the_pages_send_has_a_call() {
+        let named: BTreeSet<String> = calls().iter().filter_map(|c| c.1["action"]["do"].as_str().map(String::from)).collect();
+        let mut missing = BTreeSet::new();
+        for (file, text) in crate::smoke::web::SCRIPTS {
+            if file.starts_with("vendor/") {
+                continue;
+            }
+            for after in text.split("do: \"").skip(1) {
+                let name = after.split('"').next().unwrap_or_default();
+                if !named.contains(name) {
+                    missing.insert(format!("{file}: {name}"));
+                }
+            }
+        }
+        assert_eq!(missing, BTreeSet::new());
+    }
+}

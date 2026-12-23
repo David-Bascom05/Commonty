@@ -170,8 +170,10 @@ with subtest("a device back after a week away catches up within seconds, files a
             f"  if [ $((i % 10)) -eq 0 ]; then {house} commonty-storage rm notes/w{week}-$(((i - 1) % 300)) >/dev/null; "
             f"  else {house} commonty-storage put --no-upload /tmp/change notes/w{week}-$((i % 300)) >/dev/null; fi; "
             "done",
-            f"{house} commonty-storage sync",
         )
+        # timed, not limited: a person who worked offline waits for this one
+        note("the sync after a week of one's own changes, s",
+             laptop_time(f"{house} commonty-storage sync"))
         note("a device back after a week away catches up, s",
              laptop_time(f"{phone} commonty-storage sync"))
         mine = laptop.succeed(f"{phone} commonty-storage ls | wc -l").strip()

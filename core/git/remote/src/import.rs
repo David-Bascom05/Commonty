@@ -297,8 +297,8 @@ pub fn repository(c: &mut dyn Storage, local: &Local, from: Source, into: Option
 }
 
 impl Run<'_, '_> {
-    fn fresh(&mut self) -> Fresh {
-        Fresh::sync(self.c, Settings::seen(&self.local.dir, &self.repo))
+    fn fresh(&mut self) -> Result<Fresh, String> {
+        Ok(Fresh::sync(self.c, Settings::seen(&self.local.dir, &self.repo)?))
     }
 
     fn create(&mut self, about: &Value, public: bool) -> Result<(), String> {
@@ -313,7 +313,7 @@ impl Run<'_, '_> {
             }
             None => {
                 let d = format!("Imported from {}", self.web);
-                let fresh = self.fresh();
+                let fresh = self.fresh()?;
                 let m = repo::create(self.c, &self.repo, &self.local.username, &d, public, &fresh)?;
                 Settings::remember(&self.local.dir, &self.repo, m.seq)?;
                 public
@@ -372,7 +372,7 @@ impl Run<'_, '_> {
         if empty {
             let want = str_of(about, "default_branch");
             if want != "main" && commonty_git_core::name::branch_ok(want.as_bytes()) {
-                let fresh = self.fresh();
+                let fresh = self.fresh()?;
                 repo::describe(self.c, &self.repo, None, None, Some(want.into()), &fresh)?;
             }
         }
@@ -400,7 +400,7 @@ impl Run<'_, '_> {
         if updates.is_empty() {
             return Ok(refused);
         }
-        let fresh = self.fresh();
+        let fresh = self.fresh()?;
         let kept = self.local.kept(&self.repo);
         let allow = |dst: &str, _: Option<u64>| forced.contains(dst);
         let (answers, _) = repo::push(self.c, git, &self.repo, &self.local.username, &updates, listed, &fresh, &kept, &allow);
@@ -917,7 +917,7 @@ impl Run<'_, '_> {
                 assets.push(self.asset(id, str_of(a, "name"), size)?);
             }
             let notes = footed(text, &url, &who_of_release(&r), &date(&r, "published_at"), &mark);
-            let fresh = self.fresh();
+            let fresh = self.fresh()?;
             let new = releases::New {
                 tag: tag.clone(),
                 name,

@@ -30,6 +30,8 @@ pub mod protect;
 pub mod record;
 pub mod releases;
 pub mod repo;
+pub mod runs;
+pub mod secrets;
 pub mod signed;
 pub mod serve;
 pub mod talk;

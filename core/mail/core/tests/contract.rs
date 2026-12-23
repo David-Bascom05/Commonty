@@ -157,10 +157,10 @@ fn a_stream_refuses_more_pieces_than_the_largest_message() {
 }
 
 #[test]
-fn the_hold_drops_on_two_boxes_one_if_one_named_or_a_device() {
-    assert!(!may_drop(1, 3, false));
-    assert!(may_drop(2, 3, false));
-    assert!(may_drop(1, 1, false));
-    assert!(!may_drop(0, 1, false));
-    assert!(may_drop(0, 3, true));
+fn the_hold_drops_a_message_for_the_members_device_alone() {
+    // however many boxes say they keep it: they could all be lying
+    for (boxes, fetchers) in [(0, 1), (1, 1), (1, 3), (2, 3), (3, 3)] {
+        assert!(!may_drop(boxes, fetchers, false), "{boxes} of {fetchers} boxes");
+        assert!(may_drop(boxes, fetchers, true));
+    }
 }

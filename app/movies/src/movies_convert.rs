@@ -14,6 +14,7 @@ use crate::prelude::*;
 #[allow(unused_imports)]
 use commonty_app_org::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_movies_convert::order::{self, Kind, Order};
 use commonty_movies_convert::plan::{self, Encoder, Target};
 use commonty_movies_convert::segments::{Piece, Segments};
@@ -79,7 +80,8 @@ pub enum Stop {
     Box(tokio::task::AbortHandle),
 }
 
-struct Running {
+/// A conversion under way: stopped when it is dropped
+pub struct Running {
     pieces: Shared,
     stop: Stop,
     order: u64,
@@ -98,9 +100,11 @@ impl Drop for Running {
     }
 }
 
-fn sessions() -> &'static Mutex<HashMap<String, Running>> {
-    static S: OnceLock<Mutex<HashMap<String, Running>>> = OnceLock::new();
-    S.get_or_init(Default::default)
+/// The conversions under way, by session id
+#[derive(Default)]
+pub struct Sessions(HashMap<String, Running>);
+impl OfSitting for Sessions {
+    const APP: &'static str = "movies";
 }
 
 type Mine = Mutex<Option<(Instant, Vec<u64>)>>;
@@ -126,9 +130,8 @@ fn still_mine(place: u64, now: Result<Vec<u64>, String>) -> Result<(), String> {
     }
 }
 
-/// Every conversion ends (the device locked).
+/// The account's boxes forgotten (the device locked).
 pub fn forget() {
-    sessions().lock().unwrap_or_else(|e| e.into_inner()).clear();
     mine().lock().unwrap_or_else(|e| e.into_inner()).take();
 }
 
@@ -192,6 +195,7 @@ impl MoviesConvertExt for Device {
     /// what the window's MediaSource takes.
     fn movie_convert(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String> {
         self.unlocked_here()?;
+        let s = self.this_sitting().ok_or("locked")?;
         let video = action["video"].as_str().filter(|v| commonty_movies_core::progress::ok_id(v)).ok_or("say which video")?.to_string();
         let from = action["from"].as_f64().unwrap_or(0.0).max(0.0);
         let target = Target::for_link(action["kbps"].as_u64().map_or(12_000, |k| k as u32));
@@ -236,7 +240,7 @@ impl MoviesConvertExt for Device {
                 Placement::Cannot => return Err("this device cannot convert videos, and none of your boxes can now".into()),
             }
         };
-        let id = keep_session(pieces, stop)?;
+        let id = begun(&s, Running::new(pieces, stop))?;
         // a copy keeps the file's own times: the window's offset is 0
         let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (plan::MIME.to_string(), from) };
         Ok(json!({ "session": id, "mime": mime, "from": from, "offset": offset, "on": on, "copied": copied.is_some() }))
@@ -308,7 +312,7 @@ impl MoviesConvertExt for Device {
     }
 
     fn movie_convert_stop(&self, action: &Value) {
-        if let Some(s) = action["session"].as_str() { end_session(s); }
+        if let (Some(id), Some(s)) = (action["session"].as_str(), self.this_sitting()) { s.memory(|all: &mut Sessions| all.end(id)); }
     }
 
     /// Piece `n` of a session ("/<token>/mc/<session>/<n>"), waited for up
@@ -318,38 +322,47 @@ impl MoviesConvertExt for Device {
         let mut parts = path.trim_start_matches('/').split('/');
         let (token, kind, session, n) = (parts.next(), parts.next(), parts.next().unwrap_or_default(), parts.next().and_then(|n| n.parse::<usize>().ok()).ok_or("no such piece")?);
         if kind != Some("mc") || token != Some(self.movies_token()?.as_str()) { return Err("no such piece".into()); }
-        piece(session, n)
+        let s = self.this_sitting().ok_or("locked")?;
+        let pieces = s.memory(|all: &mut Sessions| all.pieces(session)).ok_or("locked")??;
+        piece_of(&pieces, n)
     }
 }
 
-/// A conversion's pieces kept under a fresh session id (a new one past
-/// MOST ends the oldest).
-pub fn keep_session(pieces: Shared, stop: Stop) -> Result<String, String> {
-    let id = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
-    let mut all = sessions().lock().unwrap_or_else(|e| e.into_inner());
-    let order = all.values().map(|r| r.order).max().unwrap_or(0) + 1;
-    while all.len() >= MOST {
-        let oldest = all.iter().min_by_key(|(_, r)| r.order).map(|(k, _)| k.clone());
-        if let Some(k) = oldest { all.remove(&k); }
+// kept for the sitting it was asked in; locked meanwhile, it is dropped here,
+// so stopped
+fn begun(s: &Sitting, r: Running) -> Result<String, String> {
+    s.memory(|all: &mut Sessions| all.keep(r)).ok_or("locked")?
+}
+
+impl Running {
+    pub fn new(pieces: Shared, stop: Stop) -> Running { Running { pieces, stop, order: 0 } }
+}
+
+impl Sessions {
+    /// Kept under a fresh session id (a new one past MOST ends the oldest).
+    pub fn keep(&mut self, mut begun: Running) -> Result<String, String> {
+        let id = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
+        let all = &mut self.0;
+        begun.order = all.values().map(|r| r.order).max().unwrap_or(0) + 1;
+        while all.len() >= MOST {
+            let oldest = all.iter().min_by_key(|(_, r)| r.order).map(|(k, _)| k.clone());
+            if let Some(k) = oldest { all.remove(&k); }
+        }
+        all.insert(id.clone(), begun);
+        Ok(id)
     }
-    all.insert(id.clone(), Running { pieces, stop, order });
-    Ok(id)
+
+    /// A session ended (the player closed or sought elsewhere).
+    pub fn end(&mut self, id: &str) { self.0.remove(id); }
+
+    pub fn pieces(&self, id: &str) -> Result<Shared, String> { self.0.get(id).map(|r| r.pieces.clone()).ok_or_else(|| "no such session".into()) }
 }
 
 /// What `piece` says of a piece not made yet.
 pub const NOT_YET: &str = "still converting";
 
-/// A session ended (the player closed or sought elsewhere).
-pub fn end_session(id: &str) { sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(id); }
-
-/// Piece `n` of session `session`, waited for up to 20 seconds.
-pub fn piece(session: &str, n: usize) -> Result<Vec<u8>, String> {
-    let pieces = sessions().lock().unwrap_or_else(|e| e.into_inner()).get(session).map(|r| r.pieces.clone()).ok_or("no such session")?;
-    piece_of(&pieces, n)
-}
-
-// piece `n` of a conversion's pieces, waited for up to 20 seconds
-fn piece_of(pieces: &Shared, n: usize) -> Result<Vec<u8>, String> {
+/// Piece `n` of a conversion's pieces, waited for up to 20 seconds.
+pub fn piece_of(pieces: &Shared, n: usize) -> Result<Vec<u8>, String> {
     let (lock, cv) = &**pieces;
     let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
     g.next = g.next.max(n);
@@ -389,7 +402,7 @@ fn first(p: &Shared, until: Instant) -> Option<Result<(), String>> {
 /// here to race it: the error, and the next box is asked.
 fn race<F: FnOnce() -> Result<(Shared, Stop), String>>(boxed: (Shared, Stop), here: Option<F>) -> Result<(Shared, Stop, &'static str), String> {
     let started = Instant::now();
-    let stopped = |(pieces, stop): (Shared, Stop)| drop(Running { pieces, stop, order: 0 });
+    let stopped = |(pieces, stop): (Shared, Stop)| drop(Running::new(pieces, stop));
     match first(&boxed.0, started + BOX_HEDGE) {
         Some(Ok(())) => return Ok((boxed.0, boxed.1, "box")),
         Some(Err(e)) => { stopped(boxed); return Err(e); }
@@ -623,6 +636,48 @@ mod tests {
             cv.notify_all();
         }
         producer.join().unwrap();
+    }
+
+    // a lock while a conversion starts, or once it runs: no process is left,
+    // and no file
+    #[cfg(unix)]
+    #[test]
+    fn a_conversion_begun_at_a_lock_is_stopped() {
+        use commonty_app_core::lock::Why;
+        use commonty_app_device::testing::{alone, PIN};
+        fn files(d: &std::path::Path) -> std::collections::BTreeSet<std::path::PathBuf> {
+            std::fs::read_dir(d).unwrap().flatten().map(|e| e.path()).flat_map(|p| if p.is_dir() { files(&p) } else { [p].into() }).collect()
+        }
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        d.lock(Why::Asked);
+        let before = files(tmp.path());
+        for locked_first in [true, false] {
+            d.unlock(Some(PIN)).unwrap();
+            let s = d.this_sitting().unwrap();
+            let pid = Arc::new(std::sync::OnceLock::new());
+            let read: commonty_movies_convert::serve::Ranges = Arc::new(|_, _| Ok(vec![0; 16]));
+            let session = commonty_movies_convert::serve::start([127, 0, 0, 1].into(), 16, "application/octet-stream", read, commonty_movies_convert::serve::Peer::Process(pid.clone())).unwrap();
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args(["-c", "exec sleep 1000"]);
+            let (pieces, stop) = super::run_ffmpeg(cmd, pid.clone(), session, false).unwrap();
+            let pid = pid.get().unwrap().to_string();
+            let runs = || std::process::Command::new("/bin/sh").args(["-c", &format!("kill -0 {pid} 2>/dev/null")]).status().unwrap().success();
+            assert!(runs(), "it never ran: nothing tested");
+            if locked_first { d.lock(Why::Asked); }
+            let kept = super::begun(&s, super::Running::new(pieces, stop));
+            if !locked_first {
+                assert!(kept.is_ok());
+                d.lock(Why::Asked);
+            }
+            let left = runs();
+            if left { let _ = std::process::Command::new("/bin/sh").args(["-c", &format!("kill {pid}")]).status(); }
+            assert!(!left, "still running after the lock (locked first: {locked_first})");
+            assert_eq!(kept.is_err(), locked_first);
+        }
+        assert_eq!(files(tmp.path()), before);
     }
 
     // ffmpeg that dies before its first picture: the piece asked for says

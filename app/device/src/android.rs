@@ -83,6 +83,16 @@ pub fn scan(prompt: &str) -> Result<String, String> {
     call("scan", prompt)?["text"].as_str().map(str::to_string).ok_or_else(|| "nothing was scanned".into())
 }
 
+/// What the phone calls itself ("Pixel 9")
+pub fn model() -> Result<String, String> {
+    call("model", "")?["text"].as_str().map(str::to_string).ok_or_else(|| "no model name".into())
+}
+
+/// The code of a `commonty.org/add` link the app was opened with, once
+pub fn opened_link() -> Option<String> {
+    call("openedLink", "").ok()?["text"].as_str().map(str::to_string)
+}
+
 /// Bytes saved where the person picks in the system's dialog (no path: the
 /// dialog gives the app a place to write to, once)
 pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String> {
@@ -225,6 +235,12 @@ pub fn notify_mail(count: usize) {
     if let Err(e) = call("notifyMail", &count.to_string()) {
         eprintln!("new mail: not shown: {e}");
     }
+}
+
+/// The app closes itself for good: its window leaves the recent apps, then
+/// the process ends as when the system ends one, with no word of a crash
+pub fn leave() {
+    let _ = call("leave", "");
 }
 
 /// An update checked against the release key: the system's installer asks

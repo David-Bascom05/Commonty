@@ -9,7 +9,7 @@
 // fork itself.
 
 use crate::app::Local;
-use crate::dispatch::{dispatch, workflow_files, Dispatch, JobSpec, Queue};
+use crate::dispatch::{dispatch, workflow_files, Dispatch, JobSpec, PullSource, Queue};
 use crate::gitcli::Git;
 use crate::record::Key;
 use crate::storage::Storage;
@@ -185,7 +185,7 @@ pub fn queue(
     local.fill(c, repo)?;
     let bare = local.bare(repo);
     let r = Repo { owner: local.username.clone(), name: repo.into(), default_branch: meta.default_branch.clone(), public };
-    let settings = commonty_ci_workflow::Settings::default();
+    let settings = commonty_ci_workflow::Settings { on_failure: crate::secrets::on_failure(c, repo), ..Default::default() };
     let queue = Queue::at(&local.dir);
     // only actions already pinned: a pull request never pins new ones
     let lock = crate::actions::lock(c, repo)?;
@@ -227,6 +227,8 @@ pub fn queue(
             allowance_left,
             now,
             actions: Some(&lock),
+            // a fork's jobs never hold a secret, and the box bundles the fork
+            pull: Some(PullSource { number: p.number, fork: fork.as_ref().map(|(f, k)| (crate::record::hex(k), f.name.clone())) }),
         };
         // the jobs that waited for this revision go: dispatched again below
         for old in queue.list() {
@@ -238,18 +240,8 @@ pub fn queue(
         for (path, why) in invalid {
             eprintln!("git: {repo}: {path}: {why}");
         }
-        let mut ran = true;
-        for mut s in specs {
-            ran &= s.runs != "wait";
-            s.pull = Some(p.number);
-            // a fork's jobs never hold a secret, and the box bundles the fork
-            if let Some((f, k)) = &fork {
-                s.fork = true;
-                s.source = Some((crate::record::hex(k), f.name.clone()));
-            }
-            queue.put(&s)?;
-            queued.push(s);
-        }
+        let ran = specs.iter().all(|s| s.runs != "wait");
+        queued.extend(specs);
         seen.pulls.insert(p.number, Dispatched { rev: p.rev, content: p.content.clone(), ran });
     }
     seen.save(local, repo)?;
@@ -351,7 +343,7 @@ mod tests {
         let run = |approved: bool| {
             let d = Dispatch {
                 repo: &repo, settings: &settings, account_mode: SecretMode::Unrestricted,
-                who: commonty_ci_workflow::Who { writer: false, approved }, allowance_left: true, now: 1_000, actions: None,
+                who: commonty_ci_workflow::Who { writer: false, approved }, allowance_left: true, now: 1_000, actions: None, pull: None,
             };
             let (specs, _) = dispatch(&d, &files, &event, &queue).unwrap();
             for s in &specs {

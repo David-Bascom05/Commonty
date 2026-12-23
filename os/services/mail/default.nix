@@ -1,8 +1,10 @@
 # A box's part in members' mail (docs/design/email.md, Receiving): it takes
 # the sealed messages waiting in the mail Worker's hold for the members it
 # serves into their space in the box's store, then acknowledges them. It reads
-# nothing: what it fetches is sealed. Off until the box stores, the fleet names
-# the mail service and the box's secrets say whose mail it takes.
+# nothing: what it fetches is sealed. Off until the box stores and the fleet
+# names the mail service. It serves the members of the users log whose space it
+# holds; a mail-accounts secret only adds budgets (or names them, with no users
+# service).
 {
   config,
   lib,
@@ -18,6 +20,9 @@ let
     data = storage.dataDir;
     key_file = storage.keyFile;
     accounts_file = cfg.accountsFile;
+    users = storage.usersUrl;
+    users_owner = storage.usersOwner;
+    admin_keys = storage.adminKeys;
   };
   file = pkgs.writeText "commonty-mail-box.json" (builtins.toJSON settings);
 in
@@ -36,8 +41,9 @@ in
       description = "The mail Worker, whose hold the box fetches from.";
     };
     accountsFile = lib.mkOption {
-      type = lib.types.str;
-      description = "The box's mail-accounts secret: one line per member, \"<account> <storage space> [mail budget in bytes]\", so no public file says whose mail a box takes.";
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "The box's mail-accounts secret, only for members' mail budgets (or a box with no users service): one line per member, \"<account> <storage space> [mail budget in bytes]\", so no public file says whose mail a box takes.";
     };
     every = lib.mkOption {
       type = lib.types.ints.positive;
@@ -55,6 +61,10 @@ in
       {
         assertion = cfg.worker != null;
         message = "commonty.mail needs the mail Worker (fleet mailUrl)";
+      }
+      {
+        assertion = cfg.accountsFile != null || storage.usersOwner != null;
+        message = "commonty.mail needs the users log (usersOwner) or an accounts file, to know whose mail to take";
       }
     ];
     environment.etc."commonty-mail/box.json".source = file;

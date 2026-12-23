@@ -364,6 +364,8 @@ fn a_video_starts_from_this_device_and_streams_the_rest() {
     let mut two = device(d2.path());
     two.refresh(&b).unwrap();
     assert_eq!(read_all(&two, &b), played);
+    // kept behind the read by the cache's own writer: on the disk first
+    two.recent.flush();
     let three = device(d2.path());
     assert_eq!(three.video_range(&Mem::default(), &id, false, 5, 100).unwrap().0, played[5..105]);
     // a seek past the end, a photo, a hidden video while Hidden is closed
@@ -391,6 +393,11 @@ fn the_map_shows_the_timeline_s_photos_with_places_and_never_hidden_or_trashed_o
     }
     one.change(&b, &a[1], T + 11, |l| l.hide(&a[1], true)).unwrap();
     one.change(&b, &a[4], T + 12, |l| l.trash(&a[4], T + 12)).unwrap();
+    // each entry reads again, on this device and another
+    let d2 = tempfile::tempdir().unwrap();
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    assert_eq!((two.unread(), two.library().items.len()), (0, 5));
     // a place out of range or not a number is left off; hidden and trashed never show
     assert_eq!(one.places().iter().map(|p| (p.0, p.1, p.2)).collect::<Vec<_>>(), vec![(a[0], 51.5, -0.12)]);
 }
@@ -620,6 +627,7 @@ fn the_dating_pass_moves_copy_dated_videos_and_frames_give_them_tiles() {
         if i.id == old || i.id == heic { i.taken = copied; }
         if i.id == from_ente { i.taken = ente; }
         i.dated = false;
+        b.put(&entry_name(&i.id), &serde_json::to_vec(i).unwrap()).unwrap();
     }
     assert_eq!(one.undated().len(), 3, "videos and HEIC only");
     for id in one.undated() {
@@ -727,4 +735,27 @@ fn raw_files_get_pictures_from_their_own_preview() {
     let x = ids(&one.add(&b, vec![up("DSC_7001.NEF", bare, T)], T).unwrap())[0];
     assert!(!one.has_tile(&x));
     assert!(one.raw_picture(&b, &x).unwrap().is_none());
+}
+
+#[test]
+fn one_bad_entry_stops_nothing_else_and_nothing_is_freed_meanwhile() {
+    let b = Mem::default();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = device(d1.path());
+    let a = ids(&one.add(&b, vec![up("a.jpg", jpeg(1), T), up("b.jpg", jpeg(2), T)], T).unwrap());
+    let mut two = device(d2.path());
+    two.refresh(&b).unwrap();
+    let name = entry_name(&a[0]);
+    let good = b.get(&name).unwrap();
+    b.put(&name, b"half an ent").unwrap();
+    one.change(&b, &a[1], T + 1, |l| l.favourite(&a[1], true)).unwrap();
+    two.refresh(&b).unwrap();
+    assert_eq!(two.unread(), 1);
+    assert!(two.library().get(&a[1]).unwrap().favourite, "the others are read");
+    assert!(two.library().get(&a[0]).is_some(), "as it was last read");
+    assert!(two.gc(&b, T + GRACE).is_err(), "it may refer to a marked original");
+    b.put(&name, &good).unwrap();
+    two.refresh(&b).unwrap();
+    assert_eq!(two.unread(), 0);
+    two.gc(&b, T + GRACE).unwrap();
 }

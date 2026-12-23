@@ -62,6 +62,15 @@ updated and rolled back. A Raspberry Pi has no TPM and is not covered for now.
   without touching it: once every service is down, the other filesystems are
   synced one by one and the box powers off or restarts straight away, within a
   minute (the `dead-disk` VM test).
+- A data disk that comes back while the box runs is taken back without a
+  restart. A udev event, and a timer every ten minutes, look only at the box's
+  own data disks: a suspended pool is cleared; one the box booted without is
+  imported from that disk alone and unlocked as at boot. It is then mounted and
+  storage restarted, which treats the disk as after any restart: repair drops
+  only copies that nothing still pins. Nothing is formatted or forced. A disk
+  brought back three times in a day is left out, and the report says so, as it
+  does when ZFS will not let go of a suspended pool: a restart brings that one
+  back (the `disk-back` VM test).
 - Space is shared within the system pool, with some reserved so a full pool
   cannot stop services starting or an update installing.
 - The system stays on disk between boots. It is not erased at each boot.
@@ -116,6 +125,13 @@ does not exist yet. It is never written to a disk. Until the box enrols, whoever
 has the whole machine can open it. Enrolling replaces the disk key, so the
 recovery copy changes too, and erases the one-time key from the TPM.
 
+A data disk that is not there while the box enrols cannot be moved to the new
+key then. The box keeps that disk's old key two ways on its boot partition:
+encrypted to the recovery key (`recovery-<pool>.age`), and under a pad only the
+box's two halves make (`left-<pool>`). Enrolling and the box's checks name the
+disk, and the first hourly run that sees it, with the unlock service
+answering, moves it to the box's key and removes both files.
+
 ## Access
 
 - SSH on admin boxes, with a key held in the admin's laptop TPM behind a PIN,
@@ -148,14 +164,23 @@ its TPM key, sent to a Cloudflare Worker of its own when the list changes and at
 least every ten minutes besides. Each box in the admin's signed list has an
 owner; addresses are the Worker's secret, never in the repository.
 
-Only real problems are mailed, each once when it starts and once when it is
-mended, with a daily reminder while it stays: a box silent for twenty minutes,
+Only real problems are mailed, each once when it starts and once when it has
+stayed mended for an hour (a check that comes and goes is one problem, and a
+rollout it stops is mailed once, again after an admin resumes it), with a daily
+reminder while it stays: a box silent for twenty minutes,
 an update that failed or rolled back and a paused rollout, a disk or storage
 problem, and the Cloudflare plan past half of a free limit. Everything else (an
 update, a restart that comes back well, a check that fails for less than eight
 minutes, another service down, a reboot loop, the weekly summary) goes only to
 the history admins read in the app. Admins choose mail or app-only for each kind
 (the signed `alert-prefs` order); the defaults are as above.
+
+A box whose settings name no other box storing with it asks the storage Worker's
+signed list who does, and keeps the last list read with its time. "ONE COPY
+ONLY" is said only of a list that was read and names no other box; a list none
+of whose entries check out names none. A fetch that fails changes nothing: after
+a day without a list the report says that the list of boxes could not be
+fetched, a check of its own that never stops a rollout.
 
 ## Releases
 

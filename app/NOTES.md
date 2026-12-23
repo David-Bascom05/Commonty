@@ -463,7 +463,7 @@ the site's own GETs), never by the window.
 The window's `org` command (`core/src/org.rs` checks every action at the
 window's edge; `tauri/src/org.rs` answers it). Records come from the users
 Worker through `Users::access_read`, checked whole against the names log;
-the newest of each seen is kept in `access-seen.json`, so a Worker cannot
+the newest of each seen is kept in `access-seen.json` (twice, trust.rs), so a Worker cannot
 show an older or another history after a restart. What the window shows and
 what the person may change is worked out on the device from the checked
 record: every change is tried on a copy with `access::act` before it is
