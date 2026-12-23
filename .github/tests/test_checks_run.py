@@ -69,6 +69,7 @@ FILES = {
     "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
+    "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
     "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
     "tests/prebuilt.sh": (".github/actions/vm-test/action.yml", "bash tests/prebuilt.sh take"),

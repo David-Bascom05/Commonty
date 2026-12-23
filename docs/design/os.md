@@ -160,7 +160,8 @@ stayed mended for an hour (a check that comes and goes is one problem, and a
 rollout it stops is mailed once, again after an admin resumes it), with a daily
 reminder while it stays: a box silent for twenty minutes,
 an update that failed or rolled back and a paused rollout, a disk or storage
-problem, and the Cloudflare plan past half of a free limit. Everything else (an
+problem, a box running on its battery, and the Cloudflare plan past half of a
+free limit. Everything else (an
 update, a restart that comes back well, a check that fails for less than eight
 minutes, another service down, a reboot loop, the weekly summary) goes only to
 the history admins read in the app. Admins choose mail or app-only for each kind
@@ -172,6 +173,16 @@ ONLY" is said only of a list that was read and names no other box; a list none
 of whose entries check out names none. A fetch that fails changes nothing: after
 a day without a list the report says that the list of boxes could not be
 fetched, a check of its own that never stops a rollout.
+
+A box with a battery and no mains or USB-C supply online says it runs on the
+battery, within moments of the change (a udev event). After two minutes of it
+the box's owner is mailed, once, and once when the mains has been back two
+minutes. A silent box's mail says since when, and what the battery had if it
+was last on it. Power never stops a rollout, and a box on battery installs no
+release until the mains is back (a first-wave box left so holds the later waves
+while it reports). A box without a battery says nothing of power. The service
+watches the boxes in the admin's published list only: a box a member added is
+not in it, so its owner is not mailed.
 
 ## Releases
 

@@ -85,8 +85,13 @@ in
       in
       {
         commonty-report = unit null;
-        commonty-report-tick = unit 540;
+        # a cable that comes and goes starts it often: never refused for that
+        commonty-report-tick = unit 540 // { startLimitIntervalSec = 0; };
       };
+    # said within moments of the mains going or coming back, not at the timer
+    services.udev.extraRules = ''
+      SUBSYSTEM=="power_supply", ACTION=="change", ATTR{type}=="Mains|USB*", RUN+="${config.systemd.package}/bin/systemctl start --no-block commonty-report-tick.service"
+    '';
     systemd.timers.commonty-report = {
       wantedBy = [ "timers.target" ];
       timerConfig = {

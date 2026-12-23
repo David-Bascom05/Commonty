@@ -1246,3 +1246,85 @@ test("a day burning Cloudflare's free limits holds rollouts back until the next 
   later(86400);
   assert.equal((await ask(w(5))).go, true);
 });
+
+const mains = { name: 'power', ok: true, detail: '' };
+const battery = (n = 80) => ({ name: 'power', ok: false, detail: `running on battery, ${n}%` });
+
+test('two minutes on battery is mailed to the box\'s owner once, and once when the mains is back', async () => {
+  const [s, key] = await one(true);
+  await s.report('home', key, [...well, mains]);
+  // a cord bumped for a moment says nothing
+  later(60);
+  await s.report('home', key, [...well, battery()]);
+  later(60);
+  await s.report('home', key, [...well, mains]);
+  later(5 * 60);
+  await s.ring('home');
+  assert.deepEqual(s.mail, []);
+  // no report has to come for it: the box may be off by then
+  await s.report('home', key, [...well, battery(90)]);
+  later(2 * 60);
+  await s.ring('home');
+  assert.equal(s.mail.length, 1);
+  assert.match(s.mail[0].subject, /home needs a look/);
+  assert.match(s.mail[0].text, /wrong: power: running on battery, 90%/);
+  assert.equal(s.mail[0].to, 'me@example.org');
+  for (let i = 0; i < 4; i += 1) {
+    later(9 * 60);
+    await s.report('home', key, [...well, battery(80 - i)]);
+    await s.ring('home');
+  }
+  later(25 * 60 * 60);
+  await s.report('home', key, [...well, battery(5)]);
+  assert.equal(s.mail.filter((m) => /power/.test(m.text) && !/reporting/.test(m.text)).length, 1, 'said once');
+  const had = s.mail.length;
+  await s.report('home', key, [...well, mains]);
+  later(2 * 60);
+  await s.ring('home');
+  assert.equal(s.mail.length, had + 1);
+  assert.match(s.mail.at(-1).text, /well again: power/);
+});
+
+test('a silent box says since when, what its battery had, and when it is back', async () => {
+  const [s, key] = await one(true);
+  await s.report('home', key, [...well, mains]);
+  later(60);
+  await s.report('home', key, [...well, battery(40)]);
+  later(3 * 60);
+  await s.report('home', key, [...well, battery(31)]);
+  const since = new Date(now() * 1000).toISOString().slice(0, 16).replace('T', ' ');
+  later(21 * 60);
+  await s.ring('home');
+  const silent = s.mail.at(-1);
+  assert.match(silent.subject, /home is silent/);
+  assert.ok(silent.text.includes(`since ${since} UTC`), silent.text);
+  assert.match(silent.text, /It was last on battery, 31%\./);
+  later(60);
+  await s.report('home', key, [...well, mains]);
+  assert.ok(s.mail.at(-1).text.includes(`reporting again, after nothing since ${since} UTC`), s.mail.at(-1).text);
+});
+
+test('a box on battery pauses no rollout', async () => {
+  const s = service(false, fleetEnv);
+  const key = boxKey();
+  assert.equal((await s.publish({ a: { key: key.public, owner: 'admin' } }))[0], 200);
+  await s.report('a', key, [release(4)]);
+  assert.equal((await s.post('/api/rollout', question('a', key, signedRelease(5, ['a']))))[0], 200);
+  await s.report('a', key, [mains, release(5)]);
+  await s.report('a', key, [battery(), release(5)]);
+  assert.equal(s.mail.filter((m) => /rollout/.test(m.subject)).length, 0);
+});
+
+test('silence and power go to the box\'s own owner and to nobody else', async () => {
+  const s = service(false, { OWNERS: '{"admin":"me@example.org","ann":"ann@example.org"}' });
+  const key = boxKey();
+  assert.equal((await s.publish({ anns: { key: key.public, owner: 'ann' } }))[0], 200);
+  await s.report('anns', key, [...well, battery(60)]);
+  later(2 * 60);
+  await s.ring('anns');
+  later(21 * 60);
+  await s.ring('anns');
+  await s.report('anns', key, [...well, mains]);
+  assert.ok(s.mail.length >= 3);
+  assert.deepEqual([...new Set(s.mail.map((m) => m.to))], ['ann@example.org']);
+});

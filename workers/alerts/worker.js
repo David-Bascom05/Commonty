@@ -22,7 +22,7 @@
 //
 // Bindings: BOX, FLEET (Durable Objects), MAIL (send_email), ADMIN_KEYS,
 // RELEASE_KEYS (what releases are signed with; ADMIN_KEYS if unset), FROM,
-// OWNERS (JSON: owner to address). SILENCE, WEEK, REMIND, SETTLE, WAVE and ASK,
+// OWNERS (JSON: owner to address). SILENCE, WEEK, REMIND, SETTLE, POWER_GRACE, WAVE and ASK,
 // in seconds, for tests.
 import { signedByAdmin, signedByBox } from '../unlock/worker.js';
 
@@ -64,15 +64,16 @@ const OIDC_AUDIENCE = 'commonty-alerts';
 // Capacity warnings are not release failures. Storage regressions do count.
 // Nor is a box that could not fetch the list of boxes: that says nothing of its
 // release
-const NOT_HEALTH = new Set(['space-80', 'boxes-list']);
+// nor one on battery
+const NOT_HEALTH = new Set(['space-80', 'boxes-list', 'power']);
 
 // What is mailed (David, 2026-12-09): only real problems, once each and once
 // when mended; routine events (an update, a restart that comes back well, a
 // passing blip) go only to the history the app shows. Each kind is mailed or
 // kept for the app as the admins choose (Fleet, alert-prefs); these are the
 // defaults.
-export const KINDS = ['down', 'update', 'storage', 'budget', 'reboot-loop', 'service', 'update-done', 'weekly', 'security'];
-export const EMAIL_BY_DEFAULT = new Set(['down', 'update', 'storage', 'budget']);
+export const KINDS = ['down', 'update', 'storage', 'budget', 'reboot-loop', 'service', 'update-done', 'weekly', 'security', 'power'];
+export const EMAIL_BY_DEFAULT = new Set(['down', 'update', 'storage', 'budget', 'power']);
 // a check must stay wrong this long before it is said: an update's restarts
 // and a reboot's first minutes pass by unsaid
 const GRACE = 8 * 60;
@@ -82,9 +83,12 @@ const HISTORY = 64;
 // a check that was mailed as wrong is mailed as well again only once it has
 // stayed well this long: one that comes and goes is one problem
 const SETTLE = 60 * 60;
+// power is said after this long on battery, and the mains after this long back:
+// a cord bumped for a moment says nothing
+const POWER_GRACE = 2 * 60;
 export function kindOf(check) {
   if (['disks', 'storage', 'boxes-list', 'space-90'].includes(check)) return 'storage';
-  if (check === 'update') return 'update';
+  if (check === 'update' || check === 'power') return check;
   return 'service';
 }
 // the deployment's own defaults (ALERT_PREFS, JSON), under the admins' choice
@@ -102,6 +106,7 @@ async function remember(storage, kind, text) {
   await storage.put('history', history.slice(-HISTORY));
 }
 // an open check as kept before 2026-12-09 was its detail alone, and mailed
+const utc = (at) => `${new Date(at * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 const openOf = (v) => (typeof v === 'string' ? { detail: v, since: 0, said: 'email' } : { ...v });
 
 const encoder = new TextEncoder();
@@ -411,20 +416,26 @@ export class Box {
       await remember(this.storage, kindOf(c.name), `${box.name}: wrong again: ${c.name}: ${c.detail}`);
     }
     // wrong long enough to say, and not said yet
-    const due = checks.filter((c) => !c.ok && open[c.name].said === null && t - open[c.name].since >= grace);
+    // what the battery has left, as last said
+    for (const c of checks.filter((c) => c.name === 'power' && !c.ok)) open.power.detail = c.detail;
+    const power = seconds(this.env.POWER_GRACE, POWER_GRACE);
+    const due = checks.filter((c) => !c.ok && open[c.name].said === null &&
+      t - open[c.name].since >= (c.name === 'power' ? power : grace));
     const well = checks.filter((c) => c.ok && Object.hasOwn(open, c.name));
     for (const c of well.filter((c) => open[c.name].well === undefined)) {
       open[c.name].well = t;
       await remember(this.storage, kindOf(c.name), `${box.name}: well again: ${c.name}`);
     }
     // over: at once, unless it was mailed, which waits for it to stay well
-    const mended = well.filter((c) => open[c.name].said !== 'email' || t - open[c.name].well >= settle);
+    const mended = well.filter((c) => open[c.name].said !== 'email' ||
+      t - open[c.name].well >= (c.name === 'power' ? power : settle));
     const loop = await this.loop(checks, release, box);
     let silent = seen.silent;
     if (silent) await remember(this.storage, 'down', `${box.name} is reporting again`);
     const reminded = (await this.storage.get('reminded')) ?? 0;
     const emailedOpen = Object.entries(open).filter(([, o]) => o.said === 'email' && o.well === undefined);
-    const remind = !due.length && !mended.length && emailedOpen.length > 0 &&
+    // on battery is said once: no daily reminder of its own
+    const remind = !due.length && !mended.length && emailedOpen.some(([name]) => name !== 'power') &&
       t - reminded >= seconds(this.env.REMIND, REMIND);
     const prefs = due.length || mended.length || silent || remind || loop ? await this.prefs() : {};
     const sayDue = due.filter((c) => mailed(prefs, kindOf(c.name)));
@@ -436,7 +447,7 @@ export class Box {
     if (sayDue.length || sayMended.length || sayBack || remind || sayLoop) {
       const still = emailedOpen.map(([name, o]) => `still wrong: ${name}: ${o.detail}`);
       const lines = [
-        ...(sayBack ? [`${box.name} is reporting again.`] : []),
+        ...(sayBack ? [`${box.name} is reporting again, after nothing since ${utc(seen.when)}.`] : []),
         ...(sayLoop ? [loop] : []),
         ...sayDue.map((c) => `wrong: ${c.name}: ${c.detail}`),
         ...sayMended.map((c) => `well again: ${c.name}`),
@@ -465,6 +476,7 @@ export class Box {
     // sets itself again from there); a new one only when there is none, or
     // the one set was the silent box's daily reminder
     if (seen.silent || (await this.storage.getAlarm()) === null) await this.watch(now());
+    await this.wake(open);
     return { response: text(200), notifications };
   }
 
@@ -591,6 +603,34 @@ export class Box {
     };
   }
 
+  // the alarm, brought forward to when power is due to be said: no report may
+  // come then, and the box may be off by it
+  async wake(open) {
+    const o = open.power;
+    const since = o && (o.well ?? (o.said === null ? o.since : undefined));
+    if (since === undefined || (o.well !== undefined && o.said !== 'email')) return;
+    const at = (since + seconds(this.env.POWER_GRACE, POWER_GRACE)) * 1000;
+    const set = await this.storage.getAlarm();
+    if (set === null || at < set) await this.storage.setAlarm(at);
+  }
+
+  // power that is due: on battery, or back on the mains
+  async sayPower(box) {
+    const open = (await this.storage.get('open')) ?? {};
+    const o = open.power && openOf(open.power);
+    const back = o?.well !== undefined;
+    if (!o || (back ? o.said !== 'email' : o.said !== null)) return;
+    if (now() - (back ? o.well : o.since) < seconds(this.env.POWER_GRACE, POWER_GRACE)) return;
+    const email = mailed(await this.prefs(), 'power');
+    if (email) {
+      await send(this.env, box.owner, `${box.name} ${back ? 'is well again' : 'needs a look'}`,
+        [back ? 'well again: power' : `wrong: power: ${o.detail}`]);
+    }
+    if (back) delete open.power;
+    else open.power = { ...o, said: email ? 'email' : 'app' };
+    await this.storage.put('open', open);
+  }
+
   async alarm() {
     return this.complete(await this.serial(() => this.handleAlarm()));
   }
@@ -599,10 +639,16 @@ export class Box {
     const box = await this.storage.get('box');
     const seen = await this.storage.get('seen');
     if (!box) return;
+    try {
+      await this.sayPower(box);
+    } catch (error) {
+      console.error(`not mailed: ${error.message}`);
+    }
     const limit = seconds(this.env.SILENCE, SILENCE);
     const remind = seconds(this.env.REMIND, REMIND);
     if (!seen.silent && now() - seen.when < limit) {
       await this.watch(seen.when);
+      await this.wake((await this.storage.get('open')) ?? {});
       return;
     }
     // Silence is not a failure of a release: a rollout waits on the box
@@ -615,11 +661,13 @@ export class Box {
     if (!seen.silent) await remember(this.storage, 'down', `${box.name} has not reported for ${Math.round((now() - seen.when) / 60)} minutes`);
     try {
       const email = mailed(await this.prefs(), 'down');
+      const power = ((await this.storage.get('open')) ?? {}).power;
       if (email) {
         await send(this.env, box.owner, `${box.name} is silent${seen.silent ? ' (still)' : ''}`, [
           seen.silent
-            ? `${box.name} has not reported for ${hours} hours.`
-            : `${box.name} has not reported for ${Math.round((now() - seen.when) / 60)} minutes.`,
+            ? `${box.name} has not reported for ${hours} hours, since ${utc(seen.when)}.`
+            : `${box.name} has not reported for ${Math.round((now() - seen.when) / 60)} minutes, since ${utc(seen.when)}.`,
+          ...(power && power.well === undefined ? [`It was last ${power.detail.replace('running ', '')}.`] : []),
           'It may be off or cut off. A box waiting at boot to unlock says so, when it can.',
         ]);
       }

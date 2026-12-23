@@ -46,6 +46,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORLD = "/run/sim"
 PROFILE = "/nix/var/nix/profiles/system"
 INSIDE = "COMMONTY_SIM_NAMESPACE"
+# the agent looks here for a battery: empty in the sim, whatever runs it has
+POWER = "/sys/class/power_supply"
 FAKES = ["systemctl", "zpool", "curl", "date", "df", "nix-store", "nix", "nix-env", "systemd-run"]
 
 # what each release does on the box, and whether booting into it is needed
@@ -78,6 +80,8 @@ def mount_world():
         sys.exit("sim: not in a mount namespace of its own")
     for at in ["/run", os.path.dirname(PROFILE)]:
         subprocess.run(["mount", "-t", "tmpfs", "tmpfs", at], check=True)
+    if os.path.isdir(POWER):
+        subprocess.run(["mount", "-t", "tmpfs", "tmpfs", POWER], check=True)
 
 
 def write(path, text, mode=None):
@@ -332,6 +336,24 @@ def scenario(box, kind, mode, at, timer_first):
         raise Broken("moves-on", f"release 3 is out and it keeps {box.state()['counter']}")
 
 
+def waits_on_battery(box):
+    """nothing is installed while the box runs on its battery, and it is once
+    the mains is back"""
+    for name, files in [("AC", {"type": "Mains", "online": "0"}), ("BAT0", {"type": "Battery"})]:
+        for file, value in files.items():
+            write(f"{POWER}/{name}/{file}", value + "\n")
+    box.publish(2, "good")
+    box.run_agent("update")
+    if os.path.realpath("/run/current-system") != system(1, "good") or box.state().get("trial"):
+        raise Broken("on-battery", "it installed a release on its battery")
+    write(f"{POWER}/AC/online", "1\n")
+    box.settle(False)
+    if box.state()["counter"] != 2:
+        raise Broken("on-battery", "the mains is back and it took nothing")
+    shutil.rmtree(f"{POWER}/AC")
+    shutil.rmtree(f"{POWER}/BAT0")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--agent", required=True, help="the commonty-agent to run")
@@ -357,6 +379,13 @@ def main():
     found = {}
     runs = 0
     for kind in [args.only]:
+        # the installed agent alone decides this one
+        if kind == "good" and not old:
+            box = Box(agent, keys)
+            try:
+                waits_on_battery(box)
+            except Broken as why:
+                sys.exit(f"sim: {why}\n" + "\n".join(box.log))
         # how many calls the undisturbed update makes
         box = Box(agent, keys, old)
         try:

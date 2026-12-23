@@ -334,6 +334,12 @@ in
     else
       pkgs.writeText "fleet-keys" (builtins.concatStringsSep "\n" releases);
 
+  # a box says when it runs on its battery (os/base/alerts)
+  power-report = pkgs.runCommand "power-report" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    bash ${./alerts/power.sh} ${../os/base/alerts/report.sh}
+    touch $out
+  '';
+
   # what the box report says of the boxes storing with it: "ONE COPY ONLY"
   # only for a list that was read (commonty-storage-box peers checks each
   # entry), and a list that cannot be fetched as its own matter

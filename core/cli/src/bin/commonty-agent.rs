@@ -200,6 +200,12 @@ fn take_newest(cli: &Cli, state: &mut State, running: &str) -> Result<Taken> {
         state.save(&cli.state)?;
         return Ok(Taken::Nothing);
     }
+    // never half way through an install when the battery gives out: the next
+    // look after the mains is back takes it
+    if update::on_battery(Path::new("/sys/class/power_supply")) {
+        println!("release {} waits: this box is running on battery", release.counter);
+        return Ok(Taken::Nothing);
+    }
     println!("release {}: downloading", release.counter);
     fetch(cli, system, &place)?;
     // A rollback boots the selected system immediately, even if the kernel
