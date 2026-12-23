@@ -194,6 +194,13 @@ fn schedule(seed: u64, class: Class, found: &mut Found) {
             f.fault(Fault { from, to, at, until: at + long, how, calls });
         }
     }
+    // a box away for less than the waiting time, back perhaps just as
+    // another decides
+    if !back && r.chance(40) {
+        let b = r.below(boxes as u64) as usize;
+        let at = 900 + r.below(HOUR);
+        f.down(b, at, at + 1 + r.below(WAITING - 1));
+    }
     if back {
         let b = r.below(boxes as u64) as usize;
         let at = 600 + r.below(HOUR / 2);

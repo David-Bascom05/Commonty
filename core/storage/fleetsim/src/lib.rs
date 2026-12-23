@@ -545,6 +545,8 @@ impl Fleet {
         if client {
             let (mut c, _) = commonty_storage::Client::init(&state.path().join("device"), "sim").unwrap();
             c.clock = Some(START);
+            // as with the Worker: its key is how a device trusts a receipt
+            c.set_worker_key(table.key()).unwrap();
             for i in 0..n {
                 let link: Arc<dyn PieceStore> = Arc::new(Scoped::new(Arc::new(Budgeted { link: Link { net: net.clone(), from: n, to: i }, budget: None }), &c.owner()));
                 let p = place(i);
