@@ -740,35 +740,56 @@ pub enum Asked {
     NotAsked,
 }
 
-// How long each place has been silent: from its last answer to the last time
-// it was asked in vain. Time in which nobody asked is never silence, before
-// the first question in vain or after the last.
+// How long each place has been silent, round by round: since its last answer,
+// or since the start for one never heard. Only this box's own refusal to ask
+// holds the clock, in the round of the refusal and no longer: a place the
+// round says nothing of (a box off the list, a disk its box no longer names)
+// grows silent like one that does not answer.
 pub struct Silences {
     started: u64,
-    // place -> (the last answer, or the last time nothing was known against
-    // it; the last question in vain since)
-    at: BTreeMap<u64, (u64, Option<u64>)>,
+    round: u64,
+    at: BTreeMap<u64, Heard>,
+}
+
+#[derive(Clone, Copy)]
+struct Heard {
+    // the last answer, or, with nothing against the place since, the last
+    // round that did not ask
+    from: u64,
+    // the last question in vain since then
+    vain: Option<u64>,
+    // the last round that did not ask
+    unasked: u64,
 }
 
 impl Silences {
     pub fn new(started: u64) -> Silences {
-        Silences { started, at: BTreeMap::new() }
+        Silences { started, round: 0, at: BTreeMap::new() }
+    }
+
+    // a round begins: what the last one did not ask no longer holds
+    pub fn begin(&mut self) {
+        self.round += 1;
     }
 
     pub fn note(&mut self, place: u64, asked: Asked, now: u64) {
-        let e = self.at.entry(place).or_insert((self.started, None));
+        let e = self.at.entry(place).or_insert(Heard { from: self.started, vain: None, unasked: 0 });
         match asked {
-            Asked::Answered => *e = (now, None),
-            Asked::Silent => e.1 = Some(now),
-            Asked::NotAsked if e.1.is_none() => e.0 = now,
-            Asked::NotAsked => {}
+            Asked::Answered => (e.from, e.vain) = (now, None),
+            Asked::Silent => e.vain = Some(now),
+            Asked::NotAsked => {
+                e.unasked = self.round;
+                if e.vain.is_none() {
+                    e.from = now;
+                }
+            }
         }
     }
 
-    // a place never heard of (a box no list names) is silent since the start
     pub fn of(&self, place: u64, now: u64) -> u64 {
         match self.at.get(&place) {
-            Some((from, vain)) => vain.map_or(0, |v| v.saturating_sub(*from)),
+            Some(e) if e.unasked == self.round => e.vain.map_or(0, |v| v.saturating_sub(e.from)),
+            Some(e) => now.saturating_sub(e.from),
             None => now.saturating_sub(self.started),
         }
     }

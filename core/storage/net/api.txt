@@ -906,6 +906,7 @@ crate::service: impl Repairer :: pub fn relocate(&self)
 crate::service: impl Repairer :: pub fn round(&self) -> Report
 crate::service: impl Repairer :: pub fn serving(&self) -> Vec<Key>
 crate::service: impl Repairer :: pub fn sharing_daemon(mut self, peers: &Arc<crate::resource::PeerCache>, throttle: &Arc<Throttle>) -> Repairer
+crate::service: impl Repairer :: pub fn silence(&self, place: u64, t: u64) -> u64
 crate::service: impl Repairer :: pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> Repairer
 crate::service: impl Repairer :: pub fn with_relay_budget(mut self, budget: Arc<crate::relay_budget::RelayBudget>) -> Repairer
 crate::service: pub async fn direct(listener: tokio::net::TcpListener, server: Arc<dyn crate::disks::Handle>, key: SigningKey) -> std::io::Result<()>

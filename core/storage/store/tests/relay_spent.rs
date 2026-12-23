@@ -109,9 +109,15 @@ fn world(houses: &[u8], n: u32, (k, m): (u32, u32)) -> World {
 }
 
 impl World {
-    // every box's rounds for `rounds` times five minutes, as the service
-    // builds them (Repairer::fleet); `gone` answers nobody from the start
     fn run(&self, rounds: u64, gone: Option<usize>) -> Report {
+        self.run_with(rounds, gone, None, None)
+    }
+
+    // every box's rounds for `rounds` times five minutes, as the service
+    // builds them (Repairer::fleet); `gone` answers nobody from the start,
+    // `left` is on no box's list from the round given, though it is up, and
+    // every box starts again in round `restart`
+    fn run_with(&self, rounds: u64, gone: Option<usize>, left: Option<(usize, u64)>, restart: Option<u64>) -> Report {
         if let Some(g) = gone {
             self.boxes[g].offline.store(true, SeqCst);
         }
@@ -125,12 +131,17 @@ impl World {
         for r in 0..rounds {
             let now = T0 + r * ROUND;
             for (me, (allowance, throttle, quiet, silences, after)) in own.iter_mut().enumerate() {
-                if gone == Some(me) {
+                let out = |i: usize| left.is_some_and(|(b, from)| b == i && r >= from);
+                if gone == Some(me) || out(me) {
                     continue;
                 }
+                if restart == Some(r) {
+                    *silences = Silences::new(now);
+                }
                 allowance.lock().unwrap().now = now;
+                silences.begin();
                 let (mut places, mut stores) = (vec![], vec![]);
-                for i in std::iter::once(me).chain((0..self.boxes.len()).filter(|i| *i != me)) {
+                for i in std::iter::once(me).chain((0..self.boxes.len()).filter(|i| *i != me && !out(*i))) {
                     let s: Arc<dyn PieceStore> = if self.houses[i] == self.houses[me] {
                         self.boxes[i].clone()
                     } else {
@@ -201,21 +212,43 @@ fn a_box_that_is_gone_is_still_found_out() {
     assert_eq!(w.copies(), (1, 1));
 }
 
+// A box taken off the list answered to the last: its pieces come back though
+// nobody asks for it again, and also when the others start again meanwhile
+#[test]
+fn a_box_no_longer_on_the_list_is_silent_from_then() {
+    for restart in [None, Some(4)] {
+        let w = world(&[1, 1, 1, 1], 40, (2, 1));
+        let r = w.run_with(4, None, Some((3, 3)), restart);
+        assert_eq!(r.rebuilt, 0, "{restart:?}: not due yet: {r:?}");
+        let w = world(&[1, 1, 1, 1], 40, (2, 1));
+        let r = w.run_with(20, None, Some((3, 3)), restart);
+        assert_eq!(r.rebuilt, 30, "{restart:?}: {r:?}");
+    }
+}
+
 #[test]
 fn time_nobody_asked_is_no_silence() {
     let mut s = Silences::new(100);
-    assert_eq!(s.of(1, 400), 300, "a place no one names");
-    s.note(1, Asked::NotAsked, 400);
-    assert_eq!(s.of(1, 90_000), 0);
+    let mut round = |asked: Option<Asked>, now: u64| {
+        s.begin();
+        if let Some(a) = asked {
+            s.note(1, a, now);
+        }
+        s.of(1, now)
+    };
+    assert_eq!(round(None, 400), 300, "a place no one names");
+    assert_eq!(round(Some(Asked::NotAsked), 700), 0);
+    assert_eq!(round(Some(Asked::NotAsked), 90_000), 0);
     // asked in vain once after a day without asking: silent from there
-    s.note(1, Asked::NotAsked, 90_000);
-    s.note(1, Asked::Silent, 90_300);
-    assert_eq!(s.of(1, 90_300), 300);
-    // and no more by the clock alone
-    s.note(1, Asked::NotAsked, 170_000);
-    assert_eq!(s.of(1, 170_000), 300);
-    s.note(1, Asked::Silent, 170_300);
-    assert_eq!(s.of(1, 170_300), 80_300);
-    s.note(1, Asked::Answered, 170_600);
-    assert_eq!(s.of(1, 170_900), 0);
+    assert_eq!(round(Some(Asked::Silent), 90_300), 300);
+    // and no more by the clock alone while it may not ask
+    assert_eq!(round(Some(Asked::NotAsked), 170_000), 300);
+    assert_eq!(round(Some(Asked::Silent), 170_300), 80_300);
+    assert_eq!(round(Some(Asked::Answered), 170_600), 0);
+    // named no more: not asked for either, and no refusal of ours
+    assert_eq!(round(None, 170_900), 300);
+    assert_eq!(round(None, 260_000), 89_400);
+    // nor does a refusal hold the clock past its round
+    assert_eq!(round(Some(Asked::NotAsked), 260_300), 0);
+    assert_eq!(round(None, 260_900), 600);
 }

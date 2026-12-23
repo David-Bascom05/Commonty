@@ -1613,6 +1613,7 @@ crate::repair: impl Report
 crate::repair: impl Report :: pub fn add(&mut self, o: &Report)
 crate::repair: impl Report :: pub fn changed(&self) -> bool
 crate::repair: impl Silences
+crate::repair: impl Silences :: pub fn begin(&mut self)
 crate::repair: impl Silences :: pub fn new(started: u64) -> Silences
 crate::repair: impl Silences :: pub fn note(&mut self, place: u64, asked: Asked, now: u64)
 crate::repair: impl Silences :: pub fn of(&self, place: u64, now: u64) -> u64

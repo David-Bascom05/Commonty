@@ -554,6 +554,11 @@ impl Repairer {
         self.places[0].id
     }
 
+    // how long a place has been silent at `t`, as of the last `fleet`
+    pub fn silence(&self, place: u64, t: u64) -> u64 {
+        self.silences.lock().unwrap_or_else(|e| e.into_inner()).of(place, t).saturating_mul(self.cfg.time_scale.max(1))
+    }
+
     // which boxes answer, and with how much room, asked all at once
     pub fn fleet(&self) -> Fleet {
         let members = self.members();
@@ -576,6 +581,7 @@ impl Repairer {
         let free: Vec<_> = observed.iter().map(|(free, _)| *free).collect();
         let t = now();
         let mut silences = self.silences.lock().unwrap_or_else(|e| e.into_inner());
+        silences.begin();
         let mut last_said = self.last_said.lock().unwrap_or_else(|e| e.into_inner());
         let mut note = |place: u64, said: &Said<u64>| {
             let asked = match said {
@@ -853,10 +859,7 @@ impl Repairer {
             since: if self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0 { 0 } else { scan.completed_since },
             every: WEEK,
         };
-        let scale = self.cfg.time_scale.max(1);
-        let silence = |place: u64| -> u64 {
-            self.silences.lock().unwrap_or_else(|e| e.into_inner()).of(place, t).saturating_mul(scale)
-        };
+        let silence = |place: u64| self.silence(place, t);
         // each owner's space on its own: its records, its pieces, its signers, its leases
         let mut r = Report::default();
         // a removed owner's space is left as it is until it is erased
