@@ -76,7 +76,7 @@ is using it ever waits for anything but this device's own disk.
 |---|---|---|---|
 | `hooks::register(name, &service)` | each call comes on a thread of its own | register once, from `app/tauri/src/services.rs` | never |
 | `Service::forget` | called at every lock, however it came | end what it runs and drop what it holds outside `memory` before returning | the lock waits for the app, 10 s at most |
-| the other `Service` hooks: `keep_keys`, `after_unlock`, `synced`, `shared_changed`, ... | called only within a sitting where they give keys or content; the defaults do nothing | not count on being waited for | the device waits for the app, 2 s or 10 s at most |
+| the other `Service` hooks: `keep_keys`, `after_unlock`, `synced`, `shared_changed`, ... | called only within a sitting where they give keys or content; `synced` also for what another app changed here; the defaults do nothing | not count on being waited for | the device waits for the app, 2 s or 10 s at most |
 | `saves(app).save` (`saves.rs`) | on this device's disk, sealed, when it returns | see Saving | the disk, and up to 1 s after the last save of the same name |
 | `save_now`, `remove` | the same | | the disk |
 | `saves(app).read`, `waiting` | the newest text, sent or not | show `Text::others` | the disk; `read` of a text that is not on this device: the boxes, 15 s at most |
@@ -94,7 +94,10 @@ is using it ever waits for anything but this device's own disk.
 What is in bold is not as it should be. `app/device/tests/gate.rs` measures each
 call beside the same work done directly, with 1 and 8 apps, idle and during a
 sync, and holds the bytes read, written and copied. `--nocapture` prints the
-times.
+times. A small save copies nothing of the list of files, however many there are:
+the device keeps the list twice and changes them in turn. The first save after a
+sync copies it once, and a name early in a long list still moves the rest aside
+(about 2 ms at 100,000 files).
 
 An app that is a library of `core/`, used by boxes too, holds what it keeps
 of a sitting in a `Held` (`core/held`), and empties it in its `forget`.
@@ -136,7 +139,7 @@ struct Notes;
 impl Service for Notes {
     // nothing is held outside the device's memory
     fn forget(&self, _: &Device, _ended: u64) {}
-    // Mail's things came from another device: read again when next asked
+    // Mail's things changed, here or on another device: read again when next asked
     fn synced(&self, device: &Device, services: &BTreeSet<&'static str>) {
         if let Some(sitting) = device.this_sitting().filter(|_| services.contains("mail")) {
             let _ = sitting.memory(|s: &mut Shown| s.draft = None);
@@ -266,18 +269,18 @@ does all three with a draft of Mail's:
   file belongs to that app: put the type both read into a crate of `core/`.
 - **Link.** Give the page a screen and its parameters; it calls
   `go(screen, params)` (`app/web/app.js`). An app turned off shows Home.
-- **React.** `Service::synced(device, services)` names the apps whose files a
-  sync brought; on the page, `changed(services)`.
+- **React.** `Service::synced(device, apps)` names the apps whose files
+  changed: brought by a sync, or changed on this device by another app. Every
+  call that changes a file (`save`, `remove`, `save_file`, `with_client_mut`,
+  `with_client_lent`) tells the others behind it, at most four times a second,
+  and waits for none of them. An app is not told of its own folder: it is taken
+  to have made the change. So Files or a program changing one of Photos' files
+  is told to the others, but to Photos only by its next read. On the page,
+  `changed(services)` comes after a sync only.
 
-Three things are awkward today. The smallest call that would end each:
-
-- Nothing tells an app what another changed on this same device. The calls that
-  change a file (`save`, `save_file`, `with_client_mut`) would end with the same
-  `hooks::synced(device, services_of(name))` that a sync ends with.
-- `services_of` (`reads.rs`) knows the folders of Mail, Photos, Movies and Git;
-  any other is "files". It would give the name's first folder.
-- What parameters a screen takes is written nowhere. `link(name)`, one function
-  a screen exports, would say which screen and parameters open a file.
+One thing is awkward today: what parameters a screen takes is written nowhere.
+The smallest call that would end it is `link(name)`, one function a screen
+exports, saying which screen and parameters open a file.
 
 ## Adding an app or a crate
 

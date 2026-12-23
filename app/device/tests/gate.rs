@@ -277,3 +277,112 @@ fn a_small_file_is_there_when_storage_is_opened_again() {
     assert_eq!(d.get_file("photos/other").unwrap(), b"kept");
     d.lock(Why::Asked);
 }
+
+// Every way to change a file tells the other apps, never the one whose it is,
+// and many changes are told together
+#[test]
+fn an_app_is_told_what_another_changed_on_this_device() {
+    use std::collections::BTreeSet;
+    static TOLD: std::sync::Mutex<Vec<(&str, BTreeSet<&'static str>)>> = std::sync::Mutex::new(Vec::new());
+    struct Listens(&'static str);
+    impl Service for Listens {
+        fn forget(&self, _: &Device, _: u64) {}
+        fn synced(&self, _: &Device, apps: &BTreeSet<&'static str>) {
+            TOLD.lock().unwrap().push((self.0, apps.clone()));
+        }
+    }
+    hooks::register("told-one", &Listens("told-one"));
+    hooks::register("told-two", &Listens("told-two"));
+    let dir = tempfile::tempdir().unwrap();
+    let d = device(dir.path());
+    let of_one = |t: &(&str, BTreeSet<&'static str>)| t.0 == "told-two" && t.1.contains("told-one");
+    let told = || {
+        // another test's device tells these too, of other apps
+        while !TOLD.lock().unwrap().iter().any(of_one) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // the round it was told in is over before the next change
+        std::thread::sleep(Duration::from_millis(600));
+        let all = std::mem::take(&mut *TOLD.lock().unwrap());
+        assert!(!all.iter().any(|t| t.1.contains(t.0)), "told of its own: {all:?}");
+        all.iter().filter(|t| of_one(t)).count()
+    };
+    let saves = d.saves("told-one");
+    let stamp = saves.save_now("told-one/a", b"1", None).unwrap();
+    told();
+    saves.remove("told-one/a", stamp).unwrap();
+    told();
+    d.save_file("told-one/b", b"1").unwrap();
+    told();
+    d.with_client_mut(|c| c.put("told-one/c", b"1").map_err(|e| e.to_string())).unwrap();
+    told();
+    d.with_client_lent(|c| c.delete("told-one/c").map_err(|e| e.to_string())).unwrap();
+    told();
+    // many at once: a few rounds, not one each
+    let begun = Instant::now();
+    for i in 0..200 {
+        d.save_file("told-one/b", format!("{i}").as_bytes()).unwrap();
+    }
+    let rounds = begun.elapsed().as_millis() / 250 + 3;
+    let n = told();
+    assert!(n as u128 <= rounds, "{n} rounds for 200 changes");
+    d.lock(Why::Asked);
+}
+
+// What a small save copies and writes does not grow with the library. Its time
+// still does a little: a new version moves those after it in the list aside
+#[test]
+fn a_small_save_costs_the_same_beside_a_hundred_thousand_files() {
+    use commonty_storage::catalog::{BundleRec, BundleState, ChunkLoc, ChunkRef};
+    let costs = [1000u32, 100_000].map(|files| {
+        let dir = tempfile::tempdir().unwrap();
+        let d = alone(dir.path());
+        d.unlock(Some(PIN)).unwrap();
+        // files of one chunk each, half of them saved twice, as records only
+        d.with_client_mut(|c| {
+            c.put("photos/o/like", b"one of them").map_err(|e| e.to_string())?;
+            let mut versions = c.cat.index.versions.clone();
+            let like = versions.pop().ok_or("not there")?;
+            for i in 0..files {
+                let id = *blake3::hash(&i.to_le_bytes()).as_bytes();
+                let bundle = *blake3::hash(&(i / 256).to_be_bytes()).as_bytes();
+                c.cat.chunks.insert(id, ChunkLoc { bundle, offset: (i % 256) as u64 * 1000, sealed: 1000, plain: 900, key: Some(id) });
+                let b = c.cat.bundles.entry(bundle).or_insert_with(|| BundleRec { id: bundle, len: 0, state: BundleState::Sealed, chunks: vec![], stripe: None, old: None, gen: 0 });
+                b.len += 1000;
+                b.chunks.push(ChunkRef { id, len: 1000 });
+                c.cat.manifests.insert(id, vec![ChunkRef { id, len: 900 }]);
+                let mut parent = None;
+                for _ in 0..1 + i % 2 {
+                    let mut v = like.clone();
+                    (v.id, v.path, v.parent, v.content) = (c.cat.next_id(), format!("photos/o/{i:06}").into_bytes(), parent, id);
+                    parent = Some(v.id);
+                    versions.push(v);
+                }
+            }
+            versions.sort_by(|a, b| a.path.cmp(&b.path).then(a.id.device.cmp(&b.id.device)).then(a.id.seq.cmp(&b.id.seq)));
+            c.cat.index.versions = versions;
+            c.save().map_err(|e| e.to_string())
+        })
+        .unwrap();
+        d.lock(Why::Asked);
+        d.unlock(Some(PIN)).unwrap();
+        assert_eq!(d.with_client(|c| Ok(c.list().len())).unwrap(), files as usize);
+        // the first after an unlock or a sync makes the second catalog
+        let first = cost(|| d.save_file("movies/prefs", b"0").unwrap());
+        d.save_file("movies/prefs", b"1").unwrap();
+        // its name comes before every photo's: the most to move aside
+        let mut all: Vec<Cost> = (0..31).map(|i| cost(|| d.save_file("movies/prefs", format!("{i}").as_bytes()).unwrap())).collect();
+        assert_eq!(d.get_file("movies/prefs").unwrap(), b"30");
+        all.sort_by_key(|c| c.time);
+        let (c, most) = (all[15], all.iter().map(|c| c.taken).max().unwrap());
+        println!("{files} files: the first {:.1?}, {} bytes of memory; then {:.1?}, {most} at most, {} written", first.time, first.taken, c.time, c.written);
+        let mut last: Vec<Duration> = (0..31).map(|i| cost(|| d.save_file("photos/settings", format!("{i}").as_bytes()).unwrap()).time).collect();
+        last.sort();
+        println!("{files} files: a name after all others {:.1?}", last[15]);
+        d.lock(Why::Asked);
+        (most, all.iter().map(|c| c.written).max().unwrap(), all.iter().map(|c| c.read).max().unwrap())
+    });
+    // no large block of memory, and the same bytes to the disk
+    assert_eq!(costs[1].0, 0, "{costs:?}");
+    assert!(costs[1].1 <= costs[0].1 + 4096 && costs[1].2 <= costs[0].2 + 4096, "{costs:?}");
+}

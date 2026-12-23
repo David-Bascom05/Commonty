@@ -688,23 +688,31 @@ impl Saves {
 
     // a name no app has is a mistake: nobody would read it again
     fn known(&self) -> Result<(), NotSaved> {
-        if crate::hooks::registered(self.app) {
+        if crate::hooks::registered(self.app).is_some() {
             return Ok(());
         }
         Err(NotSaved::Refused(format!("no app is named {}", self.app)))
+    }
+
+    // the other apps told of it, behind it
+    fn told<T>(&self, name: &str, done: Result<T, NotSaved>) -> Result<T, NotSaved> {
+        if done.is_ok() {
+            self.device.changed_here([name].iter());
+        }
+        done
     }
 
     /// On this device's disk when it returns. May wait up to `PACE`: never
     /// called on the window's own thread
     pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved> {
         self.known()?;
-        self.folder().save(self.app, name, bytes, on, false)
+        self.told(name, self.folder().save(self.app, name, bytes, on, false))
     }
 
     /// The same at once: the screen is left, the app hides, locks or quits
     pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved> {
         self.known()?;
-        self.folder().save(self.app, name, bytes, on, true)
+        self.told(name, self.folder().save(self.app, name, bytes, on, true))
     }
 
     pub fn read(&self, name: &str) -> Result<Option<Text>, String> {
@@ -723,7 +731,7 @@ impl Saves {
     }
 
     pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved> {
-        self.folder().remove(self.app, name, upto)
+        self.told(name, self.folder().remove(self.app, name, upto))
     }
 
     pub fn waiting(&self) -> Vec<Waiting> {

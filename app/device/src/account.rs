@@ -1662,6 +1662,9 @@ impl Device {
         if let Some(c) = inner.client.as_ref() {
             self.views.changed(c, epoch);
         }
+        let changed = inner.client.as_mut().map(|c| std::mem::take(&mut c.changed_in)).unwrap_or_default();
+        drop(inner);
+        self.changed_here(changed.iter());
         out
     }
 

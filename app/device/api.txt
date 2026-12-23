@@ -534,6 +534,7 @@ crate::reads: pub const MAIL_INDEX: &str
 crate::reads: pub const READ_DEADLINE: Duration
 crate::reads: pub const SAVE_FILE_MAX: usize
 crate::reads: pub const WRITE_WAIT: Duration
+crate::reads: pub fn apps_of(name: &str) -> impl Iterator<Item = &'static str> + use<>
 crate::reads: pub fn deferrable(name: &str) -> bool
 crate::reads: pub fn services_of(name: &str) -> Vec<&'static str>
 crate::reads: pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String>

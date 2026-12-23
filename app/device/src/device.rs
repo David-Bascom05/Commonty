@@ -146,6 +146,9 @@ pub struct Parts {
     pub views: crate::reads::Views,
     /// services whose files a sync changed, for the window (lib.rs tells it)
     pub changed: Mutex<std::collections::BTreeSet<&'static str>>,
+    // whose files changed on this device and the other apps are not told of
+    // yet, and whether a thread is at it (`changed_here`)
+    telling: Mutex<(std::collections::BTreeSet<&'static str>, bool)>,
     /// the account may save new content, as last checked (an unlock, a
     /// sync): what the inbox is taken in by when the client comes back
     content_ok: std::sync::atomic::AtomicBool,
@@ -189,6 +192,7 @@ impl Lent<'_> {
 
 impl Drop for Lent<'_> {
     fn drop(&mut self) {
+        let changed = self.client.as_mut().map(|c| std::mem::take(&mut c.changed_in)).unwrap_or_default();
         let mut inner = self.device.inner();
         inner.away = false;
         inner.lent = false;
@@ -200,6 +204,7 @@ impl Drop for Lent<'_> {
         }
         drop(inner);
         self.device.back.notify_all();
+        self.device.changed_here(changed.iter());
     }
 }
 
@@ -324,6 +329,7 @@ impl Device {
             views: Default::default(),
             content_ok: Default::default(),
             changed: Default::default(),
+            telling: Default::default(),
             privnet: Default::default(),
             again: Default::default(),
             key_gone: Default::default(),
@@ -775,6 +781,43 @@ impl Device {
         out
     }
 
+    /// Files under these names changed on this device: the other apps are told
+    /// (`Service::synced`) behind it, by one thread at a time and at most every
+    /// TELL_PACE, so the call that changed them waits for nobody
+    pub(crate) fn changed_here(&self, names: impl Iterator<Item = impl AsRef<str>>) {
+        const TELL_PACE: std::time::Duration = std::time::Duration::from_millis(250);
+        let apps: Vec<_> = names.flat_map(|n| crate::reads::apps_of(n.as_ref())).collect();
+        if apps.is_empty() || self.sitting().is_none() {
+            return;
+        }
+        fn telling(d: &Device) -> std::sync::MutexGuard<'_, (std::collections::BTreeSet<&'static str>, bool)> {
+            d.telling.lock().unwrap_or_else(|e| e.into_inner())
+        }
+        let mut t = telling(self);
+        t.0.extend(apps);
+        if std::mem::replace(&mut t.1, true) {
+            return;
+        }
+        drop(t);
+        let d = self.clone();
+        let begun = std::thread::Builder::new().name("changed here".into()).spawn(move || loop {
+            let apps = {
+                let mut t = telling(&d);
+                if t.0.is_empty() {
+                    t.1 = false;
+                    return;
+                }
+                std::mem::take(&mut t.0)
+            };
+            crate::hooks::changed_here(&d, &apps);
+            std::thread::sleep(TELL_PACE);
+        });
+        if begun.is_err() {
+            // told with the next change
+            telling(self).1 = false;
+        }
+    }
+
     // After a sync, behind the window: the services whose files changed
     // noted for it (it reads them again), and the small files screens draw
     // from that are not on the device yet read now, on the read copy, so
@@ -785,17 +828,19 @@ impl Device {
         self.note_unread();
         let old: std::collections::HashMap<String, _> =
             before.list().into_iter().map(|l| (l.name, l.version)).collect();
-        let mut services = std::collections::BTreeSet::new();
+        let (mut services, mut apps) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         let new = after.list();
         let gone = old.len() + new.iter().filter(|l| !old.contains_key(&l.name)).count() != new.len();
         for l in new.iter().filter(|l| old.get(&l.name) != Some(&l.version)) {
             services.extend(crate::reads::services_of(&l.name));
+            apps.extend(crate::reads::apps_of(&l.name));
         }
         if gone {
             services.extend(["files", "home"]);
         }
         if !services.is_empty() {
-            crate::hooks::synced(self, &services);
+            apps.extend(&services);
+            crate::hooks::synced(self, &apps);
             self.changed.lock().unwrap_or_else(|e| e.into_inner()).extend(services);
         }
         std::thread::spawn(move || {
@@ -1336,7 +1381,10 @@ impl Device {
         if let Some(c) = inner.client.as_mut() {
             // on the disk with it, in the log: the whole catalog is not written
             c.put(name, bytes).map_err(|e| e.to_string())?;
+            c.changed_in.clear();
             self.views.changed(c, epoch);
+            drop(inner);
+            self.changed_here([name].iter());
             return Ok(());
         }
         if !inner.away {
@@ -1353,6 +1401,8 @@ impl Device {
         self.note_unread();
         saved?;
         self.views.wrote(name, bytes.to_vec());
+        drop(inner);
+        self.changed_here([name].iter());
         Ok(())
     }
 
@@ -1462,7 +1512,10 @@ impl Device {
             let epoch = inner.lock.epoch();
             if let Some(c) = inner.client.as_mut() {
                 c.put(path, bytes).map_err(|e| e.to_string())?;
+                c.changed_in.clear();
                 self.views.changed(c, epoch);
+                drop(inner);
+                self.changed_here([path].iter());
                 return Ok(());
             }
         }
