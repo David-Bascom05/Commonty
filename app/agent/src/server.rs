@@ -164,6 +164,15 @@ fn authorized_scope<T>(check: Authorization, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// `f` for another thread, answering the program this one answers
+pub fn carry<T>(f: impl FnOnce() -> T) -> impl FnOnce() -> T {
+    let scope = AUTHORIZATION.with(|slot| slot.borrow().clone());
+    move || match scope {
+        Some(check) => authorized_scope(check, f),
+        None => f(),
+    }
+}
+
 struct Conn {
     id: u64,
     program: Program,

@@ -768,7 +768,7 @@ impl Device {
 
         // the repository at the branch's tip, from this device's mirror
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
-        let local = crate::gitlocal::local(&self.dir.join("git"), &me);
+        let local = crate::gitlocal::local(self, &self.dir.join("git"), &me);
         // the copy is read below: not taken away meanwhile (mirrors.rs)
         let _use = commonty_git::mirrors::using();
         let (_, refs) = self.with_client_mut(|c| local.mirror(c, repo))?;
@@ -1098,7 +1098,7 @@ impl Device {
         let held: Vec<String> = match &p.spec {
             Some(spec) => {
                 let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
-                let local = crate::gitlocal::local(&self.dir.join("git"), &me);
+                let local = crate::gitlocal::local(self, &self.dir.join("git"), &me);
                 self.secrets_of(&local, spec)?.into_iter().map(|s| s.1.to_string()).collect()
             }
             None => vec![],
@@ -1149,13 +1149,13 @@ impl Device {
 
     fn keep_artifacts(&self, spec: &commonty_git::dispatch::JobSpec, artifacts: &[u8]) -> Result<(), String> {
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
-        let queue = commonty_git::dispatch::Queue::at(&crate::gitlocal::local(&self.dir.join("git"), &me).dir);
+        let queue = commonty_git::dispatch::Queue::at(&crate::gitlocal::local(self, &self.dir.join("git"), &me).dir);
         queue.runs().keep_artifacts(spec, artifacts)
     }
 
     fn run_queue(&self) -> Result<commonty_git::dispatch::Queue, String> {
         let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
-        Ok(commonty_git::dispatch::Queue::at(&crate::gitlocal::local(&self.dir.join("git"), &me).dir))
+        Ok(commonty_git::dispatch::Queue::at(&crate::gitlocal::local(self, &self.dir.join("git"), &me).dir))
     }
 
     /// A step of a running job failed: its run has failed now
@@ -1485,7 +1485,7 @@ impl Device {
         let (key, subject) = self.device_signer()?;
         let sign = |m: &[u8]| key.sign(m);
         let account = hex::encode(self.account_key()?);
-        let local = crate::gitlocal::local(&self.dir.join("git"), &me);
+        let local = crate::gitlocal::local(self, &self.dir.join("git"), &me);
         let at = now();
         // the merge queues, on what a sync brought: the records and the
         // copies only, nothing asked of the controller (git.md, Merge queue)
@@ -1613,7 +1613,7 @@ impl Device {
         use commonty_control_worker::protocol::JobAssignment;
         // checked again before anything more goes out: gone private since,
         // the job is cancelled and dropped
-        let local = crate::gitlocal::local(&self.dir.join("git"), me);
+        let local = crate::gitlocal::local(self, &self.dir.join("git"), me);
         if !self.with_client_mut(|c| commonty_git::dispatch::sendable_from(c, &local, &p.spec.repo, &p.spec.commit, p.spec.pull.filter(|_| p.spec.fork)))? {
             let _ = control.call(sign, subject, "cancel", serde_json::to_string(&p.made.job).map_err(|e| e.to_string())?);
             eprintln!("public job {}: the repository is not public now; cancelled", p.spec.job_name);

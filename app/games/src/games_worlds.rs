@@ -28,6 +28,8 @@ pub const PASS_EVERY: u64 = 300;
 /// versions an index names, at most
 const INDEX_MOST: usize = 2000;
 const PIECE_WAIT: Duration = Duration::from_secs(200);
+/// no pass writes to its file for longer without a word from it
+const PART_MOST: Duration = Duration::from_secs(86_400);
 const LOOK_WAIT: Duration = Duration::from_secs(8);
 /// how long a roll back waits for a server's VM to come up
 const UP_WITHIN: u64 = 600;
@@ -68,6 +70,31 @@ pub fn to_take(backups: &Value, index: &Index) -> Option<(u64, u64, u64)> {
     (!taken && newest.2 <= TAKE_MOST).then_some(newest)
 }
 
+// a backup on its way through this device
+struct Part(std::path::PathBuf);
+
+impl Part {
+    fn new(dir: &std::path::Path, id: &str) -> Result<Part, String> {
+        // what a pass cut short by a quit left of this server
+        for old in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let old = old.map_err(|e| e.to_string())?;
+            let old_enough = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > PART_MOST);
+            if old_enough && old.file_name().to_string_lossy().ends_with(".zip.part") {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+        let mut n = [0u8; 8];
+        getrandom::getrandom(&mut n).map_err(|e| e.to_string())?;
+        Ok(Part(dir.join(format!("{id}.{}.zip.part", hex::encode(n)))))
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn node_ask(node: &str, req: Value) -> Value {
     json!({ "node": node, "req": req })
 }
@@ -84,28 +111,32 @@ impl Games {
     /// Every owned server's newest backup taken into storage, if it is new;
     /// at most one pass at a time
     pub fn worlds_pass(&'static self, src: &Arc<dyn Source>, only: Option<&str>) {
-        if !self.take_start() {
+        if !self.take_start(&**src) {
             return;
         }
         // the list as the controller says it, at most hourly from here: the
         // screen asks it more often while it is open
-        let stale = self.list_asked().is_none_or(|at| src.now() > at.saturating_add(3600));
+        let stale = self.list_asked(&**src).is_none_or(|at| src.now() > at.saturating_add(3600));
         if only.is_none() && stale {
             let r = src.controller("games", &Value::Null);
-            self.list_heard(src.now(), r);
+            self.list_heard(&**src, r);
         }
         let ids: Vec<String> = match only {
             Some(id) => vec![id.to_string()],
-            None => self.owned().into_iter().take(PASS_MOST).collect(),
+            None => self.owned(&**src).into_iter().take(PASS_MOST).collect(),
         };
         for id in ids {
+            // locked: the pass is over, and what it had is dropped with it
+            if src.here().is_none() {
+                return;
+            }
             let r = self.known(&**src, &id).and_then(|k| self.take(&**src, &k));
             if let Err(e) = &r {
                 eprintln!("games: the backup of {id} not taken: {e}");
             }
-            self.took(&id, r.err());
+            self.took(&**src, &id, r.err());
         }
-        self.take_end(src.now());
+        self.take_end(&**src);
     }
 
     fn take(&self, src: &dyn Source, k: &Known) -> Result<(), String> {
@@ -113,15 +144,15 @@ impl Games {
         let list = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backups" })), LOOK_WAIT)?;
         let mut index = read_index(src, &k.id)?.unwrap_or_default();
         let Some((save, at, _)) = to_take(&list, &index) else { return Ok(()) };
-        let part = src.scratch()?.join(format!("{}.zip.part", k.id));
-        let mut f = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+        // a file of this pass alone, gone with it whatever becomes of it
+        let part = Part::new(&src.scratch()?, &k.id)?;
+        let mut f = std::fs::File::create(&part.0).map_err(|e| e.to_string())?;
         let mut offset = 0u64;
         loop {
             let p = src.ask(&carrier, &box_ask(&k.node, json!({ "do": "backup-get", "save": save, "offset": offset })), PIECE_WAIT)?;
             let bytes = base64::engine::general_purpose::STANDARD.decode(p["bytes_b64"].as_str().unwrap_or_default()).map_err(|_| "an odd piece of the backup")?;
             let total = p["total"].as_u64().unwrap_or(0);
             if p["offset"].as_u64() != Some(offset) || bytes.len() as u64 > PIECE || total > TAKE_MOST || offset + bytes.len() as u64 > total {
-                let _ = std::fs::remove_file(&part);
                 return Err("an odd piece of the backup".into());
             }
             f.write_all(&bytes).map_err(|e| e.to_string())?;
@@ -130,15 +161,13 @@ impl Games {
                 break;
             }
             if bytes.is_empty() {
-                let _ = std::fs::remove_file(&part);
                 return Err("the backup ended early".into());
             }
         }
         f.sync_all().map_err(|e| e.to_string())?;
         drop(f);
-        let put = src.store_put(&world_path(&k.id), &part);
-        let _ = std::fs::remove_file(&part);
-        let version = put?;
+        let version = src.store_put(&world_path(&k.id), &part.0)?;
+        drop(part);
         index.name = k.name.clone();
         index.game = k.game.clone();
         index.worlds.push(World { version, save, at, bytes: offset });
@@ -160,7 +189,7 @@ impl Games {
             Some(i) => shown(&i, &src.store_versions(&world_path(id))?, id),
             None => vec![],
         };
-        let mine: Vec<String> = self.owned();
+        let mine: Vec<String> = self.owned(src);
         let mut others = vec![];
         for name in src.store_list(FOLDER) {
             let Some(other) = name.strip_prefix(FOLDER).and_then(|r| r.strip_suffix("/worlds.json")) else { continue };
@@ -204,13 +233,13 @@ impl Games {
             (None, Some(v)) => Ok((a["from"].as_str().unwrap_or(id).to_string(), v.to_string())),
             _ => return Err("which world".into()),
         };
-        if !self.roll_start(id) {
+        if !self.roll_start(&**src, id) {
             return Err("a roll back of it is under way".into());
         }
         let (s, id) = (src.clone(), id.to_string());
         src.later(Box::new(move || {
             let r = self.rolled(&*s, &k, what);
-            self.roll_end(&id, r.err());
+            self.roll_end(&*s, &id, r.err());
         }));
         Ok(json!({ "rolling": true }))
     }
@@ -231,6 +260,9 @@ impl Games {
             }
             let since = src.now();
             while !up(&st) {
+                if src.here().is_none() {
+                    return Err("locked".into());
+                }
                 if src.now() > since + UP_WITHIN {
                     return Err("the server did not come up".into());
                 }
