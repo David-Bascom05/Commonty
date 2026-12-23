@@ -393,6 +393,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-features" = rec {
+      packageId = "commonty-features";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-features";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-feed" = rec {
       packageId = "commonty-feed";
       build = internal.buildRustCrateWithFeatures {
@@ -7768,6 +7778,9173 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+        ];
+
+      };
+      "commonty-features" = rec {
+        crateName = "commonty-features";
+        version = "0.0.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/features; };
+        libName = "commonty_features";
+        dependencies = [
+          {
+            name = "ab_glyph";
+            packageId = "ab_glyph";
+            rename = "ab_glyph-0_2";
+            features = [ "gvar-alloc" "std" "variable-fonts" ];
+          }
+          {
+            name = "ab_glyph_rasterizer";
+            packageId = "ab_glyph_rasterizer";
+            rename = "ab_glyph_rasterizer-0_1";
+            features = [ "std" ];
+          }
+          {
+            name = "adler2";
+            packageId = "adler2";
+            rename = "adler2-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "aead";
+            packageId = "aead 0.5.2";
+            rename = "aead-0_5";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "getrandom" "rand_core" "std" ];
+          }
+          {
+            name = "aead";
+            packageId = "aead 0.6.1";
+            rename = "aead-0_6";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "getrandom" "rand_core" ];
+          }
+          {
+            name = "aes";
+            packageId = "aes 0.8.4";
+            rename = "aes-0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "aes";
+            packageId = "aes 0.9.4";
+            rename = "aes-0_9";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.10.3";
+            rename = "aes-gcm-0_10";
+            features = [ "aes" "alloc" "getrandom" "rand_core" ];
+          }
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.11.1";
+            rename = "aes-gcm-0_11";
+            features = [ "aes" "alloc" "getrandom" "zeroize" ];
+          }
+          {
+            name = "ahash";
+            packageId = "ahash";
+            rename = "ahash-0_8";
+            features = [ "getrandom" "runtime-rng" "std" ];
+          }
+          {
+            name = "aho-corasick";
+            packageId = "aho-corasick";
+            rename = "aho-corasick-1";
+            usesDefaultFeatures = false;
+            features = [ "perf-literal" "std" ];
+          }
+          {
+            name = "alloc-no-stdlib";
+            packageId = "alloc-no-stdlib";
+            rename = "alloc-no-stdlib-3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "alloc-stdlib";
+            packageId = "alloc-stdlib";
+            rename = "alloc-stdlib-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "allocator-api2";
+            packageId = "allocator-api2";
+            rename = "allocator-api2-0_2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "ammonia";
+            packageId = "ammonia";
+            rename = "ammonia-4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "android_system_properties";
+            packageId = "android_system_properties";
+            rename = "android_system_properties-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "anstream";
+            packageId = "anstream";
+            rename = "anstream-1";
+            features = [ "auto" "wincon" ];
+          }
+          {
+            name = "anstyle";
+            packageId = "anstyle";
+            rename = "anstyle-1";
+            features = [ "std" ];
+          }
+          {
+            name = "anstyle-parse";
+            packageId = "anstyle-parse";
+            rename = "anstyle-parse-1";
+            features = [ "utf8" ];
+          }
+          {
+            name = "anstyle-query";
+            packageId = "anstyle-query";
+            rename = "anstyle-query-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "anstyle-wincon";
+            packageId = "anstyle-wincon";
+            rename = "anstyle-wincon-3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+            rename = "anyhow-1";
+            features = [ "std" ];
+          }
+          {
+            name = "append-only-bytes";
+            packageId = "append-only-bytes";
+            rename = "append-only-bytes-0_1";
+            features = [ "u32_range" ];
+          }
+          {
+            name = "arbitrary";
+            packageId = "arbitrary";
+            rename = "arbitrary-1";
+            usesDefaultFeatures = false;
+            features = [ "derive" "derive_arbitrary" ];
+          }
+          {
+            name = "arc-swap";
+            packageId = "arc-swap";
+            rename = "arc-swap-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "archery";
+            packageId = "archery";
+            rename = "archery-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "argon2";
+            packageId = "argon2";
+            rename = "argon2-0_5";
+            features = [ "alloc" "password-hash" "rand" ];
+          }
+          {
+            name = "arrayvec";
+            packageId = "arrayvec";
+            rename = "arrayvec-0_7";
+            features = [ "std" ];
+          }
+          {
+            name = "arref";
+            packageId = "arref";
+            rename = "arref-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "asn1-rs";
+            packageId = "asn1-rs";
+            rename = "asn1-rs-0_7";
+            features = [ "datetime" "std" "time" ];
+          }
+          {
+            name = "async-broadcast";
+            packageId = "async-broadcast";
+            rename = "async-broadcast-0_7";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "async-channel";
+            packageId = "async-channel";
+            rename = "async-channel-2";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "async-executor";
+            packageId = "async-executor";
+            rename = "async-executor-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "async-io";
+            packageId = "async-io";
+            rename = "async-io-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "async-lock";
+            packageId = "async-lock";
+            rename = "async-lock-3";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "async-process";
+            packageId = "async-process";
+            rename = "async-process-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "async-signal";
+            packageId = "async-signal";
+            rename = "async-signal-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "async-task";
+            packageId = "async-task";
+            rename = "async-task-4";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "atk";
+            packageId = "atk";
+            rename = "atk-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "atk-sys";
+            packageId = "atk-sys";
+            rename = "atk-sys-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "atomic-waker";
+            packageId = "atomic-waker";
+            rename = "atomic-waker-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "auto-launch";
+            packageId = "auto-launch";
+            rename = "auto-launch-0_6";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "auto-launch";
+            packageId = "auto-launch";
+            rename = "auto-launch-0_6";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "auto-launch";
+            packageId = "auto-launch";
+            rename = "auto-launch-0_6";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "backon";
+            packageId = "backon";
+            rename = "backon-1";
+            features = [ "gloo-timers" "gloo-timers-sleep" "std" "std-blocking-sleep" "tokio" "tokio-sleep" ];
+          }
+          {
+            name = "base16ct";
+            packageId = "base16ct 0.2.0";
+            rename = "base16ct-0_2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "base16ct";
+            packageId = "base16ct 1.0.0";
+            rename = "base16ct-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.21.7";
+            rename = "base64-0_21";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+            rename = "base64-0_22";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.23.1";
+            rename = "base64-0_23";
+            features = [ "alloc" "simd-unsafe" "std" ];
+          }
+          {
+            name = "base64ct";
+            packageId = "base64ct";
+            rename = "base64ct-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "bit-set";
+            packageId = "bit-set 0.11.1";
+            rename = "bit-set-0_11";
+            features = [ "std" ];
+          }
+          {
+            name = "bit-set";
+            packageId = "bit-set 0.8.0";
+            rename = "bit-set-0_8";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "bit-vec";
+            packageId = "bit-vec 0.10.2";
+            rename = "bit-vec-0_10";
+            features = [ "std" ];
+          }
+          {
+            name = "bit-vec";
+            packageId = "bit-vec 0.8.0";
+            rename = "bit-vec-0_8";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "bit-vec";
+            packageId = "bit-vec 0.9.1";
+            rename = "bit-vec-0_9";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "bitfield";
+            packageId = "bitfield";
+            rename = "bitfield-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "bitflags";
+            packageId = "bitflags 1.3.2";
+            rename = "bitflags-1";
+          }
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+            rename = "bitflags-2";
+            usesDefaultFeatures = false;
+            features = [ "serde" "serde_core" "std" ];
+          }
+          {
+            name = "blake2";
+            packageId = "blake2";
+            rename = "blake2-0_10";
+            features = [ "std" ];
+          }
+          {
+            name = "blake3";
+            packageId = "blake3";
+            rename = "blake3-1";
+            features = [ "std" ];
+          }
+          {
+            name = "block-buffer";
+            packageId = "block-buffer 0.10.4";
+            rename = "block-buffer-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "block-buffer";
+            packageId = "block-buffer 0.12.1";
+            rename = "block-buffer-0_12";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "block-padding";
+            packageId = "block-padding";
+            rename = "block-padding-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "block2";
+            packageId = "block2";
+            rename = "block2-0_6";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "blocking";
+            packageId = "blocking";
+            rename = "blocking-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "borsh";
+            packageId = "borsh";
+            rename = "borsh-1";
+            usesDefaultFeatures = false;
+            features = [ "borsh-derive" "derive" "std" ];
+          }
+          {
+            name = "brotli";
+            packageId = "brotli";
+            rename = "brotli-9";
+            usesDefaultFeatures = false;
+            features = [ "alloc-stdlib" "std" ];
+          }
+          {
+            name = "brotli-decompressor";
+            packageId = "brotli-decompressor";
+            rename = "brotli-decompressor-6";
+            usesDefaultFeatures = false;
+            features = [ "alloc-stdlib" "std" ];
+          }
+          {
+            name = "bs58";
+            packageId = "bs58";
+            rename = "bs58-0_5";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "bstr";
+            packageId = "bstr";
+            rename = "bstr-1";
+            features = [ "alloc" "std" "unicode" ];
+          }
+          {
+            name = "bumpalo";
+            packageId = "bumpalo";
+            rename = "bumpalo-3";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "bytemuck";
+            packageId = "bytemuck";
+            rename = "bytemuck-1";
+            usesDefaultFeatures = false;
+            features = [ "extern_crate_alloc" ];
+          }
+          {
+            name = "byteorder";
+            packageId = "byteorder";
+            rename = "byteorder-1";
+            features = [ "std" ];
+          }
+          {
+            name = "byteorder-lite";
+            packageId = "byteorder-lite";
+            rename = "byteorder-lite-0_1";
+            features = [ "std" ];
+          }
+          {
+            name = "bytes";
+            packageId = "bytes";
+            rename = "bytes-1";
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "cairo-rs";
+            packageId = "cairo-rs";
+            rename = "cairo-rs-0_22";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "glib" "use_glib" ];
+          }
+          {
+            name = "cairo-sys-rs";
+            packageId = "cairo-sys-rs";
+            rename = "cairo-sys-rs-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "glib-sys" "use_glib" ];
+          }
+          {
+            name = "camino";
+            packageId = "camino";
+            rename = "camino-1";
+            usesDefaultFeatures = false;
+            features = [ "serde1" ];
+          }
+          {
+            name = "cargo-platform";
+            packageId = "cargo-platform";
+            rename = "cargo-platform-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cargo_metadata";
+            packageId = "cargo_metadata";
+            rename = "cargo_metadata-0_23";
+          }
+          {
+            name = "cbc";
+            packageId = "cbc";
+            rename = "cbc-0_2";
+            features = [ "alloc" "block-padding" ];
+          }
+          {
+            name = "cesu8";
+            packageId = "cesu8";
+            rename = "cesu8-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "cfb";
+            packageId = "cfb";
+            rename = "cfb-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+            rename = "cfg-if-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "chacha20";
+            packageId = "chacha20 0.10.2";
+            rename = "chacha20-0_10";
+            features = [ "cipher" "legacy" "rng" "zeroize" ];
+          }
+          {
+            name = "chacha20";
+            packageId = "chacha20 0.9.1";
+            rename = "chacha20-0_9";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "chacha20poly1305";
+            packageId = "chacha20poly1305";
+            rename = "chacha20poly1305-0_10";
+            features = [ "alloc" "getrandom" "rand_core" ];
+          }
+          {
+            name = "chrono";
+            packageId = "chrono";
+            rename = "chrono-0_4";
+            features = [ "alloc" "clock" "iana-time-zone" "js-sys" "now" "oldtime" "serde" "std" "wasm-bindgen" "wasmbind" "winapi" "windows-link" ];
+          }
+          {
+            name = "ciborium";
+            packageId = "ciborium";
+            rename = "ciborium-0_2";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "ciborium";
+            packageId = "ciborium";
+            rename = "ciborium-0_2";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "ciborium-io";
+            packageId = "ciborium-io";
+            rename = "ciborium-io-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "ciborium-io";
+            packageId = "ciborium-io";
+            rename = "ciborium-io-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "ciborium-ll";
+            packageId = "ciborium-ll";
+            rename = "ciborium-ll-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "ciborium-ll";
+            packageId = "ciborium-ll";
+            rename = "ciborium-ll-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "cipher";
+            packageId = "cipher 0.4.4";
+            rename = "cipher-0_4";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "cipher";
+            packageId = "cipher 0.5.2";
+            rename = "cipher-0_5";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "block-buffer" "block-padding" "rand_core" "stream-wrapper" "zeroize" ];
+          }
+          {
+            name = "clap";
+            packageId = "clap";
+            rename = "clap-4";
+            features = [ "color" "derive" "env" "error-context" "help" "std" "suggestions" "usage" ];
+          }
+          {
+            name = "clap_builder";
+            packageId = "clap_builder";
+            rename = "clap_builder-4";
+            usesDefaultFeatures = false;
+            features = [ "color" "env" "error-context" "help" "std" "suggestions" "usage" ];
+          }
+          {
+            name = "clap_lex";
+            packageId = "clap_lex";
+            rename = "clap_lex-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "clru";
+            packageId = "clru";
+            rename = "clru-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cmov";
+            packageId = "cmov";
+            rename = "cmov-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cobs";
+            packageId = "cobs";
+            rename = "cobs-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "color_quant";
+            packageId = "color_quant";
+            rename = "color_quant-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "colorchoice";
+            packageId = "colorchoice";
+            rename = "colorchoice-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "combine";
+            packageId = "combine";
+            rename = "combine-4";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "alloc" "bytes" "std" ];
+          }
+          {
+            name = "concurrent-queue";
+            packageId = "concurrent-queue";
+            rename = "concurrent-queue-2";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "const-oid";
+            packageId = "const-oid 0.10.3";
+            rename = "const-oid-0_10";
+            usesDefaultFeatures = false;
+            features = [ "db" ];
+          }
+          {
+            name = "const-oid";
+            packageId = "const-oid 0.9.6";
+            rename = "const-oid-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "constant_time_eq";
+            packageId = "constant_time_eq";
+            rename = "constant_time_eq-0_6";
+            features = [ "std" ];
+          }
+          {
+            name = "cookie";
+            packageId = "cookie";
+            rename = "cookie-0_18";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cordyceps";
+            packageId = "cordyceps";
+            rename = "cordyceps-0_3";
+          }
+          {
+            name = "core-foundation";
+            packageId = "core-foundation 0.10.1";
+            rename = "core-foundation-0_10";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "link" ];
+          }
+          {
+            name = "core-foundation";
+            packageId = "core-foundation 0.9.4";
+            rename = "core-foundation-0_9";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "link" ];
+          }
+          {
+            name = "core-foundation-sys";
+            packageId = "core-foundation-sys";
+            rename = "core-foundation-sys-0_8";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "link" ];
+          }
+          {
+            name = "core-graphics";
+            packageId = "core-graphics";
+            rename = "core-graphics-0_25";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "link" ];
+          }
+          {
+            name = "core-graphics-types";
+            packageId = "core-graphics-types";
+            rename = "core-graphics-types-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "link" ];
+          }
+          {
+            name = "core_detect";
+            packageId = "core_detect";
+            rename = "core_detect-1";
+          }
+          {
+            name = "core_maths";
+            packageId = "core_maths";
+            rename = "core_maths-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cpu-time";
+            packageId = "cpu-time";
+            rename = "cpu-time-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "cpubits";
+            packageId = "cpubits";
+            rename = "cpubits-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cpufeatures";
+            packageId = "cpufeatures 0.2.17";
+            rename = "cpufeatures-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cpufeatures";
+            packageId = "cpufeatures 0.3.1";
+            rename = "cpufeatures-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "crc32fast";
+            packageId = "crc32fast";
+            rename = "crc32fast-1";
+            features = [ "std" ];
+          }
+          {
+            name = "crossbeam-channel";
+            packageId = "crossbeam-channel";
+            rename = "crossbeam-channel-0_5";
+            features = [ "std" ];
+          }
+          {
+            name = "crossbeam-deque";
+            packageId = "crossbeam-deque";
+            rename = "crossbeam-deque-0_8";
+            features = [ "std" ];
+          }
+          {
+            name = "crossbeam-epoch";
+            packageId = "crossbeam-epoch";
+            rename = "crossbeam-epoch-0_9";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "crossbeam-utils";
+            packageId = "crossbeam-utils";
+            rename = "crossbeam-utils-0_8";
+            features = [ "std" ];
+          }
+          {
+            name = "crypto-bigint";
+            packageId = "crypto-bigint 0.5.5";
+            rename = "crypto-bigint-0_5";
+            usesDefaultFeatures = false;
+            features = [ "generic-array" "rand_core" "zeroize" ];
+          }
+          {
+            name = "crypto-bigint";
+            packageId = "crypto-bigint 0.7.12";
+            rename = "crypto-bigint-0_7";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "getrandom" "hybrid-array" "rand_core" "subtle" "zeroize" ];
+          }
+          {
+            name = "crypto-common";
+            packageId = "crypto-common 0.1.7";
+            rename = "crypto-common-0_1";
+            usesDefaultFeatures = false;
+            features = [ "getrandom" "rand_core" "std" ];
+          }
+          {
+            name = "crypto-common";
+            packageId = "crypto-common 0.2.2";
+            rename = "crypto-common-0_2";
+            usesDefaultFeatures = false;
+            features = [ "getrandom" "rand_core" "zeroize" ];
+          }
+          {
+            name = "crypto-primes";
+            packageId = "crypto-primes";
+            rename = "crypto-primes-0_7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            rename = "crypto_box-0_9";
+            features = [ "alloc" "getrandom" "rand_core" "salsa20" "seal" "std" ];
+          }
+          {
+            name = "crypto_secretbox";
+            packageId = "crypto_secretbox";
+            rename = "crypto_secretbox-0_1";
+            features = [ "alloc" "getrandom" "rand_core" "salsa20" ];
+          }
+          {
+            name = "cssparser";
+            packageId = "cssparser";
+            rename = "cssparser-0_38";
+            features = [ "fast_match_byte" "fast_match_color" ];
+          }
+          {
+            name = "ct-codecs";
+            packageId = "ct-codecs";
+            rename = "ct-codecs-1";
+            features = [ "std" ];
+          }
+          {
+            name = "ctap-hid-fido2";
+            packageId = "ctap-hid-fido2";
+            rename = "ctap-hid-fido2-3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "ring" ];
+          }
+          {
+            name = "ctap-hid-fido2";
+            packageId = "ctap-hid-fido2";
+            rename = "ctap-hid-fido2-3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "ring" ];
+          }
+          {
+            name = "ctor";
+            packageId = "ctor";
+            rename = "ctor-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ctr";
+            packageId = "ctr 0.10.1";
+            rename = "ctr-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ctr";
+            packageId = "ctr 0.9.2";
+            rename = "ctr-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ctutils";
+            packageId = "ctutils";
+            rename = "ctutils-0_4";
+            usesDefaultFeatures = false;
+            features = [ "subtle" ];
+          }
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 4.1.3";
+            rename = "curve25519-dalek-4";
+            features = [ "alloc" "digest" "precomputed-tables" "rand_core" "zeroize" ];
+          }
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 5.1.0";
+            rename = "curve25519-dalek-5";
+            features = [ "alloc" "digest" "precomputed-tables" "rand_core" "serde" "zeroize" ];
+          }
+          {
+            name = "dashmap";
+            packageId = "dashmap";
+            rename = "dashmap-6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "data-encoding";
+            packageId = "data-encoding";
+            rename = "data-encoding-2";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "data-encoding-macro";
+            packageId = "data-encoding-macro";
+            rename = "data-encoding-macro-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dbus";
+            packageId = "dbus";
+            rename = "dbus-0_9";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "default-boxed";
+            packageId = "default-boxed";
+            rename = "default-boxed-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "defmt";
+            packageId = "defmt 0.3.101";
+            rename = "defmt-0_3";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "defmt";
+            packageId = "defmt 1.2.0";
+            rename = "defmt-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "ip_in_core" ];
+          }
+          {
+            name = "der";
+            packageId = "der 0.7.10";
+            rename = "der-0_7";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "oid" "pem" "std" "zeroize" ];
+          }
+          {
+            name = "der";
+            packageId = "der 0.8.3";
+            rename = "der-0_8";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "oid" "pem" "std" "zeroize" ];
+          }
+          {
+            name = "der-parser";
+            packageId = "der-parser";
+            rename = "der-parser-10";
+            features = [ "bigint" "num-bigint" "std" ];
+          }
+          {
+            name = "deranged";
+            packageId = "deranged";
+            rename = "deranged-0_5";
+            features = [ "serde" ];
+          }
+          {
+            name = "derive_builder";
+            packageId = "derive_builder";
+            rename = "derive_builder-0_20";
+            features = [ "std" ];
+          }
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            rename = "derive_more-2";
+            features = [ "add" "add_assign" "debug" "deref" "deref_mut" "display" "from" "from_str" "into_iterator" "std" "try_into" ];
+          }
+          {
+            name = "des";
+            packageId = "des";
+            rename = "des-0_9";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "diatomic-waker";
+            packageId = "diatomic-waker";
+            rename = "diatomic-waker-0_2";
+            features = [ "alloc" ];
+          }
+          {
+            name = "digest";
+            packageId = "digest 0.10.7";
+            rename = "digest-0_10";
+            features = [ "alloc" "block-buffer" "const-oid" "core-api" "mac" "oid" "std" "subtle" ];
+          }
+          {
+            name = "digest";
+            packageId = "digest 0.11.3";
+            rename = "digest-0_11";
+            features = [ "alloc" "block-api" "mac" "oid" "rand_core" "zeroize" ];
+          }
+          {
+            name = "dirs";
+            packageId = "dirs 6.0.0";
+            rename = "dirs-6";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "dirs";
+            packageId = "dirs 6.0.0";
+            rename = "dirs-6";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "dirs";
+            packageId = "dirs 7.0.0";
+            rename = "dirs-7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dirs-sys";
+            packageId = "dirs-sys";
+            rename = "dirs-sys-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dispatch2";
+            packageId = "dispatch2";
+            rename = "dispatch2-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "block2" "libc" "objc2" "std" ];
+          }
+          {
+            name = "dlopen2";
+            packageId = "dlopen2";
+            rename = "dlopen2-0_8";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "derive" "dlopen2_derive" "symbor" "wrapper" ];
+          }
+          {
+            name = "dlopen2";
+            packageId = "dlopen2";
+            rename = "dlopen2-0_8";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "derive" "dlopen2_derive" "symbor" "wrapper" ];
+          }
+          {
+            name = "dom_query";
+            packageId = "dom_query";
+            rename = "dom_query-0_30";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dpi";
+            packageId = "dpi";
+            rename = "dpi-0_1";
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "dtoa";
+            packageId = "dtoa";
+            rename = "dtoa-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dtoa-short";
+            packageId = "dtoa-short";
+            rename = "dtoa-short-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dunce";
+            packageId = "dunce";
+            rename = "dunce-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dyn-clone";
+            packageId = "dyn-clone";
+            rename = "dyn-clone-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ecdsa";
+            packageId = "ecdsa 0.16.9";
+            rename = "ecdsa-0_16";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "arithmetic" "der" "digest" "hazmat" "pem" "pkcs8" "rfc6979" "signing" "spki" "std" "verifying" ];
+          }
+          {
+            name = "ecdsa";
+            packageId = "ecdsa 0.17.1";
+            rename = "ecdsa-0_17";
+            usesDefaultFeatures = false;
+            features = [ "algorithm" "alloc" "der" "digest" "pem" "pkcs8" "spki" "std" ];
+          }
+          {
+            name = "ed25519";
+            packageId = "ed25519 2.2.3";
+            rename = "ed25519-2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "ed25519";
+            packageId = "ed25519 3.0.0";
+            rename = "ed25519-3";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "pkcs8" "serde" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+            rename = "ed25519-dalek-2";
+            features = [ "alloc" "fast" "rand_core" "std" "zeroize" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 3.0.0";
+            rename = "ed25519-dalek-3";
+            features = [ "alloc" "fast" "pem" "pkcs8" "rand_core" "serde" "signature" "zeroize" ];
+          }
+          {
+            name = "either";
+            packageId = "either";
+            rename = "either-1";
+            features = [ "std" "use_std" ];
+          }
+          {
+            name = "elliptic-curve";
+            packageId = "elliptic-curve 0.13.8";
+            rename = "elliptic-curve-0_13";
+            features = [ "alloc" "arithmetic" "digest" "ecdh" "ff" "group" "hash2curve" "hazmat" "pem" "pkcs8" "sec1" "std" "voprf" ];
+          }
+          {
+            name = "elliptic-curve";
+            packageId = "elliptic-curve 0.14.3";
+            rename = "elliptic-curve-0_14";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "arithmetic" "digest" "ff" "getrandom" "group" "pem" "pkcs8" "sec1" "std" ];
+          }
+          {
+            name = "embed_plist";
+            packageId = "embed_plist";
+            rename = "embed_plist-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "embedded-io";
+            packageId = "embedded-io 0.4.0";
+            rename = "embedded-io-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "embedded-io";
+            packageId = "embedded-io 0.6.1";
+            rename = "embedded-io-0_6";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "encoding_rs";
+            packageId = "encoding_rs";
+            rename = "encoding_rs-0_8";
+            features = [ "alloc" ];
+          }
+          {
+            name = "endi";
+            packageId = "endi";
+            rename = "endi-1";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "ensure-cov";
+            packageId = "ensure-cov";
+            rename = "ensure-cov-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "enumflags2";
+            packageId = "enumflags2";
+            rename = "enumflags2-0_7";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "serde" ];
+          }
+          {
+            name = "equivalent";
+            packageId = "equivalent";
+            rename = "equivalent-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "erased-serde";
+            packageId = "erased-serde";
+            rename = "erased-serde-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "errno";
+            packageId = "errno";
+            rename = "errno-0_3";
+            features = [ "std" ];
+          }
+          {
+            name = "event-listener";
+            packageId = "event-listener";
+            rename = "event-listener-5";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "parking" "std" ];
+          }
+          {
+            name = "event-listener-strategy";
+            packageId = "event-listener-strategy";
+            rename = "event-listener-strategy-0_5";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "fallible-iterator";
+            packageId = "fallible-iterator";
+            rename = "fallible-iterator-0_3";
+            features = [ "alloc" ];
+          }
+          {
+            name = "fallible-streaming-iterator";
+            packageId = "fallible-streaming-iterator";
+            rename = "fallible-streaming-iterator-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "fancy-regex";
+            packageId = "fancy-regex";
+            rename = "fancy-regex-0_20";
+            features = [ "perf" "std" "unicode" "variable-lookbehinds" ];
+          }
+          {
+            name = "fast_image_resize";
+            packageId = "fast_image_resize";
+            rename = "fast_image_resize-6";
+            features = [ "std" ];
+          }
+          {
+            name = "fastcdc";
+            packageId = "fastcdc";
+            rename = "fastcdc-3";
+          }
+          {
+            name = "faster-hex";
+            packageId = "faster-hex";
+            rename = "faster-hex-2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "fastrand";
+            packageId = "fastrand";
+            rename = "fastrand-2";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "fdeflate";
+            packageId = "fdeflate";
+            rename = "fdeflate-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ff";
+            packageId = "ff 0.13.1";
+            rename = "ff-0_13";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "ff";
+            packageId = "ff 0.14.0";
+            rename = "ff-0_14";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "field-offset";
+            packageId = "field-offset";
+            rename = "field-offset-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "filetime";
+            packageId = "filetime";
+            rename = "filetime-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "fixedbitset";
+            packageId = "fixedbitset";
+            rename = "fixedbitset-0_5";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+            rename = "flate2-1";
+            features = [ "any_impl" "any_zlib" "miniz_oxide" "runtime_detection" "rust_backend" "zlib-rs" ];
+          }
+          {
+            name = "fnv";
+            packageId = "fnv";
+            rename = "fnv-1";
+            features = [ "std" ];
+          }
+          {
+            name = "foldhash";
+            packageId = "foldhash";
+            rename = "foldhash-0_2";
+            features = [ "std" ];
+          }
+          {
+            name = "foreign-types";
+            packageId = "foreign-types";
+            rename = "foreign-types-0_5";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "foreign-types-shared";
+            packageId = "foreign-types-shared";
+            rename = "foreign-types-shared-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "form_urlencoded";
+            packageId = "form_urlencoded";
+            rename = "form_urlencoded-1";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "futures";
+            packageId = "futures";
+            rename = "futures-0_3";
+            features = [ "alloc" "async-await" "executor" "futures-executor" "std" ];
+          }
+          {
+            name = "futures-buffered";
+            packageId = "futures-buffered";
+            rename = "futures-buffered-0_2";
+          }
+          {
+            name = "futures-channel";
+            packageId = "futures-channel";
+            rename = "futures-channel-0_3";
+            features = [ "alloc" "futures-sink" "sink" "std" ];
+          }
+          {
+            name = "futures-core";
+            packageId = "futures-core";
+            rename = "futures-core-0_3";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "futures-executor";
+            packageId = "futures-executor";
+            rename = "futures-executor-0_3";
+            features = [ "std" ];
+          }
+          {
+            name = "futures-io";
+            packageId = "futures-io";
+            rename = "futures-io-0_3";
+            features = [ "std" ];
+          }
+          {
+            name = "futures-lite";
+            packageId = "futures-lite";
+            rename = "futures-lite-2";
+            features = [ "alloc" "fastrand" "futures-io" "parking" "race" "std" ];
+          }
+          {
+            name = "futures-sink";
+            packageId = "futures-sink";
+            rename = "futures-sink-0_3";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "futures-task";
+            packageId = "futures-task";
+            rename = "futures-task-0_3";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            rename = "futures-util-0_3";
+            features = [ "alloc" "async-await" "async-await-macro" "channel" "futures-channel" "futures-io" "futures-macro" "futures-sink" "io" "memchr" "sink" "slab" "std" ];
+          }
+          {
+            name = "gdk";
+            packageId = "gdk";
+            rename = "gdk-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "gdk-pixbuf";
+            packageId = "gdk-pixbuf";
+            rename = "gdk-pixbuf-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "gdk-pixbuf-sys";
+            packageId = "gdk-pixbuf-sys";
+            rename = "gdk-pixbuf-sys-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "gdk-sys";
+            packageId = "gdk-sys";
+            rename = "gdk-sys-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "gdkwayland-sys";
+            packageId = "gdkwayland-sys";
+            rename = "gdkwayland-sys-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "gdkx11";
+            packageId = "gdkx11";
+            rename = "gdkx11-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "gdkx11-sys";
+            packageId = "gdkx11-sys";
+            rename = "gdkx11-sys-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "generic-array";
+            packageId = "generic-array";
+            rename = "generic-array-0_14";
+            usesDefaultFeatures = false;
+            features = [ "more_lengths" "zeroize" ];
+          }
+          {
+            name = "generic-btree";
+            packageId = "generic-btree";
+            rename = "generic-btree-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+            rename = "getrandom-0_2";
+            usesDefaultFeatures = false;
+            features = [ "js" "js-sys" "std" "wasm-bindgen" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.3.4";
+            rename = "getrandom-0_3";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            rename = "getrandom-0_4";
+            usesDefaultFeatures = false;
+            features = [ "std" "sys_rng" "wasm_js" ];
+          }
+          {
+            name = "ghash";
+            packageId = "ghash 0.5.1";
+            rename = "ghash-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ghash";
+            packageId = "ghash 0.6.0";
+            rename = "ghash-0_6";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "gif";
+            packageId = "gif";
+            rename = "gif-0_14";
+            features = [ "color_quant" "raii_no_panic" "std" ];
+          }
+          {
+            name = "gio";
+            packageId = "gio";
+            rename = "gio-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v2_58" "v2_60" "v2_62" "v2_64" "v2_66" "v2_68" "v2_70" ];
+          }
+          {
+            name = "gio-sys";
+            packageId = "gio-sys";
+            rename = "gio-sys-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v2_58" "v2_60" "v2_62" "v2_64" "v2_66" "v2_68" "v2_70" ];
+          }
+          {
+            name = "git-version";
+            packageId = "git-version";
+            rename = "git-version-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix";
+            packageId = "gix";
+            rename = "gix-0_91";
+            usesDefaultFeatures = false;
+            features = [ "attributes" "blob-diff" "command" "excludes" "index" "revision" "sha1" ];
+          }
+          {
+            name = "gix-actor";
+            packageId = "gix-actor";
+            rename = "gix-actor-0_45";
+            features = [ "unstable" ];
+          }
+          {
+            name = "gix-attributes";
+            packageId = "gix-attributes";
+            rename = "gix-attributes-0_38";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-bitmap";
+            packageId = "gix-bitmap";
+            rename = "gix-bitmap-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-chunk";
+            packageId = "gix-chunk";
+            rename = "gix-chunk-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-command";
+            packageId = "gix-command";
+            rename = "gix-command-0_12";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-commitgraph";
+            packageId = "gix-commitgraph";
+            rename = "gix-commitgraph-0_43";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-config";
+            packageId = "gix-config";
+            rename = "gix-config-0_63";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-config-value";
+            packageId = "gix-config-value";
+            rename = "gix-config-value-0_21";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-date";
+            packageId = "gix-date";
+            rename = "gix-date-0_19";
+            features = [ "unstable" ];
+          }
+          {
+            name = "gix-diff";
+            packageId = "gix-diff";
+            rename = "gix-diff-0_71";
+            usesDefaultFeatures = false;
+            features = [ "blob" ];
+          }
+          {
+            name = "gix-discover";
+            packageId = "gix-discover";
+            rename = "gix-discover-0_58";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-encoding";
+            packageId = "gix-encoding";
+            rename = "gix-encoding-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-error";
+            packageId = "gix-error";
+            rename = "gix-error-0_5";
+            usesDefaultFeatures = false;
+            features = [ "bstr" ];
+          }
+          {
+            name = "gix-filter";
+            packageId = "gix-filter";
+            rename = "gix-filter-0_37";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-fs";
+            packageId = "gix-fs";
+            rename = "gix-fs-1";
+            usesDefaultFeatures = false;
+            features = [ "unstable" "walkdir" ];
+          }
+          {
+            name = "gix-glob";
+            packageId = "gix-glob";
+            rename = "gix-glob-0_30";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-hash";
+            packageId = "gix-hash";
+            rename = "gix-hash-0_29";
+            features = [ "sha1" "unstable" ];
+          }
+          {
+            name = "gix-hashtable";
+            packageId = "gix-hashtable";
+            rename = "gix-hashtable-0_19";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-ignore";
+            packageId = "gix-ignore";
+            rename = "gix-ignore-0_25";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-imara-diff";
+            packageId = "gix-imara-diff";
+            rename = "gix-imara-diff-0_3";
+          }
+          {
+            name = "gix-index";
+            packageId = "gix-index";
+            rename = "gix-index-0_59";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-lock";
+            packageId = "gix-lock";
+            rename = "gix-lock-27";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-note";
+            packageId = "gix-note";
+            rename = "gix-note-0_4";
+            usesDefaultFeatures = false;
+            features = [ "sha1" ];
+          }
+          {
+            name = "gix-object";
+            packageId = "gix-object";
+            rename = "gix-object-0_67";
+            usesDefaultFeatures = false;
+            features = [ "sha1" "signature" ];
+          }
+          {
+            name = "gix-odb";
+            packageId = "gix-odb";
+            rename = "gix-odb-0_88";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-pack";
+            packageId = "gix-pack";
+            rename = "gix-pack-0_78";
+            usesDefaultFeatures = false;
+            features = [ "object-cache-dynamic" "sha1" "streaming-input" ];
+          }
+          {
+            name = "gix-packetline";
+            packageId = "gix-packetline";
+            rename = "gix-packetline-0_24";
+            features = [ "blocking-io" ];
+          }
+          {
+            name = "gix-parallel";
+            packageId = "gix-parallel";
+            rename = "gix-parallel-0_50";
+            features = [ "once_cell" "parallel" ];
+          }
+          {
+            name = "gix-path";
+            packageId = "gix-path";
+            rename = "gix-path-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-pathspec";
+            packageId = "gix-pathspec";
+            rename = "gix-pathspec-0_23";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-protocol";
+            packageId = "gix-protocol";
+            rename = "gix-protocol-0_69";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-quote";
+            packageId = "gix-quote";
+            rename = "gix-quote-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-ref";
+            packageId = "gix-ref";
+            rename = "gix-ref-0_70";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-refspec";
+            packageId = "gix-refspec";
+            rename = "gix-refspec-0_48";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-revision";
+            packageId = "gix-revision";
+            rename = "gix-revision-0_53";
+            usesDefaultFeatures = false;
+            features = [ "describe" "merge_base" ];
+          }
+          {
+            name = "gix-revwalk";
+            packageId = "gix-revwalk";
+            rename = "gix-revwalk-0_39";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-sec";
+            packageId = "gix-sec";
+            rename = "gix-sec-0_17";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-shallow";
+            packageId = "gix-shallow";
+            rename = "gix-shallow-0_16";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-submodule";
+            packageId = "gix-submodule";
+            rename = "gix-submodule-0_37";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-tempfile";
+            packageId = "gix-tempfile";
+            rename = "gix-tempfile-27";
+            features = [ "hp-hashmap" ];
+          }
+          {
+            name = "gix-trace";
+            packageId = "gix-trace";
+            rename = "gix-trace-0_3";
+          }
+          {
+            name = "gix-transport";
+            packageId = "gix-transport";
+            rename = "gix-transport-0_63";
+          }
+          {
+            name = "gix-traverse";
+            packageId = "gix-traverse";
+            rename = "gix-traverse-0_65";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-url";
+            packageId = "gix-url";
+            rename = "gix-url-0_41";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-utils";
+            packageId = "gix-utils";
+            rename = "gix-utils-0_5";
+            usesDefaultFeatures = false;
+            features = [ "bstr" "interrupt" "io-pipe" "progress" ];
+          }
+          {
+            name = "gix-validate";
+            packageId = "gix-validate";
+            rename = "gix-validate-0_13";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-worktree";
+            packageId = "gix-worktree";
+            rename = "gix-worktree-0_60";
+            usesDefaultFeatures = false;
+            features = [ "attributes" ];
+          }
+          {
+            name = "gix-worktree-stream";
+            packageId = "gix-worktree-stream";
+            rename = "gix-worktree-stream-0_40";
+            usesDefaultFeatures = false;
+            features = [ "sha1" ];
+          }
+          {
+            name = "gix-zlib";
+            packageId = "gix-zlib";
+            rename = "gix-zlib-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "glib";
+            packageId = "glib";
+            rename = "glib-0_22";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "futures" "futures-channel" "futures-core" "futures-executor" "futures-task" "futures-util" "gio" "gio-sys" "v2_58" "v2_60" "v2_62" "v2_64" "v2_66" "v2_68" "v2_70" ];
+          }
+          {
+            name = "glib-sys";
+            packageId = "glib-sys";
+            rename = "glib-sys-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v2_58" "v2_60" "v2_62" "v2_64" "v2_66" "v2_68" "v2_70" ];
+          }
+          {
+            name = "glob";
+            packageId = "glob";
+            rename = "glob-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gobject-sys";
+            packageId = "gobject-sys";
+            rename = "gobject-sys-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v2_58" "v2_62" "v2_66" "v2_68" "v2_70" ];
+          }
+          {
+            name = "group";
+            packageId = "group 0.13.0";
+            rename = "group-0_13";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "group";
+            packageId = "group 0.14.0";
+            rename = "group-0_14";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "gtk";
+            packageId = "gtk";
+            rename = "gtk-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v3_24" ];
+          }
+          {
+            name = "gtk-sys";
+            packageId = "gtk-sys";
+            rename = "gtk-sys-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v3_24" ];
+          }
+          {
+            name = "h2";
+            packageId = "h2";
+            rename = "h2-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "half";
+            packageId = "half";
+            rename = "half-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "half";
+            packageId = "half";
+            rename = "half-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "hash32";
+            packageId = "hash32 0.2.1";
+            rename = "hash32-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hash32";
+            packageId = "hash32 0.3.1";
+            rename = "hash32-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.12.3";
+            rename = "hashbrown-0_12";
+            usesDefaultFeatures = false;
+            features = [ "raw" ];
+          }
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.14.5";
+            rename = "hashbrown-0_14";
+            usesDefaultFeatures = false;
+            features = [ "raw" ];
+          }
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.16.1";
+            rename = "hashbrown-0_16";
+            features = [ "allocator-api2" "default-hasher" "equivalent" "inline-more" "raw-entry" ];
+          }
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.17.2";
+            rename = "hashbrown-0_17";
+            features = [ "allocator-api2" "default-hasher" "equivalent" "inline-more" "raw-entry" ];
+          }
+          {
+            name = "hashlink";
+            packageId = "hashlink";
+            rename = "hashlink-0_12";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hax-lib";
+            packageId = "hax-lib";
+            rename = "hax-lib-0_3";
+            features = [ "macros" ];
+          }
+          {
+            name = "heapless";
+            packageId = "heapless 0.7.17";
+            rename = "heapless-0_7";
+            usesDefaultFeatures = false;
+            features = [ "atomic-polyfill" "cas" "serde" ];
+          }
+          {
+            name = "heapless";
+            packageId = "heapless 0.9.4";
+            rename = "heapless-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "heck";
+            packageId = "heck 0.5.0";
+            rename = "heck-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+            rename = "hex-0_4";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "hidapi";
+            packageId = "hidapi";
+            rename = "hidapi-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "linux-static-hidraw" ];
+          }
+          {
+            name = "hidapi";
+            packageId = "hidapi";
+            rename = "hidapi-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "linux-static-hidraw" ];
+          }
+          {
+            name = "hkdf";
+            packageId = "hkdf 0.12.4";
+            rename = "hkdf-0_12";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hkdf";
+            packageId = "hkdf 0.13.0";
+            rename = "hkdf-0_13";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.12.1";
+            rename = "hmac-0_12";
+            usesDefaultFeatures = false;
+            features = [ "reset" ];
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.13.0";
+            rename = "hmac-0_13";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "hostname-validator";
+            packageId = "hostname-validator";
+            rename = "hostname-validator-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "hpke";
+            packageId = "hpke";
+            rename = "hpke-0_14";
+            usesDefaultFeatures = false;
+            features = [ "aes" "alloc" "getrandom" "hkdfsha2" "x25519" ];
+          }
+          {
+            name = "hpke-rs";
+            packageId = "hpke-rs";
+            rename = "hpke-rs-0_7";
+            usesDefaultFeatures = false;
+            features = [ "experimental" "hazmat" "serde" "serialization" "std" "tls_codec" ];
+          }
+          {
+            name = "hpke-rs-crypto";
+            packageId = "hpke-rs-crypto";
+            rename = "hpke-rs-crypto-0_7";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "hpke-rs-libcrux";
+            packageId = "hpke-rs-libcrux";
+            rename = "hpke-rs-libcrux-0_7";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "hpke-rs-rust-crypto";
+            packageId = "hpke-rs-rust-crypto";
+            rename = "hpke-rs-rust-crypto-0_7";
+            usesDefaultFeatures = false;
+            features = [ "experimental" "std" ];
+          }
+          {
+            name = "html5ever";
+            packageId = "html5ever";
+            rename = "html5ever-0_40";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "http";
+            packageId = "http";
+            rename = "http-1";
+            features = [ "std" ];
+          }
+          {
+            name = "http-body";
+            packageId = "http-body";
+            rename = "http-body-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "http-body-util";
+            packageId = "http-body-util";
+            rename = "http-body-util-0_1";
+          }
+          {
+            name = "httparse";
+            packageId = "httparse";
+            rename = "httparse-1";
+            features = [ "std" ];
+          }
+          {
+            name = "httpdate";
+            packageId = "httpdate";
+            rename = "httpdate-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hybrid-array";
+            packageId = "hybrid-array";
+            rename = "hybrid-array-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "ctutils" "extra-sizes" "subtle" "zeroize" ];
+          }
+          {
+            name = "hyper";
+            packageId = "hyper";
+            rename = "hyper-1";
+            features = [ "client" "http1" "http2" "server" ];
+          }
+          {
+            name = "hyper-rustls";
+            packageId = "hyper-rustls";
+            rename = "hyper-rustls-0_27";
+            usesDefaultFeatures = false;
+            features = [ "http1" "http2" "tls12" ];
+          }
+          {
+            name = "hyper-util";
+            packageId = "hyper-util";
+            rename = "hyper-util-0_1";
+            features = [ "client" "client-legacy" "client-proxy" "client-proxy-system" "http1" "http2" "server" "service" "tokio" ];
+          }
+          {
+            name = "iana-time-zone";
+            packageId = "iana-time-zone";
+            rename = "iana-time-zone-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "fallback" ];
+          }
+          {
+            name = "iana-time-zone";
+            packageId = "iana-time-zone";
+            rename = "iana-time-zone-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "fallback" ];
+          }
+          {
+            name = "iana-time-zone";
+            packageId = "iana-time-zone";
+            rename = "iana-time-zone-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "fallback" ];
+          }
+          {
+            name = "icu_collections";
+            packageId = "icu_collections";
+            rename = "icu_collections-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "icu_locale_core";
+            packageId = "icu_locale_core";
+            rename = "icu_locale_core-2";
+            usesDefaultFeatures = false;
+            features = [ "zerovec" ];
+          }
+          {
+            name = "icu_normalizer";
+            packageId = "icu_normalizer";
+            rename = "icu_normalizer-2";
+            usesDefaultFeatures = false;
+            features = [ "compiled_data" ];
+          }
+          {
+            name = "icu_normalizer_data";
+            packageId = "icu_normalizer_data";
+            rename = "icu_normalizer_data-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "icu_properties";
+            packageId = "icu_properties";
+            rename = "icu_properties-2";
+            features = [ "compiled_data" ];
+          }
+          {
+            name = "icu_properties_data";
+            packageId = "icu_properties_data";
+            rename = "icu_properties_data-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "icu_provider";
+            packageId = "icu_provider";
+            rename = "icu_provider-2";
+            usesDefaultFeatures = false;
+            features = [ "baked" ];
+          }
+          {
+            name = "identity-hash";
+            packageId = "identity-hash";
+            rename = "identity-hash-0_1";
+            features = [ "std" ];
+          }
+          {
+            name = "idna";
+            packageId = "idna";
+            rename = "idna-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "compiled_data" "std" ];
+          }
+          {
+            name = "idna_adapter";
+            packageId = "idna_adapter";
+            rename = "idna_adapter-1";
+            usesDefaultFeatures = false;
+            features = [ "compiled_data" ];
+          }
+          {
+            name = "igd-next";
+            packageId = "igd-next";
+            rename = "igd-next-0_18";
+            usesDefaultFeatures = false;
+            features = [ "aio_tokio" "bytes" "futures" "http" "http-body-util" "hyper" "hyper-util" "tokio" ];
+          }
+          {
+            name = "image";
+            packageId = "image";
+            rename = "image-0_25";
+            usesDefaultFeatures = false;
+            features = [ "gif" "jpeg" "png" "webp" ];
+          }
+          {
+            name = "image-webp";
+            packageId = "image-webp";
+            rename = "image-webp-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "imbl";
+            packageId = "imbl";
+            rename = "imbl-7";
+            usesDefaultFeatures = false;
+            features = [ "serde" ];
+          }
+          {
+            name = "imbl-sized-chunks";
+            packageId = "imbl-sized-chunks";
+            rename = "imbl-sized-chunks-0_2";
+            features = [ "std" ];
+          }
+          {
+            name = "indexmap";
+            packageId = "indexmap 1.9.3";
+            rename = "indexmap-1";
+            usesDefaultFeatures = false;
+            features = [ "serde" "serde-1" "std" ];
+          }
+          {
+            name = "indexmap";
+            packageId = "indexmap 2.14.2";
+            rename = "indexmap-2";
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "infer";
+            packageId = "infer";
+            rename = "infer-0_22";
+            features = [ "alloc" "cfb" "std" ];
+          }
+          {
+            name = "inout";
+            packageId = "inout 0.1.4";
+            rename = "inout-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "inout";
+            packageId = "inout 0.2.6";
+            rename = "inout-0_2";
+            usesDefaultFeatures = false;
+            features = [ "block-padding" ];
+          }
+          {
+            name = "ipconfig";
+            packageId = "ipconfig";
+            rename = "ipconfig-0_3";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "computer" ];
+          }
+          {
+            name = "ipnet";
+            packageId = "ipnet";
+            rename = "ipnet-2";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "iroh";
+            packageId = "iroh";
+            rename = "iroh-1";
+            usesDefaultFeatures = false;
+            features = [ "portmapper" "tls-ring" ];
+          }
+          {
+            name = "iroh-base";
+            packageId = "iroh-base";
+            rename = "iroh-base-1";
+            usesDefaultFeatures = false;
+            features = [ "key" "relay" ];
+          }
+          {
+            name = "iroh-dns";
+            packageId = "iroh-dns";
+            rename = "iroh-dns-1";
+            features = [ "tls-ring" ];
+          }
+          {
+            name = "iroh-metrics";
+            packageId = "iroh-metrics";
+            rename = "iroh-metrics-1";
+            usesDefaultFeatures = false;
+            features = [ "metrics" "service" ];
+          }
+          {
+            name = "iroh-relay";
+            packageId = "iroh-relay";
+            rename = "iroh-relay-1";
+            usesDefaultFeatures = false;
+            features = [ "metrics" "server" "test-utils" "tls-ring" ];
+          }
+          {
+            name = "is-docker";
+            packageId = "is-docker";
+            rename = "is-docker-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "is-docker";
+            packageId = "is-docker";
+            rename = "is-docker-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "is-wsl";
+            packageId = "is-wsl";
+            rename = "is-wsl-0_4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "is-wsl";
+            packageId = "is-wsl";
+            rename = "is-wsl-0_4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "is_terminal_polyfill";
+            packageId = "is_terminal_polyfill";
+            rename = "is_terminal_polyfill-1";
+          }
+          {
+            name = "itertools";
+            packageId = "itertools 0.11.0";
+            rename = "itertools-0_11";
+            features = [ "use_alloc" "use_std" ];
+          }
+          {
+            name = "itertools";
+            packageId = "itertools 0.12.1";
+            rename = "itertools-0_12";
+            features = [ "use_alloc" "use_std" ];
+          }
+          {
+            name = "itertools";
+            packageId = "itertools 0.15.0";
+            rename = "itertools-0_15";
+            features = [ "use_alloc" "use_std" ];
+          }
+          {
+            name = "itoa";
+            packageId = "itoa";
+            rename = "itoa-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "javascriptcore-rs";
+            packageId = "javascriptcore-rs";
+            rename = "javascriptcore-rs-2";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v2_28" "v2_38" ];
+          }
+          {
+            name = "javascriptcore-rs-sys";
+            packageId = "javascriptcore-rs-sys";
+            rename = "javascriptcore-rs-sys-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v2_28" "v2_38" ];
+          }
+          {
+            name = "jiff";
+            packageId = "jiff 0.2.46";
+            rename = "jiff-0_2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" "tz-system" "tzdb-bundle-platform" "tzdb-concatenated" "tzdb-zoneinfo" ];
+          }
+          {
+            name = "jiff";
+            packageId = "jiff 1.1.0";
+            rename = "jiff-1";
+            features = [ "alloc" "perf-inline" "std" "tz-fat" "tz-system" "tzdb-bundle-platform" "tzdb-concatenated" "tzdb-zoneinfo" ];
+          }
+          {
+            name = "jiff-core";
+            packageId = "jiff-core 0.1.8";
+            rename = "jiff-core-0_1";
+            features = [ "alloc" "std" "tz-fat" ];
+          }
+          {
+            name = "jiff-core";
+            packageId = "jiff-core 1.1.0";
+            rename = "jiff-core-1";
+            features = [ "alloc" "std" "tz-fat" ];
+          }
+          {
+            name = "jiff-tzdb";
+            packageId = "jiff-tzdb 0.1.10";
+            rename = "jiff-tzdb-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "jiff-tzdb";
+            packageId = "jiff-tzdb 1.0.0";
+            rename = "jiff-tzdb-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "jiff-tzdb-platform";
+            packageId = "jiff-tzdb-platform 0.1.3";
+            rename = "jiff-tzdb-platform-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "jiff-tzdb-platform";
+            packageId = "jiff-tzdb-platform 1.0.0";
+            rename = "jiff-tzdb-platform-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "jni";
+            packageId = "jni 0.21.1";
+            rename = "jni-0_21";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "jni";
+            packageId = "jni 0.22.4";
+            rename = "jni-0_22";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "jni-sys";
+            packageId = "jni-sys 0.3.1";
+            rename = "jni-sys-0_3";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "jni-sys";
+            packageId = "jni-sys 0.4.1";
+            rename = "jni-sys-0_4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "jpeg-encoder";
+            packageId = "jpeg-encoder";
+            rename = "jpeg-encoder-0_7";
+            features = [ "std" ];
+          }
+          {
+            name = "json-patch";
+            packageId = "json-patch";
+            rename = "json-patch-5";
+            features = [ "diff" ];
+          }
+          {
+            name = "jsonptr";
+            packageId = "jsonptr";
+            rename = "jsonptr-0_8";
+            features = [ "assign" "delete" "json" "resolve" "serde" "std" ];
+          }
+          {
+            name = "k256";
+            packageId = "k256";
+            rename = "k256-0_13";
+            usesDefaultFeatures = false;
+            features = [ "arithmetic" "ecdh" ];
+          }
+          {
+            name = "keccak";
+            packageId = "keccak";
+            rename = "keccak-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "kem";
+            packageId = "kem";
+            rename = "kem-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "keyboard-types";
+            packageId = "keyboard-types";
+            rename = "keyboard-types-0_8";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "keyboard-types";
+            packageId = "keyboard-types";
+            rename = "keyboard-types-0_8";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "keyboard-types";
+            packageId = "keyboard-types";
+            rename = "keyboard-types-0_8";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "lazy_static";
+            packageId = "lazy_static";
+            rename = "lazy_static-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "leb128";
+            packageId = "leb128";
+            rename = "leb128-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "lepton_jpeg";
+            packageId = "lepton_jpeg";
+            rename = "lepton_jpeg-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libappindicator";
+            packageId = "libappindicator";
+            rename = "libappindicator-0_10";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "backcompat" ];
+          }
+          {
+            name = "libappindicator-sys";
+            packageId = "libappindicator-sys";
+            rename = "libappindicator-sys-0_10";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "backcompat" ];
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            rename = "libc-0_2";
+            features = [ "extra_traits" "std" ];
+          }
+          {
+            name = "libcrux-aead";
+            packageId = "libcrux-aead";
+            rename = "libcrux-aead-0_0_9";
+            features = [ "aesgcm128" "aesgcm256" "chacha20poly1305" "xchacha20poly1305" ];
+          }
+          {
+            name = "libcrux-aes";
+            packageId = "libcrux-aes";
+            rename = "libcrux-aes-0_0_9";
+          }
+          {
+            name = "libcrux-chacha20poly1305";
+            packageId = "libcrux-chacha20poly1305";
+            rename = "libcrux-chacha20poly1305-0_0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-curve25519";
+            packageId = "libcrux-curve25519";
+            rename = "libcrux-curve25519-0_0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-ecdh";
+            packageId = "libcrux-ecdh";
+            rename = "libcrux-ecdh-0_0_8";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "libcrux-hacl-rs";
+            packageId = "libcrux-hacl-rs";
+            rename = "libcrux-hacl-rs-0_0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-hkdf";
+            packageId = "libcrux-hkdf";
+            rename = "libcrux-hkdf-0_0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-hmac";
+            packageId = "libcrux-hmac";
+            rename = "libcrux-hmac-0_0_8";
+            usesDefaultFeatures = false;
+            features = [ "expose-hacl" ];
+          }
+          {
+            name = "libcrux-intrinsics";
+            packageId = "libcrux-intrinsics";
+            rename = "libcrux-intrinsics-0_0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-kem";
+            packageId = "libcrux-kem";
+            rename = "libcrux-kem-0_0_9";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "libcrux-ml-kem";
+            packageId = "libcrux-ml-kem";
+            rename = "libcrux-ml-kem-0_0_10";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "default-no-std" "mlkem1024" "mlkem512" "mlkem768" "rand" "std" ];
+          }
+          {
+            name = "libcrux-p256";
+            packageId = "libcrux-p256";
+            rename = "libcrux-p256-0_0_8";
+            usesDefaultFeatures = false;
+            features = [ "expose-hacl" ];
+          }
+          {
+            name = "libcrux-platform";
+            packageId = "libcrux-platform";
+            rename = "libcrux-platform-0_0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-poly1305";
+            packageId = "libcrux-poly1305";
+            rename = "libcrux-poly1305-0_0_6";
+            usesDefaultFeatures = false;
+            features = [ "expose-hacl" ];
+          }
+          {
+            name = "libcrux-secrets";
+            packageId = "libcrux-secrets";
+            rename = "libcrux-secrets-0_0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-sha2";
+            packageId = "libcrux-sha2";
+            rename = "libcrux-sha2-0_0_8";
+            usesDefaultFeatures = false;
+            features = [ "expose-hacl" ];
+          }
+          {
+            name = "libcrux-sha3";
+            packageId = "libcrux-sha3";
+            rename = "libcrux-sha3-0_0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libcrux-traits";
+            packageId = "libcrux-traits";
+            rename = "libcrux-traits-0_0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libdbus-sys";
+            packageId = "libdbus-sys";
+            rename = "libdbus-sys-0_2";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "pkg-config" ];
+          }
+          {
+            name = "libloading";
+            packageId = "libloading 0.9.1";
+            rename = "libloading-0_9";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "libm";
+            packageId = "libm";
+            rename = "libm-0_2";
+            features = [ "arch" ];
+          }
+          {
+            name = "libsqlite3-sys";
+            packageId = "libsqlite3-sys";
+            rename = "libsqlite3-sys-0_39";
+            features = [ "bundled" "bundled_bindings" "cc" "min_sqlite_version_3_45_3" "pkg-config" "vcpkg" ];
+          }
+          {
+            name = "libyaml-rs";
+            packageId = "libyaml-rs";
+            rename = "libyaml-rs-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "linux-raw-sys";
+            packageId = "linux-raw-sys";
+            rename = "linux-raw-sys-0_12";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "auxvec" "elf" "errno" "general" "if_ether" "ioctl" "net" "netlink" "no_std" "prctl" "xdp" ];
+          }
+          {
+            name = "linux-raw-sys";
+            packageId = "linux-raw-sys";
+            rename = "linux-raw-sys-0_12";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "auxvec" "elf" "errno" "general" "if_ether" "ioctl" "net" "netlink" "no_std" "prctl" "xdp" ];
+          }
+          {
+            name = "litemap";
+            packageId = "litemap";
+            rename = "litemap-0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "lock_api";
+            packageId = "lock_api 0.4.14";
+            rename = "lock_api-0_4";
+            features = [ "atomic_usize" ];
+          }
+          {
+            name = "lock_api";
+            packageId = "lock_api 0.5.0";
+            rename = "lock_api-0_5";
+            features = [ "atomic_usize" ];
+          }
+          {
+            name = "log";
+            packageId = "log";
+            rename = "log-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "loro";
+            packageId = "loro";
+            rename = "loro-1";
+            features = [ "counter" ];
+          }
+          {
+            name = "loro-common";
+            packageId = "loro-common";
+            rename = "loro-common-1";
+            usesDefaultFeatures = false;
+            features = [ "counter" "serde_json" ];
+          }
+          {
+            name = "loro-delta";
+            packageId = "loro-delta";
+            rename = "loro-delta-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "loro-internal";
+            packageId = "loro-internal";
+            rename = "loro-internal-1";
+            usesDefaultFeatures = false;
+            features = [ "counter" ];
+          }
+          {
+            name = "loro-kv-store";
+            packageId = "loro-kv-store";
+            rename = "loro-kv-store-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "loro-rle";
+            packageId = "loro-rle";
+            rename = "loro-rle-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "loro-thunderdome";
+            packageId = "loro-thunderdome";
+            rename = "loro-thunderdome-0_6";
+            features = [ "std" ];
+          }
+          {
+            name = "loro_fractional_index";
+            packageId = "loro_fractional_index";
+            rename = "loro_fractional_index-1";
+            usesDefaultFeatures = false;
+            features = [ "serde" ];
+          }
+          {
+            name = "lru";
+            packageId = "lru 0.18.5";
+            rename = "lru-0_18";
+            features = [ "hashbrown" ];
+          }
+          {
+            name = "lru";
+            packageId = "lru 0.19.2";
+            rename = "lru-0_19";
+            features = [ "hashbrown" ];
+          }
+          {
+            name = "lru-slab";
+            packageId = "lru-slab";
+            rename = "lru-slab-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "lz4_flex";
+            packageId = "lz4_flex";
+            rename = "lz4_flex-0_11";
+            usesDefaultFeatures = false;
+            features = [ "safe-decode" "safe-encode" ];
+          }
+          {
+            name = "mac-addr";
+            packageId = "mac-addr";
+            rename = "mac-addr-0_3";
+            features = [ "std" ];
+          }
+          {
+            name = "mail-builder";
+            packageId = "mail-builder";
+            rename = "mail-builder-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "mail-parser";
+            packageId = "mail-parser";
+            rename = "mail-parser-0_11";
+            features = [ "encoding_rs" "full_encoding" ];
+          }
+          {
+            name = "managed";
+            packageId = "managed";
+            rename = "managed-0_8";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "map" "std" ];
+          }
+          {
+            name = "maplit";
+            packageId = "maplit";
+            rename = "maplit-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "markup5ever";
+            packageId = "markup5ever";
+            rename = "markup5ever-0_40";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "matchers";
+            packageId = "matchers";
+            rename = "matchers-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "mbox";
+            packageId = "mbox";
+            rename = "mbox-0_7";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "stable_deref_trait" "std" ];
+          }
+          {
+            name = "md5";
+            packageId = "md5";
+            rename = "md5-0_7";
+            features = [ "std" ];
+          }
+          {
+            name = "memchr";
+            packageId = "memchr";
+            rename = "memchr-2";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "memmap2";
+            packageId = "memmap2";
+            rename = "memmap2-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "memoffset";
+            packageId = "memoffset";
+            rename = "memoffset-0_9";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "mime";
+            packageId = "mime";
+            rename = "mime-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "minimal-lexical";
+            packageId = "minimal-lexical";
+            rename = "minimal-lexical-0_2";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "minisign";
+            packageId = "minisign";
+            rename = "minisign-0_7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "minisign-verify";
+            packageId = "minisign-verify";
+            rename = "minisign-verify-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "miniz_oxide";
+            packageId = "miniz_oxide 0.8.9";
+            rename = "miniz_oxide-0_8";
+            features = [ "simd" "simd-adler32" "with-alloc" ];
+          }
+          {
+            name = "miniz_oxide";
+            packageId = "miniz_oxide 0.9.1";
+            rename = "miniz_oxide-0_9";
+            features = [ "simd" "simd-adler32" "with-alloc" ];
+          }
+          {
+            name = "mio";
+            packageId = "mio";
+            rename = "mio-1";
+            usesDefaultFeatures = false;
+            features = [ "net" "os-ext" "os-poll" ];
+          }
+          {
+            name = "ml-dsa";
+            packageId = "ml-dsa";
+            rename = "ml-dsa-0_1";
+            features = [ "alloc" "getrandom" "pkcs8" "rand_core" "zeroize" ];
+          }
+          {
+            name = "ml-kem";
+            packageId = "ml-kem";
+            rename = "ml-kem-0_3";
+            usesDefaultFeatures = false;
+            features = [ "hazmat" ];
+          }
+          {
+            name = "module-lattice";
+            packageId = "module-lattice";
+            rename = "module-lattice-0_2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "ctutils" "zeroize" ];
+          }
+          {
+            name = "moxcms";
+            packageId = "moxcms";
+            rename = "moxcms-0_8";
+            features = [ "avx" "avx_luts" "avx_shaper_fixed_point_paths" "avx_shaper_paths" "lut" "neon" "neon_luts" "neon_shaper_fixed_point_paths" "neon_shaper_paths" "sse" "sse_luts" "sse_shaper_fixed_point_paths" "sse_shaper_paths" ];
+          }
+          {
+            name = "muda";
+            packageId = "muda";
+            rename = "muda-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "common-controls-v6" "gtk3" "serde" ];
+          }
+          {
+            name = "muda";
+            packageId = "muda";
+            rename = "muda-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "common-controls-v6" "gtk3" "serde" ];
+          }
+          {
+            name = "muda";
+            packageId = "muda";
+            rename = "muda-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "common-controls-v6" "gtk3" "serde" ];
+          }
+          {
+            name = "n0-dns-resolver";
+            packageId = "n0-dns-resolver";
+            rename = "n0-dns-resolver-0_1";
+            usesDefaultFeatures = false;
+            features = [ "tls-ring" "transport-https" "transport-https-http1" "transport-https-http2" "transport-tls" ];
+          }
+          {
+            name = "n0-error";
+            packageId = "n0-error";
+            rename = "n0-error-1";
+          }
+          {
+            name = "n0-future";
+            packageId = "n0-future";
+            rename = "n0-future-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "n0-watcher";
+            packageId = "n0-watcher";
+            rename = "n0-watcher-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ndk";
+            packageId = "ndk";
+            rename = "ndk-0_9";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "rwh_06" ];
+          }
+          {
+            name = "ndk-context";
+            packageId = "ndk-context";
+            rename = "ndk-context-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "ndk-sys";
+            packageId = "ndk-sys";
+            rename = "ndk-sys-0_6";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "netdev";
+            packageId = "netdev";
+            rename = "netdev-0_48";
+            features = [ "android-extra" "apple-system-configuration-extra" "gateway" ];
+          }
+          {
+            name = "netlink-packet-core";
+            packageId = "netlink-packet-core";
+            rename = "netlink-packet-core-0_9";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "netlink-packet-core";
+            packageId = "netlink-packet-core";
+            rename = "netlink-packet-core-0_9";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "netlink-packet-route";
+            packageId = "netlink-packet-route";
+            rename = "netlink-packet-route-0_33";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "netlink-packet-route";
+            packageId = "netlink-packet-route";
+            rename = "netlink-packet-route-0_33";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "netlink-proto";
+            packageId = "netlink-proto";
+            rename = "netlink-proto-0_13";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "tokio_socket" ];
+          }
+          {
+            name = "netlink-proto";
+            packageId = "netlink-proto";
+            rename = "netlink-proto-0_13";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "tokio_socket" ];
+          }
+          {
+            name = "netlink-sys";
+            packageId = "netlink-sys";
+            rename = "netlink-sys-0_9";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "futures-util" "tokio" "tokio_socket" ];
+          }
+          {
+            name = "netlink-sys";
+            packageId = "netlink-sys";
+            rename = "netlink-sys-0_9";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "futures-util" "tokio" "tokio_socket" ];
+          }
+          {
+            name = "netwatch";
+            packageId = "netwatch";
+            rename = "netwatch-0_20";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "new_debug_unreachable";
+            packageId = "new_debug_unreachable";
+            rename = "new_debug_unreachable-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "nix";
+            packageId = "nix";
+            rename = "nix-0_31";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "feature" "fs" ];
+          }
+          {
+            name = "nix";
+            packageId = "nix";
+            rename = "nix-0_31";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "feature" "fs" ];
+          }
+          {
+            name = "nom";
+            packageId = "nom";
+            rename = "nom-7";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "nonempty";
+            packageId = "nonempty";
+            rename = "nonempty-0_12";
+            features = [ "std" ];
+          }
+          {
+            name = "nonmax";
+            packageId = "nonmax";
+            rename = "nonmax-0_5";
+            features = [ "std" ];
+          }
+          {
+            name = "noq";
+            packageId = "noq";
+            rename = "noq-1";
+            usesDefaultFeatures = false;
+            features = [ "platform-verifier" "ring" "runtime-tokio" "rustls" ];
+          }
+          {
+            name = "noq-proto";
+            packageId = "noq-proto";
+            rename = "noq-proto-1";
+            usesDefaultFeatures = false;
+            features = [ "platform-verifier" "ring" "rustls" ];
+          }
+          {
+            name = "noq-udp";
+            packageId = "noq-udp";
+            rename = "noq-udp-1";
+            features = [ "tracing" "tracing-log" ];
+          }
+          {
+            name = "nu-ansi-term";
+            packageId = "nu-ansi-term";
+            rename = "nu-ansi-term-0_50";
+            features = [ "std" ];
+          }
+          {
+            name = "num";
+            packageId = "num";
+            rename = "num-0_4";
+            features = [ "num-bigint" "std" ];
+          }
+          {
+            name = "num-bigint";
+            packageId = "num-bigint 0.4.8";
+            rename = "num-bigint-0_4";
+            features = [ "std" ];
+          }
+          {
+            name = "num-bigint";
+            packageId = "num-bigint 0.5.1";
+            rename = "num-bigint-0_5";
+            features = [ "std" ];
+          }
+          {
+            name = "num-complex";
+            packageId = "num-complex";
+            rename = "num-complex-0_4";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "num-conv";
+            packageId = "num-conv";
+            rename = "num-conv-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "num-integer";
+            packageId = "num-integer";
+            rename = "num-integer-0_1";
+            usesDefaultFeatures = false;
+            features = [ "i128" "std" ];
+          }
+          {
+            name = "num-iter";
+            packageId = "num-iter";
+            rename = "num-iter-0_1";
+            usesDefaultFeatures = false;
+            features = [ "i128" "std" ];
+          }
+          {
+            name = "num-rational";
+            packageId = "num-rational";
+            rename = "num-rational-0_4";
+            usesDefaultFeatures = false;
+            features = [ "num-bigint" "num-bigint-std" "std" ];
+          }
+          {
+            name = "num-traits";
+            packageId = "num-traits";
+            rename = "num-traits-0_2";
+            features = [ "i128" "std" ];
+          }
+          {
+            name = "num_enum";
+            packageId = "num_enum";
+            rename = "num_enum-0_7";
+            features = [ "std" ];
+          }
+          {
+            name = "objc2";
+            packageId = "objc2";
+            rename = "objc2-0_6";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "disable-encoding-assertions" "exception" "std" ];
+          }
+          {
+            name = "objc2-app-kit";
+            packageId = "objc2-app-kit";
+            rename = "objc2-app-kit-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "AppKitDefines" "AppKitErrors" "NSATSTypesetter" "NSAccessibility" "NSAccessibilityColor" "NSAccessibilityConstants" "NSAccessibilityCustomAction" "NSAccessibilityCustomRotor" "NSAccessibilityElement" "NSAccessibilityProtocols" "NSActionCell" "NSAdaptiveImageGlyph" "NSAffineTransform" "NSAlert" "NSAlignmentFeedbackFilter" "NSAnimation" "NSAnimationContext" "NSAppearance" "NSAppleScriptExtensions" "NSApplication" "NSApplicationScripting" "NSArrayController" "NSAttributedString" "NSBackgroundExtensionView" "NSBezierPath" "NSBitmapImageRep" "NSBox" "NSBrowser" "NSBrowserCell" "NSButton" "NSButtonCell" "NSButtonTouchBarItem" "NSCIImageRep" "NSCachedImageRep" "NSCandidateListTouchBarItem" "NSCell" "NSClickGestureRecognizer" "NSClipView" "NSCollectionView" "NSCollectionViewCompositionalLayout" "NSCollectionViewFlowLayout" "NSCollectionViewGridLayout" "NSCollectionViewLayout" "NSCollectionViewTransitionLayout" "NSColor" "NSColorList" "NSColorPanel" "NSColorPicker" "NSColorPickerTouchBarItem" "NSColorPicking" "NSColorSampler" "NSColorSpace" "NSColorWell" "NSComboBox" "NSComboBoxCell" "NSComboButton" "NSControl" "NSController" "NSCursor" "NSCustomImageRep" "NSCustomTouchBarItem" "NSDataAsset" "NSDatePicker" "NSDatePickerCell" "NSDictionaryController" "NSDiffableDataSource" "NSDirection" "NSDockTile" "NSDocument" "NSDocumentController" "NSDocumentScripting" "NSDragging" "NSDraggingItem" "NSDraggingSession" "NSDrawer" "NSEPSImageRep" "NSErrors" "NSEvent" "NSFilePromiseProvider" "NSFilePromiseReceiver" "NSFileWrapperExtensions" "NSFont" "NSFontAssetRequest" "NSFontCollection" "NSFontDescriptor" "NSFontManager" "NSFontPanel" "NSForm" "NSFormCell" "NSGestureRecognizer" "NSGlassEffectView" "NSGlyphGenerator" "NSGlyphInfo" "NSGradient" "NSGraphics" "NSGraphicsContext" "NSGridView" "NSGroupTouchBarItem" "NSHapticFeedback" "NSHelpManager" "NSImage" "NSImageCell" "NSImageRep" "NSImageView" "NSInputManager" "NSInputServer" "NSInterfaceStyle" "NSItemBadge" "NSItemProvider" "NSKeyValueBinding" "NSLayoutAnchor" "NSLayoutConstraint" "NSLayoutGuide" "NSLayoutManager" "NSLevelIndicator" "NSLevelIndicatorCell" "NSMagnificationGestureRecognizer" "NSMatrix" "NSMediaLibraryBrowserController" "NSMenu" "NSMenuItem" "NSMenuItemBadge" "NSMenuItemCell" "NSMenuToolbarItem" "NSMovie" "NSNib" "NSNibConnector" "NSNibControlConnector" "NSNibDeclarations" "NSNibLoading" "NSNibOutletConnector" "NSObjectController" "NSOpenGL" "NSOpenGLLayer" "NSOpenGLView" "NSOpenPanel" "NSOutlineView" "NSPDFImageRep" "NSPDFInfo" "NSPDFPanel" "NSPICTImageRep" "NSPageController" "NSPageLayout" "NSPanGestureRecognizer" "NSPanel" "NSParagraphStyle" "NSPasteboard" "NSPasteboardItem" "NSPathCell" "NSPathComponentCell" "NSPathControl" "NSPathControlItem" "NSPersistentDocument" "NSPickerTouchBarItem" "NSPopUpButton" "NSPopUpButtonCell" "NSPopover" "NSPopoverTouchBarItem" "NSPredicateEditor" "NSPredicateEditorRowTemplate" "NSPressGestureRecognizer" "NSPressureConfiguration" "NSPreviewRepresentingActivityItem" "NSPrintInfo" "NSPrintOperation" "NSPrintPanel" "NSPrinter" "NSProgressIndicator" "NSResponder" "NSRotationGestureRecognizer" "NSRuleEditor" "NSRulerMarker" "NSRulerView" "NSRunningApplication" "NSSavePanel" "NSScreen" "NSScrollView" "NSScroller" "NSScrubber" "NSScrubberItemView" "NSScrubberLayout" "NSSearchField" "NSSearchFieldCell" "NSSearchToolbarItem" "NSSecureTextField" "NSSegmentedCell" "NSSegmentedControl" "NSShadow" "NSSharingCollaborationModeRestriction" "NSSharingService" "NSSharingServicePickerToolbarItem" "NSSharingServicePickerTouchBarItem" "NSSlider" "NSSliderAccessory" "NSSliderCell" "NSSliderTouchBarItem" "NSSound" "NSSpeechRecognizer" "NSSpeechSynthesizer" "NSSpellChecker" "NSSpellProtocol" "NSSplitView" "NSSplitViewController" "NSSplitViewItem" "NSSplitViewItemAccessoryViewController" "NSStackView" "NSStatusBar" "NSStatusBarButton" "NSStatusItem" "NSStepper" "NSStepperCell" "NSStepperTouchBarItem" "NSStoryboard" "NSStoryboardSegue" "NSStringDrawing" "NSSwitch" "NSTabView" "NSTabViewController" "NSTabViewItem" "NSTableCellView" "NSTableColumn" "NSTableHeaderCell" "NSTableHeaderView" "NSTableRowView" "NSTableView" "NSTableViewDiffableDataSource" "NSTableViewRowAction" "NSText" "NSTextAlternatives" "NSTextAttachment" "NSTextAttachmentCell" "NSTextCheckingClient" "NSTextCheckingController" "NSTextContainer" "NSTextContent" "NSTextContentManager" "NSTextElement" "NSTextField" "NSTextFieldCell" "NSTextFinder" "NSTextInputClient" "NSTextInputContext" "NSTextInsertionIndicator" "NSTextLayoutFragment" "NSTextLayoutManager" "NSTextLineFragment" "NSTextList" "NSTextListElement" "NSTextRange" "NSTextSelection" "NSTextSelectionNavigation" "NSTextStorage" "NSTextStorageScripting" "NSTextTable" "NSTextView" "NSTextViewportLayoutController" "NSTintConfiguration" "NSTintProminence" "NSTitlebarAccessoryViewController" "NSTokenField" "NSTokenFieldCell" "NSToolbar" "NSToolbarItem" "NSToolbarItemGroup" "NSTouch" "NSTouchBar" "NSTouchBarItem" "NSTrackingArea" "NSTrackingSeparatorToolbarItem" "NSTreeController" "NSTreeNode" "NSTypesetter" "NSUserActivity" "NSUserDefaultsController" "NSUserInterfaceCompression" "NSUserInterfaceItemIdentification" "NSUserInterfaceItemSearching" "NSUserInterfaceLayout" "NSUserInterfaceValidation" "NSView" "NSViewController" "NSViewLayoutRegion" "NSVisualEffectView" "NSWindow" "NSWindowController" "NSWindowRestoration" "NSWindowScripting" "NSWindowTab" "NSWindowTabGroup" "NSWorkspace" "NSWritingToolsCoordinator" "NSWritingToolsCoordinatorAnimationParameters" "NSWritingToolsCoordinatorContext" "alloc" "bitflags" "block2" "libc" "objc2-cloud-kit" "objc2-core-data" "objc2-core-foundation" "objc2-core-graphics" "objc2-core-image" "objc2-core-text" "objc2-core-video" "objc2-quartz-core" "objc2-uniform-type-identifiers" "std" ];
+          }
+          {
+            name = "objc2-cloud-kit";
+            packageId = "objc2-cloud-kit";
+            rename = "objc2-cloud-kit-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "CKContainer" "CKRecord" "CKShare" "CKShareMetadata" "bitflags" ];
+          }
+          {
+            name = "objc2-core-data";
+            packageId = "objc2-core-data";
+            rename = "objc2-core-data-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "NSAttributeDescription" "NSEntityDescription" "NSFetchRequest" "NSManagedObjectContext" "NSManagedObjectModel" "NSPersistentStoreRequest" "NSPropertyDescription" "bitflags" ];
+          }
+          {
+            name = "objc2-core-foundation";
+            packageId = "objc2-core-foundation";
+            rename = "objc2-core-foundation-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "CFArray" "CFAttributedString" "CFAvailability" "CFBag" "CFBase" "CFBinaryHeap" "CFBitVector" "CFBundle" "CFByteOrder" "CFCGTypes" "CFCalendar" "CFCharacterSet" "CFData" "CFDate" "CFDateFormatter" "CFDictionary" "CFError" "CFFileDescriptor" "CFFileSecurity" "CFLocale" "CFMachPort" "CFMessagePort" "CFNotificationCenter" "CFNumber" "CFNumberFormatter" "CFPlugIn" "CFPlugInCOM" "CFPreferences" "CFPropertyList" "CFRunLoop" "CFSet" "CFSocket" "CFStream" "CFString" "CFStringEncodingExt" "CFStringTokenizer" "CFTimeZone" "CFTree" "CFURL" "CFURLAccess" "CFURLEnumerator" "CFUUID" "CFUserNotification" "CFUtilities" "CFXMLNode" "CFXMLParser" "alloc" "bitflags" "block2" "dispatch2" "libc" "objc2" "std" ];
+          }
+          {
+            name = "objc2-core-graphics";
+            packageId = "objc2-core-graphics";
+            rename = "objc2-core-graphics-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "CGColor" "CGColorSpace" "CGContext" "CGDataProvider" "CGDirectDisplay" "CGEventTypes" "CGFont" "CGImage" "CGPath" "alloc" "bitflags" "objc2" "std" ];
+          }
+          {
+            name = "objc2-core-image";
+            packageId = "objc2-core-image";
+            rename = "objc2-core-image-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "CIColor" "CIContext" "CIFilter" "CIImage" ];
+          }
+          {
+            name = "objc2-core-text";
+            packageId = "objc2-core-text";
+            rename = "objc2-core-text-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "CTFont" "CTFontCollection" "CTFontDescriptor" "CTGlyphInfo" "bitflags" "objc2" ];
+          }
+          {
+            name = "objc2-core-video";
+            packageId = "objc2-core-video";
+            rename = "objc2-core-video-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "CVBase" "bitflags" "objc2" ];
+          }
+          {
+            name = "objc2-encode";
+            packageId = "objc2-encode";
+            rename = "objc2-encode-4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "objc2-exception-helper";
+            packageId = "objc2-exception-helper";
+            rename = "objc2-exception-helper-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "objc2-foundation";
+            packageId = "objc2-foundation";
+            rename = "objc2-foundation-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "FoundationErrors" "FoundationLegacySwiftCompatibility" "NSAffineTransform" "NSAppleEventDescriptor" "NSAppleEventManager" "NSAppleScript" "NSArchiver" "NSArray" "NSAttributedString" "NSAutoreleasePool" "NSBackgroundActivityScheduler" "NSBundle" "NSByteCountFormatter" "NSByteOrder" "NSCache" "NSCalendar" "NSCalendarDate" "NSCharacterSet" "NSClassDescription" "NSCoder" "NSComparisonPredicate" "NSCompoundPredicate" "NSConnection" "NSData" "NSDate" "NSDateComponentsFormatter" "NSDateFormatter" "NSDateInterval" "NSDateIntervalFormatter" "NSDebug" "NSDecimal" "NSDecimalNumber" "NSDictionary" "NSDistantObject" "NSDistributedLock" "NSDistributedNotificationCenter" "NSEnergyFormatter" "NSEnumerator" "NSError" "NSException" "NSExpression" "NSExtensionContext" "NSExtensionItem" "NSExtensionRequestHandling" "NSFileCoordinator" "NSFileHandle" "NSFileManager" "NSFilePresenter" "NSFileVersion" "NSFileWrapper" "NSFormatter" "NSGarbageCollector" "NSGeometry" "NSHFSFileTypes" "NSHTTPCookie" "NSHTTPCookieStorage" "NSHashTable" "NSHost" "NSISO8601DateFormatter" "NSIndexPath" "NSIndexSet" "NSInflectionRule" "NSInvocation" "NSItemProvider" "NSJSONSerialization" "NSKeyValueCoding" "NSKeyValueObserving" "NSKeyValueSharedObservers" "NSKeyedArchiver" "NSLengthFormatter" "NSLinguisticTagger" "NSListFormatter" "NSLocale" "NSLocalizedNumberFormatRule" "NSLock" "NSMapTable" "NSMassFormatter" "NSMeasurement" "NSMeasurementFormatter" "NSMetadata" "NSMetadataAttributes" "NSMethodSignature" "NSMorphology" "NSNetServices" "NSNotification" "NSNotificationQueue" "NSNull" "NSNumberFormatter" "NSObjCRuntime" "NSObject" "NSObjectScripting" "NSOperation" "NSOrderedCollectionChange" "NSOrderedCollectionDifference" "NSOrderedSet" "NSOrthography" "NSPathUtilities" "NSPersonNameComponents" "NSPersonNameComponentsFormatter" "NSPointerArray" "NSPointerFunctions" "NSPort" "NSPortCoder" "NSPortMessage" "NSPortNameServer" "NSPredicate" "NSProcessInfo" "NSProgress" "NSPropertyList" "NSProtocolChecker" "NSProxy" "NSRange" "NSRegularExpression" "NSRelativeDateTimeFormatter" "NSRunLoop" "NSScanner" "NSScriptClassDescription" "NSScriptCoercionHandler" "NSScriptCommand" "NSScriptCommandDescription" "NSScriptExecutionContext" "NSScriptKeyValueCoding" "NSScriptObjectSpecifiers" "NSScriptStandardSuiteCommands" "NSScriptSuiteRegistry" "NSScriptWhoseTests" "NSSet" "NSSortDescriptor" "NSSpellServer" "NSStream" "NSString" "NSTask" "NSTermOfAddress" "NSTextCheckingResult" "NSThread" "NSTimeZone" "NSTimer" "NSURL" "NSURLAuthenticationChallenge" "NSURLCache" "NSURLConnection" "NSURLCredential" "NSURLCredentialStorage" "NSURLDownload" "NSURLError" "NSURLHandle" "NSURLProtectionSpace" "NSURLProtocol" "NSURLRequest" "NSURLResponse" "NSURLSession" "NSUUID" "NSUbiquitousKeyValueStore" "NSUndoManager" "NSUnit" "NSUserActivity" "NSUserDefaults" "NSUserNotification" "NSUserScriptTask" "NSValue" "NSValueTransformer" "NSXMLDTD" "NSXMLDTDNode" "NSXMLDocument" "NSXMLElement" "NSXMLNode" "NSXMLNodeOptions" "NSXMLParser" "NSXPCConnection" "NSZone" "alloc" "bitflags" "block2" "libc" "objc2-core-foundation" "std" ];
+          }
+          {
+            name = "objc2-io-surface";
+            packageId = "objc2-io-surface";
+            rename = "objc2-io-surface-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "IOSurfaceRef" "bitflags" "objc2" ];
+          }
+          {
+            name = "objc2-local-authentication";
+            packageId = "objc2-local-authentication";
+            rename = "objc2-local-authentication-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "LABase" "LABiometryType" "LACompanionType" "LAContext" "LADomainState" "LAEnvironment" "LAEnvironmentMechanism" "LAEnvironmentMechanismBiometry" "LAEnvironmentMechanismCompanion" "LAEnvironmentMechanismUserPassword" "LAEnvironmentState" "LAError" "LAPersistedRight" "LAPrivateKey" "LAPublicDefines" "LAPublicKey" "LARequirement" "LARight" "LARightStore" "LASecret" "alloc" "block2" "objc2-security" "std" ];
+          }
+          {
+            name = "objc2-osa-kit";
+            packageId = "objc2-osa-kit";
+            rename = "objc2-osa-kit-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "OSALanguage" "OSALanguageInstance" "OSAScript" "OSAScriptController" "OSAScriptView" "alloc" "bitflags" "std" ];
+          }
+          {
+            name = "objc2-quartz-core";
+            packageId = "objc2-quartz-core";
+            rename = "objc2-quartz-core-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "CADisplayLink" "CAFrameRateRange" "CALayer" "CAMediaTiming" "CAMediaTimingFunction" "CAOpenGLLayer" "CATransaction" "CATransform3D" "alloc" "bitflags" "objc2-core-foundation" "std" ];
+          }
+          {
+            name = "objc2-security";
+            packageId = "objc2-security";
+            rename = "objc2-security-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "Authorization" "SecBase" "SecKey" "bitflags" "objc2" ];
+          }
+          {
+            name = "objc2-service-management";
+            packageId = "objc2-service-management";
+            rename = "objc2-service-management-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "SMAppService" "SMErrors" "SMLoginItem" "alloc" "block2" "objc2" "objc2-core-foundation" "objc2-foundation" "objc2-security" "std" ];
+          }
+          {
+            name = "objc2-system-configuration";
+            packageId = "objc2-system-configuration";
+            rename = "objc2-system-configuration-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "CaptiveNetwork" "DHCPClientPreferences" "SCDynamicStore" "SCDynamicStoreCopyDHCPInfo" "SCDynamicStoreCopySpecific" "SCDynamicStoreKey" "SCNetwork" "SCNetworkConfiguration" "SCNetworkConnection" "SCNetworkReachability" "SCPreferences" "SCPreferencesPath" "SCPreferencesSetSpecific" "SCSchemaDefinitions" "alloc" "bitflags" "dispatch2" "libc" "objc2" "objc2-security" "std" ];
+          }
+          {
+            name = "objc2-uniform-type-identifiers";
+            packageId = "objc2-uniform-type-identifiers";
+            rename = "objc2-uniform-type-identifiers-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "UTType" "alloc" "std" ];
+          }
+          {
+            name = "objc2-web-kit";
+            packageId = "objc2-web-kit";
+            rename = "objc2-web-kit-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "WKDownload" "WKDownloadDelegate" "WKFrameInfo" "WKHTTPCookieStore" "WKNavigation" "WKNavigationAction" "WKNavigationDelegate" "WKNavigationResponse" "WKOpenPanelParameters" "WKPreferences" "WKScriptMessage" "WKScriptMessageHandler" "WKSecurityOrigin" "WKUIDelegate" "WKURLSchemeHandler" "WKURLSchemeTask" "WKUserContentController" "WKUserScript" "WKWebView" "WKWebViewConfiguration" "WKWebpagePreferences" "WKWebsiteDataStore" "WKWindowFeatures" "alloc" "bitflags" "block2" "objc2-app-kit" "objc2-core-foundation" "std" ];
+          }
+          {
+            name = "oid";
+            packageId = "oid";
+            rename = "oid-0_2";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "serde" "serde_support" "std" ];
+          }
+          {
+            name = "oid-registry";
+            packageId = "oid-registry";
+            rename = "oid-registry-0_8";
+            features = [ "crypto" "kdf" "nist_algs" "pkcs1" "pkcs12" "pkcs7" "pkcs9" "registry" "x509" "x962" ];
+          }
+          {
+            name = "once_cell";
+            packageId = "once_cell";
+            rename = "once_cell-1";
+            features = [ "alloc" "race" "std" ];
+          }
+          {
+            name = "once_cell_polyfill";
+            packageId = "once_cell_polyfill";
+            rename = "once_cell_polyfill-1";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "opaque-debug";
+            packageId = "opaque-debug";
+            rename = "opaque-debug-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "opaque-ke";
+            packageId = "opaque-ke";
+            rename = "opaque-ke-4";
+            usesDefaultFeatures = false;
+            features = [ "argon2" "ristretto255" "std" ];
+          }
+          {
+            name = "open";
+            packageId = "open";
+            rename = "open-5";
+            usesDefaultFeatures = false;
+            features = [ "shellexecute-on-windows" ];
+          }
+          {
+            name = "openmls";
+            packageId = "openmls";
+            rename = "openmls-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "openmls_memory_storage";
+            packageId = "openmls_memory_storage";
+            rename = "openmls_memory_storage-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "openmls_rust_crypto";
+            packageId = "openmls_rust_crypto";
+            rename = "openmls_rust_crypto-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "openmls_traits";
+            packageId = "openmls_traits";
+            rename = "openmls_traits-0_6";
+          }
+          {
+            name = "openssl-probe";
+            packageId = "openssl-probe";
+            rename = "openssl-probe-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "option-ext";
+            packageId = "option-ext";
+            rename = "option-ext-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ordered-stream";
+            packageId = "ordered-stream";
+            rename = "ordered-stream-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "os_info";
+            packageId = "os_info";
+            rename = "os_info-3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "os_info";
+            packageId = "os_info";
+            rename = "os_info-3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "os_info";
+            packageId = "os_info";
+            rename = "os_info-3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "osakit";
+            packageId = "osakit";
+            rename = "osakit-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "declare-script" "full" "stable" "unstable" ];
+          }
+          {
+            name = "owned_ttf_parser";
+            packageId = "owned_ttf_parser";
+            rename = "owned_ttf_parser-0_25";
+            features = [ "apple-layout" "glyph-names" "gvar-alloc" "opentype-layout" "std" "variable-fonts" ];
+          }
+          {
+            name = "p256";
+            packageId = "p256 0.13.2";
+            rename = "p256-0_13";
+            features = [ "alloc" "arithmetic" "digest" "ecdh" "ecdsa" "ecdsa-core" "pem" "pkcs8" "sha2" "sha256" "std" ];
+          }
+          {
+            name = "p256";
+            packageId = "p256 0.14.0";
+            rename = "p256-0_14";
+            features = [ "alloc" "arithmetic" "digest" "ecdsa" "ecdsa-core" "getrandom" "pem" "pkcs8" "precomputed-tables" "sha2" "sha256" "std" ];
+          }
+          {
+            name = "p384";
+            packageId = "p384";
+            rename = "p384-0_13";
+            features = [ "alloc" "arithmetic" "digest" "ecdh" "ecdsa" "ecdsa-core" "pem" "pkcs8" "sha2" "sha384" "std" ];
+          }
+          {
+            name = "pad";
+            packageId = "pad";
+            rename = "pad-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "pad";
+            packageId = "pad";
+            rename = "pad-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "pango";
+            packageId = "pango";
+            rename = "pango-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "pango-sys";
+            packageId = "pango-sys";
+            rename = "pango-sys-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "papaya";
+            packageId = "papaya";
+            rename = "papaya-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "parking";
+            packageId = "parking";
+            rename = "parking-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "parking_lot";
+            packageId = "parking_lot 0.12.5";
+            rename = "parking_lot-0_12";
+          }
+          {
+            name = "parking_lot";
+            packageId = "parking_lot 0.13.0";
+            rename = "parking_lot-0_13";
+          }
+          {
+            name = "parking_lot_core";
+            packageId = "parking_lot_core 0.10.0";
+            rename = "parking_lot_core-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "parking_lot_core";
+            packageId = "parking_lot_core 0.9.12";
+            rename = "parking_lot_core-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "password-hash";
+            packageId = "password-hash";
+            rename = "password-hash-0_5";
+            features = [ "alloc" "rand_core" ];
+          }
+          {
+            name = "pbkdf2";
+            packageId = "pbkdf2";
+            rename = "pbkdf2-0_12";
+            features = [ "hmac" ];
+          }
+          {
+            name = "pem";
+            packageId = "pem";
+            rename = "pem-4";
+            features = [ "std" ];
+          }
+          {
+            name = "pem-rfc7468";
+            packageId = "pem-rfc7468 0.7.0";
+            rename = "pem-rfc7468-0_7";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "pem-rfc7468";
+            packageId = "pem-rfc7468 1.0.0";
+            rename = "pem-rfc7468-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "percent-encoding";
+            packageId = "percent-encoding";
+            rename = "percent-encoding-2";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "phf";
+            packageId = "phf";
+            rename = "phf-0_14";
+            features = [ "macros" "phf_macros" "std" ];
+          }
+          {
+            name = "phf_shared";
+            packageId = "phf_shared";
+            rename = "phf_shared-0_14";
+            features = [ "std" ];
+          }
+          {
+            name = "picky-asn1";
+            packageId = "picky-asn1";
+            rename = "picky-asn1-0_10";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "picky-asn1-der";
+            packageId = "picky-asn1-der";
+            rename = "picky-asn1-der-0_5";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "picky-asn1-x509";
+            packageId = "picky-asn1-x509";
+            rename = "picky-asn1-x509-0_15";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "pin-project";
+            packageId = "pin-project";
+            rename = "pin-project-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "pin-project-lite";
+            packageId = "pin-project-lite";
+            rename = "pin-project-lite-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "piper";
+            packageId = "piper";
+            rename = "piper-0_2";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "futures-io" "std" ];
+          }
+          {
+            name = "pkcs1";
+            packageId = "pkcs1";
+            rename = "pkcs1-0_8";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "std" "zeroize" ];
+          }
+          {
+            name = "pkcs8";
+            packageId = "pkcs8 0.10.2";
+            rename = "pkcs8-0_10";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "std" ];
+          }
+          {
+            name = "pkcs8";
+            packageId = "pkcs8 0.11.0";
+            rename = "pkcs8-0_11";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "std" ];
+          }
+          {
+            name = "plist";
+            packageId = "plist";
+            rename = "plist-1";
+            features = [ "serde" ];
+          }
+          {
+            name = "png";
+            packageId = "png";
+            rename = "png-0_18";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "polling";
+            packageId = "polling";
+            rename = "polling-3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "poly1305";
+            packageId = "poly1305 0.8.0";
+            rename = "poly1305-0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "poly1305";
+            packageId = "poly1305 0.9.1";
+            rename = "poly1305-0_9";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "polyval";
+            packageId = "polyval 0.6.2";
+            rename = "polyval-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "polyval";
+            packageId = "polyval 0.7.3";
+            rename = "polyval-0_7";
+            usesDefaultFeatures = false;
+            features = [ "hazmat" "zeroize" ];
+          }
+          {
+            name = "portable-atomic";
+            packageId = "portable-atomic";
+            rename = "portable-atomic-1";
+            features = [ "fallback" "require-cas" "serde" ];
+          }
+          {
+            name = "portmapper";
+            packageId = "portmapper";
+            rename = "portmapper-0_20";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "postcard";
+            packageId = "postcard";
+            rename = "postcard-1";
+            features = [ "alloc" "experimental-derive" "heapless" "heapless-cas" "postcard-derive" "use-std" ];
+          }
+          {
+            name = "potential_utf";
+            packageId = "potential_utf";
+            rename = "potential_utf-0_1";
+            usesDefaultFeatures = false;
+            features = [ "zerovec" ];
+          }
+          {
+            name = "powerfmt";
+            packageId = "powerfmt";
+            rename = "powerfmt-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ppv-lite86";
+            packageId = "ppv-lite86";
+            rename = "ppv-lite86-0_2";
+            usesDefaultFeatures = false;
+            features = [ "simd" "std" ];
+          }
+          {
+            name = "precomputed-hash";
+            packageId = "precomputed-hash";
+            rename = "precomputed-hash-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "primefield";
+            packageId = "primefield";
+            rename = "primefield-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "primeorder";
+            packageId = "primeorder 0.13.6";
+            rename = "primeorder-0_13";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "primeorder";
+            packageId = "primeorder 0.14.0";
+            rename = "primeorder-0_14";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "basepoint-table" "std" ];
+          }
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+            rename = "proc-macro2-1";
+            features = [ "proc-macro" "span-locations" ];
+          }
+          {
+            name = "prodash";
+            packageId = "prodash";
+            rename = "prodash-31";
+            features = [ "parking_lot" "progress-tree" ];
+          }
+          {
+            name = "proptest";
+            packageId = "proptest";
+            rename = "proptest-1";
+            features = [ "bit-set" "fork" "regex-syntax" "rusty-fork" "std" "tempfile" "timeout" ];
+          }
+          {
+            name = "pxfm";
+            packageId = "pxfm";
+            rename = "pxfm-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "qrcode";
+            packageId = "qrcode";
+            rename = "qrcode-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "quick-error";
+            packageId = "quick-error 1.2.3";
+            rename = "quick-error-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "quick-error";
+            packageId = "quick-error 2.0.1";
+            rename = "quick-error-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "quick-xml";
+            packageId = "quick-xml";
+            rename = "quick-xml-0_42";
+          }
+          {
+            name = "quick_cache";
+            packageId = "quick_cache";
+            rename = "quick_cache-0_6";
+            features = [ "ahash" "parking_lot" ];
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+            rename = "quote-1";
+            features = [ "proc-macro" ];
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+            rename = "rand-0_10";
+            features = [ "alloc" "std" "std_rng" "sys_rng" "thread_rng" ];
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.8.8";
+            rename = "rand-0_8";
+            features = [ "alloc" "getrandom" "libc" "rand_chacha" "std" "std_rng" ];
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.9.5";
+            rename = "rand-0_9";
+            features = [ "alloc" "os_rng" "small_rng" "std" "std_rng" "thread_rng" ];
+          }
+          {
+            name = "rand_chacha";
+            packageId = "rand_chacha 0.10.0";
+            rename = "rand_chacha-0_10";
+            features = [ "std" ];
+          }
+          {
+            name = "rand_chacha";
+            packageId = "rand_chacha 0.3.1";
+            rename = "rand_chacha-0_3";
+            features = [ "std" ];
+          }
+          {
+            name = "rand_chacha";
+            packageId = "rand_chacha 0.9.0";
+            rename = "rand_chacha-0_9";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            rename = "rand_core-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            rename = "rand_core-0_6";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "getrandom" "std" ];
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.9.5";
+            rename = "rand_core-0_9";
+            usesDefaultFeatures = false;
+            features = [ "os_rng" "std" ];
+          }
+          {
+            name = "rand_pcg";
+            packageId = "rand_pcg";
+            rename = "rand_pcg-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_xorshift";
+            packageId = "rand_xorshift";
+            rename = "rand_xorshift-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_xoshiro";
+            packageId = "rand_xoshiro";
+            rename = "rand_xoshiro-0_7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "raw-window-handle";
+            packageId = "raw-window-handle";
+            rename = "raw-window-handle-0_6";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "rayon";
+            packageId = "rayon";
+            rename = "rayon-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rayon-core";
+            packageId = "rayon-core";
+            rename = "rayon-core-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rcgen";
+            packageId = "rcgen";
+            rename = "rcgen-0_14";
+            features = [ "crypto" "pem" "ring" ];
+          }
+          {
+            name = "reed-solomon-simd";
+            packageId = "reed-solomon-simd";
+            rename = "reed-solomon-simd-3";
+            features = [ "std" ];
+          }
+          {
+            name = "ref-cast";
+            packageId = "ref-cast";
+            rename = "ref-cast-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "regex";
+            packageId = "regex";
+            rename = "regex-1";
+            features = [ "perf" "perf-backtrack" "perf-cache" "perf-dfa" "perf-inline" "perf-literal" "perf-onepass" "std" "unicode" "unicode-age" "unicode-bool" "unicode-case" "unicode-gencat" "unicode-perl" "unicode-script" "unicode-segment" ];
+          }
+          {
+            name = "regex-automata";
+            packageId = "regex-automata";
+            rename = "regex-automata-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "dfa-build" "dfa-onepass" "dfa-search" "hybrid" "meta" "nfa" "nfa-backtrack" "nfa-pikevm" "nfa-thompson" "perf" "perf-inline" "perf-literal" "perf-literal-multisubstring" "perf-literal-substring" "std" "syntax" "unicode" "unicode-age" "unicode-bool" "unicode-case" "unicode-gencat" "unicode-perl" "unicode-script" "unicode-segment" "unicode-word-boundary" ];
+          }
+          {
+            name = "regex-syntax";
+            packageId = "regex-syntax";
+            rename = "regex-syntax-0_8";
+            features = [ "std" "unicode" "unicode-age" "unicode-bool" "unicode-case" "unicode-gencat" "unicode-perl" "unicode-script" "unicode-segment" ];
+          }
+          {
+            name = "reloadable-core";
+            packageId = "reloadable-core";
+            rename = "reloadable-core-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "reloadable-state";
+            packageId = "reloadable-state";
+            rename = "reloadable-state-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "reqwest";
+            packageId = "reqwest";
+            rename = "reqwest-0_13";
+            usesDefaultFeatures = false;
+            features = [ "__rustls" "__tls" "http2" "json" "rustls-no-provider" "stream" "system-proxy" ];
+          }
+          {
+            name = "rfc6979";
+            packageId = "rfc6979 0.4.0";
+            rename = "rfc6979-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rfc6979";
+            packageId = "rfc6979 0.6.0";
+            rename = "rfc6979-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rfd";
+            packageId = "rfd";
+            rename = "rfd-0_18";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "common-controls-v6" "glib-sys" "gobject-sys" "gtk-sys" "gtk3" ];
+          }
+          {
+            name = "rfd";
+            packageId = "rfd";
+            rename = "rfd-0_18";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "common-controls-v6" "glib-sys" "gobject-sys" "gtk-sys" "gtk3" ];
+          }
+          {
+            name = "rfd";
+            packageId = "rfd";
+            rename = "rfd-0_18";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "common-controls-v6" "glib-sys" "gobject-sys" "gtk-sys" "gtk3" ];
+          }
+          {
+            name = "ring";
+            packageId = "ring";
+            rename = "ring-0_17";
+            features = [ "alloc" "dev_urandom_fallback" "std" "wasm32_unknown_unknown_js" ];
+          }
+          {
+            name = "rpassword";
+            packageId = "rpassword";
+            rename = "rpassword-7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rsa";
+            packageId = "rsa";
+            rename = "rsa-0_10";
+            features = [ "encoding" "getrandom" "pkcs1v15" "std" ];
+          }
+          {
+            name = "rtoolbox";
+            packageId = "rtoolbox";
+            rename = "rtoolbox-0_0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            rename = "rusqlite-0_41";
+            features = [ "bundled" "cache" "ffi-sqlite-wasm-rs" "hashlink" "limits" "modern_sqlite" ];
+          }
+          {
+            name = "rustc-hash";
+            packageId = "rustc-hash";
+            rename = "rustc-hash-2";
+            features = [ "std" ];
+          }
+          {
+            name = "rusticata-macros";
+            packageId = "rusticata-macros";
+            rename = "rusticata-macros-4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            rename = "rustix-1";
+            features = [ "alloc" "event" "fs" "net" "pipe" "process" "std" "termios" "time" ];
+          }
+          {
+            name = "rustls";
+            packageId = "rustls";
+            rename = "rustls-0_23";
+            usesDefaultFeatures = false;
+            features = [ "log" "logging" "ring" "std" "tls12" ];
+          }
+          {
+            name = "rustls-cert-file-reader";
+            packageId = "rustls-cert-file-reader";
+            rename = "rustls-cert-file-reader-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustls-cert-read";
+            packageId = "rustls-cert-read";
+            rename = "rustls-cert-read-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustls-cert-reloadable-resolver";
+            packageId = "rustls-cert-reloadable-resolver";
+            rename = "rustls-cert-reloadable-resolver-0_7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustls-native-certs";
+            packageId = "rustls-native-certs";
+            rename = "rustls-native-certs-0_8";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "rustls-pki-types";
+            packageId = "rustls-pki-types";
+            rename = "rustls-pki-types-1";
+            features = [ "alloc" "std" "web" "web-time" ];
+          }
+          {
+            name = "rustls-platform-verifier";
+            packageId = "rustls-platform-verifier";
+            rename = "rustls-platform-verifier-0_7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustls-platform-verifier-android";
+            packageId = "rustls-platform-verifier-android";
+            rename = "rustls-platform-verifier-android-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "rustls-webpki";
+            packageId = "rustls-webpki";
+            rename = "rustls-webpki-0_103";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "ring" "std" ];
+          }
+          {
+            name = "rusty-fork";
+            packageId = "rusty-fork";
+            rename = "rusty-fork-0_3";
+            usesDefaultFeatures = false;
+            features = [ "timeout" "wait-timeout" ];
+          }
+          {
+            name = "rustybuzz";
+            packageId = "rustybuzz";
+            rename = "rustybuzz-0_20";
+            features = [ "std" ];
+          }
+          {
+            name = "ryu";
+            packageId = "ryu";
+            rename = "ryu-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "safe_arch";
+            packageId = "safe_arch 0.7.4";
+            rename = "safe_arch-0_7";
+            features = [ "bytemuck" ];
+          }
+          {
+            name = "safe_arch";
+            packageId = "safe_arch 0.9.3";
+            rename = "safe_arch-0_9";
+            features = [ "bytemuck" ];
+          }
+          {
+            name = "salsa20";
+            packageId = "salsa20";
+            rename = "salsa20-0_10";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "same-file";
+            packageId = "same-file";
+            rename = "same-file-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "schemars";
+            packageId = "schemars 0.8.22";
+            rename = "schemars-0_8";
+            features = [ "derive" "indexmap" "preserve_order" "schemars_derive" "url" "uuid1" ];
+          }
+          {
+            name = "schemars";
+            packageId = "schemars 0.9.0";
+            rename = "schemars-0_9";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "schemars";
+            packageId = "schemars 1.2.3";
+            rename = "schemars-1";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "scopeguard";
+            packageId = "scopeguard";
+            rename = "scopeguard-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "scrypt";
+            packageId = "scrypt";
+            rename = "scrypt-0_11";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "sec1";
+            packageId = "sec1 0.7.3";
+            rename = "sec1-0_7";
+            features = [ "alloc" "der" "pem" "pkcs8" "point" "std" "subtle" "zeroize" ];
+          }
+          {
+            name = "sec1";
+            packageId = "sec1 0.8.1";
+            rename = "sec1-0_8";
+            features = [ "alloc" "ctutils" "der" "pem" "point" "std" "subtle" "zeroize" ];
+          }
+          {
+            name = "secret-service";
+            packageId = "secret-service";
+            rename = "secret-service-5";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "crypto-rust" "rt-async-io" "rt-async-io-crypto-rust" ];
+          }
+          {
+            name = "security-framework";
+            packageId = "security-framework";
+            rename = "security-framework-3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "OSX_10_14" "alpn" "session-tickets" ];
+          }
+          {
+            name = "security-framework-sys";
+            packageId = "security-framework-sys";
+            rename = "security-framework-sys-2";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "OSX_10_13" ];
+          }
+          {
+            name = "seize";
+            packageId = "seize";
+            rename = "seize-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "selectors";
+            packageId = "selectors";
+            rename = "selectors-0_41";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "semver";
+            packageId = "semver";
+            rename = "semver-1";
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            rename = "serde-1";
+            features = [ "alloc" "derive" "rc" "serde_derive" "std" ];
+          }
+          {
+            name = "serde-untagged";
+            packageId = "serde-untagged";
+            rename = "serde-untagged-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde_bytes";
+            packageId = "serde_bytes";
+            rename = "serde_bytes-0_11";
+            features = [ "std" ];
+          }
+          {
+            name = "serde_columnar";
+            packageId = "serde_columnar";
+            rename = "serde_columnar-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde_core";
+            packageId = "serde_core";
+            rename = "serde_core-1";
+            features = [ "alloc" "rc" "result" "std" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            rename = "serde_json-1";
+            features = [ "alloc" "float_roundtrip" "raw_value" "std" "unbounded_depth" ];
+          }
+          {
+            name = "serde_spanned";
+            packageId = "serde_spanned";
+            rename = "serde_spanned-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "serde" "std" ];
+          }
+          {
+            name = "serde_with";
+            packageId = "serde_with";
+            rename = "serde_with-3";
+            features = [ "alloc" "macros" "std" ];
+          }
+          {
+            name = "serdect";
+            packageId = "serdect";
+            rename = "serdect-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "serialize-to-javascript";
+            packageId = "serialize-to-javascript";
+            rename = "serialize-to-javascript-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "servo_arc";
+            packageId = "servo_arc";
+            rename = "servo_arc-0_5";
+            features = [ "track_alloc_size" ];
+          }
+          {
+            name = "sha1";
+            packageId = "sha1 0.10.7";
+            rename = "sha1-0_10";
+            features = [ "std" ];
+          }
+          {
+            name = "sha1";
+            packageId = "sha1 0.11.0";
+            rename = "sha1-0_11";
+            features = [ "alloc" "oid" ];
+          }
+          {
+            name = "sha1_smol";
+            packageId = "sha1_smol";
+            rename = "sha1_smol-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "sha1dc";
+            packageId = "sha1dc";
+            rename = "sha1dc-0_1";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+            rename = "sha2-0_10";
+            features = [ "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.11.3";
+            rename = "sha2-0_11";
+            features = [ "alloc" "oid" "zeroize" ];
+          }
+          {
+            name = "sha3";
+            packageId = "sha3";
+            rename = "sha3-0_12";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "shake";
+            packageId = "shake";
+            rename = "shake-0_1";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "sharded-slab";
+            packageId = "sharded-slab";
+            rename = "sharded-slab-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "signal-hook-registry";
+            packageId = "signal-hook-registry";
+            rename = "signal-hook-registry-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "signal-hook-registry";
+            packageId = "signal-hook-registry";
+            rename = "signal-hook-registry-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "signal-hook-registry";
+            packageId = "signal-hook-registry";
+            rename = "signal-hook-registry-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "signature";
+            packageId = "signature 2.2.0";
+            rename = "signature-2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "digest" "rand_core" "std" ];
+          }
+          {
+            name = "signature";
+            packageId = "signature 3.0.0";
+            rename = "signature-3";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "digest" "rand_core" ];
+          }
+          {
+            name = "simd-adler32";
+            packageId = "simd-adler32";
+            rename = "simd-adler32-0_3";
+            features = [ "const-generics" "std" ];
+          }
+          {
+            name = "simd_cesu8";
+            packageId = "simd_cesu8";
+            rename = "simd_cesu8-1";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "simdutf8";
+            packageId = "simdutf8";
+            rename = "simdutf8-0_1";
+            features = [ "aarch64_neon" "public_imp" "std" ];
+          }
+          {
+            name = "simple-dns";
+            packageId = "simple-dns";
+            rename = "simple-dns-0_13";
+            features = [ "std" ];
+          }
+          {
+            name = "siphasher";
+            packageId = "siphasher";
+            rename = "siphasher-1";
+            features = [ "std" ];
+          }
+          {
+            name = "slab";
+            packageId = "slab";
+            rename = "slab-0_4";
+            features = [ "std" ];
+          }
+          {
+            name = "slotmap";
+            packageId = "slotmap";
+            rename = "slotmap-1";
+            features = [ "std" ];
+          }
+          {
+            name = "smallvec";
+            packageId = "smallvec";
+            rename = "smallvec-1";
+            usesDefaultFeatures = false;
+            features = [ "const_generics" "const_new" "serde" "union" "write" ];
+          }
+          {
+            name = "smappservice-rs";
+            packageId = "smappservice-rs";
+            rename = "smappservice-rs-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "smoltcp";
+            packageId = "smoltcp";
+            rename = "smoltcp-0_14";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "medium-ip" "proto-ipv4" "proto-ipv6" "socket" "socket-tcp" "socket-udp" "std" ];
+          }
+          {
+            name = "snow";
+            packageId = "snow";
+            rename = "snow-0_9";
+            features = [ "aes-gcm" "blake2" "chacha20poly1305" "curve25519-dalek" "default-resolver" "sha2" ];
+          }
+          {
+            name = "socket2";
+            packageId = "socket2";
+            rename = "socket2-0_6";
+            usesDefaultFeatures = false;
+            features = [ "all" ];
+          }
+          {
+            name = "softbuffer";
+            packageId = "softbuffer";
+            rename = "softbuffer-0_4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "soup3";
+            packageId = "soup3";
+            rename = "soup3-0_9";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "soup3-sys";
+            packageId = "soup3-sys";
+            rename = "soup3-sys-0_9";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v3_0" ];
+          }
+          {
+            name = "spin";
+            packageId = "spin 0.10.1";
+            rename = "spin-0_10";
+            usesDefaultFeatures = false;
+            features = [ "mutex" "spin_mutex" ];
+          }
+          {
+            name = "spin";
+            packageId = "spin 0.9.9";
+            rename = "spin-0_9";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "barrier" "lazy" "lock_api" "lock_api_crate" "mutex" "once" "rwlock" "spin_mutex" ];
+          }
+          {
+            name = "spin";
+            packageId = "spin 0.9.9";
+            rename = "spin-0_9";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "barrier" "lazy" "lock_api" "lock_api_crate" "mutex" "once" "rwlock" "spin_mutex" ];
+          }
+          {
+            name = "spin";
+            packageId = "spin 0.9.9";
+            rename = "spin-0_9";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "barrier" "lazy" "lock_api" "lock_api_crate" "mutex" "once" "rwlock" "spin_mutex" ];
+          }
+          {
+            name = "spki";
+            packageId = "spki 0.7.3";
+            rename = "spki-0_7";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "std" ];
+          }
+          {
+            name = "spki";
+            packageId = "spki 0.8.1";
+            rename = "spki-0_8";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "std" ];
+          }
+          {
+            name = "sponge-cursor";
+            packageId = "sponge-cursor";
+            rename = "sponge-cursor-0_1";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "ssh-cipher";
+            packageId = "ssh-cipher";
+            rename = "ssh-cipher-0_4";
+            usesDefaultFeatures = false;
+            features = [ "encoding" "rand_core" "zeroize" ];
+          }
+          {
+            name = "ssh-encoding";
+            packageId = "ssh-encoding";
+            rename = "ssh-encoding-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "base64" "ctutils" "derive" "digest" "pem" "ssh-derive" "zeroize" ];
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            rename = "ssh-key-0_7";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "ecdsa" "ed25519" "p256" "rand_core" "sha2" "std" ];
+          }
+          {
+            name = "stable_deref_trait";
+            packageId = "stable_deref_trait";
+            rename = "stable_deref_trait-1";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "string_cache";
+            packageId = "string_cache";
+            rename = "string_cache-0_11";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "strsim";
+            packageId = "strsim";
+            rename = "strsim-0_11";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "strum";
+            packageId = "strum 0.28.0";
+            rename = "strum-0_28";
+            features = [ "derive" "std" "strum_macros" ];
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            rename = "subtle-2";
+            features = [ "const-generics" "i128" "std" ];
+          }
+          {
+            name = "swift-rs";
+            packageId = "swift-rs";
+            rename = "swift-rs-1";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "build" "serde" "serde_json" ];
+          }
+          {
+            name = "syn";
+            packageId = "syn 3.0.10";
+            rename = "syn-3";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "clone-impls" "derive" "extra-traits" "fold" "full" "parsing" "printing" "proc-macro" "visit" "visit-mut" ];
+          }
+          {
+            name = "sync_wrapper";
+            packageId = "sync_wrapper";
+            rename = "sync_wrapper-1";
+            usesDefaultFeatures = false;
+            features = [ "futures" "futures-core" ];
+          }
+          {
+            name = "system-configuration";
+            packageId = "system-configuration 0.7.0";
+            rename = "system-configuration-0_7";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "system-configuration";
+            packageId = "system-configuration 0.8.0";
+            rename = "system-configuration-0_8";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "system-configuration-sys";
+            packageId = "system-configuration-sys";
+            rename = "system-configuration-sys-0_6";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "tao";
+            packageId = "tao";
+            rename = "tao-0_38";
+            usesDefaultFeatures = false;
+            features = [ "dbus" "rwh_06" "x11" ];
+          }
+          {
+            name = "tar";
+            packageId = "tar";
+            rename = "tar-0_4";
+            features = [ "xattr" ];
+          }
+          {
+            name = "tauri";
+            packageId = "tauri";
+            rename = "tauri-2";
+            features = [ "common-controls-v6" "compression" "custom-protocol" "dbus" "dynamic-acl" "isolation" "tauri-runtime-wry" "test" "tray-icon" "uuid" "webkit2gtk" "webview2-com" "wry" "x11" ];
+          }
+          {
+            name = "tauri-plugin-autostart";
+            packageId = "tauri-plugin-autostart";
+            rename = "tauri-plugin-autostart-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "tauri-plugin-autostart";
+            packageId = "tauri-plugin-autostart";
+            rename = "tauri-plugin-autostart-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "tauri-plugin-autostart";
+            packageId = "tauri-plugin-autostart";
+            rename = "tauri-plugin-autostart-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "tauri-plugin-dialog";
+            packageId = "tauri-plugin-dialog";
+            rename = "tauri-plugin-dialog-2";
+            features = [ "gtk3" ];
+          }
+          {
+            name = "tauri-plugin-fs";
+            packageId = "tauri-plugin-fs";
+            rename = "tauri-plugin-fs-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tauri-plugin-opener";
+            packageId = "tauri-plugin-opener";
+            rename = "tauri-plugin-opener-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tauri-plugin-updater";
+            packageId = "tauri-plugin-updater";
+            rename = "tauri-plugin-updater-2";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "rustls-tls" "system-proxy" "zip" ];
+          }
+          {
+            name = "tauri-plugin-updater";
+            packageId = "tauri-plugin-updater";
+            rename = "tauri-plugin-updater-2";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "rustls-tls" "system-proxy" "zip" ];
+          }
+          {
+            name = "tauri-plugin-updater";
+            packageId = "tauri-plugin-updater";
+            rename = "tauri-plugin-updater-2";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "rustls-tls" "system-proxy" "zip" ];
+          }
+          {
+            name = "tauri-runtime";
+            packageId = "tauri-runtime";
+            rename = "tauri-runtime-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tauri-runtime-wry";
+            packageId = "tauri-runtime-wry";
+            rename = "tauri-runtime-wry-2";
+            usesDefaultFeatures = false;
+            features = [ "common-controls-v6" "dbus" "x11" ];
+          }
+          {
+            name = "tauri-utils";
+            packageId = "tauri-utils";
+            rename = "tauri-utils-2";
+            usesDefaultFeatures = false;
+            features = [ "aes-gcm" "brotli" "build-2" "cargo_metadata" "compression" "getrandom" "html-manipulation-2" "isolation" "proc-macro2" "quote" "resources" "schema" "schemars" "serialize-to-javascript" "swift-rs" "walkdir" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+            rename = "tempfile-3";
+            features = [ "getrandom" ];
+          }
+          {
+            name = "tendril";
+            packageId = "tendril";
+            rename = "tendril-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 1.0.69";
+            rename = "thiserror-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+            rename = "thiserror-2";
+            features = [ "std" ];
+          }
+          {
+            name = "thread-priority";
+            packageId = "thread-priority";
+            rename = "thread-priority-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "thread-priority";
+            packageId = "thread-priority";
+            rename = "thread-priority-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "thread_local";
+            packageId = "thread_local";
+            rename = "thread_local-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "time";
+            packageId = "time";
+            rename = "time-0_3";
+            features = [ "alloc" "formatting" "macros" "parsing" "serde" "serde-well-known" "std" "wasm-bindgen" ];
+          }
+          {
+            name = "time-core";
+            packageId = "time-core";
+            rename = "time-core-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tinystr";
+            packageId = "tinystr";
+            rename = "tinystr-0_8";
+            usesDefaultFeatures = false;
+            features = [ "zerovec" ];
+          }
+          {
+            name = "tinyvec";
+            packageId = "tinyvec";
+            rename = "tinyvec-1";
+            features = [ "alloc" "grab_spare_slice" "std" ];
+          }
+          {
+            name = "tls_codec";
+            packageId = "tls_codec";
+            rename = "tls_codec-0_5";
+            features = [ "derive" "mls" "serde" "std" "tls_codec_derive" ];
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            rename = "tokio-1";
+            features = [ "bytes" "fs" "io-std" "io-util" "libc" "macros" "mio" "net" "process" "rt" "rt-multi-thread" "signal" "signal-hook-registry" "socket2" "sync" "test-util" "time" "tokio-macros" "windows-sys" ];
+          }
+          {
+            name = "tokio-rustls";
+            packageId = "tokio-rustls";
+            rename = "tokio-rustls-0_26";
+            usesDefaultFeatures = false;
+            features = [ "logging" "ring" "tls12" ];
+          }
+          {
+            name = "tokio-rustls-acme";
+            packageId = "tokio-rustls-acme";
+            rename = "tokio-rustls-acme-0_11";
+            features = [ "tls-ring" "tls-webpki-roots" ];
+          }
+          {
+            name = "tokio-stream";
+            packageId = "tokio-stream";
+            rename = "tokio-stream-0_1";
+            features = [ "sync" "time" "tokio-util" ];
+          }
+          {
+            name = "tokio-tungstenite";
+            packageId = "tokio-tungstenite";
+            rename = "tokio-tungstenite-0_29";
+            usesDefaultFeatures = false;
+            features = [ "__rustls-tls" "connect" "handshake" "rustls" "rustls-pki-types" "rustls-tls-webpki-roots" "stream" "tokio-rustls" "webpki-roots" ];
+          }
+          {
+            name = "tokio-util";
+            packageId = "tokio-util";
+            rename = "tokio-util-0_7";
+            features = [ "codec" "futures-util" "io" "io-util" "libc" "rt" ];
+          }
+          {
+            name = "tokio-websockets";
+            packageId = "tokio-websockets";
+            rename = "tokio-websockets-0_13";
+            usesDefaultFeatures = false;
+            features = [ "client" "getrandom" "rand" "ring" "rustls-bring-your-own-connector" "server" "sha1_smol" ];
+          }
+          {
+            name = "toml";
+            packageId = "toml";
+            rename = "toml-1";
+            features = [ "display" "parse" "serde" "std" ];
+          }
+          {
+            name = "toml_datetime";
+            packageId = "toml_datetime";
+            rename = "toml_datetime-1";
+            features = [ "alloc" "serde" "std" ];
+          }
+          {
+            name = "toml_parser";
+            packageId = "toml_parser";
+            rename = "toml_parser-1";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "toml_writer";
+            packageId = "toml_writer";
+            rename = "toml_writer-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "tower";
+            packageId = "tower";
+            rename = "tower-0_5";
+            usesDefaultFeatures = false;
+            features = [ "futures-core" "futures-util" "make" "pin-project-lite" "retry" "sync_wrapper" "timeout" "tokio" "util" ];
+          }
+          {
+            name = "tower-http";
+            packageId = "tower-http";
+            rename = "tower-http-0_6";
+            usesDefaultFeatures = false;
+            features = [ "follow-redirect" "futures-util" "tower" ];
+          }
+          {
+            name = "tower-layer";
+            packageId = "tower-layer";
+            rename = "tower-layer-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tower-service";
+            packageId = "tower-service";
+            rename = "tower-service-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            rename = "tracing-0_1";
+            features = [ "attributes" "log" "std" "tracing-attributes" ];
+          }
+          {
+            name = "tracing-core";
+            packageId = "tracing-core";
+            rename = "tracing-core-0_1";
+            features = [ "once_cell" "std" ];
+          }
+          {
+            name = "tracing-log";
+            packageId = "tracing-log";
+            rename = "tracing-log-0_2";
+            usesDefaultFeatures = false;
+            features = [ "log-tracer" "std" ];
+          }
+          {
+            name = "tracing-subscriber";
+            packageId = "tracing-subscriber";
+            rename = "tracing-subscriber-0_3";
+            features = [ "alloc" "ansi" "env-filter" "fmt" "matchers" "nu-ansi-term" "once_cell" "registry" "sharded-slab" "smallvec" "std" "thread_local" "tracing" "tracing-log" ];
+          }
+          {
+            name = "tray-icon";
+            packageId = "tray-icon";
+            rename = "tray-icon-0_27";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "libappindicator" "muda-common-controls-v6" "muda-gtk3" "muda-serde" "serde" ];
+          }
+          {
+            name = "tray-icon";
+            packageId = "tray-icon";
+            rename = "tray-icon-0_27";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "libappindicator" "muda-common-controls-v6" "muda-gtk3" "muda-serde" "serde" ];
+          }
+          {
+            name = "tray-icon";
+            packageId = "tray-icon";
+            rename = "tray-icon-0_27";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "libappindicator" "muda-common-controls-v6" "muda-gtk3" "muda-serde" "serde" ];
+          }
+          {
+            name = "try-lock";
+            packageId = "try-lock";
+            rename = "try-lock-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tss-esapi";
+            packageId = "tss-esapi";
+            rename = "tss-esapi-7";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "tss-esapi-sys";
+            packageId = "tss-esapi-sys";
+            rename = "tss-esapi-sys-0_6";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "ttf-parser";
+            packageId = "ttf-parser";
+            rename = "ttf-parser-0_25";
+            usesDefaultFeatures = false;
+            features = [ "apple-layout" "core_maths" "glyph-names" "gvar-alloc" "no-std-float" "opentype-layout" "std" "variable-fonts" ];
+          }
+          {
+            name = "tungstenite";
+            packageId = "tungstenite";
+            rename = "tungstenite-0_29";
+            usesDefaultFeatures = false;
+            features = [ "__rustls-tls" "data-encoding" "handshake" "http" "httparse" "rustls" "rustls-pki-types" "rustls-tls-webpki-roots" "sha1" "webpki-roots" ];
+          }
+          {
+            name = "typed-path";
+            packageId = "typed-path";
+            rename = "typed-path-0_13";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "typeid";
+            packageId = "typeid";
+            rename = "typeid-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "typenum";
+            packageId = "typenum";
+            rename = "typenum-1";
+            usesDefaultFeatures = false;
+            features = [ "const-generics" ];
+          }
+          {
+            name = "unarray";
+            packageId = "unarray";
+            rename = "unarray-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-bidi-mirroring";
+            packageId = "unicode-bidi-mirroring";
+            rename = "unicode-bidi-mirroring-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-bom";
+            packageId = "unicode-bom";
+            rename = "unicode-bom-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-ccc";
+            packageId = "unicode-ccc";
+            rename = "unicode-ccc-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-ident";
+            packageId = "unicode-ident";
+            rename = "unicode-ident-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-normalization";
+            packageId = "unicode-normalization";
+            rename = "unicode-normalization-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-properties";
+            packageId = "unicode-properties";
+            rename = "unicode-properties-0_1";
+            usesDefaultFeatures = false;
+            features = [ "general-category" ];
+          }
+          {
+            name = "unicode-script";
+            packageId = "unicode-script";
+            rename = "unicode-script-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-segmentation";
+            packageId = "unicode-segmentation";
+            rename = "unicode-segmentation-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "unicode-width";
+            packageId = "unicode-width";
+            rename = "unicode-width-0_1";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "cjk" ];
+          }
+          {
+            name = "unicode-width";
+            packageId = "unicode-width";
+            rename = "unicode-width-0_1";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "cjk" ];
+          }
+          {
+            name = "universal-hash";
+            packageId = "universal-hash 0.5.1";
+            rename = "universal-hash-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "universal-hash";
+            packageId = "universal-hash 0.6.1";
+            rename = "universal-hash-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "untrusted";
+            packageId = "untrusted";
+            rename = "untrusted-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            rename = "ureq-3";
+            features = [ "_ring" "_rustls" "_tls" "gzip" "rustls" "rustls-no-provider" "rustls-webpki-roots" ];
+          }
+          {
+            name = "ureq-proto";
+            packageId = "ureq-proto";
+            rename = "ureq-proto-0_7";
+            usesDefaultFeatures = false;
+            features = [ "client" ];
+          }
+          {
+            name = "url";
+            packageId = "url";
+            rename = "url-2";
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "urlpattern";
+            packageId = "urlpattern";
+            rename = "urlpattern-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "utf8-zero";
+            packageId = "utf8-zero";
+            rename = "utf8-zero-0_8";
+            features = [ "std" ];
+          }
+          {
+            name = "utf8_iter";
+            packageId = "utf8_iter";
+            rename = "utf8_iter-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "utf8parse";
+            packageId = "utf8parse";
+            rename = "utf8parse-0_2";
+          }
+          {
+            name = "utf_types";
+            packageId = "utf_types";
+            rename = "utf_types-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            rename = "uuid-1";
+            features = [ "rng" "serde" "std" "v4" ];
+          }
+          {
+            name = "voprf";
+            packageId = "voprf";
+            rename = "voprf-0_5";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "danger" "ristretto255" "ristretto255-ciphersuite" ];
+          }
+          {
+            name = "wait-timeout";
+            packageId = "wait-timeout";
+            rename = "wait-timeout-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "walkdir";
+            packageId = "walkdir";
+            rename = "walkdir-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "want";
+            packageId = "want";
+            rename = "want-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "web-time";
+            packageId = "web-time";
+            rename = "web-time-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "web_atoms";
+            packageId = "web_atoms";
+            rename = "web_atoms-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "webkit2gtk";
+            packageId = "webkit2gtk";
+            rename = "webkit2gtk-3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v2_10" "v2_12" "v2_14" "v2_16" "v2_18" "v2_2" "v2_20" "v2_22" "v2_24" "v2_26" "v2_28" "v2_30" "v2_32" "v2_34" "v2_36" "v2_38" "v2_4" "v2_40" "v2_6" "v2_8" ];
+          }
+          {
+            name = "webkit2gtk-sys";
+            packageId = "webkit2gtk-sys";
+            rename = "webkit2gtk-sys-3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "v2_10" "v2_12" "v2_14" "v2_16" "v2_18" "v2_20" "v2_22" "v2_24" "v2_26" "v2_28" "v2_30" "v2_32" "v2_34" "v2_36" "v2_38" "v2_40" "v2_6" "v2_8" ];
+          }
+          {
+            name = "webpki-roots";
+            packageId = "webpki-roots 0.26.11";
+            rename = "webpki-roots-0_26";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "webpki-roots";
+            packageId = "webpki-roots 1.0.12";
+            rename = "webpki-roots-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "webview2-com";
+            packageId = "webview2-com";
+            rename = "webview2-com-0_39";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "webview2-com-sys";
+            packageId = "webview2-com-sys";
+            rename = "webview2-com-sys-0_39";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "weezl";
+            packageId = "weezl";
+            rename = "weezl-0_1";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "wide";
+            packageId = "wide 0.7.33";
+            rename = "wide-0_7";
+            features = [ "std" ];
+          }
+          {
+            name = "wide";
+            packageId = "wide 0.8.3";
+            rename = "wide-0_8";
+            features = [ "std" ];
+          }
+          {
+            name = "widestring";
+            packageId = "widestring";
+            rename = "widestring-1";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "winapi";
+            packageId = "winapi";
+            rename = "winapi-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "basetsd" "dbghelp" "errhandlingapi" "libloaderapi" "minwindef" "processthreadsapi" "winbase" "winerror" "winnt" ];
+          }
+          {
+            name = "winapi-util";
+            packageId = "winapi-util";
+            rename = "winapi-util-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "window-vibrancy";
+            packageId = "window-vibrancy";
+            rename = "window-vibrancy-0_8";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "window-vibrancy";
+            packageId = "window-vibrancy";
+            rename = "window-vibrancy-0_8";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows";
+            packageId = "windows";
+            rename = "windows-0_62";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "Foundation" "Security" "Security_Credentials" "Security_Cryptography" "Storage" "Storage_Streams" "Win32" "Win32_Devices" "Win32_Devices_HumanInterfaceDevice" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Networking_WindowsWebServices" "Win32_Security" "Win32_Security_Authorization" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Com_StructuredStorage" "Win32_System_DataExchange" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Ole" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_Rpc" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Variant" "Win32_System_WinRT" "Win32_System_WindowsProgramming" "Win32_System_Wmi" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_Ime" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Input_Pointer" "Win32_UI_Input_Touch" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_TextServices" "Win32_UI_WindowsAndMessaging" "std" ];
+          }
+          {
+            name = "windows-collections";
+            packageId = "windows-collections";
+            rename = "windows-collections-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "windows-core";
+            packageId = "windows-core 0.62.2";
+            rename = "windows-core-0_62";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "windows-future";
+            packageId = "windows-future";
+            rename = "windows-future-0_3";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "windows-link";
+            packageId = "windows-link 0.101.0";
+            rename = "windows-link-0_101";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows-link";
+            packageId = "windows-link 0.2.1";
+            rename = "windows-link-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows-numerics";
+            packageId = "windows-numerics";
+            rename = "windows-numerics-0_3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "windows-registry";
+            packageId = "windows-registry";
+            rename = "windows-registry-0_6";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "windows-result";
+            packageId = "windows-result 0.4.1";
+            rename = "windows-result-0_4";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "windows-strings";
+            packageId = "windows-strings 0.5.1";
+            rename = "windows-strings-0_5";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.101.0";
+            rename = "windows-sys-0_101";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "Wdk" "Wdk_Foundation" "Wdk_Storage" "Wdk_Storage_FileSystem" "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_IO" "Win32_System_Ioctl" "Win32_System_LibraryLoader" "Win32_System_Performance" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Shell" ];
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            rename = "windows-sys-0_61";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "Wdk" "Wdk_Foundation" "Wdk_Storage" "Wdk_Storage_FileSystem" "Wdk_System" "Wdk_System_IO" "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authentication" "Win32_Security_Authentication_Identity" "Win32_Security_Authorization" "Win32_Security_Credentials" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_JobObjects" "Win32_System_Kernel" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_StationsAndDesktops" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Time" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_WindowsAndMessaging" ];
+          }
+          {
+            name = "windows-threading";
+            packageId = "windows-threading";
+            rename = "windows-threading-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows-version";
+            packageId = "windows-version";
+            rename = "windows-version-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "winnow";
+            packageId = "winnow";
+            rename = "winnow-1";
+            features = [ "alloc" "ascii" "binary" "parser" "std" ];
+          }
+          {
+            name = "winreg";
+            packageId = "winreg";
+            rename = "winreg-0_56";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "wmi";
+            packageId = "wmi";
+            rename = "wmi-0_18";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "chrono" ];
+          }
+          {
+            name = "wnaf";
+            packageId = "wnaf";
+            rename = "wnaf-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "writeable";
+            packageId = "writeable";
+            rename = "writeable-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "wry";
+            packageId = "wry";
+            rename = "wry-0_58";
+            usesDefaultFeatures = false;
+            features = [ "gdkx11" "javascriptcore-rs" "linux-body" "os-webview" "soup3" "webkit2gtk" "webkit2gtk-sys" "x11" "x11-dl" ];
+          }
+          {
+            name = "x-wing";
+            packageId = "x-wing";
+            rename = "x-wing-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "x11";
+            packageId = "x11";
+            rename = "x11-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "x11-dl";
+            packageId = "x11-dl";
+            rename = "x11-dl-2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "x25519-dalek";
+            packageId = "x25519-dalek 2.0.1";
+            rename = "x25519-dalek-2";
+            features = [ "alloc" "precomputed-tables" "static_secrets" "zeroize" ];
+          }
+          {
+            name = "x25519-dalek";
+            packageId = "x25519-dalek 3.0.0";
+            rename = "x25519-dalek-3";
+            usesDefaultFeatures = false;
+            features = [ "static_secrets" "zeroize" ];
+          }
+          {
+            name = "x509-parser";
+            packageId = "x509-parser";
+            rename = "x509-parser-0_18";
+            features = [ "ring" "verify" ];
+          }
+          {
+            name = "xattr";
+            packageId = "xattr";
+            rename = "xattr-1";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "unsupported" ];
+          }
+          {
+            name = "xattr";
+            packageId = "xattr";
+            rename = "xattr-1";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "unsupported" ];
+          }
+          {
+            name = "xattr";
+            packageId = "xattr";
+            rename = "xattr-1";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "unsupported" ];
+          }
+          {
+            name = "xml-rs";
+            packageId = "xml-rs";
+            rename = "xml-rs-0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "xmltree";
+            packageId = "xmltree";
+            rename = "xmltree-0_10";
+          }
+          {
+            name = "xxhash-rust";
+            packageId = "xxhash-rust";
+            rename = "xxhash-rust-0_8";
+            usesDefaultFeatures = false;
+            features = [ "xxh32" ];
+          }
+          {
+            name = "yaml_serde";
+            packageId = "yaml_serde";
+            rename = "yaml_serde-0_10";
+            features = [ "std" ];
+          }
+          {
+            name = "yasna";
+            packageId = "yasna";
+            rename = "yasna-0_6";
+            features = [ "std" "time" ];
+          }
+          {
+            name = "yoke";
+            packageId = "yoke";
+            rename = "yoke-0_8";
+            usesDefaultFeatures = false;
+            features = [ "derive" "zerofrom" ];
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            rename = "zbus-5";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "async-executor" "async-fs" "async-io" "async-lock" "async-process" "async-task" "blocking" "blocking-api" ];
+          }
+          {
+            name = "zbus_names";
+            packageId = "zbus_names";
+            rename = "zbus_names-4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "zcheapstr";
+            packageId = "zcheapstr";
+            rename = "zcheapstr-1";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "serde" ];
+          }
+          {
+            name = "zerocopy";
+            packageId = "zerocopy";
+            rename = "zerocopy-0_8";
+            usesDefaultFeatures = false;
+            features = [ "derive" "simd" "zerocopy-derive" ];
+          }
+          {
+            name = "zerofrom";
+            packageId = "zerofrom";
+            rename = "zerofrom-0_1";
+            usesDefaultFeatures = false;
+            features = [ "derive" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            rename = "zeroize-1";
+            features = [ "alloc" "derive" "serde" "zeroize_derive" ];
+          }
+          {
+            name = "zerotrie";
+            packageId = "zerotrie";
+            rename = "zerotrie-0_2";
+            usesDefaultFeatures = false;
+            features = [ "yoke" "zerofrom" ];
+          }
+          {
+            name = "zerovec";
+            packageId = "zerovec";
+            rename = "zerovec-0_11";
+            usesDefaultFeatures = false;
+            features = [ "derive" "yoke" ];
+          }
+          {
+            name = "zip";
+            packageId = "zip";
+            rename = "zip-9";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "_deflate-any" "deflate" "deflate-flate2" "deflate-flate2-zlib-rs" "deflate-zopfli" ];
+          }
+          {
+            name = "zlib-rs";
+            packageId = "zlib-rs";
+            rename = "zlib-rs-0_6";
+            features = [ "c-allocator" "rust-allocator" "std" ];
+          }
+          {
+            name = "zmij";
+            packageId = "zmij";
+            rename = "zmij-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zopfli";
+            packageId = "zopfli";
+            rename = "zopfli-0_8";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "gzip" "std" "zlib" ];
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            rename = "zstd-0_13";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zstd-safe";
+            packageId = "zstd-safe";
+            rename = "zstd-safe-7";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "zstd-sys";
+            packageId = "zstd-sys";
+            rename = "zstd-sys-2";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "zune-core";
+            packageId = "zune-core";
+            rename = "zune-core-0_5";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "zune-jpeg";
+            packageId = "zune-jpeg";
+            rename = "zune-jpeg-0_5";
+            features = [ "neon" "std" "x86" ];
+          }
+          {
+            name = "zvariant";
+            packageId = "zvariant";
+            rename = "zvariant-5";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "enumflags2" ];
+          }
+          {
+            name = "zvariant_utils";
+            packageId = "zvariant_utils";
+            rename = "zvariant_utils-4";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "zxcvbn";
+            packageId = "zxcvbn";
+            rename = "zxcvbn-3";
+            features = [ "builder" "derive_builder" ];
+          }
+        ];
+        buildDependencies = [
+          {
+            name = "adler2";
+            packageId = "adler2";
+            rename = "adler2-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "aead";
+            packageId = "aead 0.5.2";
+            rename = "aead-0_5";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "getrandom" "rand_core" "std" ];
+          }
+          {
+            name = "aead";
+            packageId = "aead 0.6.1";
+            rename = "aead-0_6";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "getrandom" "rand_core" ];
+          }
+          {
+            name = "aes";
+            packageId = "aes 0.8.4";
+            rename = "aes-0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "aes";
+            packageId = "aes 0.9.4";
+            rename = "aes-0_9";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.10.3";
+            rename = "aes-gcm-0_10";
+            features = [ "aes" "alloc" "getrandom" "rand_core" ];
+          }
+          {
+            name = "aes-gcm";
+            packageId = "aes-gcm 0.11.1";
+            rename = "aes-gcm-0_11";
+            features = [ "aes" "alloc" "getrandom" "zeroize" ];
+          }
+          {
+            name = "ahash";
+            packageId = "ahash";
+            rename = "ahash-0_8";
+            features = [ "getrandom" "runtime-rng" "std" ];
+          }
+          {
+            name = "aho-corasick";
+            packageId = "aho-corasick";
+            rename = "aho-corasick-1";
+            usesDefaultFeatures = false;
+            features = [ "perf-literal" "std" ];
+          }
+          {
+            name = "alloc-no-stdlib";
+            packageId = "alloc-no-stdlib";
+            rename = "alloc-no-stdlib-3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "alloc-stdlib";
+            packageId = "alloc-stdlib";
+            rename = "alloc-stdlib-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "allocator-api2";
+            packageId = "allocator-api2";
+            rename = "allocator-api2-0_2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "ammonia";
+            packageId = "ammonia";
+            rename = "ammonia-4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "android_system_properties";
+            packageId = "android_system_properties";
+            rename = "android_system_properties-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "anstream";
+            packageId = "anstream";
+            rename = "anstream-1";
+            features = [ "auto" "wincon" ];
+          }
+          {
+            name = "anstyle";
+            packageId = "anstyle";
+            rename = "anstyle-1";
+            features = [ "std" ];
+          }
+          {
+            name = "anstyle-parse";
+            packageId = "anstyle-parse";
+            rename = "anstyle-parse-1";
+            features = [ "utf8" ];
+          }
+          {
+            name = "anstyle-query";
+            packageId = "anstyle-query";
+            rename = "anstyle-query-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "anstyle-wincon";
+            packageId = "anstyle-wincon";
+            rename = "anstyle-wincon-3";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "anyhow";
+            packageId = "anyhow";
+            rename = "anyhow-1";
+            features = [ "std" ];
+          }
+          {
+            name = "append-only-bytes";
+            packageId = "append-only-bytes";
+            rename = "append-only-bytes-0_1";
+            features = [ "u32_range" ];
+          }
+          {
+            name = "arbitrary";
+            packageId = "arbitrary";
+            rename = "arbitrary-1";
+            usesDefaultFeatures = false;
+            features = [ "derive" "derive_arbitrary" ];
+          }
+          {
+            name = "archery";
+            packageId = "archery";
+            rename = "archery-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "arrayvec";
+            packageId = "arrayvec";
+            rename = "arrayvec-0_7";
+            features = [ "std" ];
+          }
+          {
+            name = "arref";
+            packageId = "arref";
+            rename = "arref-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "asn1-rs-derive";
+            packageId = "asn1-rs-derive";
+            rename = "asn1-rs-derive-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "asn1-rs-impl";
+            packageId = "asn1-rs-impl";
+            rename = "asn1-rs-impl-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "async-recursion";
+            packageId = "async-recursion";
+            rename = "async-recursion-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "async-trait";
+            packageId = "async-trait";
+            rename = "async-trait-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "autocfg";
+            packageId = "autocfg";
+            rename = "autocfg-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "base16ct";
+            packageId = "base16ct 1.0.0";
+            rename = "base16ct-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.21.7";
+            rename = "base64-0_21";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.22.1";
+            rename = "base64-0_22";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "base64";
+            packageId = "base64 0.23.1";
+            rename = "base64-0_23";
+            features = [ "alloc" "simd-unsafe" "std" ];
+          }
+          {
+            name = "base64ct";
+            packageId = "base64ct";
+            rename = "base64ct-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "bit-set";
+            packageId = "bit-set 0.11.1";
+            rename = "bit-set-0_11";
+            features = [ "std" ];
+          }
+          {
+            name = "bit-vec";
+            packageId = "bit-vec 0.10.2";
+            rename = "bit-vec-0_10";
+            features = [ "std" ];
+          }
+          {
+            name = "bitfield-macros";
+            packageId = "bitfield-macros";
+            rename = "bitfield-macros-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "bitflags";
+            packageId = "bitflags 2.13.2";
+            rename = "bitflags-2";
+            usesDefaultFeatures = false;
+            features = [ "serde" "serde_core" "std" ];
+          }
+          {
+            name = "blake2";
+            packageId = "blake2";
+            rename = "blake2-0_10";
+            features = [ "std" ];
+          }
+          {
+            name = "blake3";
+            packageId = "blake3";
+            rename = "blake3-1";
+            features = [ "std" ];
+          }
+          {
+            name = "block-buffer";
+            packageId = "block-buffer 0.10.4";
+            rename = "block-buffer-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "block-buffer";
+            packageId = "block-buffer 0.12.1";
+            rename = "block-buffer-0_12";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "block-padding";
+            packageId = "block-padding";
+            rename = "block-padding-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "block2";
+            packageId = "block2";
+            rename = "block2-0_6";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "borsh";
+            packageId = "borsh";
+            rename = "borsh-1";
+            usesDefaultFeatures = false;
+            features = [ "borsh-derive" "derive" "std" ];
+          }
+          {
+            name = "borsh-derive";
+            packageId = "borsh-derive";
+            rename = "borsh-derive-1";
+          }
+          {
+            name = "brotli";
+            packageId = "brotli";
+            rename = "brotli-9";
+            usesDefaultFeatures = false;
+            features = [ "alloc-stdlib" "std" ];
+          }
+          {
+            name = "brotli-decompressor";
+            packageId = "brotli-decompressor";
+            rename = "brotli-decompressor-6";
+            usesDefaultFeatures = false;
+            features = [ "alloc-stdlib" "std" ];
+          }
+          {
+            name = "bs58";
+            packageId = "bs58";
+            rename = "bs58-0_5";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "bstr";
+            packageId = "bstr";
+            rename = "bstr-1";
+            features = [ "alloc" "std" "unicode" ];
+          }
+          {
+            name = "bytemuck";
+            packageId = "bytemuck";
+            rename = "bytemuck-1";
+            usesDefaultFeatures = false;
+            features = [ "extern_crate_alloc" ];
+          }
+          {
+            name = "byteorder";
+            packageId = "byteorder";
+            rename = "byteorder-1";
+            features = [ "std" ];
+          }
+          {
+            name = "bytes";
+            packageId = "bytes";
+            rename = "bytes-1";
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "camino";
+            packageId = "camino";
+            rename = "camino-1";
+            usesDefaultFeatures = false;
+            features = [ "serde1" ];
+          }
+          {
+            name = "cargo-platform";
+            packageId = "cargo-platform";
+            rename = "cargo-platform-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cargo_metadata";
+            packageId = "cargo_metadata";
+            rename = "cargo_metadata-0_23";
+          }
+          {
+            name = "cargo_toml";
+            packageId = "cargo_toml";
+            rename = "cargo_toml-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cc";
+            packageId = "cc";
+            rename = "cc-1";
+            usesDefaultFeatures = false;
+            features = [ "parallel" ];
+          }
+          {
+            name = "cfb";
+            packageId = "cfb";
+            rename = "cfb-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cfg-expr";
+            packageId = "cfg-expr";
+            rename = "cfg-expr-0_20";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "target-lexicon" "targets" ];
+          }
+          {
+            name = "cfg-if";
+            packageId = "cfg-if";
+            rename = "cfg-if-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cfg_aliases";
+            packageId = "cfg_aliases";
+            rename = "cfg_aliases-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "chacha20";
+            packageId = "chacha20 0.10.2";
+            rename = "chacha20-0_10";
+            features = [ "cipher" "legacy" "rng" "zeroize" ];
+          }
+          {
+            name = "chacha20";
+            packageId = "chacha20 0.9.1";
+            rename = "chacha20-0_9";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "chacha20poly1305";
+            packageId = "chacha20poly1305";
+            rename = "chacha20poly1305-0_10";
+            features = [ "alloc" "getrandom" "rand_core" ];
+          }
+          {
+            name = "chrono";
+            packageId = "chrono";
+            rename = "chrono-0_4";
+            features = [ "alloc" "clock" "iana-time-zone" "js-sys" "now" "oldtime" "serde" "std" "wasm-bindgen" "wasmbind" "winapi" "windows-link" ];
+          }
+          {
+            name = "cipher";
+            packageId = "cipher 0.4.4";
+            rename = "cipher-0_4";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "cipher";
+            packageId = "cipher 0.5.2";
+            rename = "cipher-0_5";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "block-buffer" "block-padding" "rand_core" "stream-wrapper" "zeroize" ];
+          }
+          {
+            name = "clap";
+            packageId = "clap";
+            rename = "clap-4";
+            features = [ "color" "derive" "env" "error-context" "help" "std" "suggestions" "usage" ];
+          }
+          {
+            name = "clap_builder";
+            packageId = "clap_builder";
+            rename = "clap_builder-4";
+            usesDefaultFeatures = false;
+            features = [ "color" "env" "error-context" "help" "std" "suggestions" "usage" ];
+          }
+          {
+            name = "clap_derive";
+            packageId = "clap_derive";
+            rename = "clap_derive-4";
+          }
+          {
+            name = "clap_lex";
+            packageId = "clap_lex";
+            rename = "clap_lex-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cmov";
+            packageId = "cmov";
+            rename = "cmov-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cobs";
+            packageId = "cobs";
+            rename = "cobs-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "colorchoice";
+            packageId = "colorchoice";
+            rename = "colorchoice-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "const-oid";
+            packageId = "const-oid 0.10.3";
+            rename = "const-oid-0_10";
+            usesDefaultFeatures = false;
+            features = [ "db" ];
+          }
+          {
+            name = "const-oid";
+            packageId = "const-oid 0.9.6";
+            rename = "const-oid-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "constant_time_eq";
+            packageId = "constant_time_eq";
+            rename = "constant_time_eq-0_6";
+            features = [ "std" ];
+          }
+          {
+            name = "convert_case";
+            packageId = "convert_case";
+            rename = "convert_case-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "core-foundation-sys";
+            packageId = "core-foundation-sys";
+            rename = "core-foundation-sys-0_8";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "link" ];
+          }
+          {
+            name = "core_detect";
+            packageId = "core_detect";
+            rename = "core_detect-1";
+          }
+          {
+            name = "cpubits";
+            packageId = "cpubits";
+            rename = "cpubits-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cpufeatures";
+            packageId = "cpufeatures 0.2.17";
+            rename = "cpufeatures-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "cpufeatures";
+            packageId = "cpufeatures 0.3.1";
+            rename = "cpufeatures-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "crc32fast";
+            packageId = "crc32fast";
+            rename = "crc32fast-1";
+            features = [ "std" ];
+          }
+          {
+            name = "crossbeam-deque";
+            packageId = "crossbeam-deque";
+            rename = "crossbeam-deque-0_8";
+            features = [ "std" ];
+          }
+          {
+            name = "crossbeam-epoch";
+            packageId = "crossbeam-epoch";
+            rename = "crossbeam-epoch-0_9";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "crossbeam-utils";
+            packageId = "crossbeam-utils";
+            rename = "crossbeam-utils-0_8";
+            features = [ "std" ];
+          }
+          {
+            name = "crypto-bigint";
+            packageId = "crypto-bigint 0.7.12";
+            rename = "crypto-bigint-0_7";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "getrandom" "hybrid-array" "rand_core" "subtle" "zeroize" ];
+          }
+          {
+            name = "crypto-common";
+            packageId = "crypto-common 0.1.7";
+            rename = "crypto-common-0_1";
+            usesDefaultFeatures = false;
+            features = [ "getrandom" "rand_core" "std" ];
+          }
+          {
+            name = "crypto-common";
+            packageId = "crypto-common 0.2.2";
+            rename = "crypto-common-0_2";
+            usesDefaultFeatures = false;
+            features = [ "getrandom" "rand_core" "zeroize" ];
+          }
+          {
+            name = "crypto_box";
+            packageId = "crypto_box";
+            rename = "crypto_box-0_9";
+            features = [ "alloc" "getrandom" "rand_core" "salsa20" "seal" "std" ];
+          }
+          {
+            name = "crypto_secretbox";
+            packageId = "crypto_secretbox";
+            rename = "crypto_secretbox-0_1";
+            features = [ "alloc" "getrandom" "rand_core" "salsa20" ];
+          }
+          {
+            name = "cssparser";
+            packageId = "cssparser";
+            rename = "cssparser-0_38";
+            features = [ "fast_match_byte" "fast_match_color" ];
+          }
+          {
+            name = "cssparser-macros";
+            packageId = "cssparser-macros";
+            rename = "cssparser-macros-0_7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ct-codecs";
+            packageId = "ct-codecs";
+            rename = "ct-codecs-1";
+            features = [ "std" ];
+          }
+          {
+            name = "ctor";
+            packageId = "ctor";
+            rename = "ctor-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ctr";
+            packageId = "ctr 0.10.1";
+            rename = "ctr-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ctr";
+            packageId = "ctr 0.9.2";
+            rename = "ctr-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ctutils";
+            packageId = "ctutils";
+            rename = "ctutils-0_4";
+            usesDefaultFeatures = false;
+            features = [ "subtle" ];
+          }
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 4.1.3";
+            rename = "curve25519-dalek-4";
+            features = [ "alloc" "digest" "precomputed-tables" "rand_core" "zeroize" ];
+          }
+          {
+            name = "curve25519-dalek";
+            packageId = "curve25519-dalek 5.1.0";
+            rename = "curve25519-dalek-5";
+            features = [ "alloc" "digest" "precomputed-tables" "rand_core" "serde" "zeroize" ];
+          }
+          {
+            name = "curve25519-dalek-derive";
+            packageId = "curve25519-dalek-derive";
+            rename = "curve25519-dalek-derive-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "curve25519-dalek-derive";
+            packageId = "curve25519-dalek-derive";
+            rename = "curve25519-dalek-derive-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "curve25519-dalek-derive";
+            packageId = "curve25519-dalek-derive";
+            rename = "curve25519-dalek-derive-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "darling";
+            packageId = "darling 0.20.11";
+            rename = "darling-0_20";
+            features = [ "suggestions" ];
+          }
+          {
+            name = "darling";
+            packageId = "darling 0.24.1";
+            rename = "darling-0_24";
+            features = [ "suggestions" ];
+          }
+          {
+            name = "darling_core";
+            packageId = "darling_core 0.20.11";
+            rename = "darling_core-0_20";
+            usesDefaultFeatures = false;
+            features = [ "strsim" "suggestions" ];
+          }
+          {
+            name = "darling_core";
+            packageId = "darling_core 0.24.1";
+            rename = "darling_core-0_24";
+            usesDefaultFeatures = false;
+            features = [ "strsim" "suggestions" ];
+          }
+          {
+            name = "darling_macro";
+            packageId = "darling_macro 0.20.11";
+            rename = "darling_macro-0_20";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "darling_macro";
+            packageId = "darling_macro 0.24.1";
+            rename = "darling_macro-0_24";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "data-encoding";
+            packageId = "data-encoding";
+            rename = "data-encoding-2";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "data-encoding-macro-internal";
+            packageId = "data-encoding-macro-internal";
+            rename = "data-encoding-macro-internal-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "default-boxed-derive";
+            packageId = "default-boxed-derive";
+            rename = "default-boxed-derive-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "defmt-macros";
+            packageId = "defmt-macros";
+            rename = "defmt-macros-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "defmt-parser";
+            packageId = "defmt-parser";
+            rename = "defmt-parser-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "der";
+            packageId = "der 0.7.10";
+            rename = "der-0_7";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "oid" "pem" "std" "zeroize" ];
+          }
+          {
+            name = "der";
+            packageId = "der 0.8.3";
+            rename = "der-0_8";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "oid" "pem" "std" "zeroize" ];
+          }
+          {
+            name = "deranged";
+            packageId = "deranged";
+            rename = "deranged-0_5";
+            features = [ "serde" ];
+          }
+          {
+            name = "derive-where";
+            packageId = "derive-where";
+            rename = "derive-where-1";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" "zeroize-on-drop" ];
+          }
+          {
+            name = "derive_arbitrary";
+            packageId = "derive_arbitrary";
+            rename = "derive_arbitrary-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "derive_builder_core";
+            packageId = "derive_builder_core";
+            rename = "derive_builder_core-0_20";
+            usesDefaultFeatures = false;
+            features = [ "lib_has_std" ];
+          }
+          {
+            name = "derive_builder_macro";
+            packageId = "derive_builder_macro";
+            rename = "derive_builder_macro-0_20";
+            usesDefaultFeatures = false;
+            features = [ "lib_has_std" ];
+          }
+          {
+            name = "derive_more";
+            packageId = "derive_more";
+            rename = "derive_more-2";
+            features = [ "add" "add_assign" "debug" "deref" "deref_mut" "display" "from" "from_str" "into_iterator" "std" "try_into" ];
+          }
+          {
+            name = "derive_more-impl";
+            packageId = "derive_more-impl";
+            rename = "derive_more-impl-2";
+            features = [ "add" "add_assign" "debug" "deref" "deref_mut" "display" "from" "from_str" "into_iterator" "try_into" ];
+          }
+          {
+            name = "des";
+            packageId = "des";
+            rename = "des-0_9";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "digest";
+            packageId = "digest 0.10.7";
+            rename = "digest-0_10";
+            features = [ "alloc" "block-buffer" "const-oid" "core-api" "mac" "oid" "std" "subtle" ];
+          }
+          {
+            name = "digest";
+            packageId = "digest 0.11.3";
+            rename = "digest-0_11";
+            features = [ "alloc" "block-api" "mac" "oid" "rand_core" "zeroize" ];
+          }
+          {
+            name = "dirs";
+            packageId = "dirs 7.0.0";
+            rename = "dirs-7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dirs-sys";
+            packageId = "dirs-sys";
+            rename = "dirs-sys-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dispatch2";
+            packageId = "dispatch2";
+            rename = "dispatch2-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "block2" "libc" "objc2" "std" ];
+          }
+          {
+            name = "displaydoc";
+            packageId = "displaydoc";
+            rename = "displaydoc-0_2";
+            features = [ "std" ];
+          }
+          {
+            name = "dlopen2_derive";
+            packageId = "dlopen2_derive";
+            rename = "dlopen2_derive-0_4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "dlopen2_derive";
+            packageId = "dlopen2_derive";
+            rename = "dlopen2_derive-0_4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "document-features";
+            packageId = "document-features";
+            rename = "document-features-0_2";
+          }
+          {
+            name = "dom_query";
+            packageId = "dom_query";
+            rename = "dom_query-0_30";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dtoa";
+            packageId = "dtoa";
+            rename = "dtoa-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dtoa-short";
+            packageId = "dtoa-short";
+            rename = "dtoa-short-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dunce";
+            packageId = "dunce";
+            rename = "dunce-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "dyn-clone";
+            packageId = "dyn-clone";
+            rename = "dyn-clone-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ecdsa";
+            packageId = "ecdsa 0.17.1";
+            rename = "ecdsa-0_17";
+            usesDefaultFeatures = false;
+            features = [ "algorithm" "alloc" "der" "digest" "pem" "pkcs8" "spki" "std" ];
+          }
+          {
+            name = "ed25519";
+            packageId = "ed25519 2.2.3";
+            rename = "ed25519-2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "ed25519";
+            packageId = "ed25519 3.0.0";
+            rename = "ed25519-3";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "pkcs8" "serde" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+            rename = "ed25519-dalek-2";
+            features = [ "alloc" "fast" "rand_core" "std" "zeroize" ];
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 3.0.0";
+            rename = "ed25519-dalek-3";
+            features = [ "alloc" "fast" "pem" "pkcs8" "rand_core" "serde" "signature" "zeroize" ];
+          }
+          {
+            name = "either";
+            packageId = "either";
+            rename = "either-1";
+            features = [ "std" "use_std" ];
+          }
+          {
+            name = "elliptic-curve";
+            packageId = "elliptic-curve 0.14.3";
+            rename = "elliptic-curve-0_14";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "arithmetic" "digest" "ff" "getrandom" "group" "pem" "pkcs8" "sec1" "std" ];
+          }
+          {
+            name = "embed-resource";
+            packageId = "embed-resource";
+            rename = "embed-resource-3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "embedded-io";
+            packageId = "embedded-io 0.4.0";
+            rename = "embedded-io-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "embedded-io";
+            packageId = "embedded-io 0.6.1";
+            rename = "embedded-io-0_6";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "encoding_rs";
+            packageId = "encoding_rs";
+            rename = "encoding_rs-0_8";
+            features = [ "alloc" ];
+          }
+          {
+            name = "endi";
+            packageId = "endi";
+            rename = "endi-1";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "ensure-cov";
+            packageId = "ensure-cov";
+            rename = "ensure-cov-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "enum-as-inner";
+            packageId = "enum-as-inner 0.5.1";
+            rename = "enum-as-inner-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "enum-as-inner";
+            packageId = "enum-as-inner 0.6.1";
+            rename = "enum-as-inner-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "enum-assoc";
+            packageId = "enum-assoc";
+            rename = "enum-assoc-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "enum_dispatch";
+            packageId = "enum_dispatch";
+            rename = "enum_dispatch-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "enumflags2";
+            packageId = "enumflags2";
+            rename = "enumflags2-0_7";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "serde" ];
+          }
+          {
+            name = "enumflags2_derive";
+            packageId = "enumflags2_derive";
+            rename = "enumflags2_derive-0_7";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "equivalent";
+            packageId = "equivalent";
+            rename = "equivalent-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "erased-serde";
+            packageId = "erased-serde";
+            rename = "erased-serde-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "errno";
+            packageId = "errno";
+            rename = "errno-0_3";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "errno";
+            packageId = "errno";
+            rename = "errno-0_3";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "errno";
+            packageId = "errno";
+            rename = "errno-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "fallible-iterator";
+            packageId = "fallible-iterator";
+            rename = "fallible-iterator-0_3";
+            features = [ "alloc" ];
+          }
+          {
+            name = "fallible-streaming-iterator";
+            packageId = "fallible-streaming-iterator";
+            rename = "fallible-streaming-iterator-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "fastcdc";
+            packageId = "fastcdc";
+            rename = "fastcdc-3";
+          }
+          {
+            name = "fastrand";
+            packageId = "fastrand";
+            rename = "fastrand-2";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "fdeflate";
+            packageId = "fdeflate";
+            rename = "fdeflate-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ff";
+            packageId = "ff 0.14.0";
+            rename = "ff-0_14";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "find-msvc-tools";
+            packageId = "find-msvc-tools";
+            rename = "find-msvc-tools-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "fixedbitset";
+            packageId = "fixedbitset";
+            rename = "fixedbitset-0_5";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "flate2";
+            packageId = "flate2";
+            rename = "flate2-1";
+            features = [ "any_impl" "any_zlib" "miniz_oxide" "runtime_detection" "rust_backend" "zlib-rs" ];
+          }
+          {
+            name = "fnv";
+            packageId = "fnv";
+            rename = "fnv-1";
+            features = [ "std" ];
+          }
+          {
+            name = "foldhash";
+            packageId = "foldhash";
+            rename = "foldhash-0_2";
+            features = [ "std" ];
+          }
+          {
+            name = "foreign-types-macros";
+            packageId = "foreign-types-macros";
+            rename = "foreign-types-macros-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "form_urlencoded";
+            packageId = "form_urlencoded";
+            rename = "form_urlencoded-1";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "futures-macro";
+            packageId = "futures-macro";
+            rename = "futures-macro-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "generic-array";
+            packageId = "generic-array";
+            rename = "generic-array-0_14";
+            usesDefaultFeatures = false;
+            features = [ "more_lengths" "zeroize" ];
+          }
+          {
+            name = "generic-btree";
+            packageId = "generic-btree";
+            rename = "generic-btree-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+            rename = "getrandom-0_2";
+            usesDefaultFeatures = false;
+            features = [ "js" "js-sys" "std" "wasm-bindgen" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.3.4";
+            rename = "getrandom-0_3";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.4.3";
+            rename = "getrandom-0_4";
+            usesDefaultFeatures = false;
+            features = [ "std" "sys_rng" "wasm_js" ];
+          }
+          {
+            name = "ghash";
+            packageId = "ghash 0.5.1";
+            rename = "ghash-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ghash";
+            packageId = "ghash 0.6.0";
+            rename = "ghash-0_6";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "git-version-macro";
+            packageId = "git-version-macro";
+            rename = "git-version-macro-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-error";
+            packageId = "gix-error";
+            rename = "gix-error-0_5";
+            usesDefaultFeatures = false;
+            features = [ "bstr" ];
+          }
+          {
+            name = "gix-macros";
+            packageId = "gix-macros";
+            rename = "gix-macros-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "gix-zlib";
+            packageId = "gix-zlib";
+            rename = "gix-zlib-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "glib-macros";
+            packageId = "glib-macros";
+            rename = "glib-macros-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "glob";
+            packageId = "glob";
+            rename = "glob-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "group";
+            packageId = "group 0.14.0";
+            rename = "group-0_14";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "gtk3-macros";
+            packageId = "gtk3-macros";
+            rename = "gtk3-macros-0_19";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "hash32";
+            packageId = "hash32 0.2.1";
+            rename = "hash32-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hash32";
+            packageId = "hash32 0.3.1";
+            rename = "hash32-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.12.3";
+            rename = "hashbrown-0_12";
+            usesDefaultFeatures = false;
+            features = [ "raw" ];
+          }
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.16.1";
+            rename = "hashbrown-0_16";
+            features = [ "allocator-api2" "default-hasher" "equivalent" "inline-more" "raw-entry" ];
+          }
+          {
+            name = "hashbrown";
+            packageId = "hashbrown 0.17.2";
+            rename = "hashbrown-0_17";
+            features = [ "allocator-api2" "default-hasher" "equivalent" "inline-more" "raw-entry" ];
+          }
+          {
+            name = "hashify";
+            packageId = "hashify";
+            rename = "hashify-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hashlink";
+            packageId = "hashlink";
+            rename = "hashlink-0_12";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hax-lib-macros";
+            packageId = "hax-lib-macros";
+            rename = "hax-lib-macros-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "heapless";
+            packageId = "heapless 0.7.17";
+            rename = "heapless-0_7";
+            usesDefaultFeatures = false;
+            features = [ "atomic-polyfill" "cas" "serde" ];
+          }
+          {
+            name = "heapless";
+            packageId = "heapless 0.9.4";
+            rename = "heapless-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "heck";
+            packageId = "heck 0.4.1";
+            rename = "heck-0_4";
+          }
+          {
+            name = "heck";
+            packageId = "heck 0.5.0";
+            rename = "heck-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+            rename = "hex-0_4";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "hkdf";
+            packageId = "hkdf 0.13.0";
+            rename = "hkdf-0_13";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.12.1";
+            rename = "hmac-0_12";
+            usesDefaultFeatures = false;
+            features = [ "reset" ];
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.13.0";
+            rename = "hmac-0_13";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "hpke";
+            packageId = "hpke";
+            rename = "hpke-0_14";
+            usesDefaultFeatures = false;
+            features = [ "aes" "alloc" "getrandom" "hkdfsha2" "x25519" ];
+          }
+          {
+            name = "html5ever";
+            packageId = "html5ever";
+            rename = "html5ever-0_40";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "http";
+            packageId = "http";
+            rename = "http-1";
+            features = [ "std" ];
+          }
+          {
+            name = "hybrid-array";
+            packageId = "hybrid-array";
+            rename = "hybrid-array-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "ctutils" "extra-sizes" "subtle" "zeroize" ];
+          }
+          {
+            name = "iana-time-zone";
+            packageId = "iana-time-zone";
+            rename = "iana-time-zone-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "fallback" ];
+          }
+          {
+            name = "iana-time-zone";
+            packageId = "iana-time-zone";
+            rename = "iana-time-zone-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "fallback" ];
+          }
+          {
+            name = "iana-time-zone";
+            packageId = "iana-time-zone";
+            rename = "iana-time-zone-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "fallback" ];
+          }
+          {
+            name = "ico";
+            packageId = "ico";
+            rename = "ico-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "icu_collections";
+            packageId = "icu_collections";
+            rename = "icu_collections-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "icu_locale_core";
+            packageId = "icu_locale_core";
+            rename = "icu_locale_core-2";
+            usesDefaultFeatures = false;
+            features = [ "zerovec" ];
+          }
+          {
+            name = "icu_normalizer";
+            packageId = "icu_normalizer";
+            rename = "icu_normalizer-2";
+            usesDefaultFeatures = false;
+            features = [ "compiled_data" ];
+          }
+          {
+            name = "icu_normalizer_data";
+            packageId = "icu_normalizer_data";
+            rename = "icu_normalizer_data-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "icu_properties";
+            packageId = "icu_properties";
+            rename = "icu_properties-2";
+            features = [ "compiled_data" ];
+          }
+          {
+            name = "icu_properties_data";
+            packageId = "icu_properties_data";
+            rename = "icu_properties_data-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "icu_provider";
+            packageId = "icu_provider";
+            rename = "icu_provider-2";
+            usesDefaultFeatures = false;
+            features = [ "baked" ];
+          }
+          {
+            name = "ident_case";
+            packageId = "ident_case";
+            rename = "ident_case-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "idna";
+            packageId = "idna";
+            rename = "idna-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "compiled_data" "std" ];
+          }
+          {
+            name = "idna_adapter";
+            packageId = "idna_adapter";
+            rename = "idna_adapter-1";
+            usesDefaultFeatures = false;
+            features = [ "compiled_data" ];
+          }
+          {
+            name = "imbl";
+            packageId = "imbl";
+            rename = "imbl-7";
+            usesDefaultFeatures = false;
+            features = [ "serde" ];
+          }
+          {
+            name = "imbl-sized-chunks";
+            packageId = "imbl-sized-chunks";
+            rename = "imbl-sized-chunks-0_2";
+            features = [ "std" ];
+          }
+          {
+            name = "indexmap";
+            packageId = "indexmap 1.9.3";
+            rename = "indexmap-1";
+            usesDefaultFeatures = false;
+            features = [ "serde" "serde-1" "std" ];
+          }
+          {
+            name = "indexmap";
+            packageId = "indexmap 2.14.2";
+            rename = "indexmap-2";
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "infer";
+            packageId = "infer";
+            rename = "infer-0_22";
+            features = [ "alloc" "cfb" "std" ];
+          }
+          {
+            name = "inout";
+            packageId = "inout 0.1.4";
+            rename = "inout-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "inout";
+            packageId = "inout 0.2.6";
+            rename = "inout-0_2";
+            usesDefaultFeatures = false;
+            features = [ "block-padding" ];
+          }
+          {
+            name = "iroh-metrics-derive";
+            packageId = "iroh-metrics-derive";
+            rename = "iroh-metrics-derive-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "is_terminal_polyfill";
+            packageId = "is_terminal_polyfill";
+            rename = "is_terminal_polyfill-1";
+          }
+          {
+            name = "itertools";
+            packageId = "itertools 0.11.0";
+            rename = "itertools-0_11";
+            features = [ "use_alloc" "use_std" ];
+          }
+          {
+            name = "itertools";
+            packageId = "itertools 0.12.1";
+            rename = "itertools-0_12";
+            features = [ "use_alloc" "use_std" ];
+          }
+          {
+            name = "itoa";
+            packageId = "itoa";
+            rename = "itoa-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "jiff";
+            packageId = "jiff 0.2.46";
+            rename = "jiff-0_2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" "tz-system" "tzdb-bundle-platform" "tzdb-concatenated" "tzdb-zoneinfo" ];
+          }
+          {
+            name = "jiff";
+            packageId = "jiff 1.1.0";
+            rename = "jiff-1";
+            features = [ "alloc" "perf-inline" "std" "tz-fat" "tz-system" "tzdb-bundle-platform" "tzdb-concatenated" "tzdb-zoneinfo" ];
+          }
+          {
+            name = "jiff-core";
+            packageId = "jiff-core 0.1.8";
+            rename = "jiff-core-0_1";
+            features = [ "alloc" "std" "tz-fat" ];
+          }
+          {
+            name = "jiff-core";
+            packageId = "jiff-core 1.1.0";
+            rename = "jiff-core-1";
+            features = [ "alloc" "std" "tz-fat" ];
+          }
+          {
+            name = "jiff-static";
+            packageId = "jiff-static 1.1.0";
+            rename = "jiff-static-1";
+            features = [ "tz-fat" ];
+          }
+          {
+            name = "jiff-tzdb";
+            packageId = "jiff-tzdb 0.1.10";
+            rename = "jiff-tzdb-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "jiff-tzdb";
+            packageId = "jiff-tzdb 1.0.0";
+            rename = "jiff-tzdb-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "jiff-tzdb-platform";
+            packageId = "jiff-tzdb-platform 0.1.3";
+            rename = "jiff-tzdb-platform-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "jiff-tzdb-platform";
+            packageId = "jiff-tzdb-platform 1.0.0";
+            rename = "jiff-tzdb-platform-1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "jni-macros";
+            packageId = "jni-macros";
+            rename = "jni-macros-0_22";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "jni-sys-macros";
+            packageId = "jni-sys-macros";
+            rename = "jni-sys-macros-0_4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "jobserver";
+            packageId = "jobserver";
+            rename = "jobserver-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "json-patch";
+            packageId = "json-patch";
+            rename = "json-patch-5";
+            features = [ "diff" ];
+          }
+          {
+            name = "jsonptr";
+            packageId = "jsonptr";
+            rename = "jsonptr-0_8";
+            features = [ "assign" "delete" "json" "resolve" "serde" "std" ];
+          }
+          {
+            name = "keccak";
+            packageId = "keccak";
+            rename = "keccak-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "leb128";
+            packageId = "leb128";
+            rename = "leb128-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libc";
+            packageId = "libc";
+            rename = "libc-0_2";
+            features = [ "extra_traits" "std" ];
+          }
+          {
+            name = "libcrux-macros";
+            packageId = "libcrux-macros";
+            rename = "libcrux-macros-0_0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "libsqlite3-sys";
+            packageId = "libsqlite3-sys";
+            rename = "libsqlite3-sys-0_39";
+            features = [ "bundled" "bundled_bindings" "cc" "min_sqlite_version_3_45_3" "pkg-config" "vcpkg" ];
+          }
+          {
+            name = "linux-raw-sys";
+            packageId = "linux-raw-sys";
+            rename = "linux-raw-sys-0_12";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "auxvec" "elf" "errno" "general" "if_ether" "ioctl" "net" "netlink" "no_std" "prctl" "xdp" ];
+          }
+          {
+            name = "linux-raw-sys";
+            packageId = "linux-raw-sys";
+            rename = "linux-raw-sys-0_12";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "auxvec" "elf" "errno" "general" "if_ether" "ioctl" "net" "netlink" "no_std" "prctl" "xdp" ];
+          }
+          {
+            name = "litemap";
+            packageId = "litemap";
+            rename = "litemap-0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "litrs";
+            packageId = "litrs";
+            rename = "litrs-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "lock_api";
+            packageId = "lock_api 0.4.14";
+            rename = "lock_api-0_4";
+            features = [ "atomic_usize" ];
+          }
+          {
+            name = "log";
+            packageId = "log";
+            rename = "log-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "loro";
+            packageId = "loro";
+            rename = "loro-1";
+            features = [ "counter" ];
+          }
+          {
+            name = "loro-common";
+            packageId = "loro-common";
+            rename = "loro-common-1";
+            usesDefaultFeatures = false;
+            features = [ "counter" "serde_json" ];
+          }
+          {
+            name = "loro-delta";
+            packageId = "loro-delta";
+            rename = "loro-delta-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "loro-internal";
+            packageId = "loro-internal";
+            rename = "loro-internal-1";
+            usesDefaultFeatures = false;
+            features = [ "counter" ];
+          }
+          {
+            name = "loro-kv-store";
+            packageId = "loro-kv-store";
+            rename = "loro-kv-store-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "loro-rle";
+            packageId = "loro-rle";
+            rename = "loro-rle-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "loro-thunderdome";
+            packageId = "loro-thunderdome";
+            rename = "loro-thunderdome-0_6";
+            features = [ "std" ];
+          }
+          {
+            name = "loro_fractional_index";
+            packageId = "loro_fractional_index";
+            rename = "loro_fractional_index-1";
+            usesDefaultFeatures = false;
+            features = [ "serde" ];
+          }
+          {
+            name = "lz4_flex";
+            packageId = "lz4_flex";
+            rename = "lz4_flex-0_11";
+            usesDefaultFeatures = false;
+            features = [ "safe-decode" "safe-encode" ];
+          }
+          {
+            name = "mail-builder";
+            packageId = "mail-builder";
+            rename = "mail-builder-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "mail-parser";
+            packageId = "mail-parser";
+            rename = "mail-parser-0_11";
+            features = [ "encoding_rs" "full_encoding" ];
+          }
+          {
+            name = "maplit";
+            packageId = "maplit";
+            rename = "maplit-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "markup5ever";
+            packageId = "markup5ever";
+            rename = "markup5ever-0_40";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "md5";
+            packageId = "md5";
+            rename = "md5-0_7";
+            features = [ "std" ];
+          }
+          {
+            name = "memchr";
+            packageId = "memchr";
+            rename = "memchr-2";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "minisign";
+            packageId = "minisign";
+            rename = "minisign-0_7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "minisign-verify";
+            packageId = "minisign-verify";
+            rename = "minisign-verify-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "miniz_oxide";
+            packageId = "miniz_oxide 0.8.9";
+            rename = "miniz_oxide-0_8";
+            features = [ "simd" "simd-adler32" "with-alloc" ];
+          }
+          {
+            name = "miniz_oxide";
+            packageId = "miniz_oxide 0.9.1";
+            rename = "miniz_oxide-0_9";
+            features = [ "simd" "simd-adler32" "with-alloc" ];
+          }
+          {
+            name = "ml-dsa";
+            packageId = "ml-dsa";
+            rename = "ml-dsa-0_1";
+            features = [ "alloc" "getrandom" "pkcs8" "rand_core" "zeroize" ];
+          }
+          {
+            name = "module-lattice";
+            packageId = "module-lattice";
+            rename = "module-lattice-0_2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "ctutils" "zeroize" ];
+          }
+          {
+            name = "multiversion_no_op";
+            packageId = "multiversion_no_op";
+            rename = "multiversion_no_op-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "n0-error-macros";
+            packageId = "n0-error-macros";
+            rename = "n0-error-macros-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "new_debug_unreachable";
+            packageId = "new_debug_unreachable";
+            rename = "new_debug_unreachable-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "nonmax";
+            packageId = "nonmax";
+            rename = "nonmax-0_5";
+            features = [ "std" ];
+          }
+          {
+            name = "num";
+            packageId = "num";
+            rename = "num-0_4";
+            features = [ "num-bigint" "std" ];
+          }
+          {
+            name = "num-bigint";
+            packageId = "num-bigint 0.4.8";
+            rename = "num-bigint-0_4";
+            features = [ "std" ];
+          }
+          {
+            name = "num-complex";
+            packageId = "num-complex";
+            rename = "num-complex-0_4";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "num-conv";
+            packageId = "num-conv";
+            rename = "num-conv-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "num-derive";
+            packageId = "num-derive";
+            rename = "num-derive-0_4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "num-integer";
+            packageId = "num-integer";
+            rename = "num-integer-0_1";
+            usesDefaultFeatures = false;
+            features = [ "i128" "std" ];
+          }
+          {
+            name = "num-iter";
+            packageId = "num-iter";
+            rename = "num-iter-0_1";
+            usesDefaultFeatures = false;
+            features = [ "i128" "std" ];
+          }
+          {
+            name = "num-rational";
+            packageId = "num-rational";
+            rename = "num-rational-0_4";
+            usesDefaultFeatures = false;
+            features = [ "num-bigint" "num-bigint-std" "std" ];
+          }
+          {
+            name = "num-traits";
+            packageId = "num-traits";
+            rename = "num-traits-0_2";
+            features = [ "i128" "std" ];
+          }
+          {
+            name = "num_enum_derive";
+            packageId = "num_enum_derive";
+            rename = "num_enum_derive-0_7";
+            usesDefaultFeatures = false;
+            features = [ "proc-macro-crate" "std" ];
+          }
+          {
+            name = "objc2";
+            packageId = "objc2";
+            rename = "objc2-0_6";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "disable-encoding-assertions" "exception" "std" ];
+          }
+          {
+            name = "objc2-core-foundation";
+            packageId = "objc2-core-foundation";
+            rename = "objc2-core-foundation-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "CFArray" "CFAttributedString" "CFAvailability" "CFBag" "CFBase" "CFBinaryHeap" "CFBitVector" "CFBundle" "CFByteOrder" "CFCGTypes" "CFCalendar" "CFCharacterSet" "CFData" "CFDate" "CFDateFormatter" "CFDictionary" "CFError" "CFFileDescriptor" "CFFileSecurity" "CFLocale" "CFMachPort" "CFMessagePort" "CFNotificationCenter" "CFNumber" "CFNumberFormatter" "CFPlugIn" "CFPlugInCOM" "CFPreferences" "CFPropertyList" "CFRunLoop" "CFSet" "CFSocket" "CFStream" "CFString" "CFStringEncodingExt" "CFStringTokenizer" "CFTimeZone" "CFTree" "CFURL" "CFURLAccess" "CFURLEnumerator" "CFUUID" "CFUserNotification" "CFUtilities" "CFXMLNode" "CFXMLParser" "alloc" "bitflags" "block2" "dispatch2" "libc" "objc2" "std" ];
+          }
+          {
+            name = "objc2-encode";
+            packageId = "objc2-encode";
+            rename = "objc2-encode-4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "objc2-exception-helper";
+            packageId = "objc2-exception-helper";
+            rename = "objc2-exception-helper-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "objc2-foundation";
+            packageId = "objc2-foundation";
+            rename = "objc2-foundation-0_3";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "FoundationErrors" "FoundationLegacySwiftCompatibility" "NSAffineTransform" "NSAppleEventDescriptor" "NSAppleEventManager" "NSAppleScript" "NSArchiver" "NSArray" "NSAttributedString" "NSAutoreleasePool" "NSBackgroundActivityScheduler" "NSBundle" "NSByteCountFormatter" "NSByteOrder" "NSCache" "NSCalendar" "NSCalendarDate" "NSCharacterSet" "NSClassDescription" "NSCoder" "NSComparisonPredicate" "NSCompoundPredicate" "NSConnection" "NSData" "NSDate" "NSDateComponentsFormatter" "NSDateFormatter" "NSDateInterval" "NSDateIntervalFormatter" "NSDebug" "NSDecimal" "NSDecimalNumber" "NSDictionary" "NSDistantObject" "NSDistributedLock" "NSDistributedNotificationCenter" "NSEnergyFormatter" "NSEnumerator" "NSError" "NSException" "NSExpression" "NSExtensionContext" "NSExtensionItem" "NSExtensionRequestHandling" "NSFileCoordinator" "NSFileHandle" "NSFileManager" "NSFilePresenter" "NSFileVersion" "NSFileWrapper" "NSFormatter" "NSGarbageCollector" "NSGeometry" "NSHFSFileTypes" "NSHTTPCookie" "NSHTTPCookieStorage" "NSHashTable" "NSHost" "NSISO8601DateFormatter" "NSIndexPath" "NSIndexSet" "NSInflectionRule" "NSInvocation" "NSItemProvider" "NSJSONSerialization" "NSKeyValueCoding" "NSKeyValueObserving" "NSKeyValueSharedObservers" "NSKeyedArchiver" "NSLengthFormatter" "NSLinguisticTagger" "NSListFormatter" "NSLocale" "NSLocalizedNumberFormatRule" "NSLock" "NSMapTable" "NSMassFormatter" "NSMeasurement" "NSMeasurementFormatter" "NSMetadata" "NSMetadataAttributes" "NSMethodSignature" "NSMorphology" "NSNetServices" "NSNotification" "NSNotificationQueue" "NSNull" "NSNumberFormatter" "NSObjCRuntime" "NSObject" "NSObjectScripting" "NSOperation" "NSOrderedCollectionChange" "NSOrderedCollectionDifference" "NSOrderedSet" "NSOrthography" "NSPathUtilities" "NSPersonNameComponents" "NSPersonNameComponentsFormatter" "NSPointerArray" "NSPointerFunctions" "NSPort" "NSPortCoder" "NSPortMessage" "NSPortNameServer" "NSPredicate" "NSProcessInfo" "NSProgress" "NSPropertyList" "NSProtocolChecker" "NSProxy" "NSRange" "NSRegularExpression" "NSRelativeDateTimeFormatter" "NSRunLoop" "NSScanner" "NSScriptClassDescription" "NSScriptCoercionHandler" "NSScriptCommand" "NSScriptCommandDescription" "NSScriptExecutionContext" "NSScriptKeyValueCoding" "NSScriptObjectSpecifiers" "NSScriptStandardSuiteCommands" "NSScriptSuiteRegistry" "NSScriptWhoseTests" "NSSet" "NSSortDescriptor" "NSSpellServer" "NSStream" "NSString" "NSTask" "NSTermOfAddress" "NSTextCheckingResult" "NSThread" "NSTimeZone" "NSTimer" "NSURL" "NSURLAuthenticationChallenge" "NSURLCache" "NSURLConnection" "NSURLCredential" "NSURLCredentialStorage" "NSURLDownload" "NSURLError" "NSURLHandle" "NSURLProtectionSpace" "NSURLProtocol" "NSURLRequest" "NSURLResponse" "NSURLSession" "NSUUID" "NSUbiquitousKeyValueStore" "NSUndoManager" "NSUnit" "NSUserActivity" "NSUserDefaults" "NSUserNotification" "NSUserScriptTask" "NSValue" "NSValueTransformer" "NSXMLDTD" "NSXMLDTDNode" "NSXMLDocument" "NSXMLElement" "NSXMLNode" "NSXMLNodeOptions" "NSXMLParser" "NSXPCConnection" "NSZone" "alloc" "bitflags" "block2" "libc" "objc2-core-foundation" "std" ];
+          }
+          {
+            name = "once_cell";
+            packageId = "once_cell";
+            rename = "once_cell-1";
+            features = [ "alloc" "race" "std" ];
+          }
+          {
+            name = "once_cell_polyfill";
+            packageId = "once_cell_polyfill";
+            rename = "once_cell_polyfill-1";
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "opaque-debug";
+            packageId = "opaque-debug";
+            rename = "opaque-debug-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "openmls_serialization_helpers";
+            packageId = "openmls_serialization_helpers";
+            rename = "openmls_serialization_helpers-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "option-ext";
+            packageId = "option-ext";
+            rename = "option-ext-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "p256";
+            packageId = "p256 0.14.0";
+            rename = "p256-0_14";
+            features = [ "alloc" "arithmetic" "digest" "ecdsa" "ecdsa-core" "getrandom" "pem" "pkcs8" "precomputed-tables" "sha2" "sha256" "std" ];
+          }
+          {
+            name = "parking_lot";
+            packageId = "parking_lot 0.12.5";
+            rename = "parking_lot-0_12";
+          }
+          {
+            name = "parking_lot_core";
+            packageId = "parking_lot_core 0.9.12";
+            rename = "parking_lot_core-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "pbkdf2";
+            packageId = "pbkdf2";
+            rename = "pbkdf2-0_12";
+            features = [ "hmac" ];
+          }
+          {
+            name = "pem-rfc7468";
+            packageId = "pem-rfc7468 0.7.0";
+            rename = "pem-rfc7468-0_7";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "pem-rfc7468";
+            packageId = "pem-rfc7468 1.0.0";
+            rename = "pem-rfc7468-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "percent-encoding";
+            packageId = "percent-encoding";
+            rename = "percent-encoding-2";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "phf";
+            packageId = "phf";
+            rename = "phf-0_14";
+            features = [ "macros" "phf_macros" "std" ];
+          }
+          {
+            name = "phf_codegen";
+            packageId = "phf_codegen";
+            rename = "phf_codegen-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "phf_generator";
+            packageId = "phf_generator";
+            rename = "phf_generator-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "phf_macros";
+            packageId = "phf_macros";
+            rename = "phf_macros-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "phf_shared";
+            packageId = "phf_shared";
+            rename = "phf_shared-0_14";
+            features = [ "std" ];
+          }
+          {
+            name = "pin-project-internal";
+            packageId = "pin-project-internal";
+            rename = "pin-project-internal-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "pin-project-lite";
+            packageId = "pin-project-lite";
+            rename = "pin-project-lite-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "pkcs8";
+            packageId = "pkcs8 0.10.2";
+            rename = "pkcs8-0_10";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "std" ];
+          }
+          {
+            name = "pkcs8";
+            packageId = "pkcs8 0.11.0";
+            rename = "pkcs8-0_11";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "std" ];
+          }
+          {
+            name = "pkg-config";
+            packageId = "pkg-config";
+            rename = "pkg-config-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "plist";
+            packageId = "plist";
+            rename = "plist-1";
+            features = [ "serde" ];
+          }
+          {
+            name = "png";
+            packageId = "png";
+            rename = "png-0_18";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "poly1305";
+            packageId = "poly1305 0.8.0";
+            rename = "poly1305-0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "poly1305";
+            packageId = "poly1305 0.9.1";
+            rename = "poly1305-0_9";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "polyval";
+            packageId = "polyval 0.6.2";
+            rename = "polyval-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "polyval";
+            packageId = "polyval 0.7.3";
+            rename = "polyval-0_7";
+            usesDefaultFeatures = false;
+            features = [ "hazmat" "zeroize" ];
+          }
+          {
+            name = "postcard";
+            packageId = "postcard";
+            rename = "postcard-1";
+            features = [ "alloc" "experimental-derive" "heapless" "heapless-cas" "postcard-derive" "use-std" ];
+          }
+          {
+            name = "postcard-derive";
+            packageId = "postcard-derive";
+            rename = "postcard-derive-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "potential_utf";
+            packageId = "potential_utf";
+            rename = "potential_utf-0_1";
+            usesDefaultFeatures = false;
+            features = [ "zerovec" ];
+          }
+          {
+            name = "powerfmt";
+            packageId = "powerfmt";
+            rename = "powerfmt-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ppv-lite86";
+            packageId = "ppv-lite86";
+            rename = "ppv-lite86-0_2";
+            usesDefaultFeatures = false;
+            features = [ "simd" "std" ];
+          }
+          {
+            name = "precomputed-hash";
+            packageId = "precomputed-hash";
+            rename = "precomputed-hash-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "primefield";
+            packageId = "primefield";
+            rename = "primefield-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "primeorder";
+            packageId = "primeorder 0.14.0";
+            rename = "primeorder-0_14";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "basepoint-table" "std" ];
+          }
+          {
+            name = "proc-macro-crate";
+            packageId = "proc-macro-crate";
+            rename = "proc-macro-crate-3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "proc-macro2";
+            packageId = "proc-macro2";
+            rename = "proc-macro2-1";
+            features = [ "proc-macro" "span-locations" ];
+          }
+          {
+            name = "proptest";
+            packageId = "proptest";
+            rename = "proptest-1";
+            features = [ "bit-set" "fork" "regex-syntax" "rusty-fork" "std" "tempfile" "timeout" ];
+          }
+          {
+            name = "quick-error";
+            packageId = "quick-error 1.2.3";
+            rename = "quick-error-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "quick-xml";
+            packageId = "quick-xml";
+            rename = "quick-xml-0_42";
+          }
+          {
+            name = "quick_cache";
+            packageId = "quick_cache";
+            rename = "quick_cache-0_6";
+            features = [ "ahash" "parking_lot" ];
+          }
+          {
+            name = "quote";
+            packageId = "quote";
+            rename = "quote-1";
+            features = [ "proc-macro" ];
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.10.4";
+            rename = "rand-0_10";
+            features = [ "alloc" "std" "std_rng" "sys_rng" "thread_rng" ];
+          }
+          {
+            name = "rand";
+            packageId = "rand 0.8.8";
+            rename = "rand-0_8";
+            features = [ "alloc" "getrandom" "libc" "rand_chacha" "std" "std_rng" ];
+          }
+          {
+            name = "rand_chacha";
+            packageId = "rand_chacha 0.3.1";
+            rename = "rand_chacha-0_3";
+            features = [ "std" ];
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.10.1";
+            rename = "rand_core-0_10";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.6.4";
+            rename = "rand_core-0_6";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "getrandom" "std" ];
+          }
+          {
+            name = "rand_core";
+            packageId = "rand_core 0.9.5";
+            rename = "rand_core-0_9";
+            usesDefaultFeatures = false;
+            features = [ "os_rng" "std" ];
+          }
+          {
+            name = "rand_xorshift";
+            packageId = "rand_xorshift";
+            rename = "rand_xorshift-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rand_xoshiro";
+            packageId = "rand_xoshiro";
+            rename = "rand_xoshiro-0_7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rayon";
+            packageId = "rayon";
+            rename = "rayon-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rayon-core";
+            packageId = "rayon-core";
+            rename = "rayon-core-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "readme-rustdocifier";
+            packageId = "readme-rustdocifier";
+            rename = "readme-rustdocifier-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "reed-solomon-simd";
+            packageId = "reed-solomon-simd";
+            rename = "reed-solomon-simd-3";
+            features = [ "std" ];
+          }
+          {
+            name = "ref-cast";
+            packageId = "ref-cast";
+            rename = "ref-cast-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ref-cast-impl";
+            packageId = "ref-cast-impl";
+            rename = "ref-cast-impl-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "regex";
+            packageId = "regex";
+            rename = "regex-1";
+            features = [ "perf" "perf-backtrack" "perf-cache" "perf-dfa" "perf-inline" "perf-literal" "perf-onepass" "std" "unicode" "unicode-age" "unicode-bool" "unicode-case" "unicode-gencat" "unicode-perl" "unicode-script" "unicode-segment" ];
+          }
+          {
+            name = "regex-automata";
+            packageId = "regex-automata";
+            rename = "regex-automata-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "dfa-build" "dfa-onepass" "dfa-search" "hybrid" "meta" "nfa" "nfa-backtrack" "nfa-pikevm" "nfa-thompson" "perf" "perf-inline" "perf-literal" "perf-literal-multisubstring" "perf-literal-substring" "std" "syntax" "unicode" "unicode-age" "unicode-bool" "unicode-case" "unicode-gencat" "unicode-perl" "unicode-script" "unicode-segment" "unicode-word-boundary" ];
+          }
+          {
+            name = "regex-syntax";
+            packageId = "regex-syntax";
+            rename = "regex-syntax-0_8";
+            features = [ "std" "unicode" "unicode-age" "unicode-bool" "unicode-case" "unicode-gencat" "unicode-perl" "unicode-script" "unicode-segment" ];
+          }
+          {
+            name = "rfc6979";
+            packageId = "rfc6979 0.6.0";
+            rename = "rfc6979-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rpassword";
+            packageId = "rpassword";
+            rename = "rpassword-7";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rtoolbox";
+            packageId = "rtoolbox";
+            rename = "rtoolbox-0_0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rusqlite";
+            packageId = "rusqlite";
+            rename = "rusqlite-0_41";
+            features = [ "bundled" "cache" "ffi-sqlite-wasm-rs" "hashlink" "limits" "modern_sqlite" ];
+          }
+          {
+            name = "rustc-hash";
+            packageId = "rustc-hash";
+            rename = "rustc-hash-2";
+            features = [ "std" ];
+          }
+          {
+            name = "rustc_version";
+            packageId = "rustc_version";
+            rename = "rustc_version-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            rename = "rustix-1";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "alloc" "event" "fs" "net" "pipe" "process" "std" "termios" "time" ];
+          }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            rename = "rustix-1";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "alloc" "event" "fs" "net" "pipe" "process" "std" "termios" "time" ];
+          }
+          {
+            name = "rustix";
+            packageId = "rustix";
+            rename = "rustix-1";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "alloc" "event" "fs" "net" "pipe" "process" "std" "termios" "time" ];
+          }
+          {
+            name = "rustversion";
+            packageId = "rustversion";
+            rename = "rustversion-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "rusty-fork";
+            packageId = "rusty-fork";
+            rename = "rusty-fork-0_3";
+            usesDefaultFeatures = false;
+            features = [ "timeout" "wait-timeout" ];
+          }
+          {
+            name = "safe_arch";
+            packageId = "safe_arch 0.7.4";
+            rename = "safe_arch-0_7";
+            features = [ "bytemuck" ];
+          }
+          {
+            name = "salsa20";
+            packageId = "salsa20";
+            rename = "salsa20-0_10";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "same-file";
+            packageId = "same-file";
+            rename = "same-file-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "schemars";
+            packageId = "schemars 0.8.22";
+            rename = "schemars-0_8";
+            features = [ "derive" "indexmap" "preserve_order" "schemars_derive" "url" "uuid1" ];
+          }
+          {
+            name = "schemars";
+            packageId = "schemars 0.9.0";
+            rename = "schemars-0_9";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "schemars";
+            packageId = "schemars 1.2.3";
+            rename = "schemars-1";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "schemars_derive";
+            packageId = "schemars_derive";
+            rename = "schemars_derive-0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "scopeguard";
+            packageId = "scopeguard";
+            rename = "scopeguard-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "scrypt";
+            packageId = "scrypt";
+            rename = "scrypt-0_11";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "sec1";
+            packageId = "sec1 0.8.1";
+            rename = "sec1-0_8";
+            features = [ "alloc" "ctutils" "der" "pem" "point" "std" "subtle" "zeroize" ];
+          }
+          {
+            name = "selectors";
+            packageId = "selectors";
+            rename = "selectors-0_41";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "semver";
+            packageId = "semver";
+            rename = "semver-1";
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            rename = "serde-1";
+            features = [ "alloc" "derive" "rc" "serde_derive" "std" ];
+          }
+          {
+            name = "serde-untagged";
+            packageId = "serde-untagged";
+            rename = "serde-untagged-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde_columnar";
+            packageId = "serde_columnar";
+            rename = "serde_columnar-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde_columnar_derive";
+            packageId = "serde_columnar_derive";
+            rename = "serde_columnar_derive-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde_core";
+            packageId = "serde_core";
+            rename = "serde_core-1";
+            features = [ "alloc" "rc" "result" "std" ];
+          }
+          {
+            name = "serde_derive";
+            packageId = "serde_derive";
+            rename = "serde_derive-1";
+          }
+          {
+            name = "serde_derive_internals";
+            packageId = "serde_derive_internals";
+            rename = "serde_derive_internals-0_29";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+            rename = "serde_json-1";
+            features = [ "alloc" "float_roundtrip" "raw_value" "std" "unbounded_depth" ];
+          }
+          {
+            name = "serde_repr";
+            packageId = "serde_repr";
+            rename = "serde_repr-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serde_spanned";
+            packageId = "serde_spanned";
+            rename = "serde_spanned-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "serde" "std" ];
+          }
+          {
+            name = "serde_with";
+            packageId = "serde_with";
+            rename = "serde_with-3";
+            features = [ "alloc" "macros" "std" ];
+          }
+          {
+            name = "serde_with_macros";
+            packageId = "serde_with_macros";
+            rename = "serde_with_macros-3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serdect";
+            packageId = "serdect";
+            rename = "serdect-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" ];
+          }
+          {
+            name = "serialize-to-javascript";
+            packageId = "serialize-to-javascript";
+            rename = "serialize-to-javascript-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "serialize-to-javascript-impl";
+            packageId = "serialize-to-javascript-impl";
+            rename = "serialize-to-javascript-impl-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "servo_arc";
+            packageId = "servo_arc";
+            rename = "servo_arc-0_5";
+            features = [ "track_alloc_size" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+            rename = "sha2-0_10";
+            features = [ "std" ];
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.11.3";
+            rename = "sha2-0_11";
+            features = [ "alloc" "oid" "zeroize" ];
+          }
+          {
+            name = "shake";
+            packageId = "shake";
+            rename = "shake-0_1";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "shlex";
+            packageId = "shlex 2.0.1";
+            rename = "shlex-2";
+            features = [ "std" ];
+          }
+          {
+            name = "signature";
+            packageId = "signature 2.2.0";
+            rename = "signature-2";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "digest" "rand_core" "std" ];
+          }
+          {
+            name = "signature";
+            packageId = "signature 3.0.0";
+            rename = "signature-3";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "digest" "rand_core" ];
+          }
+          {
+            name = "simd-adler32";
+            packageId = "simd-adler32";
+            rename = "simd-adler32-0_3";
+            features = [ "const-generics" "std" ];
+          }
+          {
+            name = "simd_cesu8";
+            packageId = "simd_cesu8";
+            rename = "simd_cesu8-1";
+            target = { target, features }: ("android" == target."os" or null);
+            features = [ "std" ];
+          }
+          {
+            name = "simdutf8";
+            packageId = "simdutf8";
+            rename = "simdutf8-0_1";
+            features = [ "aarch64_neon" "public_imp" "std" ];
+          }
+          {
+            name = "siphasher";
+            packageId = "siphasher";
+            rename = "siphasher-1";
+            features = [ "std" ];
+          }
+          {
+            name = "smallvec";
+            packageId = "smallvec";
+            rename = "smallvec-1";
+            usesDefaultFeatures = false;
+            features = [ "const_generics" "const_new" "serde" "union" "write" ];
+          }
+          {
+            name = "spez";
+            packageId = "spez";
+            rename = "spez-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "spin";
+            packageId = "spin 0.9.9";
+            rename = "spin-0_9";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "barrier" "lazy" "lock_api" "lock_api_crate" "mutex" "once" "rwlock" "spin_mutex" ];
+          }
+          {
+            name = "spin";
+            packageId = "spin 0.9.9";
+            rename = "spin-0_9";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "barrier" "lazy" "lock_api" "lock_api_crate" "mutex" "once" "rwlock" "spin_mutex" ];
+          }
+          {
+            name = "spin";
+            packageId = "spin 0.9.9";
+            rename = "spin-0_9";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "barrier" "lazy" "lock_api" "lock_api_crate" "mutex" "once" "rwlock" "spin_mutex" ];
+          }
+          {
+            name = "spki";
+            packageId = "spki 0.7.3";
+            rename = "spki-0_7";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "std" ];
+          }
+          {
+            name = "spki";
+            packageId = "spki 0.8.1";
+            rename = "spki-0_8";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "pem" "std" ];
+          }
+          {
+            name = "sponge-cursor";
+            packageId = "sponge-cursor";
+            rename = "sponge-cursor-0_1";
+            usesDefaultFeatures = false;
+            features = [ "zeroize" ];
+          }
+          {
+            name = "ssh-cipher";
+            packageId = "ssh-cipher";
+            rename = "ssh-cipher-0_4";
+            usesDefaultFeatures = false;
+            features = [ "encoding" "rand_core" "zeroize" ];
+          }
+          {
+            name = "ssh-derive";
+            packageId = "ssh-derive";
+            rename = "ssh-derive-0_4";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "ssh-encoding";
+            packageId = "ssh-encoding";
+            rename = "ssh-encoding-0_4";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "base64" "ctutils" "derive" "digest" "pem" "ssh-derive" "zeroize" ];
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            rename = "ssh-key-0_7";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "ecdsa" "ed25519" "p256" "rand_core" "sha2" "std" ];
+          }
+          {
+            name = "stable_deref_trait";
+            packageId = "stable_deref_trait";
+            rename = "stable_deref_trait-1";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "static_vcruntime";
+            packageId = "static_vcruntime";
+            rename = "static_vcruntime-3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "string_cache";
+            packageId = "string_cache";
+            rename = "string_cache-0_11";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "string_cache_codegen";
+            packageId = "string_cache_codegen";
+            rename = "string_cache_codegen-0_11";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "strsim";
+            packageId = "strsim";
+            rename = "strsim-0_11";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "strum_macros";
+            packageId = "strum_macros 0.28.0";
+            rename = "strum_macros-0_28";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "subtle";
+            packageId = "subtle";
+            rename = "subtle-2";
+            features = [ "const-generics" "i128" "std" ];
+          }
+          {
+            name = "swift-rs";
+            packageId = "swift-rs";
+            rename = "swift-rs-1";
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "build" "serde" "serde_json" ];
+          }
+          {
+            name = "syn";
+            packageId = "syn 1.0.109";
+            rename = "syn-1";
+            features = [ "clone-impls" "derive" "parsing" "printing" "proc-macro" "quote" ];
+          }
+          {
+            name = "syn";
+            packageId = "syn 2.0.119";
+            rename = "syn-2";
+            features = [ "clone-impls" "derive" "extra-traits" "full" "parsing" "printing" "proc-macro" "visit" "visit-mut" ];
+          }
+          {
+            name = "syn";
+            packageId = "syn 3.0.10";
+            rename = "syn-3";
+            features = [ "clone-impls" "derive" "extra-traits" "fold" "full" "parsing" "printing" "proc-macro" "visit" "visit-mut" ];
+          }
+          {
+            name = "synstructure";
+            packageId = "synstructure 0.13.2";
+            rename = "synstructure-0_13";
+            features = [ "proc-macro" ];
+          }
+          {
+            name = "synstructure";
+            packageId = "synstructure 0.14.0";
+            rename = "synstructure-0_14";
+            features = [ "proc-macro" ];
+          }
+          {
+            name = "system-deps";
+            packageId = "system-deps 7.0.8";
+            rename = "system-deps-7";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "system-deps";
+            packageId = "system-deps 9.0.1";
+            rename = "system-deps-9";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "tao-macros";
+            packageId = "tao-macros";
+            rename = "tao-macros-0_1";
+            target = { target, features }: ("android" == target."os" or null);
+          }
+          {
+            name = "target-lexicon";
+            packageId = "target-lexicon 0.12.16";
+            rename = "target-lexicon-0_12";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "target-lexicon";
+            packageId = "target-lexicon 0.13.5";
+            rename = "target-lexicon-0_13";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "tauri-build";
+            packageId = "tauri-build";
+            rename = "tauri-build-2";
+            features = [ "config-json" "isolation" "tauri-codegen" ];
+          }
+          {
+            name = "tauri-codegen";
+            packageId = "tauri-codegen";
+            rename = "tauri-codegen-2";
+            usesDefaultFeatures = false;
+            features = [ "brotli" "compression" "isolation" ];
+          }
+          {
+            name = "tauri-macros";
+            packageId = "tauri-macros";
+            rename = "tauri-macros-2";
+            usesDefaultFeatures = false;
+            features = [ "compression" "custom-protocol" "isolation" ];
+          }
+          {
+            name = "tauri-plugin";
+            packageId = "tauri-plugin";
+            rename = "tauri-plugin-2";
+            usesDefaultFeatures = false;
+            features = [ "build" ];
+          }
+          {
+            name = "tauri-utils";
+            packageId = "tauri-utils";
+            rename = "tauri-utils-2";
+            usesDefaultFeatures = false;
+            features = [ "aes-gcm" "brotli" "build-2" "cargo_metadata" "compression" "getrandom" "html-manipulation-2" "isolation" "proc-macro2" "quote" "resources" "schema" "schemars" "serialize-to-javascript" "swift-rs" "walkdir" ];
+          }
+          {
+            name = "tauri-winres";
+            packageId = "tauri-winres";
+            rename = "tauri-winres-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+            rename = "tempfile-3";
+            features = [ "getrandom" ];
+          }
+          {
+            name = "tendril";
+            packageId = "tendril";
+            rename = "tendril-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 1.0.69";
+            rename = "thiserror-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thiserror";
+            packageId = "thiserror 2.0.21";
+            rename = "thiserror-2";
+            features = [ "std" ];
+          }
+          {
+            name = "thiserror-impl";
+            packageId = "thiserror-impl 1.0.69";
+            rename = "thiserror-impl-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thiserror-impl";
+            packageId = "thiserror-impl 2.0.21";
+            rename = "thiserror-impl-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "thread_local";
+            packageId = "thread_local";
+            rename = "thread_local-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "time";
+            packageId = "time";
+            rename = "time-0_3";
+            features = [ "alloc" "formatting" "macros" "parsing" "serde" "serde-well-known" "std" "wasm-bindgen" ];
+          }
+          {
+            name = "time-core";
+            packageId = "time-core";
+            rename = "time-core-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "time-macros";
+            packageId = "time-macros";
+            rename = "time-macros-0_2";
+            usesDefaultFeatures = false;
+            features = [ "formatting" "parsing" "serde" ];
+          }
+          {
+            name = "tinystr";
+            packageId = "tinystr";
+            rename = "tinystr-0_8";
+            usesDefaultFeatures = false;
+            features = [ "zerovec" ];
+          }
+          {
+            name = "tinyvec";
+            packageId = "tinyvec";
+            rename = "tinyvec-1";
+            features = [ "alloc" "grab_spare_slice" "std" ];
+          }
+          {
+            name = "tls_codec_derive";
+            packageId = "tls_codec_derive";
+            rename = "tls_codec_derive-0_5";
+            features = [ "std" ];
+          }
+          {
+            name = "tokio-macros";
+            packageId = "tokio-macros";
+            rename = "tokio-macros-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "toml";
+            packageId = "toml";
+            rename = "toml-1";
+            features = [ "display" "parse" "serde" "std" ];
+          }
+          {
+            name = "toml_datetime";
+            packageId = "toml_datetime";
+            rename = "toml_datetime-1";
+            features = [ "alloc" "serde" "std" ];
+          }
+          {
+            name = "toml_edit";
+            packageId = "toml_edit";
+            rename = "toml_edit-0_25";
+            usesDefaultFeatures = false;
+            features = [ "parse" ];
+          }
+          {
+            name = "toml_parser";
+            packageId = "toml_parser";
+            rename = "toml_parser-1";
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "toml_writer";
+            packageId = "toml_writer";
+            rename = "toml_writer-1";
+            usesDefaultFeatures = false;
+            features = [ "alloc" "std" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            rename = "tracing-0_1";
+            features = [ "attributes" "log" "std" "tracing-attributes" ];
+          }
+          {
+            name = "tracing-attributes";
+            packageId = "tracing-attributes";
+            rename = "tracing-attributes-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "tracing-core";
+            packageId = "tracing-core";
+            rename = "tracing-core-0_1";
+            features = [ "once_cell" "std" ];
+          }
+          {
+            name = "typeid";
+            packageId = "typeid";
+            rename = "typeid-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "typenum";
+            packageId = "typenum";
+            rename = "typenum-1";
+            usesDefaultFeatures = false;
+            features = [ "const-generics" ];
+          }
+          {
+            name = "unarray";
+            packageId = "unarray";
+            rename = "unarray-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-ident";
+            packageId = "unicode-ident";
+            rename = "unicode-ident-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-segmentation";
+            packageId = "unicode-segmentation";
+            rename = "unicode-segmentation-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "unicode-xid";
+            packageId = "unicode-xid";
+            rename = "unicode-xid-0_2";
+          }
+          {
+            name = "universal-hash";
+            packageId = "universal-hash 0.5.1";
+            rename = "universal-hash-0_5";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "universal-hash";
+            packageId = "universal-hash 0.6.1";
+            rename = "universal-hash-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "url";
+            packageId = "url";
+            rename = "url-2";
+            features = [ "serde" "std" ];
+          }
+          {
+            name = "urlpattern";
+            packageId = "urlpattern";
+            rename = "urlpattern-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "utf8_iter";
+            packageId = "utf8_iter";
+            rename = "utf8_iter-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "utf8parse";
+            packageId = "utf8parse";
+            rename = "utf8parse-0_2";
+          }
+          {
+            name = "utf_types";
+            packageId = "utf_types";
+            rename = "utf_types-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "uuid";
+            packageId = "uuid";
+            rename = "uuid-1";
+            features = [ "rng" "serde" "std" "v4" ];
+          }
+          {
+            name = "vcpkg";
+            packageId = "vcpkg";
+            rename = "vcpkg-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "version-compare";
+            packageId = "version-compare";
+            rename = "version-compare-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "version_check";
+            packageId = "version_check";
+            rename = "version_check-0_9";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "vswhom";
+            packageId = "vswhom";
+            rename = "vswhom-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "vswhom-sys";
+            packageId = "vswhom-sys";
+            rename = "vswhom-sys-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "wait-timeout";
+            packageId = "wait-timeout";
+            rename = "wait-timeout-0_2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "walkdir";
+            packageId = "walkdir";
+            rename = "walkdir-2";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "web-time";
+            packageId = "web-time";
+            rename = "web-time-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "web_atoms";
+            packageId = "web_atoms";
+            rename = "web_atoms-0_3";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "webview2-com-macros";
+            packageId = "webview2-com-macros";
+            rename = "webview2-com-macros-0_8";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "wide";
+            packageId = "wide 0.7.33";
+            rename = "wide-0_7";
+            features = [ "std" ];
+          }
+          {
+            name = "winapi-util";
+            packageId = "winapi-util";
+            rename = "winapi-util-0_1";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows-implement";
+            packageId = "windows-implement 0.60.2";
+            rename = "windows-implement-0_60";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows-interface";
+            packageId = "windows-interface 0.59.3";
+            rename = "windows-interface-0_59";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows-link";
+            packageId = "windows-link 0.101.0";
+            rename = "windows-link-0_101";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows-link";
+            packageId = "windows-link 0.2.1";
+            rename = "windows-link-0_2";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.101.0";
+            rename = "windows-sys-0_101";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "Wdk" "Wdk_Foundation" "Wdk_Storage" "Wdk_Storage_FileSystem" "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_IO" "Win32_System_Ioctl" "Win32_System_LibraryLoader" "Win32_System_Performance" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Shell" ];
+          }
+          {
+            name = "windows-sys";
+            packageId = "windows-sys 0.61.2";
+            rename = "windows-sys-0_61";
+            target = { target, features }: ("windows" == target."os" or null);
+            features = [ "Wdk" "Wdk_Foundation" "Wdk_Storage" "Wdk_Storage_FileSystem" "Wdk_System" "Wdk_System_IO" "Win32" "Win32_Foundation" "Win32_Globalization" "Win32_Graphics" "Win32_Graphics_Dwm" "Win32_Graphics_Gdi" "Win32_NetworkManagement" "Win32_NetworkManagement_IpHelper" "Win32_NetworkManagement_Ndis" "Win32_Networking" "Win32_Networking_WinSock" "Win32_Security" "Win32_Security_Authentication" "Win32_Security_Authentication_Identity" "Win32_Security_Authorization" "Win32_Security_Credentials" "Win32_Security_Cryptography" "Win32_Storage" "Win32_Storage_FileSystem" "Win32_System" "Win32_System_Com" "Win32_System_Console" "Win32_System_Diagnostics" "Win32_System_Diagnostics_Debug" "Win32_System_Diagnostics_ToolHelp" "Win32_System_IO" "Win32_System_JobObjects" "Win32_System_Kernel" "Win32_System_LibraryLoader" "Win32_System_Memory" "Win32_System_Pipes" "Win32_System_Registry" "Win32_System_RemoteDesktop" "Win32_System_StationsAndDesktops" "Win32_System_SystemInformation" "Win32_System_SystemServices" "Win32_System_Threading" "Win32_System_Time" "Win32_System_WindowsProgramming" "Win32_UI" "Win32_UI_Accessibility" "Win32_UI_Controls" "Win32_UI_HiDpi" "Win32_UI_Input" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_Shell" "Win32_UI_Shell_Common" "Win32_UI_WindowsAndMessaging" ];
+          }
+          {
+            name = "winnow";
+            packageId = "winnow";
+            rename = "winnow-1";
+            features = [ "alloc" "ascii" "binary" "parser" "std" ];
+          }
+          {
+            name = "winreg";
+            packageId = "winreg";
+            rename = "winreg-0_56";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("windows" == target."os" or null);
+          }
+          {
+            name = "wnaf";
+            packageId = "wnaf";
+            rename = "wnaf-0_14";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "writeable";
+            packageId = "writeable";
+            rename = "writeable-0_6";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "x25519-dalek";
+            packageId = "x25519-dalek 3.0.0";
+            rename = "x25519-dalek-3";
+            usesDefaultFeatures = false;
+            features = [ "static_secrets" "zeroize" ];
+          }
+          {
+            name = "xxhash-rust";
+            packageId = "xxhash-rust";
+            rename = "xxhash-rust-0_8";
+            usesDefaultFeatures = false;
+            features = [ "xxh32" ];
+          }
+          {
+            name = "yoke";
+            packageId = "yoke";
+            rename = "yoke-0_8";
+            usesDefaultFeatures = false;
+            features = [ "derive" "zerofrom" ];
+          }
+          {
+            name = "yoke-derive";
+            packageId = "yoke-derive";
+            rename = "yoke-derive-0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zbus_macros";
+            packageId = "zbus_macros";
+            rename = "zbus_macros-5";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "blocking-api" ];
+          }
+          {
+            name = "zbus_names";
+            packageId = "zbus_names";
+            rename = "zbus_names-4";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "zcheapstr";
+            packageId = "zcheapstr";
+            rename = "zcheapstr-1";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "serde" ];
+          }
+          {
+            name = "zerocopy";
+            packageId = "zerocopy";
+            rename = "zerocopy-0_8";
+            usesDefaultFeatures = false;
+            features = [ "derive" "simd" "zerocopy-derive" ];
+          }
+          {
+            name = "zerocopy-derive";
+            packageId = "zerocopy-derive";
+            rename = "zerocopy-derive-0_8";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zerofrom";
+            packageId = "zerofrom";
+            rename = "zerofrom-0_1";
+            usesDefaultFeatures = false;
+            features = [ "derive" ];
+          }
+          {
+            name = "zerofrom-derive";
+            packageId = "zerofrom-derive";
+            rename = "zerofrom-derive-0_1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            rename = "zeroize-1";
+            features = [ "alloc" "derive" "serde" "zeroize_derive" ];
+          }
+          {
+            name = "zeroize_derive";
+            packageId = "zeroize_derive";
+            rename = "zeroize_derive-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zerotrie";
+            packageId = "zerotrie";
+            rename = "zerotrie-0_2";
+            usesDefaultFeatures = false;
+            features = [ "yoke" "zerofrom" ];
+          }
+          {
+            name = "zerovec";
+            packageId = "zerovec";
+            rename = "zerovec-0_11";
+            usesDefaultFeatures = false;
+            features = [ "derive" "yoke" ];
+          }
+          {
+            name = "zerovec-derive";
+            packageId = "zerovec-derive";
+            rename = "zerovec-derive-0_11";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zlib-rs";
+            packageId = "zlib-rs";
+            rename = "zlib-rs-0_6";
+            features = [ "c-allocator" "rust-allocator" "std" ];
+          }
+          {
+            name = "zmij";
+            packageId = "zmij";
+            rename = "zmij-1";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zstd";
+            packageId = "zstd";
+            rename = "zstd-0_13";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "zstd-safe";
+            packageId = "zstd-safe";
+            rename = "zstd-safe-7";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "zstd-sys";
+            packageId = "zstd-sys";
+            rename = "zstd-sys-2";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "zvariant";
+            packageId = "zvariant";
+            rename = "zvariant-5";
+            target = { target, features }: ("linux" == target."os" or null);
+            features = [ "enumflags2" ];
+          }
+          {
+            name = "zvariant_derive";
+            packageId = "zvariant_derive";
+            rename = "zvariant_derive-5";
+            target = { target, features }: ("linux" == target."os" or null);
+          }
+          {
+            name = "zvariant_utils";
+            packageId = "zvariant_utils";
+            rename = "zvariant_utils-4";
+            target = { target, features }: ("linux" == target."os" or null);
           }
         ];
 

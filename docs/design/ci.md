@@ -1333,6 +1333,23 @@ what is built on them. One that turns a new feature on in a crate low down
 each set of features the job builds (clippy, the app, the tests), until
 main's cache holds it: cargo has no other way.
 
+### One set of features
+
+Cargo builds a crate anew for every set of its features, and which set it gets
+depends on which packages are built together: a new app, or one library that
+turns on `serde_json/float_roundtrip`, rebuilt everything above the crate it
+touched, and main's cache did not serve it.
+
+`core/features` (`commonty-features`, written by `.github/features.py`) asks,
+of every outside crate the app builds, for all the features any crate of the
+workspace turns on without its tests. CI's app jobs select it beside what they
+build (`-p commonty-features`). Nothing depends on it, so no release, box or
+Worker build changes; a CI test build can have a feature the release build of
+that crate has not, which the packaging job's build would show. In the app's
+build these are new: `ureq` (gzip), `flate2` (zlib-rs), `hyper-util` (server),
+`tokio` (process), `rustix` (termios), `tower` (make), and two `default`s.
+A test fails when the file is stale: run `python3 .github/features.py`.
+
 ### Debug information and optimisation
 
 `Cargo.toml`'s dev profile, which tests inherit, so CI's test builds, `cargo

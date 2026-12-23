@@ -422,7 +422,7 @@ jobs:
         env:
           UNITS: ${{ needs.changes.outputs.units }}
         run: |
-          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          p=(-p commonty-features); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # empty on main, two words elsewhere
           cargo clippy "${p[@]}" --all-targets -- $DENY
       # the window, the bundled commands and the test agent, the very build
@@ -463,15 +463,15 @@ jobs:
         env:
           UNITS: ${{ needs.changes.outputs.units }}
         run: |
-          p=(); keystore=
+          p=(-p commonty-features); keystore=
           for u in $UNITS; do
             case $u in
               commonty-app-keystore) keystore=1 ;;
               *) p+=(-p "$u") ;;
             esac
           done
-          if [ ${#p[@]} -gt 0 ]; then cargo test --no-run "${p[@]}"; fi
-          if [ -n "$keystore" ]; then cargo test --no-run -p commonty-app-keystore; fi
+          if [ ${#p[@]} -gt 2 ]; then cargo test --no-run "${p[@]}"; fi
+          if [ -n "$keystore" ]; then cargo test --no-run -p commonty-features -p commonty-app-keystore; fi
       # everything is built: saved now, so a test that fails, or a run that is
       # cancelled while the tests run, still leaves main its cache
       - uses: ./.github/actions/cargo-cache
@@ -497,15 +497,15 @@ jobs:
         run: |
           export NODE COMMONTY_MAIL_WORKER="$GITHUB_WORKSPACE/workers/mail"
           NODE=$(command -v node)
-          p=(); keystore=; device=
+          p=(-p commonty-features); keystore=; device=
           for u in $UNITS; do
             case $u in
               commonty-app-keystore) keystore=1 ;;
               *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
             esac
           done
-          if [ ${#p[@]} -gt 0 ]; then cargo test $NORUN "${p[@]}" -- --skip e2e_recovery; fi
-          if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore; fi
+          if [ ${#p[@]} -gt 2 ]; then cargo test $NORUN "${p[@]}" -- --skip e2e_recovery; fi
+          if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-features -p commonty-app-keystore; fi
           # getting back in with the device keys in software TPMs of its own:
           # the same packages as above, so the same features and nothing built
           # again (-p commonty-app-device alone rebuilt 186 third-party crates);
@@ -694,7 +694,7 @@ jobs:
         env:
           UNITS: ${{ steps.app-units.outputs.units }}
         run: |
-          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          p=(-p commonty-features); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # -D warnings: this step runs in test mode only
           cargo clippy "${p[@]}" --all-targets -- $DENY
       # the window, the bundled commands, the test agent and (the Macs) the
@@ -713,7 +713,7 @@ jobs:
         env:
           UNITS: ${{ steps.app-units.outputs.units }}
         run: |
-          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          p=(-p commonty-features); for u in $UNITS; do p+=(-p "$u"); done
           cargo test --no-run "${p[@]}"
       - uses: ./.github/actions/cargo-cache
         with:
@@ -729,7 +729,7 @@ jobs:
         env:
           UNITS: ${{ steps.app-units.outputs.units }}
         run: |
-          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          p=(-p commonty-features); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # empty off main, one word on it
           cargo test $NORUN "${p[@]}"
 
@@ -772,7 +772,7 @@ jobs:
         env:
           UNITS: ${{ steps.app-units.outputs.units }}
         run: |
-          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          p=(-p commonty-features); for u in $UNITS; do p+=(-p "$u"); done
           cargo clippy "${p[@]}" --all-targets -- -D warnings
       - uses: ./.github/actions/cargo-cache
         with:
@@ -824,7 +824,7 @@ jobs:
           export WRY_ANDROID_KOTLIN_FILES_OUT_DIR=$RUNNER_TEMP/kotlin TAURI_ANDROID_PROJECT_PATH=$RUNNER_TEMP/project
           # shellcheck disable=SC2086 # empty on main, two words elsewhere
           cargo clippy --no-deps --target aarch64-linux-android --lib \
-            -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
+            -p commonty-features -p commonty-app -p commonty-app-keystore -p commonty-app-core -p commonty-app-authn \
             -p commonty-app-device -p commonty-app-org -p commonty-app-photos -p commonty-app-movies -p commonty-app-pages -p commonty-app-mail \
             -p commonty-app-git -p commonty-app-computers -p commonty-app-passwords -p commonty-app-games -p commonty-app-updater -- $DENY
       - uses: ./.github/actions/cargo-cache

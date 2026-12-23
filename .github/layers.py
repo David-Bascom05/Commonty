@@ -53,6 +53,8 @@ LAYERS = {
     "app/tauri": SHELL,
     # every app's Monty tools, put together for the window
     "core/monty/all": SHELL,
+    # CI's one set of features (.github/features.py); nothing depends on it
+    "core/features": TESTS,
     "core/accounts/mailtest": TESTS,
     "core/ci/testing": TESTS,
     "core/git/testing": TESTS,

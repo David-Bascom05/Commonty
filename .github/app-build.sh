@@ -10,7 +10,7 @@ p=()
 for u in commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device \
   commonty-app-org commonty-app-photos commonty-app-movies commonty-app-mail commonty-app-git \
   commonty-app-computers commonty-app-games commonty-app-updater commonty-app commonty-loopback \
-  commonty-git commonty-git-testing; do p+=(-p "$u"); done
+  commonty-git commonty-git-testing commonty-features; do p+=(-p "$u"); done
 # the admin's command, for the sign-in tests: it installs Linux boxes and
 # has never built on Windows
 [ "${RUNNER_OS:-Linux}" = Windows ] || p+=(-p commonty)
