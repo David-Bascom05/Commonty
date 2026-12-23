@@ -649,7 +649,8 @@ shows it under **Summary**, drawn by the README's renderer, which never reads
 markup, with links left as text (a job writes it, a stranger's too); at most
 256 KiB. Runs still going are listed first, failed as soon as a job is. The
 repository's settings set and delete its secrets and choose what a failed job
-does to the others. A shared repository's are its owner's alone.
+does to the others. A shared repository's are its owner's alone
+(`a_shared_repositorys_secrets_and_ci_settings_are_refused`).
 
 ### Repository secrets on queued jobs
 

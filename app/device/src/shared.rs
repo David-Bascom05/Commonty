@@ -172,6 +172,12 @@ impl Device {
     }
 }
 
+/// CI settings no borrow of a shared repository reaches, whatever its rung
+fn owners_alone(action: &commonty_git::app::Action) -> bool {
+    use commonty_git::app::Action;
+    matches!(action, Action::Secrets { .. } | Action::SecretSet { .. } | Action::SecretDelete { .. } | Action::OnFailure { .. })
+}
+
 impl Device {
     pub fn shared_git(&self, namespace: Namespace, action: commonty_git::app::Action) -> Result<serde_json::Value, String> {
         use commonty_accounts_core::access::{allows, Rung, Service, Where};
@@ -190,7 +196,7 @@ impl Device {
             | Action::PackageDelete { .. } => Rung::Write,
             _ => Rung::Read,
         };
-        if matches!(action, Action::Secrets { .. } | Action::SecretSet { .. } | Action::SecretDelete { .. } | Action::OnFailure { .. }) {
+        if owners_alone(&action) {
             return Err("a shared repository's CI settings are its owner's".into());
         }
         if matches!(action, Action::ActionUpdate { .. } | Action::ActionAdd { .. }) {
@@ -827,3 +833,23 @@ impl Device {
 /// their devices (the key ring, `commonty-accounts-keys`), and boxes do not
 /// learn who (shared-content.md, Who reads and writes).
 pub const ORGANISATIONS: bool = true;
+
+#[cfg(test)]
+mod owners_alone_tests {
+    use super::owners_alone;
+
+    #[test]
+    fn a_shared_repositorys_secrets_and_ci_settings_are_refused() {
+        let action = |json: serde_json::Value| serde_json::from_value::<commonty_git::app::Action>(json).unwrap();
+        for refused in [
+            serde_json::json!({ "do": "secrets", "repo": "a" }),
+            serde_json::json!({ "do": "secretSet", "repo": "a", "name": "A", "value": "v" }),
+            serde_json::json!({ "do": "secretDelete", "repo": "a", "name": "A" }),
+            serde_json::json!({ "do": "onFailure", "repo": "a", "choice": "stop" }),
+        ] {
+            assert!(owners_alone(&action(refused)));
+        }
+        assert!(!owners_alone(&action(serde_json::json!({ "do": "runs", "repo": "a" }))));
+        assert!(!owners_alone(&action(serde_json::json!({ "do": "runSummary", "repo": "a", "run": "1f" }))));
+    }
+}
