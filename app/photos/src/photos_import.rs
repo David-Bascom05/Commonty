@@ -22,11 +22,12 @@ use commonty_photos_store::{library::{Upload, BIG}, Added, Given};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use commonty_app_device::sitting::OfSitting;
+use std::sync::Mutex;
 use zeroize::Zeroizing;
 
 // what the person picked, and how the import under way is going
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Draft {
     folders: Vec<PathBuf>,
     records: Option<PathBuf>,
@@ -89,17 +90,13 @@ impl Pending {
 // this long after its last file
 const PROGRAM_QUIET: std::time::Duration = std::time::Duration::from_secs(15);
 
-fn draft() -> &'static Mutex<BTreeMap<PathBuf, Draft>> { static D: OnceLock<Mutex<BTreeMap<PathBuf, Draft>>> = OnceLock::new(); D.get_or_init(Default::default) }
-fn progress() -> &'static Mutex<BTreeMap<PathBuf, Progress>> { static P: OnceLock<Mutex<BTreeMap<PathBuf, Progress>>> = OnceLock::new(); P.get_or_init(Default::default) }
-
-/// Locked: the files picked and the names in what failed go; an import under
-/// way stops at its next step and says so
-pub(crate) fn forget(dir: &std::path::Path) {
-    draft().lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
-    if let Some(p) = progress().lock().unwrap_or_else(|e| e.into_inner()).get_mut(dir) {
-        p.failed.clear();
-    }
+#[derive(Default)]
+struct Import { draft: Option<Draft>, progress: Progress }
+impl OfSitting for Import {
+    const APP: &'static str = "photos";
 }
+// one import at a time: the last sitting's ends at its next step
+static ONE: Mutex<()> = Mutex::new(());
 
 fn names(paths: &[PathBuf]) -> Vec<String> { paths.iter().map(|p| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())).collect() }
 
@@ -125,10 +122,9 @@ pub trait PhotosImportExt {
 impl PhotosImportExt for Device {
     /// What is picked so far, by name only, and the import's progress.
     fn photos_import_state(&self) -> Value {
-        let d = draft().lock().unwrap_or_else(|e| e.into_inner());
-        let mut p = progress().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned().unwrap_or_default();
+        let (d, mut p) = self.this_sitting().and_then(|s| s.memory(|i: &mut Import| (i.draft.clone(), i.progress.clone()))).unwrap_or_default();
         if p.by_program.is_some_and(|t| t.elapsed() > PROGRAM_QUIET) { p.running = false; p.stage = "Done".into(); }
-        let d = d.get(&self.dir);
+        let d = d.as_ref();
         json!({
             "folders": d.map(|d| names(&d.folders)).unwrap_or_default(),
             "records": d.and_then(|d| d.records.as_ref()).map(|r| names(std::slice::from_ref(r))[0].clone()),
@@ -143,44 +139,45 @@ impl PhotosImportExt for Device {
     /// Keep what the person picked in the dialog.
     #[cfg(not(target_os = "android"))]
     fn photos_import_picked(&self, what: &str, paths: Vec<PathBuf>) -> Value {
-        {
-            let mut all = draft().lock().unwrap_or_else(|e| e.into_inner());
-            let d = all.entry(self.dir.clone()).or_default();
-            match what {
+        if let Some(s) = self.this_sitting() {
+            s.memory(|i: &mut Import| { let d = i.draft.get_or_insert_default(); match what {
                 "folders" => { for p in paths { if !d.folders.contains(&p) { d.folders.push(p); } } }
                 "records" => d.records = paths.into_iter().next(),
                 "dump" => d.dump = paths.into_iter().next(),
                 "takeout" => d.takeout = paths.into_iter().next(),
                 _ => {}
-            }
+            } });
         }
         self.photos_import_state()
     }
 
     fn photos_import_clear(&self) -> Value {
-        draft().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.dir);
+        if let Some(s) = self.this_sitting() { s.memory(|i: &mut Import| i.draft = None); }
         self.photos_import_state()
     }
 
     /// A file a program imported (photos_agent.rs): counted where Photos
     /// shows an import's progress, unless the import screen's is running.
     fn photos_program_imported(&self, failed: Option<String>) {
-        let mut all = progress().lock().unwrap_or_else(|e| e.into_inner());
-        let p = all.entry(self.dir.clone()).or_default();
-        if p.running && p.by_program.is_none() { return; }
-        if p.by_program.is_none_or(|t| t.elapsed() > PROGRAM_QUIET) {
-            *p = Progress { stage: "Importing".into(), ..Progress::default() };
-        }
-        p.running = true;
-        p.by_program = Some(std::time::Instant::now());
-        p.done += 1;
-        if let Some(e) = failed { p.failed.push(e); }
+        let Some(s) = self.this_sitting() else { return };
+        s.memory(|i: &mut Import| {
+            let p = &mut i.progress;
+            if p.running && p.by_program.is_none() { return; }
+            if p.by_program.is_none_or(|t| t.elapsed() > PROGRAM_QUIET) {
+                *p = Progress { stage: "Importing".into(), ..Progress::default() };
+            }
+            p.running = true;
+            p.by_program = Some(std::time::Instant::now());
+            p.done += 1;
+            if let Some(e) = failed { p.failed.push(e); }
+        });
     }
 
     /// An import that could not start, said where its progress is read.
     fn photos_import_failed(&self, why: &str) {
-        let mut p = progress().lock().unwrap_or_else(|e| e.into_inner());
-        *p.entry(self.dir.clone()).or_default() = Progress { running: false, stage: format!("Not started: {why}"), ..Progress::default() };
+        if let Some(s) = self.this_sitting() {
+            s.memory(|i: &mut Import| i.progress = Progress { running: false, stage: format!("Not started: {why}"), ..Progress::default() });
+        }
     }
 
     /// Plan the import from what was picked (reading every file once, and
@@ -188,12 +185,9 @@ impl PhotosImportExt for Device {
     /// once planned; the rest runs on.
     fn photos_import_plan(&self, source: &str, key: Option<Zeroizing<String>>) -> Result<Vec<Found>, String> {
         self.photos_unlocked()?;
-        if progress().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).is_some_and(|p| p.running) { return Err("an import is already running".into()); }
-        let (folders, records, dump, takeout) = {
-            let all = draft().lock().unwrap_or_else(|e| e.into_inner());
-            let d = all.get(&self.dir).ok_or("pick what to import first")?;
-            (d.folders.clone(), d.records.clone(), d.dump.clone(), d.takeout.clone())
-        };
+        let (running, draft) = self.this_sitting().and_then(|s| s.memory(|i: &mut Import| (i.progress.running, i.draft.clone()))).ok_or("locked")?;
+        if running { return Err("an import is already running".into()); }
+        let Draft { folders, records, dump, takeout } = draft.ok_or("pick what to import first")?;
         match source {
             "takeout" => plan::takeout(&takeout.ok_or("pick the Takeout folder")?),
             "ente" => {
@@ -264,21 +258,24 @@ impl PhotosImportExt for Device {
     /// when there is nothing, or an import is running.
     fn photos_resume(&self) {
         if self.photos_unlocked().is_err() || !crate::photos::used_here(self) { return; }
-        if progress().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).is_some_and(|p| p.running) { return; }
+        if self.this_sitting().and_then(|s| s.memory(|i: &mut Import| i.progress.running)) != Some(false) { return; }
         let list = self.pending_read();
         if list.is_empty() { return; }
         self.photos_import_pending(list, "Going on with the import");
     }
 
     fn photos_import_pending(&self, mut list: Vec<Pending>, stage: &str) {
-        let set = |f: &dyn Fn(&mut Progress)| { let mut p = progress().lock().unwrap_or_else(|e| e.into_inner()); f(p.entry(self.dir.clone()).or_default()); };
+        let Some(s) = self.this_sitting() else { return };
+        let set = |f: &dyn Fn(&mut Progress)| { s.memory(|i: &mut Import| f(&mut i.progress)); };
         set(&|p| *p = Progress { running: true, total: list.len(), stage: stage.into(), ..Progress::default() });
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let mut albums: BTreeMap<String, Vec<[u8; 32]>> = BTreeMap::new();
         let mut written = std::time::Instant::now();
         let mut at = 0;
         let mut boxes_away = false;
         while at < list.len() {
-            if self.photos_unlocked().is_err() { set(&|p| p.failed.push("the device locked: the import goes on after the next unlock".into())); break; }
+            // locked: it goes on after the next unlock
+            if !s.now() || self.photos_unlocked().is_err() { return; }
             // the next few files, while their bytes stay small
             let mut batch: Vec<(usize, Bring)> = Vec::new();
             let mut held = 0u64;

@@ -16,9 +16,9 @@ pub mod photos_mend;
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
 use commonty_app_device::hooks::{self, Service};
+use commonty_app_device::sitting::Sitting;
 use commonty_storage::client::Client;
 use prelude::*;
-use std::path::Path;
 
 /// What this crate adds to the device
 pub mod prelude {
@@ -33,12 +33,11 @@ pub mod prelude {
 struct Photos;
 
 impl Service for Photos {
-    fn keep_keys(&self, dir: &Path, client: &Client, epoch: u64) {
-        photos::keep_keys(dir, client, epoch);
+    fn keep_keys(&self, sitting: &Sitting, client: &Client) {
+        photos::keep_keys(sitting, client);
     }
-    fn forget(&self, device: &Device, ended: u64) {
-        photos::forget(device, ended);
-    }
+    // all it holds is in the device's memory (sitting.rs)
+    fn forget(&self, _: &Device, _: u64) {}
     fn held(&self, device: &Device) -> u64 {
         photos::recent_held(device)
     }
@@ -69,9 +68,7 @@ impl Service for Photos {
 struct Map;
 
 impl Service for Map {
-    fn forget(&self, device: &Device, _: u64) {
-        map::forget(device);
-    }
+    fn forget(&self, _: &Device, _: u64) {}
     fn held(&self, device: &Device) -> u64 {
         map::held(device)
     }

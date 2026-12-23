@@ -248,7 +248,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
             let target = commonty_movies_convert::plan::Target::for_link(12_000);
             let copy = copied.as_ref().map(|c| c.0).unwrap_or_default();
             let (pieces, stop) = commonty_app_movies::movies_convert::convert_here(f.size, "mkv", read, target, from, copy, None)?;
-            let session = commonty_app_movies::movies_convert::keep_session(pieces, stop)?;
+            let session = sessions().keep(commonty_app_movies::movies_convert::Running::new(pieces, stop))?;
             let held = std::time::Instant::now();
             while CONVERT_HOLD.load(Ordering::SeqCst) && held.elapsed() < std::time::Duration::from_secs(20) { std::thread::sleep(std::time::Duration::from_millis(5)); }
             let (mime, offset) = match &copied { Some((_, m)) => (m.clone(), 0.0), None => (commonty_movies_convert::plan::MIME.to_string(), from) };
@@ -256,7 +256,7 @@ pub fn movies(action: &Value) -> Result<Value, String> {
         }
         "walkFrame" => frame_psnr(action),
         "convertStop" => {
-            if let Some(s) = action["session"].as_str() { commonty_app_movies::movies_convert::end_session(s); }
+            if let Some(s) = action["session"].as_str() { sessions().end(s); }
             Ok(json!({ "ok": true }))
         }
         "importPick" | "importDropped" => { PICKED.store(true, Ordering::SeqCst); Ok(import_state()) }
@@ -266,12 +266,18 @@ pub fn movies(action: &Value) -> Result<Value, String> {
     }
 }
 
+fn sessions() -> std::sync::MutexGuard<'static, commonty_app_movies::movies_convert::Sessions> {
+    static S: std::sync::LazyLock<std::sync::Mutex<commonty_app_movies::movies_convert::Sessions>> = std::sync::LazyLock::new(Default::default);
+    S.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// A piece of the walk's conversion ("/walk/mc/<session>/<n>").
 pub fn piece(path: &str) -> Result<Vec<u8>, String> {
     let mut parts = path.trim_start_matches('/').split('/');
     let (token, kind, session, n) = (parts.next(), parts.next(), parts.next().unwrap_or_default(), parts.next().and_then(|n| n.parse::<usize>().ok()).ok_or("no such piece")?);
     if token != Some("walk") || kind != Some("mc") { return Err("no such piece".into()); }
-    let p = commonty_app_movies::movies_convert::piece(session, n)?;
+    let pieces = sessions().pieces(session)?;
+    let p = commonty_app_movies::movies_convert::piece_of(&pieces, n)?;
     if BOX_LINK.load(Ordering::SeqCst) { std::thread::sleep(std::time::Duration::from_micros(p.len() as u64 * 1_000_000 / BOX_LINK_BYTES_PER_S)); }
     Ok(p)
 }
