@@ -11,13 +11,16 @@
 use commonty_two_devices::{until, Person, World, WorldSpec};
 use serde_json::{json, Value};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// "Within seconds", as a person waits for it
 const SOON: Duration = Duration::from_secs(30);
 
 /// The minute the relay counts a sender's requests over
 const RELAY_MINUTE: Duration = Duration::from_secs(65);
+
+/// Long enough for the loops' turns (15 s) to be over and nothing left to say
+const QUIET: Duration = Duration::from_secs(30);
 
 /// A world, its boxes not started yet
 fn world(number: u8, name: &'static str) -> World {
@@ -70,6 +73,16 @@ fn two_devices(world: &mut World) -> (Person, Person) {
     let mut desktop = world.device("desktop");
     desktop.join("david", &mut laptop);
     desktop.signed_in();
+    // and the same for the new one: the boxes refuse it their addresses
+    // until its account is on them, and it asks again only an hour later
+    // (#496). Until then it has the relay alone, 20 requests a minute, and
+    // what arrives within seconds depends on the moment
+    std::thread::sleep(RELAY_MINUTE);
+    desktop.reopen();
+    // then quiet, as when a person saves something an hour later. Right after
+    // an opening, the other device's signals can make this one sync by chance,
+    // which publishes an upload that otherwise waits for the hourly sync
+    std::thread::sleep(QUIET);
     (laptop, desktop)
 }
 
@@ -80,31 +93,44 @@ fn listed(p: &mut Person, name: &str) -> Option<u64> {
 
 /// The file is listed on `on` and opens to what was saved
 fn opens_on(on: &mut Person, name: &str, saved: &Value, most: Duration) {
-    until(&format!("{name} opens on {}", on.name), most, || {
-        listed(on, name)?;
-        (on.ask(json!({ "do": "open", "name": name })).ok()?["hash"] == saved["hash"]).then_some(())
-    });
+    let end = Instant::now() + most;
+    loop {
+        // what the person sees last, for the failure to say
+        let seen = match listed(on, name) {
+            None => "it is not listed".to_string(),
+            Some(_) => match on.ask(json!({ "do": "open", "name": name })) {
+                Ok(got) if got["hash"] == saved["hash"] => return,
+                Ok(_) => "other bytes open".to_string(),
+                Err(e) => format!("it does not open: {e}"),
+            },
+        };
+        assert!(Instant::now() < end, "not within {} s: {name} opens on {} ({seen})", most.as_secs(), on.name);
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
-/// A story that fails today, and how: `pr` turns it green. Passing, or
-/// failing otherwise, fails the test
-fn known(pr: &str, symptom: &str, story: impl FnOnce()) {
+/// A story that fails today, and how. `mark` names the pull request that
+/// turns it green, or says that none has yet. Passing, or failing otherwise,
+/// fails the test
+fn known(mark: &str, symptom: &str, story: impl FnOnce()) {
     match catch_unwind(AssertUnwindSafe(story)) {
-        Ok(()) => panic!("this story passes now: remove its mark ({pr})"),
+        Ok(()) => panic!("this story passes now: remove its mark ({mark})"),
         Err(e) => {
             let said = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-            assert!(said.contains(symptom), "marked {pr}, which expects \"{symptom}\", but it failed otherwise: {said}");
-            eprintln!("KNOWN FAILURE, {pr} turns it green: {said}");
+            assert!(said.contains(symptom), "marked {mark}, which expects \"{symptom}\", but it failed otherwise: {said}");
+            eprintln!("KNOWN FAILURE ({mark}): {said}");
         }
     }
 }
 
 #[test]
 fn a_file_saved_on_one_device_is_readable_on_the_other_within_seconds() {
-    let mut w = world(1, "file");
-    let (mut laptop, mut desktop) = two_devices(&mut w);
-    let saved = laptop.does(json!({ "do": "save", "name": "files/note.txt", "text": "from the laptop" }));
-    opens_on(&mut desktop, "files/note.txt", &saved, SOON);
+    known("#465", "files/note.txt opens on desktop", || {
+        let mut w = world(1, "file");
+        let (mut laptop, mut desktop) = two_devices(&mut w);
+        let saved = laptop.does(json!({ "do": "save", "name": "files/note.txt", "text": "from the laptop" }));
+        opens_on(&mut desktop, "files/note.txt", &saved, SOON);
+    });
 }
 
 #[test]
@@ -165,7 +191,7 @@ fn mail_from_outside_reaches_a_new_member() {
 
 #[test]
 fn a_shared_file_reaches_a_second_account() {
-    known("#481", "ann reads the shared file", || {
+    known("homes: #481 and #496 do not yet turn it green", "ann reads the shared file", || {
         let mut w = world(6, "shared");
         let mut david = david(&w);
         let mut ann = second_member(&w, &mut david, "ann");
@@ -189,16 +215,18 @@ fn a_shared_file_reaches_a_second_account() {
 
 #[test]
 fn a_save_survives_quitting_right_after_it() {
-    let mut w = world(7, "quit");
-    let (mut laptop, mut desktop) = two_devices(&mut w);
-    let saved = laptop.does(json!({ "do": "save", "name": "files/quick.txt", "text": "saved, then quit" }));
-    laptop.reopen();
-    opens_on(&mut desktop, "files/quick.txt", &saved, SOON);
+    known("#465", "files/quick.txt opens on desktop", || {
+        let mut w = world(7, "quit");
+        let (mut laptop, mut desktop) = two_devices(&mut w);
+        let saved = laptop.does(json!({ "do": "save", "name": "files/quick.txt", "text": "saved, then quit" }));
+        laptop.reopen();
+        opens_on(&mut desktop, "files/quick.txt", &saved, SOON);
+    });
 }
 
 #[test]
 fn files_stay_readable_with_one_box_away() {
-    known("#481", "files/away.txt opens on desktop", || {
+    known("homes: #481 and #496 do not yet turn it green", "files/away.txt opens on desktop", || {
         let mut w = world(8, "box-away");
         let (mut laptop, mut desktop) = two_devices(&mut w);
         w.unplug("a");
@@ -209,7 +237,7 @@ fn files_stay_readable_with_one_box_away() {
 
 #[test]
 fn saved_files_are_safe_against_losing_a_home() {
-    known("#481", "the app holds the files safe against losing a home", || {
+    known("homes: #481 and #496 do not yet turn it green", "the app holds the files safe against losing a home", || {
         let mut w = world(9, "home-safe");
         let mut laptop = david(&w);
         settled(&mut w, &mut [&mut laptop]);
@@ -222,7 +250,7 @@ fn saved_files_are_safe_against_losing_a_home() {
 
 #[test]
 fn a_person_who_just_signed_up_adds_their_second_device() {
-    known("#465", "the desktop signed in", || {
+    known("no pull request yet", "the desktop signed in", || {
         let mut w = world(10, "just-signed-up");
         w.start_boxes();
         let mut laptop = david(&w);

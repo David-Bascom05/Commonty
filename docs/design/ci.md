@@ -1245,15 +1245,21 @@ hands over a key, never marks anything. Where a real timer is minutes or more,
 the story asserts the thing happens without it.
 
 **Marks.** A story that fails on a known fault names the pull request that
-turns it green and what failing looks like (`known`, tests/stories.rs). A
-marked story that passes, or fails some other way, fails the run, so marks go
-away. The marks are the list of what a person cannot do yet.
+turns it green, or says that none does yet, and what failing looks like
+(`known`, tests/stories.rs). A marked story that passes, or fails some other
+way, fails the run, so marks go away. The marks are the list of what a person
+cannot do yet.
 
-**Waits.** Every wait is `until` with a bound. Two more: 3 s after the boxes
-start (the storage Worker reads its boxes again 2 s after a miss), and, where
-a story is not about a new account, 65 s between the first opening and the
-next: the first spends the relay's 20 requests a minute before it has heard
-where the boxes answer.
+**Waits.** Every wait for something to happen is `until` with a bound. The
+fixed waits:
+
+- 3 s after the boxes start: the storage Worker reads its boxes again 2 s
+  after a miss.
+- 65 s between a device's first opening and its next, where a story is not
+  about a new account or device: the first hears where no box answers, and
+  has the relay alone, 20 requests a minute.
+- 30 s of quiet after a second device is opened again: its signals can make
+  the other device sync by chance, and a story must not pass or fail by that.
 
 **Network.** The run has a network namespace of its own with no way out (the
 app is built with the live `fleet.json`), and a default route that leads

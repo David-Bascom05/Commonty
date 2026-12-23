@@ -139,8 +139,7 @@ mod linux {
             }
             "addPhoto" => {
                 let shade = asked["shade"].as_u64().unwrap_or(60) as u8;
-                let added = device.photos_add(vec![("beach.jpg".into(), jpeg(shade), 1_700_000_000)])?;
-                added
+                device.photos_add(vec![("beach.jpg".into(), jpeg(shade), 1_700_000_000)])?
             }
             // the Photos grid: how many, and each one's picture
             "photos" => {

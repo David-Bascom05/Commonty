@@ -27,12 +27,12 @@ mod walk_movies;
 // the names the shell has always used for them
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::android;
-pub(crate) use commonty_app_device::{control, crash, device, net};
+pub(crate) use commonty_app_device::{crash, device};
 #[cfg(target_os = "android")]
 pub(crate) use commonty_app_device::{feed, notify, signin};
 #[cfg(target_os = "linux")]
 pub(crate) use commonty_app_device::privnet;
-pub(crate) use commonty_app_photos::{map, photos, photos_backup};
+pub(crate) use commonty_app_photos::{map, photos};
 #[cfg(desktop)]
 pub(crate) use commonty_app_movies::movies;
 pub(crate) use commonty_app_movies::movies_convert;
@@ -45,6 +45,7 @@ use services::prelude::*;
 use commonty_app_core::lock::Why;
 use device::Device;
 use std::sync::Arc;
+#[cfg(target_os = "android")]
 use std::time::Duration;
 use tauri::{Manager, WindowEvent};
 
