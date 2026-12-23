@@ -148,10 +148,11 @@ right after each other. A box of 0.46 takes a refusal for a lost piece, and
 asks about every stripe it shares with a box each round (5 minutes); what it
 can reach only through the relay spends its 10,000 frames a day
 (docs/internal/cloudflare-budget.md, `RELAY_OLD`), faster the more it keeps.
-Before the first box is updated all of the fleet's own boxes are up, or none
-is; if one does not come back in its time the next is not updated, and it is
-said at once. Boxes the release builds are all in its first wave; other
-members' boxes follow a day or more later, and matter while they run 0.46.
+Boxes the release builds are all in its first wave and take it at once, each
+by itself; nothing checks that all are up first or stops the rest when one does
+not come back (docs/design/os.md, Updates in waves), so look before you
+publish: `commonty status`. Other members' boxes follow a day or more later,
+and matter while they run 0.46.
 
 The upload keeps under GitHub's secondary rate limit: three files at a time,
 a second apart, and on a 403 or 429 for a rate limit every upload waits as
