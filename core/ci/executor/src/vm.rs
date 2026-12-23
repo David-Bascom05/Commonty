@@ -316,7 +316,7 @@ pub fn attach_cache(command: &mut Command, overlay: &Path) -> Result<(), String>
     command
         .arg("-drive")
         .arg(format!("file={},format=qcow2,if=none,id=cache", overlay.display()))
-        .args(["-device", &format!("virtio-blk-pci,drive=cache,serial={}", crate::cache::SERIAL)]);
+        .args(["-device", &format!("virtio-blk-pci,drive=cache,serial={}", crate::CACHE_SERIAL)]);
     Ok(())
 }
 
@@ -378,7 +378,7 @@ impl Installed {
             balloon: false,
         };
         if let Some((overlay, base)) = cache {
-            machine.disks.push(ch::Disk { path: overlay, format: ch::Format::Qcow2 { backing: true }, readonly: false, serial: Some(crate::cache::SERIAL) });
+            machine.disks.push(ch::Disk { path: overlay, format: ch::Format::Qcow2 { backing: true }, readonly: false, serial: Some(crate::CACHE_SERIAL) });
             machine.reads.push(base);
         }
         let mut vm = Command::new(&installed.binary);
