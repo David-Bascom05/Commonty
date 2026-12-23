@@ -504,7 +504,8 @@ jobs:
               *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
             esac
           done
-          if [ ${#p[@]} -gt 0 ]; then cargo test $NORUN "${p[@]}" -- --skip e2e_recovery; fi
+          # several test binaries at a time, not one after another
+          if [ ${#p[@]} -gt 0 ]; then python3 -B .github/test-run.py $NORUN "${p[@]}" -- --skip e2e_recovery; fi
           if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore; fi
           # getting back in with the device keys in software TPMs of its own:
           # the same packages as above, so the same features and nothing built
