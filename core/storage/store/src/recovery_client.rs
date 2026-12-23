@@ -1862,7 +1862,8 @@ mod resource_tests {
     #[test]
     fn ciphertext_verification_covers_libraries_past_65536_objects() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"large").unwrap();
-        let store=Arc::new(MemStore::retaining(1<<30));client.attach(100,"r","h0","b0",store.clone());
+        // in memory: what is counted is passes, each cut by the clock
+        let store=Arc::new(MemStore::modelled(1<<30));client.attach(100,"r","h0","b0",store.clone());
         let mut requirements=Vec::new();
         for i in 0..25_000u32 {
             let bundle=*blake3::hash(&i.to_le_bytes()).as_bytes();

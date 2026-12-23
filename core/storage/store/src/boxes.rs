@@ -1045,6 +1045,47 @@ pub struct MemStore {
     pub piece_deletes: AtomicU64,
     // answers everything but refuses to store (a full or failing disk)
     pub fail_puts: AtomicBool,
+    // the real retention authority behind this box (`retaining`)
+    real: Mutex<Option<RealAuthority>>,
+}
+
+// A box's own authority over a folder of its own, asked through its socket as
+// the storage service asks it. The folder goes with the store
+struct RealAuthority {
+    store: Arc<DirStore>,
+    dir: PathBuf,
+}
+impl RealAuthority {
+    #[cfg(target_os = "linux")]
+    fn start(trust: Option<crate::shared_recovery::SharedTrust>, dir: Option<PathBuf>) -> io::Result<RealAuthority> {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let n = MADE.fetch_add(1, Ordering::SeqCst);
+        let dir = dir.unwrap_or_else(|| std::env::temp_dir().join(format!("ctybox-{}-{n}", std::process::id())));
+        let disk = dir.join("disk");
+        fs::create_dir_all(&dir)?;
+        let mut authority = DirStore::create_local(&disk)?;
+        if let Some(trust) = trust {
+            authority = authority.with_shared_trust(trust);
+        }
+        // the accounting's first pass, which a box's service makes at its start
+        while !authority.reconcile_accounting()? {}
+        let socket = dir.join(format!("{n}.sock"));
+        let listener = std::os::unix::net::UnixListener::bind(&socket)?;
+        let served = vec![Some(Arc::new(crate::retention_rpc::Disk::new(Arc::new(authority), 0)))];
+        std::thread::spawn(move || crate::retention_rpc::serve_listener(listener, served));
+        Ok(RealAuthority { store: Arc::new(DirStore::remote(&disk, &socket, 0)), dir })
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn start(_: Option<crate::shared_recovery::SharedTrust>, _: Option<PathBuf>) -> io::Result<RealAuthority> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+impl Drop for MemStore {
+    fn drop(&mut self) {
+        if let Some(real) = self.real.get_mut().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = fs::remove_dir_all(real.dir);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1056,6 +1097,13 @@ struct MemoryRetention {
     commits: BTreeMap<String, Vec<(String, [u8; 32])>>,
     key: Option<[u8; 32]>,
     grants: BTreeMap<String, u64>,
+    // per owner: each epoch's assignment as first admitted, and every home an
+    // authority was given (retention.rs, admit_certificate)
+    assignments: BTreeMap<[u8; 32], (BTreeMap<u64, Vec<u8>>, BTreeMap<[u8; 32], crate::recovery_certificate::Binding>)>,
+    anchors: BTreeMap<[u8; 32], Vec<crate::recovery_certificate::Binding>>,
+    // the newest account chain seen, never rolled back (retention.rs,
+    // observe_account)
+    accounts: BTreeMap<[u8; 32], crate::account::Account>,
     shared_trust:Option<crate::shared_recovery::SharedTrust>,
     shared_challenges:BTreeMap<String,BTreeSet<[u8;32]>>,
     shared_pending:BTreeMap<[u8;32],(String,[u8;32],Vec<u8>)>,
@@ -1064,6 +1112,19 @@ struct MemoryRetention {
 }
 
 impl MemoryRetention {
+    fn observe_account(&mut self, account: &crate::account::Account, allow_ancestor: bool) -> io::Result<()> {
+        let denied = |why: &str| io::Error::new(io::ErrorKind::PermissionDenied, why.to_string());
+        if !account.valid() {
+            return Err(denied("invalid account chain"));
+        }
+        if let Some(held) = self.accounts.get(&account.owner).filter(|held| *held != account) {
+            if !account.replaces_valid(held) {
+                return if allow_ancestor && held.extends(account) { Ok(()) } else { Err(denied("retention authority refuses an account rollback")) };
+            }
+        }
+        self.accounts.insert(account.owner, account.clone());
+        Ok(())
+    }
     fn key(&mut self) -> io::Result<ed25519_dalek::SigningKey> {
         if !self.enabled { return Err(io::Error::new(io::ErrorKind::Unsupported, "retention disabled")); }
         if self.key.is_none() { self.key = Some(crate::crypto::random_bytes::<32>().map_err(io::Error::other)?); }
@@ -1077,11 +1138,27 @@ impl MemStore {
         s.capacity.store(capacity, Ordering::SeqCst);
         s
     }
-    /// In-memory model of the retention authority for integration tests.
+    /// A box with a retention authority. On Linux it is the real one, over a
+    /// folder of its own, so a test meets every rule a box has; elsewhere
+    /// (and with COMMONTY_MODEL_AUTHORITY set) the model below.
     pub fn retaining(capacity: u64) -> MemStore {
+        if cfg!(not(target_os = "linux")) || std::env::var_os("COMMONTY_MODEL_AUTHORITY").is_some() {
+            return Self::modelled(capacity);
+        }
+        let s = Self::modelled(capacity);
+        *s.real.lock().unwrap_or_else(|e| e.into_inner()) = Some(RealAuthority::start(None, None).expect("a retention authority"));
+        s
+    }
+    /// The authority as a model in memory: what no folder is needed for
+    /// (memory and speed measurements). It refuses what the real one refuses
+    /// (tests/authority.rs compares them).
+    pub fn modelled(capacity: u64) -> MemStore {
         let s = Self::new(capacity);
         s.retention.lock().unwrap_or_else(|e| e.into_inner()).enabled = true;
         s
+    }
+    fn real(&self) -> Option<Arc<DirStore>> {
+        self.real.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|r| r.store.clone())
     }
     fn up(&self) -> io::Result<()> {
         if self.offline.load(Ordering::SeqCst) {
@@ -1091,17 +1168,43 @@ impl MemStore {
     }
     /// Explicit root trust for the in-memory authority model.
     pub fn trust_shared(&self,owner:[u8;32],names_key:[u8;32])->io::Result<()> {
+        if let Some(r)=self.real() {
+            let trust=crate::shared_recovery::SharedTrust{owner,names_key,box_key:r.authority_key()?};
+            let mut real=self.real.lock().unwrap_or_else(|e|e.into_inner());
+            let dir=real.as_ref().map(|r|r.dir.clone());
+            *real=Some(RealAuthority::start(Some(trust),dir)?);
+            return Ok(());
+        }
         let mut retention=self.retention.lock().unwrap_or_else(|e|e.into_inner());
         let box_key=retention.key()?.verifying_key().to_bytes();
         retention.shared_trust=Some(crate::shared_recovery::SharedTrust{owner,names_key,box_key});Ok(())
     }
     pub fn wipe(&self) {
+        {
+            let mut real = self.real.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(old) = real.take() {
+                let _ = fs::remove_dir_all(old.dir);
+                *real = Some(RealAuthority::start(None, None).expect("a retention authority"));
+            }
+        }
         let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
         retention.versions.clear(); retention.protected.clear(); retention.pins.clear(); retention.commits.clear(); retention.grants.clear(); retention.key = None;
+        retention.assignments.clear(); retention.anchors.clear(); retention.accounts.clear();
         retention.shared_trust=None;retention.shared_challenges.clear();retention.shared_pending.clear();retention.shared_epochs.clear();retention.shared_bindings.clear();
         self.blobs.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
     pub fn tamper(&self, name: &str, at: usize) -> bool {
+        if let Some(r) = self.real() {
+            // a file of its own: the live name shares its bytes with the
+            // retained copy, which stays whole
+            let path = r.root().join(name);
+            let Ok(mut b) = fs::read(&path) else { return false };
+            if at >= b.len() {
+                return false;
+            }
+            b[at] ^= 0x01;
+            return fs::remove_file(&path).and_then(|_| fs::write(&path, b)).is_ok();
+        }
         let mut blobs = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
         match blobs.get_mut(name) {
             Some(b) if at < b.len() => {
@@ -1112,6 +1215,9 @@ impl MemStore {
         }
     }
     pub fn used(&self) -> u64 {
+        if let Some(r) = self.real() {
+            return r.charged_usage("").unwrap_or(0);
+        }
         let retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
         if retention.enabled {
             let mut counted = std::collections::BTreeSet::new();
@@ -1129,6 +1235,10 @@ impl MemStore {
 
 impl PieceStore for MemStore {
     fn protection_receipt(&self,namespace:&str)->io::Result<Vec<u8>> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.protection_receipt(namespace);
+        }
         self.up()?;let mut state=self.retention.lock().unwrap_or_else(|e|e.into_inner());
         let namespace=namespace.trim_end_matches('/');
         if !state.protected.contains(namespace){return Err(io::Error::other("namespace is not permanently protected"));}
@@ -1143,6 +1253,10 @@ impl PieceStore for MemStore {
     }
 
     fn shared_challenge(&self,namespace:&str)->io::Result<[u8;32]> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.shared_challenge(namespace);
+        }
         self.up()?;let mut state=self.retention.lock().unwrap_or_else(|e|e.into_inner());
         if state.shared_trust.is_none(){return Err(io::Error::other("shared trust not configured"));}
         let nonce=crate::crypto::random_bytes().map_err(io::Error::other)?;
@@ -1151,6 +1265,10 @@ impl PieceStore for MemStore {
         outstanding.insert(nonce);Ok(nonce)
     }
     fn authorize_shared(&self,namespace:&str,commit:[u8;32],authorization:&[u8])->io::Result<()> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.authorize_shared(namespace, commit, authorization);
+        }
         self.up()?;let mut state=self.retention.lock().unwrap_or_else(|e|e.into_inner());
         let parsed:crate::shared_recovery::Authorization=serde_json::from_slice(authorization).map_err(io::Error::other)?;
         let nonce=parsed.challenge().filter(|nonce|state.shared_challenges.get_mut(namespace).is_some_and(|set|set.remove(nonce)))
@@ -1159,6 +1277,12 @@ impl PieceStore for MemStore {
     }
 
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            check_name(name)?;
+            if self.fail_puts.load(Ordering::SeqCst) { return Err(io::Error::other("write failed")); }
+            return r.put(name, bytes);
+        }
         check_name(name)?;
         self.up()?;
         if self.fail_puts.load(Ordering::SeqCst) {
@@ -1168,6 +1292,9 @@ impl PieceStore for MemStore {
         if retention.enabled {
             if crate::retention::commit_namespace(name).is_some() || crate::retention::certificate_namespace(name).is_some() { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "use recovery admission for immutable commitments")); }
             if retention.pins.get(name).is_some_and(|pins| pins.iter().any(|d| d != blake3::hash(bytes).as_bytes())) { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "recovery pins this value")); }
+            if name == crate::account::ACCOUNT || name.strip_prefix("o/").is_some_and(|n| n.ends_with("/account")) {
+                retention.observe_account(&crate::account::Account::decode(bytes).map_err(io::Error::other)?, false)?;
+            }
             retention.versions.insert((name.into(), blake3::hash(bytes).to_hex().to_string()), bytes.to_vec());
         }
         self.blobs
@@ -1177,6 +1304,11 @@ impl PieceStore for MemStore {
         Ok(())
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            return r.get(name);
+        }
         self.up()?;
         self.reads.fetch_add(1, Ordering::Relaxed);
         let b = self
@@ -1190,6 +1322,11 @@ impl PieceStore for MemStore {
         Ok(b)
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            return r.get_range(name, offset, len);
+        }
         self.up()?;
         self.reads.fetch_add(1, Ordering::Relaxed);
         let blobs = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
@@ -1203,6 +1340,10 @@ impl PieceStore for MemStore {
         Ok(b[start..end].to_vec())
     }
     fn exists(&self, name: &str) -> io::Result<bool> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.exists(name);
+        }
         self.up()?;
         Ok(self
             .blobs
@@ -1211,6 +1352,11 @@ impl PieceStore for MemStore {
             .contains_key(name))
     }
     fn delete(&self, name: &str) -> io::Result<()> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            if name.starts_with("pieces/") { self.piece_deletes.fetch_add(1, Ordering::SeqCst); }
+            return r.delete(name);
+        }
         self.up()?;
         let retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
         if retention.enabled && (crate::retention::commit_namespace(name).is_some() || crate::retention::certificate_namespace(name).is_some()) {
@@ -1227,14 +1373,26 @@ impl PieceStore for MemStore {
         Ok(())
     }
     fn retention_capability(&self) -> io::Result<bool> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.retention_capability();
+        }
         self.up()?;
         Ok(self.retention.lock().unwrap_or_else(|e| e.into_inner()).enabled)
     }
     fn retention_protected(&self, namespace: &str) -> io::Result<bool> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.retention_protected(namespace);
+        }
         self.up()?;
         Ok(self.retention.lock().unwrap_or_else(|e| e.into_inner()).protected.contains(namespace.trim_end_matches('/')))
     }
     fn latch_protection(&self, namespace: &str) -> io::Result<()> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.latch_protection(namespace);
+        }
         self.up()?;
         let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
         if !retention.enabled { return Err(io::Error::new(io::ErrorKind::Unsupported, "retention disabled")); }
@@ -1274,6 +1432,11 @@ impl PieceStore for MemStore {
         Ok(())
     }
     fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            if self.fail_puts.load(Ordering::SeqCst) { return Err(io::Error::other("write failed")); }
+            return r.commit_recovery(name, bytes, dependencies);
+        }
         self.up()?; check_name(name)?;
         if self.fail_puts.load(Ordering::SeqCst) { return Err(io::Error::other("write failed")); }
         let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
@@ -1297,12 +1460,22 @@ impl PieceStore for MemStore {
                 shared_admission=Some((commit,envelope));
             }
         }
+        let mut anchors = None;
+        if !namespace.starts_with("s/") {
+            let (envelope, account) = crate::recovery::Envelope::parse(bytes).map_err(io::Error::other)?;
+            if retention.anchors.get(&account.owner).is_some_and(|old| old.iter().any(|a| !envelope.bootstrap_anchors.contains(a))) {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "bootstrap anchors cannot be dropped"));
+            }
+            retention.observe_account(&account, true)?;
+            anchors = Some((account.owner, envelope.bootstrap_anchors));
+        }
         let mut blobs = self.blobs.lock().unwrap_or_else(|e| e.into_inner());
         for (name, digest) in dependencies {
             let good = blobs.get(name).is_some_and(|bytes| blake3::hash(bytes).as_bytes() == digest)
                 || retention.versions.get(&(name.clone(), hex::encode(digest))).is_some_and(|bytes| blake3::hash(bytes).as_bytes() == digest);
             if !good { return Err(io::Error::new(io::ErrorKind::NotFound, "missing recovery dependency")); }
         }
+        if let Some((owner, bindings)) = anchors { retention.anchors.insert(owner, bindings); }
         if let Some((commit,envelope))=shared_admission {retention.shared_epochs.insert(namespace.into(),envelope);retention.shared_pending.remove(&commit);}
         for (name, digest) in dependencies { retention.pins.entry(name.clone()).or_default().insert(*digest); }
         let ledger = retention.commits.entry(name.into()).or_default();
@@ -1312,15 +1485,27 @@ impl PieceStore for MemStore {
         Ok(())
     }
     fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &crate::recovery_list::ListRef) -> io::Result<()> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.commit_recovery_listed(name, bytes, list);
+        }
         self.up()?;
         let dependencies = crate::recovery_list::read_pins(self, listed_prefix(name)?, list)?;
         self.commit_recovery(name, bytes, &dependencies)
     }
     fn authority_key(&self) -> io::Result<[u8; 32]> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.authority_key();
+        }
         self.up()?;
         self.retention.lock().unwrap_or_else(|e| e.into_inner()).key().map(|key| key.verifying_key().to_bytes())
     }
     fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.recovery_receipt(name, epoch);
+        }
         self.up()?;
         let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
         let key = retention.key()?;
@@ -1333,6 +1518,10 @@ impl PieceStore for MemStore {
         serde_json::to_vec(&crate::recovery_certificate::Receipt::issue(owner, *blake3::hash(bytes).as_bytes(), epoch, dependencies, &key).map_err(io::Error::other)?).map_err(io::Error::other)
     }
     fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.admit_recovery_certificate(name, bytes);
+        }
         self.up()?;
         let namespace = crate::retention::certificate_namespace(name).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "not a certificate name"))?;
         if namespace.starts_with("s/") {
@@ -1367,11 +1556,34 @@ impl PieceStore for MemStore {
         if retention.protected.contains(namespace) && !certificate.protected {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "established protection refuses a best-effort certificate"));
         }
+        retention.observe_account(&crate::account::Account::decode(&certificate.assignment.account).map_err(io::Error::other)?, false)?;
+        let denied = |why: &str| Err(io::Error::new(io::ErrorKind::PermissionDenied, why.to_string()));
+        let assignment = serde_json::to_vec(&certificate.assignment).map_err(io::Error::other)?;
+        let (epochs, homes) = retention.assignments.entry(certificate.owner).or_default();
+        if epochs.last_key_value().is_some_and(|(newest, _)| certificate.assignment.epoch < *newest) {
+            return denied("home assignment epoch cannot roll back");
+        }
+        if certificate.assignment.bindings.iter().any(|b| homes.get(&b.authority).is_some_and(|old| old != b)) {
+            return denied("an enrolled authority cannot be relabelled into another home");
+        }
+        if epochs.get(&certificate.assignment.epoch).is_some_and(|old| *old != assignment) {
+            return denied("home assignment epoch already has a different immutable value");
+        }
+        homes.extend(certificate.assignment.bindings.iter().map(|b| (b.authority, b.clone())));
+        epochs.insert(certificate.assignment.epoch, assignment);
         retention.versions.insert((name.into(), blake3::hash(bytes).to_hex().to_string()), bytes.to_vec());
         self.blobs.lock().unwrap_or_else(|e| e.into_inner()).insert(name.into(), bytes.to_vec());
         Ok(())
     }
     fn reserve_capacity(&self, namespace: &str, desired: u64) -> io::Result<u64> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            // the size the test gave the box, not this disk's
+            if desired > self.capacity.load(Ordering::SeqCst) {
+                return Err(io::Error::other("protected capacity exhausted"));
+            }
+            return r.reserve_capacity(namespace, desired);
+        }
         self.up()?;
         let mut retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
         if !retention.enabled { return Err(io::Error::new(io::ErrorKind::Unsupported, "retention disabled")); }
@@ -1383,10 +1595,18 @@ impl PieceStore for MemStore {
         retention.grants.insert(namespace.into(), desired); Ok(desired)
     }
     fn capacity_grant(&self, namespace: &str) -> io::Result<u64> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.capacity_grant(namespace);
+        }
         self.up()?;
         Ok(*self.retention.lock().unwrap_or_else(|e| e.into_inner()).grants.get(namespace.trim_end_matches('/')).unwrap_or(&0))
     }
     fn charged_usage(&self, namespace: &str) -> io::Result<u64> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.charged_usage(namespace);
+        }
         self.up()?;
         let retention = self.retention.lock().unwrap_or_else(|e| e.into_inner());
         let prefix = if namespace.is_empty() { String::new() } else { format!("{}/", namespace.trim_end_matches('/')) };
@@ -1395,6 +1615,10 @@ impl PieceStore for MemStore {
             .map(|((name, _), bytes)| bytes.len() as u64 + name.len() as u64).sum())
     }
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.list(prefix);
+        }
         self.up()?;
         Ok(self
             .blobs
@@ -1417,15 +1641,31 @@ impl PieceStore for MemStore {
         Ok((free, self.capacity.load(Ordering::SeqCst)))
     }
     fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.list_page(prefix, after, limit);
+        }
         crate::boxes::page_of(self.list(prefix)?, after, limit)
     }
     fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.disks();
+        }
         Ok(vec![])
     }
     fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.takes_checkpoints();
+        }
         Ok(true)
     }
-    fn retirement_proof(&self, _: &str) -> std::io::Result<Vec<u8>> {
+    fn retirement_proof(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        if let Some(r) = self.real() {
+            self.up()?;
+            return r.retirement_proof(name);
+        }
         Err(std::io::ErrorKind::Unsupported.into())
     }
 }

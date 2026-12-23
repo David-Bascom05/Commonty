@@ -286,7 +286,8 @@ fn authority_serializes_capacity_promises_and_refuses_reserve_consumption() {
     use commonty_storage::retention_rpc::{Client as RpcClient,Disk,Op};
     let root=tempfile::tempdir().unwrap();let store=Arc::new(DirStore::create_local(root.path()).unwrap());
     let disk=Disk::new(store.clone(),u64::MAX);let requests=RpcClient::new("unused".into(),0);
-    let grants=commonty_storage::boxes::MemStore::retaining(2<<20);
+    // a box of 2 MiB: the real authority would count this disk's room
+    let grants=commonty_storage::boxes::MemStore::modelled(2<<20);
     let barrier=std::sync::Barrier::new(2);
     let successes=std::thread::scope(|scope| {
         let jobs:Vec<_>=(0..2).map(|n| {let (grants,barrier)=(&grants,&barrier);scope.spawn(move || {

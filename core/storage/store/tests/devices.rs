@@ -725,12 +725,15 @@ fn devices_still_on_the_account_resync_after_a_take_back() {
     let mut a = laptop(&dir, &bs);
     a.put("a", &data(150_000, 90)).unwrap();
     a.sync().unwrap();
-    let phone = join(&dir, &mut a, &bs, "phone");
+    let mut phone = join(&dir, &mut a, &bs, "phone");
     let mut tablet = join(&dir, &mut a, &bs, "tablet");
     tablet.put("t", &data(120_000, 91)).unwrap();
     tablet.sync().unwrap();
     a.sync().unwrap();
     assert!(!tablet.sync().unwrap().resynced);
+    // the chain every box holds (a box takes no branch of a device off an
+    // older one)
+    phone.sync().unwrap();
     // the phone signs a branch on box 2 that drops the other two
     let mut fork = phone.account().clone();
     let keep = vec![fork.member(&phone.device_key().public()).unwrap().clone()];
