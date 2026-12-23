@@ -1241,6 +1241,55 @@ impl Users {
         Ok((n, t))
     }
 
+    // The month's allowance key as the Worker publishes it to anyone
+    // (commonty_accounts_worker::allowance)
+    pub fn allowance_key(&self, month: u32) -> Result<[u8; 32], String> {
+        let v = self.call("GET", &format!("/v1/allowance/key?month={month}"), b"")?;
+        let mut k = [0u8; 32];
+        hex::decode_to_slice(v["key"].as_str().unwrap_or(""), &mut k).map_err(|_| "the users service gave no allowance key")?;
+        Ok(k)
+    }
+
+    // The account's month of allowance tokens, asked with `pending`'s blinded
+    // elements and signed by one of its devices. `witness` is the month's key
+    // as a box of the fleet read it (commonty-storage-net allowance.rs): the
+    // Worker could hand each account a key of its own and so tell its tokens
+    // apart, but not without the boxes seeing another. Tokens are made only
+    // when the key the Worker publishes here, the key it answers with and
+    // the witness are one, and its proof shows that key made them.
+    pub fn allowance_issue(&self, account: &Key, by: &dyn Speaker, pending: &commonty_accounts_worker::allowance::Pending, witness: &[u8; 32]) -> Result<Vec<commonty_accounts_worker::allowance::Token>, String> {
+        use commonty_accounts_worker::allowance as al;
+        let published = self.allowance_key(pending.month)?;
+        if &published != witness {
+            return Err("the users service publishes another allowance key to this device than the boxes saw".into());
+        }
+        let v = self.timed(&|time| {
+            let sig = by.sign(&al::issue_bytes(account, &by.public(), time, pending.month, &pending.blinded));
+            self.call(
+                "POST",
+                "/v1/allowance/issue",
+                json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "time": time, "month": pending.month,
+                        "blinded": pending.blinded.iter().map(hex::encode).collect::<Vec<_>>(), "signature": hex::encode(sig) })
+                .to_string()
+                .as_bytes(),
+            )
+        })?;
+        if v["key"].as_str() != Some(hex::encode(published).as_str()) {
+            return Err("the users service evaluated under a key it does not publish".into());
+        }
+        let evaluated: Vec<[u8; 32]> = v["evaluated"]
+            .as_array()
+            .ok_or("no tokens in the answer")?
+            .iter()
+            .map(|e| {
+                let mut b = [0u8; 32];
+                hex::decode_to_slice(e.as_str().unwrap_or(""), &mut b).map(|_| b).map_err(|_| "a token is not hex".to_string())
+            })
+            .collect::<Result<_, _>>()?;
+        let proof = hex::decode(v["proof"].as_str().unwrap_or("")).map_err(|_| "no proof in the answer")?;
+        al::finish(pending, &published, &evaluated, &proof)
+    }
+
     // A guest step (games.md, Guests): a member's invite link to a game
     // server they manage, a guest taking one, a revoke, a cancel, a leave.
     // Answered with the guests ledger the names key signed after it, as the

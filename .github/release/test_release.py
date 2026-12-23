@@ -622,6 +622,14 @@ class Declaration(unittest.TestCase):
         self.assertEqual(doc["release_keys"], self.fleet["releaseKeys"])
         self.assertEqual(doc["pins"], [{"home": "kept"}])
         self.assertEqual(list(doc), ["control", "release_keys", "pins"])
+        # a pinned box's home is emptied, and nothing else of it; the field
+        # stays for the controller before this one, and is not made up
+        live = {"text": json.dumps({"pins": [{"node": {"id": 1, "home": "house"}, "origins": {}}]})}
+        sent, _ = workers.resolve(spec, self.fleet, REPO, live)
+        self.assertEqual(json.loads(sent["text"])["pins"], [{"node": {"id": 1, "home": ""}, "origins": {}}])
+        live = {"text": json.dumps({"pins": [{"node": {"id": 1}}]})}
+        sent, _ = workers.resolve(spec, self.fleet, REPO, live)
+        self.assertEqual(json.loads(sent["text"])["pins"], [{"node": {"id": 1}}])
         self.assertNotIn("text", decided)
 
     def test_cis_release_key_reaches_no_worker_that_cannot_check_provenance(self):
@@ -639,6 +647,56 @@ class Declaration(unittest.TestCase):
         # the controller gets CI's rule whole, which it checks provenance with
         dep = next(s for s in self.declared["workers"]["controller"]["bindings"] if s["name"] == "DEPLOYMENT")
         self.assertEqual(dep["json_fleet"]["provenance"], "releaseProvenance")
+
+    def test_a_secret_the_worker_runs_without_is_said_and_never_fails(self):
+        import contextlib
+        import io
+        users = self.declared["workers"]["users"]
+        self.assertNotIn("ALLOWANCE_SEED", users["secrets"])
+        self.assertIn("ALLOWANCE_SEED", users["optional_secrets"])
+
+        class Quiet:
+            def ask(self, method, path):
+                return {"schedules": [], "result": []} if "schedules" in path else [] if path == "workers/domains" else {}
+
+        def checked(secrets):
+            live = [workers.resolve(s, self.fleet, REPO, None)[0] for s in users["bindings"]] + [{"type": "secret_text", "name": n} for n in secrets]
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                wrong = workers.check(Quiet(), "users", users, self.fleet, REPO, {"bindings": live, "compatibility_date": users["compatibility_date"]})
+            return [w for w in wrong if "secret" in w], said.getvalue()
+
+        wrong, said = checked(users["secrets"])
+        self.assertEqual(wrong, [])
+        self.assertIn("::notice", said)
+        self.assertIn("ALLOWANCE_SEED is not set", said)
+        # set, nothing is said; one it cannot run without, or one nobody
+        # declared, still fails
+        self.assertEqual(checked(users["secrets"] + ["ALLOWANCE_SEED"]), ([], ""))
+        self.assertTrue(checked(["ALLOWANCE_SEED"])[0])
+        self.assertTrue(checked(users["secrets"] + ["OTHER"])[0])
+
+    def test_the_storage_worker_does_not_go_back_once_boxes_took_dated_lists(self):
+        storage = self.declared["workers"]["storage"]
+        code = storage["no_way_back"][0]["code"].encode()
+        older, newer = [("storage/worker.js", b"// 0.46", "js")], [("storage/worker.js", b"x " + code, "js")]
+
+        def never(url):
+            raise AssertionError("asked")
+
+        def away(url):
+            raise OSError("no answer")
+
+        # code that dates its list goes out whatever the live one does
+        workers.no_way_back("storage", storage, newer, never)
+        # code that does not: before any dated list was served, and not after
+        workers.no_way_back("storage", storage, older, lambda url: {"boxes": []})
+        with self.assertRaisesRegex(workers.Refused, "NOT DEPLOYED.*no box would accept any other box"):
+            workers.no_way_back("storage", storage, older, lambda url: {"boxes": [], "at": 1, "mark": "m", "sig": "s"})
+        with self.assertRaisesRegex(workers.Refused, "could not be read"):
+            workers.no_way_back("storage", storage, older, away)
+        # no other Worker is asked anything
+        workers.no_way_back("mail", self.declared["workers"]["mail"], older, never)
 
     def test_fleet_lists_join_by_line(self):
         spec = {"type": "plain_text", "name": "K", "fleet": "adminKeys", "end": "\n"}

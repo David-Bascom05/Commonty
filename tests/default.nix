@@ -1074,10 +1074,16 @@ in
   storage-disks = vm "storage" "disks" { timeout = 1200; };
   # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
   storage-protected = vm "storage" "protected" { timeout = 1200; };
+  # boxes of 0.46 and of this release together, under either Worker
+  storage-mixed = vm "storage" "mixed" { timeout = 2400; };
   # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
   storage-expiry = vm "storage" "expiry" { timeout = 1500; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare
   transport-nat = vm "transport" "nat" { timeout = 900; };
+  # four boxes in two NAT homes, no Worker and no controller: copies placed in
+  # different homes, a site kept up through any front door while a copy's box
+  # is stopped, copies beating with the Cloudflare relay blocked
+  transport-copies = vm "transport" "copies" { timeout = 900; };
   # a member's private network across two homes: VMs, a database standby,
   # devices, a guest, a stranger and a removed member
   network-vm = vm "network" "privnet" { timeout = 1200; };
@@ -1097,6 +1103,25 @@ in
   # a box serving a public repository, cloned over HTTP from another machine
   git-vm = vm "git" "git-vm" { };
   control-vm = vm "control" "control-vm" { };
+  # the released controller opens the state this one writes, and carries on:
+  # the way back when this one is broken (docs/design/addresses.md, Mixed
+  # releases). The released code with one test of ours put beside its own
+  control-way-back =
+    let
+      released = "${inputs.released}/core";
+      rust = import "${released}/rust.nix" { inherit pkgs; inherit (pkgs) lib; };
+      worker = pkgs.runCommand "controller-released-with-our-state" { } ''
+        mkdir -p $out/tests
+        cp -r ${released}/control/worker/{Cargo.toml,src} $out/
+        cp ${../core/control/worker/tests/way-back}/{opens.rs,state.json} $out/tests/
+      '';
+    in
+    (rust.tested
+      (rust.workspace {
+        commonty-control-core = "${released}/control/core";
+        commonty-control-worker = worker;
+      }).workspaceMembers.commonty-control-worker
+    ).test;
   ci-vm = vm "ci" "ci-vm" { timeout = 900; };
   # a thin overlay per job: a 256 GiB image on a box giving 64 GiB, and a job
   # writing past its scratch stopped

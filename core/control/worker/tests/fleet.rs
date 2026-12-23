@@ -1038,7 +1038,7 @@ fn a_member_hears_which_boxes_serve_public_git() {
     for (id, name, life) in [(1u64, "home1", Life::Active), (2, "home2", Life::Active), (3, "home3", Life::Revoked)] {
         engine.state.nodes.insert(id, Node {
             id, epoch: 1, key: hexkey(id as u8 + 60), name: name.into(), endpoint: None, origins: Default::default(),
-            home: "h".into(), architecture: "x86_64".into(), capabilities: vec![], capacity: ResourceRequest { cpu_millis: 1000, memory_bytes: 1 << 30, scratch_bytes: 1 << 30, named: vec![] }, headroom: none(),
+            legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: vec![], capacity: ResourceRequest { cpu_millis: 1000, memory_bytes: 1 << 30, scratch_bytes: 1 << 30, named: vec![] }, headroom: none(),
             installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: life, sequence: 0, seen: now(),
             admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
         });
@@ -1075,7 +1075,7 @@ fn a_box_is_told_where_its_things_run_on_the_networks() {
     for (id, life) in [(1u64, Life::Active), (2, Life::Active), (3, Life::Revoked)] {
         engine.state.nodes.insert(id, Node {
             id, epoch: 1, key: hexkey(id as u8 + 60), name: format!("home{id}"), endpoint: None, origins: Default::default(),
-            home: "h".into(), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
+            legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: vec![], capacity: none(), headroom: none(),
             installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: life, sequence: 0, seen: now(),
             admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
         });
@@ -1131,7 +1131,7 @@ fn a_members_computer_is_placed_and_its_box_takes_the_orders() {
     for (id, caps, images) in [(1u64, vec![], vec!["nixos".to_string()]), (2, hosts.clone(), vec![]), (3, hosts.clone(), vec!["nixos".to_string()])] {
         engine.state.nodes.insert(id, Node {
             id, epoch: 1, key: hexkey(id as u8 + 60), name: format!("home{id}"), endpoint: None, origins: Default::default(),
-            home: "h".into(), architecture: "x86_64".into(), capabilities: caps, capacity: none(), headroom: none(),
+            legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: caps, capacity: none(), headroom: none(),
             installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Life::Active, sequence: 0, seen: now(),
             admission_backoff: 0, observed: Observed { kvm: true, compute_images: images, ..Default::default() }, report_minute: 0, reports: 0,
         });
@@ -1239,7 +1239,7 @@ fn a_members_game_server_and_its_chip_ins() {
     for (id, images) in [(1u64, vec!["nixos".to_string()]), (3, vec!["games".to_string(), "nixos".to_string()])] {
         engine.state.nodes.insert(id, Node {
             id, epoch: 1, key: hexkey(id as u8 + 60), name: format!("home{id}"), endpoint: None, origins: Default::default(),
-            home: "h".into(), architecture: "x86_64".into(), capabilities: hosts.clone(), capacity: none(), headroom: none(),
+            legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: hosts.clone(), capacity: none(), headroom: none(),
             installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: Life::Active, sequence: 0, seen: now(),
             admission_backoff: 0, observed: Observed { kvm: true, compute_images: images, ..Default::default() }, report_minute: 0, reports: 0,
         });

@@ -215,6 +215,7 @@ jobs:
               .#checks.x86_64-linux.compute
               .#checks.x86_64-linux.control
               .#checks.x86_64-linux.control-worker
+              .#checks.x86_64-linux.control-way-back
           - name: files and services
             checks: >-
               .#checks.x86_64-linux.feed

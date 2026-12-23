@@ -91,9 +91,12 @@ pub struct Joined {
 pub struct Code {
     pub box_key: String,
     pub expires: u64,
-    #[serde(default)]
+    /// the network sources it was asked from (glue.rs observed_source):
+    /// counted in memory only, never saved, so the controller's state holds
+    /// no address-derived value (docs/design/addresses.md)
+    #[serde(skip)]
     pub home: String,
-    #[serde(default)]
+    #[serde(skip)]
     pub network: String,
 }
 
@@ -220,8 +223,10 @@ impl Registry {
         if home.is_empty() || network.is_empty() { return Err("no network source seen".into()); }
         // expired codes go, and this box's own earlier code; nobody else's
         self.codes.retain(|_, c| c.expires > now && c.box_key != box_key);
-        if self.codes.values().filter(|c| c.home == home).count() >= CODES_PER_HOME
-            || self.codes.values().filter(|c| c.network == network).count() >= CODES_PER_NETWORK
+        // a code read back from saved state has no source (never saved): it
+        // counts against every source until it expires
+        if self.codes.values().filter(|c| c.home == home || c.home.is_empty()).count() >= CODES_PER_HOME
+            || self.codes.values().filter(|c| c.network == network || c.network.is_empty()).count() >= CODES_PER_NETWORK
             || self.codes.len() >= CODES_MAX
         {
             return Err("too many boxes waiting to join; try again later".into());

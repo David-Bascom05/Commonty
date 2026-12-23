@@ -95,6 +95,7 @@ crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: 
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub contracts: Vec<ServiceContract>
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub controller_epoch: u64
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub controller_key: String
+crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub copies_file: String
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub endpoint: String
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub fleet: String
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Config :: pub headroom: ResourceRequest
@@ -113,9 +114,11 @@ crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub en
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Running
 crate::v2: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum ExecutionState :: Unknown
 crate::v2: impl Config
+crate::v2: impl Config :: pub fn by_boxes(&self, contract: &ServiceContract) -> bool
 crate::v2: impl Config :: pub fn initialize(&self) -> Result<Journal, String>
 crate::v2: impl Config :: pub fn validate(&self) -> Result<(), String>
 crate::v2: pub fn apply(config: &Config, journal: &mut Journal, driver: &mut impl Driver) -> Result<(), String>
+crate::v2: pub fn copies_wanted(contracts: &[ServiceContract], text: &[u8], now: u64) -> Option<Vec<(Adapter, bool)>>
 crate::v2: pub fn migrate(config: &Config, journal: &mut Journal) -> Result<(), String>
 crate::v2: pub fn migrate_if_changed(config: &Config, journal: &mut Journal) -> Result<(), String>
 crate::v2: pub fn receive(config: &Config, journal: &mut Journal, reply: &Envelope, now: u64) -> Result<(), String>

@@ -5,6 +5,7 @@
 //! through an extension trait; the device names none of them (hooks.rs)
 pub mod account;
 pub mod accountkey;
+pub mod allowance;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod apps;
@@ -43,5 +44,7 @@ mod e2e_adding;
 mod e2e_recovery;
 #[cfg(all(test, unix))]
 mod e2e_close;
+#[cfg(all(test, unix))]
+mod e2e_homes;
 #[cfg(all(test, unix))]
 mod e2e_unlock;

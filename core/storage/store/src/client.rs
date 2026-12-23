@@ -354,6 +354,10 @@ pub struct Client {
     // rest; it is sealed to the device key in `local-key`
     local: Option<Key>,
     recovery_revalidation_failed: bool,
+    // the commit under way moving stored pieces to other homes: when it
+    // began, and whether it left some for the next one
+    respread_began: Option<std::time::Instant>,
+    respread_left: bool,
     recovery_facts: Mutex<recovery_client::RecoveryFacts>,
     recovery_metadata_gc:Mutex<Option<std::fs::ReadDir>>,
     recovery_admission: Option<(String, Topology)>,
@@ -868,6 +872,8 @@ impl Client {
             writes: Default::default(),
             coming: Default::default(),
             recovery_revalidation_failed: false,
+            respread_began: None,
+            respread_left: false,
             recovery_admission: None,
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc:Mutex::new(None),
@@ -2416,6 +2422,8 @@ impl Client {
             reading_only: true,
             // a read copy commits no recovery and keeps no admission of its own
             recovery_revalidation_failed: self.recovery_revalidation_failed,
+            respread_began: None,
+            respread_left: false,
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc: Mutex::new(None),
             recovery_admission: None,
@@ -2818,6 +2826,12 @@ impl Client {
         if homes != self.observed {
             atomic_write(&self.dir, "homes", &encode_homes(&homes), None)?;
             self.observed = homes;
+            // what the last commit found no longer holds: the next flush
+            // commits again, though nothing of this device's own changed
+            match fs::remove_file(self.dir.join(FLUSH_COMMITTED)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -2846,7 +2860,7 @@ impl Client {
                 .map(|b| (b.place, (b.region.clone(), b.home.clone())))
                 .collect();
         };
-        let known = locate::locate(&self.seen, &self.named, &worker, &self.account.signers());
+        let known = locate::locate(&self.seen, &self.named, &worker, &self.account.signers(), &self.observed);
         self.cat
             .boxes
             .iter()
@@ -3317,7 +3331,7 @@ impl Client {
                 .filter(|p| !self.has_chunk(&p.id))
                 .filter_map(|p| p.sealed.as_ref().map(|s| s.len() as u64))
                 .fold(0u64, |t, n| t.saturating_add(n));
-            if self.kept_bytes().saturating_add(adding) > limit {
+            if adding > 0 && self.kept_bytes().saturating_add(adding) > limit {
                 return Err(Error::Refused("this account's storage allowance is full".into()));
             }
         }
@@ -4619,6 +4633,13 @@ impl Client {
         }
         let commit = self.commit_recovery();
         let mark = match &commit {
+            Err(_) if self.respread_left => {
+                report.more = true;
+                format!("{} moving", self.cat.seq)
+            }
+            // what arrives changes nothing of this device's own: every flush
+            // tries again until it has
+            Ok(p) if p.on_their_way > 0 => format!("{} waiting", self.cat.seq),
             Ok(p) if p.current_protected => format!("{} ok", self.cat.seq),
             Ok(_) => format!("{} best-effort {now}", self.cat.seq),
             Err(_) => format!("{} failed {now}", self.cat.seq),
@@ -4627,6 +4648,8 @@ impl Client {
             report.warnings.push(format!("the recovery commit's outcome was not noted ({e}): the next flush commits again"));
         }
         match commit {
+            Err(_) if self.respread_left => report.warnings.push("MOVING: stored data is being spread across the boxes' homes; it is protected once that is done".into()),
+            Ok(protection) if protection.on_their_way > 0 => {}
             Ok(protection) if protection.current_protected => {},
             Ok(_) => report.warnings.push("BEST EFFORT: recovery metadata is retained, but full home-loss protection is not established".into()),
             Err(e) => report.warnings.push(format!("RECOVERY COMMIT PENDING: {e}; uploaded pieces are not a protected save")),
@@ -4913,9 +4936,7 @@ impl Client {
                     .filter_map(|p| self.stores.get(p))
                     .filter_map(|s| s.get(&rname).ok())
                     .filter_map(|b| repair::Receipt::decode(&b).ok())
-                    .filter(|r| r.lease.piece == i && r.lease.bundle == st.bundle)
-                    .filter(|r| r.lease.owner == self.account.owner)
-                    .filter(|r| (r.lease.k, r.lease.m) == (st.k, st.m))
+                    .filter(|r| repair::Lease::of(self.account.owner, &st, i).is_some_and(|l| r.matches(&l)))
                     .filter(|r| match &self.worker_key {
                         Some(k) => r.signed_by(k),
                         None => self.arbiter.trusts(r),
@@ -5689,7 +5710,7 @@ impl Client {
                         i,
                         &owner,
                         &silence,
-                        &repair::Helpers {
+                        &repair::Helpers { spots: repair::SPOT_EVERY,
                             arbiter: self.arbiter.as_ref(),
                             throttle: self.throttle.as_ref(),
                             now,
@@ -5841,6 +5862,11 @@ impl Client {
             warnings.push("BEST EFFORT: personal-file home-loss protection for data, recovery metadata and keys is not yet verified".into());
         } else if !protection.current_protected {
             warnings.push("PROTECTED POLICY: new changes remain pending a verified immutable recovery commitment; existing protection is not downgraded".into());
+        }
+        match protection.on_their_way {
+            0 => {}
+            1 => warnings.push("ON ITS WAY: 1 file from another device has not arrived yet; it is protected once it does".into()),
+            n => warnings.push(format!("ON ITS WAY: {n} files from another device have not arrived yet; they are protected once they do")),
         }
         let verification=self.recovery_verification_status();
         if stored>0 && (verification.last_success==0 || self.now()<verification.last_success

@@ -4,6 +4,7 @@ crate: #[cfg(any(test, feature = "testing"))] pub mod thread_cpu
 crate: #[cfg(target_os = "android")] pub mod android
 crate: pub mod account
 crate: pub mod accountkey
+crate: pub mod allowance
 crate: pub mod apps
 crate: pub mod boxes
 crate: pub mod control
@@ -82,6 +83,9 @@ crate::accountkey: impl Device
 crate::accountkey: impl Device :: pub fn account_key(&self) -> Result<Key, String>
 crate::accountkey: impl Device :: pub fn publish_mail_key(&self, c: &Client)
 crate::accountkey: impl Device :: pub fn username(&self) -> Result<String, String>
+crate::allowance: impl Device
+crate::allowance: impl Device :: pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String>
+crate::allowance: impl commonty_accounts::Speaker for Way
 crate::android: pub fn background_test()
 crate::android: pub fn confirm_presence(reason: &str) -> Result<(), String>
 crate::android: pub fn debuggable() -> bool
@@ -357,6 +361,7 @@ crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::Node
 crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
+crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
 crate::net: impl Net :: pub fn probe(&self) -> usize
 crate::net: impl Net :: pub fn reset(&self)
 crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
