@@ -3,7 +3,10 @@
 //! holds no key of any member's.
 
 use crate::publish::{AsReader, FromBoxes};
-use crate::serving::{Serving, Site};
+use crate::serving::{Serving, Site, MOST, UPLOAD};
+use axum::body::Body;
+use axum::extract::{Path, State};
+use axum::http::{header::HOST, HeaderMap, StatusCode};
 use commonty_accounts::transport::Transport;
 use commonty_accounts::Users;
 use commonty_accounts_keys::content::BoxStore;
@@ -20,6 +23,9 @@ use std::time::Duration;
 
 /// How often the lists are read again.
 const LOAD: Duration = Duration::from_secs(3);
+/// Lists being received at once, and how long one may take to arrive.
+const RECEIVING: usize = 4;
+const ARRIVE: Duration = Duration::from_secs(60);
 /// Reader keys whose connections are kept; past it they are made again.
 const KEPT: usize = 256;
 
@@ -87,6 +93,38 @@ pub fn reading(specs: &[String]) -> Result<Box<AsReader>, String> {
     }))
 }
 
+struct Receiving {
+    serving: Arc<Serving>,
+    slots: tokio::sync::Semaphore,
+}
+
+/// A device's new list (`serving::upload`).
+async fn receive(
+    State(to): State<Arc<Receiving>>,
+    Path(digest): Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> StatusCode {
+    let host = headers.get(HOST).and_then(|h| h.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+    let Ok(digest) = key(&digest) else { return StatusCode::NOT_FOUND };
+    let Ok(_slot) = to.slots.try_acquire() else { return StatusCode::TOO_MANY_REQUESTS };
+    let (serving, asking) = (to.serving.clone(), host.clone());
+    // unknown, private and not the current list all answer alike
+    let wanted = tokio::task::spawn_blocking(move || serving.wants(&asking, &digest)).await;
+    if !matches!(wanted, Ok(true)) {
+        return StatusCode::NOT_FOUND;
+    }
+    let Ok(Ok(body)) = tokio::time::timeout(ARRIVE, axum::body::to_bytes(body, MOST as usize)).await else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let serving = to.serving.clone();
+    match tokio::task::spawn_blocking(move || serving.receive(&host, body.into())).await {
+        Ok(Ok(true)) => StatusCode::NO_CONTENT,
+        Ok(Ok(false)) => StatusCode::NOT_FOUND,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
 /// Serves on `listener` until it fails.
 pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net::TcpListener) -> Result<(), String> {
     let users = Arc::new(Users::new(users, key(&config.fleet)?, config.admins.clone()));
@@ -102,6 +140,8 @@ pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net
     let chunks = Arc::new(FromBoxes(reading(&config.boxes)?));
     let serving = Arc::new(Serving::new(users, admins, sites, config.lists.clone()));
     let public = serving.public.clone();
+    let receiving = Arc::new(Receiving { serving: serving.clone(), slots: tokio::sync::Semaphore::new(RECEIVING) });
+    let taking = axum::Router::new().route(&format!("{UPLOAD}{{digest}}"), axum::routing::put(receive)).with_state(receiving);
     let loading = tokio::spawn(async move {
         loop {
             let serving = serving.clone();
@@ -110,7 +150,7 @@ pub async fn run(config: Config, users: Box<dyn Transport>, listener: tokio::net
             tokio::time::sleep(LOAD).await;
         }
     });
-    let app = public_router(public, chunks).into_make_service_with_connect_info::<SocketAddr>();
+    let app = taking.merge(public_router(public, chunks)).into_make_service_with_connect_info::<SocketAddr>();
     let served = axum::serve(listener, app).await.map_err(|e| e.to_string());
     loading.abort();
     served

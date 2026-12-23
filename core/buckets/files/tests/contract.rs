@@ -566,7 +566,7 @@ fn key_200() -> SigningKey {
 fn the_box_program_serves_from_other_boxes_over_the_network() {
     use commonty_buckets_files::boxserve::{run, Config, SiteConfig};
     use commonty_buckets_files::publish::{list, publish, withdraw};
-    use commonty_buckets_files::serving::put_list;
+    use commonty_buckets_files::serving::{put_list, upload};
     use std::io::{Read, Write};
 
     let world = Arc::new(World::new());
@@ -612,6 +612,15 @@ fn the_box_program_serves_from_other_boxes_over_the_network() {
         let body = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
         (String::from_utf8_lossy(&answer[..12]).into_owned(), answer.split_off(body))
     };
+    let send = |host: &str, path: &str, body: &[u8]| {
+        let mut s = std::net::TcpStream::connect(at).unwrap();
+        write!(s, "PUT {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+        // a refusal may close before the body is all sent
+        let _ = s.write_all(body);
+        let mut status = [0; 12];
+        s.read_exact(&mut status).unwrap();
+        String::from_utf8_lossy(&status).into_owned()
+    };
     // the lists are taken up as it starts
     let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let (mut status, mut body) = get();
@@ -622,6 +631,26 @@ fn the_box_program_serves_from_other_boxes_over_the_network() {
     assert_eq!(status, "HTTP/1.1 200");
     assert_eq!(body.len(), big.len());
     assert!(body == big);
+
+    // a new list reaches the box from the device, and only the current one
+    assert_eq!(store.put(&DOCS, "new", object(b"fresh", "e2", "k2"), &Expect::Absent), Ok(true));
+    let made = world.content(|c| list(c, &DOCS, 1, false, false, None)).unwrap();
+    let next = publish(&world.users, &world.owner, &world.way, &id, &member, made).unwrap();
+    let (path, sent) = upload(&next);
+    let (old_path, old) = upload(&signed);
+    let forged = upload(&made_by(&next, &key(8))).1;
+    assert_eq!(send("other.example", &path, &sent), "HTTP/1.1 404");
+    assert_eq!(send("docs.example", &path, &forged), "HTTP/1.1 404", "not the member's");
+    assert_eq!(send("docs.example", &path, &old), "HTTP/1.1 404", "not what the path names");
+    // the box asks the Worker again within seconds
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(12);
+    while send("docs.example", &path, &sent) != "HTTP/1.1 204" {
+        assert!(std::time::Instant::now() < until, "never taken");
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let on_disk = std::fs::read(dir.join("lists/docs.example.list")).unwrap();
+    assert!(on_disk == sent, "kept for a restart");
+    assert_eq!(send("docs.example", &old_path, &old), "HTTP/1.1 404", "an old list is not taken back");
     withdraw(&world.users, &world.owner, &world.way, &id).unwrap();
     // at once or within the box's next asking of the Worker
     let until = std::time::Instant::now() + std::time::Duration::from_secs(12);

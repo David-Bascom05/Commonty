@@ -7014,7 +7014,7 @@ rec {
           {
             name = "tokio";
             packageId = "tokio";
-            features = [ "macros" "net" "rt-multi-thread" "time" ];
+            features = [ "macros" "net" "rt-multi-thread" "sync" "time" ];
           }
         ];
         devDependencies = [

@@ -10,7 +10,7 @@ rust-version.workspace = true
 commonty-storage = { path = "../../storage/store" }
 commonty-storage-net = { path = "../../storage/net" }
 axum = "0.8"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 commonty-buckets = { path = ".." }
 commonty-accounts-keys = { path = "../../accounts/keys" }
 serde = { version = "1", features = ["derive"] }

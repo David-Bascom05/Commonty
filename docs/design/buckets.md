@@ -208,8 +208,10 @@ Built:
   list from a directory, taken up again after a restart.
 - The box's program (`commonty-bucket-box <settings.json>`), tested against real
   piece servers. It speaks plain HTTP: the sites domain's TLS stands in front.
-  No box's configuration starts it yet, nothing brings the lists to the box,
-  and the app does not publish.
+  A device gives it a new list with `PUT /.commonty/list/<SHA-256>` on the
+  site's own address: the box reads it only if the Worker's current order names
+  that digest, and keeps it only if the site's member signed it.
+  No box's configuration starts it yet, and the app does not publish.
 
 Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
 the device making the public list; a box running any
