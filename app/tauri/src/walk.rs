@@ -211,7 +211,7 @@ fn status_now() -> Value {
 
 // the apps the walk's account has: Pages only while a step has turned it on (walk_pages.rs)
 fn walk_apps() -> Vec<&'static str> {
-    let mut apps = vec!["mail", "files", "photos", "movies", "git", "games", "passwords"];
+    let mut apps = vec!["mail", "files", "photos", "movies", "git", "ai", "games", "passwords"];
     if crate::walk_pages::on() {
         apps.push("pages");
     }
