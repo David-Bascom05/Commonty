@@ -7762,6 +7762,11 @@ rec {
             path = "src/bin/commonty-s3.rs";
             requiredFeatures = [ ];
           }
+          {
+            name = "commonty-s3-box";
+            path = "src/bin/commonty-s3-box.rs";
+            requiredFeatures = [ ];
+          }
         ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/buckets; };
         libName = "commonty_buckets";
@@ -7814,7 +7819,7 @@ rec {
           {
             name = "tokio";
             packageId = "tokio";
-            features = [ "rt-multi-thread" "net" ];
+            features = [ "rt-multi-thread" "net" "fs" "io-util" "sync" "macros" ];
           }
           {
             name = "ureq";
