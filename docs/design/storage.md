@@ -175,6 +175,11 @@ independent expiry evidence.
 
 - Offline first. Each device keeps the file index and the files it has used,
   saves locally, and syncs when it can. A phone does not hold every file.
+- The folder stays readable for the version before this one, its unsent saves
+  and locked saves with it: a save logs its bundle's whole record (a bundle
+  takes at most 1024 chunks, and 192 once that many wait to be sent, which
+  keeps that short), and a locked save that could not be
+  taken in waits outside the inbox (`inbox-held/`).
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
 - After an unlock a device takes in what the others' catalogs hold before it
@@ -896,9 +901,14 @@ Existing history behavior (subject to the retention requirement above):
   since anyone can send such a name, a box does this six times, then once a
   minute, so a new member waits a minute at most), and a removed one is refused from the first
   read that says so (each repair round reads it, and so does every check of
-  a root). After a start a box asks the log first; with the log unreadable,
-  the members it held before count for ten minutes only, and never a new
-  one; a name the log no longer lists is held for nobody. Besides, a box
+  a root). With the users service away a box goes by its own copy of the
+  log, signed by the service: for reading one day from the service's last
+  answer, for saving five minutes. It writes down when that was and how long
+  the log was, so a restart in between changes nothing; a copy that does not
+  go as far counts from its own signed time. A clock set back does not
+  lengthen it; one that stood still while the box was off (a dead battery and
+  no network time) does, by that long. A box with no copy, or
+  an older one, serves no member until the service answers. Besides, a box
   serves the owners its own sealed secrets list (the admin's, from before the
   users service: storage accounts no account of the log holds), and none it
   saw removed. Nothing else adds an owner: no Worker's word, no other box.

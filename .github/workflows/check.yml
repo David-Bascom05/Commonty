@@ -48,6 +48,10 @@ jobs:
         with:
           ref: ${{ inputs.rev }}
           persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           extra_nix_config: |

@@ -309,7 +309,7 @@ impl BoxConfig {
                         "a box reading the users service needs admin_keys, to check its log".into(),
                     ));
                 }
-                Ok(Some(crate::removed::UsersLog::new(url, owner, self.admin_keys.clone()).every(self.users_every)))
+                Ok(Some(crate::removed::UsersLog::new(url, owner, self.admin_keys.clone()).every(self.users_every).clock_kept_in(self.state().join("clock-seen"))))
             }
             _ => Err(Error::Refused(
                 "users and users_owner come together: the service and the fleet's key there".into(),
