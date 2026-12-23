@@ -1002,11 +1002,11 @@ impl Local {
                 cards.sort_by(|a, b| b.updated.cmp(&a.updated).then(a.name.cmp(&b.name)));
                 // once, from a fresh look with every box answering: every
                 // repository's record ordered (repo::migrate)
-                if fresh && crate::order::get(&c.owner()).is_some() && !Settings::read(&self.dir).migrated && repo::reached_all(c) {
+                if fresh && crate::order::get(&c.owner()).is_some() && !Settings::read(&self.dir)?.migrated && repo::reached_all(c) {
                     let f = Fresh::with(true, 0, crate::order::get(&c.owner()));
                     match repo::migrate(c, &f) {
                         Ok(()) => {
-                            let mut s = Settings::read(&self.dir);
+                            let mut s = Settings::read(&self.dir)?;
                             s.migrated = true;
                             let _ = s.write(&self.dir);
                         }
@@ -1022,7 +1022,7 @@ impl Local {
                 let card = self.mirror(c, &repo)?.0;
                 // a box that was away when it was pushed catches up now
                 if card.public {
-                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo), crate::order::get(&c.owner()));
+                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo)?, crate::order::get(&c.owner()));
                     match repo::repair_public(c, &repo, &fresh, &self.bare(&repo)) {
                         Ok(0) => {}
                         Ok(n) => eprintln!("git: {repo}: {n} files copied to boxes that were away"),
@@ -1030,7 +1030,7 @@ impl Local {
                     }
                 } else if let Some((_, m)) = repo::locate(c, &repo).0.filter(|(_, m)| !m.public) {
                     // a box that was away when it went private purges its public copy now
-                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo), crate::order::get(&c.owner()));
+                    let fresh = Fresh::with(repo::reached_all(c), Settings::seen(&self.dir, &repo)?, crate::order::get(&c.owner()));
                     if let Err(e) = repo::clean_public(c, &repo, &m, &fresh) {
                         eprintln!("git: {repo}: the public copy left on a box not purged: {e}");
                     }
@@ -1070,7 +1070,7 @@ impl Local {
                 to_json(ix.code(&q, page.unwrap_or(1), &opener))
             }
             Action::Describe { repo, description, topics, default_branch } => {
-                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::describe(c, &repo, description, topics, default_branch, &fresh)?;
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
@@ -1082,13 +1082,13 @@ impl Local {
                 to_json(open(&repo)?.paths(reference.as_deref(), &card.default_branch).map_err(view)?)
             }),
             Action::Create { repo, description, public } => {
-                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::create(c, &repo, &self.username, &description, public, &fresh)?;
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
             }
             Action::Rename { repo, to } => {
-                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::rename(c, &repo, &to, &fresh)?;
                 self.forget(&repo);
                 Settings::remember(&self.dir, &to, m.seq)?;
@@ -1306,7 +1306,7 @@ impl Local {
                 Ok(Value::Array(going))
             }
             Action::RunDelete { repo, run } => {
-                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 crate::ci::delete(c, &repo, &run, &fresh)?;
                 Ok(Value::Null)
             }
@@ -1346,7 +1346,7 @@ impl Local {
             }
             Action::Releases { repo } => to_json(crate::releases::list(c, &repo)?),
             Action::ReleaseNew { repo, tag, name, notes, prerelease } => {
-                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let keep = crate::releases::list(c, &repo)?.into_iter().find(|r| r.tag == tag).map(|r| r.assets).unwrap_or_default();
                 let r = crate::releases::publish(
                     c,
@@ -1357,7 +1357,7 @@ impl Local {
                 to_json(r)
             }
             Action::ReleaseDelete { repo, tag } => {
-                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 crate::releases::delete(c, &repo, &tag, &fresh)?;
                 Ok(Value::Null)
             }
@@ -1429,7 +1429,7 @@ impl Local {
                 Ok(serde_json::json!({ "definition": b.definition, "files": b.files.keys().collect::<Vec<_>>() }))
             }
             Action::PackageDelete { repo, kind, name, version } => {
-                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 crate::packages::delete(c, &repo, &kind, &name, &version, &fresh)?;
                 Ok(Value::Null)
             }
@@ -1440,7 +1440,7 @@ impl Local {
             }
             Action::Caches { repo } => to_json(crate::caches::list(c, &repo)?),
             Action::CacheDelete { repo, key } => {
-                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let n = crate::caches::delete(c, &repo, &|e| key.as_ref().is_none_or(|k| &e.key == k), &fresh)?;
                 Ok(serde_json::json!({ "deleted": n }))
             }
@@ -1449,7 +1449,7 @@ impl Local {
             Action::ActionUpdate { repo, uses, to } => to_json(crate::actions::take(c, self, &repo, &uses, &to)?),
             Action::ActionAdd { repo, uses } => to_json(crate::actions::add(c, self, &repo, &uses)?),
             Action::Visibility { repo, public } => {
-                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo));
+                let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 let m = repo::move_to(c, &repo, public, &fresh)?;
                 Settings::remember(&self.dir, &repo, m.seq)?;
                 to_json(self.mirror(c, &repo)?.0)
@@ -1509,7 +1509,7 @@ impl Local {
             return Err("only another member's public repository is forked".into());
         }
         let name = name.unwrap_or_else(|| original.name.clone());
-        let fresh = Fresh::sync(c, Settings::seen(&self.dir, &name));
+        let fresh = Fresh::sync(c, Settings::seen(&self.dir, &name)?);
         let from = crate::record::ForkOf { owner: owner_key, username: owner.to_string(), repo: original.name.clone() };
         let m = repo::create_fork(c, &name, &self.username, &original.description, &original.default_branch, from, &fresh)?;
         Settings::remember(&self.dir, &name, m.seq)?;
@@ -1576,7 +1576,7 @@ impl Local {
         if from.is_some() && listed.contains_key(&dst) {
             return Err(format!("{name} is there already"));
         }
-        let fresh = Fresh::sync(c, Settings::seen(&self.dir, repo));
+        let fresh = Fresh::sync(c, Settings::seen(&self.dir, repo)?);
         let git = Git::at(&self.bare(repo));
         let updates = [repo::Update { src, dst: dst.clone(), force: false }];
         // the person asked for it in the app's own window
