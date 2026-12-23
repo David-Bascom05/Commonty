@@ -243,8 +243,13 @@ class AppPlan(unittest.TestCase):
 
     def test_the_queue_runs_what_the_change_needs(self):
         self.assertEqual(self.outputs(), {"run_linux": "true", "run_walk": "true", "run_platforms": "true",
-                                          "run_android": "true", "run_bundle": "true"})
+                                          "run_android": "true", "run_bundle": "true", "run_lint": "true"})
         self.assertEqual(self.outputs(PACKAGING="false")["run_bundle"], "false")
+        # Windows' lint runs where Windows' tests do, and not where main only
+        # builds a proven tree for its cache
+        self.assertEqual(self.outputs(PLATFORMS="false")["run_lint"], "false")
+        self.assertEqual(self.outputs(PLATFORMS_PROVEN="true")["run_lint"], "false")
+        self.assertEqual(self.outputs(OFF_MAIN="false", MAIN="true", PLATFORMS_PROVEN="true")["run_lint"], "false")
         self.assertEqual(self.outputs(PLATFORMS="false")["run_platforms"], "false")
 
     def test_a_proven_tree_skips_its_jobs_off_main(self):
