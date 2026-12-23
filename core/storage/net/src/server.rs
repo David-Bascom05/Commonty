@@ -557,7 +557,7 @@ impl PieceServer {
         let a = self.answer_now(req);
         if a.status == Status::Ok && matches!(req.op, Op::Put | Op::Delete) {
             if let Some(feed) = self.feed.get() {
-                feed.stored(&req.name, &req.body);
+                feed.stored_by(&req.name, &req.body, &req.from);
                 // a newer chain: every follower looked at again at once
                 if owner_parts(&req.name).is_some_and(|(_, inner)| inner == ACCOUNT) {
                     feed.recheck();

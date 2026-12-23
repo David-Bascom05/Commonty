@@ -43,6 +43,8 @@ const TMDB_MS: u64 = 1500;
 static TV: AtomicBool = AtomicBool::new(false);
 // the film unreadable to ffmpeg: its conversion dies before a picture
 static CONVERT_DIES: AtomicBool = AtomicBool::new(false);
+// entries a refresh says it could not read
+static UNREAD: AtomicU64 = AtomicU64::new(0);
 // a conversion's answer held back until a step lets it go
 static CONVERT_HOLD: AtomicBool = AtomicBool::new(false);
 // a conversion's pieces as they come from a box over a home's Wi-Fi: each
@@ -57,6 +59,7 @@ static SOUND: Mutex<(u8, bool)> = Mutex::new((100, false));
 pub fn set(v: &Value) {
     if let Some(on) = v["moviesEmpty"].as_bool() { EMPTY.store(on, Ordering::SeqCst); }
     if let Some(ms) = v["moviesOpenMs"].as_u64() { OPEN_MS.store(ms, Ordering::SeqCst); }
+    if let Some(n) = v["moviesUnread"].as_u64() { UNREAD.store(n, Ordering::SeqCst); }
     if let Some(on) = v["moviesOpenFails"].as_bool() { OPEN_FAILS.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tmdbDown"].as_bool() { TMDB_DOWN.store(on, Ordering::SeqCst); }
     if let Some(on) = v["tv"].as_bool() { TV.store(on, Ordering::SeqCst); }
@@ -175,7 +178,9 @@ pub fn movies(action: &Value) -> Result<Value, String> {
         "open" | "refresh" => {
             std::thread::sleep(std::time::Duration::from_millis(OPEN_MS.load(Ordering::SeqCst)));
             if OPEN_FAILS.load(Ordering::SeqCst) { return Err("locked".into()); }
-            Ok(if EMPTY.load(Ordering::SeqCst) { empty() } else { library() })
+            let mut l = if EMPTY.load(Ordering::SeqCst) { empty() } else { library() };
+            l["unread"] = json!(UNREAD.load(Ordering::SeqCst));
+            Ok(l)
         }
         // TMDB away: slow, then refused
         "lookup" if TMDB_DOWN.load(Ordering::SeqCst) => {

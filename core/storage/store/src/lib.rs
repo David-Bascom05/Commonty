@@ -8,6 +8,7 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_mut, unreachable_code))]
 
 pub mod account;
+pub mod adding;
 pub mod boxes;
 pub mod catalog;
 pub mod cli;
@@ -20,6 +21,7 @@ pub mod homes;
 pub mod inbox;
 pub mod keys;
 pub mod locate;
+pub mod merged;
 pub mod mine;
 pub mod piece;
 pub mod pipeline;
@@ -42,6 +44,7 @@ pub mod stripe;
 pub mod time_evidence;
 
 pub use client::Client;
+pub use commonty_storage_core::index::{Version, VersionId};
 
 #[derive(Debug)]
 pub enum Error {
@@ -57,6 +60,9 @@ pub enum Error {
     BoxesAway { asked: usize },
     NotFound(String),
     NotUploaded(String),
+    /// a file saved on another device whose contents cannot be read yet,
+    /// with no earlier version to give (arrival.rs)
+    OnItsWay(String),
     Refused(String),
 }
 
@@ -79,6 +85,7 @@ impl std::fmt::Display for Error {
             Error::NotUploaded(p) => {
                 write!(f, "{p} is saved on another device and not uploaded yet")
             }
+            Error::OnItsWay(p) => write!(f, "{p} is still on its way from another device"),
             Error::Refused(why) => write!(f, "{why}"),
         }
     }
@@ -114,3 +121,4 @@ pub fn note_change(path: &std::path::Path) {
 pub mod reference_index;
 
 pub mod outbox;
+pub mod writes;

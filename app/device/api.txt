@@ -23,6 +23,7 @@ crate: pub mod played
 crate: pub mod privnet
 crate: pub mod reads
 crate: pub mod recent
+crate: pub mod send
 crate: pub mod shared
 crate: pub mod signin
 crate::account: #[cfg(all(any(test, feature = "testing"), unix))] impl Device
@@ -32,6 +33,7 @@ crate::account: impl Device :: pub fn admin(&self, a: &Admin) -> Result<serde_js
 crate::account: impl Device :: pub fn ask_again(&self, p: &Option<Zeroizing<String>>) -> Result<(), String>
 crate::account: impl Device :: pub fn bound(&self) -> Option<Bound>
 crate::account: impl Device :: pub fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String>
+crate::account: impl Device :: pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool
 crate::account: impl Device :: pub fn contest_after_sync(&self)
 crate::account: impl Device :: pub fn fresh_state(&self) -> Result<State, String>
 crate::account: impl Device :: pub fn keep_device_public(&self, key: &Key)
@@ -51,6 +53,7 @@ crate::account: impl Device :: pub fn send_users_pending(&self)
 crate::account: impl Device :: pub fn sign_in(&self, way: &SignIn) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_add_box(&self, path: &Path) -> Result<(), String>
 crate::account: impl Device :: pub fn test_box_fetch(&self, dir: &Path) -> usize
+crate::account: impl Device :: pub fn test_box_fetch_as(&self, dir: &Path, box_key: Box<dyn KeySigner>) -> Result<usize, String>
 crate::account: impl Device :: pub fn test_boxes(&self) -> Vec<BoxRec>
 crate::account: impl Device :: pub fn test_device_key(&self) -> String
 crate::account: impl Device :: pub fn test_invite(&self, email: Option<&str>) -> String
@@ -59,6 +62,7 @@ crate::account: impl Device :: pub fn test_publish_mail_key(&self, gen: u64, key
 crate::account: impl Device :: pub fn test_sign_up(&self, pin: Option<Zeroizing<String>>) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_storage_root(&self) -> Key
 crate::account: impl Device :: pub fn users(&self) -> Result<Arc<Users>, String>
+crate::account: impl Device :: pub fn users_answered(&self) -> u64
 crate::account: impl Device :: pub fn ways(&self) -> Vec<String>
 crate::account: impl Device :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::account: impl Device :: pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
@@ -67,8 +71,14 @@ crate::account: pub const RECOVERY_CHECK_DAYS: u64
 crate::account: pub const USERS_LOG_FILE: &str
 crate::account: pub enum Pending
 crate::account: pub enum Pending :: Hold { secret: Zeroizing<[u8; 16]>, name: String, until: u64, root: Option<Box<(Keys, Vec<u8>)>>, guest: bool}
-crate::account: pub enum Pending :: Joining { name: String, code: String}
+crate::account: pub enum Pending :: Joining(Box<add::Waiting>)
 crate::account: pub enum Pending :: None
+crate::account: pub use add::Offering
+crate::account::add: impl Device
+crate::account::add: impl Offering
+crate::account::add: impl Waiting
+crate::account::add: pub struct Offering
+crate::account::add: pub struct Waiting
 crate::accountkey: impl Device
 crate::accountkey: impl Device :: pub fn account_key(&self) -> Result<Key, String>
 crate::accountkey: impl Device :: pub fn publish_mail_key(&self, c: &Client)
@@ -80,11 +90,13 @@ crate::android: pub fn fcm_token(config: &str) -> Option<String>
 crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
+crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
 crate::android: pub fn notify_mail(count: usize)
 crate::android: pub fn notify_read() -> Value
 crate::android: pub fn offer_update(apk: &std::path::Path) -> Result<(), String>
+crate::android: pub fn opened_link() -> Option<String>
 crate::android: pub fn phone_locked() -> bool
 crate::android: pub fn pick_files(most: usize) -> Result<Vec<(String, Vec<u8>)>, String>
 crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
@@ -105,6 +117,7 @@ crate::boxes: impl Device :: pub fn my_boxes(&self) -> Result<Vec<BoxView>, Stri
 crate::boxes: impl Device :: pub fn remove_box(&self, id: &str) -> Result<(), String>
 crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String>
 crate::boxes: impl Device :: pub fn storage_usage(&self) -> Result<Usage, String>
+crate::boxes: pub fn seen(c: &Client) -> Vec<BoxSeen>
 crate::boxes: pub fn settle(c: &mut Client)
 crate::control: #[derive(Serialize)] pub struct AdminBox
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub key: String
@@ -201,8 +214,6 @@ crate::device: impl Device :: pub fn try_now(&self) -> (bool, bool)
 crate::device: impl Device :: pub fn unlock_now(&self, pin: Option<&str>, standing: &dyn Fn(Arc<dyn DeviceKey>) -> Result<(), String>) -> Result<(), String>
 crate::device: impl Device :: pub fn unlocked_here(&self) -> Result<(), String>
 crate::device: impl Device :: pub fn unlocked_now(&self) -> Result<(), String>
-crate::device: impl Device :: pub fn upload_loop(&self)
-crate::device: impl Device :: pub fn uploading() -> bool
 crate::device: impl Device :: pub fn view(&self, name: &str) -> Result<View, String>
 crate::device: impl Device :: pub fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T>
@@ -232,6 +243,7 @@ crate::device: pub struct Device :: pub in_front: std::sync::atomic::AtomicBool
 crate::device: pub struct Device :: pub key_gone: std::sync::atomic::AtomicBool
 crate::device: pub struct Device :: pub locking: std::sync::atomic::AtomicUsize
 crate::device: pub struct Device :: pub net: Net
+crate::device: pub struct Device :: pub offering: Mutex<Option<crate::account::Offering>>
 crate::device: pub struct Device :: pub online: crate::online::Online
 crate::device: pub struct Device :: pub passkey: Option<Box<dyn Authenticator>>
 crate::device: pub struct Device :: pub passkey_ok: std::sync::OnceLock<bool>
@@ -240,6 +252,7 @@ crate::device: pub struct Device :: pub privnet: crate::privnet::Privnet
 crate::device: pub struct Device :: pub replacing: Mutex<Option<Replacing>>
 crate::device: pub struct Device :: pub security: Option<Box<dyn Authenticator>>
 crate::device: pub struct Device :: pub seen: Mutex<Option<State>>
+crate::device: pub struct Device :: pub sender: crate::send::Sender
 crate::device: pub struct Device :: pub set_up_seen: std::sync::atomic::AtomicBool
 crate::device: pub struct Device :: pub store: Box<dyn KeyStore>
 crate::device: pub struct Device :: pub users: Mutex<Option<Arc<Users>>>
@@ -298,36 +311,47 @@ crate::gitlocal: pub fn site() -> String
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
+crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen
+crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub at: u64
+crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub key: [u8; 32]
+crate::hooks: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct BoxSeen :: pub removed: bool
 crate::hooks: pub fn after_unlock(device: &Device)
 crate::hooks: pub fn boxes_changed()
+crate::hooks: pub fn boxes_known(device: &Device, boxes: &[BoxSeen])
+crate::hooks: pub fn client_synced(device: &Device, client: &Client)
 crate::hooks: pub fn forget(device: &Device)
 crate::hooks: pub fn forget_keys(dir: &Path)
 crate::hooks: pub fn held_except(device: &Device, except: &[&str]) -> u64
 crate::hooks: pub fn keep_keys(dir: &Path, client: &Client, epoch: u64)
+crate::hooks: pub fn records_changed(device: &Device)
 crate::hooks: pub fn register(name: &'static str, service: &'static dyn Service)
 crate::hooks: pub fn revoked()
 crate::hooks: pub fn services() -> Vec<(&'static str, &'static dyn Service)>
 crate::hooks: pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String>
 crate::hooks: pub fn stop()
 crate::hooks: pub fn stopping() -> bool
-crate::hooks: pub fn synced(device: &Device, client: &Client)
+crate::hooks: pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub fn take_staged(client: &mut Client)
 crate::hooks: pub fn update_ready() -> Option<String>
 crate::hooks: pub fn users_ready(device: &Device)
 crate::hooks: pub trait Service: Sync + Send
 crate::hooks: pub trait Service: Sync + Send :: fn after_unlock(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn boxes_changed(&self)
+crate::hooks: pub trait Service: Sync + Send :: fn boxes_known(&self, _device: &Device, _boxes: &[BoxSeen])
+crate::hooks: pub trait Service: Sync + Send :: fn client_synced(&self, _device: &Device, _client: &Client)
 crate::hooks: pub trait Service: Sync + Send :: fn forget(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn forget_keys(&self, _dir: &Path)
 crate::hooks: pub trait Service: Sync + Send :: fn held(&self, _device: &Device) -> u64
 crate::hooks: pub trait Service: Sync + Send :: fn keep_keys(&self, _dir: &Path, _client: &Client, _epoch: u64)
+crate::hooks: pub trait Service: Sync + Send :: fn records_changed(&self, _device: &Device)
 crate::hooks: pub trait Service: Sync + Send :: fn revoked(&self)
 crate::hooks: pub trait Service: Sync + Send :: fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>>
-crate::hooks: pub trait Service: Sync + Send :: fn synced(&self, _device: &Device, _client: &Client)
+crate::hooks: pub trait Service: Sync + Send :: fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>)
 crate::hooks: pub trait Service: Sync + Send :: fn take_staged(&self, _client: &mut Client)
 crate::hooks: pub trait Service: Sync + Send :: fn update_ready(&self) -> Option<String>
 crate::hooks: pub trait Service: Sync + Send :: fn users_ready(&self, _device: &Device)
 crate::net: #[derive(Default)] pub struct Net
+crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
 crate::net: impl Net
 crate::net: impl Net :: pub fn answering(&self, place: u64) -> bool
 crate::net: impl Net :: pub fn answering_any(&self) -> bool
@@ -343,6 +367,7 @@ crate::net: impl Net :: pub fn reset(&self)
 crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
 crate::net: impl Net :: pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64)
 crate::net: impl Net :: pub fn stop_transport(&self, epoch: u64)
+crate::net: impl Net :: pub fn tell(&self, c: &Client) -> bool
 crate::net: impl PieceStore for Reach
 crate::net: impl Reach
 crate::net: impl Reach :: pub fn is_away(&self) -> bool
@@ -462,6 +487,17 @@ crate::recent: pub fn default_mb(device: &Device) -> u64
 crate::recent: pub fn others(device: &Device, name: &str) -> u64
 crate::recent: pub fn share(device: &Device, name: &str) -> u64
 crate::recent: pub fn used(device: &Device) -> u64
+crate::send: #[derive(Default)] pub struct Sender
+crate::send: #[derive(Default)] pub struct Sender :: pub retry_ms: AtomicU64
+crate::send: impl Device
+crate::send: impl Device :: pub fn send_before_close(&self, most: Duration) -> bool
+crate::send: impl Device :: pub fn send_now(&self, most: Duration) -> Result<(), String>
+crate::send: impl Device :: pub fn upload_loop(&self)
+crate::send: impl Device :: pub fn uploading(&self) -> bool
+crate::send: impl Drop for Off<'_>
+crate::send: impl Sender
+crate::send: impl Sender :: pub fn status(&self) -> Uploads
+crate::send: pub const BEFORE_CLOSE: Duration
 crate::shared: impl Device
 crate::shared: impl Device :: pub fn queue_shared_file(&self, record:&str, name:&str, bytes:&[u8]) -> Result<(), String>
 crate::shared: impl Device :: pub fn shared_choices(&self, record: &str) -> Result<Vec<serde_json::Value>, String>
@@ -495,6 +531,7 @@ crate::signin: impl Speaker for Speak<'_>
 crate::signin: pub const BOUND: &str
 crate::signin: pub const DEFAULT_URL: &str
 crate::signin: pub const FLEET: &str
+crate::signin: pub fn device_kind() -> commonty_storage::adding::Kind
 crate::signin: pub fn device_name() -> String
 crate::signin: pub fn owner_key(cfg: &Config) -> Result<Key, String>
 crate::signin: pub fn qr(code: &str) -> Vec<String>
@@ -522,6 +559,7 @@ crate::signin: pub use commonty_accounts::Users
 crate::testing: impl Authenticator for Plugged
 crate::testing: impl World
 crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
+crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
 crate::testing: pub const PIN: &str
 crate::testing: pub fn cli() -> PathBuf
 crate::testing: pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String

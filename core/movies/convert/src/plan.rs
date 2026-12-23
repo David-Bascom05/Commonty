@@ -101,7 +101,10 @@ pub fn args_copying(input: &str, container: &str, enc: Encoder, t: Target, from:
     }
     let mut a: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-nostdin".into()];
     if enc == Encoder::Vaapi { a.extend(["-vaapi_device".into(), "/dev/dri/renderD128".into()]); }
-    a.extend(["-protocol_whitelist".into(), "http,tcp".into(), "-f".into(), demux.into()]);
+    a.extend(["-protocol_whitelist".into(), "http,tcp".into()]);
+    // the connection kept open: without it ffmpeg (8.1) loses a film's last
+    // frames after it seeks to the index at the end and back
+    a.extend(["-multiple_requests".into(), "1".into(), "-f".into(), demux.into()]);
     // a seek before the input: from the keyframe before, fast. A picture
     // subtitle burned in is read from a little before, so one already on
     // screen at the seek point is there at once; the rest is cut after
@@ -154,7 +157,7 @@ fn copy_args(input: &str, container: &str, from: f64, audio: Option<u32>, copy: 
     if !input.starts_with("http://127.0.0.1:") && !input.starts_with("http://[::1]:") {
         return Err("ffmpeg reads only from this device's session".into());
     }
-    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-f", demux].map(String::from).to_vec();
+    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "http,tcp", "-multiple_requests", "1", "-f", demux].map(String::from).to_vec();
     if from > 0.0 { a.extend(["-ss".into(), format!("{from:.3}")]); }
     a.extend(["-copyts".into(), "-i".into(), input.into()]);
     a.extend(["-map".into(), "0:v:0".into(), "-map".into(), format!("0:a:{}?", audio.unwrap_or(0)), "-c:v".into(), "copy".into()]);

@@ -38,13 +38,13 @@ fn a_query_decodes_or_is_refused() {
 
 #[test]
 fn an_answer_keeps_its_head_whole() {
-    let resp = Response::text(200, "text/plain", "hi").with("x-bad", "a\r\nset-cookie: x").with("x-ok", "1");
+    let resp = Response::text(200, "text/plain", "hi").with("x-bad", "a\r\nx-injected: x").with("x-ok", "1");
     let mut out = Vec::new();
     write(&mut out, &resp, true).unwrap();
     let text = String::from_utf8(out).unwrap();
     let (head, body) = text.split_once("\r\n\r\n").unwrap();
     assert!(head.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert!(!head.contains("set-cookie") && head.contains("x-ok: 1"));
+    assert!(!head.contains("x-injected") && head.contains("x-ok: 1"));
     for h in ["content-length: 2", "cache-control: no-store", "x-content-type-options: nosniff", "referrer-policy: no-referrer", "connection: close"] {
         assert!(head.contains(h), "{h}");
     }

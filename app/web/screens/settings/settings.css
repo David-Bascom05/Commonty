@@ -86,3 +86,15 @@
 .kept-list .empty { padding: 18px 20px; color: var(--ink-3); }
 .row-ask { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .row-ask .ask { font-size: 14px; color: var(--ink-2); }
+
+/* Add a device: the code for the new one, then who is asking */
+.adding, .adding .show-code, .adding .asking { display: flex; flex-direction: column; gap: 16px; }
+.adding .show-code { align-items: center; text-align: center; }
+.adding .show-code p { margin: 0; }
+.adding canvas { width: 220px; height: 220px; image-rendering: pixelated; }
+.adding code { font: 600 24px var(--mono); color: var(--navy); user-select: all; }
+.adding .hint { font-size: 13px; color: var(--ink-4); }
+.adding .who { margin: 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.adding .check-number { font: 600 44px var(--mono); letter-spacing: 0.08em; color: var(--navy); text-align: center; white-space: nowrap; }
+.adding .two { display: flex; gap: 10px; }
+.adding .two > * { flex: 1; }

@@ -104,19 +104,19 @@ export function rates() {
     reportTick: minutes(source('os/base/alerts/default.nix').match(/OnUnitActiveSec = "(\d+min)";/)?.[1] ?? '0min'),
     heartbeat: constant('os/base/alerts/default.nix', /commonty-report-tick = unit (\d+);/, 'the report heartbeat'),
     mailEvery: constant('os/services/mail/default.nix', /every = lib\.mkOption \{\s*type = [^;]+;\s*default = (\d+);/, 'the mail box fallback round'),
-    appOnline: constant('app/tauri/src/online.rs', /const EVERY: u64 = (\d+) \* 60;/, 'the app\'s online check') * 60,
+    appOnline: constant('app/device/src/online.rs', /const EVERY: u64 = (\d+) \* 60;/, 'the app\'s online check') * 60,
     appSync: constant('app/core/src/sync.rs', /pub const SYNC_EVERY: u64 = (\d+);/, 'the app sync'),
     appScan: Math.max(
       constant('app/core/src/sync.rs', /pub const SYNC_EVERY: u64 = (\d+);/, 'the app sync'),
-      constant('app/tauri/src/control.rs', /const SCAN_EVERY: u64 = (\d+) \* 60;/, 'the CI scan') * 60,
+      constant('app/device/src/control.rs', /const SCAN_EVERY: u64 = (\d+) \* 60;/, 'the CI scan') * 60,
     ),
     // following a box, the clock's sync (and the CI scan with it) is hourly
     appScanFollowing: Math.max(
       constant('app/core/src/sync.rs', /pub const SAFETY_EVERY: u64 = (\d+);/, 'the feed\'s safety sync'),
-      constant('app/tauri/src/control.rs', /const SCAN_EVERY: u64 = (\d+) \* 60;/, 'the CI scan') * 60,
+      constant('app/device/src/control.rs', /const SCAN_EVERY: u64 = (\d+) \* 60;/, 'the CI scan') * 60,
     ),
     wakeEvery: constant('workers/storage/worker.js', /^export const WAKE_EVERY = (\d+);/m, 'the feed\'s wake floor'),
-    appLearn: constant('app/tauri/src/net.rs', /const LEARN_EVERY: Duration = Duration::from_secs\((\d+) \* 60\);/, 'the app\'s fleet boxes list') * 60,
+    appLearn: constant('app/device/src/net.rs', /const LEARN_EVERY: Duration = Duration::from_secs\((\d+) \* 60\);/, 'the app\'s fleet boxes list') * 60,
     storagePolicy: constant('workers/storage/worker.js', /^const POLICY_EVERY = (\d+);/m, 'the storage policy read'),
     storageRoots: constant('workers/storage/worker.js', /^const ROOTS_EVERY = (\d+);/m, 'the storage roots read'),
     // SQLite rows the controller writes per operation, measured on its

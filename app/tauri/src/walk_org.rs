@@ -82,7 +82,7 @@ fn made() -> World {
             name(TOM, "tom", true),
             name(MIRA, "mira", true),
             name([0xa1; 32], "acme", false),
-            name([0xa2; 32], "bascoms", false),
+            name([0xa2; 32], "ourfamily", false),
             name([0xa3; 32], "studio", false),
         ],
         made: 0,
@@ -182,7 +182,7 @@ pub(crate) fn org(action: Value, needs_pin: bool) -> Result<Value, String> {
 #[cfg(not(target_os = "android"))]
 pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgList", "__w.menu('Settings'); setTimeout(() => __w.click('c-sidebar button', 'Organisations'), 400)",
-     "=[...document.querySelectorAll('.org-list c-row .title .text')].map((t) => t.textContent).join() === 'Family,acme,studio' && document.querySelectorAll('.org-list h2').length === 2"),
+     "=[...document.querySelectorAll('.org-list c-row .title .text')].map((t) => t.textContent).join() === 'ourfamily,acme,studio' && document.querySelectorAll('.org-list h2').length === 2"),
     ("OrgAcme", "[...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'acme').querySelector('.act').click()",
      "=document.querySelectorAll('.org-tab .sect')[0]?.querySelectorAll('c-row').length === 4 && document.querySelectorAll('.org-tab c-choice').length === 2"),
     ("OrgPerson", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'ravi').querySelector('.act').click()",
@@ -206,10 +206,13 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("OrgTeamDropped", "__w.type('.org-tab c-row #again input', '123456'); document.querySelector('.org-tab c-row .act.danger').click()",
      "=document.querySelector('.org-tab') && ![...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'Web')"),
     ("OrgShared", "__w.click('.org-tab c-choice .opt', 'Shared')", "=document.querySelector('.org-tab c-choice .opt.on')?.textContent.startsWith('Shared')"),
-    ("OrgFamily", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Family').querySelector('.act').click(), 400)",
+    ("OrgFamily", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'ourfamily').querySelector('.act').click(), 400)",
      "=document.querySelector('.org-mark.family') && [...document.querySelectorAll('.org-tab c-row .title .text')].some((t) => t.textContent === 'Shared')"),
     ("OrgFamilyChange", "[...document.querySelectorAll('.org-tab c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'Shared').querySelector('.act').click()", ".org-pair c-choice"),
-    ("OrgGrantsOnly", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'studio').querySelector('.act').click(), 400)",
+    // a person new to the family starts as a member of everything
+    ("OrgFamilyAdd", "__w.click('c-button button', 'Add a person')",
+     "=[...document.querySelectorAll('.org-flow .org-set .opt.on')].filter((o) => !o.closest('c-choice').hidden).map((o) => o.querySelector('input').value).join() === 'everything,member'"),
+    ("OrgGrantsOnly", "__w.click('.org-flow .back-link'); setTimeout(() => __w.click('.org-tab .back-link', 'Organisations'), 300); setTimeout(() => [...document.querySelectorAll('.org-list c-row')].find((r) => r.querySelector('.title .text')?.textContent === 'studio').querySelector('.act').click(), 700)",
      "=document.querySelector('.org-tab h2')?.textContent === 'Your access' && !document.querySelector('.org-tab c-choice') && document.querySelectorAll('.org-tab c-row').length === 2"),
     ("OrgFound", "__w.click('.org-tab .back-link', 'Organisations'); setTimeout(() => [...document.querySelectorAll('.org-list .sect')].find((x) => x.querySelector('h2').textContent === 'Organisations').querySelector('c-button button').click(), 400)", "=document.querySelector('.org-flow h1')?.textContent === 'New organisation' && document.querySelector('c-field#org-name')"),
     ("OrgFounded", "__w.type('#org-name input', 'garden-club'); __w.click('.org-flow c-button button', 'Create')",
@@ -226,7 +229,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
     ("SpaceGit", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)",
      "=document.querySelector('.git-home .main-col .empty')?.textContent === 'No repositories yet' && Boolean(document.querySelector('.git-home .head a.gbtn'))"),
     ("SpaceSearch", "__w.click('c-header .home'); setTimeout(() => { __w.type('.big-search input', 'lake'); document.querySelector('.big-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); }, 300)",
-     "=[...document.querySelectorAll('.results c-tabs button')].map((b) => b.textContent).join().startsWith('Everywhere,david,Family,acme,studio') && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Files' && document.querySelector('.results .hit .space-of')?.textContent === 'david'"),
+     "=[...document.querySelectorAll('.results c-tabs button')].map((b) => b.textContent).join().startsWith('Everywhere,david,ourfamily,acme,studio') && [...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Mail,Files' && document.querySelector('.results .hit .space-of')?.textContent === 'david'"),
     ("SpaceFilter", "__w.click('.results c-tabs button', 'acme')",
      "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files,Git' && [...document.querySelectorAll('.results .empty')].every((e) => e.textContent === 'Nothing found')"),
     ("SpaceGitOnly", "import('./space.js').then((m) => m.pickSpace('b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3')).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Git'"),
@@ -257,7 +260,7 @@ mod tests {
     fn the_walks_organisations() {
         let l = org(json!({ "do": "list" }), false).unwrap();
         let titles: Vec<_> = l.as_array().unwrap().iter().map(|o| o["title"].as_str().unwrap().to_string()).collect();
-        assert_eq!(titles, ["acme", "Family", "studio"]);
+        assert_eq!(titles, ["acme", "ourfamily", "studio"]);
         assert_eq!(l[2]["grantsOnly"], true);
         assert_eq!(l[2]["sections"], json!(["git"]));
         let acme = hex::encode([0xb1; 32]);

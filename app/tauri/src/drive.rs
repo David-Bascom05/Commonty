@@ -302,7 +302,7 @@ impl commonty_app_device::hooks::Service for Hooks {
     fn held(&self, device: &Device) -> u64 {
         recent_held(device)
     }
-    fn synced(&self, device: &Device, client: &commonty_storage::client::Client) {
+    fn client_synced(&self, device: &Device, client: &commonty_storage::client::Client) {
         synced(device, client);
     }
     fn take_staged(&self, client: &mut commonty_storage::client::Client) {

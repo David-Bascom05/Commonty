@@ -226,6 +226,25 @@ function say(page, note, retry = null) {
   show(page, page.__l);
 }
 
+// storage's copy behind the one drawn. An entry that does not come is left
+// out, said, and asked for again by itself, less often each time
+function refreshed(page, again, tries) {
+  const space = libSpace;
+  ask({ do: "refresh" }).then((n) => {
+    if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
+    if (n.unread) {
+      say(page, `${n.unread === 1 ? "One entry" : `${n.unread} entries`} could not be read yet. The rest of the library is up to date.`, again);
+      if (tries < 5) setTimeout(() => { if (page.isConnected && libSpace === space) refreshed(page, again, tries + 1); }, 5000 * 2 ** tries);
+    } else if (tries) {
+      say(page, "");
+    }
+    if (!tries) ask({ do: "lookup" }).catch(() => {});
+  }, (e) => {
+    console.error(e);
+    say(page, "Showing what is on this device. The library could not be refreshed just now.", again);
+  });
+}
+
 // this device's copy, then storage's behind it, then TMDB; nothing asked
 // holds the page up, and a call that fails or takes long says so quietly
 function load(page, here) {
@@ -243,10 +262,7 @@ function load(page, here) {
     show(page, l);
     // an upload under way since the page was last open
     ask({ do: "importState" }).then((s) => { if (s.running) followAdding(); }, () => {});
-    ask({ do: "refresh" }).then((n) => {
-      if (JSON.stringify(n) !== JSON.stringify(lib)) { lib = n; if (page.isConnected) show(page, n); }
-      ask({ do: "lookup" }).catch(() => {});
-    }, () => say(page, "Showing what is on this device: storage did not answer.", again));
+    refreshed(page, again, 0);
   }, (e) => {
     opened = true;
     clearTimeout(slow);
@@ -877,6 +893,10 @@ function convertedStream(video, source, v, from, cannot, burnIn = null) {
       if (source.readyState === "open") sb.abort();
       if (sb.buffered.length) { sb.remove(0, Infinity); await idle(); }
       if (stopped || g !== gen) return;
+      // moved after the answer and before the clearing was done: the place
+      // still counted as here, so nothing asked for it, and it is gone now
+      const moved = video.currentTime;
+      if (!(moved >= at - 0.01 && moved - at < 10)) { trace("moved", mine, at.toFixed(1), moved.toFixed(1), "cleared"); begin(moved); return; }
     }
     // a rewrapped file keeps its own times; a converted one starts at 0
     sb.timestampOffset = r.offset ?? at;

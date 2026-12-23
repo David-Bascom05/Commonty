@@ -418,7 +418,7 @@ export const photos = {
     scroller.append(sizer);
     const title = { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view];
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
-      try { const r = await invoke("photos", { action: { do: "add" } }); forgetMonths(); toast(`${r.filter((x) => x.id).length} added`); go("photos", { view }); } catch (e) { fail(e); }
+      try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(`${r.filter((x) => x.id).length} added`); go("photos", { view }); } catch (e) { fail(e); }
     } });
     const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", onclick: async () => {
       try { await invoke("photos", { action: { do: "emptyTrash" } }); forgetMonths(); go("photos", { view }); } catch (e) { fail(e); }
@@ -678,6 +678,23 @@ export const photos = {
       });
     };
     open();
+    // another device's photos: read again and drawn in place, where the grid
+    // was scrolled to
+    photos.changed = (services) => {
+      if (!services.includes("photos") || left) return;
+      forgetMonths();
+      const top = scroller.scrollTop;
+      again = setTimeout(() => {
+        invoke("photos", { action: { do: "open", view, dpr: devicePixelRatio } }).then((o) => {
+          if (left) return;
+          opens.set(view, o);
+          shown = "";
+          show(o);
+          scroller.scrollTop = top;
+          drawSoon();
+        }, (e) => console.info("photos: read again", e));
+      }, 0);
+    };
     // an import under way: its progress in the head, and the grid read
     // again as photos arrive
     let watching = 0;

@@ -4,6 +4,7 @@
 # $FAKE_STATE, branches in the bare repository $FAKE_ORIGIN. Called as gh
 # (`gh api ...`) by .github/queue.py, and with a command of its own by the
 # test, which plays the people and the runners.
+import datetime
 import json
 import os
 import subprocess
@@ -181,15 +182,31 @@ def api(s, method, path, body):
         return 200, {"workflow_runs": runs}
     if rest[:2] == ["actions", "runs"] and len(rest) == 3:
         return 200, s["runs"][int(rest[2]) - 1]
-    if rest[:2] == ["actions", "artifacts"]:
-        return 200, {"artifacts": [{"name": a["name"], "expired": False, "workflow_run": {"id": a["run"]}}
-                                   for a in s["artifacts"] if a["name"] == q.get("name")]}
+    if rest[:2] == ["actions", "workflows"] and rest[3:] == ["runs"]:
+        runs = [r for r in s["runs"] if r["path"] == f".github/workflows/{rest[2]}"
+                and q.get("status", r["conclusion"]) == r["conclusion"]]
+        return 200, {"workflow_runs": list(reversed(runs))}
     if rest[:2] == ["git", "commits"]:
         return 200, {"sha": rest[2], "tree": {"sha": git("rev-parse", f"{rest[2]}^{{tree}}").stdout.strip()}}
-    if rest[:2] == ["actions", "runs"] and rest[3] == "cancel":
+    if rest[:2] == ["actions", "runs"] and len(rest) == 6 and rest[3] == "attempts" and rest[5] == "jobs":
+        return 200, {"jobs": s["runs"][int(rest[2]) - 1]["attempts"].get(rest[4], [])}
+    if rest[:2] == ["actions", "runs"] and rest[3] == "rerun-failed-jobs" and method == "POST":
+        r = s["runs"][int(rest[2]) - 1]
+        if r["status"] != "completed" or r["conclusion"] == "success":
+            return 403, {"message": "This workflow run cannot be rerun"}
+        r.update(status="queued", conclusion=None, run_attempt=r["run_attempt"] + 1,
+                 triggering_actor={"login": s.get("token_actor", "github-actions[bot]")})
+        s["log"].append(f"rerun {os.path.basename(r['path'])} run {r['id']} attempt {r['run_attempt']}")
+        return 201, {}
+    if rest[:2] == ["actions", "runs"] and rest[3] in ("cancel", "force-cancel"):
         r = s["runs"][int(rest[2]) - 1]
         if r["status"] != "completed":
-            r.update(status="completed", conclusion="cancelled")
+            # slow_cancel: the run ends only at the runners' next turn (ci)
+            if s.get("slow_cancel") and rest[3] == "cancel":
+                r["status"] = "stopping"
+            else:
+                r.update(status="completed", conclusion="cancelled")
+            s["log"].append(f"{rest[3]} run {r['id']}")
         return 202, {}
     if rest[0] == "commits" and rest[2] == "check-runs":
         cs = [dict(c, app={"slug": c["app"]}) for c in s["checks"] if c["head_sha"] == rest[1]
@@ -217,10 +234,15 @@ def api(s, method, path, body):
     return 404, {"message": f"fake: no {method} {path}"}
 
 
+def stamp():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def new_run(s, wf, branch, sha, event, actor, status="queued", conclusion=None):
     r = {"id": len(s["runs"]) + 1, "path": f".github/workflows/{wf}", "head_sha": sha, "head_branch": branch,
          "event": event, "status": status, "conclusion": conclusion, "triggering_actor": {"login": actor},
-         "repository": {"id": 1}, "head_repository": {"id": 1}}
+         "repository": {"id": 1}, "head_repository": {"id": 1}, "run_attempt": 1, "attempts": {},
+         "updated_at": stamp(), "head_commit": {"id": sha, "tree_id": git("rev-parse", f"{sha}^{{tree}}").stdout.strip()}}
     r["check_suite_id"] = 1000 + r["id"]
     s["runs"].append(r)
     return r
@@ -257,9 +279,30 @@ def gh(argv):
 # the runners: every run waiting finishes; a gate fails when its tree has
 # fail-<workflow> in it, and a run stays pending while its tree has a file
 # named in $s.hold
+def job_of(r, spec, n):
+    """A job as GitHub lists it, from a test's {name, conclusion, machine, step}"""
+    machine = spec.get("machine", True)
+    steps = [{"name": "Set up job", "started_at": stamp(), "conclusion": "success"}] if machine else []
+    if machine and spec.get("step"):
+        steps.append({"name": spec["step"], "started_at": stamp(), "conclusion": spec.get("conclusion")})
+    return {"id": r["id"] * 100 + n, "name": spec["name"], "conclusion": spec.get("conclusion"),
+            "status": "completed" if spec.get("conclusion") else ("in_progress" if machine else "queued"),
+            "runner_name": "GitHub Actions 7" if machine else "", "steps": steps,
+            "html_url": f"https://github.com/owner/repo/actions/runs/{r['id']}/job/{r['id'] * 100 + n}"}
+
+
 def ci(s):
     for r in s["runs"]:
         if r["status"] == "completed":
+            continue
+        # midway: wf -> the jobs of a run still going (it stays in progress)
+        wf = os.path.basename(r["path"])
+        if wf in s.get("midway", {}) and r["status"] != "stopping":
+            r["status"] = "in_progress"
+            r["attempts"][str(r["run_attempt"])] = [job_of(r, j, i) for i, j in enumerate(s["midway"][wf], 1)]
+            continue
+        if r["status"] == "stopping":
+            r.update(status="completed", conclusion="cancelled", updated_at=stamp())
             continue
         files = git("ls-tree", "--name-only", r["head_sha"]).stdout.split()
         if set(files) & set(s.get("hold", [])):
@@ -267,13 +310,31 @@ def ci(s):
             continue
         wf = os.path.basename(r["path"])
         ok = f"fail-{wf.removesuffix('.yml')}" not in files or r["id"] in s.get("force", [])
-        r.update(status="completed", conclusion="success" if ok else "failure")
+        ran = {"runner_name": "GitHub Actions 7", "steps": [{"name": "Set up job", "started_at": stamp()}]}
+        jobs = [dict(ran, name=GATES[wf], conclusion="success" if ok else "failure")]
+        # no_machine: wf -> attempts GitHub gives one of its jobs no machine
+        # (cancelled unstarted, as "not acquired by Runner"); cut_short: wf ->
+        # a job that got a machine and was cancelled (a timeout)
+        nm = s.get("no_machine", {})
+        if ok and nm.get(wf, 0) > 0:
+            nm[wf] -= 1
+            ok = False
+            jobs = [dict(ran, name="linux", conclusion="success"),
+                    {"name": "platforms (macos-latest)", "conclusion": "cancelled", "runner_name": "", "steps": []},
+                    dict(ran, name=GATES[wf], conclusion="failure")]
+            if wf in s.get("cut_short", []):
+                jobs.append(dict(ran, name="walk", conclusion="cancelled"))
+        for j in jobs:
+            j["run_id"] = r["id"]
+            # the step app-required runs for what it passed
+            if wf == "app.yml" and ok and j["name"] == GATES[wf]:
+                j["steps"] = j["steps"] + [{"name": "proven test", "conclusion": "success"}]
+        r["attempts"][str(r["run_attempt"])] = jobs + [{"name": "queue-runs", "conclusion": "neutral",
+                                                         "runner_name": "", "steps": []}]
+        r.update(status="completed", conclusion="success" if ok else "failure", updated_at=stamp())
         s["checks"].append({"id": len(s["checks"]) + 1, "name": GATES[wf], "head_sha": r["head_sha"],
                             "status": "completed", "conclusion": r["conclusion"], "app": "github-actions",
                             "check_suite": {"id": r["check_suite_id"]}})
-        if wf == "app.yml" and ok:
-            t = git("rev-parse", f"{r['head_sha']}^{{tree}}").stdout.strip()
-            s["artifacts"].append({"name": f"proven-app-{t}-test", "run": r["id"]})
 
 
 def main():
@@ -282,8 +343,7 @@ def main():
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "init":
         save({"repo": args[0], "clock": 0, "prs": {}, "runs": [], "checks": [], "comments": [], "log": [],
-              "required": ["queue-tested"], "tamper": [], "tamper_final": [], "hold": [],
-              "artifacts": [], "force": []})
+              "required": ["queue-tested"], "tamper": [], "tamper_final": [], "hold": [], "force": []})
         return
     s = load()
     if cmd == "open":  # number ref [author] [head_repo]
@@ -306,8 +366,25 @@ def main():
     elif cmd == "run":  # workflow branch event actor conclusion sha: a finished run, its id printed
         r = new_run(s, args[0], args[1], args[5], args[2], args[3], "completed", args[4])
         print(r["id"])
-    elif cmd == "artifact":  # name run-id: what a run uploaded
-        s["artifacts"].append({"name": args[0], "run": int(args[1])})
+    elif cmd == "mark":  # run-id gate-job step [conclusion]: a step GitHub records in a run
+        r = s["runs"][int(args[0]) - 1]
+        r["attempts"].setdefault(str(r["run_attempt"]), []).append(
+            {"name": args[1], "run_id": r["id"], "conclusion": "success", "runner_name": "GitHub Actions 7",
+             "steps": [{"name": args[2], "conclusion": args[3] if len(args) > 3 else "success"}]})
+    elif cmd == "conclude":  # run-id conclusion: a run that ran a job and ended so
+        r = s["runs"][int(args[0]) - 1]
+        r.update(status="completed", conclusion=args[1], updated_at=stamp())
+        r["attempts"][str(r["run_attempt"])] = [
+            {"name": "linux", "run_id": r["id"], "conclusion": args[1], "runner_name": "GitHub Actions 7",
+             "steps": [{"name": "Set up job", "started_at": stamp()}]}]
+    elif cmd == "copy-title":  # from to: the run name a dispatch with the same base gets
+        s["runs"][int(args[1]) - 1]["display_title"] = s["runs"][int(args[0]) - 1]["display_title"]
+    elif cmd == "rehint":  # sha workflow run-id: the queue-runs record rewritten
+        for c in s["checks"]:
+            if c["head_sha"] == args[0] and c["name"] == "queue-runs":
+                body = json.loads(c["output"]["summary"])
+                body["runs"][args[1]] = [int(args[2])]
+                c["output"]["summary"] = json.dumps(body)
     elif cmd == "ci":
         ci(s)
     elif cmd == "set":

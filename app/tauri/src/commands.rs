@@ -59,7 +59,15 @@ pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zero
         });
         rx.recv_timeout(STANDING_WAIT).unwrap_or(Ok(()))
     };
+    let before = device.users_answered();
     device.unlock_now(pin.as_ref().map(|p| p.as_str()), &standing)?;
+    // not answered yet: asked again, and the window told once it is
+    let asker = app.clone();
+    std::thread::spawn(move || {
+        if asker.state::<Device>().confirm_standing(before, &std::thread::sleep) {
+            crate::tell::account(&asker);
+        }
+    });
     // the boxes, behind Home
     let uploader = app.clone();
     std::thread::spawn(move || app.state::<Device>().after_unlock());
@@ -334,12 +342,25 @@ pub fn scan_code(device: State<'_, Device>) -> Result<String, String> {
     device.activity();
     #[cfg(target_os = "android")]
     {
-        let text = commonty_app_device::android::scan("The code on the new device")?;
-        commonty_app_core::commands::scanned_code(&text).ok_or_else(|| "that is not a device's code".to_string())
+        let text = commonty_app_device::android::scan("Point the camera at the code")?;
+        commonty_app_core::commands::scanned_code(&text).ok_or_else(|| "That is not a Commonty code.".to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
         Err("no camera to read the code with here".into())
+    }
+}
+
+/// The code of a `commonty.org/add` link the app was opened with, once
+#[tauri::command(async)]
+pub fn opened_code() -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        commonty_app_device::android::opened_link().and_then(|l| commonty_app_core::commands::scanned_code(&l))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
     }
 }
 
@@ -685,6 +706,24 @@ pub fn movies(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
 pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
     device.activity();
     device.apps(&action)
+}
+
+/// Settings, Passwords (docs/design/passwords.md): the loopback server
+/// for this device's Bitwarden apps
+#[tauri::command(async)]
+pub fn passwords(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    // an item's website, opened in the system's browser: web addresses only
+    if action["do"].as_str() == Some("openSite") {
+        use tauri_plugin_opener::OpenerExt;
+        let url = action["url"].as_str().ok_or("which site")?;
+        if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 2048 {
+            return Err("not a web address".into());
+        }
+        app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())?;
+        return Ok(serde_json::json!({ "ok": true }));
+    }
+    device.passwords(&action)
 }
 
 #[cfg(test)]

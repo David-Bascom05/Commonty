@@ -21,6 +21,7 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 // a key that signs: a device's (in its key store), a way's, the recovery
@@ -89,6 +90,8 @@ pub struct Users {
     copies: Mutex<Vec<std::sync::Arc<dyn LogCopy>>>,
     // when the Worker was last read to its end, on this device's clock
     read_at: Mutex<Option<u64>>,
+    // how many reads of the Worker itself have answered
+    answered: AtomicU64,
     // the newest (sequence, generation) of each member's mail key seen: an
     // older one, however well signed, is refused
     seen_keys: Mutex<std::collections::BTreeMap<Key, (u64, u64)>>,
@@ -146,6 +149,7 @@ impl Users {
             file: None,
             copies: Mutex::new(Vec::new()),
             read_at: Mutex::new(None),
+            answered: AtomicU64::new(0),
             seen_keys: Mutex::new(std::collections::BTreeMap::new()),
             access_seen: Mutex::new(std::collections::BTreeMap::new()),
             content_seen: Mutex::new(std::collections::BTreeMap::new()),
@@ -233,6 +237,13 @@ impl Users {
         }
     }
 
+    // How many reads the Worker itself has answered: `state` also answers
+    // from what is held while the Worker is out of reach, and whoever waits
+    // to hear from it asks here
+    pub fn answered(&self) -> u64 {
+        self.answered.load(Ordering::SeqCst)
+    }
+
     // How many entries of the log were last fetched and checked
     pub fn count(&self) -> u64 {
         self.lock().records.len() as u64
@@ -283,6 +294,7 @@ impl Users {
         match worker {
             Ok(_) => {
                 *self.read_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(now());
+                self.answered.fetch_add(1, Ordering::SeqCst);
                 Ok(self.lock().st.clone())
             }
             // the Worker out of reach: the copy, or what was checked before,
@@ -510,10 +522,11 @@ impl Users {
                 out.push(b'\n');
             }
         }
-        let wrote = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
+        // a first run reads the log before anything else made the folder: a
+        // record not written there leaves a gap the next start cannot replay
+        let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+        let wrote = folder
+            .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(path))
             .and_then(|mut f| f.write_all(&out).and_then(|_| f.sync_data()));
         if let Err(e) = wrote {
             eprintln!("users log not kept at {}: {e}", path.display());

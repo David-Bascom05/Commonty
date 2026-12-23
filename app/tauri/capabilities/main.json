@@ -25,6 +25,7 @@
     "allow-control",
     "allow-git",
     "allow-scan-code",
+    "allow-opened-code",
     "allow-org",
     "allow-agent",
     "allow-photos",
@@ -35,6 +36,7 @@
     "allow-network",
     "allow-computers",
     "allow-crash",
-    "allow-drive"
+    "allow-drive",
+    "allow-passwords"
   ]
 }

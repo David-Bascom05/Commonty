@@ -25,7 +25,7 @@ pub trait Service: Sync + Send {
     }
     /// The boxes reached, or a sync finished: what the service reads of the
     /// client's new state (the drive's tree)
-    fn synced(&self, _device: &Device, _client: &Client) {}
+    fn client_synced(&self, _device: &Device, _client: &Client) {}
     /// The unlock's sync, with the account's content: big saves staged
     /// before this sitting taken in (the drive's)
     fn take_staged(&self, _client: &mut Client) {}
@@ -41,12 +41,31 @@ pub trait Service: Sync + Send {
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
         None
     }
+    /// Files of these services (by name) came from another device: what the
+    /// service keeps of its own beside the storage is read again, before the
+    /// window is told
+    fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>) {}
+    /// A sync pass ended, or the member's own space changed (a feed signal):
+    /// what the service holds open reads its records again (Passwords)
+    fn records_changed(&self, _device: &Device) {}
     /// The account's boxes changed (one added, removed or settled)
     fn boxes_changed(&self) {}
+    /// The account's boxes as this device has them, after a sync and after
+    /// a removal: each one's key, when it was last added or removed, and
+    /// whether it is removed
+    fn boxes_known(&self, _device: &Device, _boxes: &[BoxSeen]) {}
     /// A newer version of the app ready to install, by its number
     fn update_ready(&self) -> Option<String> {
         None
     }
+}
+
+/// One of the account's boxes, as `Service::boxes_known` hears of it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoxSeen {
+    pub key: [u8; 32],
+    pub at: u64,
+    pub removed: bool,
 }
 
 static SERVICES: RwLock<Vec<(&'static str, &'static dyn Service)>> = RwLock::new(Vec::new());
@@ -94,8 +113,8 @@ pub fn shared_changed(device: &Device, ns: &Namespace) -> Result<(), String> {
     services().into_iter().filter_map(|(_, s)| s.shared_changed(device, ns)).collect::<Result<Vec<()>, String>>().map(|_| ())
 }
 
-pub fn synced(device: &Device, client: &Client) {
-    services().into_iter().for_each(|(_, s)| s.synced(device, client));
+pub fn client_synced(device: &Device, client: &Client) {
+    services().into_iter().for_each(|(_, s)| s.client_synced(device, client));
 }
 
 pub fn take_staged(client: &mut Client) {
@@ -106,8 +125,20 @@ pub fn revoked() {
     services().into_iter().for_each(|(_, s)| s.revoked());
 }
 
+pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {
+    services().into_iter().for_each(|(_, s)| s.synced(device, changed));
+}
+
+pub fn records_changed(device: &Device) {
+    services().into_iter().for_each(|(_, s)| s.records_changed(device));
+}
+
 pub fn boxes_changed() {
     services().into_iter().for_each(|(_, s)| s.boxes_changed());
+}
+
+pub fn boxes_known(device: &Device, boxes: &[BoxSeen]) {
+    services().into_iter().for_each(|(_, s)| s.boxes_known(device, boxes));
 }
 
 pub fn update_ready() -> Option<String> {

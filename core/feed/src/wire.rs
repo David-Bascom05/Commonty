@@ -63,6 +63,10 @@ pub enum Frame {
     /// docs/design/compute.md): either way, between a box and a device or
     /// two boxes; each is checked on arrival by whoever takes it
     Records(Vec<Vec<u8>>),
+    /// box to box: send every record held again (some came before what they
+    /// need and could not be held); a box that does not know it closes the
+    /// link, and the link made again sends them all the same
+    Again,
 }
 
 /// records in one `Records` frame, at most
@@ -271,6 +275,7 @@ impl Frame {
                     w.bytes(r);
                 }
             }
+            Frame::Again => w.u8(8),
         }
         w.0
     }
@@ -330,6 +335,7 @@ impl Frame {
                 let recs = (0..n).map(|_| r.bytes(MOST).map(|b| b.to_vec())).collect::<io::Result<_>>()?;
                 Frame::Records(recs)
             }
+            8 => Frame::Again,
             _ => return Err(bad("unknown frame")),
         };
         r.end()?;
@@ -430,6 +436,7 @@ mod tests {
             Frame::Interest { spaces: vec![SpaceId([1; 32])], present: vec![[9; 32]] },
             Frame::Origin { prefix: "o/x/".into(), topic: Topic::Mail, change: [7; 16] },
             Frame::Records(vec![b"one".to_vec(), vec![], b"three".to_vec()]),
+            Frame::Again,
         ] {
             assert_eq!(Frame::decode(&fr.encode()).unwrap(), fr);
         }
