@@ -397,7 +397,7 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/.github/apt-update.sh"
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools
+          sudo apt-get install -y $LINUX_DEPS $LINUX_MEDIA ffmpeg swtpm swtpm-tools gnome-keyring dbus xvfb libnss3 libnss3-tools nftables
       # the units this change tests (.github/units.py): every one on main
       - name: Clippy, the units tested
         if: env.CARGO_CACHE_FRESH != 'true'

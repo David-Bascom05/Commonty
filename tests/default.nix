@@ -704,6 +704,7 @@ in
         cp ${../workers/storage/worker.test.mjs} storage/worker.test.mjs
         cp ${../workers/storage/socket.mjs} storage/socket.mjs
         cp ${../workers/storage/socket.test.mjs} storage/socket.test.mjs
+        cp ${../core/storage/store/tests/chains.json} storage/chains.json
         cp ${../workers/unlock/worker.js} unlock/worker.js
         cp ${../workers/unlock/worker.test.mjs} unlock/worker.test.mjs
         cp ${../workers/alerts/worker.js} alerts/worker.js
@@ -777,6 +778,8 @@ in
 
   # the storage layer's unit, property, crash and simulation tests
   storage = pkgs.callPackage ../core/storage/package.nix { runTests = true; };
+  # released 0.46's boxes and client beside this tree's, on the same disks
+  storage-released = import ./storage/released.nix { inherit pkgs; };
   # the speed targets one machine can measure, each against a yardstick
   # measured in the same run (core/storage/BENCHMARKS.md)
   storage-speed = pkgs.callPackage ../core/storage/package.nix { speedTests = true; };

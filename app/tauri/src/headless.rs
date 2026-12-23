@@ -14,7 +14,7 @@ pub fn wanted(args: &[String]) -> Option<&'static str> {
     if args.iter().any(|a| a.starts_with("--live-check")) {
         return Some("--live-check");
     }
-    ["--walk", "--frame-test", "--agent-test"].into_iter().find(|t| args.iter().any(|a| a == t))
+    ["--walk", "--frame-test", "--agent-test", "--door-test"].into_iter().find(|t| args.iter().any(|a| a == t))
 }
 
 /// `--live-check`'s folders: the account's own, kept between runs, named by
@@ -212,6 +212,7 @@ mod tests {
         assert_eq!(wanted(&a(&["app", "--walk"])), Some("--walk"));
         assert_eq!(wanted(&a(&["app", "--frame-test"])), Some("--frame-test"));
         assert_eq!(wanted(&a(&["app", "--agent-test"])), Some("--agent-test"));
+        assert_eq!(wanted(&a(&["app", "--door-test"])), Some("--door-test"));
         assert_eq!(wanted(&a(&["app", "--smoke"])), None);
         assert_eq!(wanted(&a(&["app", "--live-check=check"])), Some("--live-check"));
         assert_eq!(wanted(&a(&["app"])), None);

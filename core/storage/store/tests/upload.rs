@@ -531,8 +531,9 @@ fn boxes_not_reached_are_away_not_full() {
     assert!(e.contains("none of the 3 boxes answered"), "{e}");
 }
 
+type Arrived = Arc<std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
 // Three boxes that let the test do something each time a piece has arrived
-struct Told(Arc<MemStore>, Arc<std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>>);
+struct Told(Arc<MemStore>, Arrived);
 impl PieceStore for Told {
     fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
         self.0.put(name, bytes)?;
@@ -567,7 +568,7 @@ struct Fleet3 {
     dir: TempDir,
     root: Keys,
     boxes: Vec<Arc<MemStore>>,
-    arrived: Arc<std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>>,
+    arrived: Arrived,
 }
 
 impl Fleet3 {

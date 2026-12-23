@@ -331,6 +331,24 @@ if runTests then
       '';
     }
     {
+      # every call the window can make, on a locked app (tauri/src/doortest.rs)
+      name = "door";
+      path = pkgs.runCommand "commonty-app-door" {
+        nativeBuildInputs = [ xvfb-run dbus ];
+      } ''
+        export HOME=$(mktemp -d)
+        export XDG_DATA_HOME=$HOME/data XDG_CONFIG_HOME=$HOME/config XDG_CACHE_HOME=$HOME/cache
+        export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
+        export WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+        export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
+        export LIBGL_DRIVERS_PATH=${pkgs.mesa}/lib/dri LD_LIBRARY_PATH=${pkgs.mesa}/lib
+        timeout 120 xvfb-run -a -s "-screen 0 1280x800x24" \
+          dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
+          ${app}/bin/commonty-app --door-test > $out 2> stderr || { cat stderr >&2; exit 1; }
+        cat $out
+      '';
+    }
+    {
       name = "audit";
       path = pkgs.runCommand "commonty-app-audit" { } ''
         ${app}/bin/commonty-app --audit > $out
