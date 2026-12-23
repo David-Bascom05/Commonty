@@ -123,7 +123,8 @@ fn a_device_is_added_both_ways_and_a_bad_code_says_what_to_do() {
     let check = poll(&phone).unwrap().joining.unwrap().check.expect("the number");
     let asking = watch(&laptop);
     assert_eq!((asking.state.as_str(), asking.check.as_deref()), ("ready", Some(check.as_str())), "the same on both screens");
-    assert!(!asking.name.is_empty() && asking.kind == "Linux computer" && !asking.older, "{asking:?}");
+    let this = if cfg!(target_os = "macos") { "Mac" } else if cfg!(windows) { "Windows computer" } else { "Linux computer" };
+    assert!(!asking.name.is_empty() && asking.kind == this && !asking.older, "{asking:?}");
     assert!(!poll(&phone).unwrap().done, "nothing without the press");
     let allowed = laptop.manage(&Manage::Allow).unwrap();
     assert_eq!(adding(allowed).state, "added");
