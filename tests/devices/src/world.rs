@@ -376,8 +376,8 @@ fn storage_service(dir: &Path, n: u8, host: &str, storage: &SigningKey, names_he
             ("MAILBOX", dir.join("storage-mail").display().to_string()),
             ("FAKE_CF", Value::Object(seen).to_string()),
         ],
-        log(&dir, "storage"),
-        log(&dir, "storage"),
+        log(dir, "storage"),
+        log(dir, "storage"),
     ));
     until("the storage service listens", Duration::from_secs(20), || std::net::TcpStream::connect((host, storage_port)).ok());
     storage_node
