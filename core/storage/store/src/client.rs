@@ -2306,7 +2306,7 @@ impl Client {
             let Some(b) = self.cat.bundles.get(id).cloned() else {
                 continue;
             };
-            if self.fate_of(&b, &live).0 == BundleFate::Delete {
+            if self.fate_of(&b, &live).0 == BundleFate::Delete && self.stored_elsewhere(&b, &live) {
                 self.cat.condemned.entry(*id).or_default().insert(me);
             }
         }
@@ -4145,11 +4145,8 @@ impl Client {
             .map(|r| r.id)
             .collect();
         if !legacy.is_empty() {
-            self.pinned_meanwhile(|c| {
-                c.pin(&legacy);
-                c.move_chunks(&legacy, true)?;
-                c.flush().map(|_| ())
-            })?;
+            self.move_chunks(&legacy, true)?;
+            self.flush()?;
             self.save()?;
         }
         refs.iter()
@@ -5875,39 +5872,35 @@ impl Client {
     // Live chunks out of their bundles and on the boxes, a bundle at a time;
     // which bundles. One with a chunk that does not open stays as it is.
     fn move_and_send(&mut self, bundles: &[(Hash, Vec<Hash>)], fresh: bool) -> Result<Vec<Hash>, Error> {
-        self.pinned_meanwhile(|c| {
-            let mut done = Vec::new();
-            for (b, here) in bundles {
-                c.pin(here);
-                match c.move_chunks(here, fresh) {
-                    Err(e @ (Error::Crypto | Error::Tampered(_))) if !fresh => {
-                        eprintln!("storage: bundle {} is not repacked: {e}", hex(&b[..6]));
-                    }
-                    r => {
-                        r?;
-                        done.push(*b);
-                    }
+        let mut done = Vec::new();
+        for (b, here) in bundles {
+            match self.move_chunks(here, fresh) {
+                Err(e @ (Error::Crypto | Error::Tampered(_))) if !fresh => {
+                    eprintln!("storage: bundle {} is not repacked: {e}", hex(&b[..6]));
+                }
+                r => {
+                    r?;
+                    done.push(*b);
                 }
             }
-            c.flush()?;
-            Ok(done)
-        })
+        }
+        self.flush()?;
+        Ok(done)
     }
 
-    // Whatever `f` pins, the pins are afterwards what they were
-    fn pinned_meanwhile<T>(&mut self, f: impl FnOnce(&mut Client) -> Result<T, Error>) -> Result<T, Error> {
-        let pins = self.cat.pins.clone();
-        let done = f(self);
-        self.cat.pins = pins;
-        done
+    // Whether every live chunk that was in a bundle is on the boxes where it
+    // is now: a flush may have only sealed what was moved
+    fn stored_elsewhere(&self, b: &BundleRec, live: &[Hash]) -> bool {
+        let stored = |l: &ChunkLoc| self.cat.bundles.get(&l.bundle).is_some_and(|n| n.id != b.id && n.state == BundleState::Stored && n.stripe.is_some());
+        b.chunks.iter().filter(|c| live.binary_search(&c.id).is_ok()).all(|c| self.cat.chunks.get(&c.id).is_some_and(stored))
     }
 
     // Two rounds: a bundle nothing uses is first marked, and deleted only once
     // every device that is not retired has published a catalog that saw the
     // mark, because a device stops reusing a marked bundle's chunks once it has
-    // seen the mark. A bundle mostly unused is repacked first: its live chunks,
-    // pinned like a save's, are copied into a new bundle and uploaded, and then
-    // the old one is unused.
+    // seen the mark. A bundle mostly unused is repacked first: its live chunks
+    // are copied into a new bundle, and once that is stored the old one is
+    // unused.
     pub fn gc(&mut self) -> Result<GcReport, Error> {
         // the newest catalog of every device that could still be using a bundle
         self.sync()?;
@@ -5924,7 +5917,7 @@ impl Client {
             })
             .collect();
         if !repack.is_empty() {
-            // on the boxes before the old bundles can go; a failure stops here
+            // a failure stops here: nothing old goes
             report.repacked = self.move_and_send(&repack, false)?.len();
         }
         let live = self.live_chunks();
@@ -5947,7 +5940,7 @@ impl Client {
             .collect();
         for b in stored {
             match self.fate_of(&b, &live).0 {
-                BundleFate::Delete => {
+                BundleFate::Delete if self.stored_elsewhere(&b, &live) => {
                     let seen = self.cat.condemned.entry(b.id).or_default();
                     if seen.is_empty() {
                         report.condemned += 1;
@@ -5968,7 +5961,7 @@ impl Client {
                     }
                 }
                 BundleFate::Repack => report.worth_repacking += 1,
-                BundleFate::Keep => {}
+                BundleFate::Keep | BundleFate::Delete => {}
             }
         }
         report.strays = self.clean_strays();
