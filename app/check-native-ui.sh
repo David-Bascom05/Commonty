@@ -126,7 +126,6 @@ run_case() {
   fi
 }
 
-run_case smoke 180 1280x800
 # phones' kinds of video for Photos' walk, index first as Photos keeps them
 samples=$ui_root/samples
 bash "$(dirname "$0")/../tests/photos/samples.sh" ffmpeg "$samples"
@@ -136,11 +135,25 @@ export WALK_VIDEO=$samples/walk-pixel.mp4 WALK_VIDEO_HEVC=$samples/walk-iphone.m
 # a film as films come, for Movies' player (rewrapped by ffmpeg on the path)
 bash "$(dirname "$0")/../tests/movies/walk-film.sh" ffmpeg "$samples/walk-film.mkv"
 export WALK_MOVIE=$samples/walk-film.mkv
-run_case walk 1300 1400x900
-grep -Eq '^walk: [0-9]+ screens, no errors$' "$ui_logs/walk.log"
-grep -qF 'title bar: "appmenu:close" set to ":minimize,maximize,close"' "$ui_logs/walk.log"
-# UI_AGENT=0: a walk split over machines runs it on one of them
-if [[ ${UI_AGENT:-1} != 0 ]]; then
-  run_case agent-test 950 1280x800
-  grep -qF 'agent test: Developer settings from end to end, every step held' "$ui_logs/agent-test.log"
-fi
+# MEASUREMENT ONLY (ci/470-photos): Photos opened first, in a fresh process each
+# time, beside a timer of this machine's own in another process
+python3 -u -c '
+import time
+last = time.monotonic()
+while True:
+    time.sleep(0.005)
+    now = time.monotonic()
+    if now - last > 0.03:
+        print(round(time.time() * 1000), round((now - last) * 1000))
+    last = now
+' > "$ui_logs/machine-gaps.log" &
+beside=$!
+for try in $(seq "${TRIES:-20}"); do
+  rm -rf "$ui_root/walk" "$ui_root/services-walk"
+  WALK_SECTIONS=photos WALK_UNTIL=PhotosFirstPaint run_case walk 300 1400x900 > /dev/null 2>&1 || true
+  cp "$ui_logs/walk.log" "$ui_logs/try-$try.log"
+  echo "try $try: $(grep -m1 -o 'first paint .*' "$ui_logs/walk.log")"
+done
+kill "$beside"
+echo "machine gaps over 30 ms, as [wall ms, length]:"
+cat "$ui_logs/machine-gaps.log"
