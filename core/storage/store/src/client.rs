@@ -11,6 +11,9 @@ pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
 #[path = "plan.rs"]
 mod plan;
 pub use plan::{FilePlan, Plans};
+#[path = "before.rs"]
+mod before;
+pub use before::TakenIn;
 #[path = "arrival.rs"]
 mod arrival;
 pub use arrival::Read as FileRead;
@@ -124,10 +127,16 @@ pub struct FlushReport {
 // "failed <time>"
 // there while something saved here is not yet sent (writes.rs)
 const UNSENT: &str = "unsent";
+/// Everything in this storage is on the boxes and told: written after a send,
+/// taken away before the next change. Without it that is not known (a storage
+/// of an earlier version never had it)
+pub const ALL_SENT: &str = "all-sent";
 pub(crate) const FLUSH_COMMITTED: &str = "recovery-flush-seq";
 
 #[derive(Clone, Debug, Default)]
 pub struct SyncReport {
+    /// boxes that gave the list of the devices' catalogs
+    pub answered: usize,
     pub devices: usize,
     pub published: usize,
     pub flush: Option<String>,
@@ -2690,8 +2699,16 @@ impl Client {
     }
 
     fn note_write(&self) -> Result<(), Error> {
+        // both on the disk before the change is
+        let was_sent = match fs::remove_file(self.dir.join(ALL_SENT)) {
+            Ok(()) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+        };
         if !self.dir.join(UNSENT).exists() {
             atomic_write(&self.dir, UNSENT, b"1", None)?;
+        } else if was_sent {
+            crate::boxes::sync_dir(&self.dir)?;
         }
         self.writes.note();
         Ok(())
@@ -2711,7 +2728,13 @@ impl Client {
     }
 
     pub fn unsent(&self) -> bool {
-        self.dir.join(UNSENT).exists() || self.waiting_uploads() > 0
+        self.dir.join(UNSENT).exists() || self.waiting_uploads() > 0 || self.not_known_sent()
+    }
+
+    // a storage of an earlier version, or one that only took in others' so
+    // far: one send says it
+    fn not_known_sent(&self) -> bool {
+        !self.copy && !self.reading_only && !self.cat.index.versions.is_empty() && !self.dir.join(ALL_SENT).exists()
     }
 
     /// Whether anything of this account is on the boxes yet
@@ -2766,6 +2789,9 @@ impl Client {
             match fs::remove_file(self.dir.join(UNSENT)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
+            }
+            if self.waiting_uploads() == 0 && !self.dir.join(ALL_SENT).exists() {
+                atomic_write(&self.dir, ALL_SENT, b"1", None)?;
             }
         }
         Ok(true)
@@ -5473,6 +5499,7 @@ impl Client {
                 listed.insert(*place, names);
             }
         }
+        report.answered = listed.len();
         // Published before taking anything in: a device must be known to the
         // others before it can reuse their chunks, or cleanup would not wait
         // for it. Nothing is taken in unless some place holds it now

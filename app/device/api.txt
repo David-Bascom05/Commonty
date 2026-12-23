@@ -5,6 +5,7 @@ crate: #[cfg(not(target_os = "android"))] pub mod instance
 crate: #[cfg(target_os = "android")] pub mod android
 crate: pub mod account
 crate: pub mod accountkey
+crate: pub mod again
 crate: pub mod allowance
 crate: pub mod apps
 crate: pub mod boxes
@@ -87,6 +88,17 @@ crate::accountkey: impl Device
 crate::accountkey: impl Device :: pub fn account_key(&self) -> Result<Key, String>
 crate::accountkey: impl Device :: pub fn publish_mail_key(&self, c: &Client)
 crate::accountkey: impl Device :: pub fn username(&self) -> Result<String, String>
+crate::again: pub fn before(dir: &Path) -> io::Result<Vec<PathBuf>>
+crate::again: pub fn begin(dir: &Path, store: &dyn KeyStore, pin: Option<&str>, earlier: Option<&Key>) -> Result<(), String>
+crate::again: pub fn begun(dir: &Path) -> bool
+crate::again: pub fn clear(dir: &Path) -> io::Result<()>
+crate::again: pub fn closed(dir: &Path) -> bool
+crate::again: pub fn finish(dir: &Path, store: &dyn KeyStore, pin: Option<&str>) -> Result<(), String>
+crate::again: pub fn move_sealed(dir: &Path)
+crate::again: pub fn take_in(dir: &Path, client: &mut Client) -> bool
+crate::again: pub fn take_off(dir: &Path, me: &Key, mut off: impl FnMut(&Key) -> Result<(), String>) -> Result<(), String>
+crate::again: pub fn to_take_off(dir: &Path) -> io::Result<Vec<Key>>
+crate::again: pub fn waits(dir: &Path) -> bool
 crate::allowance: impl Device
 crate::allowance: impl Device :: pub fn take_tokens(&self, n: usize, witness: &[u8; 32]) -> Result<Vec<String>, String>
 crate::allowance: impl commonty_accounts::Speaker for Way

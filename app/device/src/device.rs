@@ -362,7 +362,7 @@ impl Device {
             return true;
         }
         let d = self.storage_dir();
-        let yes = d.join("account").exists() || d.join("key").exists();
+        let yes = d.join("account").exists() || d.join("key").exists() || crate::again::begun(&self.dir);
         if yes {
             self.set_up_seen.store(true, Ordering::SeqCst);
         }
@@ -496,6 +496,11 @@ impl Device {
         let began = std::time::Instant::now();
         // a lock that comes during the slow work below wins over this unlock
         let ticket = self.inner().lock.begin_unlock();
+        // set up again and stopped before it was done
+        if crate::again::begun(&self.dir) {
+            crate::again::finish(&self.dir, self.store.as_ref(), pin)?;
+        }
+        crate::again::move_sealed(&self.dir);
         let key = HeldKey::load(self.store.as_ref(), pin).inspect_err(|e| {
             self.key_gone.store(e == crate::devkey::KEY_GONE, std::sync::atomic::Ordering::SeqCst);
         })?;
@@ -510,6 +515,7 @@ impl Device {
         // the first sync (none if it could not: a device's hand-over waits)
         client.root_anchor = self.root_anchor_seen();
         self.sender.opened(client.damaged_at(), now());
+        self.sender.before(crate::again::closed(&self.dir));
         self.keep_device_public(&client.device_key().public());
         let checked = began.elapsed().as_millis();
         let mut inner = self.inner();
@@ -605,6 +611,9 @@ impl Device {
         // a replaced recovery key still to tell the users service
         let _ = self.send_root_step();
         self.send_users_pending();
+        if let Err(e) = self.take_off_earlier() {
+            eprintln!("this device's earlier key is still to be taken off: {e}");
+        }
         // who owns a check's runner: the controller says, signed, when asked
         // (branch protection's "a machine the author doesn't own")
         self.ask_runner_owners();
@@ -812,8 +821,15 @@ impl Device {
         })?;
         match took {
             Ok(t) => {
-                if let Some(Err(e)) = self.client_away(wait, |client| client.sync_finish(t)) {
-                    eprintln!("sync: {e}");
+                match self.client_away(wait, |client| client.sync_finish(t)) {
+                    // what this storage lacks now was never sent (again.rs)
+                    Some(Ok(r)) if r.answered > 0 && !reading_only && crate::again::waits(&self.dir) => {
+                        if let Some(stays) = self.client_away(wait, |client| crate::again::take_in(&self.dir, client)) {
+                            self.sender.before(stays);
+                        }
+                    }
+                    Some(Err(e)) => eprintln!("sync: {e}"),
+                    _ => {}
                 }
             }
             Err(e) => eprintln!("sync: {e}"),
