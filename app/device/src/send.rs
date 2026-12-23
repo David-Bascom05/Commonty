@@ -55,6 +55,11 @@ impl Sender {
         self.set(|s| s.damaged = damaged_at.is_some_and(|at| now.saturating_sub(at) < 7 * 86_400));
     }
 
+    /// How many files are not on the boxes and cannot be sent from here
+    pub(crate) fn missing(&self, files: usize) {
+        self.set(|s| s.missing = files);
+    }
+
     fn set(&self, f: impl FnOnce(&mut Uploads)) {
         f(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
     }
@@ -93,6 +98,8 @@ impl Device {
         let mut failed: Option<[u8; 32]> = None;
         // cached bundles found not whole on the boxes, and when: asked again later
         let mut unsure: std::collections::HashMap<[u8; 32], Instant> = Default::default();
+        // cached bundles that do not read here: they stay
+        let mut kept: std::collections::HashSet<[u8; 32]> = Default::default();
         let mut not_before = Instant::now();
         // the look for pieces missing on the boxes, under way
         let mut look = Look { at: None, not_before: Instant::now() };
@@ -121,7 +128,7 @@ impl Device {
             self.tell_due();
             if !unsent {
                 wait = 0;
-                self.reclaim_cache(&mut unsure);
+                self.reclaim_cache(&mut unsure, &mut kept);
                 self.look_a_while(&mut look, !unsure.is_empty(), || writes.now().count != count);
                 writes.wait(count, Duration::from_secs(5));
                 continue;
@@ -139,7 +146,7 @@ impl Device {
                     self.sender.set(|s| {
                         s.error = None;
                     });
-                    self.reclaim_cache(&mut unsure);
+                    self.reclaim_cache(&mut unsure, &mut kept);
                 }
                 // a sync has the client: its turn first
                 Ok(false) => std::thread::sleep(Duration::from_millis(200)),
@@ -266,6 +273,15 @@ impl Device {
         }
     }
 
+    // status() names the files in it from the same hold of the client on
+    fn set_apart(&self, bundle: &[u8; 32]) -> Result<bool, String> {
+        self.with_client_mut_bg(|c| {
+            let apart = c.set_apart(bundle);
+            self.note_lost(c);
+            apart.map_err(|e| e.to_string())
+        })
+    }
+
     // One send: seal, upload, commit, then tell. In that order, so another
     // device is told of a change once it can read it
     pub(crate) fn send_round(&self, writes: &Arc<Writes>, failed: &mut Option<[u8; 32]>) -> Result<bool, String> {
@@ -279,11 +295,17 @@ impl Device {
         while let Some(job) = self.with_client_mut_bg(|c| Ok(c.take_upload_after(failed.as_ref())))? {
             let bundle = job.bundle();
             let step = || -> Result<(), String> {
-                let p = job.prepare().map_err(|e| e.to_string())?;
+                let p = match job.prepare() {
+                    Err(commonty_storage::Error::Tampered(_) | commonty_storage::Error::Corrupt(_)) if self.set_apart(&bundle)? => return Ok(()),
+                    p => p.map_err(|e| e.to_string())?,
+                };
                 if !self.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? {
                     return Ok(());
                 }
-                p.send().map_err(|e| e.to_string())?;
+                if let Err(e) = p.send() {
+                    self.with_client_mut_bg(|c| c.upload_failed(&p, &e).map_err(|e| e.to_string()))?;
+                    return Err(e.to_string());
+                }
                 for w in self.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? {
                     eprintln!("upload: {w}");
                 }
@@ -314,6 +336,10 @@ impl Device {
             // nothing new to upload (a delete, a rename): its recovery commit
             // is a flush's (finish_upload's otherwise)
             let flushed = if uploaded { Ok(()) } else { c.flush().map(|_| ()) };
+            // one saved again or deleted is missing no longer, from this send on
+            if flushed.is_ok() && self.sender.status().missing > 0 {
+                self.note_lost(c);
+            }
             match flushed.and_then(|()| c.send_catalog(count)) {
                 // locked and unlocked meanwhile: no failure of this sitting's
                 Err(_) if c.replaced() => Ok(None),
@@ -352,7 +378,7 @@ impl Device {
         let began = Instant::now();
         let out = loop {
             if writes.now().done >= target {
-                break Ok(());
+                break self.none_missing();
             }
             if self.sender.failures.load(Ordering::SeqCst) != failures {
                 break Err(self.sender.status().error.unwrap_or_else(|| "saved here, waiting for a box".into()));
@@ -371,6 +397,15 @@ impl Device {
         };
         self.sender.hurry.fetch_sub(1, Ordering::SeqCst);
         out
+    }
+
+    // what send_now answers once nothing waits. From the sender's own count,
+    // set in the hold that sets a bundle apart, so a lock in between hides none
+    pub(crate) fn none_missing(&self) -> Result<(), String> {
+        match self.sender.status().missing {
+            0 => Ok(()),
+            _ => Err("sent, but some files are not on your boxes: see Settings, Storage".into()),
+        }
     }
 
     /// Before the window closes or the app quits: what waits is sent first,

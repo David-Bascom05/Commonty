@@ -7,6 +7,7 @@ use commonty_storage::piece;
 use commonty_storage::repair::Receipt;
 use commonty_storage::spot;
 use commonty_storage::stripe::{
+    OTHER_PIECE,
     keep_name, parse_stripe_name, piece_name, stripe_name, unhex, Keep, Stripe,
 };
 use commonty_storage_core::order::Hash;
@@ -157,6 +158,9 @@ pub struct PieceServer {
     // the copies this box places and holds (copies.rs), once they run
     pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>,
     nonces: Mutex<ReplayCache>,
+    // held from looking at a piece to putting it, so two puts under one name
+    // cannot both find it free; by the name, so other pieces do not wait
+    piece_puts: [Mutex<()>; 32],
     // the nonces seen before this server started are gone: nothing signed
     // at or before its first second is taken
     started: std::sync::atomic::AtomicU64,
@@ -204,6 +208,13 @@ pub fn own_fingerprint(file: &[u8]) -> Option<(Hash, piece::Header)> {
     let fp = *blake3::hash(head).as_bytes();
     let (h, _) = piece::verify(file, &fp).ok()?;
     Some((fp, h))
+}
+
+// whether `held`, what is under `inner`, is a sound piece of that name and not
+// `body`. A piece that no longer matches its own header can be replaced
+fn other_piece(held: io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> bool {
+    let Some(named) = parse_piece_name(inner) else { return false };
+    held.is_ok_and(|held| held != body && own_fingerprint(&held).is_some_and(|(_, h)| (h.bundle, h.k, h.m, h.index) == named))
 }
 
 fn staged_name(name: &str) -> String {
@@ -306,6 +317,7 @@ impl PieceServer {
             roles,
             listed: None,
             copies: std::sync::OnceLock::new(),
+            piece_puts: Default::default(),
             nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
@@ -1028,7 +1040,20 @@ impl PieceServer {
             Op::Put if role == Role::Owner && top(inner) == "keep" => {
                 return self.put_keep(owner, &req.name, inner, &req.body)
             }
-            Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
+            // one name, one content: a device whose folder is older than
+            // the box may not put other bytes over a sound piece. Said as
+            // Refused with a text of its own: a status this version adds
+            // would not open for a client that does not know it
+            Op::Put if role == Role::Owner => {
+                let _one = parse_piece_name(inner).map(|_| {
+                    let at = blake3::hash(req.name.as_bytes()).as_bytes()[0] as usize % self.piece_puts.len();
+                    self.piece_puts[at].lock().unwrap_or_else(|e| e.into_inner())
+                });
+                if other_piece(s.get(&req.name), inner, &req.body) {
+                    return Answer::status(Status::Refused, OTHER_PIECE);
+                }
+                s.put(&req.name, &req.body).map(|_| vec![])
+            }
             Op::Put => return self.put_from_box(owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
             Op::Binding | Op::Reach | Op::Home | Op::Place => return Answer::status(Status::Bad, "answered above"),
@@ -1668,6 +1693,28 @@ mod staged_tests {
         assert_eq!(s.expire_staged(), 0, "it has just arrived");
     }
 }
+
+#[cfg(test)]
+mod other_piece_tests {
+    use super::*;
+
+    // a sound piece stays; the same bytes again, and a piece that rotted, are taken
+    #[test]
+    fn only_a_sound_piece_keeps_its_name_from_other_content() {
+        let bundle = [7u8; 32];
+        let piece = |byte: u8| commonty_storage::pipeline::pieces(&bundle, &[byte; 1000], 2, 1).unwrap().1.remove(0).file;
+        let name = commonty_storage::stripe::piece_name(&bundle, 2, 1, 0);
+        let (held, other) = (piece(1), piece(2));
+        assert!(other_piece(Ok(held.clone()), &name, &other));
+        assert!(!other_piece(Ok(held.clone()), &name, &held), "the same piece again");
+        let mut rotted = held.clone();
+        *rotted.last_mut().unwrap() ^= 1;
+        assert!(!other_piece(Ok(rotted), &name, &held), "a rotted piece is replaced");
+        assert!(!other_piece(Err(io::ErrorKind::NotFound.into()), &name, &other));
+        assert!(!other_piece(Ok(held), "index/0000000000000001", &other), "not a piece");
+    }
+}
+
 #[cfg(test)]
 mod replay_resource_tests {
     use super::*;

@@ -636,6 +636,7 @@ crate::client: impl Client :: pub fn thin_history(&mut self) -> Result<usize, Er
 crate::client: impl Client :: pub fn turn(&self) -> Turn
 crate::client: impl Client :: pub fn unpin(&mut self, ids: &[Hash])
 crate::client: impl Client :: pub fn unsent(&self) -> bool
+crate::client: impl Client :: pub fn upload_failed(&mut self, p: &upload::Prepared, why: &Error) -> Result<(), Error>
 crate::client: impl Client :: pub fn versions_of(&self, path: &str) -> Vec<Version>
 crate::client: impl Client :: pub fn wanted_ratios(&self) -> HashMap<Hash, (u64, u64)>
 crate::client: impl Client :: pub fn writes(&self) -> Arc<crate::writes::Writes>
@@ -686,6 +687,7 @@ crate::client: pub struct Client :: pub ranker: Arc<dyn Ranker>
 crate::client: pub struct Client :: pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>
 crate::client: pub struct Client :: pub root_anchor: Option<Key>
 crate::client: pub struct Client :: pub stripped: bool
+crate::client: pub struct Client :: pub take_in_first: bool
 crate::client: pub struct Client :: pub throttle: Arc<repair::Throttle>
 crate::client: pub struct Client :: pub upload_elsewhere: bool
 crate::client: pub struct Client :: pub worker_key: Option<[u8; 32]>
@@ -839,6 +841,13 @@ crate::client::upload: impl Upload :: pub fn bundle(&self) -> Hash
 crate::client::upload: impl Upload :: pub fn prepare(self) -> Result<Prepared, Error>
 crate::client::upload: pub struct Prepared
 crate::client::upload: pub struct Upload
+crate::client::whole: impl Client
+crate::client::whole: impl Client :: pub fn opens(&self, rec: &BundleRec) -> Opens
+crate::client::whole: impl Client :: pub fn reads_here(&self, bundle: &Hash) -> bool
+crate::client::whole: impl Client :: pub fn set_apart(&mut self, bundle: &Hash) -> Result<bool, Error>
+crate::client::whole: impl Opens
+crate::client::whole: impl Opens :: pub fn all(&self, bytes: &[u8]) -> bool
+crate::client::whole: pub struct Opens
 crate::codec: #[derive(Default)] pub struct Writer
 crate::codec: #[derive(Default)] pub struct Writer :: pub buf: Vec<u8>
 crate::codec: impl Writer
@@ -2171,6 +2180,7 @@ crate::stripe: impl Stripe :: pub fn encode(&self) -> Vec<u8>
 crate::stripe: impl Stripe :: pub fn n(&self) -> u32
 crate::stripe: impl Stripe :: pub fn sign(&mut self, by: &dyn KeySigner)
 crate::stripe: impl Stripe :: pub fn valid(&self, signers: &Signers) -> bool
+crate::stripe: pub const OTHER_PIECE: &str
 crate::stripe: pub fn hex(h: &[u8]) -> String
 crate::stripe: pub fn keep_name(bundle: &Hash, k: u32, m: u32) -> String
 crate::stripe: pub fn parse_stripe_name(name: &str) -> Option<(Hash, u32, u32)>
