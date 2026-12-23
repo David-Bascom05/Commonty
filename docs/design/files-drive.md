@@ -208,6 +208,148 @@ out). The drive adds no lock of its own on the window's path.
   client and the Photos writer for a minute while the walk lists, opens and
   saves through the drive (Tests).
 
+### The journal (durable writes, one record of what changed here)
+
+What was changed in the drive and not sent yet lives in one sealed journal
+on this device, beside the scratches that hold written bytes. It replaces
+the scratches' own records, the folder log and the drive's staged saves.
+The client's own staging (saves while the client is out, with no drive)
+stays as it is.
+
+Entry. Appended, never changed in place:
+- `seq`: a number that only grows. The next one is one more than the
+  highest ever written, kept in each segment's header so a retired or
+  compacted journal never reuses one.
+- `prev`: the hash of the entry before it. After the last flush mark, a
+  break is a torn end (a power cut): replay stops there, so what is read is
+  a prefix, never a later change without an earlier one. Before a flush
+  mark, everything must exist: a break there is damage (a bad sector).
+  Then replay goes on with every later entry that proves itself on its own
+  (its seal opens), and the person is told something is missing.
+- `program`: the program that made the change.
+- Flush marks: each flush appends a mark naming the last seq it made
+  durable.
+- `action` and `place` (root and path), and `met`: what the action found
+  there and acts on:
+  - Made(folder): met = nothing at the place. Its identity is its own seq.
+  - Wrote(file, scratch, base): the bytes in scratch N, on version `base`
+    (None: a new file), with the hash of which block holds what (as the
+    scratch record has today). Written at each close and fsync; the newest
+    Wrote of a scratch is the one that counts.
+  - Moved(from, to): met = the identity at `from` (a stored node and its
+    version, a scratch number, a folder's seq) and what was at `to`
+    (its identity, or nothing).
+  - Deleted(place): met = the identity there.
+  - Retired(seq): the change of entry `seq` has been sent.
+
+What "still holds what it met" means at replay, entry by entry in seq
+order, against the tree as it is then (stored, plus the entries applied so
+far):
+- Made: the place is empty, or holds the folder this entry made. Otherwise
+  skipped.
+- Wrote: always applied, as a save on `base`. A base that moved on becomes
+  a conflict copy (storage's rule), never an overwrite. The place it is
+  applied at is the file's last place: the Moved entries that name its
+  scratch are folded in first, so bytes never reappear at a place they
+  left.
+- Moved: skipped only when `from` no longer holds the identity met. When
+  `to` now holds something other than what was met, the move is applied
+  under a conflict name beside it, never skipped: a file moved out of a
+  space never stays inside it because its new name was taken.
+- Deleted: the place still has the identity met. Otherwise skipped; a new
+  file of the same name stands.
+- A Wrote whose move cannot be applied has a stated place, never inside a
+  space it was moved out of: its last place outside the space, under a
+  conflict name if taken.
+- Sent before a stop: every change sent carries its entry's seq (in the
+  save's or the change's record). At replay, an entry whose seq the
+  catalog already shows was sent is retired, not applied. So a save sent
+  just before a kill, with its Retired not yet on the disk, is never saved
+  a second time as a conflict copy of itself. The same for Made, Moved and
+  Deleted.
+- Applying an entry twice changes nothing: each one checks what it met and
+  whether it was sent, so a replay run again finds its own results and
+  skips.
+- Held back: each entry names the program that made it. A change the
+  guard against mass changes held back (many deletes by one program) stays
+  held back after a stop, with the same question. The person's answer
+  ("Put them back", or go ahead) is an entry of its own, which retires the
+  entries it answers; an answer given before a stop is never asked again.
+
+Nothing is deleted because the journal does not name it. A scratch that
+no entry names, or whose entries are damaged, comes back in a folder of
+its own, "Recovered", with a notice. It goes only after its Retired. At the
+first start of this version, the scratches and staged saves of the earlier
+form are read in too; test machines have them, and no release does.
+
+Retired. An entry goes as soon as its own change is committed, not when
+all have: the commit appends Retired(seq), and a Wrote's scratch is
+deleted only after that record is on the disk. Compaction writes the live
+entries, seq kept, into a new segment, whole and flushed before the old one
+goes. A stop between leaves both, and replay takes each entry once by seq.
+Compaction never runs while entries of the last second are unflushed.
+
+Disk full: an entry that cannot be written whole is refused, and the call
+that made it fails (ENOSPC). The journal stays readable: a part-written
+entry is a torn end. Nothing already acknowledged is touched.
+
+Power cut. Entries reach the system before the call returns (create,
+close, rename, mkdir, rmdir, unlink). They are flushed at fsync, at a
+folder's fsync and at a rename over another file, and otherwise together
+with the closes, at most a second later or after 64 MiB. So a power cut
+takes at most the last second of what was not fsynced. A Wrote whose
+blocks did not all arrive fails its hash; the Wrote of that file before
+it is taken, and its scratch is kept until the newer one is flushed. The
+file is as it was, never a mix.
+
+Keys. Each segment is sealed under a key that is sealed to the account's
+inbox key, so it opens only after an unlock. When the keys move on (a
+device removed), the next entry starts a new segment under a new random
+key sealed to the new generation. The live entries of older segments are
+written again into it, and the older segments are deleted. At a lock the
+key is dropped from memory, and a new segment starts with a new random key
+sealed to the inbox key, which needs no secret. That key is held in memory
+only while its segment is written. What was written while locked is
+sealed under it, and nobody can read it back from memory without the
+unlock. The segment is read at the next unlock like any other.
+
+revoked(). The person is told of each change not sent (the entries not
+retired, one notice each). Then the journal, the scratches and their
+folder are deleted, and what could not be removed is said.
+
+Shared spaces. An entry never moves anything back into a space. A file
+moved out of a space is applied at its last place, outside. A Moved into a
+space applies only if the space still grants writing; otherwise it is
+skipped, the file stays where it was, and the person is told the space is
+view only. A Wrote in a space that is view only now is kept on this
+device, as today.
+
+Model test. Before the wiring, a small in-memory tree is the truth. It
+takes random actions from a seed: create, write, fsync, close, rename
+over a file and into folders, mkdir, rmdir, unlink, send, another
+device's change, lock, two lock and unlock turns with writes between, disk
+full, a bad byte anywhere, a space going view only, a removal, and a
+program deleting 500 files (held back). After every journal write and every step between,
+the run stops, replays and compares:
+- everything acknowledged is there;
+- nothing older wins;
+- nothing deleted comes back;
+- nothing sent is applied twice;
+- nothing from a space's outside goes back in;
+- replaying twice equals replaying once;
+- a move whose target is taken lands under a conflict name, never skipped;
+- a sent change is never applied again;
+- damage loses only the damaged entries, and is said;
+- a scratch no entry names comes back in Recovered;
+- a held-back change is still held back after a stop, with its question;
+  once answered, it is not asked again.
+
+It runs thousands of sequences in seconds, with no mount. Today's three
+known faults, put back in one at a time, must each be found by it:
+- the replaced file deleted before the moved one was recorded;
+- folders made here lost;
+- a stale journal coming back after its delete.
+
 ### What storage needs for it
 
 Changes in `core/storage`, each with its tests, before or with the first

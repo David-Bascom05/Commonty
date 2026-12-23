@@ -50,6 +50,12 @@ if action == 'write':
         os.makedirs(repo, exist_ok=True)
         if not os.path.exists(os.path.join(repo, '.git')):
             subprocess.run(['git', 'init', '-q', repo], check=True)
+        # a git killed mid-step leaves its lock files, on any disk: git says
+        # so and a person takes them away, as here
+        for dirpath, _, names in os.walk(os.path.join(repo, '.git')):
+            for n in names:
+                if n.endswith('.lock'):
+                    os.unlink(os.path.join(dirpath, n))
         i = start
         while True:
             with open(os.path.join(repo, f'f{i % 20}.txt'), 'w') as f:
