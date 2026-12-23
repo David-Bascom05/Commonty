@@ -1537,6 +1537,32 @@ How it works:
 - The VM tests keep no proof: `vm.yml` never runs for main, and a queue run
   compares with main's head (VM tests of this repository). Storage is not
   proven this way.
+- A queue run does not repeat what an earlier queue run already passed
+  (`.github/passed.py`): a batch that fell out on one line runs again only
+  what that line reaches. A job records what it tests in the name of a step,
+  `key <k> of <legs>`, before it runs anything of the change: a VM test's
+  derivation, or for `app.yml`'s, `storage.yml`'s and `os.yml`'s jobs a
+  hash of the job's name, the run's base and every file of the tree
+  (`app.yml` and `storage.yml` leave out the VM tests' scripts,
+  `tests/**/*.py`, which their jobs never open). A later run leaves a job
+  out when one earlier run passed it, every leg, on the same key. Only
+  GitHub's record of runs, jobs and steps counts, never an artifact or a
+  cache: a run of this repository's workflow of that name, on a `queue/`
+  branch, dispatched by the queue's bot, whose `.github` is this commit's or
+  main's, and a job that itself concluded `success` within three days. A
+  key any such job failed on is never taken, nor a job listed in `FLAKY`.
+  Nothing chains: a job left out records nothing. The reading job (`passed`)
+  holds the token, checks nothing out and runs main's copy of the script;
+  outside a queue run, or when GitHub cannot be read, everything runs.
+  `storage.yml`'s coverage and `os.yml`'s flake checks always run.
+
+  What it trusts that it did not before: a pass of up to three days ago,
+  so a new runner image, tool or anything a test fetches from the network
+  is not tried again on an unchanged tree; and a test that passes only
+  sometimes stays passed until it has failed once on that key. A change to
+  `.github` can write any step name it likes, but it can also report
+  success outright: what guards that is review of `.github`, as before.
+  They are read only by a run whose own `.github`, or main's, is that very one.
 - After merging, main's cache builds: merges by GitHub's own token start no
   push runs, so the driver dispatches `app.yml`, `storage.yml` and
   `proofs.yml` (`CACHES` in queue.py) on main once; they test nothing.

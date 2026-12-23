@@ -9,6 +9,14 @@ inputs:
     description: main's head, to leave the test out when its drv is the same there; empty runs it
     required: false
     default: ""
+  passed:
+    description: the derivations of this test that earlier queue runs passed, a JSON array
+    required: false
+    default: ""
+outputs:
+  key:
+    description: what is tested, "vm <derivation>"; empty when nothing is
+    value: ${{ steps.kind.outputs.key }}
 runs:
   using: composite
   steps:
@@ -45,6 +53,7 @@ runs:
       env:
         CHECK: ${{ inputs.check }}
         BASE: ${{ inputs.base }}
+        PASSED: ${{ inputs.passed }}
       run: |
         if [ -n "$BASE" ]; then
           git fetch -q --depth=1 origin "$BASE"
@@ -70,6 +79,13 @@ runs:
             echo "same as main ($BASE): not run"
           fi
         fi
+        key="vm $(basename "$drv")"
+        if [ "$same" != true ] && jq -e --arg k "$key" 'type == "array" and index($k) != null' <<<"$PASSED" >/dev/null 2>&1; then
+          same=true
+          echo "::notice::$CHECK passed in an earlier queue run as this very derivation: not run"
+        fi
+        # what is about to be tested (vm.yml's key step), before any of it runs
+        if [ "$same" != true ]; then echo "key=$key" >> "$GITHUB_OUTPUT"; fi
         { echo "ref=$ref"; echo "same=$same"; echo "container=$(jq -r .container <<<"$found")"; } >> "$GITHUB_OUTPUT"
     - name: The host of a box container
       if: steps.kind.outputs.same != 'true' && steps.kind.outputs.container == 'true'

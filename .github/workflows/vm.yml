@@ -57,8 +57,37 @@ jobs:
           )" > times.json || echo '{}' > times.json
           echo "times=$(cat times.json)" | tee -a "$GITHUB_OUTPUT"
 
+  # what an earlier queue run passed on the same input, not tested again
+  # (.github/passed.py; docs/design/ci.md). A job of its own: it holds a
+  # token, checks nothing out and runs main's copy of the script alone. It
+  # always succeeds, and says nothing outside a queue run
+  passed:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      passed: ${{ steps.read.outputs.passed }}
+    steps:
+      - id: read
+        if: startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base }}
+        run: |
+          read_passed() {
+            git init -q "$RUNNER_TEMP/tree" && cd "$RUNNER_TEMP/tree" &&
+              git fetch -q --depth=1 --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+                "$GITHUB_SHA" +refs/heads/main:refs/remotes/origin/main &&
+              git update-ref HEAD "$GITHUB_SHA" &&
+              git show origin/main:.github/passed.py > ../passed.py &&
+              python3 -I ../passed.py vm >> "$GITHUB_OUTPUT"
+          }
+          read_passed || echo "::warning::earlier passes not read: every test runs"
+
   changes:
-    needs: times
+    needs: [times, passed]
     # a run without times goes on in the file's order
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
@@ -67,6 +96,7 @@ jobs:
       base: ${{ steps.list.outputs.base }}
       checks: ${{ steps.list.outputs.checks }}
       windows: ${{ steps.list.outputs.windows }}
+      passed: ${{ needs.passed.outputs.passed }}
     steps:
       # a run's base is a full commit id or none (the merge queue's, or a full
       # run by hand); anything else is refused, never measured against
@@ -139,10 +169,17 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - uses: ./.github/actions/vm-test
+      - id: vm
+        uses: ./.github/actions/vm-test
         with:
           check: ${{ matrix.check }}
           base: ${{ needs.changes.outputs.base }}
+          passed: ${{ toJSON(fromJSON(needs.changes.outputs.passed || '{}')[format('vm ({0})', matrix.check)]) }}
+      # GitHub's record of what this job tested, passed or failed: the step's
+      # name is what a later queue run reads
+      - name: key ${{ steps.vm.outputs.key }}
+        if: always() && steps.vm.outputs.key != ''
+        run: "true"
 
   vm-windows:
     needs: changes

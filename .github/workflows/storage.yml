@@ -27,12 +27,44 @@ concurrency:
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
 
 jobs:
+  # what an earlier queue run passed on the same input, not tested again
+  # (.github/passed.py; docs/design/ci.md). A job of its own: it holds a
+  # token, checks nothing out and runs main's copy of the script alone. It
+  # always succeeds, and says nothing outside a queue run
+  passed:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tests: ${{ steps.read.outputs.tests }}
+      tests_key: ${{ steps.read.outputs.tests_key }}
+    steps:
+      - id: read
+        if: startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base }}
+        run: |
+          read_passed() {
+            git init -q "$RUNNER_TEMP/tree" && cd "$RUNNER_TEMP/tree" &&
+              git fetch -q --depth=1 --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+                "$GITHUB_SHA" +refs/heads/main:refs/remotes/origin/main &&
+              git update-ref HEAD "$GITHUB_SHA" &&
+              git show origin/main:.github/passed.py > ../passed.py &&
+              python3 -I ../passed.py storage >> "$GITHUB_OUTPUT"
+          }
+          read_passed || echo "::warning::earlier passes not read: every test runs"
+
   # which jobs the change needs (.github/changes.py); "storage-required"
   # reports for the whole run, so a skipped job still ends in a result
   changes:
+    needs: passed
     runs-on: ubuntu-24.04
     outputs:
-      storage: ${{ steps.changes.outputs.storage }}
+      storage: ${{ steps.changes.outputs.storage == 'true' && needs.passed.outputs.tests != 'true' }}
+      tests_key: ${{ needs.passed.outputs.tests_key }}
     steps:
       # a run's base is a full commit id or none (the merge queue's, or a full
       # run by hand); anything else is refused, never measured against
@@ -107,6 +139,11 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
+      - name: key ${{ needs.changes.outputs.tests_key }} of ${{ strategy.job-total }}
+        if: needs.changes.outputs.tests_key != ''
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: echo "what this job tests, for a later queue run (.github/passed.py)"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: 1.100.1
