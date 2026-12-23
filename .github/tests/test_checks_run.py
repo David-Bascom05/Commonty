@@ -84,6 +84,9 @@ FILES = {
     "tests/monty/run-matrix.sh": None,  # the model survey on the laptop: GGUFs and a GPU (tests/monty/README.md)
     "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)
+    # the box's programs as the updater's simulator stands in for them
+    "tests/updates/sim/fake.sh": (".github/workflows/os.yml", "tests/updates/sim/sim.py"),
+    "tests/disks/sim/fake.sh": (".github/workflows/os.yml", "tests/disks/sim/sim.py"),
 }
 
 # scripts under tests/ that nothing runs, and why not: everything else under
