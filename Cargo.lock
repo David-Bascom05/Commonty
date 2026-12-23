@@ -1559,6 +1559,7 @@ dependencies = [
  "commonty-control-worker",
  "commonty-feed",
  "commonty-git",
+ "commonty-held",
  "commonty-mail",
  "commonty-mail-box",
  "commonty-network",
@@ -1612,7 +1613,6 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
- "tauri",
  "tempfile",
  "tokio",
  "ureq",
@@ -2090,6 +2090,7 @@ dependencies = [
  "commonty-ci-workflow",
  "commonty-git-core",
  "commonty-git-view",
+ "commonty-held",
  "commonty-storage",
  "commonty-storage-core",
  "crypto_box",
@@ -2176,6 +2177,10 @@ dependencies = [
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "commonty-held"
+version = "0.1.0"
 
 [[package]]
 name = "commonty-loopback"

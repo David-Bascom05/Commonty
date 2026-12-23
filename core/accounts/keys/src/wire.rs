@@ -184,6 +184,41 @@ mod tests {
         assert_eq!(KeysMsg::decode(&e[..e.len() - 1]), None);
     }
 
+    // what a group's log holds comes from a server: cut, changed or made up,
+    // it is refused or read as exactly the bytes it was, never a panic
+    #[test]
+    fn bytes_from_a_server_are_refused_or_read_exactly() {
+        let t = Tag { record: 3, names: 9, epoch: 4, gen: 2, after: 7, starts: true };
+        let msg = KeysMsg { tag: t, keys: vec![((1, 0), [7; 32]), ((4, 2), [8; 32])] }.encode();
+        let bundle = Bundle { commit: vec![1, 2], welcome: Some(vec![3]), keys: msg.clone() }.encode();
+        let check = |b: &[u8]| {
+            if let Some(t) = Tag::parse(b) {
+                assert_eq!(t.bytes(), b);
+            }
+            if let Some(m) = KeysMsg::decode(b) {
+                assert_eq!(m.encode(), b);
+            }
+            let _ = Bundle::decode(b);
+        };
+        for whole in [t.bytes(), msg, bundle] {
+            for at in 0..whole.len() {
+                check(&whole[..at]);
+                for x in [1, 0x80, 0xff] {
+                    let mut b = whole.clone();
+                    b[at] ^= x;
+                    check(&b);
+                }
+            }
+            let mut longer = whole.clone();
+            longer.push(0);
+            check(&longer);
+        }
+        // a count far past what follows it
+        let mut many = t.bytes();
+        many.extend_from_slice(&u32::MAX.to_be_bytes());
+        assert_eq!(KeysMsg::decode(&many), None);
+    }
+
     #[test]
     fn a_new_epoch_starts_generation_zero_and_a_removal_the_next() {
         let prev = Tag { record: 5, names: 5, epoch: 3, gen: 1, after: 9, starts: true };

@@ -142,6 +142,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("try_now", json!({})),
         ("change_pin", json!({ "pin": pin, "newPin": "111111" })),
         ("scan_code", json!({})),
+        ("opened_code", json!({})),
     ];
     let ways = [
         json!({ "way": "hold", "invite": "AB-CD", "name": "ann" }),
@@ -154,10 +155,17 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "way": "securityKey", "name": "ann", "pin": pin, "keyPin": null }),
         json!({ "way": "nativePasskey", "name": "ann", "pin": pin }),
         json!({ "way": "password", "name": "ann", "password": "x", "pin": pin }),
+        json!({ "way": "add", "code": null, "pin": pin }),
+        json!({ "way": "stop" }),
     ];
     all.extend(ways.into_iter().map(|way| ("sign_in", json!({ "way": way }))));
     let manage = [
         json!({ "do": "approve", "code": "x" }),
+        json!({ "do": "offer" }),
+        json!({ "do": "read", "code": "x" }),
+        json!({ "do": "watch" }),
+        json!({ "do": "allow" }),
+        json!({ "do": "deny" }),
         json!({ "do": "revoke", "key": key, "pin": pin }),
         json!({ "do": "addSecurityKey", "pin": pin, "keyPin": null }),
         json!({ "do": "addPasskey", "pin": pin }),
@@ -223,13 +231,27 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         r#""code":"K7D2P","change":"x","repo":"me/x","branch":"main","workflow":"ci","job":"x","app":"games","ids":[],"keys":["mail"],"#,
         r#""game":"x","settings":{},"placement":"mine","text":"x","q":"x","after":0,"line":"x","image":"nixos","cores":2,"memory":4,"disk":32,"#,
         r#""where":"mine","what":"folders","view":"timeline","month":202512,"dpr":1,"fit":"800x600","px":16,"x":0,"y":0,"at":0,"#,
-        r#""rung":"view","days":30,"source":"takeout","show":false}"#,
+        r#""rung":"view","days":30,"source":"takeout","show":false,"folder":false,"to":"y","answer":"x","url":"https://example.invalid/","#,
+        r#""pin":"654321","token":"x","file":"","session":"x","grantee":"bo","waitDays":7,"item":{"type":1,"name":"x"},"data":"","#,
+        r#""section":"private","page":"x","block":"x","row":"x","column":"x","value":"x","title":"x","icon":"x","type":"text","prop":"x"}"#,
     );
     let mut fields: Value = serde_json::from_str(fields).unwrap_or_else(|e| fail(format!("the rows' fields: {e}")));
     for (name, value) in [("id", &id), ("key", &key), ("who", &key), ("album", &id), ("person", &key), ("org", &id)] {
         fields[name] = json!(value);
     }
     let by_do: &[(&str, &[&str])] = &[
+        ("pages", &[
+            "open", "read", "add_page", "edit", "export", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
+            "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page",
+            "delete_page", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
+            "add_block", "split", "merge", "delete_block", "add_row", "delete_row", "set_cell", "add_column", "set_column", "remove_column",
+        ]),
+        ("passwords", &[
+            "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
+            "openSite", "items", "save", "trash", "purge", "importPreview", "importRun", "export", "exportZip", "sharedSave", "sharedDelete",
+            "attachmentAdd", "attachmentGet", "attachmentDelete", "sends", "sendSave", "sendDelete", "emergency", "emergencyGrant",
+            "emergencyRefuse", "emergencyEnd", "folder", "deleteFolder",
+        ]),
         ("control", &["claim", "joined", "change", "publishKey", "adminBoxes", "adminBoxesKept", "removeBox", "runJob", "collectJobs", "claimTicket", "completeClaims"]),
         ("apps", &["read", "set", "order", "stop"]),
         ("crash", &["next", "send", "discard", "always"]),
@@ -257,6 +279,14 @@ pub fn calls() -> Vec<(&'static str, Value)> {
             all.push((command, json!({ "action": action })));
         }
     }
+    // Monty's are typed: each with its own fields
+    let face = r#"{"do":"face","visible":true,"idle_s":0,"panel_open":false,"point_running":false,"modal":false,"form_focus":false,"other_app_front":false,"reduced_motion":false,"minute":0,"month":1,"dom":1,"day":0}"#;
+    let monty = [
+        r#"{"do":"send","text":"x"}"#, r#"{"do":"press","id":1}"#, r#"{"do":"answer","ask_id":1,"choice":"x"}"#, r#"{"do":"close"}"#,
+        r#"{"do":"memory_list"}"#, r#"{"do":"memory_edit","id":"1","text":"x"}"#, r#"{"do":"memory_delete","id":"1"}"#,
+        r#"{"do":"memory_delete_all"}"#, r#"{"do":"memory_switch","on":true}"#, r#"{"do":"tuck"}"#, r#"{"do":"untuck"}"#, face,
+    ];
+    all.extend(monty.iter().map(|a| ("monty", json!({ "action": parsed(a) }))));
     // Git's and organisations' actions are typed: exactly their fields,
     // grouped by shape, every value one the window's edge takes
     let repo = |d: &str, more: &str| format!(r#"{{"do":"{d}","repo":"x"{more}}}"#);
@@ -294,6 +324,18 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         repo("revise", r#","number":1"#),
         repo("watch", ""),
         repo("fork", r#","owner":"bo""#),
+    ]);
+    git.extend([
+        repo("runSummary", r#","run":"a1""#),
+        repo("secrets", ""),
+        repo("secretSet", r#","name":"A","value":"v""#),
+        repo("secretDelete", r#","name":"A""#),
+        repo("onFailure", ""),
+        repo("queue", r#","number":1,"on":true"#),
+        repo("queuePass", ""),
+        repo("queueSetting", r#","on":true"#),
+        repo("lineComment", r#","number":1,"path":"a","line":1,"text":"t""#),
+        repo("pullDiff", r#","number":1"#),
     ]);
     git.extend(
         [
@@ -346,8 +388,9 @@ const OPEN: &[(&str, &str)] = &[
     ("activity", ""),
     // whether the services answer: one flag
     ("try_now", ""),
-    // this device's settings, apps and their order (docs/design/testing/
-    // device-core.md, Open questions: should a locked page change these?)
+    // the code of a link that opened the app, for signing in
+    ("opened_code", ""),
+    // this device's settings, apps and their order
     ("set_setting", ""),
     ("apps", "read"),
     ("apps", "set"),
@@ -370,7 +413,9 @@ const OPEN: &[(&str, &str)] = &[
 ];
 
 /// Open calls whose whole answer while locked is fixed
-const ANSWERS: &[(&str, &str, &str)] = &[("computers", "known", "null"), ("crash", "next", "null")];
+const ANSWERS: &[(&str, &str, &str)] = &[
+    ("opened_code", "", "null"),
+    ("computers", "known", "null"), ("crash", "next", "null")];
 
 /// A locked app refuses with "locked". These refusals say something else: the
 /// call stops before the lock is reached, at a step that gives nothing. A new
@@ -544,7 +589,11 @@ mod tests {
     #[test]
     fn every_command_has_a_call() {
         let called: BTreeSet<&str> = calls().iter().map(|c| c.0).collect();
-        assert_eq!(called, COMMANDS.iter().copied().collect());
+        let commands: BTreeSet<&str> = COMMANDS.iter().copied().collect();
+        let missing: Vec<&&str> = commands.difference(&called).collect();
+        assert!(missing.is_empty(), "no door-test row for the command(s) {missing:?}: add how the page calls each to `calls()` in doortest.rs, and have it refuse a locked app (`Device::unlocked_here`)");
+        let gone: Vec<&&str> = called.difference(&commands).collect();
+        assert!(gone.is_empty(), "door-test rows for {gone:?}, which app/core's COMMANDS does not have");
     }
 
     #[test]

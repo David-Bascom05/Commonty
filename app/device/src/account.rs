@@ -1016,16 +1016,17 @@ impl Device {
         // a sync never holds the client long for uploads: the uploader
         // takes them (upload_loop), this only if a sync comes first
         client.flush_budget = Some(crate::device::FLUSH_BUDGET);
-        // Photos' and Movies' (hooks.rs)
-        crate::hooks::keep_keys(&self.dir, &client, inner.lock.epoch());
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
         let epoch = inner.lock.epoch();
+        self.begin_sitting(epoch);
         drop(inner);
         // the sitting known at once: reads that never wait go by it
         let _ = self.session();
+        // Photos' and Movies' (hooks.rs)
+        crate::hooks::keep_keys(self);
         let _ = self.fresh_state();
         self.net.start_transport(&transport, &self.cfg.transport_relays, epoch);
         Ok(())

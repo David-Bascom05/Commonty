@@ -7,6 +7,9 @@ use super::*;
 pub(super) enum Base {
     Head,
     On(Option<VersionId>),
+    /// a save taken in long after it was made, at this time: beside what was
+    /// saved there since, never over it
+    Late(u64),
 }
 
 /// A name with parts between single slashes, none empty, `.` or `..`, and no
@@ -36,7 +39,7 @@ impl Client {
                 .iter()
                 .any(|v| v.id == b)
                 .then_some(b),
-            Base::On(None) => None,
+            Base::On(None) | Base::Late(_) => None,
         }
     }
 

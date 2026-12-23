@@ -9,9 +9,10 @@
 .pages-screen .pt:hover,
 .pages-screen .pt.on { background: var(--panel); }
 .pages-screen .pt.on .ptname { color: var(--navy); font-weight: 600; }
-.pages-screen .pt .twist { display: grid; place-items: center; width: 22px; height: 28px; border: 0; background: none; color: var(--ink-4); cursor: pointer; transform: rotate(-90deg); }
+.pages-screen .pt .twist { display: grid; place-items: center; flex-shrink: 0; width: 22px; height: 28px; padding: 0; border: 0; background: none; color: var(--ink-4); cursor: pointer; }
+.pages-screen .pt .twist .icon { transform: rotate(180deg); }
 .pages-screen .pt .twist[hidden] { display: block; visibility: hidden; }
-.pages-screen .pt[aria-expanded="true"] .twist { transform: rotate(-180deg) scaleX(-1) rotate(-90deg); }
+.pages-screen .pt[aria-expanded="true"] .twist .icon { transform: rotate(-90deg); }
 .pages-screen .ptname { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 4px 0 calc(var(--depth) * 14px + 2px); border: 0; background: none; font: 14px var(--sans); color: var(--ink-2); text-align: left; cursor: pointer; }
 .pages-screen .ptname .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pages-screen .ptadd { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-4); cursor: pointer; opacity: 0; }
@@ -22,7 +23,9 @@
 .pages-screen .none { display: block; padding: 4px 12px; font-size: 13px; color: var(--ink-4); }
 .pages-screen .pmain { flex: 1; min-width: 0; }
 .pages-screen .pbody { max-width: 760px; margin: 0 auto; padding: 48px 32px 160px; }
-.pages-screen .crumbs { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: var(--ink-4); margin-bottom: 8px; }
+.pages-screen .crumbs { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 13px; color: var(--ink-4); margin-bottom: 8px; }
+.pages-screen .crumbs > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.pages-screen .crumb-more { display: none; }
 .pages-screen .plain-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; font: 13px var(--sans); color: var(--ink-3); cursor: pointer; }
 .pages-screen .plain-btn:hover { background: var(--panel); color: var(--navy); }
 .pages-screen .pimport { margin-top: 18px; padding: 0 4px; display: flex; flex-direction: column; align-items: flex-start; }
@@ -52,8 +55,13 @@
   .pages-screen > .side { width: auto; border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
   .pages-screen .pbody { padding: 24px 16px 120px; }
   .pages-screen .ptitle { font-size: 30px; }
+  /* the page's actions are a menu on a phone */
+  .pages-screen .crumb-more { display: inline-flex; }
+  .pages-screen .crumb-acts { display: none; position: absolute; top: 100%; right: 0; z-index: 5; flex-direction: column; flex-wrap: nowrap; align-items: stretch; min-width: 180px; padding: 6px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); box-shadow: 0 10px 28px rgba(22, 48, 79, .18); }
+  .pages-screen .crumbs.open .crumb-acts { display: flex; }
+  .pages-screen .crumb-acts .plain-btn { height: 40px; justify-content: flex-start; }
 }
-.pages-screen .crumb-acts { display: flex; gap: 4px; }
+.pages-screen .crumb-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; gap: 2px 4px; }
 .pages-screen .psearch { max-width: 760px; margin: 0 auto; padding: 40px 32px; display: flex; flex-direction: column; gap: 4px; }
 .pages-screen .psearch h1 { font-size: 24px; font-weight: 700; margin-bottom: 14px; }
 .pages-screen .phit { display: flex; gap: 12px; align-items: baseline; width: 100%; padding: 10px 12px; border: 0; border-radius: var(--r-sm); background: none; text-align: left; font: 15px var(--sans); color: var(--ink); cursor: pointer; }
@@ -66,8 +74,8 @@
 .pages-screen .picon:focus { background: var(--panel); }
 .pages-screen .pgacts { display: flex; }
 .pages-screen .pbody.pwide { max-width: none; padding-left: 40px; padding-right: 40px; }
-.pages-screen .dbbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0 12px; }
-.pages-screen .dbfind { height: 34px; width: 240px; max-width: 100%; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
+.pages-screen .dbbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin: 8px 0 12px; }
+.pages-screen .dbfind { height: 34px; flex: 1 1 140px; min-width: 0; max-width: 240px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
 .pages-screen .dbscroll { overflow-x: auto; border: 1px solid var(--edge); border-radius: var(--r); background: var(--paper); }
 .pages-screen .dbtable { border-collapse: collapse; width: 100%; min-width: 480px; font-size: 14px; }
 .pages-screen .dbtable th,
@@ -92,7 +100,7 @@
 .pages-pop .dbform input,
 .pages-screen .dbform select,
 .pages-pop .dbform select { height: 38px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); }
-.pages-screen .dbmodes { display: inline-flex; gap: 2px; padding: 2px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r-sm); }
+.pages-screen .dbmodes { display: inline-flex; max-width: 100%; overflow-x: auto; gap: 2px; padding: 2px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r-sm); }
 .pages-screen .dbmodes .plain-btn[aria-pressed="true"] { background: var(--navy); color: #fff; }
 .pages-screen .dbmodes .plain-btn:disabled { opacity: .5; cursor: default; }
 .pages-screen .board { display: flex; flex-direction: column; gap: 12px; }
@@ -163,6 +171,12 @@
 .pages-screen .tlnone { padding: 8px 12px; font-size: 13px; color: var(--ink-4); }
 .pages-screen .hwrap,
 .pages-pop .hwrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; min-width: min(640px, 80vw); }
+@media (max-width: 720px) {
+  .pages-screen .hwrap,
+  .pages-pop .hwrap { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+  .pages-screen .hlist,
+  .pages-pop .hlist { max-height: 160px; }
+}
 .pages-screen .hlist,
 .pages-pop .hlist { display: flex; flex-direction: column; gap: 4px; max-height: 360px; overflow-y: auto; }
 .pages-screen .hitem,
