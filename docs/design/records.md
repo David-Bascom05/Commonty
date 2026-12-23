@@ -339,6 +339,12 @@ A write safe on disk takes 0.2 ms in the sandbox; no phone or laptop has
 measured it. Not yet held: memory (an opened page is kept until the copy is
 rebuilt, and the store holds everything once loaded).
 
+The rules that decide whether a writer had seen enough, whether deleted
+things may be forgotten and how great a batch's number may be are a crate of
+their own (`core/records/rules`), translated to Lean and proved
+(`proofs/code/records-lean`): a yes to forgetting gives the model's clean-up
+theorem its hypotheses. The fold around them is only tested.
+
 A sync offers a checkpoint by itself once 256 batches or 1 MiB sit above the
 settled one, which keeps logs short. A settled checkpoint is still copied
 whole, not page by page.

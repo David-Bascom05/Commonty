@@ -765,6 +765,7 @@ in
         (listed "control-lean" "core/control/core/src")
         (listed "ci-lean" "core/ci/core/src")
         (listed "updates-lean" "core/updates/core/src")
+        (listed "records-lean" "core/records/rules/src")
       ];
     in
     if stale == [ ] then

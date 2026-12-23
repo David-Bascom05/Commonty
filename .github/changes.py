@@ -79,7 +79,7 @@ STORAGE = closure(["commonty-storage-core", "commonty-storage", "commonty-storag
                    "commonty-records", "commonty-records-store", "commonty-records-sim"])
 # the Rust the Lean in proofs/code is extracted from (proofs/code/extract-*.sh)
 EXTRACTED = ["core/storage/core", "core/accounts/core", "core/mail/core", "core/control",
-             "core/updates/core", "core/ci/core"]
+             "core/updates/core", "core/ci/core", "core/records/rules"]
 
 JOBS = {
     "app": SHARED + RUST + APP + ["app", "fleet/fleet.json", "workers/mail", ".github/workflows/app.yml",
