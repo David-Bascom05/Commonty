@@ -15,11 +15,11 @@ pub enum Protection {
     Established,
 }
 
-// whether some of a file's chunks have no place known yet: its device listed
-// it before sending it (a shared catalog names every file, and only the
-// places of chunks already stored)
-fn coming(manifests: &HashMap<Hash, Vec<ChunkRef>>, chunks: &HashMap<Hash, ChunkLoc>, content: &Hash) -> bool {
-    manifests.get(content).is_some_and(|refs| refs.iter().any(|r| !chunks.contains_key(&r.id)))
+// whether some of a file's chunks have no place known yet (arrival.rs): its
+// device named it before sending it, as a shared catalog names every file and
+// only the places of chunks already stored
+fn coming(cat: &Catalog, content: &Hash) -> bool {
+    cat.manifests.get(content).is_some_and(|refs| refs.iter().any(|r| !cat.chunks.get(&r.id).is_some_and(|l| cat.bundles.contains_key(&l.bundle))))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -698,7 +698,7 @@ impl Client {
                 _=>capacity_unavailable+=1,
             }
         }
-        let on_their_way = self.cat.index.versions.iter().filter(|v| !v.deleted && coming(&self.cat.manifests, &self.cat.chunks, &v.content)).count();
+        let on_their_way = self.cat.index.versions.iter().filter(|v| !v.deleted && coming(&self.cat, &v.content)).count();
         ProtectionStatus { established, current_protected, on_their_way, pending: !current_protected || on_their_way > 0,granted_bytes,charged_bytes,capacity_unavailable }
     }
 
@@ -1379,9 +1379,8 @@ impl Client {
         // a file listed by a device that has not finished sending it has
         // nothing here to hold on to yet: the rest is committed without it,
         // and it is covered by the commit after it arrives
-        let catalog = &mut snapshot.catalog;
-        let (manifests, chunks) = (&catalog.manifests, &catalog.chunks);
-        catalog.index.versions.retain(|v| v.deleted || !coming(manifests, chunks, &v.content));
+        let waiting: BTreeSet<Hash> = snapshot.catalog.index.versions.iter().filter(|v| !v.deleted && coming(&snapshot.catalog, &v.content)).map(|v| v.content).collect();
+        snapshot.catalog.index.versions.retain(|v| v.deleted || !waiting.contains(&v.content));
         if protect { self.repair_recovery(&mut snapshot,&places)?; }
         let current_state=snapshot_state(&snapshot)?;
         let existing=records.iter().find(|r|r.envelope.protected==protect && r.state==current_state).map(Record::bytes).transpose()?;

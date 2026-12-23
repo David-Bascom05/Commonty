@@ -1506,7 +1506,7 @@ fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
     let report = laptop.sync().unwrap();
     assert!(laptop.waiting_uploads() > 0, "{report:?}");
     phone.sync().unwrap();
-    assert!(phone.list().iter().any(|e| e.name == "films/big"), "listed on the phone");
+    assert!(!phone.list().iter().any(|e| e.name == "films/big"), "not shown until it can be read");
     phone.put("notes/b", b"two").unwrap();
     phone.sync().unwrap();
     let status = phone.commit_recovery().unwrap();
