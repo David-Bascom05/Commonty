@@ -972,3 +972,18 @@ can see the library; others' boxes only when not opted out and the viewer has ro
 ranking, so whatever box is chosen is one of those given and its owner can see the library
 (`choose_permitted`, `never_stranger`); for a personal library, only its owner's boxes
 (`personal_own_boxes`). The rule is `placement::choose` in `core/movies/core/src/placement.rs`.
+
+## Passwords: emergency access (`Passwords/Emergency.lean`)
+
+The rules each holder of an emergency-access share keeps (docs/design/passwords.md, "Emergency access";
+core/passwords/src/emergency.rs, `MemoryHolder`), as a state machine for one holder (the boxes' and the
+users Worker's are the same machine over a different kind of time). `released_after_wait`: a share is out
+only if it was asked for and the wait had passed by that holder's evidence of time. `refused_never_releases`,
+`refusal_blocks_release`, `refused_after_out`: a refusal ends the request for good; from a refusal that came
+before the release nothing comes out, and one that came after cannot call it back. `key_needs_both_waits`:
+the key is whole only when both holders released, so each waited. `kinds_do_not_mix`,
+`boxes_window_cannot_shorten`: the boxes' second Roughtime answer's earliest bound must pass the first's
+latest by the whole wait, whatever the windows' widths. Assumptions: the signed times are true bounds on
+the time, and the signature on a request or refusal was checked first. No Mathlib; each theorem depends on
+`propext` at most (checked with Lean 4.35 alone; `lake build` with the pinned 4.36 and Mathlib has not been
+run here).

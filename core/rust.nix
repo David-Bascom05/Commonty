@@ -6,15 +6,29 @@
 { pkgs, lib }:
 let
   members = (builtins.fromTOML (builtins.readFile ../Cargo.toml)).workspace.members;
+  # features for tests alone, never in a shipped binary (tests/default.nix,
+  # shipped-features): crate name -> features
+  testOnly = {
+    tokio = [ "test-util" ];
+    # off in a release (core/storage/store/src/protection.rs)
+    commonty-storage = [ "home-loss-protection" ];
+  };
+  # a package set for the tests of home-loss protection itself
+  # (tests/default.nix, protected): every member that knows the feature
+  rootFeatures = [
+    "default"
+  ]
+  ++ lib.optional (pkgs.commontyHomeLossProtection or false) "home-loss-protection";
 in
 {
+  inherit testOnly;
+
   # the workspace's members, each crate name -> its source, so files beside a
   # crate (package.nix) do not rebuild it
   workspace =
     sources:
-    import ../Cargo.nix {
-      inherit pkgs;
-      defaultCrateOverrides =
+    let
+      overrides =
         pkgs.defaultCrateOverrides
         # crate2nix reads reqwest's `dep:rustls` as its feature `rustls`, which
         # turns on aws-lc-rs through rustls; Cargo does not, and aws-lc-rs is
@@ -22,8 +36,31 @@ in
         // lib.genAttrs [ "reqwest" "rustls" "rustls-webpki" "tokio-rustls" "hyper-rustls" ] (
           _: attrs: { features = lib.filter (f: !(lib.hasInfix "aws" f)) (attrs.features or [ ]); }
         )
+        # n0-future (under iroh) asks for tokio's test-util in its ordinary
+        # dependencies but uses it only in its own tests: a shipped binary
+        # leaves it out (testOnly, the shipped-features check). A crate's
+        # own tests get it back (tested, below)
+        // {
+          tokio = attrs: { features = lib.filter (f: !(lib.elem f testOnly.tokio)) (attrs.features or [ ]); };
+        }
         // lib.mapAttrs (_: src: _: { inherit src; }) sources;
-    };
+      shipped = import ../Cargo.nix {
+        inherit pkgs rootFeatures;
+        defaultCrateOverrides = overrides;
+      };
+    in
+    # a VM test's machines, where the test may use a faster build
+    # (core/test-build)
+    if pkgs ? commontyTestBuild then
+      shipped
+      // {
+        workspaceMembers = lib.mapAttrs (
+          _: member:
+          member // { build = pkgs.commontyTestBuild.build shipped overrides rootFeatures member.packageId; }
+        ) shipped.workspaceMembers;
+      }
+    else
+      shipped;
 
   # a member with its unit and integration tests run; pipefail, as crate2nix
   # pipes each test into tee and would otherwise pass a failing test. The
@@ -36,6 +73,8 @@ in
       runTests = true;
       testPreRun = "set -o pipefail";
       crateOverrides = old.crateOverrides // {
+        # a test may pause tokio's clock (test-util): the features as asked
+        tokio = _: { };
         ${member.packageId} =
           attrs:
           let

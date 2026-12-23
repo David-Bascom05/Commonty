@@ -9,106 +9,35 @@
 // it: this relay bills nobody), and for tests only FAKE_CF: JSON, a box's
 // address as this machine sees it to {cf, address}, what Cloudflare would
 // say of it (Cloudflare's request.cf and CF-Connecting-IP); none is used
-// when it is unset.
+// when it is unset; ROWS, a file the objects' rows are read from at start and
+// written to at a stop (another version of the Worker takes them over, as at a
+// deploy).
 import { createHash } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { deserialize, serialize } from 'node:v8';
 import { local } from './local.mjs';
+import { socketOn } from './socket.mjs';
 import worker, { connecting, locate } from './worker.js';
 
 const { env } = local(process.env);
 env.MAIL = { send: async (message) => appendFileSync(process.env.MAILBOX ?? '/dev/null', `${JSON.stringify(message)}\n`) };
-const MOST = 32 * 1024 * 1024;
-const FAKE_CF = JSON.parse(process.env.FAKE_CF ?? '{}');
-
-function frame(opcode, payload) {
-  const n = payload.length;
-  const head = n < 126 ? Buffer.from([0x80 | opcode, n])
-    : n < 65536 ? Buffer.from([0x80 | opcode, 126, n >> 8, n & 255])
-      : Buffer.concat([Buffer.from([0x80 | opcode, 127]), (() => {
-        const b = Buffer.alloc(8);
-        b.writeBigUInt64BE(BigInt(n));
-        return b;
-      })()]);
-  return Buffer.concat([head, payload]);
+const ROWS = process.env.ROWS;
+if (ROWS && existsSync(ROWS)) {
+  for (const [space, name, kept] of deserialize(readFileSync(ROWS))) {
+    for (const [k, v] of kept) env[space].get(name).kept.set(k, v);
+  }
 }
-
-// one box's socket: frames in (masked, from the box), frames out
-function socketOn(conn) {
-  let buffered = Buffer.alloc(0);
-  let parts = [];
-  let open = true;
-  const socket = {
-    upgraded: false,
-    send(bytes) {
-      if (open) conn.write(frame(2, Buffer.from(bytes)));
-    },
-    close(code = 1000) {
-      if (!socket.upgraded) {
-        conn.end('HTTP/1.1 403 Forbidden\r\n\r\n');
-        return;
-      }
-      if (!open) return;
-      open = false;
-      const b = Buffer.alloc(2);
-      b.writeUInt16BE(code);
-      conn.end(frame(8, b));
-    },
-  };
-  const gone = () => {
-    if (open) open = false;
-    socket.onclose?.(1006);
-    socket.onclose = null;
-  };
-  conn.on('close', gone);
-  conn.on('error', gone);
-  conn.on('data', (chunk) => {
-    buffered = Buffer.concat([buffered, chunk]);
-    for (;;) {
-      if (buffered.length < 2) return;
-      const fin = buffered[0] & 0x80;
-      const opcode = buffered[0] & 0x0f;
-      const masked = buffered[1] & 0x80;
-      let len = buffered[1] & 0x7f;
-      let at = 2;
-      if (len === 126) {
-        if (buffered.length < 4) return;
-        len = buffered.readUInt16BE(2);
-        at = 4;
-      } else if (len === 127) {
-        if (buffered.length < 10) return;
-        len = Number(buffered.readBigUInt64BE(2));
-        at = 10;
-      }
-      if (len > MOST) {
-        conn.destroy();
-        return;
-      }
-      const mask = masked ? buffered.subarray(at, at + 4) : null;
-      if (masked) at += 4;
-      if (buffered.length < at + len) return;
-      const payload = Buffer.from(buffered.subarray(at, at + len));
-      buffered = buffered.subarray(at + len);
-      if (mask) for (let i = 0; i < payload.length; i += 1) payload[i] ^= mask[i & 3];
-      if (opcode === 8) {
-        socket.close(1000);
-        return;
-      }
-      if (opcode === 9) {
-        if (open) conn.write(frame(10, payload));
-        continue;
-      }
-      if (opcode === 10) continue;
-      parts.push(payload);
-      if (fin) {
-        const whole = Buffer.concat(parts);
-        parts = [];
-        if (opcode !== 1) socket.onmessage?.(whole.buffer.slice(whole.byteOffset, whole.byteOffset + whole.length));
-      }
-    }
+if (ROWS) {
+  process.on('SIGTERM', () => {
+    const rows = ['STORAGE', 'MAILBOX'].flatMap((space) => env[space].all().map((o) => [space, o.name, [...o.kept]]));
+    writeFileSync(ROWS, serialize(rows));
+    process.exit(0);
   });
-  return socket;
 }
+// frames sent through the relay since the start, by the machine that sent them
+const relayed = {};
+const FAKE_CF = JSON.parse(process.env.FAKE_CF ?? '{}');
 
 const server = createServer(async (incoming, outgoing) => {
   const chunks = [];
@@ -120,6 +49,15 @@ const server = createServer(async (incoming, outgoing) => {
     outgoing.writeHead(200);
     outgoing.end(JSON.stringify(rows));
     return;
+  }
+  if (incoming.method === 'GET' && incoming.url === '/test/relayed') {
+    outgoing.writeHead(200);
+    outgoing.end(JSON.stringify(relayed));
+    return;
+  }
+  if (incoming.url.startsWith('/relay/send/')) {
+    const by = String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    relayed[by] = (relayed[by] ?? 0) + 1;
   }
   // the caller's address as Cloudflare would name it
   const seen = FAKE_CF[incoming.socket.remoteAddress?.replace(/^::ffff:/, '')]?.address ?? incoming.socket.remoteAddress?.replace(/^::ffff:/, '');
@@ -142,7 +80,8 @@ server.on('upgrade', async (incoming, conn) => {
     return;
   }
   const seenAs = FAKE_CF[String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '')] ?? {};
-  await locate(box, seenAs.cf, seenAs.address, env).catch((e) => console.error(String(e)));
+  // the Worker of 0.46 took the address too
+  await (locate.length === 4 ? locate(box, seenAs.cf, seenAs.address, env) : locate(box, seenAs.cf, env)).catch((e) => console.error(String(e)));
   const socket = socketOn(conn);
   if (!(await env.MAILBOX.get(box).accept(socket, Number(url.searchParams.get('at'))))) return;
   socket.upgraded = true;

@@ -8,6 +8,63 @@
 read -r -a pools <<<"$POOLS"
 dir=/boot/commonty/unlock
 
+# A data disk that was not there when the box enrolled is still under the key
+# it had at the install. That pool key is kept in left-<pool>, under a pad only
+# the box's two halves make, and the disk is moved once it is seen. Until then
+# its recovery copy is the way in
+
+# <pool>, loaded: under <new key file> from now on
+move_pool() {
+  zfs change-key -o keyformat=raw -o "keylocation=file://$2" "$1/enc" &&
+    zfs set "keylocation=file:///run/commonty/$1.key" "$1/enc" &&
+    rm -f "$2"
+}
+
+# <pool> <old pool key> <new pool key>
+move_left() {
+  local pool=$1 new=/run/commonty/$1.new
+  mkdir -p /run/commonty
+  hex_to_file "$3" "$new"
+  if [ "$(zfs get -H -o value keystatus "$pool/enc")" != available ] &&
+    ! zfs load-key -L "file://$new" "$pool/enc" 2>/dev/null; then
+    hex_to_file "$2" "/run/commonty/$pool.old"
+    zfs load-key -L "file:///run/commonty/$pool.old" "$pool/enc" || return 1
+    rm -f "/run/commonty/$pool.old"
+  fi
+  move_pool "$pool" "$new"
+}
+
+# <box key> <pool>: what its old key is kept under
+left_pad() { pool_key_hex "$1" "left-$2"; }
+
+# the box's half from the TPM is in $half; the other is asked for only when a
+# disk that was away is there
+move_left_pools() {
+  local file pool key='' old
+  for file in "$dir"/left-*; do
+    [ -e "$file" ] || continue
+    pool=${file##*/left-}
+    if ! zpool list "$pool" >/dev/null 2>&1; then
+      say "$pool is still not here: its disk opens with $dir/recovery-$pool.age"
+      continue
+    fi
+    if [ -z "$key" ] &&
+      ! { [ "$(ask unlock unlock "$dir/sig")" = 200 ] && key=$(xor "$half" "$(cat "$work/answer")"); }; then
+      say "$pool is here: waiting for the unlock service to move it to the box's key"
+      return 0
+    fi
+    if old=$(xor "$(cat "$file")" "$(left_pad "$key" "$pool")") &&
+      move_left "$pool" "$old" "$(pool_key_hex "$key" "$pool")"; then
+      rm -f "$file" "$dir/recovery-$pool.age"
+      sync
+      systemctl start "disks-$pool.mount" || true
+      say "$pool is here: now under the box's key"
+    else
+      say "$pool is here and could not be moved to the box's key: trying again later"
+    fi
+  done
+}
+
 if ! install_key_present; then
   # Could this box unlock if it restarted now: its TPM still opens its half
   # under the boot it runs (what it does with it goes nowhere), and the
@@ -36,6 +93,7 @@ if ! install_key_present; then
   fi
   if [ -z "$why" ]; then
     : >"$note"
+    move_left_pools
     # tells `commonty enrol` it is done, where a run stopped just after
     # erasing the install's key had not yet
     [ -e "$dir/enrolled" ] || : >"$dir/enrolled"
@@ -93,25 +151,23 @@ case $status in
     ;;
 esac
 key=$(xor "$half" "$share")
+install_key=$(install_key_read)
 
 mkdir -p /run/commonty
 # the system pool last: while it is still under the install's key, the box
 # boots with that, and this runs again
 for ((i = ${#pools[@]} - 1; i >= 0; i--)); do
   pool=${pools[i]}
-  # a data disk that failed or is gone: storage repairs its pieces elsewhere
+  # a data disk that failed or is not there: kept a way in (above)
   if [ "$i" != 0 ] && ! zpool list "$pool" >/dev/null 2>&1; then
-    say "$pool is not here: left as it was"
+    old=$(pool_key_hex "$install_key" "$pool")
+    xor "$old" "$(left_pad "$key" "$pool")" >"$dir/left-$pool"
+    printf '%s\n' "$old" | age -r "$RECOVERY" -o "$dir/recovery-$pool.age"
+    say "$pool is not here: it opens with $dir/recovery-$pool.age until the box has seen it"
     continue
   fi
-  write_pool_key "$key" "$pool" "/run/commonty/$pool.new"
-  # stopped here before: this pool is under the new key and shut
-  if [ "$(zfs get -H -o value keystatus "$pool/enc")" != available ]; then
-    zfs load-key -L "file:///run/commonty/$pool.new" "$pool/enc"
-  fi
-  zfs change-key -o keyformat=raw -o "keylocation=file:///run/commonty/$pool.new" "$pool/enc"
-  zfs set "keylocation=file:///run/commonty/$pool.key" "$pool/enc"
-  rm -f "/run/commonty/$pool.new"
+  move_left "$pool" "$(pool_key_hex "$install_key" "$pool")" "$(pool_key_hex "$key" "$pool")"
+  rm -f "$dir/left-$pool" "$dir/recovery-$pool.age"
 done
 printf '%s\n' "$key" | age -r "$RECOVERY" -o "$dir/recovery.new"
 mv "$dir/recovery.new" "$dir/recovery.age"

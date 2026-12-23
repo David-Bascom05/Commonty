@@ -2,7 +2,7 @@
 # writes counts against its scratch. A job on an image whose disk is 256 GiB
 # runs on a box whose jobs may write 64 GiB at most, and a job writing more
 # than its scratch is stopped (core/ci/executor/src/host.rs, Watch).
-{ inputs, self }:
+{ inputs, self, engine ? "cloud-hypervisor" }:
 { pkgs, lib, ... }:
 let
   image = pkgs.callPackage ../../core/ci/image.nix { };
@@ -20,8 +20,9 @@ in
       inherit inputs self;
       prebuilt = big;
       scratchGiB = 64;
+      inherit engine;
     })
   ];
-  name = lib.mkForce "ci-vm-thin";
+  name = lib.mkForce (if engine == "qemu" then "ci-vm-thin-qemu" else "ci-vm-thin");
   containers.box.environment.systemPackages = [ pkgs.qemu_kvm ];
 }

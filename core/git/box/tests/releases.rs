@@ -417,3 +417,62 @@ fn github_api(answers: &[(&'static str, u16, &'static str)]) -> String {
     });
     format!("http://{addr}")
 }
+
+// CI secrets (docs/design/ci.md, Secrets): held to their branches and
+// workflows, never a fork's, never in the clear on a box even for a public
+// repository, following a rename and going with the repository.
+#[test]
+fn secrets_stay_the_owners_and_follow_their_repository() {
+    use commonty_git::secrets;
+    let w = World::new();
+    devices(&w);
+    w.ok("laptop", w.tmp.path(), &["git", "init", "-q", "-b", "main", "a"]);
+    let a = w.p("a");
+    std::fs::write(a.join("README.md"), "x").unwrap();
+    w.ok("laptop", &a, &["git", "add", "-A"]);
+    w.ok("laptop", &a, &["git", "commit", "-q", "-m", "one"]);
+    w.ok("laptop", &a, &["git", "push", "-q", "commonty://ann/tool", "main"]);
+    commonty_git_testing::command(&w.p("laptop"), "ann", &["public", "tool"]).unwrap();
+
+    let mut c = Client::open(&w.p("laptop")).unwrap();
+    let value = "s3cr3t-value-that-must-not-leak";
+    let none: [String; 0] = [];
+    secrets::set(&mut c, "tool", "QUEUE_TOKEN", value, &["main".into()], &["queue.yml".into()], 10).unwrap();
+    secrets::set(&mut c, "tool", "OTHER", "another-value-entirely", &none, &none, 11).unwrap();
+    assert!(secrets::set(&mut c, "tool", "github_token", "v", &none, &none, 11).is_err());
+    assert!(secrets::set(&mut c, "none", "A", "v", &none, &none, 11).is_err());
+    c.sync().unwrap();
+    assert!(!boxes_hold(&w, value.as_bytes()));
+    let listed = secrets::list(&mut c, "tool").unwrap();
+    assert_eq!(listed.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["OTHER", "QUEUE_TOKEN"]);
+    assert!(!serde_json::to_string(&listed).unwrap().contains(value));
+
+    let both = ["QUEUE_TOKEN".to_string(), "OTHER".to_string(), "UNSET".to_string()].into();
+    let mut given = |branch: &str, workflow: &str, fork: bool| -> Vec<(String, String)> {
+        let mut g: Vec<_> = secrets::for_job(&mut c, "tool", &both, &format!("refs/{branch}"), workflow, fork)
+            .unwrap()
+            .into_iter()
+            .map(|g| (g.name, g.value.to_string()))
+            .collect();
+        g.sort();
+        g
+    };
+    assert_eq!(given("heads/main", ".github/workflows/queue.yml", false).len(), 2);
+    assert_eq!(given("heads/main", ".github/workflows/queue.yml", false)[1].1, value);
+    assert_eq!(given("heads/topic", ".github/workflows/queue.yml", false).len(), 1);
+    assert_eq!(given("heads/main", ".github/workflows/ci.yml", false).len(), 1);
+    assert!(given("heads/main", ".github/workflows/queue.yml", true).is_empty());
+    // a tag or a pull request named like the branch is not the branch
+    assert_eq!(given("tags/main", ".github/workflows/queue.yml", false).len(), 1);
+    assert_eq!(given("pull/3/merge", ".github/workflows/queue.yml", false).len(), 1);
+
+    let f = fresh(&mut c);
+    commonty_git::repo::rename(&mut c, "tool", "tools", &f).unwrap();
+    assert_eq!(secrets::list(&mut c, "tools").unwrap().len(), 2);
+    assert_eq!(secrets::list(&mut c, "tools").unwrap()[1].branches, ["main"]);
+    secrets::delete(&mut c, "tools", "OTHER").unwrap();
+    assert!(secrets::delete(&mut c, "tools", "OTHER").is_err());
+    assert_eq!(secrets::list(&mut c, "tools").unwrap().len(), 1);
+    commonty_git::repo::delete(&mut c, "tools").unwrap();
+    assert!(!c.list().iter().any(|l| l.path.contains("ci-secrets")));
+}

@@ -69,17 +69,65 @@ pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
                 let app = app.clone();
                 std::thread::spawn(move || app.state::<Device>().lock(Why::Asked));
             }
+            // what waits to be sent goes first, within BEFORE_CLOSE
             "quit" => {
-                app.state::<Device>().locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                app.exit(0)
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let d = app.state::<Device>();
+                    d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
+                    d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    app.exit(0)
+                });
             }
             _ => {}
         });
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
+    // the macOS menu bar takes black on clear and tints it itself
+    #[cfg(target_os = "macos")]
+    {
+        tray = tray.icon_templated(tauri::include_image!("icons/tray-template.png"));
+    }
     tray.build(app)?;
     Ok(())
+}
+
+/// `show`, for a second start of the app (device's instance.rs): true once the
+/// main thread has done it, so a window thread that hangs does not answer.
+#[cfg(desktop)]
+pub fn came_up(app: &AppHandle) -> bool {
+    let (done, was_done) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        show(&handle);
+        let _ = done.send(());
+    })
+    .is_ok()
+        && was_done.recv_timeout(std::time::Duration::from_millis(1500)).is_ok()
+}
+
+/// What a second start says when the first one holds the app's folder and does
+/// not answer; then this process ends. "Close it" is offered only for a process
+/// that is certainly this app, and starts the app again.
+#[cfg(desktop)]
+pub fn unanswered(app: &AppHandle, running: Option<commonty_app_device::instance::Running>) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    let buttons = if running.is_some() { MessageDialogButtons::OkCancelCustom("Close it".into(), "Cancel".into()) } else { MessageDialogButtons::Ok };
+    let handle = app.clone();
+    app.dialog()
+        .message("Commonty is already running but does not answer. Close it and start it again.")
+        .title("Commonty")
+        .buttons(buttons)
+        .show(move |close| {
+            if close && running.is_some_and(|r| r.end()) {
+                handle.restart();
+            }
+            handle.exit(0);
+        });
 }
 
 #[cfg(desktop)]

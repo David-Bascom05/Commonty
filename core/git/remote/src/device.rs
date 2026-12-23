@@ -2,6 +2,7 @@
 // folder): the newest repository record seen of each repository, so a box
 // that answers with an older one is not believed.
 
+use commonty_storage::kept;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -18,19 +19,19 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn read(dir: &Path) -> Settings {
-        std::fs::read(dir.join("git.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+    // kept twice: the numbers in it are how an old answer is known
+    pub fn read(dir: &Path) -> Result<Settings, String> {
+        let file = dir.join("git.json");
+        let kept = kept::read_twice(&file, |b| serde_json::from_slice(b).ok());
+        kept.map(Option::unwrap_or_default).map_err(|e| crate::repo::kept_error("what this device saw of its repositories", &file, &e))
     }
-    pub fn seen(dir: &Path, repo: &str) -> u64 {
-        Settings::read(dir).seen_meta.get(&commonty_git_core::name::repo_key(repo)).copied().unwrap_or(0)
+    pub fn seen(dir: &Path, repo: &str) -> Result<u64, String> {
+        Ok(Settings::read(dir)?.seen_meta.get(&commonty_git_core::name::repo_key(repo)).copied().unwrap_or(0))
     }
 
     // the repository record's number this device has now seen, never lowered
     pub fn remember(dir: &Path, repo: &str, seq: u64) -> Result<(), String> {
-        let mut s = Settings::read(dir);
+        let mut s = Settings::read(dir)?;
         let e = s.seen_meta.entry(commonty_git_core::name::repo_key(repo)).or_insert(0);
         if seq <= *e {
             return Ok(());
@@ -41,6 +42,6 @@ impl Settings {
 
     pub fn write(&self, dir: &Path) -> Result<(), String> {
         let b = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        commonty_storage::boxes::atomic_write(dir, "git.json", &b, None).map_err(|e| e.to_string())
+        kept::write_twice(&dir.join("git.json"), &b).map_err(|e| e.to_string())
     }
 }

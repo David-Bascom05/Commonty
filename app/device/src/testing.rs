@@ -81,6 +81,25 @@ impl World {
     }
 }
 
+/// A device set up on its own under `PIN`, reaching nothing: one from before
+/// per-device keys, which the first unlock sets up
+pub fn alone(dir: &Path) -> Device {
+    use commonty_storage::client::Client;
+    let storage = dir.join(crate::device::STORAGE);
+    let keys = commonty_storage::keys::Keys::generate().unwrap();
+    let mut c = Client::create(&storage, "phone", keys.clone()).unwrap();
+    c.save().unwrap();
+    drop(c);
+    for f in ["recovery-pending", "account", "ring", "device-key", "inbox-key"] {
+        let _ = std::fs::remove_file(storage.join(f));
+    }
+    std::fs::write(storage.join("key"), keys.master()).unwrap();
+    let mut cfg = Config::from_fleet();
+    cfg.storage_url = None;
+    cfg.storage_key = None;
+    Device::with_parts(dir, Box::new(FileStore::with_cost(dir.join("keys"), 8 * 1024, 1)), cfg, None, None)
+}
+
 pub fn cli() -> PathBuf {
     if let Some(p) = std::env::var_os("COMMONTY_CLI") {
         return PathBuf::from(p);
@@ -92,7 +111,7 @@ pub fn cli() -> PathBuf {
         .skip(1)
         .map(|dir| dir.join("commonty"))
         .find(|p| p.is_file())
-        .expect("build the command first (cargo build -p commonty) or set COMMONTY_CLI")
+        .expect("the e2e tests run the commonty command: build it once before them, as .github/app-build.sh does (cargo build --profile test -p commonty --bins), or set COMMONTY_CLI")
 }
 
 pub fn commonty(repo: &Path, url: &str, key: &Path, args: &[&str]) -> String {
@@ -144,4 +163,66 @@ pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, invitee: Key) {
     let out = sign.wait_with_output().unwrap();
     assert!(out.status.success());
     u.submit(vec![u.admin_signed(&act, String::from_utf8(out.stdout).unwrap())], serde_json::json!({})).unwrap();
+}
+
+// a box as the end-to-end tests of shared saves and mail run one
+#[derive(Clone, Copy)]
+pub enum Kind {
+    /// a box of 0.46: a call it does not know is answered "bad request"
+    V046,
+    /// with the retention service, as os/services/storage runs a box
+    Retaining,
+    /// without one
+    Plain,
+}
+
+/// A box of its own on the loopback network, taking `owner`'s account and
+/// gating shared spaces by the users service at `gate`; its spec
+#[cfg(unix)]
+pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String {
+    use commonty_storage::boxes::DirStore;
+    use commonty_storage_net::remote::{spec, Route};
+    use std::sync::Arc;
+    let old = matches!(kind, Kind::V046);
+    let store = match kind {
+        Kind::Retaining => {
+            let authority = Arc::new(DirStore::create_local(dir).unwrap());
+            let socket = dir.with_extension("sock");
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            std::thread::spawn(move || {
+                commonty_storage::retention_rpc::serve_listener(listener, vec![Some(Arc::new(commonty_storage::retention_rpc::Disk::new(authority, 0)))]).unwrap()
+            });
+            DirStore::remote(dir, &socket, 0)
+        }
+        Kind::Plain | Kind::V046 => DirStore::create(dir).unwrap(),
+    };
+    let server = Arc::new(commonty_storage_net::server::PieceServer::new(Arc::new(store), key.clone(), &[owner], &[], &[], 1 << 30).with_shared(Arc::new(gate)));
+    let server: Arc<dyn commonty_storage_net::disks::Handle> = if old { Arc::new(OldBox(server)) } else { server };
+    let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt.spawn(commonty_storage_net::service::direct(listener, server, key.clone()));
+    spec(&key.verifying_key().to_bytes(), &[Route::Direct(format!("http://{addr}"))])
+}
+
+pub use commonty_storage_net::config::place_id;
+
+pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate {
+    commonty_storage_net::shared::SharedGate::new(me, owner, names_key, std::sync::Arc::new(commonty_accounts::transport::Http::new(users_url))).remembering_for(0)
+}
+
+pub fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap()
+}
+
+// A stand-in for a box of 0.46: it answers a call added since (wire.rs, Op
+// 12 and up) as that release answers one it does not know
+struct OldBox(std::sync::Arc<commonty_storage_net::server::PieceServer>);
+
+impl commonty_storage_net::disks::Handle for OldBox {
+    fn handle(&self, frame: &[u8]) -> Vec<u8> {
+        match commonty_storage_net::wire::Request::open(frame) {
+            Ok((request, _)) if request.op as u8 > 11 => self.0.handle(&[]),
+            _ => self.0.handle(frame),
+        }
+    }
 }

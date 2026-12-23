@@ -30,8 +30,6 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 # the covers, from the one host they come from (games_covers.rs)
 ureq = { version = "3", default-features = false, features = ["rustls"] }
-# the window's state, for the live servers (games.rs, Live)
-tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-icon"] }
 
 [dev-dependencies]
 commonty-app-device = { path = "../device", features = ["testing"] }

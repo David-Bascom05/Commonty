@@ -6,6 +6,8 @@
 //! recorded). Reads and saves go on between the steps: an upload never holds
 //! them up (the app's uploader, upload_elsewhere). The same order as
 //! `write_stripe`: a crash anywhere leaves only strays that clean_strays finds.
+//! A sync may run between any two steps, and the client may be closed and
+//! opened again: nothing deletes the pieces of an upload under way.
 use super::*;
 use crate::keys::DeviceKey;
 use crate::pipeline::PieceFile;
@@ -191,10 +193,47 @@ pub struct Upload {
     // a bundle sent straight from its source: its chunks, recorded only
     // once it is Stored (direct.rs)
     pub(super) direct: Option<Vec<(Hash, ChunkLoc)>>,
+    // the device's folder, when its cache keeps the bundle too
+    pub(super) keep: Option<PathBuf>,
+    // another upload of the same move follows: recovery is committed with the
+    // last one
+    pub(super) more: bool,
+}
+
+// The bundles whose pieces are on their way, in this process: from
+// `start_upload` until the Prepared goes, whichever client is open meanwhile
+// (a lock closes one, the unlock opens another). A process that dies sends
+// nothing more, so it need not outlive it
+static SENDING: std::sync::Mutex<BTreeMap<Hash, usize>> = std::sync::Mutex::new(BTreeMap::new());
+
+struct Sending(Hash);
+
+impl Sending {
+    fn begin(id: Hash) -> Sending {
+        *SENDING.lock().unwrap_or_else(|e| e.into_inner()).entry(id).or_default() += 1;
+        Sending(id)
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        let mut all = SENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = all.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.0);
+            }
+        }
+    }
+}
+
+pub(super) fn is_sending(id: &Hash) -> bool {
+    SENDING.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id)
 }
 
 /// An upload with its pieces cut and signed and its places chosen.
 pub struct Prepared {
+    sending: std::sync::OnceLock<Sending>,
     rec: BundleRec,
     k: u64,
     m: u64,
@@ -206,6 +245,21 @@ pub struct Prepared {
     signers: Signers,
     warnings: Vec<String>,
     direct: Option<Vec<(Hash, ChunkLoc)>>,
+    keep: Option<(PathBuf, Arc<Vec<u8>>)>,
+    kept: std::sync::OnceLock<Kept>,
+    more: bool,
+}
+
+// The cache's copy of a bundle on its way: gone with the upload, unless the
+// catalog names the bundle by then
+struct Kept(Option<PathBuf>);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
 impl Client {
@@ -220,7 +274,7 @@ impl Client {
             }))
             .collect();
         PlaceView {
-            protected: self.protection_established(),
+            protected: !self.store_first && self.protection_established(),
             protected_places: self.protection_places().unwrap_or_default(),
             all,
             located: self.located(),
@@ -235,7 +289,7 @@ impl Client {
     }
 
     // the ratio this bundle's files ask for: the strongest of them
-    fn wanted_for(&self, id: &Hash) -> Option<(u64, u64)> {
+    pub(super) fn wanted_for(&self, id: &Hash) -> Option<(u64, u64)> {
         let rules = self.cat.rules();
         let mut out: Option<(u64, u64)> = None;
         for v in &self.cat.index.versions {
@@ -277,6 +331,8 @@ impl Client {
             large: self.own_home.is_some() && self.holds_large_file(&rec),
             source: Source::Cache(self.cache_path(&rec.id)),
             direct: None,
+            keep: None,
+            more: false,
             target,
             rec,
             device: self.device.clone(),
@@ -291,6 +347,10 @@ impl Client {
         if p.direct.is_none() && !self.still_sealed(&p.rec) {
             return Ok(false);
         }
+        let _ = p.sending.set(Sending::begin(p.rec.id));
+        // one note a piece, an earlier attempt's of the same place with it:
+        // `finish_upload` looks for them
+        self.cat.strays.retain(|x| !p.wrote(x));
         for (i, &place) in p.chosen.iter().enumerate() {
             self.cat.strays.push(Stray { bundle: p.rec.id, k: p.k as u32, m: p.m as u32, piece: i as u32, place });
         }
@@ -300,14 +360,26 @@ impl Client {
 
     /// The pieces are where they belong: the stripe recorded, the bundle
     /// stored. Its warnings, as a flush gives them.
-    pub fn finish_upload(&mut self, p: Prepared) -> Result<Vec<String>, Error> {
+    pub fn finish_upload(&mut self, mut p: Prepared) -> Result<Vec<String>, Error> {
         if p.direct.is_none() && !self.still_sealed(&p.rec) {
             return Ok(Vec::new());
         }
-        let (id, k, m) = (p.rec.id, p.k as u32, p.m as u32);
-        self.cat
-            .strays
-            .retain(|x| !(x.bundle == id && x.k == k && x.m == m && p.chosen.get(x.piece as usize) == Some(&x.place)));
+        let id = p.rec.id;
+        let kept = p.kept.take();
+        // a note gone since `start_upload` is a piece deleted since: nothing
+        // is recorded as stored then, and the bundle goes up again
+        if self.cat.strays.iter().filter(|x| p.wrote(x)).count() != p.chosen.len() {
+            return Err(Error::Refused("the pieces of an upload were cleaned up before it was done: it is sent again".into()));
+        }
+        // a move makes no version, which a flush goes by: said before a place
+        // changes, for a move that ends before its last upload
+        if p.keep.is_some() {
+            self.commit_again()?;
+        }
+        self.cat.strays.retain(|x| !p.wrote(x));
+        if let Some(mut kept) = kept {
+            kept.0 = None;
+        }
         match p.direct {
             // sent straight from its source: its chunks are known from now on,
             // where they are on the boxes and nowhere else
@@ -332,7 +404,7 @@ impl Client {
         // A partially uploaded catalog cannot be acknowledged. Batch its
         // immutable admission at the last queued bundle instead of repeatedly
         // traversing retained history for an inevitably pending save.
-        if self.waiting_uploads()>0 {return Ok(warnings);}
+        if p.more || self.waiting_uploads()>0 || !crate::protection::ON {return Ok(warnings);}
         match self.commit_recovery() {
             Ok(p) if p.current_protected => {},
             Ok(_) => warnings.push("BEST EFFORT: complete home-loss protection is not established".into()),
@@ -385,7 +457,7 @@ impl Upload {
             Source::Memory(_) => return Err(Error::Corrupt("a bundle shorter than said")),
         };
         let (plen, files) = pipeline::pieces(&rec.id, &bytes[..rec.len as usize], k as usize, m as usize)?;
-        drop(bytes);
+        let keep = self.keep.map(|dir| (dir, bytes));
         let mut st = Stripe {
             bundle: rec.id,
             k: k as u32,
@@ -414,11 +486,16 @@ impl Upload {
             return Err(Error::Refused("protected upload is pending capacity in independent homes".into()));
         }
         warnings.extend(spread_warnings(&places, &chosen, m));
-        Ok(Prepared { rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings, direct: self.direct })
+        Ok(Prepared { sending: Default::default(), rec, k, m, st, chosen, files, stores: self.view.stores, device: self.device, signers: self.signers, warnings, direct: self.direct, keep, kept: Default::default(), more: self.more })
     }
 }
 
 impl Prepared {
+    // a note of a piece where this attempt writes it
+    fn wrote(&self, x: &Stray) -> bool {
+        x.bundle == self.rec.id && (x.k as u64, x.m as u64) == (self.k, self.m) && self.chosen.get(x.piece as usize) == Some(&x.place)
+    }
+
     /// The pieces, the stripe record and the keep record written to the
     /// boxes: slow, and with no client.
     pub fn send(&self) -> Result<(), Error> {
@@ -436,6 +513,11 @@ impl Prepared {
             })?;
         put_stripe_records(&self.stores, &self.st)?;
         put_keep(&self.stores, self.device.as_ref(), &self.signers, &self.st, &self.st.holders, 1, vec![0; self.st.n() as usize]);
+        if let Some((dir, bytes)) = &self.keep {
+            let name = format!("cache/{}", hex(&self.rec.id));
+            atomic_write(dir, &name, bytes, None)?;
+            let _ = self.kept.set(Kept(Some(dir.join(name))));
+        }
         Ok(())
     }
 

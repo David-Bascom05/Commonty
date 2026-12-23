@@ -40,6 +40,21 @@ impl PieceStore for Meter {
     fn reserve_capacity(&self,n:&str,b:u64)->io::Result<u64>{self.inner.reserve_capacity(n,b)}
     fn capacity_grant(&self,n:&str)->io::Result<u64>{self.count.add(12,1);self.inner.capacity_grant(n)}
     fn charged_usage(&self,n:&str)->io::Result<u64>{self.count.add(12,1);self.inner.charged_usage(n)}
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    fn shared_challenge(&self, _: &str) -> std::io::Result<[u8; 32]> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn authorize_shared(&self, _: &str, _: [u8; 32], _: &[u8]) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 fn bytes(n:usize,mut seed:u64)->Vec<u8>{(0..n).map(|_|{seed^=seed<<13;seed^=seed>>7;seed^=seed<<17;seed as u8}).collect()}
 pub fn run(files:usize,file_bytes:usize,history:usize)->Vec<u64>{
