@@ -537,18 +537,6 @@ pub fn revoked(device: &Device) {
     tell(SITTING, &device.dir, "revoked", &instead, WAIT, |s| s.revoked());
 }
 
-pub fn client_synced(device: &Device, client: &Client) {
-    services().into_iter().for_each(|(_, s)| s.client_synced(device, client));
-}
-
-pub fn take_staged(client: &mut Client) {
-    services().into_iter().for_each(|(_, s)| s.take_staged(client));
-}
-
-pub fn revoked() {
-    services().into_iter().for_each(|(_, s)| s.revoked());
-}
-
 pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {
     let changed = changed.clone();
     let what = format!("synced {changed:?}");

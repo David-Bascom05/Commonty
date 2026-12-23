@@ -541,14 +541,10 @@ impl Device {
             self.net.locate(client);
             // the boxes reached: Photos and Movies read with no client from here
             crate::plans::renew(self, client);
-            crate::hooks::client_synced(self, client);
             if content {
                 if let Err(e) = client.take_inbox_items() {
                     eprintln!("saved while locked, not taken in yet: {e}");
                 }
-                // big saves: the drive's own from this sitting it commits in
-                // order with its other changes; those from before, now
-                crate::hooks::take_staged(client);
             }
             self.note_lost(client);
         });
@@ -830,7 +826,6 @@ impl Device {
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
         if client.account().member(&me).is_none() && !by_recovery {
-            crate::hooks::revoked();
             // its notify key and every preview key go with it
             #[cfg(target_os = "android")]
             crate::notify::forget();
@@ -842,7 +837,6 @@ impl Device {
         self.net.connect(client);
         self.homes_short.store(client.homes_short().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
         crate::plans::renew(self, client);
-        crate::hooks::client_synced(self, client);
         // following the boxes as connected now: signals from here on
         // the fallback socket goes only to the configured storage Worker,
         // never to an address the catalog names
@@ -984,7 +978,6 @@ impl Device {
                     let finished = self.client_away(true, |client| {
                         let r = client.sync_finish(t);
                         crate::plans::renew(self, client);
-                        crate::hooks::client_synced(self, client);
                         r
                     });
                     crate::hooks::client_synced(self);
@@ -2030,7 +2023,9 @@ mod tests {
     fn closer() {
         let Ok(dir) = std::env::var("DEVICE_CLOSER") else { return };
         let dir = Path::new(&dir);
-        crate::crash::start(dir, &Settings { crash_reports: true, ..Settings::default() });
+        let mut settings = Settings::default();
+        settings.crash_reports = true;
+        crate::crash::start(dir, &settings);
         crate::hooks::register("closes", &BadService("closes"));
         BAD.lock().unwrap().insert(dir.into(), ("closes", Bad::NeverReturns));
         let d = device(dir);
