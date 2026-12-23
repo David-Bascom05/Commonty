@@ -214,8 +214,8 @@ requests: 10,000 a day for such a box, a tenth of the free plan's day, and
 three of them nearly a third. They do not bound its Worker requests, since a
 refused frame is one too and 0.46 sends on: a round asks about every stripe,
 so with a box off, or one reached only through the relay, a box of 0.46 with
-a thousand stripes can spend the plan's day of Worker requests in hours, as
-the live fleet of 0.46 can today. Only updating it ends that.
+a hundred stripes can spend the plan's day of Worker requests in half a day
+(docs/internal/releases.md), as the live fleet of 0.46 can today. Only updating it ends that.
 
 Most such frames go to a box that is off (96 in 100 in `storage-mixed`). They
 are not counted against the 10,000: the Worker answers for a box that is off

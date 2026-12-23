@@ -145,21 +145,22 @@ Agents from before the order ignore both.
 
 While boxes of 0.46 run beside later ones, keep every box up and update them
 soon after each other. A box of 0.46 asks about each stripe every round (5
-minutes), about 1.4 relay frames a stripe in `storage-mixed`, of what it
-cannot reach directly, and takes a refusal for a lost piece. Its 10,000 frames
-a day (docs/internal/cloudflare-budget.md, `RELAY_OLD`) are then gone after:
+minutes) and takes a refusal for a lost piece. In `storage-mixed`, with a box
+off most of the time, it sent about 7 relay frames a stripe a round. At that
+rate its 10,000 frames a day (docs/internal/cloudflare-budget.md, `RELAY_OLD`)
+are gone after:
 
 ```
 stripes it keeps      rounds   time
-25                       285   a day
-250                       28   2 hours 20
-1,000                      7   35 minutes
+25                        57   4 hours 45
+250                        6   half an hour
+1,000                      1   7 minutes
 ```
 
 So there is no number of days a fleet of three may stay mixed when an old box
 reaches another only through the relay: it is hours or less. A box that is off
-does not spend these frames, but does spend the plan's Worker requests, about 400
-a day for each stripe; with one down, bring it back or
+does not spend these frames, but does spend the plan's 100,000 Worker requests a
+day, about 2,000 for each stripe; with one down, bring it back or
 update the others at once (`--urgent`). Boxes the release builds are all in
 its first wave; other members' boxes a day or more behind matter only while
 they run 0.46.
