@@ -67,6 +67,7 @@ crate: impl Music :: pub fn entry(&self, id: &str) -> Option<&Entry>
 crate: impl Music :: pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String>
 crate: impl Music :: pub fn grouped(&self) -> commonty_music_core::group::Grouped
 crate: impl Music :: pub fn history(&self) -> Vec<Play>
+crate: impl Music :: pub fn hold_saves(&self)
 crate: impl Music :: pub fn library_settings(&self) -> LibrarySettings
 crate: impl Music :: pub fn listened(&mut self, mine: &Mine, url: &str, episode: &str, ms: u64, done: bool, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn lyrics(&self, track: &str) -> Option<&StoredLyrics>
@@ -82,6 +83,7 @@ crate: impl Music :: pub fn put_art(&self, b: &dyn Blobs, bytes: &[u8]) -> Resul
 crate: impl Music :: pub fn queue(&self) -> Option<&Queue>
 crate: impl Music :: pub fn refresh(&mut self, b: &dyn Blobs, mine: &Mine, standing: &dyn Fn(&str, u64) -> Standing, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn refused(&self) -> &[Refused]
+crate: impl Music :: pub fn release_saves(&self) -> Result<(), String>
 crate: impl Music :: pub fn remove(&mut self, b: &dyn Blobs, track: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn remove_server(&mut self, mine: &Mine, id: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn restore(&mut self, b: &dyn Blobs, track: &str) -> Result<(), String>
@@ -98,6 +100,7 @@ crate: impl Music :: pub fn settings(&self) -> &Settings
 crate: impl Music :: pub fn snapshot(&self) -> Snapshot
 crate: impl Music :: pub fn space(&self) -> &str
 crate: impl Music :: pub fn stale(&self) -> bool
+crate: impl Music :: pub fn state_writes(&self) -> u64
 crate: impl Music :: pub fn stored(&self, b: &dyn Blobs, track: &str, q: Quality) -> Result<(String, u64), String>
 crate: impl Music :: pub fn subscribe(&mut self, mine: &Mine, url: &str, title: &str, now: i64) -> Result<(), String>
 crate: impl Music :: pub fn subscriptions(&self) -> &Subscriptions
