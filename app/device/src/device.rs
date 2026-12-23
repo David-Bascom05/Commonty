@@ -1038,16 +1038,31 @@ impl Device {
         }
         inner.locked(why);
         if locked {
-            self.views.forget();
-            self.lost.forget(inner.lock.epoch().saturating_sub(1));
+            let epoch = inner.lock.epoch();
+            self.forget_sitting(epoch.saturating_sub(1));
             // waited for on a thread of its own: the state is held here
-            let told = crate::hooks::forget(self, inner.lock.epoch().saturating_sub(1));
+            let told = crate::hooks::forget(self, epoch.saturating_sub(1));
             std::thread::spawn(told);
-            crate::plans::forget(&self.dir);
-            self.feed.stop();
-            self.privnet.stop();
-            self.net.stop_transport(inner.lock.epoch());
+            self.stop_sitting(epoch);
         }
+    }
+
+    // What the device itself holds of sitting `ended`, gone at any lock
+    // (lock, and locked_now for idleness and the like): with the state held
+    fn forget_sitting(&self, ended: u64) {
+        self.views.forget();
+        self.lost.forget(ended);
+        // where Photos' and Movies' files are, with their keys
+        crate::plans::forget(&self.dir);
+        // the users service's way for git held this device's key
+        commonty_git::order::forget(ended);
+    }
+
+    // what runs for a sitting, stopped at any lock
+    fn stop_sitting(&self, epoch: u64) {
+        self.feed.stop();
+        self.privnet.stop();
+        self.net.stop_transport(epoch);
     }
 
     /// Locked: programs are cut off at once (`session` says locked from
@@ -1062,22 +1077,16 @@ impl Device {
         self.end_sitting();
         let why = inner.lock.lock(why);
         inner.locked(why);
-        self.views.forget();
-        // where Photos' and Movies' files are, with their keys: gone with the lock
-        crate::plans::forget(&self.dir);
         let epoch = inner.lock.epoch();
-        self.seen_session.store(0, Ordering::SeqCst);
-        drop(inner);
-        self.feed.stop();
-        self.privnet.stop();
-        self.net.stop_transport(epoch);
-        // told before an unlock can begin; back only when nothing holding
-        // this sitting's keys is left to run (hooks.rs)
         // (every lock takes the next number: the sitting it ended is before it)
         let ended = epoch.saturating_sub(1);
+        self.forget_sitting(ended);
+        self.seen_session.store(0, Ordering::SeqCst);
+        drop(inner);
+        self.stop_sitting(epoch);
+        // told before an unlock can begin; back only when nothing holding
+        // this sitting's keys is left to run (hooks.rs)
         let told = crate::hooks::forget(self, ended);
-        // the users service's way for git held this device's key
-        commonty_git::order::forget(ended);
         self.locking.fetch_sub(1, Ordering::SeqCst);
         told();
     }
@@ -2160,23 +2169,40 @@ mod tests {
     // the next sitting notes them again
     #[test]
     fn files_not_on_the_boxes_are_forgotten_at_a_lock() {
-        let tmp = tempfile::tempdir().unwrap();
-        old_device(tmp.path());
-        let d = device(tmp.path());
-        d.unlock(Some("654321")).unwrap();
-        let first = d.sitting();
         let names = || Some(vec!["album/a.jpg".to_string()]);
-        d.put_lost(first, names());
-        assert_eq!(d.status().not_on_boxes, ["album/a.jpg"]);
-        d.lock(commonty_app_core::lock::Why::Asked);
-        assert!(d.status().not_on_boxes.is_empty(), "named while locked");
-        d.put_lost(first, names());
-        assert!(d.status().not_on_boxes.is_empty(), "a read that ended after the lock put them back");
-        d.unlock(Some("654321")).unwrap();
-        d.put_lost(first, names());
-        assert!(d.status().not_on_boxes.is_empty(), "the last sitting's read put them into this one");
-        d.put_lost(d.sitting(), names());
-        assert_eq!(d.status().not_on_boxes, ["album/a.jpg"]);
+        // what is held for sitting `n` itself, asked as that sitting
+        let held = |d: &Device, n: Option<u64>| d.lost.with(|| n, |l| l.clone()).flatten();
+        for idle in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            old_device(tmp.path());
+            let d = device(tmp.path());
+            d.unlock(Some("654321")).unwrap();
+            let first = d.sitting();
+            d.put_lost(first, names());
+            assert_eq!(held(&d, first), Some(names()));
+            assert_eq!(d.status().not_on_boxes, ["album/a.jpg"]);
+            if idle {
+                // locked_now: the idle deadline passed, the next call locks
+                let mut inner = d.inner();
+                inner.lock.set_idle_minutes(1);
+                let ticket = inner.lock.begin_unlock();
+                assert!(inner.lock.finish_unlock(ticket, now() - 61));
+                drop(inner);
+                assert_eq!(d.with_client(|_| Ok(())), Err("locked".into()));
+            } else {
+                d.lock(commonty_app_core::lock::Why::Asked);
+            }
+            assert_eq!(d.sitting(), None);
+            assert_eq!(held(&d, first), None, "held after the lock (idle: {idle})");
+            assert!(d.status().not_on_boxes.is_empty());
+            d.put_lost(first, names());
+            assert_eq!(held(&d, first), None, "a read that ended after the lock put them back");
+            d.unlock(Some("654321")).unwrap();
+            d.put_lost(first, names());
+            assert!(d.status().not_on_boxes.is_empty(), "the last sitting's read put them into this one");
+            d.put_lost(d.sitting(), names());
+            assert_eq!(d.status().not_on_boxes, ["album/a.jpg"]);
+        }
     }
 
     // a save the inbox could not take in is said at once, with no sync after
