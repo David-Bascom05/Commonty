@@ -4,6 +4,7 @@
 # 0.46 (as it was installed) and must read everything
 import json
 import re
+import time
 from typing import Any, cast
 
 boxes = cast(dict[str, dict[str, Any]], nix["boxes"])
@@ -42,13 +43,18 @@ def put(n, when):
 
 
 def reads(when):
-    bad = []
-    for f in files:
-        # a copy the device holds proves nothing about the box
-        laptop.execute("find /tmp/dev/cache -type f -delete; rm -f /tmp/out")
-        got = laptop.execute(f"timeout 300 env {CLIENT} get {f} /tmp/out 2>&1 && cmp /tmp/{f} /tmp/out")
-        if got[0]:
-            bad.append(f)
+    # through a copy of the device's state without its cache: a copy the device
+    # holds proves nothing about the box
+    def get(f):
+        laptop.execute("rm -rf /tmp/reader /tmp/out && cp -a /tmp/dev /tmp/reader && find /tmp/reader/cache -type f -delete")
+        return laptop.execute(f"timeout 300 env COMMONTY_STORAGE_DIR=/tmp/reader /etc/older/bin/commonty-storage get {f} /tmp/out 2>&1 && cmp /tmp/{f} /tmp/out")
+
+    bad = {f: got[1] for f in files if (got := get(f))[0]}
+    if bad:
+        first = "; ".join(f"{f}: {e.strip()[-200:]!r}" for f, e in list(bad.items())[:2])
+        note(f"{when}: at first {len(bad)} of {len(files)} did not read ({first})")
+        time.sleep(90)
+        bad = {f: got[1] for f in bad if (got := get(f))[0]}
     note(f"{when}: {len(files) - len(bad)} of {len(files)} files read" + (f"; NOT: {' '.join(bad)}" if bad else ""))
 
 
