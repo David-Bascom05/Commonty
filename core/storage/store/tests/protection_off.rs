@@ -134,7 +134,9 @@ fn an_account_in_three_homes_is_never_marked_and_waits_for_nothing() {
     for i in 0..5 {
         w.c.put(&format!("f{i}"), &data(20_000, i)).unwrap();
         let r = w.c.sync().unwrap();
-        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert!(r.flush.is_none(), "{:?}", r.flush);
+        let f = w.c.flush().unwrap();
+        assert!(f.warnings.is_empty(), "{:?}", f.warnings);
         assert!(!w.c.commit_recovery().unwrap().established);
     }
     w.c.put("f0", b"replaced").unwrap();
