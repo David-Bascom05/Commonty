@@ -193,6 +193,15 @@ impl Batch {
     pub fn ops(&self) -> impl Iterator<Item = &Op> {
         self.todo.iter().map(|(p, _)| &p.op)
     }
+    /// Roots not to be asked in this batch (they wait out a pause, retry.rs):
+    /// their calls stay staged, as a call put off does
+    pub fn hold(&mut self, roots: impl IntoIterator<Item = Root>) {
+        self.stopped.extend(roots);
+    }
+    /// The roots a call was put off in, or held
+    pub fn stopped(&self) -> &HashSet<Root> {
+        &self.stopped
+    }
     /// Each call made through `store`, in order; a "not now" stops the rest
     /// in its root only, so a space that cannot be reached never holds up
     /// the person's own files
@@ -916,8 +925,39 @@ impl Stage {
                 }
             }
         }
+        self.settle_moved_folders(&report.committed);
         report.questions = self.guard.questions(now);
         report
+    }
+
+    // a folder moved file by file (its name taken by another folder in the
+    // same commit, so no one rename for it): once nothing of it is still
+    // staged, the folder it went to and the one it left settle with the
+    // renames that emptied it
+    fn settle_moved_folders(&mut self, committed: &[Op]) {
+        let moved: Vec<(&Spot, &Spot)> = committed
+            .iter()
+            .filter_map(|op| match op {
+                Op::Rename { from, to, .. } => Some((from, to)),
+                _ => None,
+            })
+            .collect();
+        let busy = |k: &Spot, overlay: &BTreeMap<Spot, Pending>| overlay.keys().any(|x| x.inside(k));
+        let settled: Vec<Spot> = self
+            .overlay
+            .iter()
+            .filter(|(k, e)| match &e.local {
+                Local::Folder { origin: Some(x) } => {
+                    !busy(k, &self.overlay) && !busy(x, &self.overlay) && moved.iter().any(|(f, t)| f.inside(x) && t.inside(k))
+                }
+                Local::Gone { folder: true } => !busy(k, &self.overlay) && moved.iter().any(|(f, _)| f.inside(k)),
+                _ => false,
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in settled {
+            self.overlay.remove(&k);
+        }
     }
 
     /// The mass-change question answered. "Delete them": the program's

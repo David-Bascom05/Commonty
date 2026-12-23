@@ -680,7 +680,7 @@ crate::client: pub type Connect<'a> = dyn Fn(&BoxRec, Access) -> Option<Arc<dyn 
 crate::client: pub use arrival::Read as FileRead
 crate::client: pub use commonty_storage_core::history::LARGE_FILE
 crate::client: pub use direct::
-crate::client: pub use drive::safe_name
+crate::client: pub use drive::
 crate::client: pub use plan::
 crate::client: pub use recovery_client::
 crate::client: pub use upload::
@@ -1894,6 +1894,8 @@ crate::staging: pub const SEGMENT: usize
 crate::staging: pub const STAGING: &str
 crate::staging: pub fn items(dir: &Path) -> Result<Vec<String>, Error>
 crate::staging: pub fn open<R: Read>(ring: &Ring, mut from: R) -> Result<(String, Option<VersionId>, StagedReader<R>), Error>
+crate::staging: pub fn space_of(path: &str) -> Option<(&str, &str)>
+crate::staging: pub fn space_path(record: &str, path: &str) -> String
 crate::staging: pub fn stage(dir: &Path, path: &str, base: Option<VersionId>, now: u64) -> Result<Stager, Error>
 crate::staging: pub struct StagedReader<R: Read>
 crate::staging: pub struct Stager

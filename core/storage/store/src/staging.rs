@@ -141,6 +141,22 @@ impl Drop for Stager {
     }
 }
 
+// the path a space's staged save carries: never a name of one's own files,
+// so the client passes it over and the drive takes it to the space
+const SPACE: &str = "\u{0}space:";
+
+/// The path to stage a file of space `record` under (the drive's, for a
+/// change made in a space while the client was out, the device locked or the
+/// boxes away)
+pub fn space_path(record: &str, path: &str) -> String {
+    format!("{SPACE}{record}/{path}")
+}
+
+/// A staged path's space and its path in it; None for one's own file
+pub fn space_of(path: &str) -> Option<(&str, &str)> {
+    path.strip_prefix(SPACE)?.split_once('/')
+}
+
 /// Every whole staged save, oldest first
 pub fn items(dir: &Path) -> Result<Vec<String>, Error> {
     let mut names: Vec<String> = match fs::read_dir(dir.join(STAGING)) {

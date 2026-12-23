@@ -635,3 +635,89 @@ fn threat_a_new_file_where_one_was_renamed_away_is_kept() {
     assert_eq!(store.bytes(&Spot::own("b.txt")), Some(&b"old"[..]));
     assert!(s.is_empty());
 }
+
+// A store saying "not now" over and over (the users service busy, a
+// recovery commitment pending, a shared file still being protected: the
+// three a first device's log showed 767 times in a row): over a simulated
+// hour the drive asks a few dozen times, never on every pass; each refusal
+// holds only its own root; once something changes it asks at once, and the
+// change commits (files-drive.md, Changes both ways)
+#[test]
+fn a_store_saying_not_now_is_asked_after_growing_pauses() {
+    use commonty_drive::retry::{Retry, MOST_MS};
+    for why in ["the users service refused (503): busy: try again", "recovery commitment is pending verified data placement", "corrupt file: recovery chunk missing"] {
+        let mut store = MemStore::default();
+        store.seed(&Spot::space(ACME, "plan.txt"), b"plan");
+        let t = tree_of(&store, Some(Rung::Write), None);
+        let mut s = Stage::new();
+        let to_acme = wrote(&mut store, Target::Store(Spot::space(ACME, "family.jpg")), 1, "photo");
+        s.record(&t, to_acme, "nautilus", T0).unwrap();
+        store.away.insert(Root::Space(ACME.into()));
+        store.why_later = Some(why.into());
+        let mut retry = Retry::new();
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut chance = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % 1000) as f64 / 1000.0
+        };
+        // the worker's turns, one a second (and any number between), for an hour
+        let start = T0 + SETTLE;
+        let mut pauses = Vec::new();
+        for sec in 0..3600 {
+            let (now, ms) = (start + sec, (start + sec) * 1000);
+            let mut batch = s.take(&t, now);
+            batch.hold(retry.held(ms));
+            let held: Vec<Root> = retry.held(ms);
+            batch.run_where(&mut store, &|_| true);
+            let stopped: Vec<Root> = batch.stopped().iter().filter(|r| !held.contains(r)).cloned().collect();
+            let r = s.finish(batch, now);
+            assert!(r.committed.is_empty() && r.refused.is_empty(), "{why}: waiting, never refused");
+            for root in &stopped {
+                pauses.push(retry.refused(root, ms, chance()));
+            }
+        }
+        let asked = store.calls.len();
+        assert!((8..=30).contains(&asked), "{why}: asked {asked} times in an hour");
+        assert!(pauses.windows(2).all(|p| p[1] >= p[0] / 2), "{why}: pauses grow: {pauses:?}");
+        assert!(pauses.iter().all(|p| *p <= MOST_MS), "{why}: {pauses:?}");
+        assert!(pauses.last().is_some_and(|p| *p >= MOST_MS / 2), "{why}: up to minutes: {pauses:?}");
+        assert!(s.staged(&Spot::space(ACME, "family.jpg")).is_some(), "{why}: still there, waiting");
+        // the boxes answer and a sync says so: asked at once, committed
+        store.away.clear();
+        retry.changed();
+        let now = start + 3600;
+        let mut batch = s.take(&t, now);
+        batch.hold(retry.held(now * 1000));
+        batch.run_where(&mut store, &|_| true);
+        let r = s.finish(batch, now);
+        assert_eq!(r.committed.len(), 1, "{why}");
+        assert_eq!(store.calls.len(), asked + 1, "{why}");
+        assert_eq!(store.bytes(&Spot::space(ACME, "family.jpg")), Some(&b"photo"[..]));
+        assert!(s.is_empty());
+    }
+}
+
+// A space waiting out its pause never holds up one's own files
+#[test]
+fn a_space_in_its_pause_holds_up_only_itself() {
+    use commonty_drive::retry::Retry;
+    let mut store = MemStore::default();
+    store.seed(&Spot::space(ACME, "plan.txt"), b"plan");
+    let t = tree_of(&store, Some(Rung::Write), None);
+    let mut s = Stage::new();
+    let a = wrote(&mut store, Target::Store(Spot::space(ACME, "a.txt")), 1, "a");
+    s.record(&t, a, "nautilus", T0).unwrap();
+    let mine = wrote(&mut store, own("mine.txt"), 2, "mine");
+    s.record(&t, mine, "nautilus", T0).unwrap();
+    let mut retry = Retry::new();
+    retry.refused(&Root::Space(ACME.into()), (T0 + SETTLE) * 1000, 0.5);
+    let mut batch = s.take(&t, T0 + SETTLE);
+    batch.hold(retry.held((T0 + SETTLE) * 1000));
+    batch.run_where(&mut store, &|_| true);
+    let r = s.finish(batch, T0 + SETTLE);
+    assert_eq!(store.calls, ["put mine.txt on None"], "the space not asked in its pause");
+    assert_eq!(r.committed.len(), 1);
+    assert!(s.staged(&Spot::space(ACME, "a.txt")).is_some());
+}

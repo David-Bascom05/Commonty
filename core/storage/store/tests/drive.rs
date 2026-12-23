@@ -464,3 +464,34 @@ fn only_the_staged_saves_named_are_taken() {
     assert_eq!(staging::items(&dev).unwrap().len(), 1);
     drop(w.dir);
 }
+
+// A file put in a space while the boxes were away, staged by the drive: the
+// client never takes it into one's own files (the whole staging or by name);
+// the drive finds it again after a restart, by its space, path and base,
+// and reads its bytes back, each segment checked
+#[test]
+fn a_spaces_staged_save_is_the_drives_after_a_restart() {
+    let w = world();
+    let dev = w.c.dir().to_path_buf();
+    let mut c = w.c;
+    let record = "ac".repeat(32);
+    let mut s = staging::stage(&dev, &staging::space_path(&record, "Family/photo.jpg"), None, 1_000_001).unwrap();
+    s.write_all(b"not sent yet").unwrap();
+    let staged = s.finish().unwrap();
+    let mut s = staging::stage(&dev, "mine.txt", None, 1_000_002).unwrap();
+    s.write_all(b"mine").unwrap();
+    let mine = s.finish().unwrap();
+    assert_eq!(staging::space_of(&staging::space_path(&record, "a/b.txt")), Some((record.as_str(), "a/b.txt")));
+    assert_eq!(staging::space_of("a/b.txt"), None);
+    assert_eq!(c.take_staged_named(&[staged.clone(), mine]).unwrap(), 1, "only one's own");
+    assert_eq!(c.take_staged().unwrap(), 0);
+    assert_eq!(names(&c), ["mine.txt"]);
+    let found = c.staged_spaces().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].name.as_str(), found[0].record.as_str(), found[0].path.as_str(), found[0].base), (staged.as_str(), record.as_str(), "Family/photo.jpg", None));
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut c.read_staged(&staged).unwrap(), &mut bytes).unwrap();
+    assert_eq!(bytes, b"not sent yet");
+    assert_eq!(staging::items(&dev).unwrap(), [staged]);
+    drop(w.dir);
+}

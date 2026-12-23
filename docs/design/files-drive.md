@@ -959,6 +959,21 @@ Built:
     a_move_out_of_a_view_only_space_is_a_copy,
     kept_lists_every_space_and_ones_own, and the walk's FilesSpace* steps,
     FilesSettings with both roots, SettingsFreeUpSpaceSpace and FilesSearch.
+  - A store saying "not now" (a first device's log: the users service busy,
+    a recovery commitment pending, a shared file still being protected,
+    767 times in a row) is asked again after growing pauses (`retry.rs`:
+    2 s doubling up to 5 minutes, half to all of each by chance), each root
+    on its own (`Batch::hold`), at once only when something changed (a
+    sync, an unlock, the network back); its changes stay staged and show as
+    waiting. The three refusals are the same "not now" to the drive: a
+    shared file still being protected is not told apart from a busy service.
+    Tests: a_store_saying_not_now_is_asked_after_growing_pauses (each of the
+    three over a simulated hour), a_space_in_its_pause_holds_up_only_itself.
+  - A change made in a space while it could not commit is staged like one's
+    own (staging.rs `space_path`): the client passes it over, and after a
+    restart the drive finds it by its space, path and base
+    (`Client::staged_spaces`, `read_staged`). Test:
+    a_spaces_staged_save_is_the_drives_after_a_restart.
 
 Not yet:
 

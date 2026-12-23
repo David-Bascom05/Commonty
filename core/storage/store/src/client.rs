@@ -15,7 +15,7 @@ mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
 #[path = "drive.rs"]
 mod drive;
-pub use drive::safe_name;
+pub use drive::{safe_name, StagedSpace};
 use drive::{is_folder_entry, Base};
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 

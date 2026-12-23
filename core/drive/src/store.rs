@@ -116,6 +116,8 @@ pub struct MemStore {
     pub refuse: BTreeSet<Root>,
     /// roots that cannot be reached now (a space's boxes away)
     pub away: BTreeSet<Root>,
+    /// what a root away says (None: "offline")
+    pub why_later: Option<String>,
     pub down: bool,
     /// every call made, in order
     pub calls: Vec<String>,
@@ -131,7 +133,7 @@ impl MemStore {
     fn check(&mut self, call: String, root: &Root) -> Result<(), StoreError> {
         self.calls.push(call);
         if self.down || self.away.contains(root) {
-            return Err(StoreError::Later("offline".into()));
+            return Err(StoreError::Later(self.why_later.clone().unwrap_or_else(|| "offline".into())));
         }
         if self.refuse.contains(root) {
             return Err(StoreError::Refused("You can only view this".into()));
