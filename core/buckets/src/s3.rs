@@ -298,6 +298,14 @@ impl Server {
         }
     }
 
+    /// Whether the signature stands, from the headers alone: asked before a
+    /// body is read, so a caller with no key cannot make us hold one.
+    pub fn admits(&self, raw: &Raw, time: u64) -> Result<(), Reply> {
+        self.keep_fresh(time);
+        let keys = self.keys.read().unwrap_or_else(|p| p.into_inner());
+        sigv4::verify(raw, time, |id| keys.secrets.get(id).cloned()).map(drop).map_err(|bad| Error::from(bad).reply())
+    }
+
     /// A request as it came in: its signature, its body, then the operation.
     pub fn respond(&self, raw: &Raw, body: Vec<u8>, time: u64) -> Reply {
         self.try_respond(raw, body, time).unwrap_or_else(Error::reply)
