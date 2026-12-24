@@ -442,7 +442,10 @@ impl buckets::Holds for Window {
 /// answer only when it was just made
 #[tauri::command(async)]
 pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String> {
-    app.state::<Device>().activity();
+    let device = app.state::<Device>();
+    device.activity();
+    // whose buckets and keys: the account's
+    device.unlocked_here()?;
     buckets::act(&Window(app.clone()), buckets::PORT, action)
 }
 
