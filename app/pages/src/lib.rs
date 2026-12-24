@@ -224,7 +224,7 @@ pub mod prelude {
     pub use crate::PagesExt;
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod e2e_hold;
 
 #[cfg(test)]
