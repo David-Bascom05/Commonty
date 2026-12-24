@@ -6,7 +6,7 @@ pub const MOST_REF: usize = 255;
 pub const MOST_TOPIC: usize = 50;
 
 fn lower_alnum(b: u8) -> bool {
-    (b'a'..=b'z').contains(&b) || b.is_ascii_digit()
+    b.is_ascii_lowercase() || b.is_ascii_digit()
 }
 
 fn alnum(b: u8) -> bool {
