@@ -318,6 +318,23 @@ class App(unittest.TestCase):
     def setUp(self):
         self.jobs = jobs((WORKFLOWS / "app.yml").read_text())
 
+    def test_the_tested_builds_unify_features_and_the_shipped_ones_do_not(self):
+        for job in ("linux", "walk", "platforms", "platforms-lint", "android"):
+            body = self.jobs[job]
+            self.assertIn("uses: ./.github/actions/cargo-unify", body, job)
+            # before the cache, whose key names the cargo that built it
+            self.assertLess(body.index("actions/cargo-unify"), body.index("actions/cargo-cache"), job)
+        self.assertNotIn("cargo-unify", self.jobs["bundle"])
+        action = (GITHUB / "actions" / "cargo-unify" / "action.yml").read_text()
+        self.assertRegex(action, r"NIGHTLY: nightly-\d{4}-\d\d-\d\d\n")
+        # these would change what rustc and build scripts see
+        for switch in ("RUSTC_BOOTSTRAP", "rustup default", "rustup override"):
+            self.assertNotIn(switch, action)
+        # and this only says again what the job installed: without it rustc goes
+        # by the rust-toolchain.toml in a crate's own folder
+        said = re.findall(r"RUSTUP_TOOLCHAIN=(.*?)\" >>", action)
+        self.assertEqual(said, ["$(rustup show active-toolchain | cut -d' ' -f1)"])
+
     def test_every_tested_system_starts_at_once(self):
         for job in ("linux", "walk", "android", "platforms-lint"):
             self.assertRegex(self.jobs[job], r"\n    needs: changes\n", job)
@@ -506,6 +523,34 @@ class Macs(unittest.TestCase):
         self.assertIn("needs.app-required.result != 'success'", job)
         self.assertIn("issues: write", job)
         self.assertIn("gh issue create", job)
+
+
+class Folders(unittest.TestCase):
+    """A job that works in a folder of its own names the repository's scripts by $GITHUB_WORKSPACE."""
+
+    RELATIVE = re.compile(r"""(?:^|[\s;(])(?:python3?|bash|sh|"\$PY")(?: -\S+)* \.github/""", re.M)
+
+    def lost(self, text):
+        out = []
+        for name, job in jobs(text).items():
+            head, *steps = re.split(r"\n      - ", job)
+            if not re.search(r"defaults:\n\s+run:\n(?:\s+shell:.*\n)?\s+working-directory: ", head):
+                continue
+            for step in steps:
+                code = "\n".join(l for l in step.splitlines() if not l.lstrip().startswith("#"))
+                if "working-directory: ${{ github.workspace }}" not in code and self.RELATIVE.search(code):
+                    out.append(name)
+        return out
+
+    def test_no_script_is_looked_for_in_the_jobs_own_folder(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            self.assertEqual(self.lost(path.read_text()), [], path.name)
+
+    def test_the_rule_sees_the_case_it_is_for(self):
+        text = (WORKFLOWS / "app.yml").read_text()
+        whole = 'python3 -B "$GITHUB_WORKSPACE/.github/test-run.py"'
+        self.assertIn(whole, text)
+        self.assertEqual(self.lost(text.replace(whole, "python3 -B .github/test-run.py")), ["linux"])
 
 
 if __name__ == "__main__":

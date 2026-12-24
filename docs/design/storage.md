@@ -175,8 +175,20 @@ independent expiry evidence.
 
 - Offline first. Each device keeps the file index and the files it has used,
   saves locally, and syncs when it can. A phone does not hold every file.
+- The folder stays readable for the version before this one, its unsent saves
+  and locked saves with it: a save logs its bundle's whole record (a bundle
+  takes at most 1024 chunks, and 192 once that many wait to be sent, which
+  keeps that short), and a locked save that could not be
+  taken in waits outside the inbox (`inbox-held/`).
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
+- After an unlock a device takes in what the others' catalogs hold before it
+  uploads anything of its own: its folder may be older than they are.
+- A box keeps a sound piece it holds: other content under its name is refused,
+  whoever sends it (a piece that no longer matches its own header can be
+  replaced). The device then puts what it holds under a new bundle name, keeps
+  its copy until that is on the boxes, and deletes nothing. It does the same
+  when another device's record of an unsent bundle does not hold all of its own.
 - One program at a time works on a device's folder: whoever opens it to write
   holds the system's file lock in it, which goes with the process, and a
   command that finds it held says which program has it (`folder.rs`).
@@ -203,6 +215,16 @@ independent expiry evidence.
   stays under its generation, and what is written next uses the new one
   (Key hierarchy, Revoking). Until every box has the link, status says so and each
   sync pushes it again (accounts.md, Losing things).
+- What a removed device had told the boxes stays: the device that removes it
+  takes its last catalog in, and again from each box that has the removal,
+  before it goes there. A box that was away keeps it. An hour after a device
+  first sees it there, with the removal in force on that box, the files in it
+  that are not known here go into one plain folder, "From phone, removed Dec
+  23", under the names they had, and the catalog is deleted. It may have been
+  written after the removal, and neither it nor the box tells; so nothing is
+  replaced or deleted, no app is given anything (an app's files are plain
+  files there), and only what the account has room for is taken, 10,000 files
+  a time. A person moves out of the folder what is theirs.
 - If a stolen device got onto a box that missed its revoke, or revoked the
   owner's other devices first, the recovery key takes the account back on
   every box; the devices that did it are revoked.
@@ -565,6 +587,15 @@ No re-encryption at all:
 
 ## History
 
+**Not in a release yet** (proposed 2026-12-23, for David to decide). Releases
+are built without home-loss protection: no recovery commits, no mark on an
+account, and a box deletes when told, as release 0.46 does. A deleted file
+stays in its owner's history (every version for 30 days, one a day for a year,
+then one a month), and nothing yet stops an unlocked device from purging that.
+Pieces are spread over homes as before, with no guarantee. The switch is
+`protection::ON` in `core/storage/store/src/protection.rs`, compiled in; the
+rules below are what holds once it is turned on, and its tests build with it.
+
 Deletion-recovery requirement agreed 2026-12-12. The implementation and
 validation evidence are tracked in [storage implementation](../internal/storage-implementation.md):
 
@@ -889,9 +920,14 @@ Existing history behavior (subject to the retention requirement above):
   since anyone can send such a name, a box does this six times, then once a
   minute, so a new member waits a minute at most), and a removed one is refused from the first
   read that says so (each repair round reads it, and so does every check of
-  a root). After a start a box asks the log first; with the log unreadable,
-  the members it held before count for ten minutes only, and never a new
-  one; a name the log no longer lists is held for nobody. Besides, a box
+  a root). With the users service away a box goes by its own copy of the
+  log, signed by the service: for reading one day from the service's last
+  answer, for saving five minutes. It writes down when that was and how long
+  the log was, so a restart in between changes nothing; a copy that does not
+  go as far counts from its own signed time. A clock set back does not
+  lengthen it; one that stood still while the box was off (a dead battery and
+  no network time) does, by that long. A box with no copy, or
+  an older one, serves no member until the service answers. Besides, a box
   serves the owners its own sealed secrets list (the admin's, from before the
   users service: storage accounts no account of the log holds), and none it
   saw removed. Nothing else adds an owner: no Worker's word, no other box.
@@ -934,7 +970,12 @@ Existing history behavior (subject to the retention requirement above):
   copy that does not check out, or no room elsewhere (three boxes at 2+1,
   say) leaves the piece where it is; repair throws away a bad copy and
   rebuilds it as before, and the next sync tries again. What the member
-  uses does not change: the same pieces, elsewhere.
+  uses does not change: the same pieces, elsewhere. Nor is a copy deleted
+  whose going would leave two pieces of a stripe on one box alone: it moves
+  too. A box that does not answer is asked once in a pass and left out of it; it
+  hears of the new record from the others when it is back. The copy goes only
+  once boxes with enough pieces for the file hold that record. While a removed
+  box keeps pieces, the Hardware tab says to leave it on.
 - It stops storing that member's pieces only. Other members' pieces stay:
   only their owners decide where their copies go, and their devices are not
   told the box was removed, which would say whose it was. If the box then
@@ -1096,8 +1137,21 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   there twice. The older copy's box stays the kept one while its copy is
   whole; a rebuilt copy on a box with a lower number goes after the owner's
   next sync, one with a higher number stays as a double.
+  A box that only the Cloudflare relay reaches carries few pieces a day
+  (docs/internal/cloudflare-budget.md): what is lost comes before looking
+  after what is not, and the box says how many pieces it is behind and which
+  box only the relay reaches.
+  A round in which this box may not ask, its relay budget spent, adds nothing
+  to a box's silence. A box off the list, or a disk its box names no more, is
+  silent from its last answer like any other.
 - A box that holds only doubles of a stripe counts as one that holds nothing:
   when no other has room, it takes the next lost piece, and its doubles stay.
+  After twice the wait any holder does the rebuild. If the room is on that
+  holder itself (no box gets a lease for its own disk), it counts its own
+  double as the piece and puts the lost one where the other copy is.
+- That can leave a box with two pieces, one of them also elsewhere. No copy is
+  let go for a box that holds another piece of the stripe, and two pieces that
+  are on one box alone are spread again once a box has room.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
 - A round ends whatever the other boxes do. One that stops answering while it

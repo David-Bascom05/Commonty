@@ -178,6 +178,18 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # the flake's inputs, which an evaluation of every check downloads on a
+      # fresh runner (disko, lanzaboote, sops-nix, the released tree and more,
+      # each pinned by flake.lock): fetched here first, a failed download tried
+      # again, three times at most, so the tests below download nothing
+      - name: The flake's inputs, from flake.lock
+        run: |
+          for try in 1 2 3; do
+            nix flake archive --no-write-lock-file "git+file://$PWD?shallow=1" > /dev/null && exit 0
+            echo "the flake's inputs did not all download (try $try of 3)"
+            sleep $((try * 20))
+          done
+          exit 1
       # the workflows' and the queue's own tests, once a queue run, on every
       # change. With nix: the VM tests' names vm.yml reads from the source are
       # nix's own
@@ -241,8 +253,7 @@ jobs:
           targets: x86_64-pc-windows-gnu
       - name: The MinGW compiler, for the crates' C
         run: |
-          bash .github/apt-update.sh
-          sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          bash .github/apt-install.sh gcc-mingw-w64-x86-64
       - name: core/ci for Windows
         env:
           CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc

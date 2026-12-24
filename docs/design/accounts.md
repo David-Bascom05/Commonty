@@ -129,6 +129,15 @@ Decided with David 2026-12-06; not implemented yet.
   - A device reads the Worker and the boxes' copy, and takes the longest
     log under a signed head. With the Worker out of reach it reads the copy
     alone, and boxes read their own copy for chains, roots and removals.
+  - A damaged log is cut to the records before the damage and read again; the
+    device decides nothing on less than it had seen: not less than its newest
+    signed head, nor than the last record it could still tell. Records that
+    came without a head (the Worker sends one with each answer; one that
+    leaves it out can be old or false) are kept in the same file: a removal
+    among them counts at once and has to outlive a restart, so it must be on
+    the disk before a head comes, and a file apart could be damaged as well.
+    So of records no head covers, the last two may be missing after damage
+    to the one before the last, until the Worker shows them again.
   - Two signed heads that do not chain are the Worker's own two histories.
     Devices and boxes compare heads over the feed; one that finds two keeps
     the proof, takes no more of the log, and every device of the fleet says
@@ -245,6 +254,17 @@ Decided with David 2026-12-06; not implemented yet.
 - Email goes to a member's own outside address for two things only: an
   invite, and a new way in added to the account (accounts' Worker hands each
   to the mail side; email.md).
+- **No answer.** A sign-in step waits at most 15 seconds for the services, all
+  its calls together and at most 10 for any one, so that the boxes' copy of
+  the log still has a turn when the users service says nothing. Time spent
+  stretching a password does not count. Then it says Commonty's servers cannot
+  be reached, and the same button tries again. A request given up on may still
+  arrive, as with any timeout: a sign-up goes on from where it stood.
+
+- **A phone without a screen lock** can make no key that needs the person,
+  so before any way in it says to set one, with a button to Android's screen
+  for it, and goes on by itself once there is one. It never makes a weaker
+  key instead.
 
 ## Adding a device
 
@@ -976,6 +996,11 @@ protocols need their own proofs and tests before these claims hold for them.
 
 - Joining by bringing a box.
 - Going above the storage limit.
+- The users service signs, with each answer, a head that carries the present
+  time. The head it signs now carries the time of the last record, so it
+  cannot tell a quiet log from one that is held back from some; a head with
+  the present time lets a box or device say how long ago it last heard the
+  whole log.
 
 ## Built and not yet
 

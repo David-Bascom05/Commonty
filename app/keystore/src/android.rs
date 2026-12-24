@@ -31,8 +31,20 @@ pub struct AndroidStore {
     dir: PathBuf,
 }
 
+// what a person reads; what happened goes to the log (`thrown_as`)
 fn failed(e: jni::errors::Error) -> Error {
-    Error::Failed(format!("Android keystore: {e}"))
+    eprintln!("keystore: {e}");
+    Error::Failed("The phone's secure key store failed. Restart the phone, then try again.".into())
+}
+
+/// The pending exception's class and message, cleared: for the log alone
+fn thrown_as(env: &mut JNIEnv, e: &JObject) -> String {
+    let said = env
+        .call_method(e, "toString", "()Ljava/lang/String;", &[])
+        .and_then(|s| s.l())
+        .and_then(|s| Ok(env.get_string(&s.into())?.into()));
+    let _ = env.exception_clear();
+    said.unwrap_or_else(|_| "an exception that does not name itself".into())
 }
 
 fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<T> {
@@ -45,6 +57,8 @@ fn with_env<T>(f: impl FnOnce(&mut JNIEnv) -> jni::errors::Result<T>) -> Result<
         let e = env.exception_occurred().ok();
         let _ = env.exception_clear();
         thrown = e.map(|e| {
+            let said = thrown_as(&mut env, &e);
+            eprintln!("keystore: {said}");
             let is = |env: &mut JNIEnv, class: &str| env.is_instance_of(&e, class).unwrap_or(false);
             if is(&mut env, NOT_AUTHENTICATED) {
                 Thrown::NotAuthenticated
@@ -214,7 +228,9 @@ fn key<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
         Err(e) if strongbox => {
             // StrongBoxUnavailableException: a chip that cannot hold this key
             if env.exception_check().unwrap_or(false) {
+                let x = env.exception_occurred()?;
                 let _ = env.exception_clear();
+                eprintln!("keystore: {}", thrown_as(env, &x));
             }
             eprintln!("keystore: StrongBox refused the key ({e}); made in the keystore without it");
             env.call_method(&builder, "setIsStrongBoxBacked", format!("(Z){builder_type}"), &[JValue::Bool(0)])?;
@@ -344,8 +360,22 @@ impl KeyStore for AndroidStore {
     fn needs_pin(&self) -> bool {
         false
     }
+    fn ready(&self) -> Result<()> {
+        let secure = with_env(|env| {
+            let ctx = ndk_context::android_context();
+            let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+            let service = env.new_string("keyguard")?;
+            let keyguard = env
+                .call_method(&context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[JValue::Object(&service)])?
+                .l()?;
+            env.call_method(&keyguard, "isDeviceSecure", "()Z", &[])?.z()
+        })?;
+        if secure { Ok(()) } else { Err(Error::NoLock) }
+    }
     fn put(&self, name: &str, secret: &[u8], _pin: Option<&str>) -> Result<()> {
         check_name(name)?;
+        // the key needs the person: without a lock Android refuses to make it
+        self.ready()?;
         let (iv, sealed) = with_env(|env| {
             let key = key(env)?;
             let c = cipher(env)?;

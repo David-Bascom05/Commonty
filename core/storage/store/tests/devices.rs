@@ -332,7 +332,10 @@ fn a_retried_upload_leaves_no_stray_pieces() {
     a.flush().unwrap();
     bs[0].offline.store(false, Ordering::SeqCst);
     a.flush().unwrap();
-    assert!(a.cat.strays.is_empty());
+    // a recovery commit told of the bundle while box 0 was away: the note of
+    // its piece stays with the bundle. Without one no box was told yet
+    let noted: Vec<u64> = a.cat.strays.iter().map(|x| x.place).collect();
+    assert_eq!(noted, if commonty_storage::protection::ON { vec![1] } else { vec![] });
     let st = a
         .cat
         .bundles
@@ -544,6 +547,85 @@ fn a_revoked_device_opens_nothing_written_after() {
         assert_eq!(a.get(&format!("f{i}")).unwrap(), *f);
     }
     assert!(a.revoke("laptop").is_err(), "a device cannot revoke itself");
+}
+
+// Bundles written anew are marked for cleanup once the new ones are stored
+#[test]
+fn a_bundle_written_anew_is_marked_once_the_new_one_is_stored() {
+    let dir = TempDir::new().unwrap();
+    let bs = retaining_boxes(3);
+    let mut a = laptop(&dir, &bs);
+    a.put("a", &data(100_000, 60)).unwrap();
+    a.sync().unwrap();
+    drop(join(&dir, &mut a, &bs, "phone"));
+    a.sync().unwrap();
+    a.revoke("phone").unwrap();
+    a.sync().unwrap();
+    for b in &bs {
+        b.fail_puts.store(true, Ordering::SeqCst);
+    }
+    assert!(a.reencrypt().is_err());
+    assert!(a.cat.condemned.is_empty());
+    assert_eq!(a.get("a").unwrap(), data(100_000, 60));
+    for b in &bs {
+        b.fail_puts.store(false, Ordering::SeqCst);
+    }
+    assert!(a.reencrypt().unwrap() >= 1);
+    assert!(!a.cat.condemned.is_empty());
+    for b in &bs {
+        b.offline.store(true, Ordering::SeqCst);
+    }
+    assert_eq!(a.get("a").unwrap(), data(100_000, 60), "from this device");
+}
+
+// A file from before chunk keys that fills two bundles, moved until the first
+// is stored: the next flush commits recovery, in a client opened again too
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
+#[test]
+fn a_move_that_ends_early_is_committed_by_the_next_flush() {
+    use commonty_storage::{crypto, stripe::hex};
+    let dir = TempDir::new().unwrap();
+    let bs = retaining_boxes(3);
+    let mut a = laptop(&dir, &bs);
+    let body = data(20_000_000, 62);
+    a.put("film", &body).unwrap();
+    a.seal_open().unwrap();
+    let (gen, naming) = (a.ring().current().1.data, *a.ring().naming());
+    for (b, rec) in a.cat.bundles.clone() {
+        let file = dir.path().join("laptop/cache").join(hex(&b));
+        let (old, mut new) = (std::fs::read(&file).unwrap(), Vec::new());
+        for (n, r) in rec.chunks.iter().enumerate() {
+            let mut loc = a.cat.chunks[&r.id];
+            let mut plain = vec![0; loc.plain as usize];
+            crypto::open_chunk(&loc.key.unwrap(), &naming, &r.id, &mut old[loc.offset as usize..][..loc.sealed as usize].to_vec(), &mut plain).unwrap();
+            let sealed = crypto::seal_chunk(&gen, &r.id, &plain).unwrap();
+            (loc.key, loc.offset, loc.sealed) = (None, new.len() as u64, sealed.len() as u32);
+            new.extend_from_slice(&sealed);
+            a.cat.chunks.insert(r.id, loc);
+            a.cat.bundles.get_mut(&b).unwrap().chunks[n].len = sealed.len() as u64;
+        }
+        std::fs::write(&file, &new).unwrap();
+        a.cat.bundles.get_mut(&b).unwrap().len = new.len() as u64;
+    }
+    a.save().unwrap();
+    a.sync().unwrap();
+    assert!(a.protection_status().current_protected);
+    let up = a.own_keys("film", &mut Default::default()).unwrap().unwrap().prepare().unwrap();
+    a.start_upload(&up).unwrap();
+    up.send().unwrap();
+    a.finish_upload(up).unwrap();
+    assert!(a.own_keys("film", &mut Default::default()).unwrap().is_some(), "more to move");
+    assert!(!a.protection_status().current_protected);
+    drop(a);
+    let mut a = Client::open(&dir.path().join("laptop")).unwrap();
+    a.clock = Some(1_000_000);
+    attach(&mut a, &bs);
+    a.sync().unwrap();
+    assert!(a.protection_status().current_protected && a.holds_safely());
+    a.shared_chunks("film").unwrap();
+    a.sync().unwrap();
+    assert!(a.protection_status().current_protected && a.holds_safely());
+    assert!(a.get("film").unwrap() == body);
 }
 
 // A device that wrote under the old generation before it heard of a revoke:
@@ -1071,6 +1153,91 @@ fn a_crash_between_taking_in_and_saving_loses_nothing_local() {
     assert!(phone.cat.index.versions.iter().any(|v| v.path == b"later"), "what was taken in, saved with it");
 }
 
+// The box of this number takes everything but catalogs while fewer than it take them
+struct NoCatalogs(Arc<MemStore>, usize, Arc<std::sync::atomic::AtomicUsize>);
+
+impl PieceStore for NoCatalogs {
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+        if n.starts_with("index/") && self.1 >= self.2.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("no room"));
+        }
+        self.0.put(n, b)
+    }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> std::io::Result<Vec<String>> { self.0.list_page(p, a, l) }
+    fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+// Cleanup deletes nothing while a box has no catalog that needs none of it:
+// with the laptop lost right after, a new device still reads the file. `move_it`
+// leaves the file in a new bundle, before the cleanup or by the cleanup itself
+fn cleanup_with_a_box_untold(move_it: impl Fn(&mut Client, &dyn Fn())) {
+    for told in 0..3 {
+        cleanup_with_boxes_told(told, &move_it);
+    }
+}
+
+fn cleanup_with_boxes_told(told: usize, move_it: &impl Fn(&mut Client, &dyn Fn())) {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let open = Arc::new(std::sync::atomic::AtomicUsize::new(3));
+    let (mut a, _) = init_client(&dir.path().join("laptop"), "laptop");
+    for (i, b) in bs.iter().enumerate() {
+        let r = rec(i);
+        a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(NoCatalogs(b.clone(), i, open.clone())));
+    }
+    a.sync().unwrap();
+    drop(reader(&dir, &root(&a), &bs, "old"));
+    a.put("f", &data(200_000, 1)).unwrap();
+    move_it(&mut a, &|| open.store(told, Ordering::SeqCst));
+    assert!(a.gc().is_err());
+    let r = reader(&dir, &root(&a), &bs, "new");
+    assert_eq!(r.get("f").unwrap(), data(200_000, 1));
+    drop(r);
+    // told again, the old bundle goes and the file stays
+    open.store(3, Ordering::SeqCst);
+    a.sync().unwrap();
+    a.retire("new").unwrap();
+    assert_eq!(a.gc().unwrap().deleted, 1);
+    assert_eq!(pieces(&bs), 3);
+    assert_eq!(reader(&dir, &root(&a), &bs, "after").get("f").unwrap(), data(200_000, 1));
+}
+
+#[test]
+fn cleanup_after_a_reencryption_waits_for_every_box() {
+    cleanup_with_a_box_untold(|a, shut| {
+        a.sync().unwrap();
+        a.revoke("old").unwrap();
+        a.sync().unwrap();
+        assert_eq!(a.reencrypt().unwrap(), 1);
+        shut();
+    });
+}
+
+#[test]
+fn cleanup_that_repacks_waits_for_every_box() {
+    cleanup_with_a_box_untold(|a, shut| {
+        a.revoke("old").unwrap();
+        for i in 0..9 {
+            a.put(&format!("g{i}"), &data(200_000, 10 + i)).unwrap();
+        }
+        a.sync().unwrap();
+        for i in 0..9 {
+            a.purge(&format!("g{i}"), &format!("g{i}")).unwrap();
+        }
+        a.sync().unwrap();
+        shut();
+    });
+}
+
 // What another device may delete: a bundle condemned elsewhere is deleted
 // only once every device has published a catalog that saw the mark. A
 // device that took the mark in but crashed before saving never published
@@ -1348,4 +1515,268 @@ fn a_second_take_back_adds_to_the_devices_taken_out() {
     for gone in [&phone, &watch] {
         assert!(marker.contains(&hex::encode(gone.device_key().public())), "{marker}");
     }
+}
+
+// Two boxes with two catalogs of one device that saved nothing in between: a
+// new device goes by the newer one, whichever box it hears first
+#[test]
+fn of_two_catalogs_with_the_same_last_save_the_newer_counts() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(2);
+    let mut a = laptop(&dir, &bs);
+    drop(reader(&dir, &root(&a), &bs, "old"));
+    a.put("f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    a.revoke("old").unwrap();
+    a.sync().unwrap();
+    let mine = format!("index/{:016x}", a.cat.device);
+    let (before, seq) = (bs[0].get(&mine).unwrap(), a.cat.seq);
+    assert_eq!(a.reencrypt().unwrap(), 1);
+    assert_eq!(a.gc().unwrap().deleted, 1);
+    assert_eq!(a.cat.seq, seq);
+    let after = bs[0].get(&mine).unwrap();
+    for i in 0..16 {
+        bs[i % 2].put(&mine, &before).unwrap();
+        bs[1 - i % 2].put(&mine, &after).unwrap();
+        let mut r = reader(&dir, &root(&a), &bs, &format!("new{i}"));
+        assert_eq!(r.get("f").unwrap(), data(200_000, 1), "device {i}");
+        r.sync().unwrap();
+        assert_eq!(r.get("f").unwrap(), data(200_000, 1), "device {i}, a sync later");
+    }
+}
+
+// Two boxes with one catalog, its mark on one of them: a sync with nothing new
+// reads it from the box that names no mark, never from the other
+#[test]
+fn a_catalog_known_by_its_mark_is_not_read_again_for_a_box_without_one() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(2);
+    let mut a = laptop(&dir, &bs);
+    a.put("f", &data(1_000, 1)).unwrap();
+    a.sync().unwrap();
+    for n in bs[0].list("index/").unwrap().iter().filter(|n| n.contains('.')) {
+        bs[0].delete(n).unwrap();
+    }
+    let counted: Vec<Arc<Counted>> = bs.iter().map(|b| Arc::new(Counted { inner: b.clone(), ..Default::default() })).collect();
+    let mut phone = Client::create(&dir.path().join("phone"), "phone", root(&a)).unwrap();
+    for (i, b) in counted.iter().enumerate() {
+        let r = rec(i);
+        phone.attach(r.place, &r.region, &r.home, &r.name, b.clone());
+    }
+    phone.sync().unwrap();
+    assert_eq!(phone.get("f").unwrap(), data(1_000, 1));
+    let before = counted[1].index_gets.load(Ordering::SeqCst);
+    for _ in 0..4 {
+        phone.sync().unwrap();
+    }
+    assert_eq!(counted[1].index_gets.load(Ordering::SeqCst), before);
+}
+
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        if e.path().is_dir() {
+            copy_folder(&e.path(), &to.join(e.file_name()));
+        } else {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+// A box that keeps the device's folder as it is when the first piece of this
+// bundle goes. Of this one: a sync deletes pieces of its own that it only tried
+// the boxes with
+struct Stops(Arc<MemStore>, std::path::PathBuf, String);
+
+impl PieceStore for Stops {
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> std::io::Result<()> {
+        let stopped = self.1.join("stopped");
+        if n.starts_with("pieces/") && n.contains(&self.2) && !stopped.exists() {
+            copy_folder(&self.1.join("laptop"), &stopped);
+        }
+        self.0.delete(n)
+    }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> std::io::Result<Vec<String>> { self.0.list_page(p, a, l) }
+    fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+// A crash in the middle of a cleanup, and what it deleted saved again: the
+// bundle that went is not counted on
+#[test]
+fn a_cleanup_cut_short_leaves_nothing_to_count_on_what_it_deleted() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let (mut a, _) = init_client(&dir.path().join("laptop"), "laptop");
+    attach(&mut a, &bs);
+    a.put("f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    let bundle = commonty_storage::stripe::hex(a.cat.bundles.keys().next().unwrap());
+    for (i, b) in bs.iter().enumerate() {
+        let r = rec(i);
+        a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Stops(b.clone(), dir.path().into(), bundle.clone())));
+    }
+    a.purge("f", "f").unwrap();
+    a.sync().unwrap();
+    assert_eq!(a.gc().unwrap().deleted, 1);
+    let keys = root(&a);
+    drop(a);
+    let mut a = Client::open(&dir.path().join("stopped")).unwrap();
+    assert_eq!(a.cat.condemned.len(), 1, "stopped with the bundle marked");
+    attach(&mut a, &bs);
+    a.put("f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    assert_eq!(reader(&dir, &keys, &bs, "new").get("f").unwrap(), data(200_000, 1));
+}
+
+// The other devices are told of what is saved here, before any of it is uploaded
+fn tell_before_uploading(c: &mut Client) {
+    let n = c.writes().now().count;
+    c.send_catalog(n).unwrap();
+}
+
+fn shows(c: &Client) -> Vec<Vec<u8>> {
+    let mut all: Vec<_> = c.list().iter().filter(|l| l.path == "f").map(|l| c.get(&l.name).unwrap()).collect();
+    all.sort();
+    all
+}
+
+// "one", then "two" at f, on three devices and the boxes
+fn three_devices(dir: &TempDir, bs: &[Arc<MemStore>]) -> (Client, Client, Client) {
+    let mut a = laptop(dir, bs);
+    a.put("f", b"one").unwrap();
+    a.sync().unwrap();
+    a.put("f", b"two").unwrap();
+    a.sync().unwrap();
+    let (desktop, phone) = (reader(dir, &root(&a), bs, "desktop"), reader(dir, &root(&a), bs, "phone"));
+    a.sync().unwrap();
+    assert!(shows(&desktop) == [b"two"] && shows(&phone) == [b"two"]);
+    (a, desktop, phone)
+}
+
+// A path whose newest told state is deleted shows nothing on any device,
+// however many saves before the delete are still on their way, and also when
+// they never come: the laptop is lost
+#[test]
+fn a_deleted_file_shows_nothing_while_saves_before_it_are_on_their_way() {
+    for saves in [&["three"][..], &["three", "four"], &["three", "", "four"], &["three", "", "", "four", "five"]] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(3);
+        let (mut a, mut desktop, mut phone) = three_devices(&dir, &bs);
+        for s in saves {
+            match *s {
+                "" if a.list().is_empty() => {}
+                "" => a.delete("f").unwrap(),
+                s => drop(a.put("f", s.as_bytes()).unwrap()),
+            }
+        }
+        a.delete("f").unwrap();
+        tell_before_uploading(&mut a);
+        let keys = root(&a);
+        drop(a);
+        desktop.sync().unwrap();
+        phone.sync().unwrap();
+        let new = reader(&dir, &keys, &bs, "new");
+        for c in [&desktop, &phone, &new] {
+            assert!(c.list().is_empty(), "{saves:?}: {:?}", shows(c));
+            assert!(c.get("f").is_err() && !c.on_its_way("f"));
+        }
+        // the name is free for a new file
+        desktop.put("f", b"new").unwrap();
+        desktop.sync().unwrap();
+        phone.sync().unwrap();
+        assert!(shows(&desktop) == [b"new"] && shows(&phone) == [b"new"]);
+    }
+}
+
+// A path whose newest versions are on their way shows the newest that can be
+// read, and one save made on that, which stands beside the newer one later
+#[test]
+fn a_save_on_the_last_readable_version_is_shown_alone_until_the_newer_one_is_there() {
+    for lost in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(3);
+        let (mut a, mut desktop, mut phone) = three_devices(&dir, &bs);
+        a.put("f", b"three").unwrap();
+        a.put("f", b"four").unwrap();
+        tell_before_uploading(&mut a);
+        desktop.sync().unwrap();
+        phone.sync().unwrap();
+        let new = reader(&dir, &root(&a), &bs, "new");
+        for c in [&desktop, &phone, &new] {
+            assert_eq!(shows(c), [b"two"]);
+            assert!(c.read("f").unwrap().newer_coming);
+        }
+        desktop.put("f", b"mine").unwrap();
+        assert_eq!(shows(&desktop), [b"mine"]);
+        desktop.sync().unwrap();
+        phone.sync().unwrap();
+        assert!(shows(&desktop) == [b"mine"] && shows(&phone) == [b"mine"]);
+        if !lost {
+            a.sync().unwrap();
+            desktop.sync().unwrap();
+            phone.sync().unwrap();
+            assert!([&a, &desktop, &phone].iter().all(|c| shows(c) == [&b"four"[..], b"mine"]));
+        }
+    }
+}
+
+// A delete never takes a save another device made meanwhile with it, neither
+// one that is there already nor one still on its way
+#[test]
+fn a_delete_keeps_the_save_another_device_made_meanwhile() {
+    for first in ["delete", "save"] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(3);
+        let (mut a, mut desktop, mut phone) = three_devices(&dir, &bs);
+        a.put("f", b"three").unwrap();
+        a.delete("f").unwrap();
+        desktop.put("f", b"mine").unwrap();
+        if first == "delete" {
+            tell_before_uploading(&mut a);
+            tell_before_uploading(&mut desktop);
+            phone.sync().unwrap();
+            assert!(phone.list().is_empty() && phone.on_its_way("f"), "{:?}", shows(&phone));
+            desktop.sync().unwrap();
+        } else {
+            desktop.sync().unwrap();
+            phone.sync().unwrap();
+            assert_eq!(shows(&phone), [b"mine"]);
+            tell_before_uploading(&mut a);
+        }
+        let keys = root(&a);
+        drop(a);
+        desktop.sync().unwrap();
+        phone.sync().unwrap();
+        let new = reader(&dir, &keys, &bs, "new");
+        for c in [&desktop, &phone, &new] {
+            assert_eq!(shows(c), [b"mine"], "{first} first");
+        }
+    }
+}
+
+// The very version still on its way deleted here: what it replaced stays replaced
+#[test]
+fn a_version_on_its_way_deleted_here_brings_nothing_older_back() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let (mut a, mut desktop, mut phone) = three_devices(&dir, &bs);
+    let three = a.put("f", b"three").unwrap();
+    tell_before_uploading(&mut a);
+    desktop.sync().unwrap();
+    assert!(desktop.delete_version("f", three).unwrap());
+    assert!(desktop.list().is_empty(), "{:?}", shows(&desktop));
+    desktop.sync().unwrap();
+    phone.sync().unwrap();
+    a.sync().unwrap();
+    assert!([&a, &desktop, &phone].iter().all(|c| c.list().is_empty()));
 }

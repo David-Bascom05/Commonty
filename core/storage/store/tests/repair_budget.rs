@@ -68,7 +68,7 @@ fn throttled_repair_does_not_fetch_or_decode_piece_payloads() {
     let owner = c.signers();
     let arbiter = LocalArbiter::from_seed([5; 32]);
     let throttle = Throttle::new(1);
-    let helpers = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &commonty_storage::repair::Quiet::default() };
+    let helpers = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered };
     for round in 0..2 {
         for s in &raw { s.read_bytes.store(0,Ordering::SeqCst); }
         let r = run_box(&fleet, 1, &owner, &|_| 0, &helpers);
@@ -128,7 +128,7 @@ fn a_holder_that_does_not_answer_is_silent_not_lost() {
     let owner = c.signers();
     let arbiter = LocalArbiter::from_seed([5; 32]);
     let throttle = Throttle::new(0);
-    let helpers = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &commonty_storage::repair::Quiet::default() };
+    let helpers = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered };
     let copies = || raw.iter().map(|s| s.list("pieces/").unwrap_or_default().len()).sum::<usize>();
     // the first box does not answer: its piece is not rebuilt
     raw[0].offline.store(true, Ordering::SeqCst);
@@ -180,7 +180,7 @@ fn a_changed_block_behind_a_good_header_is_found_by_the_spot_check() {
     let throttle = Throttle::new(0);
     let quiet = commonty_storage::repair::Quiet::default();
     let round = |spots: u32| {
-        let h = Helpers { spots, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &quiet };
+        let h = Helpers { spots, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck { since: 2_000_000, every: 604800 }, quiet: &quiet, frames: &commonty_storage::repair::Unmetered };
         (1..3).map(|me| run_box(&fleet, me, &owner, &|_| 0, &h).rebuilt).sum::<usize>()
     };
     assert_eq!(round(0), 0);

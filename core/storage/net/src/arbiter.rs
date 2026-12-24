@@ -253,6 +253,7 @@ impl Worker {
                 "stripes": r.stripes, "rebuilt": r.rebuilt, "removed": r.removed,
                 "bad_pieces": r.bad_pieces, "waiting": r.waiting, "stuck": r.stuck,
                 "no_room": r.no_room, "lease_refused": r.lease_refused,
+                "relay_only": r.relay_only,
             }}),
         )
     }
@@ -517,11 +518,34 @@ pub fn fleet_boxes(base: &str, worker_key: &Key) -> Result<Vec<FleetBox>, String
     fleet_boxes_text(base, worker_key).map(|(_, b)| b)
 }
 
+// The same, tried again within `total`, each try given `each` at most: one
+// name lookup that hangs or one bad answer is not a list that cannot be had
+pub fn fleet_boxes_within(base: &str, worker_key: &Key, total: Duration, each: Duration) -> Result<Vec<FleetBox>, String> {
+    let end = std::time::Instant::now() + total;
+    loop {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        match ask_boxes(base, worker_key, each.min(left)) {
+            Ok((_, boxes)) => return Ok(boxes),
+            Err(e) => {
+                let pause = Duration::from_millis(500);
+                if end.saturating_duration_since(std::time::Instant::now()) <= pause {
+                    return Err(e);
+                }
+                std::thread::sleep(pause);
+            }
+        }
+    }
+}
+
 // the same, with the answer as it came
 pub fn fleet_boxes_text(base: &str, worker_key: &Key) -> Result<(String, Vec<FleetBox>), String> {
+    ask_boxes(base, worker_key, Duration::from_secs(10))
+}
+
+fn ask_boxes(base: &str, worker_key: &Key, within: Duration) -> Result<(String, Vec<FleetBox>), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(10)))
+        .timeout_global(Some(within))
         .build()
         .into();
     let mut resp = agent
@@ -833,5 +857,54 @@ mod lease_tests {
             assert!(!w.claim(&l, 1, 7, 0, 0));
             assert_eq!(*asked.lock().unwrap(), vec![format!("claim {}", lease_name(&l))], "HTTP {status}");
         }
+    }
+}
+
+#[cfg(test)]
+mod fleet_boxes_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    // a Worker whose answers are `answers` in turn, the last one to every try
+    // from there on; None never answers. Each try has a thread of its own, so
+    // a slow one holds up no other
+    fn worker(answers: Vec<Option<(u16, &'static str)>>) -> String {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (n, c) in server.incoming().enumerate() {
+                let Ok(mut c) = c else { return };
+                let answer = answers[n.min(answers.len() - 1)];
+                std::thread::spawn(move || {
+                    let (mut request, mut some) = (Vec::new(), [0; 4096]);
+                    // whole, or until the asker has given up
+                    while answer.is_none() || !request.ends_with(b"\r\n\r\n{}") {
+                        match c.read(&mut some) {
+                            Ok(n) if n > 0 => request.extend_from_slice(&some[..n]),
+                            _ => return,
+                        }
+                    }
+                    let Some((status, body)) = answer else { return };
+                    let _ = write!(c, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                });
+            }
+        });
+        at
+    }
+
+    #[test]
+    fn one_hung_or_bad_answer_is_asked_again() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[1; 32]).verifying_key().to_bytes();
+        let list = Some((200, r#"{"boxes":[]}"#));
+        let (total, each) = (Duration::from_secs(6), Duration::from_secs(1));
+        for first in [None, Some((500, "no")), Some((200, "not json"))] {
+            let at = worker(vec![first, list]);
+            assert_eq!(fleet_boxes_within(&at, &key, total, each).unwrap(), Vec::new(), "{first:?}");
+        }
+        // a Worker that never answers is given up on in time
+        let at = worker(vec![None]);
+        let began = std::time::Instant::now();
+        assert!(fleet_boxes_within(&at, &key, Duration::from_secs(3), each).is_err());
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 }
