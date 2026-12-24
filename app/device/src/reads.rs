@@ -63,6 +63,13 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
     }
 }
 
+/// The apps told of a change to `name` (hooks.rs, `synced`): those above, and
+/// the one registered under its first folder
+pub fn apps_of(name: &str) -> impl Iterator<Item = &'static str> + use<> {
+    let own = name.split_once('/').and_then(|(folder, _)| crate::hooks::registered(folder));
+    services_of(name).into_iter().filter(|s| *s != "home").chain(own)
+}
+
 /// The largest file `Device::save_file` takes for a service's store while a
 /// sync has the client (it is held in memory until taken in)
 pub const SAVE_FILE_MAX: usize = 1 << 20;

@@ -32,15 +32,19 @@ crate: impl Doc
 crate: impl Doc :: pub fn add_block(&mut self, parent: Option<&str>, index: usize, kind: &str) -> Result<String, Error>
 crate: impl Doc :: pub fn add_page(&mut self, parent: Option<&str>, index: usize, page: &str, title: &str, kind: &str) -> Result<String, Error>
 crate: impl Doc :: pub fn add_row(&mut self, row: &str, index: usize) -> Result<(), Error>
+crate: impl Doc :: pub fn behind(&self, id: &str) -> Option<(Option<String>, usize, String)>
 crate: impl Doc :: pub fn block_census(&self) -> (usize, usize)
 crate: impl Doc :: pub fn block_count(&self) -> usize
 crate: impl Doc :: pub fn blocks(&self) -> Vec<Block>
 crate: impl Doc :: pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error>
+crate: impl Doc :: pub fn branch(&self) -> Result<Doc, Error>
 crate: impl Doc :: pub fn counter_of(&self, device: &DeviceKey) -> i32
 crate: impl Doc :: pub fn delete_block(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_page(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_row(&mut self, row: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn entries(&self, map: &str) -> BTreeMap<String, serde_json::Value>
+crate: impl Doc :: pub fn follow(&mut self, other: &Doc) -> Result<bool, Error>
+crate: impl Doc :: pub fn give_back(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn history(&self) -> Result<Vec<Version>, Error>
 crate: impl Doc :: pub fn holds(&self, bytes: &[u8]) -> Result<bool, Error>
 crate: impl Doc :: pub fn id(&self) -> DocId
@@ -61,6 +65,7 @@ crate: impl Doc :: pub fn pages(&self) -> Vec<PageNode>
 crate: impl Doc :: pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
 crate: impl Doc :: pub fn peek_some(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
 crate: impl Doc :: pub fn peer(&self) -> u64
+crate: impl Doc :: pub fn place(&self, was: &Doc, id: &str, at: usize, ahead: bool) -> Option<usize>
 crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn redo(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn remove_schema(&mut self, prop: &str) -> Result<(), Error>
@@ -73,6 +78,7 @@ crate: impl Doc :: pub fn set_page(&mut self, id: &str, key: &str, value: &str) 
 crate: impl Doc :: pub fn set_schema(&mut self, prop: &str, def: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn set_view(&mut self, view: &str, def: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn shallow(&self) -> Result<Vec<u8>, Error>
+crate: impl Doc :: pub fn shortened(&self) -> bool
 crate: impl Doc :: pub fn snapshot(&self) -> Result<Vec<u8>, Error>
 crate: impl Doc :: pub fn splice(&mut self, id: &str, pos: usize, delete: usize, insert: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn state_hash(&self) -> [u8; 32]

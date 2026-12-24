@@ -1,0 +1,50 @@
+# commonty-games-box: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, Deserialize)] pub enum Verb
+crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupGet { save: u64, offset: u64 }
+crate: #[derive(Debug, Deserialize)] pub enum Verb :: BackupPut { offset: u64, bytes_b64: String, end: bool }
+crate: #[derive(Debug, Deserialize)] pub enum Verb :: Backups
+crate: #[derive(Debug, Deserialize)] pub enum Verb :: Configure { settings: Settings, number: Option<u64>}
+crate: #[derive(Debug, Deserialize)] pub enum Verb :: Settings
+crate: #[derive(Debug, Deserialize)] pub struct Ask
+crate: #[derive(Debug, Deserialize)] pub struct Ask :: pub node: String
+crate: #[derive(Debug, Deserialize)] pub struct Ask :: pub req: Option<Value>
+crate: #[derive(Debug, Deserialize)] pub struct Ask :: pub verb: Option<Verb>
+crate: #[derive(Default)] pub struct OneAtATime
+crate: impl Default for Games
+crate: impl Drop for Held
+crate: impl Games
+crate: impl Games :: pub fn places(&self, id: &str, wait: Duration) -> Result<(Counted<impl FnMut()>, Held, Counted<impl FnMut()>), String>
+crate: impl Games :: pub fn queue(&self, id: &str) -> Option<Counted<impl FnMut()>>
+crate: impl Games :: pub fn slot(&self) -> Option<Counted<impl FnMut()>>
+crate: impl OneAtATime
+crate: impl OneAtATime :: pub fn take(self: &Arc<Self>, id: &str, wait: Duration) -> Option<Held>
+crate: impl<F: FnMut()> Drop for Counted<F>
+crate: pub const AT_ONCE: usize
+crate: pub const COPY_MAX: u64
+crate: pub const LINE_MAX: u64
+crate: pub const PIECE: u64
+crate: pub const WATCH_EVERY: Duration
+crate: pub fn ask(c: &Config, r: &Record, req: &Value, limit: Duration, cap: u64) -> Result<Value, String>
+crate: pub fn check_piece(p: &Value, offset: u64, total: &mut Option<u64>) -> Result<(Vec<u8>, bool), String>
+crate: pub fn deadline(req: &Value) -> Duration
+crate: pub fn game(host: &Mutex<Host>, games: &Games, line: &str) -> Value
+crate: pub fn game_of(k: Option<&Kept>) -> Value
+crate: pub fn kept(c: &Config, id: &str) -> Result<Option<Kept>, String>
+crate: pub fn look(host: &Arc<Mutex<Host>>, games: &Arc<Games>)
+crate: pub fn memory_mib(r: &Record) -> u32
+crate: pub fn open(key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, String>
+crate: pub fn parse(line: &str) -> Result<Ask, String>
+crate: pub fn pick(mut next: impl FnMut() -> Result<Vec<u8>, String>, id: u64) -> Result<Value, String>
+crate: pub fn seal(key: &[u8; 32], aad: &[u8], plain: &[u8]) -> Vec<u8>
+crate: pub fn server_of<'a>(state: &'a State, node: &str) -> Option<&'a Record>
+crate: pub fn take_out(key: &[u8; 32], id: &str, newest: &Value, dir: &std::path::Path, until: Instant, fetch: impl FnMut(&Value, Duration) -> Result<Value, String>) -> Result<(), String>
+crate: pub fn told(mut v: Value, waiting: bool) -> Result<Value, String>
+crate: pub fn wake(host: &Arc<Mutex<Host>>, games: &Arc<Games>, line: &str) -> Value
+crate: pub fn wakeable(r: &Record) -> Result<(), String>
+crate: pub fn watch(host: Arc<Mutex<Host>>, games: Arc<Games>)
+crate: pub struct Counted<F: FnMut()>(F)
+crate: pub struct Games
+crate: pub struct Games :: pub catalogue: Catalogue
+crate: pub struct Games :: pub channels: Arc<OneAtATime>
+crate: pub struct Games :: pub waking: Arc<OneAtATime>
+crate: pub struct Held

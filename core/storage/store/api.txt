@@ -42,6 +42,7 @@ crate: pub mod outbox
 crate: pub mod paged
 crate: pub mod paged_set
 crate: pub mod piece
+crate: pub mod pieces
 crate: pub mod pin_ledger
 crate: pub mod pipeline
 crate: pub mod protection
@@ -320,17 +321,17 @@ crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pu
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum BundleState :: Stored
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub boxes: Vec<BoxRec>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub bundles: BTreeMap<Hash, BundleRec>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub chunks: HashMap<Hash, ChunkLoc>
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub bundles: Map<Hash, BundleRec, Arc<BundleRec>>
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub chunks: Map<Hash, ChunkLoc>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub condemned: BTreeMap<Hash, BTreeSet<u64>>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub device: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub device_keys: BTreeMap<u64, DeviceKey>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub device_name: String
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub devices: BTreeMap<u64, String>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub gone: BTreeSet<Hash>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub index: Index
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub gone: Map<Hash, ()>
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub index: Files
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub keep: Vec<Setting<Policy>>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub manifests: HashMap<Hash, Vec<ChunkRef>>
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub manifests: Map<Hash, Arc<[ChunkRef]>>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub pins: BTreeMap<Hash, u64>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub ratios: Vec<Setting<(u64, u64)>>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub repair_rate: u64
@@ -339,7 +340,7 @@ crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub seen:
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub seq: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub snapshot: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub strays: Vec<Stray>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Shared(std::sync::Arc<Catalog>)
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Shared(Arc<Catalog>)
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry :: Bundle(Box<BundleRec>)
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry :: Chunk(Hash, ChunkLoc)
@@ -376,12 +377,15 @@ crate::catalog: impl Catalog
 crate::catalog: impl Catalog :: pub fn absorb(&mut self, other: &Catalog)
 crate::catalog: impl Catalog :: pub fn apply(&mut self, e: Entry)
 crate::catalog: impl Catalog :: pub fn check_encoded_budget(&self, limit:usize) -> Result<(), Error>
+crate::catalog: impl Catalog :: pub fn close_open(&mut self) -> bool
 crate::catalog: impl Catalog :: pub fn decode(bytes: &[u8]) -> Result<Catalog, Error>
 crate::catalog: impl Catalog :: pub fn encode(&self, shared: bool) -> Vec<u8>
 crate::catalog: impl Catalog :: pub fn encode_bounded(&self, shared:bool, limit:usize) -> Result<Vec<u8>, Error>
+crate::catalog: impl Catalog :: pub fn encode_notes(&self) -> Vec<u8>
 crate::catalog: impl Catalog :: pub fn next_id(&mut self) -> VersionId
 crate::catalog: impl Catalog :: pub fn quiet_digest(&self, shared:bool) -> [u8;32]
 crate::catalog: impl Catalog :: pub fn rules(&self) -> Vec<Rule>
+crate::catalog: impl Catalog :: pub fn take_notes(&mut self, bytes: &[u8])
 crate::catalog: impl From<Catalog> for Shared
 crate::catalog: impl Shared
 crate::catalog: impl Shared :: pub fn is_shared(&self) -> bool
@@ -680,6 +684,7 @@ crate::client: pub struct Client
 crate::client: pub struct Client :: pub account_service: Option<Arc<dyn AccountService>>
 crate::client: pub struct Client :: pub arbiter: Arc<dyn repair::Arbiter>
 crate::client: pub struct Client :: pub cat: crate::catalog::Shared
+crate::client: pub struct Client :: pub changed_in: BTreeSet<String>
 crate::client: pub struct Client :: pub clock: Option<u64>
 crate::client: pub struct Client :: pub drained: BTreeMap<u64, u64>
 crate::client: pub struct Client :: pub faults: Option<Arc<Faults>>
@@ -1022,6 +1027,8 @@ crate::keys: impl GenKeys :: pub fn from_bytes(b: &[u8]) -> Result<GenKeys, Erro
 crate::keys: impl GenKeys :: pub fn from_secret(naming: Key, secret: &Key) -> GenKeys
 crate::keys: impl GenKeys :: pub fn inbox_open(&self, sealed: &[u8]) -> Result<Vec<u8>, Error>
 crate::keys: impl GenKeys :: pub fn inbox_public(&self) -> Key
+crate::keys: impl GenKeys :: pub fn mail_public(&self) -> Key
+crate::keys: impl GenKeys :: pub fn mail_secret(&self) -> Key
 crate::keys: impl GenKeys :: pub fn to_bytes(&self) -> Vec<u8>
 crate::keys: impl GenKeys :: pub fn wrap(&self) -> Key
 crate::keys: impl KeySigner for FileDeviceKey
@@ -1284,6 +1291,64 @@ crate::piece: pub fn merkle_root(leaves: &[Hash]) -> Hash
 crate::piece: pub fn parse_header(bytes: &[u8], fingerprint: &Hash) -> Result<Header, Error>
 crate::piece: pub fn root_of(data: &[u8]) -> Hash
 crate::piece: pub fn verify<'a>(file: &'a[u8], fingerprint: &Hash) -> Result<(Header, &'a[u8]), Error>
+crate::pieces: #[derive(Clone, Debug)] pub struct Plain<V>(V)
+crate::pieces: #[derive(Clone, Debug, Default)] pub struct Versions
+crate::pieces: #[derive(Clone, Debug, Default, PartialEq)] pub struct Files
+crate::pieces: #[derive(Clone, Debug, Default, PartialEq)] pub struct Files :: pub forgotten: Arc<Vec<VersionId>>
+crate::pieces: #[derive(Clone, Debug, Default, PartialEq)] pub struct Files :: pub versions: Versions
+crate::pieces: impl Files
+crate::pieces: impl Files :: pub fn forget(&mut self, ids: &[VersionId])
+crate::pieces: impl Files :: pub fn listing(&self, without: &BTreeSet<VersionId>) -> Vec<(&Version, bool)>
+crate::pieces: impl Files :: pub fn merge(&mut self, other: &Files)
+crate::pieces: impl FromIterator<Version> for Versions
+crate::pieces: impl Key for Hash
+crate::pieces: impl Key for VersionId
+crate::pieces: impl PartialEq for Versions
+crate::pieces: impl Versions
+crate::pieces: impl Versions :: pub fn insert(&mut self, v: Version) -> bool
+crate::pieces: impl Versions :: pub fn is_empty(&self) -> bool
+crate::pieces: impl Versions :: pub fn is_replaced(&self, id: &VersionId) -> bool
+crate::pieces: impl Versions :: pub fn iter(&self) -> AllVersions<'_>
+crate::pieces: impl Versions :: pub fn len(&self) -> usize
+crate::pieces: impl Versions :: pub fn of_path(&self, path: &[u8]) -> Vec<&Version>
+crate::pieces: impl Versions :: pub fn retain(&mut self, mut keep: impl FnMut(&Version) -> bool)
+crate::pieces: impl<'a, K, V: 'a, H: Hold<V>> Iterator for Iter<'a, K, V, H>
+crate::pieces: impl<'a, K: Key, V, H: Hold<V>> IntoIterator for &'a Map<K, V, H>
+crate::pieces: impl<'a> IntoIterator for &'a Versions
+crate::pieces: impl<K, H> Clone for Node<K, H>
+crate::pieces: impl<K, V, H> Clone for Map<K, V, H>
+crate::pieces: impl<K, V, H> Default for Map<K, V, H>
+crate::pieces: impl<K: Key + std::fmt::Debug, V: std::fmt::Debug, H: Hold<V>> std::fmt::Debug for Map<K, V, H>
+crate::pieces: impl<K: Key, H: Clone> Node<K, H>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Extend<(K, V)> for Map<K, V, H>
+crate::pieces: impl<K: Key, V, H: Hold<V>> FromIterator<(K, V)> for Map<K, V, H>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn change(&mut self, which: impl Fn(&V) -> bool, mut change: impl FnMut(&mut V)) -> usize
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn clear(&mut self)
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn contains_key(&self, k: &K) -> bool
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn get(&self, k: &K) -> Option<&V>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn get_mut(&mut self, k: &K) -> Option<&mut V>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn insert(&mut self, k: K, v: V) -> Option<V>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn is_empty(&self) -> bool
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn iter(&self) -> Iter<'_, K, V, H>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn keys(&self) -> impl Iterator<Item = &K>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn len(&self) -> usize
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn remove(&mut self, k: &K) -> Option<V>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool)
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn values(&self) -> impl Iterator<Item = &V>
+crate::pieces: impl<K: Key, V, H: Hold<V>> std::ops::Index<&K> for Map<K, V, H>
+crate::pieces: impl<K: Key, V: PartialEq, H: Hold<V>> PartialEq for Map<K, V, H>
+crate::pieces: impl<V: Clone> Hold<V> for Arc<V>
+crate::pieces: impl<V: Clone> Hold<V> for Plain<V>
+crate::pieces: pub struct Iter<'a, K, V, H>
+crate::pieces: pub struct Map<K, V, H = Plain<V>>
+crate::pieces: pub trait Hold<V>: Clone
+crate::pieces: pub trait Hold<V>: Clone :: fn held(&self) -> &V
+crate::pieces: pub trait Hold<V>: Clone :: fn held_mut(&mut self) -> &mut V
+crate::pieces: pub trait Hold<V>: Clone :: fn hold(v: V) -> Self
+crate::pieces: pub trait Hold<V>: Clone :: fn unheld(self) -> V
+crate::pieces: pub trait Key: Copy + Ord
+crate::pieces: pub trait Key: Copy + Ord :: fn digit(&self, at: usize) -> usize
 crate::pin_ledger: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Dep(pub String, pub[u8; 32])
 crate::pin_ledger: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ledger
 crate::pin_ledger: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ledger :: pub dependencies: Tree<Dep>
