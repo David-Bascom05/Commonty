@@ -714,28 +714,48 @@ impl Photos {
     /// Made uploads, stored, become entries: each written alone, their
     /// tiles into their months' packs. The library is held only for this.
     pub fn commit(&mut self, b: &dyn Blobs, ready: Vec<Ready>, now: i64) -> Result<Vec<Added>, String> {
-        let mut out = Vec::new();
-        let mut tiles: BTreeMap<(&'static str, u32), Tiles> = BTreeMap::new();
+        let mut out: Vec<Option<Added>> = Vec::new();
+        let mut held = Vec::new();
         for r in ready {
             let Ready { name, shared, item, grid } = r;
-            let id = item.id;
-            let month = month_of(&item);
             let item = Item { changed: now, place: item.place.clone().filter(on_earth), ..item };
-            if let Err(e) = self.lib.add(item.clone()) { out.push(Added::Failed(format!("{name}: {e}"))); continue; }
-            let wrote = Self::original_kept(b, &item.content).and_then(|_| b.put(&entry_name(&id), &serde_json::to_vec(&item).map_err(|e| e.to_string())?));
-            if let Err(e) = wrote { self.lib.drop_entry(&id); out.push(Added::Failed(format!("{name}: {e}"))); continue; }
-            if let Some((g, g2)) = grid {
-                tiles.entry((Size::Grid.name(), month)).or_default().push((id, g));
-                tiles.entry((Size::Grid2x.name(), month)).or_default().push((id, g2));
+            if let Err(e) = self.lib.add(item.clone()).and_then(|()| Self::original_kept(b, &item.content).inspect_err(|_| { self.lib.drop_entry(&item.id); })) {
+                out.push(Some(Added::Failed(format!("{name}: {e}"))));
+                continue;
             }
-            out.push(Added::Entry { id, shared });
+            held.push((out.len(), name, shared, item, grid));
+            out.push(None);
         }
+        // the thumbnails first: one for an entry that is then not written is
+        // never shown, an entry without them would show blank for good
+        let mut tiles: BTreeMap<(&'static str, u32), Tiles> = BTreeMap::new();
+        for (_, _, _, item, grid) in &held {
+            if let Some((g, g2)) = grid {
+                tiles.entry((Size::Grid.name(), month_of(item))).or_default().push((item.id, g.clone()));
+                tiles.entry((Size::Grid2x.name(), month_of(item))).or_default().push((item.id, g2.clone()));
+            }
+        }
+        let mut blank: BTreeMap<u32, String> = BTreeMap::new();
         for ((size, month), new) in tiles {
             let size = if size == Size::Grid.name() { Size::Grid } else { Size::Grid2x };
-            self.add_tiles(b, size, month, new)?;
+            if let Err(e) = self.add_tiles(b, size, month, new) { blank.insert(month, e); }
         }
-        self.save()?;
-        Ok(out)
+        // then each entry, told for itself
+        for (at, name, shared, item, grid) in held {
+            let id = item.id;
+            let wrote = match grid.and_then(|_| blank.get(&month_of(&item))) {
+                Some(e) => Err(e.clone()),
+                None => serde_json::to_vec(&item).map_err(|e| e.to_string()).and_then(|x| b.put(&entry_name(&id), &x)),
+            };
+            out[at] = Some(match wrote {
+                Ok(()) => Added::Entry { id, shared },
+                Err(e) => { self.lib.drop_entry(&id); Added::Failed(format!("{name}: {e}")) }
+            });
+        }
+        // what is stored stays stored: this device's own note of it is read
+        // again from storage if it is not kept
+        if let Err(e) = self.save() { eprintln!("photos: added, this device's note of it not kept: {e}"); }
+        Ok(out.into_iter().flatten().collect())
     }
 
     fn add_tiles(&mut self, b: &dyn Blobs, size: Size, month: u32, new: Vec<([u8; 32], Vec<u8>)>) -> Result<(), String> {
@@ -1162,49 +1182,62 @@ impl Photos {
         // entry below, not this view)
         let leaves = |i: &Item| i.trashed.is_some_and(|t| (all && (open || !i.hidden)) || now.saturating_sub(t) >= keep);
         let due: Vec<[u8; 32]> = self.lib.items.values().filter(|i| leaves(i)).map(|i| i.id).collect();
-        let mut gone = Vec::new();
+        let mut leaving = Vec::new();
         for id in due {
             let fresh: Item = match b.get(&entry_name(&id)).ok().and_then(|x| serde_json::from_slice(&x).ok()) { Some(i) => i, None => continue };
             if !leaves(&fresh) { self.lib.take(fresh); continue; }
-            b.delete(&entry_name(&id))?;
-            let _ = b.delete(&screen_name(&id));
-            self.recent.forget(&screen_name(&id));
-            self.screens.forget(&screen_name(&id));
-            let _ = b.delete(&half_name(&id));
-            self.recent.forget(&half_name(&id));
-            self.screens.forget(&half_name(&id));
-            self.recent.forget(&head_name(&id));
-            self.heads.forget(&head_name(&id));
-            if let Some(i) = self.lib.drop_entry(&id) { gone.push(i); }
+            leaving.push(fresh);
         }
-        for a in self.lib.albums.values_mut() { a.items.retain(|x| !gone.iter().any(|g| g.id == *x)); }
-        // mark originals nothing here refers to now; gc decides later
-        let contents: Vec<String> = gone.iter().map(|i| i.content.clone()).collect();
-        for c in self.lib.unreferenced(&contents) {
-            b.put(&mark(&c), now.to_string().as_bytes())?;
-            self.seen_marks.insert(c, now);
-        }
-        // the purged photos' tiles leave their packs: their month's, and the
-        // pack a tile went into before its photo was dated again
-        let ids: BTreeSet<[u8; 32]> = gone.iter().map(|i| i.id).collect();
+        // Each step can be done again, and the entry goes last: stopped at any
+        // write, the photo is still in Trash and the next pass finishes it.
+        // Their tiles leave their packs first: their month's, and the pack a
+        // tile went into before its photo was dated again
+        let ids: BTreeSet<[u8; 32]> = leaving.iter().map(|i| i.id).collect();
         for size in [Size::Grid, Size::Grid2x] {
-            let mut months: BTreeSet<u32> = gone.iter().map(month_of).collect();
+            let mut months: BTreeSet<u32> = leaving.iter().map(month_of).collect();
             for id in &ids {
                 if let Some(m) = self.packs.at.get(&at_key(size, id)).and_then(|n| pack_month(n)) { months.insert(m); }
             }
             for month in &months {
                 let names = self.packs.names.get(&format!("{}/{month}", size.name())).cloned().unwrap_or_default();
                 let mut all = Vec::new();
+                // a pass stopped between a new pack and an old one leaves a
+                // tile in both
+                let mut seen = BTreeSet::new();
                 for n in &names {
                     let bytes = self.pack_bytes(b, n)?;
-                    for (id, r) in pack::table(&bytes)? { if !ids.contains(&id) { all.push((id, bytes[r].to_vec())); } }
+                    for (id, r) in pack::table(&bytes)? { if !ids.contains(&id) && seen.insert(id) { all.push((id, bytes[r].to_vec())); } }
                 }
                 for id in &ids { self.packs.at.remove(&at_key(size, id)); }
                 self.write_packs(b, size, *month, Vec::new(), 0, all)?;
             }
         }
-        self.save()?;
-        Ok(gone.len())
+        let gone = leaving.len();
+        for item in leaving {
+            let id = item.id;
+            for name in [screen_name(&id), half_name(&id)] {
+                // not there is as good as gone
+                if let Err(e) = b.delete(&name) {
+                    if b.list(&name)?.iter().any(|(n, _)| *n == name) { return Err(e); }
+                }
+                self.recent.forget(&name);
+                self.screens.forget(&name);
+            }
+            self.recent.forget(&head_name(&id));
+            self.heads.forget(&head_name(&id));
+            // mark an original nothing else here refers to, before the last
+            // entry that names it goes; gc decides later, and takes the mark
+            // back while an entry is still there
+            if !self.lib.items.values().any(|o| o.id != id && o.content == item.content) {
+                b.put(&mark(&item.content), now.to_string().as_bytes())?;
+                self.seen_marks.insert(item.content.clone(), now);
+            }
+            b.delete(&entry_name(&id))?;
+            self.lib.drop_entry(&id);
+        }
+        for a in self.lib.albums.values_mut() { a.items.retain(|x| !ids.contains(x)); }
+        if let Err(e) = self.save() { eprintln!("photos: emptied, this device's note of it not kept: {e}"); }
+        Ok(gone)
     }
 
     /// Free originals marked at least GRACE ago that no entry in storage
