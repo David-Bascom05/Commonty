@@ -180,11 +180,28 @@ at the size it is shown. It is met by making loading and drawing fast:
   epoch key (storage.md, Key hierarchy). A device reads which photos each
   pack holds from its table alone, and a pack's pictures when the screen
   shows its month: the visible screen first, read ahead at most a screen.
-  One read per pack, however many tiles ask at once. They are decoded off the main thread
-  with SIMD or hardware decoders and kept decoded in memory around the
-  viewport, with a prefetch window that grows with scroll speed. A tile not
-  decoded by the time it is on screen is a bug to fix, never something to
-  mask.
+  One read per pack, however many tiles ask at once. They are decoded
+  (`createImageBitmap`, by the page: the engine decodes with SIMD or hardware
+  decoders) and kept decoded in memory around the viewport, drawn once into a
+  canvas that keeps its pixels, with a prefetch window that grows with scroll
+  speed. A tile not decoded by the time it is on screen is a bug to fix,
+  never something to mask.
+  - Each canvas is kept in memory (`willReadFrequently`), not on the GPU:
+    WebKitGTK paints nothing of a GPU canvas taken out of the page and put
+    back, which is every tile after the viewer. Only a real GPU shows it.
+  - A picture is one canvas, so a row already taken out of the grid fills
+    nothing when its month comes late: it would take it from the tile shown.
+  - Not in a worker: the page decodes the tiles itself, as it must keep doing
+    in WebKitGTK's composited window. An `<img>` is not it either: WebKit
+    decodes it again on the page's thread as it paints (2.6 ms a frame,
+    2026-12-19). Measured by the walk's PhotosScrollLoad (300 frames of a
+    fling, llvmpipe, the same machine, 3 walks each): the worker 6.3 to 6.9
+    ms of the page's thread a frame and frame gaps p50 21 to 22, p95 40 to 42,
+    max 47 to 51 ms; the page decoding in two bitmaps 8.4 to 8.7 ms, gaps p50
+    25 to 26; the page decoding in one bitmap and one draw (what ships) 8.5 to
+    8.9 ms, gaps p50 21, p95 35 to 37, max 42 to 66 ms; `<img>` 5.6 to 6.5 ms,
+    gaps p50 20 to 23, p95 34 to 36. The fling is as smooth, the page's thread
+    does 2 ms more a frame.
 - Home readies Photos while it shows: the first screen's tiles, decoded, and,
   a moment later, the first video among them in a paused player. The window
   loads its video engine from disk the first time a video is readied, on the

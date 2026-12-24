@@ -177,7 +177,7 @@ function player(video, source, url) {
   let started = false;
   const atFirstFrame = () => {
     if (started || !buffers.length) return;
-    const from = Math.max(...buffers.map((b) => (b.buffered.length ? b.buffered.start(0) : Infinity)));
+    const from = Math.max(...buffers.map((b) => { try { return b.buffered.length ? b.buffered.start(0) : Infinity; } catch { return Infinity; } }));
     if (!Number.isFinite(from)) return;
     started = true;
     phase("buffered");
@@ -224,7 +224,9 @@ function player(video, source, url) {
       for (const t of tracks) {
         const sb = source.addSourceBuffer(mime(t));
         sb.queue = [];
-        sb.addEventListener("updateend", () => { atFirstFrame(); feed(sb); });
+        // an update that ends after the video was let go (its buffers no
+        // longer the window's: reading them throws) is nothing to act on
+        sb.addEventListener("updateend", () => { if (stopped) return; atFirstFrame(); feed(sb); });
         sb.addEventListener("error", () => fail("the window refused part of the video"));
         buffers.push(sb);
         file.setSegmentOptions(t.id, sb, { nbSamples, rapAlignement: true });

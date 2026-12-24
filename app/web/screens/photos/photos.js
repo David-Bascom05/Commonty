@@ -86,12 +86,13 @@ function decoded(url) {
 }
 
 // The grid's pictures (photos.md, Browsing): each read, decoded and fitted
-// to its tile's size in device pixels by a worker (tiles.js), off the
-// page's thread, and drawn into a canvas of its own that keeps its pixels.
-// An <img> the window had decoded was decoded again on the page's thread
-// as it came on screen (WebKit lets go of small pictures' pixels and
-// decodes them as it paints): 2.6 ms of every frame of a scroll, all of a
-// frame on a laptop busy with builds (2026-12-19). At most DECODING_MOST
+// to its tile's size in device pixels by the page (createImageBitmap, then
+// one draw into a canvas of its own that keeps its pixels). An <img> the
+// window had decoded was decoded again on the page's thread as it came on
+// screen (WebKit lets go of small pictures' pixels and decodes them as it
+// paints): 2.6 ms of every frame of a scroll, all of a frame on a laptop
+// busy with builds (2026-12-19). Decoded here, not in a worker: WebKitGTK's
+// worker does not hold createImageBitmap in a composited window. At most DECODING_MOST
 // at once, the most wanted first: what a tile waits on before what is read
 // ahead, and a newer read-ahead drops what of the last still waits. Kept
 // within a budget in bytes, the least recently wanted out first; one made
@@ -101,43 +102,48 @@ const tiles = new Map(); // url -> { p, key, url, px, urgent, waiting }
 let tileBytes = 0;
 const MOST_TILE_BYTES = 160 * 2 ** 20;
 const DECODING_MOST = 6;
-let waiting = [], decodingTiles = 0, jobs = 0;
-const asked = new Map(); // job -> entry
-let worker = null;
-// where no worker can read the pictures (an engine without one, or that
-// refuses its reads), the window decodes them as before
-let noWorker = typeof Worker === "undefined" || typeof createImageBitmap === "undefined";
-function tileWorker() {
-  // the walk's way back to decoding on the page's thread, which
-  // PhotosScrollLoad must tell apart (walk.rs)
-  if (window.__walkTilesByWindow) return null;
-  if (worker || noWorker) return worker;
-  try {
-    worker = new Worker(new URL("./tiles.js", import.meta.url));
-    worker.onmessage = ({ data }) => {
-      const r = asked.get(data.job);
-      asked.delete(data.job);
-      if (!r) return;
-      if (data.cannot) { noWorker = true; worker?.terminate(); worker = null; for (const x of asked.values()) byWindow(x); asked.clear(); byWindow(r); return; }
-      done(r, data.bitmap ? canvasOf(data.bitmap, r.px) : null);
-    };
-  } catch { noWorker = true; }
-  return worker;
-}
-function canvasOf(bitmap, px) {
-  const c = el("canvas", { width: px, height: px });
-  const flat = c.getContext("bitmaprenderer");
-  if (flat) flat.transferFromImageBitmap(bitmap);
-  else { c.getContext("2d").drawImage(bitmap, 0, 0); bitmap.close(); }
+let waiting = [], decodingTiles = 0;
+// the picture of a tile as the page decodes it: its bytes read and made a
+// bitmap, cut square from the middle and fitted to the tile's size in one
+// draw, the bitmap let go
+function cropOf(bitmap, px) {
+  const c = el("canvas", { width: px, height: px }), side = Math.min(bitmap.width, bitmap.height);
+  // in memory, not on the GPU: WebKitGTK draws nothing of a GPU canvas that
+  // was taken out of the page and put back (every tile, after the viewer)
+  const g = c.getContext("2d", { willReadFrequently: true });
+  g.imageSmoothingQuality = "high";
+  g.drawImage(bitmap, Math.floor((bitmap.width - side) / 2), Math.floor((bitmap.height - side) / 2), side, side, 0, 0, px, px);
+  bitmap.close();
   return c;
 }
-// what the grid did, for the walk's PhotosScrollLoad: tiles the page's own
-// thread decoded, the most decodes at once, draws, and videos read ahead
-export const tileStats = { byPage: 0, inFlightMost: 0, draws: 0, videosAhead: 0 };
-function byWindow(r) {
-  tileStats.byPage++;
+async function byBitmap(r) {
+  let answer;
+  try {
+    answer = await fetch(r.url);
+  } catch {
+    // a read the page may not make: the window's own <img> reads it
+    return byImage(r);
+  }
+  let c = null;
+  try {
+    if (!answer.ok) throw new Error(String(answer.status));
+    c = cropOf(await createImageBitmap(await answer.blob()), r.px);
+  } catch {
+    // no picture for this one (none made, or one this engine cannot read)
+  }
+  done(r, c);
+}
+// what the grid did, for the walk's PhotosScrollLoad: tiles decoded, the most decodes at once, draws, and videos read ahead
+export const tileStats = { decodes: 0, inFlightMost: 0, draws: 0, videosAhead: 0 };
+function byImage(r) {
   const img = el("img", { decoding: "async", src: r.url });
   img.decode().then(() => img, () => null).then((got) => done(r, got));
+}
+// where the engine has no bitmaps the window decodes them as before (the
+// walk's way back to that, which PhotosScrollLoad must tell apart: walk.rs)
+function decodeTile(r) {
+  tileStats.decodes++;
+  if (window.__walkTilesByImage || typeof createImageBitmap === "undefined") byImage(r); else byBitmap(r);
 }
 function done(r, got) {
   decodingTiles--;
@@ -180,15 +186,11 @@ function pumpTiles() {
     r.waiting = false;
     decodingTiles++;
     tileStats.inFlightMost = Math.max(tileStats.inFlightMost, decodingTiles);
-    if (!tileWorker()) { byWindow(r); continue; }
-    const job = ++jobs;
-    asked.set(job, r);
-    // the app's one message to a worker of its own (audit.rs, OWN_WORKER_CALLS)
-    worker.postMessage({ job, url: r.url, px: r.px });
+    decodeTile(r);
   }
 }
 // a tile's picture, `px` device pixels square: a canvas, an <img> where no
-// worker could make one, or null when there is none to draw
+// bitmap could be made, or null when there is none to draw
 function tilePicture(url, px) {
   const r = tileEntry(url, px, true);
   pumpTiles();
@@ -445,6 +447,7 @@ export const photos = {
     const GAP = 4, HEAD = 44;
     let summary = [];
     const rows = new Map(); // index -> element
+    let left = false; // another screen is shown
     const began = performance.now();
     // readying: screen pictures still to decode; aheadAt, scrolledAt and
     // resizedAt say whether the grid has asked for them since it last moved
@@ -499,6 +502,11 @@ export const photos = {
     async function fill(rowEl, r) {
       let entries;
       try { entries = await month(view, r.month, r.count); } catch { return; }
+      // a row taken out meanwhile (scrolled past, the grid built again or
+      // left) fills nothing: a picture is one canvas, and it would take it
+      // from the tile on screen
+      const gone = () => left || rowEl.parentNode !== sizer;
+      if (gone()) return;
       const part = entries.slice(r.start, r.start + cols);
       for (const e of part) {
         const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
@@ -518,6 +526,7 @@ export const photos = {
         if (e.tile === false) none();
         if (window.__photos.first < 0) window.__photos.asked++;
         tilePicture(tileUrl(e.id), tilePx(tile)).then((pic) => {
+          if (gone()) return;
           if (!pic) { none(); return; }
           if (b.classList.contains("none")) { b.classList.remove("none"); b.replaceChildren(); }
           // the drawn picture itself, never a copy that would decode again
@@ -666,7 +675,7 @@ export const photos = {
     // photos, so the first screen waits on a single round trip. Slow or
     // failing, the page keeps what it shows and says so quietly; it asks
     // again while it is open
-    let asking = 0, again = 0, left = false;
+    let asking = 0, again = 0;
     const open = () => {
       if (left) return;
       const n = ++asking;
