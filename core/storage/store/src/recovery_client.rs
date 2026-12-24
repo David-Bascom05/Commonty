@@ -1310,7 +1310,7 @@ impl Client {
     }
     pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error> {
         if !crate::protection::ON || self.account.links.is_empty(){return Ok(self.protection_status());}
-        self.first_tries_gone()?;
+        self.first_tries_gone();
         // the account says so before anything is hashed or staged, so this
         // commit carries the marked account and the next rereads nothing
         self.mark_when_protecting()?;

@@ -1,6 +1,6 @@
 //! A box is added and two devices widen the same bundle. One stops part way:
 //! what it wrote has the names of the other's pieces, and stays
-use commonty_storage::boxes::{MemStore, PieceStore};
+use commonty_storage::boxes::{Faults, MemStore, PieceStore};
 use commonty_storage::catalog::{BoxRec, Stray};
 use commonty_storage::client::{finish_join, request_join, Client};
 use commonty_storage::keys::Keys;
@@ -453,4 +453,176 @@ fn a_piece_on_a_box_away_at_the_next_try_goes_with_the_file() {
     a.gc().unwrap();
     assert!((0..4).all(|i| held(i).is_empty()), "{:?}", (0..4).map(held).collect::<Vec<_>>());
     assert!(a.cat.strays.is_empty());
+}
+
+// The device's own disk refuses writes from any one on, in the sync that stores
+// a new file at its second try: once its pieces are on the boxes, they are told
+#[test]
+fn a_file_stored_is_told_of_whatever_this_devices_disk_refuses() {
+    let mut told = 0;
+    for step in 0.. {
+        let dir = TempDir::new().unwrap();
+        let bs: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 32))).collect();
+        let w = Arc::new(World::default());
+        let home = dir.path().join("laptop");
+        let (mut a, recovery) = Client::init(&home, "laptop").unwrap();
+        attach_through(&mut a, &bs, &w);
+        a.sync().unwrap();
+        w.stops.store(true, SeqCst);
+        a.put("f", &bytes()).unwrap();
+        let _ = a.sync();
+        assert!(!a.cat.strays.is_empty());
+        w.full.store(true, SeqCst);
+        let faults = Arc::new(Faults::default());
+        a.faults = Some(faults.clone());
+        faults.crash_after(step);
+        let _ = a.sync();
+        let refused = faults.crashed();
+        faults.disarm();
+        let reads = |name: &str| {
+            let mut c = Client::create(&dir.path().join(name), name, Keys::from_recovery(&recovery).unwrap()).unwrap();
+            attach(&mut c, &bs);
+            c.sync().unwrap();
+            c.get("f").is_ok_and(|d| d == bytes())
+        };
+        if a.waiting_uploads() == 0 {
+            assert!(reads("new"), "write {step}: stored, and no box was told");
+            told += usize::from(refused);
+        }
+        // started again, whatever of it is on this disk
+        drop(a);
+        let mut a = Client::open(&home).unwrap();
+        attach_through(&mut a, &bs, &w);
+        a.sync().unwrap();
+        a.sync().unwrap();
+        assert!(a.get("f").unwrap() == bytes() && reads("newer"), "write {step}, started again");
+        if !refused {
+            break;
+        }
+    }
+    assert!(told > 1, "{told}");
+}
+
+// A new file is stored at its second try and told of, and this device's disk
+// keeps the first try's notes. The phone widens it onto the very boxes noted,
+// before the call of this number of the device started again; `older`: then
+// that same folder is put back. False: there were fewer calls
+fn notes_kept_at(refused: u64, older: bool, at: usize) -> bool {
+    let dir = TempDir::new().unwrap();
+    let bs: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 32))).collect();
+    let (w, even) = (Arc::new(World::default()), Arc::new(World::default()));
+    w.even.store(true, SeqCst);
+    even.even.store(true, SeqCst);
+    let home = dir.path().join("laptop");
+    let (mut a, _) = Client::init(&home, "laptop").unwrap();
+    a.clock = Some(1_000_000);
+    attach_through(&mut a, &bs, &w);
+    a.sync().unwrap();
+    let p = dir.path().join("phone");
+    let code = request_join(&p, "phone", bs[0].clone(), &rec(0)).unwrap();
+    a.approve(&code).unwrap();
+    let (mut b, _) = finish_join(&p, bs[0].clone()).unwrap();
+    b.clock = a.clock;
+    attach_through(&mut b, &bs, &even);
+    b.sync().unwrap();
+    a.sync().unwrap();
+    w.stops.store(true, SeqCst);
+    a.put("f", &bytes()).unwrap();
+    let _ = a.sync();
+    let noted: Vec<_> = a.cat.strays.iter().map(|x| (x.piece as u64, x.place)).collect();
+    w.full.store(true, SeqCst);
+    let faults = Arc::new(Faults::default());
+    a.faults = Some(faults.clone());
+    faults.crash_after(refused);
+    let _ = a.sync();
+    assert!(faults.crashed() && a.waiting_uploads() == 0 && a.cat.strays.is_empty());
+    drop(a);
+    let kept = dir.path().join("kept");
+    copy(&home, &kept);
+    w.stops.store(false, SeqCst);
+
+    let b = Arc::new(Mutex::new(b));
+    let phone = b.clone();
+    let then = Box::new(move || {
+        let mut b = phone.lock().unwrap();
+        b.sync().unwrap();
+        b.sync().unwrap();
+    });
+    let start = |home: &Path| {
+        let mut a = Client::open(home).unwrap();
+        a.clock = Some(1_000_000);
+        let first: Vec<_> = a.cat.strays.iter().filter(|x| x.k == 2).map(|x| (x.piece as u64, x.place)).collect();
+        assert_eq!(first, noted, "the first try's notes are on the disk");
+        attach_through(&mut a, &bs, &w);
+        a
+    };
+    if older {
+        let mut a = start(&home);
+        a.sync().unwrap();
+        a.sync().unwrap();
+    }
+    let mut a = start(if older { &kept } else { &home });
+    *w.then.lock().unwrap() = Some(then);
+    w.calls.store(0, SeqCst);
+    w.at.store(at, SeqCst);
+    let _ = a.sync();
+    if w.then.lock().unwrap().is_some() {
+        return false;
+    }
+    for _ in 0..2 {
+        let _ = a.sync();
+        b.lock().unwrap().sync().unwrap();
+    }
+    let b = b.lock().unwrap();
+    let st = b.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let same = st.holders.iter().filter(|h| noted.contains(&(h.piece, h.place))).count();
+    assert_eq!(((st.k, st.m), same), ((2, 1), 3), "the phone's pieces are where the notes say");
+    let wide = bs.iter().flat_map(|b| b.list("pieces/").unwrap()).filter(|n| n.contains(".2-1.")).count();
+    assert_eq!((wide, b.get("f").is_ok_and(|d| d == bytes()), a.get("f").is_ok_and(|d| d == bytes())), (3, true, true), "write {refused}, older {older}, call {at}");
+    true
+}
+
+#[test]
+fn notes_kept_of_a_file_told_of_delete_nothing() {
+    // the writes of that sync: from the first save after the pieces are up to
+    // the last after the telling
+    let writes = |stop: Option<u64>| {
+        let dir = TempDir::new().unwrap();
+        let bs: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 32))).collect();
+        let w = Arc::new(World::default());
+        let home = dir.path().join("laptop");
+        let (mut a, _) = Client::init(&home, "laptop").unwrap();
+        attach_through(&mut a, &bs, &w);
+        a.sync().unwrap();
+        w.stops.store(true, SeqCst);
+        a.put("f", &bytes()).unwrap();
+        let _ = a.sync();
+        w.full.store(true, SeqCst);
+        let faults = Arc::new(Faults::default());
+        a.faults = Some(faults.clone());
+        if let Some(n) = stop {
+            faults.crash_after(n);
+        }
+        let _ = a.sync();
+        let (gone, up) = (a.cat.strays.is_empty(), a.waiting_uploads() == 0);
+        drop(a);
+        let kept = Client::open(&home).unwrap();
+        let known = kept.waiting_uploads() == 0;
+        (faults.steps.load(SeqCst), gone && up && !kept.cat.strays.is_empty(), known)
+    };
+    let all = writes(None).0;
+    let (mut waits, mut stored) = (None, None);
+    for n in 0..all {
+        let (_, kept, known) = writes(Some(n));
+        if kept {
+            *(if known { &mut stored } else { &mut waits }) = Some(n);
+        }
+    }
+    println!("of {all} writes: {waits:?} leaves the file waiting on the disk, {stored:?} stored");
+    for n in [waits.unwrap(), stored.unwrap()] {
+        for older in [false, true] {
+            let calls = (1..).take_while(|at| notes_kept_at(n, older, *at)).count();
+            assert!(calls > 10, "{calls}");
+        }
+    }
 }

@@ -259,3 +259,38 @@ fn the_other_holder_is_told_by_the_rebuilt_pieces_record() {
     }
     panic!("not rebuilt in a day");
 }
+
+// A round looks at 32 records, so a box with more takes several to pass over
+// them. That the pass is not done is no piece waiting: the Worker mails the
+// owner of one that waits for days
+#[test]
+fn a_round_that_saw_part_of_the_records_says_nothing_waits() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 56);
+    w.midnight();
+    // each box keeps more records than a round looks at
+    assert!(w.boxes[0].space.list("stripes/").unwrap().len() > 32);
+    for round in 0..3 {
+        for r in w.rounds(1) {
+            assert_eq!((r.waiting, r.stuck, r.no_room), (0, 0, 0), "round {round}: {r:?}");
+        }
+    }
+}
+
+// and what one part of a pass finds is said until a pass finds it no more
+#[test]
+fn what_waits_is_said_by_every_round_of_a_pass() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 56);
+    w.midnight();
+    // no record at all, under a name first of all: it waits to be made good
+    let record = format!("stripes/{}.2-1", "0".repeat(64));
+    w.boxes[0].space.put(&record, b"no record").unwrap();
+    for round in 0..4 {
+        let r = w.rounds(1);
+        assert_eq!(r[0].waiting, 1, "round {round}: {:?}", r[0]);
+    }
+    w.boxes[0].space.delete(&record).unwrap();
+    w.rounds(2);
+    assert_eq!(w.rounds(1)[0].waiting, 0);
+}

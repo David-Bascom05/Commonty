@@ -6057,21 +6057,19 @@ impl Client {
     }
 
     // Before the catalog goes out: what a failed first try of a bundle left
-    // goes while no other device can know the bundle
-    pub(crate) fn first_tries_gone(&mut self) -> Result<(), Error> {
+    // goes while no other device can know the bundle. The next save writes the
+    // notes without it (sync_finish sees they differ): a disk that takes none
+    // now does not hold up the telling, and an old note of a bundle told of
+    // deletes nothing
+    pub(crate) fn first_tries_gone(&mut self) {
         let first = {
             let untold = self.untold.lock().unwrap_or_else(|e| e.into_inner());
             self.cat.strays.iter().any(|x| untold.contains(&x.bundle))
         };
         if first {
-            let before = self.cat.strays.len();
             self.clean_strays();
-            if self.cat.strays.len() != before {
-                self.save()?;
-            }
         }
         self.telling();
-        Ok(())
     }
 
     // The catalog goes out, and names every bundle stored by now
@@ -6089,7 +6087,7 @@ impl Client {
     // times places answered spread too); its older marks taken away. How
     // many places have it now
     fn tell(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>) -> Result<usize, Error> {
-        self.first_tries_gone()?;
+        self.first_tries_gone();
         let now = self.now();
         let name = format!("index/{:016x}", self.cat.device);
         let mark = format!("{MARKS}{:016x}.{key}", self.cat.device);
