@@ -64,7 +64,8 @@ pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zero
     // not answered yet: asked again, and the window told once it is
     let asker = app.clone();
     std::thread::spawn(move || {
-        if asker.state::<Device>().confirm_standing(before, &std::thread::sleep) {
+        let offline = |down| crate::tell::online(&asker, down);
+        if asker.state::<Device>().confirm_standing(before, &std::thread::sleep, &offline) {
             crate::tell::account(&asker);
         }
     });
