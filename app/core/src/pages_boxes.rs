@@ -6,6 +6,7 @@
 use crate::pages::{Chain, Objects};
 use commonty_storage::keys::{seal_to, Key};
 use commonty_storage::Client;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// A file of this device's own, sealed to its key, on disk (and synced) before this returns
@@ -59,6 +60,46 @@ impl Objects for Boxes<'_> {
     fn kept(&self, name: &str) -> Option<Vec<u8>> {
         let sealed = std::fs::read(self.dir.join(name)).ok()?;
         self.client.device_key().unseal(&sealed).ok()
+    }
+}
+
+/// Storage with what the next pull asks for read already (`unread`), so the
+/// pull waits on no box: what is not among it is the next pull's
+pub struct Fetched<'a> {
+    pub boxes: Boxes<'a>,
+    pub got: BTreeMap<String, Result<Vec<u8>, String>>,
+}
+
+impl Objects for Fetched<'_> {
+    fn list(&self, prefix: &str) -> Vec<String> {
+        self.got.keys().filter(|p| p.starts_with(prefix)).cloned().collect()
+    }
+    fn age_secs(&self, path: &str) -> Option<u64> {
+        self.boxes.age_secs(path)
+    }
+    fn get(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.got.get(path).cloned().unwrap_or_else(|| Err("not read yet".into()))
+    }
+    fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        self.boxes.put(path, bytes)
+    }
+    fn delete(&mut self, path: &str) -> Result<(), String> {
+        self.boxes.delete(path)
+    }
+    fn sign(&self, message: &[u8]) -> [u8; 64] {
+        self.boxes.sign(message)
+    }
+    fn device(&self) -> [u8; 32] {
+        self.boxes.device()
+    }
+    fn chain(&self) -> Chain {
+        self.boxes.chain()
+    }
+    fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.boxes.keep(name, bytes)
+    }
+    fn kept(&self, name: &str) -> Option<Vec<u8>> {
+        self.boxes.kept(name)
     }
 }
 
