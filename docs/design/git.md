@@ -523,6 +523,14 @@ Two devices that look at the same moment name the run and its jobs the same
 and a secret kept with the repository, so that nobody else can name it): the
 controller takes each job once, and the other device drops its run.
 
+`concurrency` groups, of a workflow or of a job, work as on GitHub: one of a
+group runs, one more waits and takes the place of any that waited before, and
+`cancel-in-progress` stops the running one, the new one starting once its boxes
+have stopped. A replaced run that had not started leaves no record. Groups are
+kept by the device that queues the runs, so runs raised on two devices are not
+grouped together. A job that is never sent (one with an environment, today)
+keeps its group.
+
 Not yet: logs of a job, or one job's re-run alone, by these commands, and use without the app unlocked. Line
 conversations have no screen.
 
@@ -1167,7 +1175,7 @@ none of them ran a job on a box.
 | Jobs on Windows | partly | `windows-lean` on your boxes; not tried with these workflows |
 | Jobs on macOS | missing | no runner; the job is held |
 | `needs`, `if`, matrix, `fail-fast`, `max-parallel`, outputs | works | `core/ci/workflow/src/graph.rs` tests, `one_job_one_leg_with_needs_filled_in` |
-| `concurrency` and `cancel-in-progress` | missing | ignored: an older run goes on |
+| `concurrency` and `cancel-in-progress` | works, between the runs one device queues | `a_concurrency_group_runs_one_and_keeps_the_newest_waiting`, `a_jobs_concurrency_group_holds_only_that_job` |
 | Stopping a run by hand (`stop.py`) | missing | no command |
 | Re-running | works, a commit's workflows | `a_commit_runs_again_what_did_not_pass_or_all_of_it`; not one job alone |
 | Third-party actions, pinned by commit | works | `actions_imported_and_pinned` |
@@ -1187,7 +1195,7 @@ none of them ran a job on a box.
 | GitHub's HTTP API: check runs, statuses, dispatches, labels (`queue.py`), issues (`holds.py`), caches (`cache.py`) | missing | `queue.py` is replaced by the built-in queue; the rest would be rewritten |
 
 In the order they block: environments and tokens,
-so no release; `concurrency`; macOS; the scripts that call GitHub.
+so no release; macOS; the scripts that call GitHub.
 
 ## The way in
 

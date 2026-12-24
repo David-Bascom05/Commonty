@@ -9,7 +9,7 @@
 
 use crate::dispatch::{job_id, JobSpec, Queue};
 use commonty_ci_workflow::expr::Contexts;
-use commonty_ci_workflow::graph::{Conclusion, Graph, JobState, OnFailure, Progress, Ready, Resolved};
+use commonty_ci_workflow::graph::{Concurrency, Conclusion, Graph, JobState, OnFailure, Progress, Ready, Resolved};
 use commonty_ci_workflow::images;
 use commonty_ci_workflow::report::{Report, FILE, FOLDER, MOST_REPORT};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,32 @@ struct Run {
     /// legs, as their checks name them, that already passed on this commit
     #[serde(default)]
     proven: BTreeSet<String>,
+    /// the workflow's `concurrency`, and when the run took its place in it
+    #[serde(default)]
+    group: Option<Concurrency>,
+    #[serde(default)]
+    since: u64,
+    /// the queued legs that are in a job's group, and since when
+    #[serde(default)]
+    groups: BTreeMap<String, (Concurrency, u64)>,
+    /// legs on a box that a newer one of their group replaced
+    #[serde(default)]
+    dropped: BTreeSet<String>,
+}
+
+// who holds a place in a concurrency group
+#[derive(Clone, PartialEq)]
+enum Holder {
+    Run(String),
+    Leg(String, String),
+}
+
+struct Place {
+    since: u64,
+    cancel: bool,
+    /// cancelled already, and only here while its boxes stop
+    ending: bool,
+    holder: Holder,
 }
 
 /// What a finished job moved
@@ -272,6 +298,9 @@ impl Runs {
                     }
                 }
                 queue.put(&spec)?;
+                if let Some(g) = ready.concurrency.clone() {
+                    run.groups.insert(spec.job.clone(), (g, self.next()?));
+                }
                 run.out.insert(spec.job.clone(), (ready.job.clone(), ready.leg));
                 moved.queued.push(spec);
             }
@@ -329,8 +358,134 @@ impl Runs {
             failed_name: None,
             failing: None,
             proven: BTreeSet::new(),
+            group: None,
+            since: self.next()?,
+            groups: BTreeMap::new(),
+            dropped: BTreeSet::new(),
         };
-        self.advance(&key, &graph, run, queue, now)
+        let mut run = run;
+        let mut base = contexts(run.jobs.values().next().ok_or("a run of no job")?);
+        typed_inputs(&mut base, &run.source);
+        run.group = graph.concurrency(&base)?;
+        let repo = run.jobs.values().next().ok_or("a run of no job")?.repo.clone();
+        let mut moved = self.advance(&key, &graph, run, queue, now)?;
+        self.settle(&repo, &mut moved, queue, now)?;
+        Ok(moved)
+    }
+
+    // places in concurrency groups are taken in this order
+    fn next(&self) -> Result<u64, String> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        // beside the runs, not among them: that folder is empty when none go on
+        let file = self.dir.with_file_name("order");
+        let last = commonty_storage::kept::read(&file).map_err(|e| e.to_string())?;
+        let next = last.map_or(Ok(0), |b| String::from_utf8_lossy(&b).parse::<u64>().map_err(|e| format!("the order kept: {e}")))? + 1;
+        std::fs::write(&file, next.to_string()).map_err(|e| e.to_string())?;
+        Ok(next)
+    }
+
+    // every run kept, by key; one that cannot be read is an error, not no run
+    fn all(&self) -> Result<Vec<(String, Run)>, String> {
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.to_string()),
+        };
+        let mut out = Vec::new();
+        for entry in entries {
+            let name = entry.map_err(|e| e.to_string())?.file_name();
+            let Some(key) = name.to_str().and_then(|n| n.strip_suffix(".json")).filter(|k| key_ok(k).is_ok()) else { continue };
+            if let Some(run) = self.load(key)? {
+                out.push((key.to_string(), run));
+            }
+        }
+        Ok(out)
+    }
+
+    // each group of `repo`'s runs and jobs, in the order their places were taken
+    fn groups(&self, repo: &str) -> Result<BTreeMap<String, Vec<Place>>, String> {
+        let mut out: BTreeMap<String, Vec<Place>> = BTreeMap::new();
+        for (key, run) in self.all()?.into_iter().filter(|(_, r)| r.jobs.values().next().is_some_and(|s| s.repo == repo)) {
+            let ending = run.progress.cancelled;
+            if let Some(g) = run.group.as_ref().filter(|_| !ending || !run.out.is_empty()) {
+                out.entry(g.group.clone()).or_default().push(Place { since: run.since, cancel: g.cancel, ending, holder: Holder::Run(key.clone()) });
+            }
+            for (id, (g, since)) in run.groups.iter().filter(|(id, _)| run.out.contains_key(*id)) {
+                let ending = ending || run.dropped.contains(id);
+                out.entry(g.group.clone()).or_default().push(Place { since: *since, cancel: g.cancel, ending, holder: Holder::Leg(key.clone(), id.clone()) });
+            }
+        }
+        for places in out.values_mut() {
+            places.sort_by_key(|p| p.since);
+        }
+        Ok(out)
+    }
+
+    /// Whether a queued job is not to be sent yet: another has its
+    /// `concurrency` group. A cancelled run's clean-up is not held back
+    pub fn waits(&self, spec: &JobSpec) -> bool {
+        let Some(key) = &spec.run_key else { return false };
+        let run = match self.load(key) {
+            Ok(Some(run)) => run,
+            // over: nothing holds it; unreadable: not sent on a guess
+            Ok(None) => return false,
+            Err(_) => return true,
+        };
+        if run.progress.cancelled {
+            return false;
+        }
+        let mine = |h: &Holder| match h {
+            Holder::Run(k) => k == key,
+            Holder::Leg(k, id) => k == key && *id == spec.job,
+        };
+        let names = [run.group.as_ref(), run.groups.get(&spec.job).map(|(g, _)| g)];
+        let Ok(groups) = self.groups(&spec.repo) else { return true };
+        let held = names.into_iter().flatten().any(|g| groups.get(&g.group).and_then(|p| p.first()).is_some_and(|first| !mine(&first.holder)));
+        held
+    }
+
+    // What a group's newest makes of the others: with `cancel-in-progress`
+    // all of them are cancelled; else the first keeps its place and only the
+    // newest waits behind it
+    fn settle(&self, repo: &str, moved: &mut Moved, queue: &Queue, now: u64) -> Result<(), String> {
+        loop {
+            let replaced = self.groups(repo)?.into_values().find_map(|places| {
+                let live: Vec<&Place> = places.iter().filter(|p| !p.ending).collect();
+                let (newest, older) = live.split_last()?;
+                let keeps = usize::from(!newest.cancel && live.len() == places.len());
+                older.get(keeps).map(|p| p.holder.clone())
+            });
+            let Some(holder) = replaced else { return Ok(()) };
+            let (key, only) = match holder {
+                Holder::Run(key) => (key, None),
+                Holder::Leg(key, id) => (key, Some(id)),
+            };
+            let Some(mut run) = self.load(&key)? else { return Ok(()) };
+            let graph = Graph::parse(run.source.as_bytes())?;
+            if only.is_none() {
+                run.progress.cancelled = true;
+            }
+            // what has not left is cancelled here; what a box has is stopped
+            // by the sender (`to_stop`)
+            let waiting: BTreeSet<String> = queue.list().into_iter().map(|s| s.job).collect();
+            let legs: Vec<String> = run.out.keys().filter(|id| only.as_ref().is_none_or(|o| o == *id)).cloned().collect();
+            for id in legs {
+                if !waiting.contains(&id) {
+                    if only.is_some() {
+                        run.dropped.insert(id);
+                    }
+                    continue;
+                }
+                queue.take(&id)?;
+                run.groups.remove(&id);
+                if let Some((job, leg)) = run.out.remove(&id) {
+                    run.progress.report(&job, leg, Conclusion::Cancelled, BTreeMap::new())?;
+                }
+            }
+            let next = self.advance(&key, &graph, run, queue, now)?;
+            moved.queued.extend(next.queued);
+            moved.cancel.extend(next.cancel);
+        }
     }
 
     /// The legs of `spec`'s run that already passed on its commit, by the
@@ -367,8 +522,12 @@ impl Runs {
         if run.progress.report(&job, leg, conclusion, outputs).is_err() {
             run.progress.report(&job, leg, Conclusion::Failure, BTreeMap::new())?;
         }
+        run.groups.remove(&spec.job);
+        run.dropped.remove(&spec.job);
         let graph = Graph::parse(run.source.as_bytes())?;
-        self.advance(key, &graph, run, queue, now)
+        let mut moved = self.advance(key, &graph, run, queue, now)?;
+        self.settle(&spec.repo, &mut moved, queue, now)?;
+        Ok(moved)
     }
 
     /// A step of a job still running failed: the run has failed now, though
@@ -407,6 +566,9 @@ impl Runs {
     pub fn to_stop(&self, spec: &JobSpec) -> Option<Option<String>> {
         let run = self.load(spec.run_key.as_ref()?).ok()??;
         let at = run.out.get(&spec.job)?.clone();
+        if run.dropped.contains(&spec.job) {
+            return Some(None);
+        }
         let graph = Graph::parse(run.source.as_bytes()).ok()?;
         graph.to_cancel(&run.progress).ok()?.contains(&at).then(|| run.progress.stops(&at.0).then(|| run.failed_name.clone()).flatten())
     }
@@ -833,5 +995,81 @@ jobs:
         assert!(report_of(&tar("x/.commonty-report/report.json", body)).outputs.is_empty());
         assert!(report_of(&tar(".commonty-report/report.json", b"nonsense")).outputs.is_empty());
         assert!(report_of(b"not a tar").outputs.is_empty());
+    }
+
+    // one of a group runs and one waits, newer ones taking the waiting place;
+    // with cancel-in-progress the newer one takes the running place too
+    #[test]
+    fn a_concurrency_group_runs_one_and_keeps_the_newest_waiting() {
+        let workflow = |cancel: bool| format!("on: push\nconcurrency:\n  group: ${{{{ github.workflow }}}}-${{{{ github.ref }}}}\n  cancel-in-progress: {cancel}\njobs:\n  go: {{runs-on: nixos, steps: [{{run: go}}]}}\n");
+        let tmp = tempfile::tempdir().unwrap();
+        let start = |dir: &Path, sha: char, cancel: bool| {
+            let repo = Repo { owner: "ann".into(), name: "tool".into(), default_branch: "main".into(), public: false };
+            let event = Event::push(&repo, "refs/heads/main", ZERO, &sha.to_string().repeat(40), false, "ann", None, vec![]);
+            let queue = Queue::at(dir);
+            let settings = Settings::default();
+            let d = Dispatch {
+                repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
+                allowance_left: false, now: 10, actions: None, pull: None, once: None,
+            };
+            let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow(cancel).into_bytes())], &event, &queue).unwrap();
+            assert!(invalid.is_empty(), "{invalid:?}");
+            (queue, specs[0].clone())
+        };
+        let commits = |q: &Queue| {
+            let mut v: Vec<(char, bool)> = q.list().into_iter().map(|s| (s.commit.chars().next().unwrap(), q.runs().waits(&s))).collect();
+            v.sort();
+            v
+        };
+
+        let dir = tmp.path().join("waits");
+        let (queue, first) = start(&dir, 'a', false);
+        start(&dir, 'b', false);
+        assert_eq!(commits(&queue), [('a', false), ('b', true)]);
+        start(&dir, 'c', false);
+        assert_eq!(commits(&queue), [('a', false), ('c', true)]);
+        done(&queue, &first, Conclusion::Success, &[]);
+        assert_eq!(commits(&queue), [('c', false)]);
+
+        // the first is on a box: it is to be stopped, and the newer waits
+        // until it has
+        let dir = tmp.path().join("cancels");
+        let (queue, first) = start(&dir, 'a', true);
+        queue.take(&first.job).unwrap();
+        assert_eq!(queue.runs().to_stop(&first), None);
+        start(&dir, 'b', true);
+        assert_eq!(queue.runs().to_stop(&first), Some(None));
+        assert_eq!(commits(&queue), [('b', true)]);
+        queue.runs().report(&first, Conclusion::Cancelled, BTreeMap::new(), &queue, 20).unwrap();
+        assert_eq!(commits(&queue), [('b', false)]);
+        // a queued one is dropped at once
+        start(&dir, 'c', true);
+        assert_eq!(commits(&queue), [('c', false)]);
+    }
+
+    // a job's own group holds only that job
+    #[test]
+    fn a_jobs_concurrency_group_holds_only_that_job() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workflow = "on: push\njobs:\n  build: {runs-on: nixos, steps: [{run: b}]}\n  ship: {runs-on: nixos, concurrency: release, steps: [{run: s}]}\n";
+        let (queue, one) = of(&tmp.path().join("a"), workflow);
+        let waits = |q: &Queue| {
+            let mut v: Vec<(String, bool)> = q.list().into_iter().map(|s| (s.job_name.clone(), q.runs().waits(&s))).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(waits(&queue), [("build".into(), false), ("ship".into(), false)]);
+        for spec in &one {
+            queue.take(&spec.job).unwrap();
+        }
+        let repo = Repo { owner: "ann".into(), name: "tool".into(), default_branch: "main".into(), public: false };
+        let event = Event::push(&repo, "refs/heads/main", ZERO, &"c".repeat(40), false, "ann", None, vec![]);
+        let settings = Settings::default();
+        let d = Dispatch {
+            repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
+            allowance_left: false, now: 10, actions: None, pull: None, once: None,
+        };
+        dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event, &queue).unwrap();
+        assert_eq!(waits(&queue), [("build".into(), false), ("ship".into(), true)]);
     }
 }
