@@ -13,6 +13,7 @@ mod leaving;
 mod livecheck;
 mod oslock;
 mod services;
+mod webprocess;
 mod smoke;
 mod tell;
 mod testexit;
@@ -379,6 +380,8 @@ pub fn run() {
             let device = if doortest::on() { doortest::device(&dir) } else if agenttest::on() { agenttest::device(&dir) } else if livecheck::on() { livecheck::device(&dir) } else { Device::open(&dir) };
             let settings = device.settings();
             background::apply(app.handle(), &settings);
+            // the page's process ending: reported, and the page loaded again
+            webprocess::watch(app.handle());
             // the commit reports name (app/tauri/build.rs)
             crash::set_commit(env!("COMMONTY_COMMIT"));
             // crash reports: caught only while the setting is on, never in
