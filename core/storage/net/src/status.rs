@@ -43,6 +43,8 @@ pub fn round_json(at: u64, r: &Report) -> Value {
         "scrub_pending": r.scrub_pending,
         "bad_pieces": r.bad_pieces,
         "rebuilt": r.rebuilt,
+        "behind": r.behind,
+        "relay_only": r.relay_only,
     })
 }
 
@@ -52,6 +54,15 @@ pub fn save_round(cfg: &BoxConfig, at: u64, r: &Report) -> std::io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, round_json(at, r).to_string())?;
     std::fs::rename(&tmp, &path)
+}
+
+// repair behind, and why when boxes can be reached by the Cloudflare relay
+// alone, which carries few pieces a day (relay_budget.rs)
+pub fn behind_words(behind: usize, by_relay: &[&str]) -> String {
+    match by_relay {
+        [] => format!("{behind} piece(s) of boxes gone not rebuilt yet"),
+        by => format!("{behind} piece(s) of boxes gone not rebuilt yet: only the relay reaches {}, a few pieces a day", by.join(", ")),
+    }
 }
 
 fn num(v: &Value, k: &str) -> u64 {
@@ -112,6 +123,11 @@ pub fn status(
             "{no_room} piece(s) have no box with room to be rebuilt on"
         ));
     }
+    let behind = round.as_ref().map_or(0, |r| num(r, "behind"));
+    if behind > 0 {
+        let by: Vec<&str> = round.iter().flat_map(|r| r["relay_only"].as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
+        alerts.push(behind_words(behind as usize, &by));
+    }
     if under > 0 {
         alerts.push(format!("{under} file(s) stored below their ratio"));
     }
@@ -170,6 +186,7 @@ pub fn status(
         "round": round,
         "missing_pieces": missing,
         "unplaceable_pieces": no_room,
+        "behind_pieces": behind,
         "under_target_files": under,
         "history_bytes": history,
         "history_share": share,

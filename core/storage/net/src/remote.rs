@@ -31,6 +31,9 @@ fn blob_size(fixed: &[u8]) -> io::Result<u64> {
 // reads are asked for in parts no larger than this: a part is one message
 // through the relay
 pub const PART: u64 = 8 << 20;
+// a piece's first part: a piece of 8 MiB, half of a full bundle, comes with
+// its header in one message. A box of 0.46 answers up to 15 MiB at once
+pub const PIECE_PART: u64 = 10 << 20;
 
 // How to reach a box: on the transport (direct, or through a box's relay),
 // straight on a network both share (Noise), or through the Cloudflare relay.
@@ -150,6 +153,8 @@ pub struct RemoteStore {
     urgency: Urgency,
     // when the routes before a preferred relay were last tried again
     probed: AtomicU64,
+    // when the last of the routes but the relay failed to answer
+    unreached: AtomicU64,
     // how long this box is left alone through the relay after the relay
     // refused or failed for it alone (its mailbox spent, not connected)
     box_backoff: crate::backoff::Backoff,
@@ -158,6 +163,11 @@ pub struct RemoteStore {
 // a relay preferred since the last answer: the routes before it are tried
 // again this often, so a box found directly again leaves the relay
 pub const PROBE_EVERY: u64 = 60;
+// A box that did not answer on any route but the relay is asked there alone
+// for this long, by another box's repair: each try of the others takes 23 s,
+// also for a frame the relay's budget then holds back, and a round asks for
+// every stripe. The next round tries them again
+const UNREACHED_FOR: u64 = 300;
 
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -190,6 +200,7 @@ impl RemoteStore {
             budget: None,
             urgency: crate::relay_budget::default_urgency(),
             probed: AtomicU64::new(0),
+            unreached: AtomicU64::new(0),
             box_backoff: crate::backoff::Backoff::new(),
         }
     }
@@ -278,23 +289,48 @@ impl RemoteStore {
         Ok(answer)
     }
 
-    // Through the Cloudflare relay, within the budget: a refusal here sends
-    // nothing; a refusal or failure from the Worker stops the relay a while.
-    // A refusal either way is WouldBlock: the box was not asked
-    fn send_relay(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
-        let url = route.url(&self.key);
-        let budget = match &self.budget {
+    fn budget_for(&self, url: &str) -> Option<Arc<RelayBudget>> {
+        match &self.budget {
             Some(b) => Some(b.clone()),
-            None if url.starts_with("https://") => Some(crate::relay_budget::global()),
+            None if crate::relay_budget::counted(url) => Some(crate::relay_budget::global()),
             None => None,
-        };
-        let urgency = crate::relay_budget::effective(self.urgency);
-        if let Some(b) = &budget {
-            if let Some(wait) = self.box_backoff.waiting(now()) {
+        }
+    }
+
+    // A frame's turn at the Cloudflare relay, within the budget; a refusal is
+    // WouldBlock, nothing sent and the box not asked. It may wait minutes for
+    // its turn (relay_budget::wait_out), so a frame is signed only after it:
+    // a box refuses one signed two minutes ago
+    fn turn(&self, at: usize) -> io::Result<()> {
+        let Some(route @ Route::Relay(_)) = self.routes.get(at) else { return Ok(()) };
+        let Some(b) = self.budget_for(&route.url(&self.key)) else { return Ok(()) };
+        if let Some(wait) = self.box_backoff.waiting(now()) {
+            return Err(crate::relay_budget::refusal(wait));
+        }
+        while let Err(wait) = b.take(crate::relay_budget::effective(self.urgency), now()) {
+            if !crate::relay_budget::wait_out(wait) {
                 return Err(crate::relay_budget::refusal(wait));
             }
-            b.take(urgency, now()).map_err(crate::relay_budget::refusal)?;
         }
+        Ok(())
+    }
+
+    // `req` at its turn on route `at`: the id it went under, when, the answer
+    fn sign_and_send(&self, at: usize, req: &mut Request, time: Option<u64>) -> io::Result<([u8; 32], Instant, Vec<u8>)> {
+        self.turn(at)?;
+        let frame = req.seal(self.signer.as_ref(), time.map_or_else(now, |t| t.max(now()))).map_err(other)?;
+        let id = request_id(&frame).map_err(other)?;
+        let sent = Instant::now();
+        Ok((id, sent, self.send(at, &frame)?))
+    }
+
+    // Through the Cloudflare relay, a frame whose turn it is; a refusal or
+    // failure from the Worker stops the relay a while. A refusal is
+    // WouldBlock: the box was not asked
+    fn send_relay(&self, route: &Route, frame: &[u8]) -> io::Result<Vec<u8>> {
+        let url = route.url(&self.key);
+        let budget = self.budget_for(&url);
+        let urgency = crate::relay_budget::effective(self.urgency);
         let mut resp = self
             .agent
             .post(&url)
@@ -394,36 +430,41 @@ impl RemoteStore {
         // the relay held back by its budget: the box was not asked, which
         // says nothing of it, whatever the other routes said
         let mut held = None;
+        let relayed = |at: usize| matches!(self.routes[at], Route::Relay(_));
+        let mut others = (0..self.routes.len()).filter(|at| !relayed(*at)).count();
+        let relay_only = self.urgency == Urgency::Background
+            && others < self.routes.len()
+            && now().saturating_sub(self.unreached.load(Ordering::Relaxed)) < UNREACHED_FOR;
         for i in 0..self.routes.len() {
             let at = (first + i) % self.routes.len();
-            let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
-            let mut id = request_id(&frame).map_err(other)?;
+            if relay_only && !relayed(at) {
+                continue;
+            }
             let started = Instant::now();
-            let mut sent = self.send(at, &frame);
+            let mut sent = self.sign_and_send(at, req, time);
             // A busy box has not taken the request: wait and ask it again,
             // doubling the pause, for at most BUSY_RETRY. It is never an answer
             // and never a missing piece.
             let mut pause = Duration::from_millis(50);
-            while sent.as_deref().is_ok_and(|b| b == crate::wire::BUSY) && started.elapsed() < BUSY_RETRY {
+            let busy = |s: &io::Result<([u8; 32], Instant, Vec<u8>)>| s.as_ref().is_ok_and(|(_, _, b)| b == crate::wire::BUSY);
+            while busy(&sent) && started.elapsed() < BUSY_RETRY {
                 std::thread::sleep(pause);
                 pause = (pause * 2).min(Duration::from_secs(2));
-                let frame = req.seal(self.signer.as_ref(), time.unwrap_or_else(now)).map_err(other)?;
-                id = request_id(&frame).map_err(other)?;
-                sent = self.send(at, &frame);
+                sent = self.sign_and_send(at, req, time);
             }
-            if sent.as_deref().is_ok_and(|b| b == crate::wire::BUSY) {
+            if busy(&sent) {
                 last = io::Error::new(io::ErrorKind::WouldBlock, "the box stayed busy");
                 continue;
             }
             match sent {
-                Ok(bytes) => match Answer::open(&bytes, &self.key, &id) {
+                Ok((id, went, bytes)) => match Answer::open(&bytes, &self.key, &id) {
                     Ok(a) => {
                         self.preferred.store(at, Ordering::Relaxed);
                         // only small exchanges say how far the box is
                         if let (true, true, Some((place, l))) =
                             (small, a.body.len() < 64 * 1024, &self.latency)
                         {
-                            l.note(*place, started.elapsed().as_micros() as u64);
+                            l.note(*place, went.elapsed().as_micros() as u64);
                         }
                         return Ok(a);
                     }
@@ -439,7 +480,15 @@ impl RemoteStore {
                     },
                 },
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => held = Some(e),
-                Err(e) => last = e,
+                Err(e) => {
+                    if !relayed(at) {
+                        others -= 1;
+                        if others == 0 {
+                            self.unreached.store(now(), Ordering::Relaxed);
+                        }
+                    }
+                    last = e;
+                }
             }
         }
         // no route answered: the box goes behind the others for reads
@@ -587,9 +636,10 @@ impl PieceStore for RemoteStore {
         let mut out = Vec::new();
         let mut cap = MOST_BLOB;
         let mut sized = !name.starts_with("pieces/");
+        let want = if sized { PART } else { PIECE_PART };
         loop {
-            let part = self.part(name, out.len() as u64, PART)?;
-            let short = (part.len() as u64) < PART;
+            let part = self.part(name, out.len() as u64, want)?;
+            let short = (part.len() as u64) < want;
             out.extend_from_slice(&part);
             // a piece says its own size in its header: no more is taken
             if !sized && out.len() >= piece::fixed_size() {
@@ -949,5 +999,28 @@ mod tests {
         assert_eq!(n(&ha), 2);
         assert_eq!(sc.free().unwrap_err().kind(), io::ErrorKind::WouldBlock);
         assert_eq!(n(&hex(&[0xcc; 32])), 0, "every relay request waits when the node itself is refused");
+    }
+
+    // The relay's budget spent and the box out of reach otherwise: the other
+    // routes are tried once, not for every question of a round. A device
+    // tries them each time: a person waits
+    #[test]
+    fn repair_does_not_dial_again_for_every_frame_the_budget_holds_back() {
+        use crate::relay_budget::{Caps, RelayBudget};
+        for (urgency, dials) in [(Urgency::Background, 1), (Urgency::Urgent, 5)] {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let direct = Route::Direct(format!("http://{}", l.local_addr().unwrap()));
+            let dialed = Arc::new(AtomicUsize::new(0));
+            let count = dialed.clone();
+            std::thread::spawn(move || l.incoming().flatten().for_each(|_| { count.fetch_add(1, Ordering::SeqCst); }));
+            let signer: Arc<dyn KeySigner> = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
+            let spent = Arc::new(RelayBudget::new(Caps { minute: 0, day: 0 }));
+            let s = RemoteStore::new([0xaa; 32], signer, vec![direct, Route::Relay("http://127.0.0.1:1".into())])
+                .with_budget(spent).urgency(urgency);
+            for _ in 0..5 {
+                assert!(commonty_storage::boxes::not_asked(&s.free().unwrap_err()));
+            }
+            assert_eq!(dialed.load(Ordering::SeqCst), dials, "{urgency:?}");
+        }
     }
 }

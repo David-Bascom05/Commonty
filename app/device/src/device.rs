@@ -155,6 +155,8 @@ pub struct Parts {
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
     pub again: std::sync::atomic::AtomicBool,
+    /// how long signing in waits for an answer, in milliseconds
+    pub(crate) sign_in_wait: std::sync::atomic::AtomicU64,
     /// the last unlock found the device's key gone
     pub key_gone: std::sync::atomic::AtomicBool,
     #[cfg(test)]
@@ -326,6 +328,7 @@ impl Device {
             changed: Default::default(),
             privnet: Default::default(),
             again: Default::default(),
+            sign_in_wait: std::sync::atomic::AtomicU64::new(crate::account::SIGN_IN_WAIT.as_millis() as u64),
             key_gone: Default::default(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
@@ -395,6 +398,7 @@ impl Device {
             set_up: self.set_up(),
             unlocked,
             needs_pin: self.store.needs_pin(),
+            needs_lock: !unlocked && self.store.ready() == Err(commonty_app_keystore::Error::NoLock),
             key_gone: self.key_gone.load(std::sync::atomic::Ordering::SeqCst),
             ended_for: if unlocked { Vec::new() } else { crate::hooks::ended_for(&self.dir) },
             key_store: self.store.kind().to_string(),
@@ -510,6 +514,7 @@ impl Device {
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
         let mut client = Client::open_with(&self.storage_dir(), Arc::new(key), commonty_storage::FleetConfig::app(None)).map_err(|e| e.to_string())?;
+        client.take_in_first = true;
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
         // `standing` fetched and checked the log: the root to stand on before
@@ -728,10 +733,20 @@ impl Device {
     }
 
     // what status() says of files not on the boxes, read where it changes
-    // (a sync, the missing check, an unlock): a disk read here, none there
+    // (a sync, the missing check, an unlock, a bundle set apart, a send while
+    // there are any): a disk read here, none there
     pub(crate) fn note_lost(&self, c: &Client) {
         let of = self.sitting();
-        let lost = match c.files_not_on_boxes_read() {
+        let names = c.files_not_on_boxes_read();
+        // not known counts too. Locked in between: only more than were known;
+        // another sitting has its own
+        let n = names.as_ref().map_or(1, |n| n.len());
+        match self.sitting() {
+            now if now.is_some() && now == of => self.sender.missing(n),
+            None => self.sender.missing(n.max(self.sender.status().missing)),
+            _ => {}
+        }
+        let lost = match names {
             Ok(names) => Some(names.into_iter().filter(|n| !n.starts_with('.')).collect()),
             Err(e) => {
                 eprintln!("which files are not on the boxes is not known: {e}");
@@ -1243,21 +1258,26 @@ impl Device {
 
     // Bundles Stored on the boxes leave this device's cache once every piece
     // is checked there (storage's direct.rs, `Cached`): the client held only
-    // to list them and to let each go, never while a box is asked. Never
-    // one that is not Stored. A few at a time, so uploads go on
-    pub(crate) fn reclaim_cache(&self, unsure: &mut std::collections::HashMap<[u8; 32], std::time::Instant>) {
+    // to list them and to let each go, never while a box is asked or a copy
+    // is read. Never one that is not Stored. One that does not read here
+    // stays (`kept`, for the sitting). A few at a time, so uploads go on
+    pub(crate) fn reclaim_cache(&self, unsure: &mut std::collections::HashMap<[u8; 32], std::time::Instant>, kept: &mut std::collections::HashSet<[u8; 32]>) {
         const AGAIN: std::time::Duration = std::time::Duration::from_secs(3600);
         let Ok(cached) = self.with_client(|c| Ok(c.cached_stored())) else { return };
         // dropped by the client itself: a copy may be older than it
         unsure.retain(|_, at| at.elapsed() < AGAIN);
-        let todo: Vec<_> = cached.into_iter().filter(|c| !unsure.contains_key(&c.bundle)).take(32).collect();
+        let todo: Vec<_> = cached.into_iter().filter(|c| !unsure.contains_key(&c.bundle) && !kept.contains(&c.bundle)).take(32).collect();
         for c in todo {
             if crate::hooks::stopping() || self.session().is_none() { return; }
             if !c.stored_safely() {
                 unsure.insert(c.bundle, std::time::Instant::now());
                 continue;
             }
-            let _ = self.with_client_home(|cl| Ok(cl.drop_cached(&c)));
+            match self.with_client(|cl| Ok(cl.reads_here(&c.bundle))) {
+                Ok(true) => drop(self.with_client_home(|cl| Ok(cl.drop_cached(&c)))),
+                Ok(false) => drop(kept.insert(c.bundle)),
+                Err(_) => return,
+            }
         }
     }
 
@@ -2463,6 +2483,70 @@ mod tests {
         other.revoke("phone").unwrap();
         d.unlock(Some("654321")).unwrap();
         assert_eq!(d.with_client(|c| Ok(c.stripped)), Ok(true));
+    }
+
+    fn copy_folder(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for e in fs::read_dir(from).unwrap().flatten() {
+            let to = to.join(e.file_name());
+            match e.file_type().unwrap().is_dir() {
+                true => copy_folder(&e.path(), &to),
+                false => drop(fs::copy(e.path(), to).unwrap()),
+            }
+        }
+    }
+
+    // storage.md, Devices: the folder put back as it was between a save and its
+    // upload (a disk image, a snapshot), with another device in use
+    #[test]
+    fn an_unlock_takes_in_before_it_uploads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = device(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let another = |name: &str| {
+            let mut c = Client::create(&tmp.path().join(name), name, keys.clone()).unwrap();
+            c.add_box(&box_dir, "r", "h", "box").unwrap();
+            c.sync().unwrap();
+            c
+        };
+        let mut laptop = another("laptop");
+        let save = |name: &str, bytes: &[u8]| {
+            d.with_client_mut(|c| {
+                c.put(name, bytes).map_err(|e| e.to_string())?;
+                c.save().map_err(|e| e.to_string())
+            })
+            .unwrap();
+        };
+
+        save("one.txt", b"one");
+        let (live, kept) = (d.storage_dir(), tmp.path().join("kept"));
+        copy_folder(&live, &kept);
+        save("two.txt", b"two");
+        d.sync_steps().unwrap().unwrap();
+        laptop.sync().unwrap();
+
+        d.lock(Why::Asked);
+        fs::remove_dir_all(&live).unwrap();
+        copy_folder(&kept, &live);
+        d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        // saved before the first sync: into the bundle the folder had open
+        save("three.txt", b"three");
+        d.sync_steps().unwrap().unwrap();
+        d.sync_steps().unwrap().unwrap();
+        d.with_client_mut(|c| {
+            c.save().map_err(|e| e.to_string())?;
+            c.get("two.txt").map_err(|e| e.to_string())?;
+            c.get("three.txt").map_err(|e| e.to_string())
+        })
+        .unwrap();
+
+        // a device with nothing cached reads from the box
+        let tablet = another("tablet");
+        assert_eq!(tablet.get("two.txt").map_err(|e| e.to_string()), Ok(b"two".to_vec()));
+        assert_eq!(tablet.get("one.txt").map_err(|e| e.to_string()), Ok(b"one".to_vec()));
+        assert_eq!(tablet.get("three.txt").map_err(|e| e.to_string()), Ok(b"three".to_vec()));
     }
 
     #[test]
