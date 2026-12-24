@@ -78,6 +78,7 @@ crate: impl Doc :: pub fn set_page(&mut self, id: &str, key: &str, value: &str) 
 crate: impl Doc :: pub fn set_schema(&mut self, prop: &str, def: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn set_view(&mut self, view: &str, def: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn shallow(&self) -> Result<Vec<u8>, Error>
+crate: impl Doc :: pub fn shortened(&self) -> bool
 crate: impl Doc :: pub fn snapshot(&self) -> Result<Vec<u8>, Error>
 crate: impl Doc :: pub fn splice(&mut self, id: &str, pos: usize, delete: usize, insert: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn state_hash(&self) -> [u8; 32]

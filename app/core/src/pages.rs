@@ -1239,10 +1239,13 @@ pub(crate) mod tests {
         b.pull(&mb).unwrap();
         assert!(b.problems().is_empty(), "{:?}", b.problems());
         assert!(shown(&mut b) == last);
-        // a device that starts now, with all there is, and once the objects
-        // a snapshot covers are gone
-        for covered_gone in [false, true] {
-            if covered_gone { files.borrow_mut().retain(|k, _| !k.contains("/u/") || k.starts_with(&format!("{ROOT}{}", hex(&sidebar_id(PRIVATE))))); }
+        // a device that starts now, and one that starts once whatever a
+        // snapshot covers has gone
+        for months in [0, 2] {
+            for _ in 0..months {
+                ma.w.clock.set(ma.w.clock.get() + 31 * 24 * 3600);
+                a.push(&mut ma).unwrap();
+            }
             let mut fresh = Pages::new(mb.device());
             fresh.pull(&mb).unwrap();
             assert!(fresh.problems().is_empty(), "{:?}", fresh.problems());
@@ -1578,6 +1581,90 @@ pub(crate) mod tests {
         p[1].push(&mut m[1]).unwrap();
         for _ in 0..3 { for i in 0..3 { p[i].pull(&m[i]).unwrap(); drawn(&mut p[i], &page, None); p[i].push(&mut m[i]).unwrap(); } }
         for (i, p) in p.iter_mut().enumerate() { assert_eq!(texts(p, &page), "one, mine|XY|three", "on {i}"); }
+    }
+
+    // A page whose whole history does not fit in one object. Written by a device in
+    // rounds of about 100 KB that do not compress, each taken out again if `gone`;
+    // returns the page and its first block
+    fn long_page(a: &mut Pages, ma: &mut Mem, rounds: usize, gone: bool) -> (String, String) {
+        let (page, block) = first(a);
+        let mut x = 7u64;
+        for i in 0..rounds {
+            let text: String = (0..33_000).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; char::from_u32(0x4E00 + (x % 20_000) as u32).unwrap() }).collect();
+            let new = format!("n{i}");
+            let mut edits = vec![json!({ "do": "add_block", "after": block, "new": new, "type": "text" }), json!({ "do": "set_text", "block": new, "text": text })];
+            if gone { edits.push(json!({ "do": "set_text", "block": new, "text": "" })); }
+            edit(a, &page, json!(edits));
+            a.push(ma).unwrap();
+        }
+        (page, block)
+    }
+
+    // Its updates stay, no copy is written that others cannot take, and a
+    // device that joins two months later has every word. One under the limit
+    // is written whole, and the updates that covers go after thirty days
+    #[test]
+    fn a_page_too_large_for_one_object_reaches_a_device_that_joins_late() {
+        for large in [true, false] {
+            let w = World::default();
+            let links = vec![vec![public(1), public(2)], vec![public(1), public(2), public(3)]];
+            let (mut ma, mb, mc) = (mem(&w, 1, links.clone()), mem(&w, 2, links.clone()), mem(&w, 3, links));
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, block) = long_page(&mut a, &mut ma, if large { 60 } else { 12 }, false);
+            assert_eq!(a.pages[&unhex(&page).unwrap()].snapshot().unwrap().len() > commonty_pages_core::update::MAX_UPDATE, large);
+            let count = |what: &str| w.files.borrow().keys().filter(|k| k.contains(&format!("{page}/{what}/"))).count();
+            types(&mut a, &mut ma, &page, &block, "newer").unwrap();
+            let whole = count("s");
+            for _ in 0..3 { b.pull(&mb).unwrap(); }
+            assert!(b.problems().is_empty(), "{:?}", b.problems());
+            for month in 1..=2 {
+                w.clock.set(w.clock.get() + 31 * 24 * 3600);
+                types(&mut a, &mut ma, &page, &block, &format!("month {month}")).unwrap();
+            }
+            if !large { assert!(count("u") < 15, "nothing went: {}", count("u")); }
+            assert!(whole > 0);
+            let mut c = Pages::new(mc.device());
+            for _ in 0..3 { b.pull(&mb).unwrap(); c.pull(&mc).unwrap(); }
+            let has = texts(&mut a, &page);
+            assert!(texts(&mut b, &page) == has && texts(&mut c, &page) == has, "large {large}: {:?} {:?}", b.problems(), c.problems());
+            assert!(b.problems().is_empty() && c.problems().is_empty(), "{:?} {:?}", b.problems(), c.problems());
+        }
+    }
+
+    // A device that wrote in it is removed: the shortened copy is written, as
+    // its own objects are refused from then on, and nothing goes for its sake
+    #[test]
+    fn a_shortened_copy_covers_nothing() {
+        let w = World::default();
+        let all = vec![public(1), public(2), public(3)];
+        let (mut ma, mut mb, mut mc) = (mem(&w, 1, vec![all.clone()]), mem(&w, 2, vec![all.clone()]), mem(&w, 3, vec![all]));
+        let (mut a, mut b, mut c) = (Pages::new(ma.device()), Pages::new(mb.device()), Pages::new(mc.device()));
+        let (page, block) = long_page(&mut a, &mut ma, 60, true);
+        for _ in 0..3 { b.pull(&mb).unwrap(); }
+        types(&mut b, &mut mb, &page, &block, "theirs").unwrap();
+        for _ in 0..3 { c.pull(&mc).unwrap(); }
+        a.pull(&ma).unwrap();
+        let hex32 = |k: &DeviceKey| k.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let count = |what: &str| w.files.borrow().keys().filter(|k| k.contains(&format!("{page}/{what}/{}/", hex32(&public(1))))).count();
+        for m in [&mut ma, &mut mc] { m.links.push(vec![public(1), public(3)]); }
+        a.pull(&ma).unwrap();
+        // what went under the whole copies written while it was smaller has gone
+        w.clock.set(w.clock.get() + 31 * 24 * 3600);
+        let copies = count("s");
+        a.push(&mut ma).unwrap();
+        assert_eq!(count("s"), copies + 1);
+        let updates = count("u");
+        w.clock.set(w.clock.get() + 31 * 24 * 3600);
+        a.push(&mut ma).unwrap();
+        assert_eq!(count("u"), updates);
+        let has = texts(&mut a, &page);
+        assert!(has.starts_with("theirs"));
+        // one that had the page reads on, with the copy as without it
+        for _ in 0..2 { c.pull(&mc).unwrap(); }
+        eprintln!("one that has it: {:?}", c.problems());
+        types(&mut a, &mut ma, &page, &block, "theirs, then mine").unwrap();
+        c.pull(&mc).unwrap();
+        assert!(texts(&mut c, &page) == texts(&mut a, &page));
     }
 
     // Two devices delete it, neither knowing of the other, and it has come back

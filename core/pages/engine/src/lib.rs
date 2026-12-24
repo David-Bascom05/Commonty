@@ -306,6 +306,11 @@ impl Doc {
         self.doc.export(ExportMode::shallow_snapshot(&self.doc.oplog_frontiers())).map_err(corrupt)
     }
 
+    /// Its first history is not here: it came from a copy without it
+    pub fn shortened(&self) -> bool {
+        self.doc.is_shallow()
+    }
+
     // a hash of the document's state, the same on every device that has the
     // same changes; what a snapshot's claim is checked against (T7)
     pub fn state_hash(&self) -> [u8; 32] {

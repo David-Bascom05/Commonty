@@ -383,7 +383,14 @@ Risks, and what meets them:
   them. Deleting covered objects with Write, rather than Owner, is a
   change to storage's delete tickets (shared-content.md, Who reads and
   writes, rule 6): a ticket class that deletes only objects a newer signed
-  snapshot covers.
+  snapshot covers. A page whose snapshot is over 4 MB, which is about 2 MB
+  of text, gets none: its update objects stay, and a new device reads them
+  all. Only when a device that wrote in it is removed, whose own objects
+  are refused from then on, is a copy without the history written (if that
+  fits), and nothing is deleted for its sake. Its limit: a device that
+  joins after that, and has read an older snapshot of the page, cannot take
+  that copy. It lacks the removed device's words and what was written after
+  them, and says so; the devices that had them keep them.
 - A new device reads the newest snapshot and the updates after it. Phones
   read a snapshot without history (Loro's shallow snapshot) unless the
   person opens page history.
@@ -391,9 +398,9 @@ Risks, and what meets them:
   another, before it had seen them come back: the block with only those
   words, where it was. Each device works that out from the document when the
   page is first read after a start, an unlock or a join, and all come to the
-  same block. Its limit: of a page over 4 MB storage holds a copy without
-  the older history, and a device with only that copy leaves the block
-  deleted until one with the whole history has brought it back.
+  same block. Its limit: a device that has only a copy without the older
+  history leaves the block deleted until one with the whole history has
+  brought it back.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,
