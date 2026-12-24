@@ -98,6 +98,9 @@ times. A small save copies nothing of the list of files, however many there are:
 there is one list, in pieces (`core/storage/store/src/pieces.rs`), and a change
 copies the few pieces on its way that a reader still holds. `tests/memory.rs`
 holds the memory of each call at 100,000 files against that at 1,000.
+`tests/wall.rs` holds that a save, a read and a notice cost about the same with
+1 and 100,000 saves waiting and files in the library, and that an app slow to
+take a notice in holds up no other's.
 
 An app that is a library of `core/`, used by boxes too, holds what it keeps
 of a sitting in a `Held` (`core/held`), and empties it in its `forget`.
