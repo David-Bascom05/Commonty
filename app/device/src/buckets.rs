@@ -56,7 +56,12 @@ pub enum Action {
     Make { name: String },
     /// Stops serving a bucket and every key for it; its files stay.
     Forget { name: String },
-    Key { bucket: String, name: String, under: String, may: May },
+    /// `asks`: replacing and deleting wait for a yes.
+    Key { bucket: String, name: String, under: String, may: May, #[serde(default)] asks: bool },
+    /// What waits for a yes; asked again while the screen is open, so it is
+    /// not taken as the person being there.
+    Waiting {},
+    Answer { id: u64, yes: bool },
     Replace { id: String },
     Stop { id: String },
     /// Makes a bucket's files public at `host`, or sends what changed.
@@ -169,9 +174,13 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
         }
         Action::Publish { name, host, listing } => not_sent = device.bucket_publish(&local, &name, host.trim(), listing)?,
         Action::Unpublish { name } => device.bucket_unpublish(&name, false)?,
-        Action::Key { bucket, name, under, may } => {
-            made = Some(local.make_key(&name, &bucket, &under, may, DEFAULT_LIFE, 10 << 30, now)?)
+        Action::Key { bucket, name, under, may, asks } => {
+            let make = if asks { Local::make_asking_key } else { Local::make_key };
+            made = Some(make(&local, &name, &bucket, &under, may, DEFAULT_LIFE, 10 << 30, now)?)
         }
+        Action::Waiting {} => {}
+        // a question already gone is what the screen then shows
+        Action::Answer { id, yes } => drop(local.answer(id, yes, now)),
         Action::Replace { id } => made = Some(local.replace_key(&id, now)?),
         Action::Stop { id } => local.stop_key(&id, now)?,
     }
@@ -180,6 +189,10 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
         "address": format!("http://{at}"),
         "buckets": buckets,
         "keys": local.keys(),
+        "waiting": local.waiting(now).into_iter().map(|w| {
+            let named = local.keys().into_iter().find(|k| k.id == w.key).map(|k| k.name);
+            json!({ "id": w.id, "key": named, "what": w.what })
+        }).collect::<Vec<_>>(),
         "made": made,
         "public": device.published()?,
         "not_sent": not_sent,
@@ -357,5 +370,7 @@ mod tests {
         let public = r#"{"do":"publish","name":"docs","host":"docs.example","listing":false}"#;
         assert!(matches!(read(public), Ok(Action::Publish { listing: false, .. })));
         assert!(matches!(read(r#"{"do":"unpublish","name":"docs"}"#), Ok(Action::Unpublish { .. })));
+        assert!(matches!(read(r#"{"do":"waiting"}"#), Ok(Action::Waiting {})));
+        assert!(matches!(read(r#"{"do":"answer","id":1,"yes":false}"#), Ok(Action::Answer { yes: false, .. })));
     }
 }

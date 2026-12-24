@@ -4,6 +4,7 @@
 //! its state; this computer is both the keys' maker and their checker, so
 //! nothing of them leaves it.
 
+use crate::asking::Waiting;
 use crate::s3::Server;
 use crate::store::{Bucket, Store};
 use commonty_accounts_limited::level::Level;
@@ -64,6 +65,8 @@ pub struct Shown {
     pub actions: Vec<String>,
     pub ends: u64,
     pub last_used: Option<u64>,
+    /// Replacing and deleting wait for a yes.
+    pub asks: bool,
 }
 
 /// A key just made: the one time its secret is given.
@@ -127,6 +130,8 @@ impl Local {
             keys.seen = Default::default();
         }
         *self.server.buckets.write().unwrap_or_else(|p| p.into_inner()) = next.buckets.clone();
+        // a stopped key's questions go with it
+        lock(&self.server.asks).keep_only(|id| next.keys.keys.contains_key(id));
         *state = next;
         Ok(())
     }
@@ -177,6 +182,27 @@ impl Local {
     /// A key for one bucket, or the names under `under` in it (empty: all).
     #[allow(clippy::too_many_arguments)]
     pub fn make_key(&self, name: &str, bucket: &str, under: &str, may: May, life: u64, max_bytes: u64, now: u64) -> Result<Made, String> {
+        // nobody is at an S3 program to be asked: what was chosen is done
+        self.new_key(name, bucket, under, may, Level::All, life, max_bytes, now)
+    }
+
+    /// The same, but replacing and deleting wait for the person's yes
+    /// ([`crate::asking`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn make_asking_key(&self, name: &str, bucket: &str, under: &str, may: May, life: u64, max_bytes: u64, now: u64) -> Result<Made, String> {
+        self.new_key(name, bucket, under, may, Level::Default, life, max_bytes, now)
+    }
+
+    pub fn waiting(&self, now: u64) -> Vec<Waiting> {
+        lock(&self.server.asks).waiting(now)
+    }
+
+    pub fn answer(&self, id: u64, yes: bool, now: u64) -> bool {
+        lock(&self.server.asks).answer(id, yes, now)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_key(&self, name: &str, bucket: &str, under: &str, may: May, level: Level, life: u64, max_bytes: u64, now: u64) -> Result<Made, String> {
         let mut state = lock(&self.state);
         let thing = *state.buckets.get(bucket).ok_or("no such bucket")?;
         let mut actions: Vec<String> = may.actions().iter().map(|a| a.def().id.to_string()).collect();
@@ -185,8 +211,7 @@ impl Local {
             name: name.into(),
             reach: vec![Reach { service: "bucket".into(), thing, parts: vec![format!("{under}*")] }],
             actions,
-            // nobody is at an S3 program to be asked: what was chosen is done
-            level: Level::All,
+            level,
             no_asking: false,
             made: now,
             ends: now.saturating_add(life),
@@ -246,6 +271,7 @@ impl Local {
                 actions: e.grant.actions.clone(),
                 ends: e.grant.ends,
                 last_used: used.get(id).copied(),
+                asks: e.grant.level == Level::Default,
             })
             .collect()
     }

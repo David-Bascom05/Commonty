@@ -133,6 +133,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("buckets", json!({ "action": { "do": "key", "bucket": "my-backups", "name": "x", "under": "", "may": "read" } })),
         ("buckets", json!({ "action": { "do": "replace", "id": id } })),
         ("buckets", json!({ "action": { "do": "stop", "id": id } })),
+        ("buckets", json!({ "action": { "do": "waiting" } })),
+        ("buckets", json!({ "action": { "do": "answer", "id": 1, "yes": true } })),
         ("buckets", json!({ "action": { "do": "publish", "name": "my-backups", "host": "files.example", "listing": false } })),
         ("buckets", json!({ "action": { "do": "unpublish", "name": "my-backups" } })),
         ("list_things", json!({})),

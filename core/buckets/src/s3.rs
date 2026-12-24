@@ -3,13 +3,14 @@
 
 use crate::md5::md5;
 use crate::service;
+use crate::asking::{Asks, Held};
 use crate::sigv4::{self, decode, encode, Bad, Raw};
 use crate::store::{Bucket as Thing, Expect, Failed, Object, Store};
 use crate::xml::{blocks, element, text};
 use commonty_accounts_limited::check::{check, Answer, Ask, Checker, No, Permit};
 use commonty_accounts_limited::list::{Head, KeyList, Seen};
 use commonty_accounts_limited::rules::{Maker, Now, Refused};
-use commonty_accounts_limited::services::{Bucket, Place};
+use commonty_accounts_limited::services::{Actions, Bucket, Place};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
@@ -168,6 +169,8 @@ pub struct Server {
     pub used: Mutex<BTreeMap<String, u64>>,
     pub keys: RwLock<Keys>,
     pub place: Place,
+    /// The questions of keys that ask before a step.
+    pub asks: Mutex<Asks>,
     /// Asks what the key list's head is now (the users Worker's signed word);
     /// None when it cannot be had, and then every key is refused.
     head: Box<dyn Fn() -> Option<Head> + Send + Sync>,
@@ -275,6 +278,7 @@ impl Server {
             store,
             buckets: RwLock::new(buckets),
             used: Mutex::default(),
+            asks: Mutex::default(),
             keys: RwLock::default(),
             place,
             head: Box::new(head),
@@ -405,14 +409,34 @@ impl Server {
             stored: if adds == 0 { 0 } else { self.store.stored_by(ctx.key)?.saturating_add(pending as u64) },
         };
         let ask = Ask { key: ctx.key, action, thing: *thing, part, adds, frees };
-        match check(&ctx.checker, &ask, &now).map_err(refused)? {
-            Answer::Go(permit) => {
-                lock(&self.used).insert(ctx.key.into(), ctx.time);
-                Ok(permit)
+        let permit = match check(&ctx.checker, &ask, &now).map_err(refused)? {
+            Answer::Go(permit) => permit,
+            // nobody is at an S3 program: the question waits for the person,
+            // and the program is told to come back
+            Answer::Ask(pending) => {
+                let what = || self.question(action, thing, part);
+                match lock(&self.asks).step(ctx.key, action.def().id, *thing, what, ctx.time) {
+                    Ok(()) => pending.approved(),
+                    Err(Held::Waits(why)) => return Err(Error(503, "SlowDown", why)),
+                    Err(Held::Refused) => return Err(Error(403, "AccessDenied", "You did not allow it")),
+                }
             }
-            // nobody is at an S3 client to be asked
-            Answer::Ask(_) => Err(refused(No::Refused(Refused::Level))),
-        }
+        };
+        lock(&self.used).insert(ctx.key.into(), ctx.time);
+        Ok(permit)
+    }
+
+    /// What the person is asked, naming the first file it is about.
+    fn question(&self, action: Bucket, thing: &Thing, part: &str) -> String {
+        let step = match action {
+            Bucket::Overwrite => "Replace files",
+            Bucket::Delete => "Delete files",
+            _ => action.def().label,
+        };
+        let buckets = self.buckets.read().unwrap_or_else(|p| p.into_inner());
+        let bucket = buckets.iter().find(|(_, t)| *t == thing).map_or("", |(n, _)| n.as_str());
+        let first: String = part.chars().take(120).collect();
+        format!("{step} in {bucket}, starting with {first}")
     }
 
     /// Permission to write `name`, as what writing it now would be.
