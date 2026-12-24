@@ -144,6 +144,8 @@ export const buckets = {
         asked,
         ...(view.made ? [secretCard(view.address, view.made)] : []),
         ...sections, add);
+      // shown once: never left out of sight above where the key was made
+      page.querySelector(".bucket-made")?.scrollIntoView({ block: "center" });
     };
     import("../../kit/empty.js");
     page.replaceChildren(el("c-empty", { icon: "folder", title: "Buckets" }));

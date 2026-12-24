@@ -16,7 +16,7 @@ use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::record_id;
 use commonty_buckets::local::{bucket_name_ok, Keep, Local, May, Running};
 use commonty_buckets::public::List;
-use commonty_buckets::store::{Bucket, Failed};
+use commonty_buckets::store::{Bucket, Failed, Store};
 use commonty_buckets_files::publish::{list, publish, send, withdraw, Publication};
 use commonty_buckets_files::{Files, Spaces};
 use commonty_storage::keys::seal_to;
@@ -53,6 +53,12 @@ pub struct Address {
 #[serde(tag = "do", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Action {
     List {},
+    /// The buckets Files shows as folders: none without any made here.
+    Names {},
+    /// A bucket's objects, as Files lists them.
+    Files { name: String },
+    /// One object, shown as a file of Files is.
+    Open { name: String, file: String },
     Make { name: String },
     /// Stops serving a bucket and every key for it; its files stay.
     Forget { name: String },
@@ -73,6 +79,10 @@ const LIMIT: u64 = 4 << 20;
 
 /// One sealed file an account: another account signed in here later starts
 /// with none of this one's buckets or keys.
+fn unread(_: Failed) -> String {
+    "the bucket cannot be read now: its boxes or the users service did not answer".into()
+}
+
 fn state_name(device: &Device) -> Result<String, String> {
     Ok(format!("buckets-{}.sealed", hex::encode(device.own_record()?)))
 }
@@ -158,6 +168,13 @@ pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String> {
 pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String> {
     let device = held.device();
     device.unlocked_here()?;
+    // Files asks these: they start no address and need no key
+    match &action {
+        Action::Names {} => return device.bucket_names(held, port),
+        Action::Files { name } => return device.bucket_files(held, port, name),
+        Action::Open { name, file } => return device.bucket_open(held, port, name, file),
+        _ => {}
+    }
     let (local, at) = address(held, port)?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs();
     // the one time a secret leaves: to the screen that asked for the key
@@ -178,7 +195,7 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
             let make = if asks { Local::make_asking_key } else { Local::make_key };
             made = Some(make(&local, &name, &bucket, &under, may, DEFAULT_LIFE, 10 << 30, now)?)
         }
-        Action::Waiting {} => {}
+        Action::Waiting {} | Action::Names {} | Action::Files { .. } | Action::Open { .. } => {}
         // a question already gone is what the screen then shows
         Action::Answer { id, yes } => drop(local.answer(id, yes, now)),
         Action::Replace { id } => made = Some(local.replace_key(&id, now)?),
@@ -223,8 +240,43 @@ fn address<H: Holds>(held: &H, port: u16) -> Result<(Arc<Local>, std::net::Socke
 }
 
 impl Device {
-    fn own_record(&self) -> Result<[u8; 32], String> {
+    pub(crate) fn own_record(&self) -> Result<[u8; 32], String> {
         Ok(record_id(&self.users()?.owner(), &self.account_key()?))
+    }
+
+    fn bucket_names<H: Holds>(&self, held: &H, port: u16) -> Result<Value, String> {
+        // a shared space chosen shows that space's files alone
+        if self.settings().space.is_some() || !self.dir.join(state_name(self)?).exists() {
+            return Ok(json!([]));
+        }
+        let names: Vec<String> = address(held, port)?.0.buckets().into_iter().map(|(name, _)| name).collect();
+        Ok(json!(names))
+    }
+
+    fn bucket_thing<H: Holds>(&self, held: &H, port: u16, name: &str) -> Result<Bucket, String> {
+        let (local, _) = address(held, port)?;
+        local.buckets().into_iter().find(|(n, _)| n == name).map(|(_, thing)| thing).ok_or_else(|| "no such bucket".into())
+    }
+
+    fn bucket_files<H: Holds>(&self, held: &H, port: u16, name: &str) -> Result<Value, String> {
+        let thing = self.bucket_thing(held, port, name)?;
+        let listed = Files(Own(held.clone())).list(&thing, "", "", usize::MAX).map_err(unread)?;
+        Ok(listed.into_iter().map(|(name, l)| json!({ "name": name, "size": l.size, "time": l.modified })).collect())
+    }
+
+    fn bucket_open<H: Holds>(&self, held: &H, port: u16, name: &str, file: &str) -> Result<Value, String> {
+        let thing = self.bucket_thing(held, port, name)?;
+        let store = Files(Own(held.clone()));
+        let listed = store.list(&thing, file, "", 1).map_err(unread)?;
+        let size = listed.first().filter(|(n, _)| n == file).ok_or("no such file")?.1.size;
+        // not fetched when it is too large to show
+        let view = if size > commonty_app_core::commands::VIEW_LIMIT as u64 {
+            commonty_app_core::commands::View { name: file.into(), size, text: None }
+        } else {
+            let object = store.get(&thing, file).map_err(unread)?.ok_or("no such file")?;
+            commonty_app_core::commands::view(file, &object.data)
+        };
+        serde_json::to_value(view).map_err(|e| e.to_string())
     }
 
     fn publications_name(&self) -> Result<String, String> {
@@ -327,8 +379,10 @@ impl Device {
         let device = self.with_client(|c| Ok(c.device_key()))?;
         let way = crate::signin::Speak(device.as_ref());
         let record = self.own_record()?;
-        if users.access_read(&record, &account, &way).is_err() {
-            users.access_create(&account, &way, &account, Kind::Personal)?;
+        if let Err(read) = users.access_read(&record, &account, &way) {
+            // refused as out of turn: the record is there, and why it could
+            // not be read is what to say
+            users.access_create(&account, &way, &account, Kind::Personal).map_err(|made| if made.contains("Index") { read } else { made })?;
         }
         let namespace = self.create_shared_namespace(&hex::encode(record), "files")?;
         let mut thing = [0; 32];
@@ -371,6 +425,9 @@ mod tests {
         assert!(matches!(read(public), Ok(Action::Publish { listing: false, .. })));
         assert!(matches!(read(r#"{"do":"unpublish","name":"docs"}"#), Ok(Action::Unpublish { .. })));
         assert!(matches!(read(r#"{"do":"waiting"}"#), Ok(Action::Waiting {})));
+        assert!(matches!(read(r#"{"do":"names"}"#), Ok(Action::Names {})));
+        assert!(matches!(read(r#"{"do":"files","name":"docs"}"#), Ok(Action::Files { .. })));
+        assert!(matches!(read(r#"{"do":"open","name":"docs","file":"a/b"}"#), Ok(Action::Open { .. })));
         assert!(matches!(read(r#"{"do":"answer","id":1,"yes":false}"#), Ok(Action::Answer { yes: false, .. })));
     }
 }

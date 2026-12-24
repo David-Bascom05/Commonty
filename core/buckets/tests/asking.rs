@@ -53,7 +53,7 @@ fn a_delete_waits_for_a_yes_which_holds_for_a_while() {
     assert!(said.contains("SlowDown") && said.contains("Waiting for your answer"), "{said}");
     assert!(still(&local, &key, NOW, "/docs/a"));
     let asked = local.waiting(NOW);
-    assert_eq!((asked.len(), asked[0].what.as_str()), (1, "Delete files in docs, starting with a"));
+    assert_eq!((asked.len(), asked[0].what.as_str()), (1, "Delete files in docs for 10 minutes, the first being a"));
     // the program trying again puts no second question
     assert_eq!(run(&local, &key, NOW + 1, "DELETE", "/docs/a", b"").0, 503);
     assert_eq!(local.waiting(NOW + 1).len(), 1);

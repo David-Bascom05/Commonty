@@ -436,7 +436,8 @@ impl Server {
         let buckets = self.buckets.read().unwrap_or_else(|p| p.into_inner());
         let bucket = buckets.iter().find(|(_, t)| *t == thing).map_or("", |(n, _)| n.as_str());
         let first: String = part.chars().take(120).collect();
-        format!("{step} in {bucket}, starting with {first}")
+        // a yes covers every such step in the bucket while it lasts: said so
+        format!("{step} in {bucket} for {} minutes, the first being {first}", crate::asking::YES_LASTS / 60)
     }
 
     /// Permission to write `name`, as what writing it now would be.
