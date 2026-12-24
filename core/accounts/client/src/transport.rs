@@ -98,3 +98,35 @@ mod tests {
         assert!(Http::new("http://example.org").call("GET", "/v1/info", b"").is_err());
     }
 }
+
+#[cfg(test)]
+mod no_answer {
+    use super::*;
+    use std::time::{Duration, Instant};
+    use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
+    use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+
+    // a name that is never looked up: the resolver does not come back
+    #[derive(Debug)]
+    struct Never;
+    impl Resolver for Never {
+        fn resolve(&self, _: &ureq::http::Uri, _: &ureq::config::Config, _: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
+            std::thread::sleep(Duration::from_secs(3600));
+            Err(ureq::Error::HostNotFound)
+        }
+    }
+
+    #[test]
+    fn a_name_that_never_resolves_is_given_up_on_at_the_budget() {
+        let config = ureq::Agent::config_builder().build();
+        let http = Http {
+            base: "https://users.invalid".into(),
+            agent: ureq::Agent::with_parts(config, DefaultConnector::new(), Never),
+        };
+        let users = crate::Users::new(Box::new(http), [1; 32], vec![]);
+        let began = Instant::now();
+        let said = crate::budget::within(Duration::from_millis(400), Duration::from_millis(300), || users.info()).unwrap_err();
+        assert!(said.contains("cannot be reached") && said.contains("no answer in time"), "{said}");
+        assert!(began.elapsed() < Duration::from_secs(3));
+    }
+}
