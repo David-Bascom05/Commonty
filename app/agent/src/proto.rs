@@ -166,6 +166,9 @@ pub enum Request {
     /// answer's `at`), at most `seconds`; without `since`, answers at once
     #[serde(rename = "git.wait")]
     GitWait { since: Option<u64>, seconds: u32 },
+    /// a commit's workflows once more: what did not pass, or `all`
+    #[serde(rename = "git.rerun")]
+    GitRerun { repo: String, commit: String, all: bool },
     /// one output of a run; its bytes follow the answer
     #[serde(rename = "git.runOutput")]
     GitRunOutput { repo: String, run: String, name: String },
@@ -687,7 +690,7 @@ impl Request {
         match self {
             GitAt { .. } | GitRepos | GitList { .. } | GitFetch { .. } | GitPush { .. } | GitLfsUpload { .. }
             | GitLfsDownload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitTalk { .. } | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
+            | GitTalk { .. } | GitDelete { .. } | GitRuns { .. } | GitChecks { .. } | GitWait { .. } | GitRerun { .. } | GitRunOutput { .. } | GitRunDelete { .. } | GitReleases { .. }
             | GitReleasePublish { .. } | GitReleaseDownload { .. } | GitReleaseDelete { .. } | GitCaches { .. }
             | GitCacheDelete { .. } | GitSecrets { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { .. } | GitActions { .. } | GitActionUpdates { .. } | GitActionUpdate { .. }
             | GitActionAdd { .. } | GitPackages { .. } | GitPackagePublish { .. } | GitPackageDownload { .. }
@@ -715,7 +718,7 @@ impl Request {
             | ComputersKey => false,
             GitTalk { action } => talk(action).map_or(true, |t| t.writes),
             GitPush { .. } | GitLfsUpload { .. } | GitPublic { .. } | GitPrivate { .. } | GitDescribe { .. }
-            | GitDelete { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
+            | GitDelete { .. } | GitRerun { .. } | GitRunDelete { .. } | GitReleasePublish { .. } | GitReleaseDelete { .. }
             | GitCacheDelete { .. } | GitSecretSet { .. } | GitSecretDelete { .. } | GitOnFailure { choice: Some(_), .. } | GitActionUpdate { .. } | GitActionAdd { .. } | GitPackagePublish { .. }
             | GitPackageDelete { .. } | FilesPut { .. } | FilesDelete { .. } | MailSend { .. }
             | PhotosImport { .. } | PhotosAlbumAdd { .. } | PhotosAlbumRemove { .. } | PhotosTrash { .. }
@@ -742,6 +745,7 @@ impl Request {
             GitRuns { .. } => "git.runs",
             GitChecks { .. } => "git.checks",
             GitWait { .. } => "git.wait",
+            GitRerun { .. } => "git.rerun",
             GitRunOutput { .. } => "git.runOutput",
             GitRunDelete { .. } => "git.runDelete",
             GitReleases { .. } => "git.releases",
@@ -862,7 +866,7 @@ impl Request {
                 }
                 Ok(())
             }
-            GitChecks { repo: r, commit } => {
+            GitChecks { repo: r, commit } | GitRerun { repo: r, commit, .. } => {
                 repo(r)?;
                 if !hex(commit, 40) {
                     return Err("a commit is 40 hex digits".into());

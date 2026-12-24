@@ -16,5 +16,9 @@ pub fn site() -> String {
 /// device is in: it holds nothing in memory past it
 pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     let sitting = device.this_sitting();
-    Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands())
+    let mut l = Local::new(dir, username).with_site(&site()).within(move || sitting.as_ref()?.stands());
+    // the names counter's key: pull requests are read with it, by the CI
+    // pass too (pulls.rs)
+    l.names_key = crate::signin::Config::from_fleet().names_key;
+    l
 }

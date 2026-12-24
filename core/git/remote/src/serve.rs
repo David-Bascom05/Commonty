@@ -182,6 +182,12 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
                 .collect();
             Ok(Reply::Json(json!({ "checks": mine, "required": counted })))
         }),
+        Request::GitRerun { repo, commit, all } => run(with, |c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            Ok(Reply::Json(crate::queue::again(c, local, &repo, &commit, all)?))
+        }),
         Request::GitRuns { repo } => run(with, |c| {
             if let Err(e) = c.sync() {
                 eprintln!("git: not synced first: {e}");
