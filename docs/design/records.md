@@ -145,6 +145,29 @@ them. A removal names the log, the last batch that counts and its hash.
 - A device that does not understand an access link stops writing that store
   until it is updated: an unknown kind of removal must never be ignored.
 
+**When the first box is gone for good** (not built). The control plane names a
+new first box; the others then go on. It takes:
+
+- **One name at a time.** The control plane keeps, for each store, a number (the
+  *term*) and the first box of that term, and moves both in one compare-and-swap.
+  It is not trusted, so its word alone changes nothing: a listed device that may
+  change who may write signs a link "term `t`: the first box is `Y`", after the
+  last link it holds, and puts it on `Y`. A person starts this; a box that is
+  only away never causes it.
+- **The higher term wins.** Links are named by term as well as number. From the
+  number where a term begins, its links count and any of a lower term do not, so
+  a device that had not heard and added to the old first box cannot split the
+  list. It reads the move at its next sync and does its change again.
+- **What was only on the lost box is gone.** Before the move, `Y` is given every
+  link any remaining box holds. A log admitted only by a lost link joins again,
+  as a restored copy does, and loses nothing. A *removal* only there must be made
+  again, so the screen that moves the first box shows who may write and asks.
+- **Older apps** meet a kind of link they do not know and stop writing.
+- **Tests first:** the control plane giving two devices two different names; the
+  old first box coming back; a removal on it racing the move.
+
+Terms have to be in the link names before a release writes any.
+
 ### Checkpoints and clean-up
 
 A checkpoint is the folded state at a **frontier** (the last batch of each log
