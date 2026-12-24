@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Git: a mock to judge</title>
+<style>
+:root{--navy:#16304F;--green:#1D5C42;--danger:#B3401F;--ground:#EEF1F6;--card:#fff;--line:#D9DEE7;--soft:#5A6B82;--git:#E4512F;--s1:#2a78d6;--s2:#eb6834;--s3:#1baa6e;--dim:#E4E8EF}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--ground);color:var(--navy)}
+a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}
+header{display:flex;gap:10px;align-items:center;padding:10px 16px;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap;position:sticky;top:0;z-index:5}
+.mark{width:28px;height:28px;border-radius:8px;background:var(--git);display:flex;align-items:center;justify-content:center}
+.mark i{width:19px;height:19px;background:#fff;-webkit-mask:url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PG1hc2sgaWQ9ImMiPjxyZWN0IHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgZmlsbD0iI2ZmZiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEyIDEyKSBzY2FsZSgxLjEyKSB0cmFuc2xhdGUoLTEyIC0xMikiPjxwYXRoIGQ9Ik05LjIgOC4ydjcuNk05LjIgOC4ybDUuNiA1LjYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzAwMCIgc3Ryb2tlLXdpZHRoPSIyLjEiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjxnIGZpbGw9IiMwMDAiPjxjaXJjbGUgY3g9IjkuMiIgY3k9IjguMiIgcj0iMi4xIi8+PGNpcmNsZSBjeD0iOS4yIiBjeT0iMTUuOCIgcj0iMi4xIi8+PGNpcmNsZSBjeD0iMTQuOCIgY3k9IjEzLjgiIHI9IjIuMSIvPjwvZz48L2c+PC9tYXNrPjxyZWN0IHg9IjMuOCIgeT0iMy44IiB3aWR0aD0iMTYuNCIgaGVpZ2h0PSIxNi40IiByeD0iMy40IiB0cmFuc2Zvcm09InJvdGF0ZSg0NSAxMiAxMikiIGZpbGw9IiMwMDAiIG1hc2s9InVybCgjYykiLz48L3N2Zz4=') center/contain no-repeat;mask:url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PG1hc2sgaWQ9ImMiPjxyZWN0IHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgZmlsbD0iI2ZmZiIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDEyIDEyKSBzY2FsZSgxLjEyKSB0cmFuc2xhdGUoLTEyIC0xMikiPjxwYXRoIGQ9Ik05LjIgOC4ydjcuNk05LjIgOC4ybDUuNiA1LjYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzAwMCIgc3Ryb2tlLXdpZHRoPSIyLjEiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIvPjxnIGZpbGw9IiMwMDAiPjxjaXJjbGUgY3g9IjkuMiIgY3k9IjguMiIgcj0iMi4xIi8+PGNpcmNsZSBjeD0iOS4yIiBjeT0iMTUuOCIgcj0iMi4xIi8+PGNpcmNsZSBjeD0iMTQuOCIgY3k9IjEzLjgiIHI9IjIuMSIvPjwvZz48L2c+PC9tYXNrPjxyZWN0IHg9IjMuOCIgeT0iMy44IiB3aWR0aD0iMTYuNCIgaGVpZ2h0PSIxNi40IiByeD0iMy40IiB0cmFuc2Zvcm09InJvdGF0ZSg0NSAxMiAxMikiIGZpbGw9IiMwMDAiIG1hc2s9InVybCgjYykiLz48L3N2Zz4=') center/contain no-repeat}
+header nav{display:flex;gap:2px;flex-wrap:wrap}header nav a{padding:6px 10px;border-radius:8px}header nav a.on{background:var(--dim);font-weight:600}
+button,.btn{font:inherit;color:var(--navy);background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer;display:inline-block}
+button.primary{background:var(--green);border-color:var(--green);color:#fff}button.danger{color:var(--danger)}button:disabled{opacity:.45;cursor:default}
+input,select,textarea{font:inherit;color:var(--navy);border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:#fff;max-width:100%}
+.grow{flex:1}.soft{color:var(--soft)}.small{font-size:12px}.mono{font-family:ui-monospace,monospace}
+main{max-width:1080px;margin:0 auto;padding:18px 16px 60px}
+.head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.head h1{font-size:20px;margin:0}
+.badge{font-size:11px;border:1px solid var(--line);border-radius:99px;padding:1px 8px;color:var(--soft)}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:16px;overflow-x:auto}
+.tabs a{padding:8px 12px;border-bottom:2px solid transparent;white-space:nowrap}.tabs a.on{border-color:var(--git);font-weight:600}
+.n{background:var(--dim);border-radius:99px;padding:0 7px;font-size:12px;margin-left:4px}
+.path{margin:0 0 10px;color:var(--soft)}.path a{color:var(--navy)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.rows>div{display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line);flex-wrap:wrap}.rows>div:first-child{border-top:0}
+.counters{display:flex;gap:18px;flex-wrap:wrap;margin-bottom:12px}.counters b{font-size:16px}
+.settings{display:grid;grid-template-columns:200px 1fr;gap:20px}@media(max-width:700px){.settings{grid-template-columns:minmax(0,1fr);gap:10px}.side{display:flex;overflow-x:auto;white-space:nowrap}header{position:static}header nav{order:9;width:100%;flex-wrap:nowrap;overflow-x:auto}}
+.side a{display:block;padding:7px 10px;border-radius:8px}.side a.on{background:#fff;font-weight:600;border:1px solid var(--line)}.side a.bad{color:var(--danger)}
+.page{background:#fff;border:1px solid var(--line);border-radius:12px;padding:4px 22px 16px}
+.page h2{font-size:18px;margin:16px 0 2px}.page h3{font-size:14px;margin:20px 0 2px}
+.set{display:flex;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.set>div:first-child{flex:1;min-width:200px}.set small{display:block;color:var(--soft)}
+.saved{color:var(--green);font-size:12px;min-width:52px;visibility:hidden}.saved.on{visibility:visible}
+.sw{width:38px;height:22px;border-radius:99px;background:#C3CAD6;border:0;padding:0;position:relative}.sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:99px;background:#fff}
+.sw[aria-checked=true]{background:var(--green)}.sw[aria-checked=true]::after{left:19px}
+.stats{display:flex;gap:12px;flex-wrap:wrap}.stat{flex:1;min-width:130px}.stat b{display:block;font-size:24px}
+svg{display:block;width:100%;height:auto;overflow:visible}svg text{fill:var(--soft);font-size:11px}
+.grid-wrap{overflow-x:auto}.cg{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,11px);grid-auto-columns:11px;gap:3px;width:max-content}.cg i{border-radius:2px;background:var(--dim)}
+.l1{background:#cde2fb!important}.l2{background:#86b6ef!important}.l3{background:#3987e5!important}.l4{background:#104281!important}
+.two{display:grid;grid-template-columns:240px 1fr;gap:18px}@media(max-width:700px){.two{grid-template-columns:1fr}}
+.avatar{width:96px;height:96px;border-radius:99px;background:var(--green);color:#fff;font-size:42px;display:flex;align-items:center;justify-content:center}
+.lang{display:flex;height:10px;gap:2px;border-radius:99px;overflow:hidden}.dot{display:inline-block;width:9px;height:9px;border-radius:99px;margin-right:5px}
+.jump{position:fixed;inset:0;background:rgba(22,48,79,.35);display:none;z-index:9}.jump.on{display:block}.jump>div{max-width:520px;margin:12vh auto;background:#fff;border-radius:12px;padding:12px}.jump input{width:100%}
+#tip{position:fixed;pointer-events:none;background:var(--navy);color:#fff;border-radius:6px;padding:3px 8px;font-size:12px;display:none;z-index:8}
+.note{background:#FFF6E0;border:1px solid #EBD9A8;border-radius:8px;padding:6px 10px;font-size:12px;margin-bottom:12px}
+</style>
+<header>
+<button id="back" title="Where you came from" disabled>← Back</button>
+<a class="mark" href="#/" aria-label="Git"><i></i></a>
+<nav id="global"></nav><span class="grow"></span>
+<button id="jumpb">Search or jump… <span class="soft small mono">Ctrl K</span></button>
+</header>
+<main id="main"></main>
+<div class="jump" id="jump"><div><input id="q" placeholder="A repository, file or page"><div class="rows" id="hits"></div></div></div>
+<div id="tip"></div>
+<script>
+"use strict";
+const $=(s)=>document.querySelector(s), main=$("#main");
+const R="ann/garden";
+const link=(h,t,c="")=>`<a class="${c}" href="#${h}">${t}</a>`;
+const rows=(a)=>`<div class="rows">${a.map((r)=>`<div>${r}</div>`).join("")}</div>`;
+const card=(x)=>`<div class="card">${x}</div>`;
+// made-up numbers, the same on every draw
+const rnd=(i,m)=>Math.abs(Math.sin(i*97.13)*10000|0)%m;
+const weeks=Array.from({length:26},(_,i)=>8+rnd(i,40));
+
+function bars(vals,label,{neg}={}){
+  const W=640,H=neg?170:120,top=Math.max(...vals,...(neg||[])),mid=neg?H/2:H-16,k=(mid-8)/top,w=W/vals.length;
+  const bar=(v,i,y,h,c,up)=>h<1?"":`<path d="M${i*w+2} ${up?mid:mid+2}v${up?-(h-4):h-4}q0 ${up?-4:4} 4 ${up?-4:4}h${w-12}q4 0 4 ${up?4:-4}v${up?h-4:-(h-4)}z" fill="${c}" data-tip="${label}, week ${i+1}: ${v}"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label} by week">
+    ${vals.map((v,i)=>bar(v,i,0,v*k,"var(--s1)",true)).join("")}${neg?neg.map((v,i)=>bar("−"+v,i,0,v*k,"var(--s2)",false)).join(""):""}
+    <line x1="0" x2="${W}" y1="${mid+1}" y2="${mid+1}" stroke="var(--line)"/>
+    <text x="0" y="${H-2}">26 weeks ago</text><text x="${W}" y="${H-2}" text-anchor="end">this week</text><text x="0" y="8">${top}</text></svg>`;
+}
+
+const tabs=[["code","Code",""],["issues","Issues",4],["pulls","Pull requests",2],["actions","Actions",""],["releases","Releases",6],["packages","Packages",1],["insights","Insights",""],["settings","Settings",""]];
+function repo(tab,body,path=[]){
+  const crumbs=path.length?`<nav class="path">${[link(`/${R}`,"garden"),...path].join(" / ")}</nav>`:"";
+  return `<div class="head"><h1>${link("/ann","ann")} / ${link("/"+R,"garden")}</h1><span class="badge">Public</span><span class="grow"></span>
+  <button disabled title="Stars come from the public-side work">☆ Star <span class="n">12</span></button><select aria-label="Watch"><option>Watching: all</option><option>Participating</option><option>Ignore</option></select><button>Fork</button></div>
+  <nav class="tabs">${tabs.map(([k,l,n])=>link(k==="code"?"/"+R:`/${R}/${k}`,l+(n?`<span class="n">${n}</span>`:""),k===tab?"on":"")).join("")}</nav>${crumbs}${body}`;
+}
+
+const files=[["docs/","Write the watering guide","2 days ago"],["src/","Water only dry beds","5 hours ago"],["README.md","Say what it needs","3 weeks ago"]];
+const code=()=>repo("code",`<div class="counters">${[[`${R}/commits`,"1,204","commits"],[`${R}/branches`,"7","branches"],[`${R}/releases`,"9","tags"],[`${R}/releases`,"6","releases"],[`${R}/insights`,"3","contributors"]].map(([h,n,l])=>link("/"+h,`<b>${n}</b> ${l}`)).join("")}<span class="grow"></span><span class="soft">Last activity 5 hours ago</span></div>
+ ${card(rows(files.map(([f,m,w])=>`${link(`/${R}/blob`,f,"mono")}<span class="grow"></span>${link(`/${R}/commit`,m,"soft")}<span class="soft small">${w}</span>`)))}
+ <div class="lang" title="Languages"><span style="width:71%;background:var(--s1)"></span><span style="width:19%;background:var(--s2)"></span><span style="width:10%;background:var(--s3)"></span></div>
+ <p class="small"><span class="dot" style="background:var(--s1)"></span>Rust 71% &nbsp; <span class="dot" style="background:var(--s2)"></span>JavaScript 19% &nbsp; <span class="dot" style="background:var(--s3)"></span>Nix 10%</p>`);
+
+const PAGES={
+ "":()=>`<div class="head"><h1>Your repositories</h1><span class="grow"></span><input placeholder="Find a repository"><button class="primary">New</button></div>${card(rows(["garden","shed","seed-list"].map((n,i)=>`${link("/"+R,"<b>"+n+"</b>")}<span class="badge">${i?"Private":"Public"}</span><span class="grow"></span><span class="soft small">updated ${i+1} days ago</span>`)))}`,
+ "ann":()=>profile("repos"), "ann/stars":()=>profile("stars"),
+ [R]:code,
+ [R+"/blob"]:()=>repo("code",`<div class="head"><span class="grow"></span>${link(`/${R}/commits`,"History","btn")}</div>${card('<pre class="mono">fn water(bed: &Bed) -> bool {\n    bed.moisture < 30\n}</pre>')}`,["src","water.rs"]),
+ [R+"/commits"]:()=>repo("code",card(rows(["Water only dry beds","Write the watering guide","Say what it needs"].map((m,i)=>`${link(`/${R}/commit`,m)}<span class="grow"></span><span class="mono small soft">a1f${i}c9e</span>`))),["Commits"]),
+ [R+"/commit"]:()=>repo("code",card(`<h3>Water only dry beds</h3><p class="soft">${link("/ann","ann")} · 5 hours ago · <span class="mono">a1f0c9e</span></p>${rows([`Pull request ${link(`/${R}/pull`,"#12 Water only dry beds")}`,`Run ${link(`/${R}/run`,"test: passed")}`,`Changed ${link(`/${R}/blob`,"src/water.rs","mono")}<span class="grow"></span><span class="small">+14 −3</span>`])}`),[link(`/${R}/commits`,"Commits"),"a1f0c9e"]),
+ [R+"/branches"]:()=>repo("code",card(rows([["main","default"],["dry-beds",""]].map(([b,d])=>`<span class="mono">${b}</span><span class="badge">${d||"2 ahead"}</span><span class="grow"></span>${d?"":link(`/${R}/pull`,"Open pull request","btn")}`))),["Branches"]),
+ [R+"/issues"]:()=>repo("issues",card(rows(["Beds by the wall stay dry","Add a rain sensor","Guide: winter","Sensor reads 0"].map((t,i)=>`${link(`/${R}/issues`,t)}<span class="grow"></span><span class="soft small">#${11-i}</span>`)))),
+ [R+"/pulls"]:()=>repo("pulls",card(rows([`${link(`/${R}/pull`,"Water only dry beds")}<span class="grow"></span><span class="soft small">#12</span>`,`${link(`/${R}/pull`,"Rain sensor")}<span class="grow"></span><span class="soft small">#13</span>`]))),
+ [R+"/pull"]:()=>repo("pulls",card(`<h3>Water only dry beds <span class="soft">#12</span></h3>${rows([`Commit ${link(`/${R}/commit`,"a1f0c9e","mono")}`,`Check ${link(`/${R}/run`,"test: passed")}`])}`),[link(`/${R}/pulls`,"Pull requests"),"#12"]),
+ [R+"/actions"]:()=>repo("actions",card(rows([`${link(`/${R}/run`,"test on main")}<span class="badge">passed</span><span class="grow"></span><span class="soft small">2 min</span>`]))),
+ [R+"/run"]:()=>repo("actions",card(rows([`Commit ${link(`/${R}/commit`,"a1f0c9e Water only dry beds")}`,`Workflow ${link(`/${R}/blob`,".commonty/workflows/test.yml","mono")}`,`Job <b>test</b><span class="badge">passed</span><span class="grow"></span><button>Run again</button>`])),[link(`/${R}/actions`,"Actions"),"test on main"]),
+ [R+"/releases"]:()=>repo("releases",card(rows([`${link(`/${R}/release`,"<b>v1.2</b>")}<span class="grow"></span><span class="soft small">3 weeks ago</span>`]))),
+ [R+"/release"]:()=>repo("releases",card(`<h3>v1.2</h3>${rows([`Tag ${link(`/${R}`,"v1.2","mono")}`,`Commit ${link(`/${R}/commit`,"a1f0c9e","mono")}`,"garden-1.2.tar.gz<span class='grow'></span>1.4 MB"])}`),[link(`/${R}/releases`,"Releases"),"v1.2"]),
+ [R+"/packages"]:()=>repo("packages",card(rows(["<b>garden-core</b><span class='badge'>cargo</span><span class='grow'></span>1.2.0"]))),
+ [R+"/insights"]:()=>repo("insights",`<div class="stats">${[["1,204","commits"],["3","contributors"],["+48,210","lines added"],["−19,377","lines removed"]].map(([n,l])=>card(`<b>${n}</b><span class="soft">${l}</span>`).replace('class="card"','class="card stat"')).join("")}</div>
+  ${card(`<b>Commits</b>${bars(weeks,"Commits")}`)}${card(`<b>Lines added and removed</b> <span class="small"><span class="dot" style="background:var(--s1)"></span>added <span class="dot" style="background:var(--s2)"></span>removed</span>${bars(weeks.map((v)=>v*31),"Lines",{neg:weeks.map((v,i)=>rnd(i+40,900))})}`)}
+  ${card(`<b>Contributors</b>${rows([["ann",900],["bo",251],["cy",53]].map(([w,n])=>`${link("/ann",w)}<span class="grow"></span>${n} commits`))}`)}
+  ${card(`<b>Pull requests and issues, last 26 weeks</b>${rows(["Pull requests<span class='grow'></span>31 opened · 29 closed","Issues<span class='grow'></span>18 opened · 14 closed"])}`)}<p class="small soft">Counted on this device from what it has. Nobody's views or visits are tracked.</p>`),
+ "notifications":()=>`<div class="head"><h1>Notifications</h1><span class="grow"></span><button>Mark all as read</button></div>${card(rows([`${link(`/${R}/pull`,"<b>bo</b> reviewed Water only dry beds")}<span class="grow"></span><span class="soft small">ann/garden · 1 h</span>`,`${link(`/${R}/issues`,"<b>cy</b> mentioned you in Sensor reads 0")}<span class="grow"></span><span class="soft small">ann/garden · 1 d</span>`]))}`,
+};
+
+function profile(tab){
+  const cells=Array.from({length:371},(_,i)=>{const v=rnd(i,9);return `<i class="${v<4?"":"l"+Math.min(4,v-3)}" data-tip="${v<4?"No":v-3} contributions"></i>`;}).join("");
+  return `<div class="two"><div><div class="avatar">a</div><h1>ann</h1><p class="soft">Gardens, and code that waters them.</p><p><b>3</b> public repositories</p>${link("/settings/profile","Edit profile","btn")}</div><div>
+  <nav class="tabs">${link("/ann","Overview",tab==="repos"?"on":"")}${link("/ann/stars","Starred",tab==="stars"?"on":"")}</nav>
+  ${tab==="stars"?card('<p class="soft">Room for the repositories you starred. Built by the public-side work.</p>'):`
+  <h3>Pinned</h3><div class="stats">${["garden","shed"].map((n)=>`<div class="card stat">${link("/"+R,"<b style='font-size:15px'>"+n+"</b>")}<span class="soft small">Rust</span></div>`).join("")}</div>
+  ${card(`<b>612 contributions in the last year</b><div class="grid-wrap"><div class="cg">${cells}</div></div><p class="small soft">Private work is counted only for people who may see it. <label><input type="checkbox"> Show others the bare numbers of private work</label></p>`)}
+  ${card(`<b>December 2026</b>${rows([`41 commits in ${link("/"+R,R)}`,`3 pull requests opened in ${link("/"+R,R)}`,"1 repository created"])}`)}`}</div></div>`;
+}
+
+// ---- settings: one calm page a section, each change saved where it is
+const sw=(on)=>`<button class="sw" role="switch" aria-checked="${on}"></button>`;
+const sel=(...o)=>`<select>${o.map((x)=>`<option>${x}</option>`).join("")}</select>`;
+const txt=(v,ph="")=>`<input value="${v}" placeholder="${ph}">`;
+const set=(t,d,c)=>`<div class="set"><div><b>${t}</b>${d?`<small>${d}</small>`:""}</div><span class="saved">✓ Saved</span>${c}</div>`;
+const who=(d)=>sel(...["Off","People of the repository","Any Commonty member","Anyone, also without an account"].sort((a,b)=>(b===d)-(a===d)));
+const SETTINGS={
+ general:["General",()=>set("Name","",txt("garden")+"<button>Rename</button>")+set("Description","",txt("Waters the beds that need it"))+set("Topics","",txt("garden, sensors"))+set("Default branch","",sel("main","dry-beds"))
+   +"<h3>Features</h3>"+["Issues","Pull requests","Actions","Releases","Packages"].map((f)=>set(f,"",sw(true))).join("")
+   +"<h3>Merging</h3>"+set("Merge commit","",sw(true))+set("Squash","",sw(true))+set("Rebase","",sw(false))+set("Auto-merge","Merge once the rules are met",sw(false))+set("Delete the branch after merging","",sw(true))],
+ access:["Access",()=>set("Who can see it","Public: anyone can read it","<button>Make private</button>")+"<h3>People and teams</h3>"+set("ann","Owner",sel("Admin"))+set("bo","",sel("Write","Read","Triage","Maintain","Admin"))+set("Build team","2 people",sel("Triage","Read","Write","Maintain","Admin"))+set("Add someone","",txt("","A username or team")+"<button class='primary'>Add</button>")],
+ who:["Who can take part",()=>"<p class='soft'>Who, besides you, may do each of these.</p>"+[["Open issues",""],["Comment on issues",""],["Open pull requests",""],["Review pull requests",""],["Comment on reviews",""]].map(([t])=>set(t,"",who("Any Commonty member"))).join("")+"<h3>Blocked</h3>"+set("Nobody is blocked","",txt("","A username")+"<button>Block</button>")],
+ rules:["Branch and tag rules",()=>set("main","Require a pull request · 1 approval · checks: test","<button>Edit</button>")+set("v*","Tags: only admins create, nobody moves or deletes","<button>Edit</button>")+"<button style='margin:8px 0'>New rule</button><h3>The rule for main</h3>"+set("Require a pull request","",sw(true))+set("Required approvals","",sel("1","0","2","3"))+set("Required checks","",txt("test"))+set("Who may push","",sel("Nobody directly","Maintain and admin","Write and above"))+set("Block force pushes","",sw(true))+set("Merge queue","Test each pull request on top of the ones ahead",sw(false))],
+ actions:["Actions",()=>set("Run workflows","",sw(true))+set("Which actions","",sel("Only pinned ones","Pinned and Commonty core","None but this repository's"))+set("Where jobs run","",sel("My machines only","My machines, then others for public jobs"))+set("Most jobs at once","",sel("No limit","2","4","8"))+set("Longest a job may run","",sel("6 hours","1 hour","30 minutes"))+set("When a run fails","",sel("Tell me","Do nothing"))+"<h3>Environments</h3>"+set("release","From main only · waits for your approval","<button>Edit</button>")+"<h3>Kept by runs</h3>"+set("Caches","3 caches, 240 MB","<button class='danger'>Delete all</button>")],
+ secrets:["Secrets and variables",()=>"<p class='soft'>A secret is never shown again. A variable is plain and anyone with access reads it.</p><h3>Secrets</h3>"+set("DEPLOY_TOKEN","main only","<button>Replace</button><button class='danger'>Delete</button>")+set("New secret","",txt("","NAME")+txt("","Value")+"<button class='primary'>Add</button>")+"<h3>Variables</h3>"+set("BEDS","12",txt("12"))+set("New variable","",txt("","NAME")+txt("","Value")+"<button>Add</button>")],
+ keys:["Deploy keys",()=>"<p class='soft'>A key for this repository only.</p>"+set("Build server","Read · never used · ends 23 Jan 2027","<button>Replace</button><button class='danger'>Revoke</button>")+set("New deploy key","",txt("","Name")+"<button class='primary'>Add</button>")],
+ webhooks:["Webhooks",()=>"<p class='soft'>Tell a server of yours when something happens. Sent by your devices and boxes, signed.</p>"+set("https://ci.example.org/hook","Pushes · last sent 1 h ago, taken","<button>Edit</button>")+set("New webhook","",txt("","https://…")+"<button class='primary'>Add</button>")],
+ notifications:["Notifications",()=>set("Watching","What you hear of from this repository",sel("All activity","Participating and mentions","Ignore","Releases only"))+set("Pop-ups on this device","",sw(true))+set("Email","",sw(false))],
+ security:["Security",()=>set("Scan pushes for secrets","Refuse a push that holds a key or password",sw(true))+set("Signed commits","Set as a rule, under Branch and tag rules",link(`/${R}/settings/rules`,"Open","btn"))],
+ danger:["Danger zone",()=>set("Archive","Read only, until you undo it","<button class='danger'>Archive</button>")+set("Transfer","Give it to another member, who accepts","<button class='danger'>Transfer</button>")+set("Delete","It leaves the list; type ann/garden to confirm",txt("","ann/garden")+"<button class='danger' disabled>Delete</button>")],
+};
+const ACCOUNT={
+ profile:["Public profile",()=>set("Picture","","<button>Choose</button>")+set("Bio","",txt("Gardens, and code that waters them."))+set("Pinned repositories","garden, shed","<button>Choose</button>")+set("Show the bare numbers of private work","",sw(false))],
+ keys:["Keys",()=>"<p class='soft'>For programs on this computer. They work while Commonty is unlocked.</p>"+set("Build server","garden, shed · Read and write · last used today · ends 13 Jan 2027","<button>Replace</button><button class='danger'>Revoke</button>")+set("New key","Repositories, rights and an end date",`<button class='primary'>Make key</button>`)],
+ notifications:["Notifications",()=>set("In the app","",sw(true))+set("Pop-ups on phone and desktop","",sw(true))+set("Email","",sw(false))+set("Watch new repositories of mine","",sw(true))],
+ security:["Security log",()=>set("Today 14:02","Key Build server read garden","")+set("Yesterday","Key Editor made, on this computer","")],
+};
+function settings(all,base,key){
+  const [title,body]=all[key]??Object.values(all)[0];
+  return `<div class="settings"><nav class="side">${Object.entries(all).map(([k,[t]])=>link(`${base}/${k}`,t,(k===key?"on ":"")+(k==="danger"?"bad":""))).join("")}</nav><div class="page"><h2>${title}</h2>${body()}</div></div>`;
+}
+
+// ---- the frame: Back goes where one came from, with the scroll place
+let stack=[], here=null;
+const places=new Map();
+function draw(){
+  const at=location.hash.slice(2);
+  const goingBack=stack.length&&stack[stack.length-1]===at;
+  if(here!==null) places.set(here,scrollY);
+  if(goingBack) stack.pop(); else if(here!==null) stack.push(here);
+  here=at;
+  let m;
+  if((m=at.match(new RegExp(`^${R}/settings/?(\\w*)$`)))) main.innerHTML=repo("settings",settings(SETTINGS,`/${R}/settings`,m[1]||"general"));
+  else if((m=at.match(/^settings\/?(\w*)$/))) main.innerHTML=`<div class="head"><h1>Git settings</h1></div>`+settings(ACCOUNT,"/settings",m[1]||"profile");
+  else main.innerHTML=(PAGES[at]??PAGES[""])();
+  $("#global").innerHTML=[["/","Repositories",at===""],["/ann","Profile",at.startsWith("ann")&&!at.includes("garden")],["/notifications",'Notifications<span class="n">2</span>',at==="notifications"],["/settings/keys","Keys",at==="settings/keys"],["/settings/profile","Settings",at.startsWith("settings")&&at!=="settings/keys"]].map(([h,t,on])=>link(h,t,on?"on":"")).join("");
+  $("#back").disabled=!stack.length;
+  scrollTo(0,goingBack?places.get(at)??0:0);
+}
+addEventListener("hashchange",draw);
+$("#back").onclick=()=>{ if(stack.length) location.hash="#/"+stack[stack.length-1]; };
+main.addEventListener("click",(e)=>{
+  const s=e.target.closest(".sw"); if(s) s.setAttribute("aria-checked",String(s.getAttribute("aria-checked")!=="true"));
+  if(s) flash(s);
+});
+main.addEventListener("change",(e)=>flash(e.target));
+function flash(el){const m=el.closest(".set")?.querySelector(".saved"); if(!m)return; m.classList.add("on"); setTimeout(()=>m.classList.remove("on"),1600);}
+const all=[["/"+R,R],["/"+R+"/blob","src/water.rs"],["/"+R+"/insights","Insights"],["/"+R+"/settings/rules","Branch and tag rules"],["/"+R+"/settings/who","Who can take part"],["/settings/keys","Keys"],["/notifications","Notifications"],["/ann","Your profile"]];
+function hits(){const q=$("#q").value.toLowerCase(); $("#hits").innerHTML=all.filter((a)=>a[1].toLowerCase().includes(q)).map(([h,t])=>`<div>${link(h,t)}</div>`).join("");}
+const jump=(on)=>{$("#jump").classList.toggle("on",on); if(on){$("#q").value="";hits();$("#q").focus();}};
+$("#jumpb").onclick=()=>jump(true);
+$("#jump").onclick=(e)=>{if(e.target.id==="jump"||e.target.closest("a"))jump(false);};
+$("#q").oninput=hits;
+$("#q").onkeydown=(e)=>{if(e.key==="Enter"){$("#hits a")?.click();}};
+addEventListener("keydown",(e)=>{if((e.ctrlKey||e.metaKey)&&e.key==="k"){e.preventDefault();jump(true);} if(e.key==="Escape")jump(false);});
+addEventListener("pointermove",(e)=>{const t=e.target.getAttribute?.("data-tip"),tip=$("#tip"); tip.style.display=t?"block":"none"; if(t){tip.textContent=t; tip.style.left=Math.min(e.clientX+12,innerWidth-190)+"px"; tip.style.top=e.clientY+12+"px";}});
+if(!location.hash) history.replaceState(null,"","#/");
+draw();
+</script>
+</html>
