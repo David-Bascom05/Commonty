@@ -85,6 +85,12 @@ fn status_reports_missing_pieces_ratio_and_history() {
     );
     assert_eq!(s["missing_pieces"], 7);
     assert_eq!(s["unplaceable_pieces"], 2);
+    // behind, and why
+    let slow = Report { behind: 40, relay_only: vec!["box2".into()], ..Report::default() };
+    assert!(commonty_storage_net::service::describe(&slow).ends_with("behind: 40 piece(s) of boxes gone not rebuilt yet: only the relay reaches box2, a few pieces a day"));
+    let s = status(&cfg(), raw.clone(), &[owner], Some(round_json(t0, &slow)), t0);
+    assert_eq!(s["behind_pieces"], 40);
+    assert!(s["alerts"].as_array().unwrap().iter().any(|a| a.as_str().unwrap().contains("only the relay reaches box2")));
     let s = status(&cfg(), raw.clone(), &[owner], None, t0);
     assert!(s["alerts"]
         .as_array()

@@ -35,6 +35,7 @@ let
     "disks/data-disks-2" = "shutdown within 60 s";
     "disks/data-disks-3" = "shutdown within 60 s";
     "disks/dead-disk" = "shutdown within 60 s";
+    "disks/disk-back" = "shutdown within 60 s";
     "storage/disks" = "shutdown within 60 s";
     # security tests whose proof is who is refused, or what stays sealed or
     # isolated: run against the code exactly as it ships
@@ -125,7 +126,12 @@ let
         defaults.hardware.cpu.intel.updateMicrocode = pkgs.lib.mkForce false;
         defaults.documentation.enable = pkgs.lib.mkDefault false;
         testScript =
-          "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
+          "nix = ${
+            builtins.toJSON (
+              # whether these machines have home-loss protection: "yes" or ""
+              { protects = if protects then "yes" else ""; } // (config.passthru.scriptEnv or { }) // env
+            )
+          }\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
           + builtins.readFile ./${area}/${script}.py;
         # a VM's QEMU network reaches nothing outside (a container, a box as
@@ -352,6 +358,12 @@ in
     else
       pkgs.writeText "fleet-keys" (builtins.concatStringsSep "\n" releases);
 
+  # a box says when it runs on its battery (os/base/alerts)
+  power-report = pkgs.runCommand "power-report" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    bash ${./alerts/power.sh} ${../os/base/alerts/report.sh}
+    touch $out
+  '';
+
   # what the box report says of the boxes storing with it: "ONE COPY ONLY"
   # only for a list that was read (commonty-storage-box peers checks each
   # entry), and a list that cannot be fetched as its own matter
@@ -457,6 +469,10 @@ in
     shellcheck --shell=bash ${./test-account/live.sh} ${./fixtures/test-library/make.sh}
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/enrol.sh} > unlock-enrol.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-enrol.sh
+    cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/pool-key.sh} > unlock-pool-key.sh
+    shellcheck --shell=bash -e SC2154,SC2153 unlock-pool-key.sh
+    shellcheck --shell=bash ${../os/base/disks/back.sh}
+    ${pkgs.python3}/bin/python3 ${./disks/back.py} ${../os/base/disks/back.sh}
     shellcheck --shell=bash ${../workers/site/deploy.sh}
     shellcheck --shell=bash ${../app/sign-sums.sh}
     shellcheck --shell=bash ${./ci/queue.sh}
@@ -573,6 +589,37 @@ in
       (builtins.head (builtins.filter (c: c.adapter == "SealedMail") placed.commonty.control.contracts)).mode
       == "Replicated";
     pkgs.writeText "mail-config" "ok";
+
+  # a box serves public buckets only once its facts name sites; it then reads
+  # nothing of its own store, and the tunnel runs only with its token
+  buckets-config =
+    let
+      service = {
+        usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+        usersNamesKey = "5555555555555555555555555555555555555555555555555555555555555555";
+        usersUrl = "https://users.invalid";
+      };
+      key = "6666666666666666666666666666666666666666666666666666666666666666";
+      place.buckets = {
+        sites = [ { host = "files.example.invalid"; member = key; account = key; id = key; } ];
+        boxes = [ "net:${key}" ];
+      };
+      none = builtins.toFile "box.yaml" "sops:\n    age: []\n";
+      tunnel = builtins.toFile "box.yaml" "buckets-tunnel-token: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
+      box = storageOf service place none;
+      reached = storageOf service place tunnel;
+      unit = box.systemd.services.commonty-buckets.serviceConfig;
+      settings = builtins.fromJSON box.environment.etc."commonty-buckets/box.json".source.text;
+    in
+    assert !(storageOf service { } none).commonty.buckets.enable;
+    assert box.commonty.buckets.enable;
+    assert settings.listen == "127.0.0.1:7495" && settings.tunnelled;
+    assert settings.fleet == service.usersOwner && settings.names_key == service.usersNamesKey;
+    assert (builtins.head settings.sites).host == "files.example.invalid" && (builtins.head settings.sites).cap == 0;
+    assert unit.DynamicUser && unit.StateDirectory == "commonty-buckets";
+    assert !(box.systemd.services ? commonty-buckets-tunnel);
+    assert reached.systemd.services ? commonty-buckets-tunnel;
+    pkgs.writeText "buckets-config" "ok";
 
   # the lean Windows image on every box that can run Windows VMs, never by
   # hand (os/services/ci/capability.nix): an x86 box with 16 GiB builds it,
@@ -812,6 +859,10 @@ in
   # the users Worker as Cloudflare runs it: the wasm builds
   accounts-worker = pkgs.callPackage ../core/accounts/worker.nix { };
 
+  # buckets: the S3 interface, and the AWS CLI, rclone and restic against it
+  # (docs/design/buckets.md)
+  buckets = pkgs.callPackage ../core/buckets/package.nix { runTests = true; };
+
   # mail: the rules' property tests, sealing and opening, the box's fetcher
   mail = pkgs.callPackage ../core/mail/package.nix { runTests = true; };
   # Photos' rules: fingerprints, kept originals, the timeline index (docs/design/photos.md)
@@ -884,7 +935,8 @@ in
       }
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
-          ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} > $out
+          ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} ${./android/after.sh} \
+          ${pkgs.callPackage ../core/accounts/package.nix { }}/bin/commonty-users-local > $out
       '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
@@ -945,7 +997,11 @@ in
         cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
         cp ${../app/web/screens/settings/about-text.js} screens/about-text.js
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs
+        cp ${../app/web/screens/photos/added.js} screens/added.js
+        cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
+        cp ${../app/web/screens/settings/box-meta.js} screens/box-meta.js
+        cp ${../app/web/screens/settings/box-meta.test.mjs} screens/box-meta.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
@@ -1104,7 +1160,15 @@ in
   # three homes: the account protected, and kept so with a home gone (GitHub: five 2 GiB VMs)
   storage-protected = vm "storage" "protected" { timeout = 1200; };
   # boxes of 0.46 and of this release together, under either Worker
-  storage-mixed = vm "storage" "mixed" { timeout = 2400; };
+  # Every wait of mixed.py at its longest is far more than a CI job holds:
+  #     720 s  before the first box is lost: 120 + 300 + 300
+  #   4,700 s  the released Worker: 4 boxes lost, each 800 + 300, and 300
+  #   5,420 s  this Worker: 720 for the boxes to connect, and the same
+  #   6,800 s  two updates: 900, 2 boxes lost and 300 each
+  #  35,200 s  up to 8 more losses in each of those 4 turns, 1,100 each
+  # 52,840 s. Each wait ends the test by itself; this is what a job of 150
+  # minutes (vm.yml) has left after some 20 of building, with room
+  storage-mixed = vm "storage" "mixed" { timeout = 6000; };
   # a retained copy is reclaimed once its pin has expired, by signed time moved on 91 days
   storage-expiry = vm "storage" "expiry" { timeout = 1500; };
   # two boxes behind two NATs: direct after punching, a box relay, then Cloudflare
@@ -1257,6 +1321,8 @@ in
   };
   # a data disk dying under a running box never holds up its shutdown
   dead-disk = vm "disks" "dead-disk" { };
+  # a data disk unplugged and plugged in again is taken back without a restart
+  disk-back = vm "disks" "disk-back" { };
   data-disks-3 = vm "disks" "data-disks-3" {
     helpers = [ ./lib/installed.py ];
     script = "data-disks";

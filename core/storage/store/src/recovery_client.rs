@@ -459,7 +459,7 @@ impl Client {
         }
         if hostile.contains(&signer) {
             atomic_write(&self.dir, "recovery-homes.unconfirmed", &bytes, self.faults.as_deref())?;
-            fs::remove_file(self.dir.join("recovery-homes"))?;
+            self.dir.remove(self.dir.join("recovery-homes"))?;
             return Err(Error::Refused("the boxes' homes were pinned by a device taken out of the account: pin each box's home again (protect-home)".into()));
         }
         self.sign_and_share_pins(pins)
@@ -604,6 +604,18 @@ impl Client {
     // place with neither is down for protection; the region is the Worker's
     // signed word, unknown if it has none
     pub(super) fn protection_places(&self) -> Result<Vec<Place>, Error> {
+        Ok(self.protection_homes()?.into_iter().map(|mut p| {
+            let space=self.stores.get(&p.id).and_then(|s|s.space().ok());
+            p.free=space.map_or(0,|s|s.0);
+            p.up&=space.is_some();
+            p
+        }).collect())
+    }
+
+    /// The same without asking any box for its room (`up`: its home is
+    /// known): from memory and this device's files, so it can run while the
+    /// client is held
+    pub(super) fn protection_homes(&self) -> Result<Vec<Place>, Error> {
         let mut pins = self.home_pins()?;
         if self.worker_key.is_some() {
             let located = self.located();
@@ -620,8 +632,7 @@ impl Client {
         let all = self.cat.boxes.iter().map(|b|(b.place,b.place))
             .chain(self.disk_places.iter().copied());
         Ok(all.map(|(id,base)| {
-            let space=self.stores.get(&id).and_then(|s|s.space().ok());
-            let mut p=Place{id,box_id:base,region:0,home:0,free:space.map_or(0,|s|s.0),up:space.is_some()};
+            let mut p=Place{id,box_id:base,region:0,home:0,free:0,up:true};
             match pins.homes.get(&base) {
                 Some((region, home)) if !region.is_empty() && !home.is_empty() && home != locate::UNKNOWN => {
                     p.region = hash64(region);
@@ -868,8 +879,8 @@ impl Client {
         // a crash can leave extra journal records, never remove an obligation.
         if !expired_paths.is_empty() {
             for path in expired_paths {
-                if let Some(digest)=path.file_name(){let _=fs::remove_file(self.dir.join("recovery-index").join(digest));}
-                fs::remove_file(path)?;
+                if let Some(digest)=path.file_name(){let _=self.dir.remove(self.dir.join("recovery-index").join(digest));}
+                self.dir.remove(path)?;
             }
             crate::boxes::sync_dir(&self.dir.join(JOURNAL))?;
         }
@@ -885,7 +896,7 @@ impl Client {
             let Some(entry)=cursor.as_mut().and_then(Iterator::next)else{*cursor=None;break;};let entry=entry?;
             let name=entry.file_name().to_string_lossy().into_owned();
             if name.len()==64 && name.bytes().all(|b|b.is_ascii_hexdigit()) && !required.contains(&name) && entry.file_type()?.is_file() {
-                fs::remove_file(entry.path())?;removed=true;
+                self.dir.remove(entry.path())?;removed=true;
             }
         }
         if removed {crate::boxes::sync_dir(&cache)?;}
@@ -1236,7 +1247,7 @@ impl Client {
         atomic_write(&self.dir,&format!("recovery-auxiliary/{name}"),bytes,self.faults.as_deref())?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{own}"),&signed,self.faults.as_deref())?;
         // the next flush commits it, whatever the last one said
-        let _=fs::remove_file(self.dir.join(crate::client::FLUSH_COMMITTED));
+        let _=self.dir.remove(self.dir.join(crate::client::FLUSH_COMMITTED));
         // Other devices merge this device's archives only through its signed
         // manifest. Publishing is best effort: this device's own commits carry
         // the local copies regardless.
@@ -1299,6 +1310,7 @@ impl Client {
     }
     pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error> {
         if !crate::protection::ON || self.account.links.is_empty(){return Ok(self.protection_status());}
+        self.first_tries_gone();
         // the account says so before anything is hashed or staged, so this
         // commit carries the marked account and the next rereads nothing
         self.mark_when_protecting()?;
@@ -1735,7 +1747,7 @@ impl Client {
             let put_off=self.dir.join(format!("{name}-put-off"));
             let waiting=due(self.verification_record(name),period);
             if waiting && took_in && !self.put_off_long_enough(&put_off,limit)? {continue;}
-            match fs::remove_file(&put_off) {
+            match self.dir.remove(&put_off) {
                 Err(e) if e.kind()!=std::io::ErrorKind::NotFound=>return Err(e.into()),
                 _=>{}
             }

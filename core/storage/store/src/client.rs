@@ -7,6 +7,8 @@ pub use direct::{Cached, Direct};
 
 #[path = "missing.rs"]
 mod missing;
+#[path = "whole.rs"]
+mod whole;
 pub use missing::{Look, Resend, ShortBundle, LOOKS_APART};
 #[path = "plan.rs"]
 mod plan;
@@ -27,7 +29,7 @@ use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
 const CAPS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
-use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
+use crate::boxes::{DirStore, Faults, PieceStore};
 use crate::catalog::{
     frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec,
     BundleState, Catalog, ChunkLoc, ChunkRef, Entry, Setting, Stray,
@@ -35,6 +37,7 @@ use crate::catalog::{
 use crate::codec::Writer;
 use crate::crypto::{self, chunk_id, random_bytes, seal};
 use crate::erasure;
+use crate::folder::{atomic_write, Dir, Folder, Turn};
 use crate::health::{Health, HEALTH};
 use crate::inbox;
 use crate::kept;
@@ -149,6 +152,8 @@ pub struct Taken {
     done: bool,
     // the flush's second part, still to do
     rest: Option<(FlushReport, std::time::Instant)>,
+    // the client that took it in
+    by: Option<Arc<crate::writes::Writes>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -266,6 +271,15 @@ type HealthSaid = (u64, u64, u64, u64);
 // answered and the save count, which move every sync
 fn quiet_hash(c: &Catalog) -> [u8; 32] {c.quiet_digest(false)}
 
+// A folder's setting in place of the one there, and later than it, whatever
+// the clock says: devices take the latest
+fn put_setting<T>(settings: &mut Vec<Setting<T>>, folder: String, value: T, now: u64, device: u64) {
+    let last = settings.iter().find(|s| s.folder == folder).map(|s| s.time);
+    let time = last.map_or(now, |t| now.max(t.saturating_add(1)));
+    settings.retain(|s| s.folder != folder);
+    settings.push(Setting { folder, value, time, device });
+}
+
 fn change_key_of(c: &Catalog) -> String {crate::stripe::hex(&c.quiet_digest(true)[..12])}
 
 /// Whether a device holding `held` follows `offered`, as far as hand-overs a
@@ -327,10 +341,16 @@ pub struct Client {
     // until a sync takes something in or other boxes answer; and the boxes
     // that answered the last one. Shared with the read copies
     in_vain: Arc<Mutex<HashSet<Hash>>>,
+    // bundles this client made and no box was told of: no other device
+    // writes pieces of them yet (clean_strays). Not kept on the disk: one
+    // from an earlier start may have been told of since
+    untold: Mutex<HashSet<Hash>>,
+    // what the boxes listed when old pieces last had to wait (drop_migrated)
+    looked: BTreeSet<String>,
     reached: Vec<u64>,
     // what another device saved and is still on its way (arrival.rs)
     coming: Arc<arrival::Coming>,
-    dir: PathBuf,
+    dir: Dir,
     // this device's own key pair: it signs records and requests, and opens
     // the generations sealed to it
     device: Arc<dyn DeviceKey>,
@@ -431,6 +451,11 @@ pub struct Client {
     // sealed bundles go up by `take_upload` and its steps (the app's
     // uploader), never inside a flush, so a sync holds the client briefly
     pub upload_elsewhere: bool,
+    /// Nothing is uploaded until a sync has taken in what the boxes hold
+    /// from the other devices: this device's folder may be older than that
+    pub take_in_first: bool,
+    // why a box has not taken this device's catalog, by place (`left_out`)
+    refused: BTreeMap<u64, String>,
     // the owner's own home, named by one of its boxes (`own-home` beside the
     // catalog): large files keep a data piece there
     pub own_home: Option<String>,
@@ -464,7 +489,7 @@ pub struct Client {
     // this program's hold on `dir` (folder.rs); a read copy has none. The last
     // field, so the last to go: all else of the client is gone before another
     // program may open the folder
-    folder: Option<crate::folder::Folder>,
+    folder: Option<Folder>,
 }
 
 // what a revoked read copy hands out for the generations' keys: none
@@ -550,7 +575,7 @@ fn device_key(dir: &Path) -> Result<Arc<dyn DeviceKey>, Error> {
         Some(s) => s,
         None => {
             let s: Key = random_bytes()?;
-            atomic_write(dir, "device-key", &s, None)?;
+            crate::boxes::atomic_write(dir, "device-key", &s, None)?;
             s
         }
     };
@@ -580,7 +605,7 @@ fn local_key(dir: &Path, device: &dyn DeviceKey) -> Result<Key, Error> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let k: Key = random_bytes()?;
             let sealed = seal_to(&device.seal_public(), &k)?;
-            atomic_write(
+            crate::boxes::atomic_write(
                 dir,
                 "local-key",
                 &[&LOCAL_MAGIC[..], &sealed].concat(),
@@ -753,7 +778,7 @@ impl Client {
         if owner == keys.owner() {
             c.ring.gens.insert(0, keys.gen0());
         }
-        atomic_write(dir, "recovery-pending", keys.master(), None).map_err(Error::from).map_err(at("write the pending key"))?;
+        crate::boxes::atomic_write(dir, "recovery-pending", keys.master(), None).map_err(Error::from).map_err(at("write the pending key"))?;
         c.root = Some(keys);
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         c.save_keys().map_err(at("save the keys"))?;
@@ -882,7 +907,7 @@ impl Client {
         };
         cat.devices.insert(cat.device, device_name.to_string());
         let mut c = Client::bare(dir, device, owner, cat);
-        c.folder = Some(folder);
+        c.holds(folder);
         c.held = true;
         c.local = Some(local);
         Ok(c)
@@ -911,7 +936,7 @@ impl Client {
         };
         cat.devices.insert(cat.device, device_name.to_string());
         let mut c = Client::bare(dir, device, owner, cat);
-        c.folder = Some(folder);
+        c.holds(folder);
         Ok(c)
     }
 
@@ -919,6 +944,8 @@ impl Client {
         Client {
             writes: Default::default(),
             in_vain: Default::default(),
+            untold: Default::default(),
+            looked: Default::default(),
             reached: Vec::new(),
             coming: Default::default(),
             recovery_revalidation_failed: false,
@@ -927,7 +954,7 @@ impl Client {
             recovery_admission: None,
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc:Mutex::new(None),
-            dir: dir.to_path_buf(),
+            dir: Dir::new(dir),
             folder: None,
             arbiter: Arc::new(local_arbiter(&[0; 32])),
             device,
@@ -973,7 +1000,26 @@ impl Client {
             flush_budget: None,
             held_saves: BTreeMap::new(),
             upload_elsewhere: false,
+            take_in_first: false,
+            refused: BTreeMap::new(),
         }
+    }
+
+    fn holds(&mut self, folder: Folder) {
+        self.dir.held(&folder);
+        self.folder = Some(folder);
+    }
+
+    /// For what writes beside this client in a folder of its own: only while
+    /// this is still the newest client of the device's folder
+    pub fn turn(&self) -> Turn {
+        self.dir.turn()
+    }
+
+    /// Whether this device's folder was opened again since: this client, and
+    /// its read copies, write nothing more (folder.rs, `Turn`)
+    pub fn replaced(&self) -> bool {
+        self.dir.writing().is_err()
     }
 
     // the ring and the account beside the catalog, readable by this device alone
@@ -1045,7 +1091,7 @@ impl Client {
             match taken {
                 Ok(_) => {
                     self.save()?;
-                    fs::remove_file(&at)?;
+                    self.dir.remove(&at)?;
                     self.held_saves.remove(&name);
                     n += 1;
                 }
@@ -1062,12 +1108,19 @@ impl Client {
         Ok(n)
     }
 
-    // boxes another device added, reachable as directories here
+    // boxes reachable as directories here, one another device added too. One
+    // that does not open is tried again at every sync
     fn attach_known_boxes(&mut self) {
         for b in self.cat.boxes.clone() {
+            let at = Path::new(&b.path);
             if !self.stores.contains_key(&b.place) && !b.path.starts_with("mem:") {
-                if let Ok(s) = DirStore::open(Path::new(&b.path)) {
-                    self.stores.insert(b.place, Arc::new(s));
+                match DirStore::open(at) {
+                    Ok(s) => drop(self.stores.insert(b.place, Arc::new(s))),
+                    Err(e) if at.is_absolute() => {
+                        eprintln!("storage: the box in {} does not open, tried again at the next sync: {e}", b.path);
+                        self.refused.insert(b.place, format!("does not open: {e}"));
+                    }
+                    Err(_) => {}
                 }
             }
         }
@@ -1089,7 +1142,7 @@ impl Client {
             // a device from before generations kept the master key: it joins
             // the account as the recovery key would, and then forgets it
             let keys = Keys::from_master(master);
-            atomic_write(dir, "recovery-pending", keys.master(), None)?;
+            crate::boxes::atomic_write(dir, "recovery-pending", keys.master(), None)?;
             let mut ring = Ring::default();
             ring.gens.insert(0, keys.gen0());
             (Account::new(keys.owner()), ring, Some(keys))
@@ -1100,7 +1153,7 @@ impl Client {
             )));
         };
         let mut c = Client::bare(dir, device, account.owner, cat);
-        c.folder = Some(folder);
+        c.holds(folder);
         c.account = account;
         c.ring = ring;
         c.root = root;
@@ -1179,7 +1232,7 @@ impl Client {
             )),
         };
         let mut c = Client::bare(dir, device, account.owner, cat);
-        c.folder = Some(folder);
+        c.holds(folder);
         c.held = true;
         c.local = Some(local);
         c.account = account;
@@ -1201,7 +1254,7 @@ impl Client {
     fn finish_open(self, sealed: bool) -> Result<Client, Error> {
         let mut c = self;
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
-        let dir = c.dir.clone();
+        let dir = c.dir.to_path_buf();
         let dir = dir.as_path();
         c.find_coming();
         c.worker_key = fs::read(dir.join("worker-key"))
@@ -1272,17 +1325,16 @@ impl Client {
             c.log_len = read.whole as u64;
             c.saved = Some(quiet_hash(&c.cat));
         }
-        for b in c.cat.boxes.clone() {
-            if let Ok(s) = DirStore::open(Path::new(&b.path)) {
-                c.stores.insert(b.place, Arc::new(s));
-            }
-        }
-        // bytes appended to an open bundle after the last save belong to nothing
-        for b in c.cat.bundles.values() {
-            if b.state != BundleState::Stored {
-                let p = c.cache_path(&b.id);
-                if fs::metadata(&p).map(|m| m.len() > b.len).unwrap_or(false) {
-                    OpenOptions::new().write(true).open(&p)?.set_len(b.len)?;
+        c.attach_known_boxes();
+        // a bundle whose file is longer than its record is closed at the
+        // length on record, and the file left as it is
+        for b in c.cat.bundles.values_mut().filter(|b| b.state == BundleState::Open) {
+            if fs::metadata(dir.join("cache").join(hex(&b.id))).is_ok_and(|m| m.len() > b.len) {
+                if b.len > 0 {
+                    b.state = BundleState::Sealed;
+                    c.unsaved = true;
+                } else {
+                    OpenOptions::new().write(true).open(dir.join("cache").join(hex(&b.id)))?.set_len(0)?;
                 }
             }
         }
@@ -1589,7 +1641,7 @@ impl Client {
             }
             self.save_keys()?;
             if !self.held && self.dir.join("recovery-pending").exists() {
-                fs::remove_file(self.dir.join("recovery-pending"))?;
+                self.dir.remove(self.dir.join("recovery-pending"))?;
             }
         }
         // every box answered: no latch or newer chain was out of reach
@@ -2040,7 +2092,7 @@ impl Client {
         self.save()?;
         let rewritten = 0;
         if !take_back_owed {
-            fs::remove_file(self.dir.join("resync"))?;
+            self.dir.remove(self.dir.join("resync"))?;
             self.resync = false;
         }
         Ok(HandOverReport {
@@ -2299,7 +2351,7 @@ impl Client {
         if moving.is_empty() {
             return Ok(0);
         }
-        let done = self.move_and_send(&moving, true)?;
+        let done = self.move_chunks(&moving, true)?;
         let live = self.live_chunks();
         let me = self.cat.device;
         for id in &done {
@@ -2503,6 +2555,8 @@ impl Client {
         Client {
             writes: self.writes.clone(),
             in_vain: self.in_vain.clone(),
+            untold: Default::default(),
+            looked: Default::default(),
             reached: self.reached.clone(),
             coming: self.coming.clone(),
             folder: None,
@@ -2548,6 +2602,8 @@ impl Client {
             flush_budget: self.flush_budget,
             held_saves: BTreeMap::new(),
             upload_elsewhere: true,
+            take_in_first: false,
+            refused: BTreeMap::new(),
             own_home: self.own_home.clone(),
             drained: self.drained.clone(),
             ranker: self.ranker.clone(),
@@ -2611,6 +2667,7 @@ impl Client {
         self.log_len = 0;
         atomic_write(&self.dir, "catalog", &bytes, self.faults.as_deref())?;
         let head = log_header(self.cat.snapshot);
+        let _turn = self.dir.writing()?;
         let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
         let path = self.dir.join("log");
         let new = !path.exists();
@@ -2639,7 +2696,7 @@ impl Client {
     /// When the log of saves here was last found damaged (seconds): some of
     /// the newest saves may be missing
     pub fn damaged_at(&self) -> Option<u64> {
-        let names = match fs::read_dir(&self.dir) {
+        let names = match fs::read_dir(&*self.dir) {
             Ok(n) => n.flatten(),
             Err(e) => {
                 eprintln!("storage: {}: {e}", self.dir.display());
@@ -2675,6 +2732,7 @@ impl Client {
             None => log_record(&entries),
         };
         let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
+        let _turn = self.dir.writing()?;
         step(self.faults.as_deref())?;
         let mut f = OpenOptions::new().append(true).open(self.dir.join("log"))?;
         let half = rec.len() / 2;
@@ -2746,9 +2804,10 @@ impl Client {
     /// which signals the other devices (during a long upload too: what is not
     /// up yet reads as on its way there, arrival.rs). `count`:
     /// `Writes::now` when the send began. True when a place has it and what
-    /// was written by then is sent; false to try again
+    /// was written by then is sent; false to try again, and while a sync has
+    /// to take in the boxes' state first
     pub fn send_catalog(&mut self, count: u64) -> Result<bool, Error> {
-        if self.copy || self.reading_only {
+        if self.copy || self.reading_only || self.take_in_first {
             return Ok(false);
         }
         if self.unsaved {
@@ -2757,25 +2816,39 @@ impl Client {
         let mine = format!("index/{:016x}", self.cat.device);
         let mut listed = HashMap::new();
         for (place, s) in &self.stores {
-            if let Ok(names) = s.list("index/") {
-                if !names.contains(&mine) {
-                    self.told.remove(place);
+            match s.list("index/") {
+                Ok(names) => {
+                    if !names.contains(&mine) {
+                        self.told.remove(place);
+                    }
+                    listed.insert(*place, names);
                 }
-                listed.insert(*place, names);
+                Err(e) => drop(self.refused.insert(*place, e.to_string())),
             }
         }
         let key = self.change_key();
         if self.tell(&key, &listed)? == 0 {
             return Ok(false);
         }
-        let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed);
+        let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed && !self.stays_here(b));
         if all_up && self.writes.sent(count) {
-            match fs::remove_file(self.dir.join(UNSENT)) {
+            match self.dir.remove(self.dir.join(UNSENT)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
             }
         }
         Ok(true)
+    }
+
+    /// Why the boxes have not taken this device's catalog: the first three
+    /// by name, each with what it said last. None when none was asked
+    pub fn left_out(&self) -> Option<String> {
+        let name = |place: &u64| {
+            let of = self.disk_places.iter().find(|(p, _)| p == place).map_or(*place, |(_, b)| *b);
+            self.cat.boxes.iter().find(|b| b.place == of).map(|b| b.name.as_str())
+        };
+        let said: Vec<String> = self.refused.iter().filter_map(|(p, e)| Some(format!("{}: {e}", name(p)?))).take(3).collect();
+        (!said.is_empty()).then(|| said.join("; "))
     }
 
     fn rebuild_parents(&mut self) {
@@ -2786,6 +2859,43 @@ impl Client {
             .iter()
             .filter_map(|v| v.parent)
             .collect();
+    }
+
+    /// An upload that failed: where a box holds other content under one of its
+    /// piece names, the bundle goes under a new name, to be sent again.
+    pub fn upload_failed(&mut self, p: &upload::Prepared, why: &Error) -> Result<(), Error> {
+        if name_taken(why) {
+            self.move_bundle(&p.bundle())?;
+        }
+        Ok(())
+    }
+
+    // The bundle `id` holds here, under a new name, waiting to be sent. The new
+    // name's copy is on the disk and in the catalog before the old one goes.
+    // Nothing on a box is deleted: the pieces under the old name stay, and the
+    // notes of an attempt at it are dropped so clean_strays leaves them
+    fn move_bundle(&mut self, id: &Hash) -> Result<(), Error> {
+        let Some(mut rec) = self.cat.bundles.get(id).filter(|b| b.state != BundleState::Stored && b.len > 0).cloned() else {
+            return Ok(());
+        };
+        let old = self.cache_path(id);
+        let bytes = fs::read(&old)?;
+        let bytes = bytes.get(..rec.len as usize).ok_or(Error::Corrupt("bundle missing from the cache"))?;
+        rec.id = random_bytes()?;
+        atomic_write(&self.dir, &format!("cache/{}", hex(&rec.id)), bytes, self.faults.as_deref())?;
+        rec.state = BundleState::Sealed;
+        rec.stripe = None;
+        rec.old = None;
+        for loc in self.cat.chunks.values_mut().filter(|l| l.bundle == *id) {
+            loc.bundle = rec.id;
+        }
+        self.cat.bundles.remove(id);
+        self.made(rec.id);
+        self.cat.bundles.insert(rec.id, rec);
+        self.cat.strays.retain(|x| x.bundle != *id);
+        self.save()?;
+        let _ = self.dir.remove(old);
+        Ok(())
     }
 
     fn cache_path(&self, bundle: &Hash) -> PathBuf {
@@ -2971,12 +3081,17 @@ impl Client {
             if self.cat.seq == 0 {
                 return Ok(());
             }
-            match fs::remove_file(self.dir.join(FLUSH_COMMITTED)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
-            }
+            self.commit_again()?;
         }
         Ok(())
+    }
+
+    // The next flush commits recovery, whatever the last commit found
+    fn commit_again(&self) -> Result<(), Error> {
+        match self.dir.remove(self.dir.join(FLUSH_COMMITTED)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     // the opaque label for this owner's own name of a home (homes::label),
@@ -3126,14 +3241,38 @@ impl Client {
     // it deleted with the stripe's records there. A piece that cannot move
     // (the box away, no room elsewhere, a copy that does not check out) stays
     // where it is: nothing is deleted that is not whole somewhere else.
+    //
+    // A box that does not answer is asked once, not for each stripe, and
+    // left out of the pass: it counts as holding what the records say, and
+    // hears of the new ones from the other boxes when it is back (repair).
     pub fn drain(&mut self, place: u64) -> Result<Drain, Error> {
+        // asked once: each box's free space, as placement weighs it
+        let places = self.places();
+        let up = |p: &u64| places.iter().any(|x| x.id == *p && x.up);
+        let from = self.stores.get(&place).cloned().map(|s| (s, up(&place)));
+        let silent: Vec<u64> = self.stores.keys().copied().filter(|p| *p != place && !up(p)).collect();
+        let silent: Vec<_> = silent.into_iter().filter_map(|p| self.stores.remove_entry(&p)).collect();
+        let out = self.drain_reached(place, from, places);
+        self.stores.extend(silent);
+        out
+    }
+
+    fn drain_reached(&mut self, place: u64, from: Option<(Arc<dyn PieceStore>, bool)>, places: Vec<Place>) -> Result<Drain, Error> {
         let mut out = Drain::default();
-        let Some(from) = self.stores.get(&place).cloned() else {
+        let Some((from, answers)) = from else {
             out.waiting = self.held_at(place);
             return Ok(out);
         };
-        // asked once: each box's free space, as placement weighs it
-        let places = self.without_drained(self.places());
+        if !answers {
+            self.stores.remove(&place);
+        }
+        let done = self.drain_from(place, answers.then_some(from.as_ref()), places, &mut out);
+        self.stores.insert(place, from);
+        done.map(|()| out)
+    }
+
+    fn drain_from(&mut self, place: u64, from: Option<&dyn PieceStore>, places: Vec<Place>, out: &mut Drain) -> Result<(), Error> {
+        let places = self.without_drained(places);
         let ids: Vec<Hash> = self.cat.bundles.keys().copied().collect();
         for id in ids {
             let Some(known) = self.cat.bundles.get(&id).and_then(|b| b.stripe.clone()) else {
@@ -3143,6 +3282,7 @@ impl Client {
             if !known.holders.iter().any(|h| h.place == place) {
                 continue;
             }
+            self.may_move()?;
             let mut st = self.freshest_stripe(&known);
             if !st.holders.iter().any(|h| h.place == place) {
                 continue;
@@ -3158,19 +3298,26 @@ impl Client {
             let keep = self.last_keep(&st).0;
             for i in at_place {
                 // already whole elsewhere: nothing to copy
-                let elsewhere = st.holders.iter().chain(&added).any(|h| {
+                let elsewhere = st.holders.iter().chain(&added).find(|h| {
                     h.piece == i
                         && h.place != place
                         && self.stores.get(&h.place).is_some_and(|s| {
                             repair::good_piece(s.as_ref(), &st, i as u32).is_some()
                         })
                 });
-                if elsewhere {
+                // and what can be reached still sits on a box for each piece
+                // without this one: a box may hold two (repair::run_box_names),
+                // its second only until this copy moves
+                if elsewhere.is_some_and(|e| {
+                    // nothing to ask when that box is listed for this piece alone
+                    !st.holders.iter().chain(&added).any(|h| h.place == e.place && h.piece != i)
+                        || self.apart_without(&st, &added, place)
+                }) {
                     continue;
                 }
                 let name = piece_name(&st.bundle, st.k, st.m, i as u32);
-                let file = match from.get(&name) {
-                    Ok(f) if repair::good_piece(from.as_ref(), &st, i as u32).is_some() => f,
+                let file = match from.map(|s| (s, s.get(&name))) {
+                    Some((s, Ok(f))) if repair::good_piece(s, &st, i as u32).is_some() => f,
                     _ => {
                         out.waiting += 1;
                         moved_all = false;
@@ -3229,6 +3376,13 @@ impl Client {
                 });
                 out.moved += 1;
             }
+            // the boxes that will hold the new record have the file without it
+            let told: BTreeSet<u64> = st.holders.iter().chain(&added)
+                .filter(|h| h.place != place && self.stores.contains_key(&h.place)).map(|h| h.piece).collect();
+            if moved_all && told.len() < st.k as usize {
+                out.waiting += 1;
+                moved_all = false;
+            }
             if !moved_all {
                 // what was copied stays listed beside the old copy
                 if !added.is_empty() {
@@ -3250,22 +3404,51 @@ impl Client {
                 .unwrap_or_else(|| vec![0; st.n() as usize]);
             self.put_keep(&st, &st.holders.clone(), top.saturating_add(1), seen);
             self.set_stripe(&id, st.clone());
+            let Some(from) = from else { continue };
             for i in 0..st.n() {
                 let _ = from.delete(&piece_name(&st.bundle, st.k, st.m, i));
             }
             let _ = from.delete(&stripe_name(&st.bundle, st.k, st.m));
             let _ = from.delete(&keep_name(&st.bundle, st.k, st.m));
         }
-        self.drop_strays(place, from.as_ref());
+        if let Some(from) = from {
+            self.may_move()?;
+            self.drop_strays(place, from);
+        }
         self.save()?;
-        Ok(out)
+        Ok(())
+    }
+
+    // The newer client moves the files off a box too: two at one stripe would
+    // each write a record of their own
+    fn may_move(&self) -> Result<(), Error> {
+        if self.replaced() {
+            return Err(Error::Refused("the folder was opened again since: a newer client moves the files".into()));
+        }
+        Ok(())
+    }
+
+    // whether the pieces of `st` that are there sit on different disks,
+    // `place` left out; not known (false) when a box does not say
+    fn apart_without(&self, st: &Stripe, added: &[Holder], place: u64) -> bool {
+        let mut choices = vec![Vec::new(); st.n() as usize];
+        for h in st.holders.iter().chain(added).filter(|h| h.place != place) {
+            let (Some(s), Some(c)) = (self.stores.get(&h.place), choices.get_mut(h.piece as usize)) else { continue };
+            match s.exists(&piece_name(&st.bundle, st.k, st.m, h.piece as u32)) {
+                Ok(true) => c.push(h.place),
+                Ok(false) => {}
+                Err(_) => return false,
+            }
+        }
+        choices.retain(|c| !c.is_empty());
+        repair::distinct_places(&choices)
     }
 
     // Copies on a drained box the catalog does not put there, so the loop
     // above never sees them: a rebuild onto it the catalog has not heard of
     // is learnt from the records, for the next drain; a copy no record lists
     // (a rebuild whose commit failed) goes once its piece is whole on a box
-    // the stripe lists, else it stays.
+    // the stripe lists and the pieces sit apart without it, else it stays.
     fn drop_strays(&mut self, place: u64, from: &dyn PieceStore) {
         let Ok(names) = from.list("pieces/") else {
             return;
@@ -3299,7 +3482,7 @@ impl Client {
                             repair::good_piece(s.as_ref(), &st, i).is_some()
                         })
                 });
-                if whole {
+                if whole && self.apart_without(&st, &[], place) {
                     let _ = from.delete(&piece_name(&st.bundle, st.k, st.m, i));
                 }
             }
@@ -3465,6 +3648,7 @@ impl Client {
                 gen: cur,
             },
         );
+        self.made(id);
         Ok(id)
     }
 
@@ -3543,7 +3727,7 @@ impl Client {
                     self.cat.bundles.insert(was.id, BundleRec { state: BundleState::Sealed, ..was });
                 } else {
                     self.cat.bundles.remove(&was.id);
-                    let _ = fs::remove_file(self.cache_path(&was.id));
+                    let _ = self.dir.remove(self.cache_path(&was.id));
                 }
             }
             self.pending.truncate(logged);
@@ -3556,6 +3740,8 @@ impl Client {
     fn append_to_bundles(&mut self, new: Vec<pipeline::Prepared>, chunks: &mut Vec<(Hash, Option<ChunkLoc>)>, bundles: &mut Vec<BundleRec>) -> Result<(), Error> {
         let mut files: Vec<(Hash, File)> = Vec::new();
         let mut waiting: usize = self.cat.bundles.values().filter(|b| b.state != BundleState::Stored).map(|b| b.chunks.len()).sum();
+        let dir = self.dir.clone();
+        let _turn = dir.writing()?;
         for p in new {
             let Some(sealed) = p.sealed else { continue };
             let mut bundle = self.open_bundle()?;
@@ -3711,15 +3897,13 @@ impl Client {
         if vs.get(at).is_some_and(|x| *x == v) {
             return;
         }
-        if let Some(p) = v.parent {
-            self.parents.insert(p);
-            if self.coming.still_newest.contains(&p) {
-                let coming = Arc::make_mut(&mut self.coming);
-                coming.still_newest.remove(&p);
-                coming.unread.insert(p);
-            }
-        }
+        // made on a version on its way, or on the last one readable before it
+        let coming = v.parent.is_some_and(|p| self.coming.still_newest.contains(&p) || self.coming.unread.contains(&p));
+        self.parents.extend(v.parent);
         vs.insert(at, v);
+        if coming {
+            self.find_coming();
+        }
     }
 
     /// `data` saved at `path` on `base` (the version it was made from, none
@@ -4103,6 +4287,12 @@ impl Client {
                 let mut sealed = vec![0u8; loc.sealed as usize];
                 f.read_exact_at(&mut sealed, loc.offset)?;
                 self.still_open()?;
+                let here = crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
+                if here.is_ok() || self.cat.bundles.get(&loc.bundle).is_none_or(|b| b.stripe.is_none()) {
+                    return here;
+                }
+                let mut sealed = self.sealed_from_boxes(loc)?;
+                self.still_open()?;
                 return crypto::open_chunk(key, self.ring.naming(), &r.id, &mut sealed, out);
             }
         }
@@ -4139,15 +4329,9 @@ impl Client {
     pub fn shared_chunks(&mut self, name: &str) -> Result<Vec<SharedChunk>, Error> {
         let v = self.resolve(name)?.clone();
         let refs = self.manifest(&v)?.to_vec();
-        let legacy: Vec<Hash> = refs
-            .iter()
-            .filter(|r| self.cat.chunks.get(&r.id).is_some_and(|l| l.key.is_none()))
-            .map(|r| r.id)
-            .collect();
-        if !legacy.is_empty() {
-            self.move_chunks(&legacy, true)?;
-            self.flush()?;
-            self.save()?;
+        let mut sent = HashSet::new();
+        while let Some(up) = self.own_keys(name, &mut sent)? {
+            self.send_whole(up)?;
         }
         refs.iter()
             .map(|r| {
@@ -4281,7 +4465,8 @@ impl Client {
     // when it was saved) and dropped the pieces known here: its record in
     // another ratio, asked of the boxes once the known one cannot be read.
     // Only the ratios the bundle can have are asked for, each of each box,
-    // and only a record whose pieces read counts. Nothing found is
+    // then those the boxes list for it (a folder's ratio this device was
+    // never told of); only a record whose pieces read counts. Nothing found is
     // remembered: scrolling an album with a box off asks once a bundle, not
     // once a picture. It reads pieces only (fetch_bundle), so it never looks
     // again from within
@@ -4301,23 +4486,34 @@ impl Client {
                 }
             }
         }
-        let signers = self.signers();
-        for (k, m) in ratios {
-            let name = stripe_name(&known.bundle, k as u32, m as u32);
-            let record = self.places_nearest_first().into_iter().find_map(|place| {
-                let st = Stripe::decode(&self.stores[&place].get(&name).ok()?).ok()?;
-                let same = (st.bundle, st.k as u64, st.m as u64, st.len) == (known.bundle, k, m, known.len);
-                (same && st.valid(&signers)).then_some(st)
-            });
-            if let Some(st) = record {
-                let st = self.freshest_stripe(&st);
-                if let Ok(bytes) = self.fetch_bundle(&st) {
-                    return Some((st, bytes));
-                }
-            }
+        if let Some(found) = ratios.iter().find_map(|r| self.cut_in(known, *r)) {
+            return Some(found);
+        }
+        let from = format!("stripes/{}.", hex(&known.bundle));
+        let mut listed: BTreeSet<(u64, u64)> = BTreeSet::new();
+        for s in self.stores.values() {
+            let names = s.list_page("stripes/", &from, 16).unwrap_or_default();
+            listed.extend(names.iter().filter_map(|n| parse_stripe_name(n)).filter(|(b, ..)| *b == known.bundle).map(|(_, k, m)| (k as u64, m as u64)));
+        }
+        listed.retain(|r| *r != (known.k as u64, known.m as u64) && !ratios.contains(r) && valid_ratio(r.0, r.1));
+        if let Some(found) = listed.iter().find_map(|r| self.cut_in(known, *r)) {
+            return Some(found);
         }
         self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).insert(known.bundle);
         None
+    }
+
+    // a bundle by its signed record in this ratio, when its pieces read
+    fn cut_in(&self, known: &Stripe, (k, m): (u64, u64)) -> Option<(Stripe, Vec<u8>)> {
+        let signers = self.signers();
+        let name = stripe_name(&known.bundle, k as u32, m as u32);
+        let st = self.places_nearest_first().into_iter().find_map(|place| {
+            let st = Stripe::decode(&self.stores[&place].get(&name).ok()?).ok()?;
+            let same = (st.bundle, st.k as u64, st.m as u64, st.len) == (known.bundle, k, m, known.len);
+            (same && st.valid(&signers)).then_some(st)
+        })?;
+        let st = self.freshest_stripe(&st);
+        self.fetch_bundle(&st).ok().map(|bytes| (st, bytes))
     }
 
     /// The places reachable now, nearest first by the ranker (the reach
@@ -4642,14 +4838,8 @@ impl Client {
         } else {
             clean_path(folder)?
         };
-        let s = Setting {
-            folder,
-            value: policy,
-            time: self.now(),
-            device: self.cat.device,
-        };
-        self.cat.keep.retain(|x| x.folder != s.folder);
-        self.cat.keep.push(s);
+        let (now, device) = (self.now(), self.cat.device);
+        put_setting(&mut self.cat.keep, folder, policy, now, device);
         self.save()
     }
 
@@ -4761,14 +4951,8 @@ impl Client {
         } else {
             clean_path(folder)?
         };
-        let s = Setting {
-            folder,
-            value: (k, m),
-            time: self.now(),
-            device: self.cat.device,
-        };
-        self.cat.ratios.retain(|x| x.folder != s.folder);
-        self.cat.ratios.push(s);
+        let (now, device) = (self.now(), self.cat.device);
+        put_setting(&mut self.cat.ratios, folder, (k, m), now, device);
         self.save()
     }
 
@@ -4838,12 +5022,12 @@ impl Client {
             .cat
             .bundles
             .values()
-            .filter(|b| b.state == BundleState::Sealed)
+            .filter(|b| b.state == BundleState::Sealed && !self.stays_here(b))
             .map(|b| b.id)
             .collect();
         // the app's uploader takes sealed bundles (upload.rs): this flush
         // only seals and migrates
-        let sealed = if self.upload_elsewhere { Vec::new() } else { sealed };
+        let sealed = if self.upload_elsewhere || self.take_in_first { Vec::new() } else { sealed };
         for id in sealed {
             if spent(&self.flush_budget, report, began) {
                 report.more = true;
@@ -4853,11 +5037,24 @@ impl Client {
             let len = self.cat.bundles.get(&id).map_or(0, |b| b.len);
             let eff = self
                 .effective_for(&places, target, len)
-                .ok_or_else(|| upload::nowhere(&places, target.0 + target.1))?;
+                .ok_or_else(|| upload::nowhere(&places, target.0 + target.1, self.stores.values()))?;
             if eff != target {
                 report.warnings.push(shortfall(eff, target));
             }
-            let warning = self.upload(&id, eff)?;
+            let warning = match self.upload(&id, eff) {
+                // the next flush sends it, under its new name
+                Err(e) if name_taken(&e) => {
+                    self.move_bundle(&id)?;
+                    report.more = true;
+                    continue;
+                }
+                Err(Error::Tampered(_) | Error::Corrupt(_)) if self.set_apart(&id)? => {
+                    report.warnings.push("a file's part on this device is damaged and stays here: see which files are not on the boxes".into());
+                    report.more = true;
+                    continue;
+                }
+                sent => sent?,
+            };
             report.warnings.extend(warning);
             report.uploaded += 1;
             self.save()?;
@@ -4890,9 +5087,8 @@ impl Client {
             let Some(cur) = rec.stripe.as_ref().map(|s| (s.k as u64, s.m as u64)) else {
                 continue;
             };
+            // only the dropping is left, below
             if rec.old.is_some() {
-                self.migrate(&id, cur)?;
-                report.migrated += 1;
                 continue;
             }
             let target = wanted.get(&id).copied().unwrap_or(cur);
@@ -4904,13 +5100,23 @@ impl Client {
             let on_path = (1..=target.0 + target.1)
                 .any(|d| effective_ratio(target.0, target.1, d) == Some(cur));
             let grows = eff.0 + eff.1 > cur.0 + cur.1;
-            if eff != cur && (!on_path || grows) {
-                self.migrate(&id, eff)?;
-                report.migrated += 1;
+            let in_vain = || self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).contains(&id);
+            if eff != cur && (!on_path || grows) && !in_vain() {
+                match self.migrate(&id, eff) {
+                    Err(Error::Tampered(why)) => {
+                        let why = format!("bundle {} stays as it is on the boxes: {why}", hex(&id[..6]));
+                        eprintln!("storage: {why}");
+                        report.warnings.push(why);
+                        self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+                    }
+                    done => report.migrated += done? as usize,
+                }
             }
         }
-        if !self.cat.strays.is_empty() {
-            report.strays = self.clean_strays();
+        report.migrated += self.drop_migrated(report, began)?;
+        let strays = self.cat.strays.len();
+        report.strays = self.clean_strays();
+        if self.cat.strays.len() != strays {
             self.save()?;
         }
         // off: no recovery commit, so nothing to note or try again
@@ -4974,27 +5180,36 @@ impl Client {
         Ok(())
     }
 
+    // a bundle's bytes to cut into pieces: this device's copy, or the boxes'
+    // when it does not open, and never bytes that do not
     fn bundle_bytes(&self, rec: &BundleRec) -> Result<Vec<u8>, Error> {
-        if let Ok(b) = fs::read(self.cache_path(&rec.id)) {
-            if b.len() as u64 >= rec.len {
-                return Ok(b[..rec.len as usize].to_vec());
+        let opens = self.opens(rec);
+        let here = fs::read(self.cache_path(&rec.id)).ok().filter(|b| b.len() as u64 >= rec.len);
+        if let Some(mut b) = here {
+            b.truncate(rec.len as usize);
+            if opens.all(&b) {
+                return Ok(b);
             }
         }
-        match &rec.stripe {
-            Some(s) => self.fetch_bundle(&self.freshest_stripe(s)),
-            None => Err(Error::Corrupt("bundle missing from the cache")),
+        let Some(s) = &rec.stripe else {
+            return Err(Error::Corrupt("bundle missing from the cache"));
+        };
+        let b = self.fetch_bundle(&self.freshest_stripe(s))?;
+        if !opens.all(&b) {
+            return Err(Error::Tampered("a chunk in it does not open"));
         }
+        Ok(b)
     }
 
     // pieces made, signed, placed and written; the stripe record beside them
     fn write_stripe(
         &mut self,
         rec: &BundleRec,
+        bytes: Vec<u8>,
         k: u64,
         m: u64,
         rev: u64,
     ) -> Result<(Stripe, Vec<String>), Error> {
-        let bytes = self.bundle_bytes(rec)?;
         let (plen, files) = pipeline::pieces(&rec.id, &bytes, k as usize, m as usize)?;
         let mut st = Stripe {
             bundle: rec.id,
@@ -5021,7 +5236,7 @@ impl Client {
         let places = self.without_drained(places);
         let size = files.first().map_or(0, |f| f.file.len() as u64);
         let mut chosen =
-            choose(&places, &[], k + m, size).ok_or_else(|| upload::nowhere(&places, k + m))?;
+            choose(&places, &[], k + m, size).ok_or_else(|| upload::nowhere(&places, k + m, self.stores.values()))?;
         // a large file keeps a data piece at home, when the spread allows it
         if self.own_home.is_some() && self.holds_large_file(rec) {
             let local = self.local_places(&places, &totals);
@@ -5042,7 +5257,11 @@ impl Client {
             return Err(Error::Refused("protected upload is pending enough capacity in independent homes".into()));
         }
         // where this attempt writes, on disk before it writes: a retry that
-        // picks other places leaves these behind, and clean_strays finds them
+        // picks other places leaves these behind, and clean_strays finds them.
+        // One note a piece and place, an earlier try's with it
+        self.cat.strays.retain(|x| {
+            (x.bundle, x.k as u64, x.m as u64) != (rec.id, k, m) || chosen.get(x.piece as usize) != Some(&x.place)
+        });
         for (i, &place) in chosen.iter().enumerate() {
             self.cat.strays.push(Stray {
                 bundle: rec.id,
@@ -5093,6 +5312,25 @@ impl Client {
             if upload::is_sending(&x.bundle) || self.cat.bundles.get(&x.bundle).is_some_and(|b| b.stripe.is_none()) {
                 left.push(x);
                 continue;
+            }
+            // an upload no longer on its way may have been finished by the
+            // client that has the folder now: its pieces are not strays
+            if self.replaced() {
+                left.push(x);
+                continue;
+            }
+            if let Some(st) = self.cat.bundles.get(&x.bundle).and_then(|b| b.stripe.as_ref()) {
+                // it is where it belongs
+                if (st.k, st.m) == (x.k, x.m) && st.holders.iter().any(|h| h.piece == x.piece as u64 && h.place == x.place) {
+                    continue;
+                }
+                // another device that knows the bundle cuts it anew by itself,
+                // and its pieces have the same names: whatever this catalog
+                // says, one there may be the other's, told of or not. It stays
+                if !self.untold.lock().unwrap_or_else(|e| e.into_inner()).contains(&x.bundle) {
+                    left.push(x);
+                    continue;
+                }
             }
             let Some(store) = self.stores.get(&x.place).cloned() else {
                 left.push(x);
@@ -5239,7 +5477,9 @@ impl Client {
         for (name, mark) in done {
             text.push_str(&format!("{name} {mark}\n"));
         }
-        let _ = fs::write(self.dir.join(KEEPS_SIGNED), text);
+        if let Ok(_turn) = self.dir.writing() {
+            let _ = fs::write(self.dir.join(KEEPS_SIGNED), text);
+        }
     }
 
     // One stripe's keep record (sign_keeps); whether a box took a new one
@@ -5349,7 +5589,7 @@ impl Client {
             .get(id)
             .cloned()
             .ok_or(Error::Corrupt("bundle"))?;
-        let (st, warnings) = self.write_stripe(&rec, k, m, 1)?;
+        let (st, warnings) = self.write_stripe(&rec, self.bundle_bytes(&rec)?, k, m, 1)?;
         if let Some(r) = self.cat.bundles.get_mut(id) {
             r.stripe = Some(st);
             r.state = BundleState::Stored;
@@ -5368,8 +5608,10 @@ impl Client {
     }
 
     // A ratio change, step by step as the core's migration says: the new set
-    // written in full and recorded before any old piece goes.
-    fn migrate(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<(), Error> {
+    // written in full and recorded before any old piece goes, and the old ones
+    // go once each new one answers with its signed header and its length
+    // (`drop_migrated`). Whether another device's was taken over instead.
+    fn migrate(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<bool, Error> {
         let rec = self
             .cat
             .bundles
@@ -5377,46 +5619,168 @@ impl Client {
             .cloned()
             .ok_or(Error::Corrupt("bundle"))?;
         let Some(cur) = rec.stripe.clone() else {
-            return Ok(());
+            return Ok(false);
         };
-        let (old, new) = match rec.old.clone() {
-            // a migration that stopped after the switch: only the dropping is left
-            Some(old) => (old, cur),
-            None => {
-                if (cur.k as u64, cur.m as u64) == (k, m) {
-                    return Ok(());
-                }
-                // the pieces known here may be gone, cut anew by another
-                // device: its record is taken over, nothing written
-                if self.bundle_bytes(&rec).is_err() {
-                    if let Some((other, _)) = self.cut_anew(&cur) {
-                        if let Some(r) = self.cat.bundles.get_mut(id) {
-                            r.stripe = Some(other);
-                        }
-                        return self.save();
-                    }
-                }
-                let mut mig =
-                    ratio::start(cur.k as u64, cur.m as u64, k, m).ok_or(Error::BadRatio)?;
-                let (new, _) = self.write_stripe(&rec, k, m, cur.rev + 1)?;
-                while let Step::WriteNew(i) = ratio::next_step(&mig) {
-                    mig = ratio::apply(&mig, Step::WriteNew(i));
-                }
-                debug_assert_eq!(ratio::current(&mig), (k, m));
+        if rec.old.is_some() || (cur.k as u64, cur.m as u64) == (k, m) {
+            return Ok(false);
+        }
+        // the pieces known here may be gone, cut anew by another
+        // device: its record is taken over, nothing written
+        let bytes = match self.bundle_bytes(&rec) {
+            Ok(b) => b,
+            Err(e) => {
+                let (other, _) = self.cut_anew(&cur).ok_or(e)?;
                 if let Some(r) = self.cat.bundles.get_mut(id) {
-                    r.old = Some(cur.clone());
-                    r.stripe = Some(new.clone());
+                    r.stripe = Some(other);
                 }
                 self.save()?;
-                (cur, new)
+                return Ok(true);
             }
         };
-        debug_assert!(new.k != old.k || new.m != old.m);
-        self.drop_stripe(&self.freshest_stripe(&old));
-        if let Some(r) = self.cat.bundles.get_mut(id) {
-            r.old = None;
+        let mut mig = ratio::start(cur.k as u64, cur.m as u64, k, m).ok_or(Error::BadRatio)?;
+        let (new, _) = self.write_stripe(&rec, bytes, k, m, cur.rev + 1)?;
+        while let Step::WriteNew(i) = ratio::next_step(&mig) {
+            mig = ratio::apply(&mig, Step::WriteNew(i));
         }
-        self.save()
+        debug_assert_eq!(ratio::current(&mig), (k, m));
+        if let Some(r) = self.cat.bundles.get_mut(id) {
+            r.old = Some(cur);
+            r.stripe = Some(new);
+        }
+        self.save()?;
+        Ok(false)
+    }
+
+    // The old pieces of the bundles in a new ratio go once every box has the
+    // catalog that names the new ones and each new one answers as whole.
+    // With no ratio ever set, every device cuts along the one path of
+    // `effective_ratio` and only to more pieces, so the largest whole set is
+    // never an old one, whoever cuts at the same time. A ratio set by hand
+    // can go back to fewer pieces: then every other device that is not
+    // retired must have told a catalog that has these settings and names the
+    // new set, read after this one is told, and the new set is looked at
+    // last. Of two devices going opposite ways the one to more pieces drops
+    // its old ones, and the other finds that its set is not named. A cut to
+    // more pieces waits for no device to name it, only while one tells that
+    // it is dropping that very set (`old`). Until then the catalog keeps the
+    // old ones, for a later flush. How many
+    fn drop_migrated(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<usize, Error> {
+        let waiting: Vec<(Hash, Stripe, Stripe)> =
+            self.cat.bundles.values().filter_map(|b| Some((b.id, b.stripe.clone()?, b.old.clone()?))).collect();
+        if waiting.is_empty() || self.take_in_first {
+            return Ok(0);
+        }
+        let was_set = !self.cat.ratios.is_empty();
+        // nothing told since the last look: one list a box, and no more
+        let listed = if was_set { self.catalogs_listed() } else { Some(BTreeMap::new()) };
+        let Some(listed) = listed else { return Ok(0) };
+        let mut look: BTreeSet<String> = waiting.iter().map(|(id, n, _)| stripe_name(id, n.k, n.m)).collect();
+        look.extend(listed.iter().flat_map(|(p, names)| names.iter().map(move |n| format!("{p} {n}"))));
+        look.extend(self.waited_for().iter().map(|d| format!("{d:x}")));
+        if was_set && look == self.looked {
+            return Ok(0);
+        }
+        self.save()?;
+        if !self.publish_to_all()? {
+            return Ok(0);
+        }
+        let others = if was_set { self.told_by_others(&listed) } else { Some(Vec::new()) };
+        let Some(others) = others else { return Ok(0) };
+        let (mut dropped, mut changed) = (0, false);
+        for (id, new, old) in waiting {
+            if spent(&self.flush_budget, report, began) {
+                report.more = true;
+                break;
+            }
+            let now = self.freshest_stripe(&new);
+            if !(Cached { bundle: id, stripe: now.clone(), stores: self.stores.clone() }).stored_safely() {
+                // the new set gone: another that is there takes its place
+                if self.fetch_bundle(&now).is_err() {
+                    if let Some((there, _)) = self.cut_anew(&now) {
+                        let same = (there.k, there.m) == (old.k, old.m);
+                        if let Some(r) = self.cat.bundles.get_mut(&id) {
+                            r.stripe = Some(Stripe { rev: there.rev.max(now.rev + 1), ..there });
+                            r.old = (!same).then_some(old);
+                            changed = true;
+                        }
+                    }
+                }
+                continue;
+            }
+            let knows = |c: &Catalog| self.cat.ratios.iter().all(|s| {
+                c.ratios.iter().any(|o| o.folder == s.folder && (o.time, o.device) >= (s.time, s.device))
+            });
+            let names = |c: &Catalog| knows(c) && c.bundles.get(&id).and_then(|b| b.stripe.as_ref()).is_some_and(|s| (s.k, s.m) == (new.k, new.m));
+            let drops = |c: &Catalog| c.bundles.get(&id).and_then(|b| b.old.as_ref()).is_some_and(|s| (s.k, s.m) == (new.k, new.m));
+            if !others.iter().all(|c| if new.n() > old.n() { !drops(c) } else { names(c) }) {
+                continue;
+            }
+            self.drop_stripe(&self.freshest_stripe(&old));
+            if let Some(r) = self.cat.bundles.get_mut(&id) {
+                r.old = None;
+            }
+            dropped += 1;
+        }
+        if dropped > 0 || changed {
+            self.save()?;
+        }
+        // (a device of an older release writes no mark: looked at every time)
+        let marked = |c: &Catalog| listed.values().flatten().any(|n| n.starts_with(&format!("{MARKS}{:016x}.", c.device)));
+        if was_set && !report.more && !changed && others.iter().all(marked) {
+            self.looked = look;
+        }
+        Ok(dropped)
+    }
+
+    /// The devices old pieces wait for after a ratio was set to fewer pieces,
+    /// by name and id; none when no such old pieces are left
+    pub(crate) fn old_pieces_wait_for(&self) -> Vec<String> {
+        if self.cat.ratios.is_empty() || !self.cat.bundles.values().any(|b| b.old.as_ref().zip(b.stripe.as_ref()).is_some_and(|(o, n)| n.n() <= o.n())) {
+            return Vec::new();
+        }
+        self.waited_for().iter().map(|d| format!("{} ({d:x})", self.cat.devices.get(d).map_or("", String::as_str))).collect()
+    }
+
+    fn waited_for(&self) -> Vec<u64> {
+        self.cat.devices.keys().copied().filter(|d| *d != self.cat.device && !self.cat.retired.contains(d)).collect()
+    }
+
+    // The other devices' catalogs and marks on each box; None when a box does
+    // not answer
+    fn catalogs_listed(&self) -> Option<BTreeMap<u64, Vec<String>>> {
+        let mine = format!("index/{:016x}", self.cat.device);
+        let places = self.cat.boxes.iter().map(|b| b.place).filter(|p| !self.drained.contains_key(p));
+        places.map(|p| {
+            let mut names = self.stores.get(&p)?.list("index/").ok()?;
+            names.retain(|n| !n.starts_with(&mine));
+            Some((p, names))
+        }).collect()
+    }
+
+    // The newest catalog each other device that is not retired has on the
+    // boxes; None when a box does not answer, or a device has none there
+    fn told_by_others(&self, listed: &BTreeMap<u64, Vec<String>>) -> Option<Vec<Catalog>> {
+        let others = self.waited_for();
+        let mut newest: BTreeMap<u64, Catalog> = BTreeMap::new();
+        let mut read: HashSet<Hash> = HashSet::new();
+        for (place, there) in listed {
+            let s = self.stores.get(place)?;
+            for d in &others {
+                let name = format!("index/{d:016x}");
+                if !there.contains(&name) {
+                    continue;
+                }
+                let sealed = s.get(&name).ok()?;
+                if !read.insert(*blake3::hash(&sealed).as_bytes()) {
+                    continue;
+                }
+                let c = self.open_catalog(&name, &sealed).filter(|c| c.device == *d)?;
+                if newest.get(d).is_none_or(|n| (n.seq, n.snapshot) < (c.seq, c.snapshot)) {
+                    newest.insert(*d, c);
+                }
+            }
+        }
+        (newest.len() == others.len()).then(|| newest.into_values().collect())
     }
 
     fn spread_warnings(&self, places: &[Place], chosen: &[u64], m: u64) -> Vec<String> {
@@ -5450,6 +5814,7 @@ impl Client {
         if self.unsaved {
             self.save()?;
         }
+        self.attach_known_boxes();
         self.refresh_account()?;
         // the owner's home pins, from another of their devices
         self.adopt_home_pins();
@@ -5477,7 +5842,7 @@ impl Client {
             self.told.clear();
             self.taken.clear();
             self.save()?;
-            fs::remove_file(self.dir.join("resync"))?;
+            self.dir.remove(self.dir.join("resync"))?;
         }
         let mut sent = FlushReport::default();
         let began = std::time::Instant::now();
@@ -5495,11 +5860,14 @@ impl Client {
         // longer lists this device's catalog is told again
         let mut listed: HashMap<u64, Vec<String>> = HashMap::new();
         for (place, s) in &self.stores {
-            if let Ok(names) = s.list("index/") {
-                if !names.contains(&mine) {
-                    self.told.remove(place);
+            match s.list("index/") {
+                Ok(names) => {
+                    if !names.contains(&mine) {
+                        self.told.remove(place);
+                    }
+                    listed.insert(*place, names);
                 }
-                listed.insert(*place, names);
+                Err(e) => drop(self.refused.insert(*place, e.to_string())),
             }
         }
         // Published before taking anything in: a device must be known to the
@@ -5507,7 +5875,7 @@ impl Client {
         // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
         if self.tell(&key, &listed)? == 0 && !self.reading_only {
-            return Ok(Taken { report, listed, left: Vec::new(), done: true, rest: None });
+            return Ok(Taken { report, listed, left: Vec::new(), done: true, rest: None, by: None });
         }
         // Only a catalog whose mark is not the one taken in last is read; a
         // device that writes no mark (an older release) is read every time.
@@ -5550,19 +5918,49 @@ impl Client {
                 }
                 let Ok(sealed) = s.get(name) else { continue };
                 let Some(c) = self.open_catalog(name, &sealed) else { continue };
-                // a mark counts only for the catalog it names
-                if let Some(m) = mark.filter(|m| *m == change_key_of(&c)) {
+                // moving a chunk or marking a bundle is a save of the catalog
+                // that numbers no version
+                let old = theirs.get(&c.device);
+                let newer = old.is_none_or(|old| (old.seq, old.snapshot) < (c.seq, c.snapshot));
+                // a mark counts only for the catalog it names, and only when
+                // that is the one taken in, from this box or another
+                if let Some(m) = mark.filter(|m| *m == change_key_of(&c) && (newer || old.is_some_and(|old| *m == change_key_of(old)))) {
                     self.taken.insert(c.device, m.to_string());
                 }
-                if theirs.get(&c.device).is_none_or(|old| old.seq < c.seq) {
+                if newer {
                     theirs.insert(c.device, c);
                 }
             }
+        }
+        // another device's record of a bundle not sent from here: where it
+        // does not hold all of this one's, this one's goes under a new name
+        let taken_names: Vec<Hash> = theirs
+            .values()
+            .filter(|c| !self.cat.retired.contains(&c.device))
+            .flat_map(|c| c.bundles.values())
+            .filter(|b| {
+                b.state == BundleState::Stored
+                    && self.cat.bundles.get(&b.id).is_some_and(|mine| {
+                        mine.state != BundleState::Stored && !(b.len >= mine.len && b.chunks.starts_with(&mine.chunks))
+                    })
+            })
+            .map(|b| b.id)
+            .collect();
+        for id in taken_names {
+            self.move_bundle(&id)?;
         }
         // the catalog of a device retired by hand is not taken in any more
         for c in theirs.values() {
             if !self.cat.retired.contains(&c.device) {
                 self.cat.absorb(c);
+            }
+        }
+        // what an unlock held back goes now, before it is told of as sent
+        if std::mem::take(&mut self.take_in_first) {
+            let mut held = FlushReport::default();
+            match self.flush_send(&mut held, std::time::Instant::now()) {
+                Ok(_) => report.more |= held.more,
+                Err(e) => report.flush = Some(e.to_string()),
             }
         }
         let mut reached: Vec<u64> = listed.keys().copied().collect();
@@ -5601,15 +5999,20 @@ impl Client {
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.unsaved = true;
         }
-        Ok(Taken { report, listed, left, done: false, rest: rest.then_some((sent, began)) })
+        Ok(Taken { report, listed, left, done: false, rest: rest.then_some((sent, began)), by: Some(self.writes.clone()) })
     }
 
     /// A sync's second half (`sync_take`): what it took in saved, flushed,
     /// then this device's catalog told to every place, as `sync` always did.
     pub fn sync_finish(&mut self, taken: Taken) -> Result<SyncReport, Error> {
-        let Taken { mut report, listed, left, done, rest } = taken;
+        let Taken { mut report, listed, left, done, rest, by } = taken;
         if done {
             return Ok(report);
+        }
+        // taken in by a client since replaced: this one has none of it, and
+        // must not tell the boxes that it has
+        if !by.is_some_and(|w| Arc::ptr_eq(&w, &self.writes)) {
+            return Err(Error::Refused("the device was locked during the sync: the next one takes it in again".into()));
         }
         // nothing new but the times places answered (which move every sync
         // and are left out of what is told): kept for the next save, not
@@ -5650,11 +6053,38 @@ impl Client {
         change_key_of(&self.cat)
     }
 
+    // Before the catalog goes out: what a failed first try of a bundle left
+    // goes while no other device can know the bundle. The next save writes the
+    // notes without it (sync_finish sees they differ): a disk that takes none
+    // now does not hold up the telling, and an old note of a bundle told of
+    // deletes nothing
+    pub(crate) fn first_tries_gone(&mut self) {
+        let first = {
+            let untold = self.untold.lock().unwrap_or_else(|e| e.into_inner());
+            self.cat.strays.iter().any(|x| untold.contains(&x.bundle))
+        };
+        if first {
+            self.clean_strays();
+        }
+        self.telling();
+    }
+
+    // The catalog goes out, and names every bundle stored by now
+    fn telling(&self) {
+        let stored = |id: &Hash| self.cat.bundles.get(id).is_some_and(|b| b.state == BundleState::Stored);
+        self.untold.lock().unwrap_or_else(|e| e.into_inner()).retain(|id| !stored(id));
+    }
+
+    pub(crate) fn made(&self, id: Hash) {
+        self.untold.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+    }
+
     // This device's catalog, sealed, and its mark, on every reachable place
     // not told of this one yet (or told more than TELL_AGAIN ago, so the
     // times places answered spread too); its older marks taken away. How
     // many places have it now
     fn tell(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>) -> Result<usize, Error> {
+        self.first_tries_gone();
         let now = self.now();
         let name = format!("index/{:016x}", self.cat.device);
         let mark = format!("{MARKS}{:016x}.{key}", self.cat.device);
@@ -5668,15 +6098,22 @@ impl Client {
             }
             if self.told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN) {
                 have += 1;
+                self.refused.remove(place);
                 continue;
             }
             if sealed.is_none() {
                 sealed = Some(seal(&self.ring.current().1.index, name.as_bytes(), &self.cat.encode(true))?);
             }
             let Some(b) = &sealed else { continue };
-            if s.put(&name, b).is_err() || s.put(&mark, b"1").is_err() {
+            // never an older catalog over the newer client's
+            if self.replaced() {
+                return Err(Error::Refused("the folder was opened again since: a newer client tells the boxes".into()));
+            }
+            if let Err(e) = s.put(&name, b).and_then(|()| s.put(&mark, b"1")) {
+                self.refused.insert(*place, e.to_string());
                 continue;
             }
+            self.refused.remove(place);
             // the older marks, from the list already read: a box lists only
             // whole folders ("index/"), so a list of "index/<device>." was
             // refused and old marks were never taken away (found by the
@@ -5775,9 +6212,21 @@ impl Client {
     // this device's catalog, sealed, on every reachable box, told or not;
     // how many took it
     pub fn publish(&self) -> Result<usize, Error> {
+        Ok(self.publish_where()?.len())
+    }
+
+    // The same; whether every box of the account took it, one its pieces are
+    // moved off aside
+    fn publish_to_all(&self) -> Result<bool, Error> {
+        let took = self.publish_where()?;
+        Ok(self.cat.boxes.iter().map(|b| b.place).filter(|p| !self.drained.contains_key(p)).all(|p| took.contains(&p)))
+    }
+
+    fn publish_where(&self) -> Result<Vec<u64>, Error> {
         if self.copy {
             return Err(Error::Refused("a read copy tells the boxes nothing".into()));
         }
+        self.telling();
         let name = format!("index/{:016x}", self.cat.device);
         let sealed = seal(
             &self.ring.current().1.index,
@@ -5786,9 +6235,10 @@ impl Client {
         )?;
         Ok(self
             .stores
-            .values()
-            .filter(|s| s.put(&name, &sealed).is_ok())
-            .count())
+            .iter()
+            .filter(|(_, s)| s.put(&name, &sealed).is_ok())
+            .map(|(p, _)| *p)
+            .collect())
     }
 
     // Cleanup
@@ -5839,59 +6289,6 @@ impl Client {
         (bundle_fate(&ids, &sizes, &here), here)
     }
 
-    // Chunks moved into the open bundle, as many at a time as fill one. One
-    // with a key of its own is copied as it is: its key goes with it,
-    // whatever the bundles' generations. One from before chunk keys moves to
-    // the new form here, as cleanup repacks it anyway (storage.md, Key
-    // hierarchy, Moving to it): opened and sealed under a random key of its
-    // own. Nothing is re-encrypted for a revoke. `fresh`: sealed anew under a
-    // new key even so (the optional re-encryption).
-    fn move_chunks(&mut self, ids: &[Hash], fresh: bool) -> Result<(), Error> {
-        let (mut taken, mut bytes) = (Vec::new(), 0);
-        for id in ids {
-            let loc = *self.cat.chunks.get(id).ok_or(Error::Corrupt("chunk"))?;
-            let (sealed, key) = match loc.key {
-                Some(k) if !fresh => {
-                    let sealed = self.read_sealed(&loc.bundle, loc.offset, loc.sealed as u64)?;
-                    let mut plain = vec![0; loc.plain as usize];
-                    crypto::open_chunk(&k, self.ring.naming(), id, &mut sealed.clone(), &mut plain)?;
-                    (sealed, k)
-                }
-                _ => {
-                    let plain = self.read_chunk(&ChunkRef { id: *id, len: loc.plain as u64 })?;
-                    let key: Key = random_bytes()?;
-                    (crypto::seal_chunk(&key, id, &plain)?, key)
-                }
-            };
-            bytes += sealed.len() as u64;
-            taken.push(pipeline::Prepared { id: *id, len: loc.plain as usize, sealed: Some(sealed), key: Some(key) });
-            if bytes >= BUNDLE_TARGET {
-                self.write_chunks(std::mem::take(&mut taken))?;
-                bytes = 0;
-            }
-        }
-        self.write_chunks(taken)
-    }
-
-    // Live chunks out of their bundles and on the boxes, a bundle at a time;
-    // which bundles. One with a chunk that does not open stays as it is.
-    fn move_and_send(&mut self, bundles: &[(Hash, Vec<Hash>)], fresh: bool) -> Result<Vec<Hash>, Error> {
-        let mut done = Vec::new();
-        for (b, here) in bundles {
-            match self.move_chunks(here, fresh) {
-                Err(e @ (Error::Crypto | Error::Tampered(_))) if !fresh => {
-                    eprintln!("storage: bundle {} is not repacked: {e}", hex(&b[..6]));
-                }
-                r => {
-                    r?;
-                    done.push(*b);
-                }
-            }
-        }
-        self.flush()?;
-        Ok(done)
-    }
-
     // Whether every live chunk that was in a bundle is on the boxes where it
     // is now: a flush may have only sealed what was moved
     fn stored_elsewhere(&self, b: &BundleRec, live: &[Hash]) -> bool {
@@ -5903,8 +6300,7 @@ impl Client {
     // every device that is not retired has published a catalog that saw the
     // mark, because a device stops reusing a marked bundle's chunks once it has
     // seen the mark. A bundle mostly unused is repacked first: its live chunks
-    // are copied into a new bundle, and once that is stored the old one is
-    // unused.
+    // go up in a new bundle, and once that is stored the old one is unused.
     pub fn gc(&mut self) -> Result<GcReport, Error> {
         // the newest catalog of every device that could still be using a bundle
         self.sync()?;
@@ -5922,7 +6318,7 @@ impl Client {
             .collect();
         if !repack.is_empty() {
             // a failure stops here: nothing old goes
-            report.repacked = self.move_and_send(&repack, false)?.len();
+            report.repacked = self.move_chunks(&repack, false)?.len();
         }
         let live = self.live_chunks();
         // every device that could still reuse a chunk, retired ones aside
@@ -5942,6 +6338,7 @@ impl Client {
             .filter(|b| b.state == BundleState::Stored)
             .cloned()
             .collect();
+        let mut unused = Vec::new();
         for b in stored {
             match self.fate_of(&b, &live).0 {
                 BundleFate::Delete if self.stored_elsewhere(&b, &live) => {
@@ -5951,15 +6348,7 @@ impl Client {
                     }
                     seen.insert(me);
                     if devices.is_subset(seen) {
-                        for st in [&b.stripe, &b.old].into_iter().flatten() {
-                            self.drop_stripe(&self.freshest_stripe(st));
-                        }
-                        self.cat.bundles.remove(&b.id);
-                        self.cat.condemned.remove(&b.id);
-                        self.cat.gone.insert(b.id);
-                        self.cat.chunks.retain(|_, l| l.bundle != b.id);
-                        let _ = fs::remove_file(self.cache_path(&b.id));
-                        report.deleted += 1;
+                        unused.push(b);
                     } else {
                         report.waiting_for_devices += 1;
                     }
@@ -5967,6 +6356,26 @@ impl Client {
                 BundleFate::Repack => report.worth_repacking += 1,
                 BundleFate::Keep | BundleFate::Delete => {}
             }
+        }
+        // The catalog that needs none of them is on this disk and on every
+        // box before anything goes: a crash here, or a device that has only
+        // some of the boxes to go by, never looks for a file where it was
+        if !unused.is_empty() {
+            self.save()?;
+            if !self.publish_to_all()? {
+                return Err(Error::Refused("not every box took this device's catalog: nothing was deleted".into()));
+            }
+        }
+        for b in unused {
+            for st in [&b.stripe, &b.old].into_iter().flatten() {
+                self.drop_stripe(&self.freshest_stripe(st));
+            }
+            self.cat.bundles.remove(&b.id);
+            self.cat.condemned.remove(&b.id);
+            self.cat.gone.insert(b.id);
+            self.cat.chunks.retain(|_, l| l.bundle != b.id);
+            let _ = self.dir.remove(self.cache_path(&b.id));
+            report.deleted += 1;
         }
         report.strays = self.clean_strays();
         self.save()?;
@@ -6083,7 +6492,7 @@ impl Client {
                             throttle: self.throttle.as_ref(),
                             now,
                             full: repair::FullCheck::ALWAYS,
-                            quiet: &quiet,
+                            quiet: &quiet, frames: &repair::Unmetered
                         },
                     ));
                 }
@@ -6549,7 +6958,7 @@ pub fn request_join(
     private_dir(dir)?;
     let device_secret: [u8; 32] = random_bytes()?;
     let secret: [u8; 16] = random_bytes()?;
-    atomic_write(dir, "device-key", &device_secret, None)?;
+    crate::boxes::atomic_write(dir, "device-key", &device_secret, None)?;
     let key = FileDeviceKey::from_secret(device_secret);
     let device = u64::from_le_bytes(random_bytes::<8>()?);
     let (public, sign) = (key.seal_public(), key.public());
@@ -6572,7 +6981,7 @@ pub fn request_join(
     w.str(&boxrec.home);
     w.str(&boxrec.name);
     w.raw(&secret);
-    atomic_write(dir, "joining", &w.buf, None)?;
+    crate::boxes::atomic_write(dir, "joining", &w.buf, None)?;
     store.put(&join_name(&join_key(&secret, JOIN_TAG)), &req.encode())?;
     Ok(join_code(&secret))
 }
@@ -6680,7 +7089,7 @@ pub fn finish_join_with(
     private_dir(&dir.join("cache"))?;
     let folder = crate::folder::hold(dir)?;
     let mut c = Client::bare(dir, key, owner, cat);
-    c.folder = Some(folder);
+    c.holds(folder);
     c.account = account;
     c.ring = ring;
     c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
@@ -6751,7 +7160,7 @@ pub(crate) fn request_join_under(
     w.u64(device);
     w.str(name);
     w.raw(secret);
-    atomic_write(dir, "joining", &w.buf, None)?;
+    crate::boxes::atomic_write(dir, "joining", &w.buf, None)?;
     mailbox.put(&join_name(&join_key(secret, JOIN_TAG)), &req.encode())?;
     Ok(req)
 }
@@ -6924,7 +7333,7 @@ pub fn finish_join_as(
     let folder = crate::folder::hold(dir)?;
     let local = local_key(dir, key.as_ref())?;
     let mut c = Client::bare(dir, key, owner, cat);
-    c.folder = Some(folder);
+    c.holds(folder);
     c.held = true;
     c.local = Some(local);
     c.account = account;
@@ -7130,6 +7539,12 @@ fn decode_homes(bytes: &[u8]) -> Option<std::collections::BTreeMap<[u8; 32], Str
         out.insert(key, h.to_string());
     }
     Some(out)
+}
+
+// a box's refusal to put other content under a piece's name, known by its
+// text: the wire has no status of its own for it (server.rs says why)
+fn name_taken(e: &Error) -> bool {
+    matches!(e, Error::Io(e) if e.to_string().contains(crate::stripe::OTHER_PIECE))
 }
 
 // a flush that did something and has used up its time: at least one bundle a

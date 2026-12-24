@@ -627,6 +627,11 @@ test('repair falling behind, stuck or out of room is mailed once; quiet reports 
   assert.equal(mail.filter((m) => m.text.includes('well again: stuck')).length, 1);
   assert.equal(mail.filter((m) => m.text.includes('well again: behind')).length, 1);
   assert.equal((await call(boxA, 'report', { report: { ...quiet, waiting: -1 } }))[0], 400);
+  // behind because only the relay is left: it says which box, and no other text
+  await call(boxA, 'report', { report: { ...quiet, waiting: 7, relay_only: ['b2', '<b>x</b>'] } });
+  later(3700);
+  await call(boxA, 'report', { report: { ...quiet, waiting: 7, relay_only: ['b2', '<b>x</b>'] } });
+  assert.match(mail.at(-1).text, /7 piece\(s\) waiting for repair since \S+: only the relay reaches b2, a few pieces a day/);
 });
 
 test('numbers are written one way: a lease or a place cannot be named twice', async () => {

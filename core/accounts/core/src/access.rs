@@ -919,37 +919,47 @@ fn fresh_epoch(a: &mut Access) -> Result<u64, Refused> {
     Ok(e)
 }
 
-// the thing grants reaching `p` that its service's keys do not cover; `r`
-// is `p`'s reach
-fn needed_by(a: &Access, p: &Key, r: &Reach) -> Vec<Where> {
+// the thing grants reaching `p` that its service's keys do not cover, but
+// for those `taken` already names (each then taken); `r` is `p`'s reach
+fn needed_by(a: &Access, p: &Key, r: &Reach, taken: &mut Vec<bool>) -> Vec<Where> {
     let mine = teams_of(&a.teams, p);
     let mut out = Vec::new();
     let mut i = 0;
-    while i < a.grants.len() {
-        let g = a.grants[i];
-        match g.at {
-            Where::Thing(s, _) => {
-                if reaches_with(&g.who, p, &mine) && reach_level(r, &Where::Service(s)) == 0 {
-                    out.push(g.at);
+    while i < a.grants.len() && i < taken.len() {
+        if !taken[i] {
+            let g = a.grants[i];
+            match g.at {
+                Where::Thing(s, _) => {
+                    if reaches_with(&g.who, p, &mine) && reach_level(r, &Where::Service(s)) == 0 {
+                        out.push(g.at);
+                        taken[i] = true;
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
         i += 1;
     }
     out
 }
 
-// `known`: the people's reaches already worked out, in order; the rest are
-// worked out here
+// The places any of `people` needs, each grant's once however many it
+// reaches. `known`: the people's reaches already worked out, in order; the
+// rest are worked out here
 fn needed_by_all(a: &Access, people: &[Key], known: &[Reach]) -> Vec<Where> {
+    let mut taken = Vec::new();
+    let mut g = 0;
+    while g < a.grants.len() {
+        taken.push(false);
+        g += 1;
+    }
     let mut out = Vec::new();
     let mut i = 0;
     while i < people.len() {
         let more = if i < known.len() {
-            needed_by(a, &people[i], &known[i])
+            needed_by(a, &people[i], &known[i], &mut taken)
         } else {
-            needed_by(a, &people[i], &reach_of(a, &people[i]))
+            needed_by(a, &people[i], &reach_of(a, &people[i]), &mut taken)
         };
         out.extend_from_slice(&more);
         i += 1;
@@ -1511,4 +1521,74 @@ pub fn act(a: &mut Access, actor: &Key, op: &Op, now: u64, seen: &[u64]) -> Resu
         return Err(Refused::Full);
     }
     make_sets(a, &gave, actor, true, now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn key(i: u8) -> Key {
+        [i; 32]
+    }
+
+    fn place(svc: u8, id: u8) -> Where {
+        match svc {
+            0 => Where::Everything,
+            1 => Where::Service(Service::Git),
+            2 => Where::Thing(Service::Git, key(id)),
+            _ => Where::Thing(Service::Files, key(id)),
+        }
+    }
+
+    // as `needed_by_all` was before 2026-12-24: every person's needed places,
+    // each grant's once for each of them it reaches
+    fn each_persons_every_place(a: &Access, people: &[Key]) -> Vec<Where> {
+        let mut out = Vec::new();
+        for p in people {
+            let (r, mine) = (reach_of(a, p), teams_of(&a.teams, p));
+            for g in &a.grants {
+                if let Where::Thing(s, _) = g.at {
+                    if reaches_with(&g.who, p, &mine) && reach_level(&r, &Where::Service(s)) == 0 {
+                        out.push(g.at);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn sets(places: &[Where]) -> Vec<(u8, Thing)> {
+        thing_list(places).iter().map(|t| (t.svc, t.id)).collect()
+    }
+
+    proptest! {
+        #[test]
+        fn a_place_once_however_many_need_it_is_the_same_sets(
+            roles in prop::collection::vec((1u8..6, 0u8..4), 0..4),
+            teams in prop::collection::vec(prop::collection::vec(1u8..6, 0..4), 0..4),
+            grants in prop::collection::vec((any::<bool>(), 0u8..6, 0u8..4, 0u8..4, 0usize..3), 0..24),
+            people in prop::collection::vec(1u8..6, 0..6),
+            known in 0usize..6,
+        ) {
+            let mut a = new_access(key(9), Kind::Work, 0);
+            for (k, r) in roles {
+                let role = [Role::Owner, Role::Admin, Role::Member, Role::Guest][r as usize];
+                let _ = act(&mut a, &key(9), &Op::Add(key(k), role), 0, &[]);
+            }
+            for (i, t) in teams.iter().enumerate() {
+                a.teams.push(Team { id: i as u64, name: b"t".to_vec(), people: t.iter().map(|k| key(*k)).collect() });
+            }
+            for (team, who, svc, id, rung) in grants {
+                let who = if team { Who::Team(u64::from(who) % 4) } else { Who::Person(key(who)) };
+                let rung = [Rung::Read, Rung::Write, Rung::Manage][rung];
+                a.grants.push(Grant { who, rung, at: place(svc, id) });
+            }
+            let people: Vec<Key> = people.into_iter().map(key).collect();
+            let known: Vec<Reach> = people.iter().take(known).map(|p| reach_of(&a, p)).collect();
+            let once = needed_by_all(&a, &people, &known);
+            prop_assert_eq!(sets(&once), sets(&each_persons_every_place(&a, &people)));
+            prop_assert!(once.len() <= a.grants.len());
+        }
+    }
 }

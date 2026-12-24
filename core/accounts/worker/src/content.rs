@@ -1209,3 +1209,212 @@ mod tests {
         assert_eq!(store.wait, Some(3540));
     }
 }
+
+// Every message about shared content that is signed: what a signature covers,
+// and what each reader of one refuses (docs/design/shared-content.md).
+#[cfg(test)]
+mod signed {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde::de::DeserializeOwned;
+    use serde_json::Value;
+
+    const OWNER: Key = [1; 32];
+
+    fn key(i: u8) -> SigningKey { SigningKey::from_bytes(&[i; 32]) }
+    fn public(i: u8) -> Key { key(i).verifying_key().to_bytes() }
+    fn sign(i: u8, bytes: &[u8]) -> String { hex::encode(key(i).sign(bytes).to_bytes()) }
+    fn h(b: u8) -> String { hex::encode([b; 32]) }
+
+    // every way one field of `v` can be another value; a top-level
+    // "signature" is what the others are checked against, and stays
+    fn others(v: &Value, top: bool) -> Vec<(String, Value)> {
+        match v {
+            Value::Bool(b) => vec![(String::new(), Value::Bool(!b))],
+            Value::Number(n) => vec![(String::new(), Value::from(n.as_u64().unwrap() + 1))],
+            Value::String(s) => {
+                let first = if s.starts_with('0') { "1" } else { "0" };
+                vec![(String::new(), Value::String(format!("{first}{}", s.get(1..).unwrap_or(""))))]
+            }
+            Value::Array(a) => {
+                let mut all = vec![("[+]".into(), Value::Array(a.iter().cloned().chain(a.first().cloned()).collect()))];
+                for (i, x) in a.iter().enumerate() {
+                    for (at, y) in others(x, false) {
+                        let mut a = a.clone();
+                        a[i] = y;
+                        all.push((format!("[{i}]{at}"), Value::Array(a)));
+                    }
+                }
+                all
+            }
+            Value::Object(o) => {
+                let mut all = Vec::new();
+                for (k, x) in o.iter().filter(|(k, _)| !(top && *k == "signature")) {
+                    for (at, y) in others(x, false) {
+                        let mut o = o.clone();
+                        o.insert(k.clone(), y);
+                        all.push((format!(".{k}{at}"), Value::Object(o)));
+                    }
+                }
+                all
+            }
+            Value::Null => Vec::new(),
+        }
+    }
+
+    fn changed<T: Serialize + DeserializeOwned>(x: &T) -> Vec<(String, T)> {
+        let v = serde_json::to_value(x).unwrap();
+        let all: Vec<_> = others(&v, true).into_iter()
+            .filter_map(|(at, v)| Some((at, serde_json::from_value(v).ok()?))).collect();
+        assert!(!all.is_empty());
+        all
+    }
+
+    fn covers<T: Serialize + DeserializeOwned>(x: &T, bytes: impl Fn(&T, &Key) -> Vec<u8>) {
+        let signed = bytes(x, &OWNER);
+        assert_ne!(bytes(x, &[2; 32]), signed, "the fleet is not covered");
+        for (at, y) in changed(x) {
+            assert_ne!(bytes(&y, &OWNER), signed, "{at} is not covered");
+        }
+    }
+
+    fn namespace() -> Namespace { Namespace { record: h(3), service: "files".into(), thing: h(4) } }
+
+    fn request(protected: u8) -> Request {
+        let mut r = Request { namespace: namespace(), account: h(5), by: hex::encode(public(6)), at: 1000, previous: h(0),
+            operation: "edit".into(), signature: String::new(),
+            version: Version { sequence: 1, ciphertext: h(7), blob_root: h(8), blob_bytes: 1, blob_count: 1, logical: h(9),
+                protected: h(protected), keyset: "00".into(), epoch: 1, generation: 0, names: 2, access: 3, deleted: false } };
+        r.signature = sign(6, &r.bytes(&OWNER));
+        r
+    }
+
+    fn settings(of: Request) -> SettingsReceipt {
+        let mut s = SettingsReceipt { request: of, signature: String::new() };
+        s.signature = sign(20, &s.bytes(&OWNER));
+        s
+    }
+
+    fn receipt(request: Request, settings: Option<SettingsReceipt>) -> Receipt {
+        let mut r = Receipt { request, settings, signature: String::new() };
+        r.signature = sign(20, &r.bytes(&OWNER));
+        r
+    }
+
+    fn read() -> Read {
+        Read { namespace: namespace(), account: h(5), by: h(6), at: 1000, nonce: h(10), signature: h(11) }
+    }
+
+    #[test]
+    fn a_signature_covers_every_field_and_the_fleet() {
+        covers(&request(0), Request::bytes);
+        covers(&receipt(request(12), Some(settings(request(12)))), Receipt::bytes);
+        covers(&settings(request(12)).request, |r, o| SettingsReceipt { request: r.clone(), signature: String::new() }.bytes(o));
+        covers(&read(), Read::bytes);
+        covers(&RefsPost { namespace: namespace(), account: h(5), by: h(6), at: 1, objects: vec![h(7)], signature: String::new() }, RefsPost::bytes);
+        covers(&ReaderPost { namespace: namespace(), account: h(5), by: h(6), at: 1, keyset: "00".into(), epoch: 1, generation: 1,
+            reader: h(7), members: vec![h(8)], proof: String::new(), signature: String::new() }, ReaderPost::bytes);
+        covers(&TicketAsk { namespace: namespace(), account: h(5), by: h(6), at: 1, delete: false, key: h(7), to: h(8), nonce: h(9),
+            signature: String::new() }, TicketAsk::bytes);
+        // the reader key's proof is over the same post, and is not the post's own bytes
+        let post = ReaderPost { namespace: namespace(), account: h(5), by: h(6), at: 1, keyset: "00".into(), epoch: 1, generation: 1,
+            reader: h(7), members: vec![h(8)], proof: String::new(), signature: String::new() };
+        assert_ne!(post.proof_bytes(&OWNER), post.bytes(&OWNER));
+        assert_ne!(post.proof_bytes(&OWNER), ReaderPost { at: 2, ..post.clone() }.proof_bytes(&OWNER));
+    }
+
+    #[test]
+    fn a_receipt_is_taken_only_as_signed_and_whole() {
+        let names = public(20);
+        for good in [receipt(request(0), None), receipt(request(12), Some(settings(request(12))))] {
+            good.verify(&OWNER, &names).unwrap();
+            assert!(good.verify(&OWNER, &public(21)).is_err());
+            for (at, bad) in changed(&good) {
+                assert!(bad.verify(&OWNER, &names).is_err(), "{at}");
+            }
+        }
+        // each signed truly, and still not a receipt
+        let elsewhere = |f: fn(&mut Request)| {
+            let mut r = request(12);
+            f(&mut r);
+            r.signature = sign(6, &r.bytes(&OWNER));
+            receipt(request(12), Some(settings(r))).verify(&OWNER, &names)
+        };
+        assert!(elsewhere(|r| r.namespace.thing = h(40)).is_err(), "another namespace's settings");
+        assert!(elsewhere(|r| r.version.protected = h(41)).is_err(), "other settings than the head's");
+        assert!(receipt(request(12), None).verify(&OWNER, &names).is_err(), "protected, with no settings");
+    }
+
+    #[test]
+    fn a_boxs_and_a_devices_answers_are_taken_only_as_signed_and_in_time() {
+        let names = public(20);
+        let query = GateQuery { namespace: namespace(), challenge: h(10), object: None };
+        let gate = |at: u64, reader: Option<String>| {
+            let mut g = Gate { namespace: namespace(), reader, generation: 1, keyset: "00".into(), epoch: 1, writers: h(11),
+                deleted: false, at, nonce: h(10), object: None, granted: false, signature: String::new() };
+            g.signature = sign(20, &g.bytes(&OWNER));
+            g
+        };
+        gate(1000, Some(h(12))).verify(&OWNER, &names, &query, 1000).unwrap();
+        for (at, bad) in changed(&gate(1000, Some(h(12)))) {
+            assert!(bad.verify(&OWNER, &names, &query, 1000).is_err(), "gate{at}");
+        }
+        for (at, fine) in [(1000 + orgs::AT_SLACK, true), (1000 + orgs::AT_SLACK + 1, false), (1000 - orgs::AT_SLACK - 1, false)] {
+            assert_eq!(gate(at, None).verify(&OWNER, &names, &query, 1000).is_ok(), fine, "{at}");
+        }
+        // signed, for another question
+        let asked = |f: fn(&mut GateQuery)| {
+            let mut q = query.clone();
+            f(&mut q);
+            gate(1000, None).verify(&OWNER, &names, &q, 1000)
+        };
+        assert!(asked(|q| q.namespace.thing = h(40)).is_err());
+        assert!(asked(|q| q.challenge = h(41)).is_err());
+        assert!(asked(|q| q.object = Some(h(42))).is_err());
+
+        let read = read();
+        let view = |at: u64, nonce: String, receipt: Option<Receipt>| {
+            let mut v = View { names: 2, access: 3, receipt, at, nonce, signature: String::new() };
+            v.signature = sign(20, &v.bytes(&OWNER, &read));
+            v
+        };
+        let whole = view(1000, h(10), Some(receipt(request(0), None)));
+        whole.verify(&OWNER, &names, &read).unwrap();
+        for (at, bad) in changed(&whole) {
+            assert!(bad.verify(&OWNER, &names, &read).is_err(), "view{at}");
+        }
+        for (at, fine) in [(1000 + orgs::AT_SLACK, true), (1000 + orgs::AT_SLACK + 1, false)] {
+            assert_eq!(view(at, h(10), None).verify(&OWNER, &names, &read).is_ok(), fine, "{at}");
+        }
+        assert!(view(1000, h(41), None).verify(&OWNER, &names, &read).is_err(), "signed, for another nonce");
+
+        let query = List { read: read.clone(), page: 0 };
+        let listing = |things: usize, page: u64, nonce: String, at: u64| {
+            let mut l = Listing { things: vec![h(13); things], page, more: false, names: 2, access: 3, nonce, at, signature: String::new() };
+            l.signature = sign(20, &l.bytes(&OWNER, &query));
+            l
+        };
+        let whole = listing(1, 0, h(10), 1000);
+        whole.verify(&OWNER, &names, &query).unwrap();
+        for (at, bad) in changed(&whole) {
+            assert!(bad.verify(&OWNER, &names, &query).is_err(), "list{at}");
+        }
+        for (l, fine) in [
+            (listing(INDEX_PAGE as usize, 0, h(10), 1000 + orgs::AT_SLACK), true),
+            (listing(INDEX_PAGE as usize + 1, 0, h(10), 1000), false),
+            (listing(1, 1, h(10), 1000), false),
+            (listing(1, 0, h(41), 1000), false),
+            (listing(1, 0, h(10), 1000 + orgs::AT_SLACK + 1), false),
+        ] {
+            assert_eq!(l.verify(&OWNER, &names, &query).is_ok(), fine, "{l:?}");
+        }
+
+        let mut ticket = Ticket { namespace: namespace(), keyset: "00".into(), epoch: 1, writers: h(11), delete: false, key: h(12),
+            to: h(13), until: 2000, nonce: h(14), signature: String::new() };
+        ticket.signature = sign(20, &ticket.bytes(&OWNER));
+        ticket.verify(&OWNER, &names).unwrap();
+        for (at, bad) in changed(&ticket) {
+            assert!(bad.verify(&OWNER, &names).is_err(), "ticket{at}");
+        }
+    }
+}

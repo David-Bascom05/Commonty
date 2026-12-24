@@ -260,7 +260,16 @@ pub fn import_html(html: &str) -> (String, Vec<Value>) {
     let body = between(&clean, "body").unwrap_or(&clean);
     let mut blocks = enml_blocks(body);
     let title = if title.is_empty() && blocks.first().is_some_and(|b| b["type"] == "h1") { blocks.remove(0)["text"].as_str().unwrap_or_default().to_string() } else { title };
-    (title, blocks)
+    named(title, blocks)
+}
+
+// a title goes in one object whole: one longer than a text may be is the
+// page's first text, its beginning the title
+fn named(title: String, mut blocks: Vec<Value>) -> (String, Vec<Value>) {
+    if title.len() <= crate::pages::MAX_TEXT { return (title, blocks); }
+    let short = title.chars().take(200).collect();
+    blocks.insert(0, json!({ "type": "text", "text": title }));
+    (short, blocks)
 }
 
 /// An Evernote export (.enex) read into (title, blocks) for each note
@@ -276,7 +285,7 @@ pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>)>, String> {
         let title = between(note, "title").map(unescape).unwrap_or_default();
         let content = between(note, "content").unwrap_or_default().trim();
         let enml = match content.strip_prefix("<![CDATA[") { Some(c) => c.strip_suffix("]]>").unwrap_or(c).to_string(), None => unescape(content) };
-        out.push((if title.trim().is_empty() { "Untitled".to_string() } else { title.trim().to_string() }, enml_blocks(&enml)));
+        out.push(named(if title.trim().is_empty() { "Untitled".to_string() } else { title.trim().to_string() }, enml_blocks(&enml)));
     }
     if out.is_empty() { return Err("no notes in that file".into()); }
     Ok(out)

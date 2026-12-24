@@ -21,6 +21,7 @@ import * as signin from "./screens/signin/signin.js";
 import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
+import * as buckets from "./screens/files/buckets.js";
 import * as settings from "./screens/settings/settings.js";
 import * as about from "./screens/settings/about.js";
 import * as git from "./screens/git/inapp.js";
@@ -56,10 +57,10 @@ export let status = null;
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
-  locked: signin.locked,
+  locked: signin.locked, screenLock: signin.screenLock,
   home: home.home, search: home.search,
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
-  files: files.files, file: files.file,
+  files: files.files, file: files.file, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
@@ -156,6 +157,11 @@ onApps(() => {
 function settle() {
   const s = status;
   const at = current?.screen.frame;
+  // no key can be made or opened without one
+  if (s.needsLock) {
+    if (current?.name !== "screenLock") go("screenLock");
+    return;
+  }
   if (!s.setUp) {
     if (at === "gate") return;
     if (s.joining) go("approve");

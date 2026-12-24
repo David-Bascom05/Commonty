@@ -1821,6 +1821,44 @@ fn tickets_are_rationed_per_account() {
     assert!(w.u.content_ticket(&namespace, &w.david, &w.david_dev, false, &[7; 32], &[1; 32]).is_err());
 }
 
+// A Worker's ticket is taken only if it is for what was asked: each field
+// changed, and signed again with the Worker's key, is refused.
+#[test]
+fn a_ticket_for_something_else_than_was_asked_is_refused() {
+    use commonty_accounts_worker::content::Namespace;
+    let w = world();
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([3; 32]) };
+    for field in ["thing", "nonce", "delete", "key", "box"] {
+        let t = Retickets { real: w.local.clone(), owner: w.fleet, field };
+        let users = Users::new(Box::new(t), w.fleet, w.admins.clone());
+        users.set_names_key(Some(Speaker::public(&key(77))));
+        let err = users.content_ticket(&namespace, &w.david, &w.david_dev, false, &[7; 32], &[1; 32]).unwrap_err();
+        assert!(err.contains("changed the ticket"), "{field}: {err}");
+    }
+}
+
+struct Retickets {
+    real: Local,
+    owner: Key,
+    field: &'static str,
+}
+
+impl Transport for Retickets {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        use commonty_accounts_worker::content::Ticket;
+        use ed25519_dalek::Signer;
+        let mut a = self.real.call(method, path, body)?;
+        if path == "/v1/content/ticket" {
+            let mut v: Value = serde_json::from_slice(&a.body).unwrap();
+            v[self.field] = if self.field == "delete" { json!(true) } else { json!(hex::encode([0xee; 32])) };
+            let ticket: Ticket = serde_json::from_value(v.clone()).unwrap();
+            v["signature"] = json!(hex::encode(Signer::sign(&key(77), &ticket.bytes(&self.owner)).to_bytes()));
+            a.body = v.to_string().into_bytes();
+        }
+        Ok(a)
+    }
+}
+
 #[test]
 fn recovered_key_archive_restarts_mls_after_all_old_devices_are_removed() {
     use commonty_accounts_keys::content::{BoxStore, Content};
@@ -1883,6 +1921,37 @@ fn worker_attestation_cannot_authorize_an_unsigned_acl_privilege() {
     receipt.signature = hex::encode(Signer::sign(&key(77), &receipt.bytes(&w.fleet)).to_bytes());
     receipt.verify(&w.fleet, &Speaker::public(&key(77))).unwrap(); // cryptographic signatures are genuine
     assert!(receipt.verify_policy(&w.fleet, &Speaker::public(&key(77)), &w.admins, &w.u.records(), &chain.changes).is_err());
+
+    // nor does a device take that head from a Worker that answers a read with it
+    let t = Attests { real: w.local.clone(), owner: w.fleet, receipt };
+    let users = Users::new(Box::new(t), w.fleet, w.admins.clone());
+    users.set_names_key(Some(Speaker::public(&key(77))));
+    let namespace = Namespace { record: hex::encode(w.record), service: "files".into(), thing: hex::encode([8;32]) };
+    let err = users.content_read(&namespace, &w.david, &w.david_dev).unwrap_err();
+    assert!(err.contains("Permission") || err.contains("permission"), "{err}");
+    assert!(users.content_seen().is_empty());
+}
+
+// A Worker that answers every content read with its own signature on
+// `receipt`, whatever it holds.
+struct Attests {
+    real: Local,
+    owner: Key,
+    receipt: commonty_accounts_worker::content::Receipt,
+}
+
+impl Transport for Attests {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        use commonty_accounts_worker::content::{Read, View};
+        use ed25519_dalek::Signer;
+        if path != "/v1/content/read" {
+            return self.real.call(method, path, body);
+        }
+        let read: Read = serde_json::from_slice(body).unwrap();
+        let mut view = View { names: 0, access: 0, receipt: Some(self.receipt.clone()), at: read.at, nonce: read.nonce.clone(), signature: String::new() };
+        view.signature = hex::encode(Signer::sign(&key(77), &view.bytes(&self.owner, &read)).to_bytes());
+        Ok(Answer { status: 200, body: serde_json::to_vec(&view).unwrap() })
+    }
 }
 
 #[test]
@@ -1915,8 +1984,13 @@ fn narrow_file_grants_reseal_only_the_selected_namespace_and_never_give_readers_
         assert!(c.needs_reseal());
         c.reseal().unwrap();
     }
+    w.change(json!({"do":"grant","who":{"person":hex::encode(contractor)},"rung":"read","at":{"thing":["photos", hex::encode([44;32])]}}));
+    settle(&mut [&mut owner, &mut guest], &w.record);
     let visible = guest.users.content_namespaces(&w.record, Service::Files, &contractor, &guest_way).unwrap();
     assert_eq!(visible, vec![shared.clone()]);
+    let mut all = owner.users.content_namespaces(&w.record, Service::Files, &w.david, &owner_way).unwrap();
+    all.sort_by(|a, b| a.thing.cmp(&b.thing));
+    assert_eq!(all, vec![shared.clone(), private.clone()]);
     assert!(Content::open(&guest.users, guest.t.as_ref(), contractor, &guest_way, &mut guest.ring, private, &boxes).is_err());
     {
         let mut c = Content::open(&guest.users, guest.t.as_ref(), contractor, &guest_way, &mut guest.ring, shared.clone(), &boxes).unwrap();

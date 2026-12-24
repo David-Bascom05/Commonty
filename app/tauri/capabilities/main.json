@@ -39,6 +39,7 @@
     "allow-network",
     "allow-computers",
     "allow-crash",
+    "allow-buckets",
     "allow-passwords"
   ]
 }

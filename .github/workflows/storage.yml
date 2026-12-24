@@ -146,6 +146,17 @@ jobs:
             sleep 20
           done
           wait "$suite"
+      # Git is a caller of the storage that counts on what a box keeps and drops:
+      # its tests drive it, stock git included, in both builds
+      - name: Git over this storage
+        env:
+          FEATURES: ${{ matrix.protection && '--features commonty-storage/home-loss-protection' || '' }}
+        run: |
+          # two words, or none
+          # shellcheck disable=SC2086
+          cargo build --locked -p commonty-git --bins $FEATURES
+          # shellcheck disable=SC2086
+          cargo test --locked -p commonty-git -p commonty-git-testing $FEATURES
       # 1,000,000 accounted entries, and the protection's 1,000,000 pins where
       # it is on, peak heap and time bounded
       - name: Storage scale tests
