@@ -7,7 +7,8 @@
 # .github/vm-times.json where there are none. A test with no time at all goes
 # first. .github/tests/test_checks_run.py holds the names to
 # nix's own, in every queue run (os.yml).
-#   vm-order.py        prints checks=<names> and windows=<the Windows guest tests>
+#   vm-order.py        prints checks=<names> and windows=<the Windows guest tests>,
+#                      and checks again in three: fixtures=, waiting=, alone=
 import json
 import os
 import pathlib
@@ -23,10 +24,25 @@ def checks(body):
     out = {}
     for m in re.finditer(r"^  ([a-z][a-z0-9-]*) =(.*(?:\n(?:   .*|)$)*)", body, re.M):
         value = m.group(2).strip()
-        out[m.group(1)] = bool(re.match(r"(vm |fromEnrolled|enrolled\b)|.*runNixOSTest", value, re.S))
+        out[m.group(1)] = bool(re.match(r"(vm |fromEnrolled|enrolled(TestBuild)?\b)|.*runNixOSTest", value, re.S))
     for m in re.finditer(r"^  inherit ([a-z0-9 -]+);", body, re.M):
         out.update(dict.fromkeys(m.group(1).split(), True))  # the let's VM tests
     return out
+
+
+def from_enrolled(body):
+    """the tests that start from the installed box, from tests/default.nix"""
+    return set(re.findall(r"^  ([a-z][a-z0-9-]*) = fromEnrolled", body, re.M))
+
+
+def shared(rest, started):
+    """(the boxes' own tests, those that wait for them, the rest), each in
+    the given order. The first of the others starts at once, box or none: it is
+    the longest, and a wait would be added to the run"""
+    fixtures = [n for n in rest if n in ("enrolled", "enrolled-test-build")]
+    others = [n for n in rest if n not in fixtures]
+    waiting = [n for n in others[1:] if n in started] if fixtures else []
+    return fixtures, waiting, [n for n in rest if n not in fixtures and n not in waiting]
 
 
 def order(names, times):
@@ -53,7 +69,8 @@ def times_of(github, file_minutes):
 
 
 def main():
-    names = [n for n, vm in checks((ROOT / "tests/default.nix").read_text()).items() if vm]
+    body = (ROOT / "tests/default.nix").read_text()
+    names = [n for n, vm in checks(body).items() if vm]
     try:
         file_minutes = json.loads((ROOT / ".github/vm-times.json").read_text())
     except (OSError, ValueError) as e:
@@ -67,6 +84,9 @@ def main():
         raise SystemExit("::error::no VM tests found in tests/default.nix")
     print(f"checks={json.dumps(rest, separators=(',', ':'))}")
     print(f"windows={json.dumps(windows, separators=(',', ':'))}")
+    fixtures, waiting, alone = shared(rest, from_enrolled(body))
+    for key, names in (("fixtures", fixtures), ("waiting", waiting), ("alone", alone)):
+        print(f"{key}={json.dumps(names, separators=(',', ':'))}")
 
 
 if __name__ == "__main__":

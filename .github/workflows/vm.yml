@@ -95,6 +95,9 @@ jobs:
       vm: ${{ steps.changes.outputs.vm }}
       base: ${{ steps.list.outputs.base }}
       checks: ${{ steps.list.outputs.checks }}
+      fixtures: ${{ steps.list.outputs.fixtures }}
+      waiting: ${{ steps.list.outputs.waiting }}
+      alone: ${{ steps.list.outputs.alone }}
       windows: ${{ steps.list.outputs.windows }}
       passed: ${{ needs.passed.outputs.passed }}
     steps:
@@ -143,24 +146,25 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
           python3 -B .github/vm-order.py | tee -a "$GITHUB_OUTPUT"
 
-  # one job a test, at once, the longest first. Each evaluates its own test at
+  # one job a test, the longest first: at once, but for the few that start
+  # from an installed box another job makes (fixture, then vm-waiting). Each evaluates its own test at
   # main's head and at the change: the same drv ends green without a build
   vm:
     name: vm (${{ matrix.check }})
     needs: changes
-    if: needs.changes.outputs.vm == 'true'
+    if: needs.changes.outputs.vm == 'true' && needs.changes.outputs.alone != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      # sixteen of the account's twenty jobs. The queue dispatches vm.yml last
+      # sixteen of the account's twenty jobs with vm-waiting's four. The queue dispatches vm.yml last
       # (queue.py, GATES), so the other workflows' first jobs are queued
       # before these and start first; four machines stay for the jobs that
       # come after theirs. At ten, ten machines stood idle once the app's
       # jobs were done (#508: 42 tests of 15 to 25 minutes, 75 to 90 minutes)
-      max-parallel: 16
+      max-parallel: 12
       matrix:
-        check: ${{ fromJSON(needs.changes.outputs.checks) }}
+        check: ${{ fromJSON(needs.changes.outputs.alone) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -189,6 +193,140 @@ jobs:
           ref: ${{ steps.kind.outputs.ref }}
           same: ${{ steps.kind.outputs.same }}
           container: ${{ steps.kind.outputs.container }}
+
+  fixture:
+    name: vm (${{ matrix.check }})
+    needs: changes
+    if: needs.changes.outputs.vm == 'true' && needs.changes.outputs.fixtures != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      # the boxes the waiting tests start from, so few and first
+      max-parallel: 2
+      matrix:
+        check: ${{ fromJSON(needs.changes.outputs.fixtures) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - id: kind
+        uses: ./.github/actions/vm-kind
+        with:
+          check: ${{ matrix.check }}
+          base: ${{ needs.changes.outputs.base }}
+          passed: ${{ toJSON(fromJSON(needs.changes.outputs.passed || '{}')[format('vm ({0})', matrix.check)]) }}
+      # GitHub's record, before anything is tested: what a later queue run and
+      # the release gates read
+      - name: key ${{ steps.kind.outputs.key }}
+        if: steps.kind.outputs.key != ''
+        run: "true"
+      - name: reused ${{ steps.kind.outputs.reused }}
+        if: steps.kind.outputs.reused != ''
+        run: "true"
+      - uses: ./.github/actions/vm-test
+        with:
+          check: ${{ matrix.check }}
+          ref: ${{ steps.kind.outputs.ref }}
+          same: ${{ steps.kind.outputs.same }}
+          container: ${{ steps.kind.outputs.container }}
+      # the box this job installed, for the jobs that start from it
+      # (tests/fixture.sh); a job without it installs its own
+      - id: give
+        if: steps.kind.outputs.same != 'true'
+        shell: bash
+        env:
+          REF: ${{ steps.kind.outputs.ref }}
+        run: |
+          start=$SECONDS
+          if name=$(bash tests/fixture.sh name "$REF") && bash tests/fixture.sh give "$REF" "$RUNNER_TEMP/fixture"; then
+            echo "::notice::$name written in $((SECONDS - start)) s, $(du -sm "$RUNNER_TEMP/fixture" | cut -f1) MiB"
+            echo "name=$name" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::the installed box was not written: the tests from it install their own"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.give.outputs.name != ''
+        with:
+          name: ${{ steps.give.outputs.name }}
+          path: ${{ runner.temp }}/fixture
+          compression-level: 0
+          retention-days: 1
+
+  vm-waiting:
+    name: vm (${{ matrix.check }})
+    needs: [changes, fixture]
+    if: ${{ !cancelled() && needs.changes.outputs.vm == 'true' && needs.changes.outputs.waiting != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      # beside vm's twelve, sixteen in all
+      max-parallel: 4
+      matrix:
+        check: ${{ fromJSON(needs.changes.outputs.waiting) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - id: kind
+        uses: ./.github/actions/vm-kind
+        with:
+          check: ${{ matrix.check }}
+          base: ${{ needs.changes.outputs.base }}
+          passed: ${{ toJSON(fromJSON(needs.changes.outputs.passed || '{}')[format('vm ({0})', matrix.check)]) }}
+      # GitHub's record, before anything is tested: what a later queue run and
+      # the release gates read
+      - name: key ${{ steps.kind.outputs.key }}
+        if: steps.kind.outputs.key != ''
+        run: "true"
+      - name: reused ${{ steps.kind.outputs.reused }}
+        if: steps.kind.outputs.reused != ''
+        run: "true"
+      # the installed box this test starts from, when a job of this run made it
+      - id: shared
+        if: steps.kind.outputs.same != 'true'
+        shell: bash
+        env:
+          REF: ${{ steps.kind.outputs.ref }}
+        run: |
+          echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
+          name=$(bash tests/fixture.sh name "$REF")
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      # by pattern: no such artifact is then no error
+      - if: steps.shared.outputs.name != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ${{ steps.shared.outputs.name }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/fixture
+      - id: from
+        if: steps.kind.outputs.same != 'true'
+        shell: bash
+        env:
+          AT: ${{ steps.shared.outputs.at }}
+        run: |
+          if [ -f "$RUNNER_TEMP/fixture/nix-cache-info" ]; then
+            echo "from=file://$RUNNER_TEMP/fixture?trusted=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::the installed box fetched in $(($(date +%s) - AT)) s"
+          else
+            echo "::notice::no installed box from this run: this job installs its own"
+          fi
+      - uses: ./.github/actions/vm-test
+        with:
+          check: ${{ matrix.check }}
+          ref: ${{ steps.kind.outputs.ref }}
+          same: ${{ steps.kind.outputs.same }}
+          container: ${{ steps.kind.outputs.container }}
+          from: ${{ steps.from.outputs.from }}
 
   vm-windows:
     needs: changes
@@ -228,7 +366,7 @@ jobs:
   # every test has a job of its own that passed: it ran, or it is main's
   vm-required:
     if: always()
-    needs: [changes, vm]
+    needs: [changes, fixture, vm, vm-waiting]
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -238,15 +376,24 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           NEEDED: ${{ needs.changes.outputs.vm }}
           VM: ${{ needs.vm.result }}
+          FIXTURE: ${{ needs.fixture.result }}
+          WAITING: ${{ needs.vm-waiting.result }}
+          ALONE_LIST: ${{ needs.changes.outputs.alone }}
+          FIXTURE_LIST: ${{ needs.changes.outputs.fixtures }}
+          WAITING_LIST: ${{ needs.changes.outputs.waiting }}
           TOTAL: ${{ needs.changes.outputs.checks }}
         run: |
-          echo "changes: $CHANGES (VM tests needed: $NEEDED), vm: $VM"
+          echo "changes: $CHANGES (VM tests needed: $NEEDED), vm: $VM, fixture: $FIXTURE, waiting: $WAITING"
           test "$CHANGES" = success
           if [ "$NEEDED" != true ]; then
             echo "no VM test reads this change"
             exit 0
           fi
-          test "$VM" = success
+          # a job with no test to run is skipped, and only then
+          ran() { [ "$1" = success ] || { [ "$1" = skipped ] && [ "$2" = "[]" ]; }; }
+          ran "$VM" "$ALONE_LIST"
+          ran "$FIXTURE" "$FIXTURE_LIST"
+          ran "$WAITING" "$WAITING_LIST"
           passed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
             --jq '.jobs[] | select(.conclusion == "success") | .name')
           missing=$(jq -rn --argjson total "$TOTAL" --arg passed "$passed" \

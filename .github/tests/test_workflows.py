@@ -40,11 +40,25 @@ class Workflows(unittest.TestCase):
         self.assertIn("timeout-minutes: 150", job)
         # a bounded share of the account's twenty jobs, so the queue's other
         # workflows are not starved
-        self.assertIn("max-parallel: 16\n", job)
+        self.assertIn("max-parallel: 12\n", job)
+        self.assertIn("max-parallel: 4\n", js["vm-waiting"])
+        # the three jobs that hold VM tests are one job each in what they are
+        # to GitHub and to passed.py: the same name, runner and first steps
+        for name, key in (("fixture", "fixtures"), ("vm-waiting", "waiting")):
+            other = js[name]
+            self.assertIn("name: vm (${{ matrix.check }})", other)
+            self.assertIn(f"check: ${{{{ fromJSON(needs.changes.outputs.{key}) }}}}", other)
+            for line in ("runs-on: ubuntu-24.04", "fail-fast: false", "timeout-minutes: 150",
+                         "passed: ${{ toJSON(", "name: key ${{ steps.kind.outputs.key }}",
+                         "name: reused ${{ steps.kind.outputs.reused }}"):
+                self.assertIn(line, other, (name, line))
+        self.assertIn("needs: [changes, fixture]", js["vm-waiting"])
+        # a failed box does not keep a test from running
+        self.assertIn("!cancelled()", js["vm-waiting"])
         self.assertIn("max-parallel: 1\n", js["vm-windows"])
-        self.assertIn("check: ${{ fromJSON(needs.changes.outputs.checks) }}", job)
+        self.assertIn("check: ${{ fromJSON(needs.changes.outputs.alone) }}", job)
         # nothing is planned first: the tests wait for seconds of work, no nix
-        self.assertEqual(sorted(js), ["changes", "passed", "times", "vm", "vm-required", "vm-windows"])
+        self.assertEqual(sorted(js), ["changes", "fixture", "passed", "times", "vm", "vm-required", "vm-waiting", "vm-windows"])
         self.assertIn("needs: changes\n", job)
         self.assertNotIn("nix", js["changes"].replace("tests/default.nix", ""))
         # KVM opened to the Nix build users, and Nix told it is there
@@ -57,11 +71,11 @@ class Workflows(unittest.TestCase):
     def test_vm_required_fails_for_anything_but_success(self):
         required = jobs((WORKFLOWS / "vm.yml").read_text())["vm-required"]
         self.assertIn("if: always()", required)
-        self.assertIn("needs: [changes, vm]", required)
+        self.assertIn("needs: [changes, fixture, vm, vm-waiting]", required)
         self.assertIn('test "$CHANGES" = success', required)
         # only a change no VM test reads passes without them
         self.assertIn('if [ "$NEEDED" != true ]; then', required)
-        self.assertIn('test "$VM" = success', required)
+        self.assertIn('ran "$VM" "$ALONE_LIST"', required)
 
     # The Windows guest tests run in a job of their own that vm-required does
     # not wait for, until their guest stops hanging in its firmware on
@@ -156,7 +170,7 @@ class Workflows(unittest.TestCase):
         # the times job holds one, reads GitHub and checks nothing out
         self.assertNotIn("checkout", js["times"])
         self.assertNotRegex(js["times"], r": write\b")
-        for name in ("changes", "vm", "vm-windows"):
+        for name in ("changes", "fixture", "vm", "vm-waiting", "vm-windows"):
             self.assertNotIn("GH_TOKEN", js[name], name)
             self.assertNotIn("github.token", js[name], name)
             self.assertNotRegex(js[name], r": write\b", name)

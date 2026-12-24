@@ -1752,7 +1752,23 @@ planned first (David, 2026-12-22: it should take seconds). Its names are read
 from `tests/default.nix` without nix (`.github/vm-order.py`; `os.yml`'s
 `checks` holds them to nix's own), longest first by the time each took in
 vm.yml's last five runs (GitHub's job records), else `.github/vm-times.json`'s
-minutes, updated by hand now and then. Sixteen run at once. In a queue run each job evaluates its
+minutes, updated by hand now and then. Sixteen run at once.
+
+The tests that start from an installed box (`fromEnrolled`) share one install
+a run, for each build of the box: the box's own two tests (`enrolled`, and
+`enrolled-test-build`) run first, and each uploads the box it made as a Nix
+binary cache (`tests/fixture.sh`), named by the box's own store path and kept
+a day. The waiting tests start when those end, but the longest, which starts
+at once and installs its own. A test takes the box only for the very
+derivation it would build, which its own derivation names, so a changed box
+never reuses an old pass; with no box from this run (its test left out, or
+failed) a test installs its own, as before. What is uploaded is as public as
+the repository and holds only the test's generated keys. Only this run's jobs
+can add it; they run the change's code, so the box is trusted exactly as
+far as the change is.
+Each job says in its log how long its box took and how long its test took.
+
+In a queue run each job evaluates its
 test at main's head and at the change, side by side, and ends green without a
 build when the derivation is the same; otherwise it runs it. Nothing is stored
 or signed. A change to `.github`, a test the change adds, and an evaluation of

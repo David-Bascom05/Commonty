@@ -14,6 +14,10 @@ inputs:
   container:
     description: '"true" when its box is a container (actions/vm-kind)'
     required: true
+  from:
+    description: one more substituter, what another job of this run made
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -53,7 +57,7 @@ runs:
       env:
         CHECK: ${{ inputs.check }}
         REF: ${{ inputs.ref }}
-        FROM: ${{ steps.prebuilt.outputs.from }}
+        FROM: ${{ steps.prebuilt.outputs.from }}${{ inputs.from != '' && format(' {0}', inputs.from) || '' }}
       shell: bash
       run: time nix build "$REF.driver" -L -o "$RUNNER_TEMP/driver" ${FROM:+--fallback --option extra-substituters "$FROM"}
     - name: nix build .#checks.x86_64-linux.${{ inputs.check }}
@@ -61,9 +65,12 @@ runs:
       env:
         CHECK: ${{ inputs.check }}
         REF: ${{ inputs.ref }}
-        FROM: ${{ steps.prebuilt.outputs.from }}
+        FROM: ${{ steps.prebuilt.outputs.from }}${{ inputs.from != '' && format(' {0}', inputs.from) || '' }}
       shell: bash
-      run: time nix build "$REF" -L --no-link ${FROM:+--fallback --option extra-substituters "$FROM"}
+      run: |
+        start=$SECONDS
+        time nix build "$REF" -L --no-link ${FROM:+--fallback --option extra-substituters "$FROM"}
+        echo "::notice::$CHECK: the test took $((SECONDS - start)) s"
     - name: ${{ inputs.check }}, the box a container
       if: inputs.same != 'true' && inputs.container == 'true'
       shell: bash

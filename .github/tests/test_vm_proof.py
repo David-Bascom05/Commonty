@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,8 @@ def gate_script():
 class Gate(unittest.TestCase):
     def gate(self, passed=("a", "b"), **env):
         base = {"CHANGES": "success", "NEEDED": "true", "VM": "success", "TOTAL": '["a","b"]',
+                "FIXTURE": "success", "WAITING": "success", "ALONE_LIST": '["a"]',
+                "FIXTURE_LIST": '["enrolled"]', "WAITING_LIST": '["b"]',
                 "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
         with tempfile.TemporaryDirectory() as d:
             gh = pathlib.Path(d, "gh")
@@ -48,7 +51,11 @@ class Gate(unittest.TestCase):
         # a name is the whole of it
         self.assertFalse(self.gate(passed=("a", "bb")))
         for result in ("failure", "cancelled", "skipped"):
-            self.assertFalse(self.gate(VM=result), result)
+            for job in ("VM", "FIXTURE", "WAITING"):
+                self.assertFalse(self.gate(**{job: result}), (job, result))
+        # skipped is well only for a job with no test
+        self.assertTrue(self.gate(WAITING="skipped", WAITING_LIST="[]"))
+        self.assertFalse(self.gate(WAITING="failure", WAITING_LIST="[]"))
 
     def test_no_list_is_no_pass(self):
         for total in ("", "[]", "nonsense"):
@@ -107,7 +114,7 @@ class Order(unittest.TestCase):
 
     def test_vm_yml_uses_sixteen_machines_and_the_token_meets_no_code(self):
         text = (GITHUB / "workflows/vm.yml").read_text()
-        self.assertIn("max-parallel: 16", text)
+        self.assertEqual(re.findall(r"max-parallel: (\d+)", text), ["12", "2", "4", "1"])
         times = text[text.index("\n  times:\n"):text.index("\n  changes:\n")]
         self.assertIn("actions: read", times)
         self.assertNotIn("checkout", times)
@@ -121,6 +128,17 @@ class Order(unittest.TestCase):
                      if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "GATES")
         self.assertEqual(list(gates)[-1], "vm.yml")
 
+    def test_the_tests_that_start_from_a_box_wait_for_it_but_the_longest(self):
+        rest = ["enrolled-test-build", "long", "a", "enrolled", "b", "c"]
+        fixtures, waiting, alone = self.m.shared(rest, {"long", "a", "c"})
+        self.assertEqual(fixtures, ["enrolled-test-build", "enrolled"])
+        self.assertEqual(waiting, ["a", "c"])
+        self.assertEqual(alone, ["long", "b"])
+        # no job makes a box: nothing waits
+        self.assertEqual(self.m.shared(["a", "b"], {"b"}), ([], [], ["a", "b"]))
+        body = (GITHUB.parent / "tests/default.nix").read_text()
+        self.assertGreaterEqual(self.m.from_enrolled(body), {"unlock", "releases-restart", "rollout", "alerts"})
+
     def test_every_vm_test_once_in_the_file_s_order(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_"))}
         out = dict(line.split("=", 1) for line in subprocess.run(
@@ -129,6 +147,10 @@ class Order(unittest.TestCase):
         checks, windows = json.loads(out["checks"]), json.loads(out["windows"])
         read = self.m.checks((GITHUB.parent / "tests/default.nix").read_text())
         self.assertEqual(sorted(checks + windows), sorted(n for n, vm in read.items() if vm))
+        # the three jobs' lists are the tests, each once
+        parts = [n for k in ("fixtures", "waiting", "alone") for n in json.loads(out[k])]
+        self.assertEqual(sorted(parts), sorted(checks))
+        self.assertEqual(json.loads(out["fixtures"]).count("enrolled-test-build"), 1)
         self.assertEqual(len(set(checks)), len(checks))
         times = {n: m * 60 for n, m in json.loads((GITHUB / "vm-times.json").read_text()).items()}
         self.assertEqual(checks, self.m.order(sorted(checks, key=list(read).index), times))
