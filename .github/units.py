@@ -52,6 +52,8 @@ SCREENS = {
     "app/web/screens/photos": ["photos"],
     "app/web/screens/music": ["music"],
     "app/web/screens/projects": ["projects"],
+    "app/web/shared/photo": ["photos", "pages"],
+    "app/web/shared/video": ["photos", "movies"],
     "app/web/screens/settings/org.js": ["org"],
     "app/web/screens/settings/org.css": ["org"],
     "app/web/screens/settings/movies.js": ["settings", "movies"],

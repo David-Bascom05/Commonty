@@ -8,7 +8,7 @@
 
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
-import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
+import { ready as photoReady, screenUrl, tileUrl } from "../../shared/photo/photo.js";
 import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { cell as cellOf } from "./cell.js";
@@ -19,6 +19,7 @@ import { pageMenu } from "./menu.js";
 import { moved, parted, turns } from "./take.js";
 
 const ask = (action) => invoke("pages", { action });
+const photosReady = () => photoReady(() => invoke("photos", { action: { do: "session" } }));
 
 // edits go one command per animation frame, for the page they were made on
 let shown = null;

@@ -41,7 +41,7 @@ python3 "$here/video-check.py" results.json served/samples
 
 # the limits bite: players made slower on purpose are found slower. One has a round trip more before
 # every range; the other reads the whole file in its first request
-web=served/screens/photos
+web=served/shared/video
 python3 - "$web/video.js" "$web/video-roundtrip.js" "$web/video-whole.js" <<'PY'
 import sys
 src = open(sys.argv[1]).read()

@@ -3,7 +3,8 @@
 
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
-import { ready, screenUrl, decoded, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { screenUrl } from "../../shared/photo/photo.js";
+import { ready, decoded, forgetMonths, nowIn, leftHidden } from "./photos.js";
 import { steps, plain, same } from "./steps.js";
 
 // Words on a photo drawn by this device's renderer (photos-render, layer),

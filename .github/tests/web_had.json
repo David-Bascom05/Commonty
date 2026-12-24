@@ -12,10 +12,10 @@
     "app/web/screens/passwords/passwords.js": 1,
     "app/web/screens/photos/map.js": 1,
     "app/web/screens/photos/photos.js": 7,
-    "app/web/screens/photos/video.js": 4,
     "app/web/screens/settings/apps.js": 3,
     "app/web/screens/settings/movies.js": 1,
-    "app/web/screens/settings/settings.js": 4
+    "app/web/screens/settings/settings.js": 4,
+    "app/web/shared/video/video.js": 4
   },
   "made": {
     "app/web/app.js": 2,
