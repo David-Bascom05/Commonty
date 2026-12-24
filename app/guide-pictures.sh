@@ -14,6 +14,9 @@ picture() {
     Files) echo apps/files/list ;;
     FileViewer) echo apps/files/open ;;
     FilesBuckets) echo apps/files/buckets ;;
+    Computers) echo apps/computers/list ;;
+    ComputerNewPopup) echo apps/computers/new ;;
+    ComputerRunning) echo apps/computers/one ;;
     Movies) echo apps/movies/library ;;
     MoviesRibbon) echo apps/movies/title ;;
     MoviesImportPicked) echo apps/movies/add ;;
