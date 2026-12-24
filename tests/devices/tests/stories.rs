@@ -307,7 +307,7 @@ const AT_ONCE: &[Story] = &[
     // no box accepts the shared manifest; why is not known
     Story { name: "a shared file reaches a second account", red: Some("ben reads the shared file"), run: shared },
     Story { name: "a save survives quitting right after it", red: None, run: quit },
-    // home-loss protection is off in a release (storage's protection.rs)
+    // this build leaves home-loss protection out (storage's protection.rs)
     Story { name: "saved files are safe against losing a home", red: Some("the app holds the files safe against losing a home"), run: home_safe },
     Story { name: "one person's ten devices all show a save, and the tenth's reaches the first", red: None, run: ten_devices },
     Story { name: "a device shut while the other went on catches up", red: None, run: a_week_away },

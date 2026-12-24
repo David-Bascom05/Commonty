@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # The rules of .github/changes.py: which jobs a pull request's change needs,
 # and that main always runs everything. Run: python3 -B .github/tests/test_changes.py
+import re
+import pathlib
 import os
 import subprocess
 import sys
@@ -170,6 +172,13 @@ class Plan(unittest.TestCase):
                       ["docs/design/ci.md", "core/ci/executor/src/vm.rs"]):
             out, _ = decide(files)
             self.assertTrue(out["vm"], files)
+
+    def test_the_two_devices_job_is_there_to_be_waited_for(self):
+        text = (pathlib.Path(__file__).parents[1] / "workflows" / "app.yml").read_text()
+        jobs = set(re.findall(r"^  ([a-z0-9-]+):$", text, re.M))
+        needed = re.search(r"^  app-required:\n(?:.*\n)*?    needs: \[([^\]]*)\]", text, re.M).group(1)
+        self.assertEqual(set(needed.split(", ")) - jobs, set())
+        self.assertIn("two-devices", jobs)
 
     def test_the_two_devices_stories_run_for_anything_they_use(self):
         for f in ("app/device/src/run.rs", "app/mail/src/lib.rs", "core/storage/net/src/lib.rs",
