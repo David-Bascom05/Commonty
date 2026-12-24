@@ -171,6 +171,7 @@ impl Pages {
     pub fn handle(&mut self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("open") => Ok(self.open()),
+            Some("behind") => Ok(json!({ "behind": self.held() })),
             Some("read") => self.read(action["page"].as_str().ok_or("no page")?),
             Some("add_page") => self.add_page(action),
             Some("edit") => self.edit(action),
@@ -199,12 +200,17 @@ impl Pages {
         }
     }
 
+    // why no edit is taken now, or null
+    fn held(&self) -> Value {
+        if self.behind() { json!(self.why_behind()) } else { Value::Null }
+    }
+
     fn open(&mut self) -> Value {
         let tree: Vec<Value> = self.all_nodes().into_iter()
             .map(|(section, n, parent)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "parent": parent, "section": section }))
             .collect();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
-        json!({ "tree": tree, "last": last, "said": self.sync.said.take(),
+        json!({ "tree": tree, "last": last, "said": self.sync.said.take(), "behind": self.held(),
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
             "problems": self.problems(),
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
@@ -1225,6 +1231,7 @@ pub(crate) mod tests {
             for _ in 0..2 { a.pull(&h).unwrap(); assert!(!a.caught_up(&h)); }
             // the page is named, and can be read
             assert!(a.why_behind().starts_with("A page without a title: this device wrote something there"), "{}", a.why_behind());
+            for ask in ["open", "behind"] { assert_eq!(a.handle(&json!({ "do": ask })).unwrap()["behind"], a.why_behind()); }
             assert_eq!(texts(&mut a, &page), "one");
             h.hidden = None;
             for _ in 0..2 { a.pull(&h).unwrap(); }

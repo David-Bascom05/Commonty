@@ -9,7 +9,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
-import { invoke, go, fail } from "../../app.js";
+import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -56,7 +56,39 @@ async function flush() {
     if (runs.at(-1)?.page === page) runs.at(-1).edits.push(edit);
     else runs.push({ page, edits: [edit] });
   }
-  try { for (const r of runs) await ask({ do: "edit", page: r.page, edits: r.edits }); } catch (e) { fail(e); }
+  try { for (const r of runs) await ask({ do: "edit", page: r.page, edits: r.edits }); } catch (e) {
+    // no edit is taken for now: said on the page for as long as that is so
+    const now = await ask({ do: "behind" }).catch(() => null);
+    if (!now?.behind) { fail(e); return; }
+    lost = true;
+    held = now.behind;
+    drawHeld();
+  }
+}
+
+// why this device can change no page now, and whether something typed on this
+// page was refused for it
+let held = null;
+let lost = false;
+let holding = 0;
+let drawn = {};
+function heldLine() {
+  const text = held ? `${lost ? "Not saved: this" : "This"} device cannot change pages now. ${held.replace(/[.\s]*$/, ".")}`
+    : lost ? "This device can change pages again. What you typed on this page before that is not saved: copy it and put it in again." : "";
+  return el("p", { className: "pheld", role: "status", text, hidden: !text });
+}
+function drawHeld() {
+  document.querySelector(".pages-screen .pheld")?.replaceWith(heldLine());
+  clearTimeout(holding);
+  if (held) holding = setTimeout(lookHeld, 3000);
+}
+async function lookHeld() {
+  if (!document.querySelector(".pages-screen")) return;
+  const now = await ask({ do: "behind" }).catch(() => null);
+  if (now) held = now.behind;
+  // the pages as they were read, unless that would take typed text away
+  if (!held && !lost && here() === "pages") go("pages", drawn);
+  else drawHeld();
 }
 
 function send(edit) {
@@ -358,7 +390,7 @@ function sidebar(page, spaces) {
               el("button", { type: "button", className: "ptadd shown", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
           el("div", { role: "tree", ariaLabel: title },
-            ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : "No pages yet" })]))));
+            ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" })]))));
       }
     }
     const said = problems.length ? [el("details", { className: "psaid" },
@@ -862,13 +894,17 @@ export const pages = {
   placeholder: "Search pages",
   render(p) {
     const wrap = el("div", { className: "pages-screen" }, el("nav", { className: "side pages-side" }),
-      el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" })));
+      el("div", { className: "pcol" }, el("p", { className: "pheld", hidden: true }), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
     ask({ do: "open" }).then(async (o) => {
       const inSpace = Boolean(currentSpace()?.id);
       // a shared space shows only its own pages; the person's own are not in it
       tree = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
       problems = o.problems ?? [];
       if (o.said) fail(o.said);
+      drawn = p;
+      held = o.behind ?? null;
+      lost = false;
+      drawHeld();
       shortcuts = o.prefs?.shortcuts !== false;
       const spaces = o.spaces ?? [];
       if (p.query) {
@@ -890,6 +926,7 @@ export const pages = {
       if (!page) {
         main.replaceChildren(inSpace
           ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: `No pages in ${currentSpace().title} yet` }), el("span", { text: "Pages in a shared space are not available yet." }))
+          : held ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "Your pages are still to be read from your boxes" }))
           : el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "No pages yet" }),
             el("c-button", { label: "New page", onclick: () => newPage(null, "private") })));
         return;

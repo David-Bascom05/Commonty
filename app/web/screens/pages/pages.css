@@ -21,7 +21,8 @@
 .pages-screen .ptadd.shown { opacity: 1; }
 .pages-screen .ptadd:hover { background: var(--edge); color: var(--navy); }
 .pages-screen .none { display: block; padding: 4px 12px; font-size: 13px; color: var(--ink-4); }
-.pages-screen .pmain { flex: 1; min-width: 0; }
+.pages-screen .pcol { flex: 1; min-width: 0; }
+.pages-screen .pheld { position: sticky; top: 0; z-index: 2; margin: 0; padding: 10px 32px; background: var(--warn-bg); color: var(--warn-ink); font-size: 14px; overflow-wrap: anywhere; }
 .pages-screen .pbody { max-width: 760px; margin: 0 auto; padding: 48px 32px 160px; }
 .pages-screen .crumbs { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 13px; color: var(--ink-4); margin-bottom: 8px; }
 .pages-screen .crumbs > span:first-child { min-width: 0; overflow-wrap: anywhere; }
