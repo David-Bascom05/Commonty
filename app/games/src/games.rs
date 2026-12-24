@@ -338,6 +338,11 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
     out(&name, w.label(), &tone, why)
 }
 
+/// A refusal in its words, without the controller's code for it
+fn said(e: String) -> String {
+    e.split_once("not-changed: ").map_or_else(|| e.clone(), |(_, words)| words.to_string())
+}
+
 /// The page's new size as the controller takes it
 pub fn resize_ask(id: &str, a: &Value) -> Result<Value, String> {
     let (Some(cores), Some(memory), Some(disk)) = (a["cores"].as_u64(), a["memoryMib"].as_u64(), a["diskGib"].as_u64()) else {
@@ -805,7 +810,7 @@ impl Games {
             "resize" => {
                 let k = self.known(&*src, id)?;
                 k.entry.as_ref().ok_or("only the server's owner may")?;
-                self.change(&*src, id, resize_ask(id, a)?).map_err(plain)
+                self.change(&*src, id, resize_ask(id, a)?)
             }
             "configure" => self.configure(&*src, id, a),
             "console" => {
@@ -919,7 +924,7 @@ impl Games {
         let starts = ask["do"] == "start";
         let server = if ends || starts { self.known(src, id).ok() } else { None };
         let told = server.as_ref().filter(|k| ends && k.entry.as_ref().is_some_and(|c| c["running"] == true)).filter(|k| self.ask(src, k, node_ask(&k.node, json!({ "do": "stop" })), CHANGE_WAIT).is_ok());
-        let c = src.controller("game-change", &ask).inspect_err(|_| {
+        let c = src.controller("game-change", &ask).map_err(said).inspect_err(|_| {
             // the server stays as it was, and so does its game
             if let Some(k) = &told {
                 let _ = self.ask(src, k, node_ask(&k.node, json!({ "do": "start" })), CHANGE_WAIT);
@@ -1817,6 +1822,12 @@ mod tests {
 
     // what the app sends is what the box and its transport take: every ask
     // passed on (game::needs), the settings as the box reads them
+    #[test]
+    fn a_refusal_is_said_without_its_code() {
+        assert_eq!(said("403: not-changed: a disk only grows".into()), "a disk only grows");
+        assert_eq!(said("not signed in".into()), "not signed in");
+    }
+
     #[test]
     fn a_resize_is_asked_in_the_controllers_units() {
         let a = json!({ "cores": 2, "memoryMib": 6144, "diskGib": 40 });
