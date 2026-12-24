@@ -6408,6 +6408,14 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-app-authn";
+            packageId = "commonty-app-authn";
+          }
+          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
             features = [ "testing" ];

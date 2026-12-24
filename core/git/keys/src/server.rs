@@ -1,7 +1,7 @@
 //! The HTTP front, bound to loopback: git's smart protocol, its version 0.
 //! A key's id is the user name and its secret the password.
 
-use crate::{may, part, MOST_PUSH};
+use crate::{may, part, thing, MOST_PUSH};
 use axum::body::Body;
 use axum::extract::{Request as Http, State};
 use axum::http::{header, StatusCode};
@@ -31,6 +31,9 @@ pub trait Owner: Send + Sync + 'static {
     fn username(&self) -> Result<String, String>;
     /// One request of the `git` command's, answered as for it.
     fn handle(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>;
+    /// The id of the repository that has this name now, after a fresh look at
+    /// what other devices did.
+    fn id(&self, repo: &str) -> Result<Option<[u8; 16]>, String>;
     /// The computer's copy of a repository, filled by a list of its refs.
     fn copy(&self, repo: &str) -> Result<PathBuf, String>;
     /// A folder of this user's alone, for what a request holds meanwhile.
@@ -144,11 +147,38 @@ fn refs(owner: &dyn Owner, repo: &str) -> Result<Refs, No> {
     Ok(Refs { refs, head: v["head"].as_str().map(str::to_string) })
 }
 
-// the repository must be there: a key makes none
-fn there(owner: &dyn Owner, repo: &str) -> Result<(), No> {
-    let v = json(owner.handle(Request::GitRepos, None, &mut never)?)?;
-    let found = v.as_array().into_iter().flatten().any(|c| c["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(repo)));
-    found.then_some(()).ok_or_else(|| said(StatusCode::NOT_FOUND, "no such repository"))
+// One request of a key to the repository that has a name now
+struct Call {
+    served: Arc<Served>,
+    id: String,
+    repo: String,
+    thing: [u8; 32],
+}
+
+impl Call {
+    // a name no key was given, or that another repository has since, is
+    // refused alike: nothing is said of what is there
+    fn new(served: Arc<Served>, id: String, repo: String) -> Result<Call, No> {
+        let rid = served.owner.id(&repo)?.ok_or_else(|| said(StatusCode::FORBIDDEN, "this key may not reach it"))?;
+        Ok(Call { served, id, repo, thing: thing(&rid) })
+    }
+
+    fn may(&self, action: Action, part: &str, adds: u64) -> bool {
+        may(&self.served.keys, &self.id, self.thing, action, part, adds, now()).is_some()
+    }
+
+    fn reads(&self) -> Result<(), No> {
+        self.may(Action::Fetch, "", 0).then_some(()).ok_or_else(|| said(StatusCode::FORBIDDEN, "this key may not read it"))
+    }
+
+    fn writes(&self) -> Result<(), No> {
+        let some = [Action::Push, Action::CreateBranch].iter().any(|a| self.may(*a, "any", 0));
+        some.then_some(()).ok_or_else(|| said(StatusCode::FORBIDDEN, "this key may only read it"))
+    }
+
+    fn owner(&self) -> &dyn Owner {
+        self.served.owner.as_ref()
+    }
 }
 
 fn git() -> Command {
@@ -182,15 +212,15 @@ fn pkt(out: &mut Vec<u8>, line: &str) {
     out.extend(format!("{:04x}{line}", line.len() + 4).into_bytes());
 }
 
-fn advertise(served: &Served, id: &str, repo: &str, service: &str) -> Result<Response, No> {
+fn advertise(call: &Call, service: &str) -> Result<Response, No> {
+    let (owner, repo) = (call.owner(), call.repo.as_str());
     let mut out = Vec::new();
     pkt(&mut out, &format!("# service={service}\n"));
     out.extend(b"0000");
     match service {
         "git-upload-pack" => {
-            may(&served.keys, id, repo, Action::Fetch, "", 0, now()).ok_or_else(|| said(StatusCode::FORBIDDEN, "this key may not read it"))?;
-            there(served.owner.as_ref(), repo)?;
-            let dir = view(served.owner.as_ref(), repo)?;
+            call.reads()?;
+            let dir = view(owner, repo)?;
             let o = git().args(["upload-pack", "--stateless-rpc", "--advertise-refs"]).arg(&dir.0).output().map_err(|e| e.to_string())?;
             if !o.status.success() {
                 return Err(String::from_utf8_lossy(&o.stderr).into_owned().into());
@@ -198,12 +228,8 @@ fn advertise(served: &Served, id: &str, repo: &str, service: &str) -> Result<Res
             out.extend(o.stdout);
         }
         "git-receive-pack" => {
-            let writes = [Action::Push, Action::CreateBranch];
-            if !writes.iter().any(|a| may(&served.keys, id, repo, *a, "any", 0, now()).is_some()) {
-                return Err(said(StatusCode::FORBIDDEN, "this key may only read it"));
-            }
-            there(served.owner.as_ref(), repo)?;
-            let listed = refs(served.owner.as_ref(), repo)?;
+            call.writes()?;
+            let listed = refs(owner, repo)?;
             // whole packs: what is pushed is checked on its own
             let caps = "report-status delete-refs ofs-delta no-thin";
             if listed.refs.is_empty() {
@@ -242,11 +268,11 @@ fn reader(at: &Path, gzip: bool) -> Result<Box<dyn Read>, No> {
     Ok(if gzip { Box::new(flate2::read::GzDecoder::new(file).take(MOST_PUSH)) } else { Box::new(file) })
 }
 
-fn upload(served: &Served, id: &str, repo: &str, body: &Path, gzip: bool) -> Result<Response, No> {
-    may(&served.keys, id, repo, Action::Fetch, "", 0, now()).ok_or_else(|| said(StatusCode::FORBIDDEN, "this key may not read it"))?;
-    there(served.owner.as_ref(), repo)?;
-    let dir = view(served.owner.as_ref(), repo)?;
-    let out = scratch(served.owner.as_ref())?;
+fn upload(call: &Call, body: &Path, gzip: bool) -> Result<Response, No> {
+    let owner = call.owner();
+    call.reads()?;
+    let dir = view(owner, &call.repo)?;
+    let out = scratch(owner)?;
     let e = |e: std::io::Error| e.to_string();
     let mut child = git()
         .args(["upload-pack", "--stateless-rpc"])
@@ -311,7 +337,8 @@ fn commands(r: &mut dyn Read) -> Result<Vec<Pushed>, No> {
     }
 }
 
-fn receive(served: &Served, id: &str, repo: &str, body: &Path, gzip: bool) -> Result<Response, No> {
+fn receive(call: &Call, body: &Path, gzip: bool) -> Result<Response, No> {
+    let (owner, repo) = (call.owner(), call.repo.as_str());
     let mut r = reader(body, gzip)?;
     let pushed = commands(r.as_mut())?;
     let result = "application/x-git-receive-pack-result";
@@ -319,13 +346,13 @@ fn receive(served: &Served, id: &str, repo: &str, body: &Path, gzip: bool) -> Re
     if pushed.is_empty() {
         return Ok(answer(result, Body::empty()));
     }
-    there(served.owner.as_ref(), repo)?;
-    let pack = scratch(served.owner.as_ref())?;
+    call.writes()?;
+    let pack = scratch(owner)?;
     let mut file = std::fs::File::create(&pack.0).map_err(|e| e.to_string())?;
     let size = std::io::copy(&mut r, &mut file).map_err(|e| e.to_string())?;
     drop(file);
-    let listed = refs(served.owner.as_ref(), repo)?;
-    let allowed = |action, name: &str| may(&served.keys, id, repo, action, part(name), size, now()).is_some();
+    let listed = refs(owner, repo)?;
+    let allowed = |action, name: &str| call.may(action, part(name), size);
 
     let mut answers: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut updates = Vec::new();
@@ -365,7 +392,7 @@ fn receive(served: &Served, id: &str, repo: &str, body: &Path, gzip: bool) -> Re
         };
         let listed = listed.refs.clone();
         let req = Request::GitPush { repo: repo.into(), updates, listed, size };
-        let v = json(served.owner.handle(req, Some(&pack.0), &mut confirm)?)?;
+        let v = json(owner.handle(req, Some(&pack.0), &mut confirm)?)?;
         for a in v["answers"].as_array().into_iter().flatten() {
             if let Some(name) = a[0].as_str() {
                 answers.insert(name.into(), a[1].as_str().map(str::to_string));
@@ -399,25 +426,27 @@ async fn one(served: Arc<Served>, request: Http) -> Result<Response, No> {
     let (repo, what) = (repo.to_string(), what.to_string());
     let gzip = head.headers.get(header::CONTENT_ENCODING).is_some_and(|v| v == "gzip");
     let service = head.uri.query().and_then(|q| q.strip_prefix("service=")).unwrap_or("").to_string();
-    let joined = match (head.method.as_str(), what.as_str()) {
-        ("GET", "info/refs") => tokio::task::spawn_blocking(move || advertise(&served, &id, &repo, &service)).await,
+    let failed = |_| said(StatusCode::INTERNAL_SERVER_ERROR, "the request failed");
+    match (head.method.as_str(), what.as_str()) {
+        ("GET", "info/refs") => tokio::task::spawn_blocking(move || advertise(&Call::new(served, id, repo)?, &service)).await.map_err(failed)?,
         ("POST", "git-upload-pack" | "git-receive-pack") => {
             // a body is taken only from a key that may do this to it
-            let needs: &[Action] = if what == "git-upload-pack" { &[Action::Fetch] } else { &[Action::Push, Action::CreateBranch] };
-            if !needs.iter().any(|a| may(&served.keys, &id, &repo, *a, "any", 0, now()).is_some()) {
-                return Err(said(StatusCode::FORBIDDEN, "this key may not do that"));
-            }
-            let sent = scratch(served.owner.as_ref())?;
-            taken(body, &sent.0).await?;
-            tokio::task::spawn_blocking(move || match what.as_str() {
-                "git-upload-pack" => upload(&served, &id, &repo, &sent.0, gzip),
-                _ => receive(&served, &id, &repo, &sent.0, gzip),
+            let reading = what == "git-upload-pack";
+            let call = tokio::task::spawn_blocking(move || {
+                let call = Call::new(served, id, repo)?;
+                if reading { call.reads()? } else { call.writes()? }
+                Ok::<_, No>(call)
             })
             .await
+            .map_err(failed)??;
+            let sent = scratch(call.owner())?;
+            taken(body, &sent.0).await?;
+            tokio::task::spawn_blocking(move || if reading { upload(&call, &sent.0, gzip) } else { receive(&call, &sent.0, gzip) })
+                .await
+                .map_err(failed)?
         }
-        _ => return Err(said(StatusCode::NOT_FOUND, "only git's smart protocol")),
-    };
-    joined.map_err(|_| said(StatusCode::INTERNAL_SERVER_ERROR, "the request failed"))?
+        _ => Err(said(StatusCode::NOT_FOUND, "only git's smart protocol")),
+    }
 }
 
 /// The address being served; dropping it stops.

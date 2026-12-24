@@ -10,15 +10,33 @@ use commonty_accounts_limited::level::Level;
 use commonty_accounts_limited::rules::{Grant, Maker, Now, Reach};
 use commonty_accounts_limited::services::{Actions, Place, Repository};
 use commonty_accounts_limited::store::Store;
+use commonty_git::device::Settings;
+use commonty_git::repo::{locate, Fresh};
+use commonty_git::storage::Storage;
+use commonty_git::talk::ensure_rid;
 use sha2::{Digest, Sha256};
+use std::path::Path;
 
-/// What a key calls a repository: by its name, in any case.
-pub fn thing(repo: &str) -> [u8; 32] {
-    Sha256::new()
-        .chain_update(b"commonty git repository\0")
-        .chain_update(commonty_git_core::name::repo_key(repo))
-        .finalize()
-        .into()
+/// What a key calls a repository: the random id in its signed record, kept
+/// through renames and never a later repository's of the same name.
+pub fn thing(rid: &[u8; 16]) -> [u8; 32] {
+    Sha256::new().chain_update(b"commonty git repository\0").chain_update(rid).finalize().into()
+}
+
+/// The id of the repository that has the name `repo` now, if it has one.
+pub fn id_of(c: &mut dyn Storage, repo: &str) -> Option<[u8; 16]> {
+    locate(c, repo).0.and_then(|(_, m)| m.rid)
+}
+
+/// That id, written into the repository's record if it has none yet (as its
+/// first issue does).
+pub fn give_id(c: &mut dyn Storage, dir: &Path, repo: &str) -> Result<[u8; 16], String> {
+    let fresh = Fresh::sync(c, Settings::seen(dir, repo)?);
+    let rid = ensure_rid(c, repo, &fresh)?;
+    if let Some((_, m)) = locate(c, repo).0 {
+        Settings::remember(dir, repo, m.seq)?;
+    }
+    Ok(rid)
 }
 
 /// A ref as a key's limits name it: a branch by its name, another ref whole.
@@ -55,7 +73,7 @@ impl May {
 pub const MOST_PUSH: u64 = 2 << 30;
 
 /// A new key's grant: the named repositories, every branch of them.
-pub fn grant(name: &str, repos: &[String], may: May, life: u64, now: u64) -> Grant {
+pub fn grant(name: &str, repos: &[[u8; 16]], may: May, life: u64, now: u64) -> Grant {
     let mut actions: Vec<String> = may.actions().iter().map(|a| a.def().id.to_string()).collect();
     actions.sort();
     Grant {
@@ -80,12 +98,13 @@ pub fn door(checker: &Checker, ask: &Ask<Repository>, now: &Now) -> Option<Permi
     }
 }
 
-/// Whether the key `id` of this computer's store may do `action` now.
-pub fn may(keys: &Store, id: &str, repo: &str, action: Repository, part: &str, adds: u64, time: u64) -> Option<Permit<Repository>> {
+/// Whether the key `id` of this computer's store may do `action` to the
+/// repository `thing` now.
+pub fn may(keys: &Store, id: &str, thing: [u8; 32], action: Repository, part: &str, adds: u64, time: u64) -> Option<Permit<Repository>> {
     keys.keep_fresh(time);
     let live = keys.live.read().unwrap_or_else(|p| p.into_inner());
     let checker = Checker { place: Place::Device, list: &live.list, seen: &live.seen, space: None };
-    let ask = Ask { key: id, action, thing: thing(repo), part, adds, frees: 0 };
+    let ask = Ask { key: id, action, thing, part, adds, frees: 0 };
     let permit = door(&checker, &ask, &Now { time, addr: None, maker: Maker::Own, stored: 0 })?;
     keys.used.lock().unwrap_or_else(|p| p.into_inner()).insert(id.into(), time);
     Some(permit)

@@ -5,8 +5,8 @@ use commonty_accounts_limited::store::{Keep, Made, Store};
 use commonty_agent::proto::{Request, Risk};
 use commonty_agent::server::{Backend, Reply};
 use commonty_git_keys::server::{serve, Owner, Running};
-use commonty_git_keys::{grant, May};
-use commonty_git_testing::{FileBackend, TestAgent};
+use commonty_git_keys::{give_id, grant, id_of, May};
+use commonty_git_testing::{open, FileBackend, TestAgent};
 use commonty_storage::client::Client;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -28,6 +28,7 @@ impl Keep for Held {
 
 struct Mine {
     backend: Arc<FileBackend>,
+    storage: PathBuf,
     dir: PathBuf,
 }
 
@@ -37,6 +38,11 @@ impl Owner for Mine {
     }
     fn handle(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         self.backend.serve(req, input, confirm)
+    }
+    fn id(&self, repo: &str) -> Result<Option<[u8; 16]>, String> {
+        let mut c = open(&self.storage)?;
+        c.sync().map_err(|e| e.to_string())?;
+        Ok(id_of(&mut c, repo))
     }
     fn copy(&self, repo: &str) -> Result<PathBuf, String> {
         Ok(self.dir.join("repos").join(format!("{}.git", repo.to_ascii_lowercase())))
@@ -73,13 +79,14 @@ impl World {
             agent.backend.serve(Request::GitTalk { action }, None, &mut |_| Ok(false)).unwrap();
         }
         let keys = Arc::new(Store::open(Box::new(Held::default())).unwrap());
-        let owner = Arc::new(Mine { backend: agent.backend.clone(), dir: device.join("agent-git") });
+        let owner = Arc::new(Mine { backend: agent.backend.clone(), storage: device.clone(), dir: device.join("agent-git") });
         let running = serve(keys.clone(), owner, 0).unwrap();
         World { tmp, keys, running, agent }
     }
 
     fn key(&self, repos: &[&str], may: May) -> Made {
-        let repos: Vec<String> = repos.iter().map(|r| r.to_string()).collect();
+        let mut c = open(&self.tmp.path().join("laptop")).unwrap();
+        let repos: Vec<[u8; 16]> = repos.iter().map(|r| give_id(&mut c, &self.tmp.path().join("ids"), r).unwrap()).collect();
         self.keys.make(grant("ci", &repos, may, 3600, now()), now()).unwrap()
     }
 
@@ -196,9 +203,8 @@ fn a_key_reaches_only_its_repositories_and_stops_when_stopped() {
     w.fails("r", &["push", "origin", "main"], "403");
 
     w.fails(".", &["clone", &w.url(&all, "shed"), "s"], "403");
-    // a key makes no repository, even one it names
-    let early = w.key(&["cellar"], ALL);
-    w.fails("a", &["push", &w.url(&early, "cellar"), "main"], "not found");
+    // a key makes no repository
+    w.fails("a", &["push", &w.url(&all, "cellar"), "main"], "403");
 
     let wrong = Made { id: all.id.clone(), secret: read.secret.clone() };
     w.fails(".", &["clone", &w.url(&wrong, "garden"), "w"], "Authentication failed");

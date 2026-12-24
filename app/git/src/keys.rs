@@ -10,7 +10,7 @@ use commonty_accounts_limited::store::{Made, Store};
 use commonty_agent::proto::{Request, Risk};
 use commonty_agent::server::Reply;
 use commonty_git_keys::server::{serve as listen, Owner, Running};
-use commonty_git_keys::{grant, thing, May};
+use commonty_git_keys::{give_id, grant, id_of, thing, May};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -63,6 +63,15 @@ impl<H: Holds> Owner for Own<H> {
         commonty_git::serve::handle(&with, &local, req, input, confirm)
     }
 
+    fn id(&self, repo: &str) -> Result<Option<[u8; 16]>, String> {
+        self.0.device().with_client_mut(|c| {
+            if let Err(e) = c.sync() {
+                eprintln!("git: not synced first: {e}");
+            }
+            Ok(id_of(c, repo))
+        })
+    }
+
     fn copy(&self, repo: &str) -> Result<PathBuf, String> {
         Ok(self.local()?.bare(repo))
     }
@@ -72,23 +81,6 @@ impl<H: Holds> Owner for Own<H> {
         commonty_agent::server::private_dir(&dir).map_err(|e| e.to_string())?;
         Ok(dir)
     }
-}
-
-/// The repository an action takes the name from, if it does.
-pub fn leaves(action: &commonty_git::app::Action) -> Option<&str> {
-    use commonty_git::app::Action;
-    match action {
-        Action::Delete { repo } | Action::Rename { repo, .. } => Some(repo),
-        _ => None,
-    }
-}
-
-/// Stops every key that names `repo`: a key names a repository by its name, and
-/// must not reach a later one of that name.
-pub fn stop_for<H: Holds>(held: &H, repo: &str) -> Result<(), String> {
-    held.device().unlocked_here()?;
-    let thing = thing(repo);
-    keys(held)?.stop_where(|g| g.reach.iter().any(|r| r.service == "repo" && r.thing == thing), now()?)
 }
 
 fn now() -> Result<u64, String> {
@@ -118,29 +110,38 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
     let at = address(held, keys.clone(), port)?;
     let now = now()?;
     let owner = Own(held.clone());
-    let repos: Vec<String> = match owner.handle(Request::GitRepos, None, &mut |_| Ok(false))? {
-        Reply::Json(v) => v.as_array().into_iter().flatten().filter_map(|c| c["name"].as_str().map(str::to_string)).collect(),
-        _ => Vec::new(),
+    // the repositories, each with its id if it has one
+    let listed = || {
+        held.device().with_client_mut(|c| Ok(commonty_git::repo::list(c).iter().map(|m| (m.repo.clone(), m.rid)).collect::<Vec<_>>()))
     };
+    owner.handle(Request::GitRepos, None, &mut |_| Ok(false))?;
     // the one time a secret leaves: to the screen that asked for the key
     let mut made: Option<Made> = None;
     match action {
         Action::List {} => {}
         Action::Key { name, repos: chosen, write, force, delete } => {
-            if chosen.is_empty() || !chosen.iter().all(|r| repos.contains(r)) {
+            let mine = listed()?;
+            if chosen.is_empty() || !chosen.iter().all(|r| mine.iter().any(|(n, _)| n == r)) {
                 return Err("choose repositories of yours for the key".into());
             }
-            made = Some(keys.make(grant(&name, &chosen, May { write, force, delete }, DEFAULT_LIFE, now), now)?);
+            let device = held.device();
+            device.order_ready();
+            let dir = device.dir.join("git");
+            let ids = device.with_client_mut(|c| chosen.iter().map(|r| give_id(c, &dir, r)).collect::<Result<Vec<_>, _>>())?;
+            made = Some(keys.make(grant(&name, &ids, May { write, force, delete }, DEFAULT_LIFE, now), now)?);
         }
         Action::Replace { id } => made = Some(keys.replace(&id, now)?),
         Action::Stop { id } => keys.stop(&id, now)?,
     }
+    let mine = listed()?;
+    let repos: Vec<&String> = mine.iter().map(|(name, _)| name).collect();
     let shown: Vec<Value> = keys
         .keys()
         .into_iter()
         .filter(|(_, g, _)| reaches_git(g))
         .map(|(id, g, last_used)| {
-            let of: Vec<&String> = repos.iter().filter(|r| g.reach.iter().any(|x| x.thing == thing(r))).collect();
+            let reaches = |rid: &[u8; 16]| g.reach.iter().any(|x| x.thing == thing(rid));
+            let of: Vec<&String> = mine.iter().filter(|(_, rid)| rid.as_ref().is_some_and(&reaches)).map(|(n, _)| n).collect();
             json!({ "id": id, "name": g.name, "repos": of, "actions": g.actions, "ends": g.ends, "lastUsed": last_used })
         })
         .collect();

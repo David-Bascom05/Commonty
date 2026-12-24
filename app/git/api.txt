@@ -52,8 +52,6 @@ crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String 
 crate::keys: impl<H: Holds> Own<H>
 crate::keys: impl<H: Holds> Owner for Own<H>
 crate::keys: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
-crate::keys: pub fn leaves(action: &commonty_git::app::Action) -> Option<&str>
 crate::keys: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String>
-crate::keys: pub fn stop_for<H: Holds>(held: &H, repo: &str) -> Result<(), String>
 crate::keys: pub use commonty_git_keys::server::PORT
 crate::prelude: pub use crate::git::GitExt
