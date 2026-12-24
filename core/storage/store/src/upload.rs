@@ -378,7 +378,7 @@ impl Client {
         for (i, &place) in p.chosen.iter().enumerate() {
             self.cat.strays.push(Stray { bundle: p.rec.id, k: p.k as u32, m: p.m as u32, piece: i as u32, place });
         }
-        self.save()?;
+        self.note_uploads()?;
         Ok(true)
     }
 
@@ -390,6 +390,9 @@ impl Client {
         }
         let id = p.rec.id;
         let kept = p.kept.take();
+        // the catalog on the disk has the notes too: written whole without
+        // them, so that no app finds them there once this is done
+        let noted = self.noted.iter().any(|x| p.wrote(x));
         // a note gone since `start_upload` is a piece deleted since: nothing
         // is recorded as stored then, and the bundle goes up again
         if self.cat.strays.iter().filter(|x| p.wrote(x)).count() != p.chosen.len() {
@@ -412,18 +415,25 @@ impl Client {
                 rec.stripe = Some(p.st);
                 rec.state = BundleState::Stored;
                 for (cid, loc) in chunks {
+                    self.pending.push(Entry::Chunk(cid, loc));
                     self.cat.chunks.insert(cid, loc);
                 }
+                self.pending.push(Entry::Bundle(Box::new(rec.clone())));
                 self.cat.bundles.insert(id, rec);
             }
             None => {
                 if let Some(r) = self.cat.bundles.get_mut(&id) {
                     r.stripe = Some(p.st);
                     r.state = BundleState::Stored;
+                    self.pending.push(Entry::Bundle(Box::new(r.clone())));
                 }
             }
         }
-        self.save()?;
+        if noted {
+            self.save()?;
+        } else {
+            self.append_log()?;
+        }
         let mut warnings = p.warnings;
         // A partially uploaded catalog cannot be acknowledged. Batch its
         // immutable admission at the last queued bundle instead of repeatedly

@@ -1,0 +1,12 @@
+[package]
+name = "commonty-accounts-order"
+description = "What the users Worker orders and numbers for Git, and what its names key signs for each: pure"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest = "1"

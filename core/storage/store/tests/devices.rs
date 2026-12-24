@@ -591,7 +591,7 @@ fn a_move_that_ends_early_is_committed_by_the_next_flush() {
     a.put("film", &body).unwrap();
     a.seal_open().unwrap();
     let (gen, naming) = (a.ring().current().1.data, *a.ring().naming());
-    for (b, rec) in a.cat.bundles.clone() {
+    for (&b, rec) in &a.cat.bundles.clone() {
         let file = dir.path().join("laptop/cache").join(hex(&b));
         let (old, mut new) = (std::fs::read(&file).unwrap(), Vec::new());
         for (n, r) in rec.chunks.iter().enumerate() {
@@ -2073,7 +2073,8 @@ fn a_wider_set_waits_only_for_a_device_that_is_dropping_it() {
         let (mut a, mut b, _) = two_with_a_file(&dir, &bs);
         let before = pieces(&bs);
         let mut say = |old: bool| {
-            let r = b.cat.bundles.values_mut().next().unwrap();
+            let first = *b.cat.bundles.keys().next().unwrap();
+            let r = b.cat.bundles.get_mut(&first).unwrap();
             r.old = old.then(|| commonty_storage::stripe::Stripe { k: 4, m: 2, ..r.stripe.clone().unwrap() });
             b.cat.snapshot += 1;
             let n = b.writes().now().count;
