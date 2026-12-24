@@ -116,7 +116,11 @@ fn the_same_items_are_the_same_pages() {
         live.extend(d.added);
         live.retain(|n| !d.dropped.contains(n));
         let (fresh, built) = built(&model, k);
+        let mut streamed = Held::default();
+        assert_eq!(Root::of(k, model.clone(), &mut streamed).unwrap(), fresh, "seed {seed}");
+        assert_eq!(all(&fresh, k, &streamed), model, "seed {seed}");
         assert_eq!(root.encode(), fresh.encode(), "seed {seed}: another history, another root");
+        assert_eq!(root.pages(k, &held).unwrap(), live, "seed {seed}: the pages under the root");
         // the differences name exactly the pages that reading asks for
         for name in &live {
             assert!(held_uses(&root, k, &held, name), "seed {seed}: kept and not used");

@@ -5,7 +5,10 @@ use crate::{Hash, LogId, RecordId};
 const MAGIC: &[u8; 4] = b"CRB1";
 /// The most a batch's plain bytes may be
 pub const MOST_BATCH: usize = 4 << 20;
-pub const MOST_NAME: usize = 255;
+/// A table's or a field's name, and a set member: short, so that a cell's key
+/// fits a page
+pub const MOST_NAME: usize = 64;
+pub const MOST_MEMBER: usize = 256;
 pub use commonty_records_rules::MOST_STEP;
 
 /// How a cell's writes merge (docs/design/records.md, Records and fields)
@@ -177,6 +180,9 @@ impl Batch {
             let field = (*names.get(usize::try_from(r.varint()?).ok()?)?).to_string();
             let kind = Kind::from(r.u8()?)?;
             let member = r.bytes()?.to_vec();
+            if member.len() > MOST_MEMBER {
+                return None;
+            }
             let time = r.varint()?;
             let flags = r.u8()?;
             if flags > 3 {

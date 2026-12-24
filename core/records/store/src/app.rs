@@ -209,6 +209,10 @@ impl Edit<'_> {
 struct Local(Keys);
 
 impl Seal for Local {
+    fn list_keys(&self) -> commonty_records::ListKeys {
+        self.0.list_keys()
+    }
+
     fn seal(&self, _: &LogId, _: u64, plain: &[u8]) -> Vec<u8> {
         self.0.seal_local(plain)
     }

@@ -25,6 +25,10 @@ impl Disk for Mem {
 /// No sealing: what the store's cipher costs is storage's to measure
 struct Plain;
 impl Seal for Plain {
+    fn list_keys(&self) -> commonty_records::ListKeys {
+        commonty_records::ListKeys { seal: [3; 32], cut: [4; 32] }
+    }
+
     fn seal(&self, _: &LogId, _: u64, plain: &[u8]) -> Vec<u8> {
         plain.to_vec()
     }

@@ -433,6 +433,55 @@ impl Root {
         Ok(diff)
     }
 
+    /// The list of `items`, which come in order of their keys: what changing
+    /// an empty one gives, without holding them all a second time
+    pub fn of(keys: Option<&Keys>, items: impl IntoIterator<Item = (Vec<u8>, Value)>, pages: &mut dyn Pages) -> Result<Root, Error> {
+        let mut root = Root::default();
+        let mut cutter = Cutter::new(keys, 0);
+        let mut last: Option<Vec<u8>> = None;
+        for (key, value) in items {
+            if key.is_empty() || key.len() > KEY_MOST || size(&key, Some(&value)) > ITEM_MOST {
+                return Err(Error::TooLarge);
+            }
+            if last.as_ref().is_some_and(|l| *l >= key) {
+                return Err(Error::Bad("out of order"));
+            }
+            last = Some(key.clone());
+            cutter.push(key, value, pages)?;
+            root.count += 1;
+        }
+        // a list the root can hold has no pages
+        if cutter.lines.is_empty() && level_size(&cutter.held) <= TOP {
+            root.top = cutter.held;
+            return Ok(root);
+        }
+        cutter.end(pages)?;
+        root.top = cutter.lines.into_iter().map(|(k, line)| (k, line.value())).collect();
+        root.height = 1;
+        root.grow(keys, pages, &mut Difference::default())?;
+        Ok(root)
+    }
+
+    /// The root holds the lowest level that fits it
+    fn grow(&mut self, keys: Option<&Keys>, pages: &mut dyn Pages, diff: &mut Difference) -> Result<(), Error> {
+        while level_size(&self.top) > TOP {
+            if self.height >= LEVELS {
+                return Err(Error::TooLarge);
+            }
+            let mut cutter = Cutter::new(keys, self.height);
+            for (k, v) in std::mem::take(&mut self.top) {
+                cutter.push(k, v, pages)?;
+            }
+            cutter.end(pages)?;
+            for (k, line) in cutter.lines {
+                diff.added.insert(line.name);
+                self.top.insert(k, line.value());
+            }
+            self.height += 1;
+        }
+        Ok(())
+    }
+
     /// Puts the changes that wait into pages. On an error nothing is changed.
     pub fn flush(&mut self, keys: Option<&Keys>, pages: &mut dyn Pages) -> Result<Difference, Error> {
         let mut diff = Difference::default();
@@ -455,22 +504,7 @@ impl Root {
         if next.top.is_empty() {
             next.height = 0;
         }
-        // the root holds the lowest level that fits it
-        while level_size(&next.top) > TOP {
-            if next.height >= LEVELS {
-                return Err(Error::TooLarge);
-            }
-            let mut cutter = Cutter::new(keys, next.height);
-            for (k, v) in std::mem::take(&mut next.top) {
-                cutter.push(k, v, pages)?;
-            }
-            cutter.end(pages)?;
-            for (k, line) in cutter.lines {
-                diff.added.insert(line.name);
-                next.top.insert(k, line.value());
-            }
-            next.height += 1;
-        }
+        next.grow(keys, pages, &mut diff)?;
         while next.height > 0 && next.top.len() == 1 {
             let Some((through, value)) = next.top.first_key_value() else { break };
             let items = read_page(keys, next.height - 1, &[], through, value, pages)?;
@@ -509,6 +543,27 @@ impl Root {
             after = below;
         }
         Ok(items.get(key).cloned())
+    }
+
+    /// The names of every page under this root. Leaf pages are not read.
+    pub fn pages(&self, keys: Option<&Keys>, pages: &dyn Pages) -> Result<BTreeSet<Name>, Error> {
+        fn under(keys: Option<&Keys>, pages: &dyn Pages, level: u8, after: &[u8], items: &Level, names: &mut BTreeSet<Name>) -> Result<(), Error> {
+            let mut before = after.to_vec();
+            for (key, value) in items {
+                names.insert(Line::of(value, keys.is_some())?.name);
+                if level > 1 {
+                    let below = read_page(keys, level - 1, &before, key, value, pages)?;
+                    under(keys, pages, level - 1, &before, &below, names)?;
+                }
+                before.clone_from(key);
+            }
+            Ok(())
+        }
+        let mut names = BTreeSet::new();
+        if self.height > 0 {
+            under(keys, pages, self.height, &[], &self.top, &mut names)?;
+        }
+        Ok(names)
     }
 
     /// Every item in order, a page at a time

@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy)]
 struct Plain;
 impl Seal for Plain {
+    fn list_keys(&self) -> commonty_records::ListKeys {
+        commonty_records::ListKeys { seal: [3; 32], cut: [4; 32] }
+    }
+
     fn seal(&self, log: &LogId, n: u64, plain: &[u8]) -> Vec<u8> {
         // bound to its number, so a page read under the wrong one does not open
         let mut out = plain.to_vec();

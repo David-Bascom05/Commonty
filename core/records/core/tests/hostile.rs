@@ -1,11 +1,14 @@
 //! Hostile bytes into every decoder: no panic, no hang, and nothing built
 //! bigger than what was sent could hold. Thousands of inputs a run;
 //! `RECORDS_FUZZ=<n>` for a night of them.
-use commonty_records::replica::head_pages;
 use commonty_records::batch::{Batch, Kind, Op, OpRef};
-use commonty_records::checkpoint::{pages, read_page, Checkpoint, Head};
+use commonty_records::checkpoint::{gather, page_names, read_cell, tree, Checkpoint, Head};
 use commonty_records::disk::{entries, frame};
-use commonty_records::Cells;
+use commonty_records::{Cells, ListKeys};
+
+fn keys() -> ListKeys {
+    ListKeys { seal: [3; 32], cut: [4; 32] }
+}
 
 struct Rng(u64);
 impl Rng {
@@ -37,11 +40,18 @@ fn samples() -> Vec<Vec<u8>> {
         cells.apply(o, 4, OpRef { log: [1; 16], n: 0, index: i as u32 });
     }
     let frontier = [([1; 16], Head { count: 9, last: [5; 32], num: 40 })].into_iter().collect();
-    let cp = Checkpoint { access: 3, after: Some([9; 32]), frontier, floor: [([1; 16], 2)].into_iter().collect(), pages: pages(&cells) };
+    let (root, pages) = tree(&cells, &keys()).unwrap();
+    let cp = Checkpoint { access: 3, after: Some([9; 32]), frontier, floor: [([1; 16], 2)].into_iter().collect(), root, pages };
     let mut journal = frame(1, &batch.encode());
     journal.extend(frame(3, &cp.encode()));
-    let page = cp.pages[0].clone();
-    vec![batch.encode(), cp.encode(), page, journal, cp.manifest()]
+    // enough cells to have pages, so that hostile bytes reach a deeper root
+    for i in 0..400u32 {
+        let mut o = op(1, Kind::Latest);
+        o.record[..4].copy_from_slice(&i.to_be_bytes());
+        cells.apply(&o, 4, OpRef { log: [1; 16], n: 1, index: i });
+    }
+    let (deep, _) = tree(&cells, &keys()).unwrap();
+    vec![batch.encode(), cp.encode(), cp.root.clone(), journal, cp.manifest(), deep]
 }
 
 fn mutate(r: &mut Rng, base: &[u8]) -> Vec<u8> {
@@ -73,15 +83,19 @@ fn decode_all(bytes: &[u8]) {
     }
     if let Some(c) = Checkpoint::decode(bytes) {
         assert_eq!(Checkpoint::decode(&c.encode()), Some(c.clone()));
-        let _ = c.cells();
+        let _ = c.cells(&keys());
     }
-    if let Some((c, pages)) = Checkpoint::decode_manifest(bytes) {
-        assert!(pages.len() <= bytes.len() && c.frontier.len() <= bytes.len());
+    if let Some(c) = Checkpoint::decode_manifest(bytes) {
+        assert!(c.root.len() <= bytes.len() && c.frontier.len() <= bytes.len());
     }
-    let _ = head_pages(bytes);
-    let mut cells = Cells::default();
-    let _ = read_page(bytes, &mut cells);
-    assert!(cells.map.len() <= bytes.len());
+    let _ = gather(bytes, &keys(), |_| Some(bytes.to_vec()));
+    let _ = page_names(bytes, &keys(), |_| None);
+    // a cell's key and its bytes, cut anywhere
+    for at in [0, bytes.len() / 3, bytes.len() / 2, bytes.len()] {
+        let mut cells = Cells::default();
+        let _ = read_cell(&bytes[..at], &bytes[at..], &mut cells);
+        assert!(cells.map.len() <= 1);
+    }
     let read = entries(bytes);
     assert!(read.good <= bytes.len() && read.found.len() <= bytes.len());
 }

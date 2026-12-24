@@ -226,7 +226,7 @@ impl World {
         }
         let key = (p.replica.access().version, p.replica.settled().map(Checkpoint::id));
         if !self.boxes[b].candidates.contains_key(&key) {
-            let cp = p.replica.make_checkpoint();
+            let Some(cp) = p.replica.make_checkpoint() else { return };
             for bx in &mut self.boxes {
                 bx.candidates.entry(key).or_insert_with(|| cp.encode());
             }

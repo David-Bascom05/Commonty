@@ -113,16 +113,19 @@ fn lying_checkpoint() {
     let (mut a, mut b) = (device(A, &acc), device(B, &acc));
     put(&mut a, "f", "true");
     exchange(&mut a, &mut b);
-    let mut lie = a.make_checkpoint();
-    let at = lie.pages[0].windows(4).position(|w| w == b"true").unwrap();
-    lie.pages[0][at] = b'T';
+    let mut lie = a.make_checkpoint().unwrap();
+    // the same cells but for one byte of one value
+    let keys = commonty_records::ListKeys { seal: [3; 32], cut: [4; 32] };
+    let mut cells = lie.cells(&keys).unwrap();
+    cells.map.values_mut().flatten().find(|v| v.bytes == b"true").unwrap().bytes[0] = b'T';
+    (lie.root, lie.pages) = commonty_records::checkpoint::tree(&cells, &keys).unwrap();
     assert!(!b.verify(&lie));
     assert!(!b.owes_ack() && b.settled().is_none());
 }
 
 /// Makes a checkpoint on `a`, has `b` agree, and settles it on both
 fn settle(a: &mut Device, b: &mut Device) {
-    let cp = a.make_checkpoint();
+    let cp = a.make_checkpoint().unwrap();
     assert!(b.verify(&cp));
     a.write(Vec::new(), 0).unwrap();
     b.write(Vec::new(), 0).unwrap();
@@ -252,7 +255,7 @@ fn found_nothing_is_forgotten_before_removed_logs_are_covered() {
     a.set_access(acc.clone());
     b.set_access(acc.clone());
     // the remover settles with b, and again: nothing may be forgotten yet
-    let cp = b.make_checkpoint();
+    let cp = b.make_checkpoint().unwrap();
     give(&b, &mut a);
     let agreed = a.verify(&cp);
     if agreed {
@@ -260,7 +263,7 @@ fn found_nothing_is_forgotten_before_removed_logs_are_covered() {
     }
     b.write(Vec::new(), 0).unwrap();
     exchange(&mut a, &mut b);
-    let next = b.make_checkpoint();
+    let next = b.make_checkpoint().unwrap();
     assert!(next.floor.is_empty(), "forgot while a counted batch was uncovered");
     // once it arrives it counts
     give(&c, &mut b);

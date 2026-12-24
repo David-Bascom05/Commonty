@@ -8,4 +8,5 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-records-rules = { path = "../rules" }
+commonty-storage = { path = "../../storage/store" }
 blake3 = "1"

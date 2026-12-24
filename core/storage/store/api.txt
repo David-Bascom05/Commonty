@@ -1091,6 +1091,8 @@ crate::lists: impl Root :: pub fn each(&self, keys: Option<&Keys>, pages: &dyn P
 crate::lists: impl Root :: pub fn encode(&self) -> Vec<u8>
 crate::lists: impl Root :: pub fn flush(&mut self, keys: Option<&Keys>, pages: &mut dyn Pages) -> Result<Difference, Error>
 crate::lists: impl Root :: pub fn get(&self, keys: Option<&Keys>, key: &[u8], pages: &dyn Pages) -> Result<Option<Value>, Error>
+crate::lists: impl Root :: pub fn of(keys: Option<&Keys>, items: impl IntoIterator<Item = (Vec<u8>, Value)>, pages: &mut dyn Pages) -> Result<Root, Error>
+crate::lists: impl Root :: pub fn pages(&self, keys: Option<&Keys>, pages: &dyn Pages) -> Result<BTreeSet<Name>, Error>
 crate::lists: impl std::error::Error for Error
 crate::lists: impl std::fmt::Display for Error
 crate::lists: impl<'a> Cursor<'a>
