@@ -108,7 +108,9 @@ let waiting = [], decodingTiles = 0;
 // draw, the bitmap let go
 function cropOf(bitmap, px) {
   const c = el("canvas", { width: px, height: px }), side = Math.min(bitmap.width, bitmap.height);
-  const g = c.getContext("2d");
+  // in memory, not on the GPU: WebKitGTK draws nothing of a GPU canvas that
+  // was taken out of the page and put back (every tile, after the viewer)
+  const g = c.getContext("2d", { willReadFrequently: true });
   g.imageSmoothingQuality = "high";
   g.drawImage(bitmap, Math.floor((bitmap.width - side) / 2), Math.floor((bitmap.height - side) / 2), side, side, 0, 0, px, px);
   bitmap.close();
@@ -445,6 +447,7 @@ export const photos = {
     const GAP = 4, HEAD = 44;
     let summary = [];
     const rows = new Map(); // index -> element
+    let left = false; // another screen is shown
     const began = performance.now();
     // readying: screen pictures still to decode; aheadAt, scrolledAt and
     // resizedAt say whether the grid has asked for them since it last moved
@@ -499,6 +502,11 @@ export const photos = {
     async function fill(rowEl, r) {
       let entries;
       try { entries = await month(view, r.month, r.count); } catch { return; }
+      // a row taken out meanwhile (scrolled past, the grid built again or
+      // left) fills nothing: a picture is one canvas, and it would take it
+      // from the tile on screen
+      const gone = () => left || rowEl.parentNode !== sizer;
+      if (gone()) return;
       const part = entries.slice(r.start, r.start + cols);
       for (const e of part) {
         const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
@@ -518,6 +526,7 @@ export const photos = {
         if (e.tile === false) none();
         if (window.__photos.first < 0) window.__photos.asked++;
         tilePicture(tileUrl(e.id), tilePx(tile)).then((pic) => {
+          if (gone()) return;
           if (!pic) { none(); return; }
           if (b.classList.contains("none")) { b.classList.remove("none"); b.replaceChildren(); }
           // the drawn picture itself, never a copy that would decode again
@@ -666,7 +675,7 @@ export const photos = {
     // photos, so the first screen waits on a single round trip. Slow or
     // failing, the page keeps what it shows and says so quietly; it asks
     // again while it is open
-    let asking = 0, again = 0, left = false;
+    let asking = 0, again = 0;
     const open = () => {
       if (left) return;
       const n = ++asking;
