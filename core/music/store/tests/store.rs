@@ -1123,3 +1123,38 @@ fn an_add_while_the_box_is_away_fails_cleanly_and_works_when_it_is_back() {
     m.add_file(&lib, &*opener(&audio), &read("Late", "A", "B", None, None), Tags::default(), None, 100).unwrap();
     assert_eq!(m.tracks().count(), 1);
 }
+
+// storage that this device has not synced with yet
+struct Never(Mem);
+impl Blobs for Never {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { None }
+}
+
+#[test]
+fn an_own_library_takes_songs_and_playlists_before_any_sync_but_purges_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let lib = Never(Mem::default());
+    let mut m = own(d.path(), 1);
+    add(&mut m, &lib, &bytes(5000, 1), None, "One");
+    assert_eq!(lib.list("music/t/").unwrap().len(), 1);
+    assert!(m.purge(&lib, &Mine(&Mem::default()), 100, &none).is_err());
+}
+
+#[test]
+fn a_song_is_stored_with_no_library_held_and_shows_once_added() {
+    let d = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let mut m = own(d.path(), 1);
+    let audio = bytes(5000, 1);
+    let adder = m.adder(&lib).unwrap();
+    let stored = adder.store(&lib, &*opener(&audio), &read("One", "Someone", "An Album", None, None), Tags::default(), None, 100, &|_| None).unwrap();
+    // the library answers meanwhile, without the song
+    assert_eq!(m.tracks().count(), 0);
+    let id = m.added(stored).unwrap();
+    assert_eq!(m.tracks().count(), 1);
+    assert_eq!(m.track_range(&lib, &id, Quality::Original, 0, 10).unwrap().0, audio[..10]);
+}
