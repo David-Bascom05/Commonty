@@ -1255,7 +1255,7 @@ impl Source for Live {
         let d = self.on()?;
         let (addr, t, rt) = d.with_client(|cl| d.net.box_dial_key(cl, carrier).ok_or_else(|| "not connected to the fleet".to_string()))?;
         let line = ask.to_string();
-        let got = rt.block_on(async move {
+        let got = commonty_app_device::net::off_runtime(|| rt.block_on(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             tokio::time::timeout(wait, async {
                 let conn = t.dial(&addr, commonty_storage_net::game::ALPN).await.map_err(|e| e.to_string())?;
@@ -1268,7 +1268,7 @@ impl Source for Live {
             })
             .await
             .map_err(|_| "its box did not answer".to_string())?
-        })?;
+        }))?;
         let v: Value = serde_json::from_slice(&got).map_err(|_| "its box said something else".to_string())?;
         match v.get("ok") {
             Some(ok) => Ok(ok.clone()),
@@ -1315,12 +1315,12 @@ impl Source for Live {
         let d = self.on()?;
         let (router, rt, _) = d.net.router().ok_or("not connected to the fleet")?;
         if let Some((stack, ip)) = d.privnet.reach(address) {
-            rt.block_on(async move {
+            commonty_app_device::net::off_runtime(|| rt.block_on(async move {
                 if let Some((tx, mut rx)) = stack.open((ip, port).into()).await {
                     let _ = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await;
                     drop(tx);
                 }
-            });
+            }));
             return Ok(());
         }
         // joined through the system: the address straight

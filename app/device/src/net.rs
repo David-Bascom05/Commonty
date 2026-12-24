@@ -25,8 +25,101 @@ use std::time::{Duration, Instant};
 /// that is away costs one connect timeout, not one per call
 pub struct Reach {
     inner: Arc<dyn PieceStore>,
+    s: Arc<State>,
+}
+
+// what is known of the box, noted by a call left behind too
+#[derive(Default)]
+struct State {
     // (away until, the last wait in seconds)
     away: Mutex<(Option<Instant>, u64)>,
+    // what asking it cost since last said (`Net::say_spent`)
+    spent: Mutex<Spent>,
+    // writes left on their way (`Giving`): none goes after one of them
+    // before it ended, or an old record could land over a newer one
+    late: Mutex<usize>,
+    ended: std::sync::Condvar,
+}
+
+/// Background work that has the device's client gives way: while someone
+/// waits for the client, a call to a box is not begun, and one under way is
+/// left to end by itself, both answered as "not asked", which storage takes
+/// for no word on the box or on what it holds
+#[derive(Default)]
+pub struct Giving {
+    // how many wait, and since when the first of them does
+    waiting: Mutex<(usize, Option<Instant>)>,
+    gave: std::sync::atomic::AtomicBool,
+    // passes in a row that gave way
+    row: std::sync::atomic::AtomicUsize,
+}
+
+// After this many passes in a row that gave way, a call may keep who waits
+// for a second at most, so a sync ends however often someone changes something
+const ROW: usize = 5;
+const HURRIED: Duration = Duration::from_secs(1);
+
+thread_local! {
+    static GIVING: std::cell::RefCell<Option<Arc<Giving>>> = const { std::cell::RefCell::new(None) };
+}
+
+// how long a call under way may go on before it is seen that someone waits
+const LOOK: Duration = Duration::from_millis(20);
+
+impl Giving {
+    pub fn wait_begins(&self) {
+        let mut w = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        w.0 += 1;
+        w.1.get_or_insert_with(Instant::now);
+    }
+    pub fn wait_ends(&self) {
+        let mut w = self.waiting.lock().unwrap_or_else(|e| e.into_inner());
+        w.0 = w.0.saturating_sub(1);
+        if w.0 == 0 {
+            w.1 = None;
+        }
+    }
+    fn asked(&self) -> bool {
+        let since = self.waiting.lock().unwrap_or_else(|e| e.into_inner()).1;
+        let most = if self.row.load(std::sync::atomic::Ordering::SeqCst) >= ROW { HURRIED } else { Duration::ZERO };
+        since.is_some_and(|t| t.elapsed() >= most)
+    }
+    /// Whether a call was left for someone since this was last asked: the
+    /// pass is not whole, and is to go on. Asked once as each pass ends
+    pub fn gave_way(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        let gave = self.gave.swap(false, SeqCst);
+        if gave {
+            self.row.fetch_add(1, SeqCst);
+        } else {
+            self.row.store(0, SeqCst);
+        }
+        gave
+    }
+    fn left<T>(&self) -> io::Result<T> {
+        self.gave.store(true, std::sync::atomic::Ordering::SeqCst);
+        Err(commonty_storage::boxes::unasked("a change on this device went first".into()))
+    }
+    /// `f`, its calls to the boxes giving way
+    pub fn within<T>(self: &Arc<Self>, f: impl FnOnce() -> T) -> T {
+        struct Was(Option<Arc<Giving>>);
+        impl Drop for Was {
+            fn drop(&mut self) {
+                GIVING.with(|g| *g.borrow_mut() = self.0.take());
+            }
+        }
+        let _was = Was(GIVING.with(|g| g.borrow_mut().replace(self.clone())));
+        f()
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Spent {
+    calls: u32,
+    failed: u32,
+    took: Duration,
+    longest: Duration,
+    why: Option<io::ErrorKind>,
 }
 
 /// no answer at all, as opposed to an answer saying no
@@ -47,18 +140,108 @@ fn unanswered(e: &io::Error) -> bool {
 
 impl Reach {
     pub fn new(inner: Arc<dyn PieceStore>) -> Reach {
-        Reach {
-            inner,
-            away: Mutex::new((None, 0)),
+        Reach { inner, s: Default::default() }
+    }
+
+    pub fn is_away(&self) -> bool {
+        self.s.is_away()
+    }
+
+    fn call<T: Send + 'static>(&self, f: impl FnOnce(&dyn PieceStore) -> io::Result<T> + Send + 'static) -> io::Result<T> {
+        self.ask(false, f)
+    }
+
+    fn write<T: Send + 'static>(&self, f: impl FnOnce(&dyn PieceStore) -> io::Result<T> + Send + 'static) -> io::Result<T> {
+        self.ask(true, f)
+    }
+
+    fn ask<T: Send + 'static>(&self, writes: bool, f: impl FnOnce(&dyn PieceStore) -> io::Result<T> + Send + 'static) -> io::Result<T> {
+        if self.is_away() {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "the box is away"));
+        }
+        let Some(giving) = GIVING.with(|g| g.borrow().clone()) else {
+            if writes {
+                let late = self.s.late.lock().unwrap_or_else(|e| e.into_inner());
+                drop(self.s.ended.wait_while(late, |n| *n > 0).unwrap_or_else(|e| e.into_inner()));
+            }
+            return self.s.timed(|| f(self.inner.as_ref()));
+        };
+        if giving.asked() || (writes && *self.s.late.lock().unwrap_or_else(|e| e.into_inner()) > 0) {
+            return giving.left();
+        }
+        // on a thread of its own, so it can be left; what it learns of the
+        // box is noted either way
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let (inner, s) = (self.inner.clone(), self.s.clone());
+        // 0 under way, 1 ended, 2 left
+        let at = Arc::new(Mutex::new(0u8));
+        let ends = at.clone();
+        let run = crate::hooks::as_here(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.timed(|| f(inner.as_ref()))));
+            let mut at = ends.lock().unwrap_or_else(|e| e.into_inner());
+            if *at == 2 && writes {
+                *s.late.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+                s.ended.notify_all();
+            }
+            *at = 1;
+            let _ = tx.send(r);
+        });
+        std::thread::Builder::new().name("box call".into()).spawn(run)?;
+        loop {
+            match rx.recv_timeout(LOOK) {
+                Ok(Ok(r)) => return r,
+                Ok(Err(panic)) => std::panic::resume_unwind(panic),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(io::Error::other("the call stopped")),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if giving.asked() => {
+                    let mut at = at.lock().unwrap_or_else(|e| e.into_inner());
+                    if *at == 0 {
+                        *at = 2;
+                        if writes {
+                            *self.s.late.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+                        }
+                        return giving.left();
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
         }
     }
 
+    /// One try now, away or not: any failure counts as away, but a box's own
+    /// refusal. That box answers, and takes a new account at the next send
+    /// (it may not have read of it yet): held away, the account never gets
+    /// there
+    pub fn probe(&self) -> bool {
+        let began = Instant::now();
+        let r = self.inner.free();
+        self.s.spend(began, &r);
+        // the relay's allowance spent: the box was not asked, and is no more away
+        let unasked = r.as_ref().is_err_and(commonty_storage::boxes::not_asked);
+        let refused = r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
+        self.s.noted(r, refused || unasked).is_ok()
+    }
+
+    /// A new network: every box is worth a try again
+    pub fn reset(&self) {
+        *self.s.state() = (None, 0);
+        self.inner.ask_again();
+    }
+}
+
+impl State {
     fn state(&self) -> std::sync::MutexGuard<'_, (Option<Instant>, u64)> {
         self.away.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn is_away(&self) -> bool {
+    fn is_away(&self) -> bool {
         self.state().0.is_some_and(|t| Instant::now() < t)
+    }
+
+    fn timed<T>(&self, f: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        let began = Instant::now();
+        let r = f();
+        self.spend(began, &r);
+        self.noted(r, true)
     }
 
     fn noted<T>(&self, r: io::Result<T>, answered_only: bool) -> io::Result<T> {
@@ -74,109 +257,133 @@ impl Reach {
         r
     }
 
-    fn call<T>(&self, f: impl FnOnce(&dyn PieceStore) -> io::Result<T>) -> io::Result<T> {
-        if self.is_away() {
-            return Err(io::Error::new(io::ErrorKind::NotConnected, "the box is away"));
+    fn spend<T>(&self, began: Instant, r: &io::Result<T>) {
+        let mut s = self.spent.lock().unwrap_or_else(|e| e.into_inner());
+        let took = began.elapsed();
+        s.calls += 1;
+        s.took += took;
+        s.longest = s.longest.max(took);
+        if let Err(e) = r {
+            s.failed += 1;
+            s.why = Some(e.kind());
         }
-        self.noted(f(self.inner.as_ref()), true)
-    }
-
-    /// One try now, away or not: any failure counts as away, but a box's own
-    /// refusal. That box answers, and takes a new account at the next send
-    /// (it may not have read of it yet): held away, the account never gets
-    /// there
-    pub fn probe(&self) -> bool {
-        let r = self.inner.free();
-        // the relay's allowance spent: the box was not asked, and is no more away
-        let unasked = r.as_ref().is_err_and(commonty_storage::boxes::not_asked);
-        let refused = r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied);
-        self.noted(r, refused || unasked).is_ok()
-    }
-
-    /// A new network: every box is worth a try again
-    pub fn reset(&self) {
-        *self.state() = (None, 0);
     }
 }
 
 impl PieceStore for Reach {
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        self.call(|s| s.put(name, bytes))
+        // a copy only for a call that may be left
+        if GIVING.with(|g| g.borrow().is_none()) {
+            if self.is_away() {
+                return Err(io::Error::new(io::ErrorKind::NotConnected, "the box is away"));
+            }
+            let late = self.s.late.lock().unwrap_or_else(|e| e.into_inner());
+            drop(self.s.ended.wait_while(late, |n| *n > 0).unwrap_or_else(|e| e.into_inner()));
+            return self.s.timed(|| self.inner.put(name, bytes));
+        }
+        let (name, bytes) = (name.to_string(), bytes.to_vec());
+        self.write(move |s| s.put(&name, &bytes))
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
-        self.call(|s| s.get(name))
+        let name = name.to_string();
+        self.call(move |s| s.get(&name))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
-        self.call(|s| s.get_range(name, offset, len))
+        let name = name.to_string();
+        self.call(move |s| s.get_range(&name, offset, len))
     }
     fn exists(&self, name: &str) -> io::Result<bool> {
-        self.call(|s| s.exists(name))
+        let name = name.to_string();
+        self.call(move |s| s.exists(&name))
     }
     fn delete(&self, name: &str) -> io::Result<()> {
-        self.call(|s| s.delete(name))
+        let name = name.to_string();
+        self.write(move |s| s.delete(&name))
     }
     fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
-        self.call(|s| s.list(prefix))
+        let prefix = prefix.to_string();
+        self.call(move |s| s.list(&prefix))
     }
     fn free(&self) -> io::Result<u64> {
-        self.call(|s| s.free())
+        self.call(move |s| s.free())
     }
     fn space(&self) -> io::Result<(u64, u64)> {
-        self.call(|s| s.space())
+        self.call(move |s| s.space())
     }
     fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
-        self.call(|s| s.list_page(prefix, after, limit))
+        let prefix = prefix.to_string();
+        let after = after.to_string();
+        self.call(move |s| s.list_page(&prefix, &after, limit))
     }
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
-        self.call(|s| s.disks())
+        self.call(move |s| s.disks())
     }
     fn takes_checkpoints(&self) -> io::Result<bool> {
-        self.call(|s| s.takes_checkpoints())
+        self.call(move |s| s.takes_checkpoints())
     }
     fn retention_capability(&self) -> io::Result<bool> {
-        self.call(|s| s.retention_capability())
+        self.call(move |s| s.retention_capability())
     }
     fn commit_recovery(&self, name: &str, bytes: &[u8], deps: &[(String, [u8; 32])]) -> io::Result<()> {
-        self.call(|s| s.commit_recovery(name, bytes, deps))
+        let name = name.to_string();
+        let bytes = bytes.to_vec();
+        let deps = deps.to_vec();
+        self.write(move |s| s.commit_recovery(&name, &bytes, &deps))
     }
     fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> io::Result<()> {
-        self.call(|s| s.commit_recovery_listed(name, bytes, list))
+        let name = name.to_string();
+        let bytes = bytes.to_vec();
+        let list = list.clone();
+        self.write(move |s| s.commit_recovery_listed(&name, &bytes, &list))
     }
     fn retention_protected(&self, ns: &str) -> io::Result<bool> {
-        self.call(|s| s.retention_protected(ns))
+        let ns = ns.to_string();
+        self.call(move |s| s.retention_protected(&ns))
     }
     fn latch_protection(&self, ns: &str) -> io::Result<()> {
-        self.call(|s| s.latch_protection(ns))
+        let ns = ns.to_string();
+        self.write(move |s| s.latch_protection(&ns))
     }
     fn protection_receipt(&self, ns: &str) -> io::Result<Vec<u8>> {
-        self.call(|s| s.protection_receipt(ns))
+        let ns = ns.to_string();
+        self.call(move |s| s.protection_receipt(&ns))
     }
     fn authority_key(&self) -> io::Result<[u8; 32]> {
-        self.call(|s| s.authority_key())
+        self.call(move |s| s.authority_key())
     }
     fn shared_challenge(&self, ns: &str) -> io::Result<[u8; 32]> {
-        self.call(|s| s.shared_challenge(ns))
+        let ns = ns.to_string();
+        self.call(move |s| s.shared_challenge(&ns))
     }
     fn authorize_shared(&self, ns: &str, commit: [u8; 32], auth: &[u8]) -> io::Result<()> {
-        self.call(|s| s.authorize_shared(ns, commit, auth))
+        let ns = ns.to_string();
+        let auth = auth.to_vec();
+        self.write(move |s| s.authorize_shared(&ns, commit, &auth))
     }
     fn retirement_proof(&self, name: &str) -> io::Result<Vec<u8>> {
-        self.call(|s| s.retirement_proof(name))
+        let name = name.to_string();
+        self.call(move |s| s.retirement_proof(&name))
     }
     fn recovery_receipt(&self, name: &str, epoch: u64) -> io::Result<Vec<u8>> {
-        self.call(|s| s.recovery_receipt(name, epoch))
+        let name = name.to_string();
+        self.call(move |s| s.recovery_receipt(&name, epoch))
     }
     fn admit_recovery_certificate(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        self.call(|s| s.admit_recovery_certificate(name, bytes))
+        let name = name.to_string();
+        let bytes = bytes.to_vec();
+        self.write(move |s| s.admit_recovery_certificate(&name, &bytes))
     }
     fn reserve_capacity(&self, ns: &str, desired: u64) -> io::Result<u64> {
-        self.call(|s| s.reserve_capacity(ns, desired))
+        let ns = ns.to_string();
+        self.write(move |s| s.reserve_capacity(&ns, desired))
     }
     fn capacity_grant(&self, ns: &str) -> io::Result<u64> {
-        self.call(|s| s.capacity_grant(ns))
+        let ns = ns.to_string();
+        self.call(move |s| s.capacity_grant(&ns))
     }
     fn charged_usage(&self, ns: &str) -> io::Result<u64> {
-        self.call(|s| s.charged_usage(ns))
+        let ns = ns.to_string();
+        self.call(move |s| s.charged_usage(&ns))
     }
 }
 
@@ -229,7 +436,7 @@ struct TransportState {
 
 /// `f` on a thread of no runtime: the transport's own runtime is waited
 /// on from plain threads only (a window command may run inside another)
-fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+pub fn off_runtime<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     if tokio::runtime::Handle::try_current().is_ok() {
         std::thread::scope(|s| s.spawn(f).join().expect("the transport's thread"))
     } else {
@@ -761,6 +968,18 @@ impl Net {
         let homes = book.homes_of(&keys, &keys, commonty_storage_net::wire::now());
         let used = commonty_storage::homes::homes_used(&p.boxes, &homes);
         Ok((p, used))
+    }
+
+    /// What asking each box cost since this was last asked, in the log when
+    /// `say`: the boxes by number, never by name
+    pub fn say_spent(&self, say: bool) {
+        for (i, r) in self.reached().1.values().enumerate() {
+            let s = std::mem::take(&mut *r.s.spent.lock().unwrap_or_else(|e| e.into_inner()));
+            if say && s.calls > 0 {
+                let why = s.why.map_or(String::new(), |k| format!(", {} failed ({k:?})", s.failed));
+                eprintln!("box {}: {} calls in {} ms, the longest {} ms{why}{}", i + 1, s.calls, s.took.as_millis(), s.longest.as_millis(), if r.is_away() { ", left alone for now" } else { "" });
+            }
+        }
     }
 
     /// Whether the box at `place` answered this device when last tried
@@ -1454,6 +1673,63 @@ mod reach_tests {
             fail: Mutex::new(fail),
         });
         (f.clone(), Reach::new(f))
+    }
+
+    /// Waits up to 10 s for what another thread is about to do
+    fn until(what: &str, f: impl Fn() -> bool) {
+        let began = Instant::now();
+        while !f() {
+            assert!(began.elapsed() < Duration::from_secs(10), "never: {what}");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_call_under_way_is_left_for_who_waits_and_a_write_after_it_waits_for_its_end() {
+        let slow = Arc::new(crate::testing::Slow::default());
+        let (r, g) = (Arc::new(Reach::new(slow.clone())), Arc::new(Giving::default()));
+        slow.hold();
+        let left = {
+            let (r, g) = (r.clone(), g.clone());
+            std::thread::spawn(move || g.within(|| (r.put("index/1", b"old"), r.get("index/1"), r.put("index/1", b"again"))))
+        };
+        until("the put is on its way", || slow.waiting() == 1);
+        g.wait_begins();
+        let (put, get, again) = left.join().unwrap();
+        for e in [put.unwrap_err(), get.unwrap_err(), again.unwrap_err()] {
+            assert!(commonty_storage::boxes::not_asked(&e), "{e}");
+        }
+        assert!(!r.is_away(), "nothing said of the box");
+        g.wait_ends();
+        // nobody waits now, but the old write is still on its way: the same
+        // work is not let past it, and any other waits for its end
+        assert!(commonty_storage::boxes::not_asked(&g.within(|| r.put("index/1", b"new")).unwrap_err()));
+        let newer = {
+            let r = r.clone();
+            std::thread::spawn(move || r.put("index/1", b"newest"))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!newer.is_finished() && slow.waiting() == 1, "a newer write overtook the one left");
+        slow.release();
+        newer.join().unwrap().unwrap();
+        assert_eq!(r.get("index/1").unwrap(), b"newest");
+        assert!(g.gave_way() && !g.gave_way());
+    }
+
+    #[test]
+    fn after_five_passes_that_gave_way_a_short_call_is_let_end() {
+        let slow = Arc::new(crate::testing::Slow::default());
+        let (r, g) = (Reach::new(slow), Arc::new(Giving::default()));
+        for _ in 0..ROW {
+            g.wait_begins();
+            assert!(g.within(|| r.free()).is_err());
+            g.wait_ends();
+            assert!(g.gave_way());
+        }
+        g.wait_begins();
+        assert!(g.within(|| r.free()).is_ok(), "never gets anywhere");
+        std::thread::sleep(HURRIED);
+        assert!(g.within(|| r.free()).is_err(), "kept somebody longer");
     }
 
     #[test]

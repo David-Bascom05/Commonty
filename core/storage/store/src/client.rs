@@ -111,6 +111,33 @@ pub struct HistoryEntry {
     pub device: String,
 }
 
+// The parts of a sync's half and how long each took, one line of the log when
+// the half was long: no names of files, people or boxes
+struct Steps {
+    began: std::time::Instant,
+    last: std::time::Instant,
+    took: Vec<(&'static str, u128)>,
+}
+
+impl Steps {
+    fn begin() -> Steps {
+        let now = std::time::Instant::now();
+        Steps { began: now, last: now, took: Vec::new() }
+    }
+    fn done(&mut self, what: &'static str) {
+        let now = std::time::Instant::now();
+        self.took.push((what, (now - self.last).as_millis()));
+        self.last = now;
+    }
+    fn say(&self, of: &str) {
+        let all = self.began.elapsed().as_millis();
+        if all >= 500 {
+            let parts: Vec<String> = self.took.iter().map(|(w, ms)| format!("{w} {ms}")).collect();
+            eprintln!("storage: a sync's {of}: {all} ms: {}", parts.join(", "));
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct FlushReport {
     pub uploaded: usize,
@@ -5680,13 +5707,22 @@ impl Client {
     /// commit in between saves the whole catalog, flushed. A client dropped
     /// in between takes it all in again at its next sync.
     pub fn sync_take(&mut self) -> Result<Taken, Error> {
+        let mut steps = Steps::begin();
+        let out = self.sync_take_timed(&mut steps);
+        steps.say("taking in");
+        out
+    }
+
+    fn sync_take_timed(&mut self, steps: &mut Steps) -> Result<Taken, Error> {
         let mut report = SyncReport::default();
         // an earlier take not finished yet: on the disk before anything is told
         if self.unsaved {
             self.save()?;
         }
         self.attach_known_boxes();
+        steps.done("begun");
         self.refresh_account()?;
+        steps.done("account");
         // the owner's home pins, from another of their devices
         self.adopt_home_pins();
         if self.resync || self.dir.join("resync").exists() {
@@ -5715,6 +5751,7 @@ impl Client {
             self.save()?;
             self.dir.remove(self.dir.join("resync"))?;
         }
+        steps.done("signed again");
         let mut sent = FlushReport::default();
         let began = std::time::Instant::now();
         let rest = match self.flush_send(&mut sent, began) {
@@ -5725,6 +5762,7 @@ impl Client {
             }
         };
         report.more = sent.more;
+        steps.done("sent");
         let mine = format!("index/{:016x}", self.cat.device);
         // What each place holds of the devices' catalogs and their marks
         // (`index/<device>.<change key>`): one list a place. A place that no
@@ -5741,6 +5779,7 @@ impl Client {
                 Err(e) => drop(self.refused.insert(*place, e.to_string())),
             }
         }
+        steps.done("boxes listed");
         // Published before taking anything in: a device must be known to the
         // others before it can reuse their chunks, or cleanup would not wait
         // for it. Nothing is taken in unless some place holds it now
@@ -5748,6 +5787,7 @@ impl Client {
         if self.tell(&key, &listed)? == 0 && !self.reading_only {
             return Ok(Taken { report, listed, left: Vec::new(), done: true, rest: None, by: None });
         }
+        steps.done("told");
         // Only a catalog whose mark is not the one taken in last is read; a
         // device that writes no mark (an older release) is read every time.
         // A box's list is not trusted: a name that is not a device's catalog
@@ -5803,6 +5843,7 @@ impl Client {
                 }
             }
         }
+        steps.done("catalogs read");
         // another device's record of a bundle not sent from here: where it
         // does not hold all of this one's, this one's goes under a new name
         let taken_names: Vec<Hash> = theirs
@@ -5834,6 +5875,7 @@ impl Client {
                 Err(e) => report.flush = Some(e.to_string()),
             }
         }
+        steps.done("taken in");
         let mut reached: Vec<u64> = listed.keys().copied().collect();
         reached.sort_unstable();
         if !theirs.is_empty() || !last.is_empty() || reached != self.reached {
@@ -5861,12 +5903,15 @@ impl Client {
             seen_by.insert(me);
         }
         let now = self.now();
+        steps.done("removed devices'");
         let answered: Vec<u64> = self.stores.iter().filter(|(_, s)| s.free().is_ok()).map(|(p, _)| *p).collect();
+        steps.done("boxes seen");
         for place in answered {
             self.cat.seen.insert(place, now);
         }
         self.rebuild_parents();
         self.sign_changed_keeps();
+        steps.done("keeps signed");
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.unsaved = true;
         }
@@ -5876,6 +5921,13 @@ impl Client {
     /// A sync's second half (`sync_take`): what it took in saved, flushed,
     /// then this device's catalog told to every place, as `sync` always did.
     pub fn sync_finish(&mut self, taken: Taken) -> Result<SyncReport, Error> {
+        let mut steps = Steps::begin();
+        let out = self.sync_finish_timed(taken, &mut steps);
+        steps.say("finishing");
+        out
+    }
+
+    fn sync_finish_timed(&mut self, taken: Taken, steps: &mut Steps) -> Result<SyncReport, Error> {
         let Taken { mut report, listed, left, done, rest, by } = taken;
         if done {
             return Ok(report);
@@ -5893,6 +5945,7 @@ impl Client {
         if took_in {
             self.save()?;
         }
+        steps.done("saved");
         // cut anew only now that what others did is here and on the disk
         if let Some((mut sent, began)) = rest {
             match self.flush_rest(&mut sent, began) {
@@ -5900,10 +5953,12 @@ impl Client {
                 Err(e) => report.flush = Some(e.to_string()),
             }
         }
+        steps.done("cut anew, strays, recovery");
         // bundles under an older generation stay as they are: a revoke
         // re-encrypts nothing (storage.md, Key hierarchy, Revoking)
         let key = self.change_key();
         report.published = self.tell(&key, &listed)?;
+        steps.done("told");
         // on this device's disk and told by it: the removed device's own go
         if report.published > 0 {
             for (device, place) in left {
@@ -5914,7 +5969,9 @@ impl Client {
             let warning=format!("recovery verification failed: {e}");
             report.flush=Some(match report.flush {Some(old)=>format!("{old}; {warning}"),None=>warning});
         }
+        steps.done("recovery checked");
         self.publish_health();
+        steps.done("health");
         Ok(report)
     }
 

@@ -284,8 +284,15 @@ impl Backend for AppBackend {
                 let me = self.username().ok_or("this device is not signed in to an account")?;
                 let local = commonty_app_git::git::local(&device, &device.dir.join("git"), &me);
                 device.order_ready();
+                // what the boxes hold is read first, the client held by
+                // nobody meanwhile; a push follows its own list at once
+                let whole = match &req {
+                    Request::GitPush { .. } if device.just_synced() => true,
+                    Request::GitTalk { .. } | Request::GitFetch { .. } | Request::GitLfsUpload { .. } | Request::GitLfsDownload { .. } => device.just_synced(),
+                    _ => device.sync_whole()?,
+                };
                 let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
-                    device.with_client_mut(|c| {
+                    device.git_change(whole, |c| {
                         f(c);
                         Ok(())
                     })
