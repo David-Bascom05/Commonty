@@ -5243,7 +5243,11 @@ impl Client {
             return Err(Error::Refused("protected upload is pending enough capacity in independent homes".into()));
         }
         // where this attempt writes, on disk before it writes: a retry that
-        // picks other places leaves these behind, and clean_strays finds them
+        // picks other places leaves these behind, and clean_strays finds them.
+        // One note a piece and place, an earlier try's with it
+        self.cat.strays.retain(|x| {
+            (x.bundle, x.k as u64, x.m as u64) != (rec.id, k, m) || chosen.get(x.piece as usize) != Some(&x.place)
+        });
         for (i, &place) in chosen.iter().enumerate() {
             self.cat.strays.push(Stray {
                 bundle: rec.id,
