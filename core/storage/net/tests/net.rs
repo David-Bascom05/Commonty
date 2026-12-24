@@ -4281,3 +4281,28 @@ fn of_two_pieces_put_under_one_name_at_once_one_is_kept() {
         assert!(w.boxes[0].disk.get(&name).unwrap() == bodies[taken[0]], "round {round}: what was taken is what is held");
     }
 }
+
+// A pass over more stripes than a round looks at takes several rounds, and
+// none of them says anything waits for that alone: the Worker mails what has
+// waited two days, and a large library's pass can take longer
+#[cfg(unix)]
+#[test]
+fn an_unfinished_pass_over_the_stripes_is_not_waiting() {
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(3);
+    let mut c = w.device("laptop");
+    for i in 0..40 {
+        c.put(&format!("{i}.txt"), &data(2_000, i)).unwrap();
+        c.flush().unwrap();
+    }
+    c.sync().unwrap();
+    assert!(all_pieces_somewhere(&w) > 32, "more than one round's stripes");
+    let repairer = w.repairer(0, &listed);
+    let mut unfinished = 0;
+    for _ in 0..6 {
+        let rep = repairer.round();
+        assert_eq!((rep.stuck, rep.waiting), (0, 0), "{rep:?}");
+        unfinished += usize::from(rep.scrub_pending);
+    }
+    assert!(unfinished > 0, "a round read the whole library");
+}
