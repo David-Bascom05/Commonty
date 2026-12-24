@@ -476,7 +476,23 @@ impl ComputersExt for Device {
             }
             "now" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
-                self.computer_now(sitting, &username, id)
+                let now = self.computer_now(sitting, &username, id);
+                // the page keeps its last look when this fails: said here, once per cause
+                static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+                let why = match &now {
+                    Err(e) => format!("not known: {e}"),
+                    Ok(v) if v["running"] == true && (v["cpu"].is_null() || v["memory"]["used"].is_null()) => "its box gave no CPU or memory".into(),
+                    Ok(_) => String::new(),
+                };
+                let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+                if *last != why {
+                    if !why.is_empty() {
+                        eprintln!("computers: what one is doing now: {why}");
+                    }
+                    *last = why;
+                }
+                drop(last);
+                now
             }
             "terminal" => {
                 let id = action["id"].as_str().ok_or("which computer")?;
