@@ -155,7 +155,7 @@ fn the_window_hears_that_only_writing_is_left_and_asks_for_that() {
     assert!(r["done"] == 0 && r["unwritten"].is_null(), "{r}");
     // the first is in, the second can never be, the third is not looked at
     let r = send(json!([{ "do": "set_title", "title": "In" }, { "do": "set_type", "block": "nope", "type": "bullet" }, { "do": "set_title", "title": "Later" }]));
-    assert_eq!((&r["done"], &r["why"]), (&json!(1), &json!("no such block")));
+    assert_eq!((&r["done"], &r["why"]), (&json!(1), &json!("NoSuchBlock")));
     std::mem::forget(d);
     let d = again(tmp.path());
     d.unlock(Some(PIN)).unwrap();
