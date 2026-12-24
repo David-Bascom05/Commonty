@@ -142,8 +142,9 @@ impl Pages {
     fn kind_of(&self, id: &DocId) -> DocKind {
         if *id == sidebar_id(PRIVATE) { return DocKind::Sidebar; }
         // from this device's own copy of the sidebar, never from the update
-        match self.find(&hex(id)) {
-            Some((_, n)) if n.kind == "database" => DocKind::Database,
+        // (a deleted page is still what it was: it can be put back)
+        match self.find(&hex(id)).map(|(_, n)| n.kind).or_else(|| self.every_page().into_iter().find(|(p, _)| *p == hex(id)).map(|(_, k)| k)) {
+            Some(k) if k == "database" => DocKind::Database,
             Some(_) => DocKind::Page,
             None if self.comments_of(id).is_some() => DocKind::Comments,
             None => DocKind::Page,
@@ -676,6 +677,11 @@ impl Pages {
         let sid = sb.id();
         self.touched.push(sid);
         Ok(json!({ "ok": true }))
+    }
+
+    // every page of every section, deleted ones too, and its kind
+    fn every_page(&self) -> Vec<(String, String)> {
+        self.sidebars.values().flat_map(|d| d.every_page()).collect()
     }
 
     // the pages deleted in a section, the last one first
@@ -1802,6 +1808,28 @@ pub(crate) mod tests {
         a.handle(&json!({ "do": "put_back", "page": three })).unwrap();
         assert!(titles(&mut a).contains("Three -Four"), "{}", titles(&mut a));
         assert!(a.handle(&json!({ "do": "put_back", "page": three })).is_err(), "it is there");
+    }
+
+    // What others wrote in a deleted table, or in the comments of a deleted
+    // page, is taken all the same, and is there once it is put back
+    #[test]
+    fn a_deleted_table_takes_what_was_written_in_it() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let table = a.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        let (page, block) = first(&mut a);
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        b.handle(&json!({ "do": "db_edit", "page": table, "edits": [{ "do": "add_row", "row": "r1" }, { "do": "set_cell", "row": "r1", "prop": "name", "value": "milk" }] })).unwrap();
+        b.handle(&json!({ "do": "comment_add", "page": page, "block": block, "text": "why" })).unwrap();
+        b.push(&mut mb).unwrap();
+        for p in [&table, &page] { a.handle(&json!({ "do": "delete_page", "page": p })).unwrap(); }
+        a.push(&mut ma).unwrap();
+        a.pull(&ma).unwrap();
+        assert!(a.problems().is_empty(), "{:?}", a.problems());
+        for p in [&table, &page] { a.handle(&json!({ "do": "put_back", "page": p })).unwrap(); }
+        assert_eq!(a.handle(&json!({ "do": "db_read", "page": table })).unwrap()["rows"][0]["cells"]["name"], "milk");
+        assert_eq!(a.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"].as_array().unwrap().len(), 1);
     }
 
     // Two devices delete it, neither knowing of the other, and it has come back

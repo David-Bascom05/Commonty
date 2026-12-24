@@ -722,6 +722,13 @@ impl Doc {
         Ok(())
     }
 
+    /// Every page this document has named, deleted ones too, and its kind
+    pub fn every_page(&self) -> Vec<(String, String)> {
+        self.commit();
+        let t = self.pages_tree();
+        t.nodes().into_iter().filter_map(|n| t.get_meta(n).ok()).map(|m| (meta_str(&m, "page"), meta_str(&m, "kind"))).collect()
+    }
+
     /// Pages made in a deleted page, or moved there, that no deletion of it had
     /// seen: they go to the top level with all that is in them. Worked out from
     /// the document alone, as for blocks (`give_back`), so all devices make the
