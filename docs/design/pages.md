@@ -510,6 +510,16 @@ the document model in JavaScript).
 - Positions go to Rust in UTF-16 units, which the engine takes directly
   (Loro's `splice_utf16`). Other people's cursors are the engine's stable
   cursors, sent in `live` frames.
+- Edits wait in the window, in their order, until the app has answered for
+  each: an error is tried again after 3 s, a refused one is shown with its
+  text. Before a lock or a close the window hands over what it holds, for 2 s
+  at most. Two limits: an edit whose answer never comes holds up those after
+  it until a lock (sent twice, a split would double text), and after a lock
+  the app made by itself, what is typed before the first answer that says so
+  is not kept.
+- A table cell that could not be saved shows the saved value again, and the
+  error names what was typed. Its limit: with a full disk the app has the new
+  value in memory, so the table can show it before the disk has it.
 - Slash commands, drag handles (a tree move), selection across blocks,
   keyboard moves of blocks, Markdown shortcuts as typed (`# `, `- `, `[] `,
   `> `, three backticks).

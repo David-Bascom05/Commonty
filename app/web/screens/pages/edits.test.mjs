@@ -201,3 +201,37 @@ test("a lock while a command is under way: its answer brings nothing back", asyn
   assert.equal(s.pending(), false);
   assert.ok(!JSON.stringify(shown).includes("secret"));
 });
+
+test("what no page took is held until the person takes it, or a lock", async () => {
+  for (const end of ["drop", "empty"]) {
+    const a = app();
+    a.never.add("1");
+    assert.equal(a.s.holds(), false);
+    a.s.push("p", text("1", "words"), undefined, "");
+    await a.s.flush();
+    assert.deepEqual([a.s.pending(), a.s.holds(), a.shown.aside.length], [false, true, 1]);
+    a.s[end]();
+    assert.equal(a.s.holds(), false);
+  }
+});
+
+test("a lock lets go of an answer that never came, or comes late", async () => {
+  const sent = [], answers = [];
+  const s = sender((c) => { sent.push(c.edits.map((e) => e.text)); return new Promise((ok) => answers.push(() => ok({ done: c.edits.length }))); }, () => {}, () => 1);
+  s.push("p", text("1", "a"), 1, "");
+  s.flush();
+  s.empty();
+  s.push("p", text("1", "b"), 2, "");
+  const after = s.flush();
+  assert.deepEqual(sent, [["a"], ["b"]]);
+  // the old answer now: nothing is sent twice, and what is under way is not changed
+  answers[0]();
+  await new Promise((ok) => setImmediate(ok));
+  s.push("p", text("1", "bc"), 2, "b");
+  assert.deepEqual([sent, s.pending()], [[["a"], ["b"]], true]);
+  answers[1]();
+  await new Promise((ok) => setImmediate(ok));
+  answers[2]();
+  await after;
+  assert.deepEqual([sent, s.pending()], [[["a"], ["b"], ["bc"]], false]);
+});

@@ -26,7 +26,7 @@ export function sender(ask, show, later = setTimeout) {
   const state = () => ({ waiting: queue.length, unwritten: unwritten !== null, why, aside });
   let told = JSON.stringify(state());
   const tell = () => { const now = JSON.stringify(state()); if (now !== told) { told = now; show(state()); } };
-  const empty = () => { life++; queue = []; aside = []; unwritten = null; why = ""; };
+  const empty = () => { life++; running = null; going = 0; queue = []; aside = []; unwritten = null; why = ""; };
   async function run() {
     while (queue.length || unwritten !== null) {
       const page = queue[0]?.page ?? unwritten;
@@ -39,9 +39,10 @@ export function sender(ask, show, later = setTimeout) {
       try { r = await ask({ do: "edit", page, on, each: true, edits: queue.slice(0, going).map((q) => q.edit) }); } catch (e) {
         if (String(e) === "locked") { empty(); break; }
         r = { wait: String(e) };
-      } finally { going = 0; }
-      // emptied meanwhile: the answer is about edits that are no longer here
-      if (mine !== life) continue;
+      } finally { if (mine === life) going = 0; }
+      // emptied meanwhile: the answer is about edits that are no longer here, and
+      // what was made since goes by itself
+      if (mine !== life) return;
       if (r.wait) { why = r.wait; break; }
       for (const { edit, was } of queue.splice(0, r.done)) aside = aside.filter((a) => !typedOn(a, edit, was));
       unwritten = r.unwritten ? page : null;
@@ -55,7 +56,13 @@ export function sender(ask, show, later = setTimeout) {
     if ((queue.length || unwritten !== null) && timer === null) timer = later(() => { timer = null; flush(); }, EVERY);
     tell();
   }
-  function flush() { return running ??= run().finally(() => { running = null; }); }
+  function flush() {
+    if (!running) {
+      const mine = run().finally(() => { if (running === mine) running = null; });
+      running = mine;
+    }
+    return running;
+  }
   return {
     flush,
     // `on`: as what the page was drawn when the person did it; `was`: a block's text before it
@@ -73,6 +80,8 @@ export function sender(ask, show, later = setTimeout) {
     // how many were made in this window: whether the person went on meanwhile
     made: () => made,
     pending: () => queue.length > 0 || unwritten !== null,
+    // whether a lock takes something with it that no page has
+    holds: () => queue.length > 0 || unwritten !== null || aside.length > 0,
     drop() { aside = []; tell(); },
     // at a lock: nothing a person wrote stays in the window
     empty() { empty(); tell(); },

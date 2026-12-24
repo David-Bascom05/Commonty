@@ -95,6 +95,32 @@ pub fn lock(device: State<'_, Device>) {
     device.lock(Why::Asked)
 }
 
+/// Whether the window holds something typed that could not be saved
+/// (leaving.rs), that the rest is "sent", and the person's yes to "close" or
+/// "quit" without it
+#[tauri::command(async)]
+pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>) {
+    if go.as_deref() == Some("sent") {
+        crate::leaving::LEAVING.sent(holds);
+        return;
+    }
+    crate::leaving::LEAVING.said(holds);
+    #[cfg(desktop)]
+    match go.as_deref() {
+        Some("quit") => crate::background::quit(&app),
+        Some("close") => {
+            use tauri::Manager;
+            crate::leaving::LEAVING.yes();
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.close();
+            }
+        }
+        _ => {}
+    }
+    #[cfg(not(desktop))]
+    let _ = (app, go);
+}
+
 #[tauri::command(async)]
 pub fn activity(device: State<'_, Device>) {
     device.activity()

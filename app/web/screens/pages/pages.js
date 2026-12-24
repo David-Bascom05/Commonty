@@ -11,6 +11,8 @@ import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
+import { within } from "../../kit/within.js";
+import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { moved, turns } from "./take.js";
 
@@ -61,9 +63,16 @@ const edits = sender(async (command) => {
 }, (now) => {
   if (standing.waiting && !now.waiting) held = null;
   standing = now;
+  if (told !== holds()) invoke("leave", { holds: told = holds() }).catch(fail);
   drawHeld();
 });
+// what the app asks about before it locks, closes or quits
+let told = false;
+export const holds = () => edits.holds();
 const flush = () => edits.flush();
+// before a lock or the end: everything typed goes to the app now, not in a frame
+// (a window that is hidden gets none)
+export const sendNow = flush;
 window.addEventListener("commonty-locked", () => { edits.empty(); mirrors.clear(); reads.forget(); });
 
 function send(edit, was) {
@@ -79,6 +88,7 @@ function heldLine() {
   return el("div", { className: "pheld", role: "status", hidden: !text && !aside.length },
     ...(text ? [el("p", { text })] : []),
     ...aside.map((a) => el("p", {}, `This could not be saved (${a.why})`, ...(a.text ? [": ", el("q", { text: a.text })] : []))),
+    ...(aside.length ? [el("p", { text: "If you lock or close the app, it is gone." })] : []),
     ...(aside.length ? [el("button", { type: "button", className: "plain-btn", onclick: async () => {
       try { await navigator.clipboard.writeText(aside.map((a) => a.text).filter(Boolean).join("\n")); edits.drop(); } catch { fail("Could not copy"); }
     } }, icon("copy", 14), "Copy and close")] : []));
@@ -108,7 +118,9 @@ let late = false;
 
 const reads = turns();
 // `on`: the drawing the window still shows of it. Asked in turn (`reads`)
-const readPage = (page, on, at) => ask({ do: "read", page, window: true, on, at, keep: edits.pages() });
+const readPage = (page, on, at) => within(ask({ do: "read", page, window: true, on, at, keep: edits.pages() }), READ_MOST, "Pages took too long to answer");
+// a page is read from this device: past this no answer is coming
+const READ_MOST = 15000;
 
 // the cursor or the selection, and the block it is in
 function cursor() {
@@ -130,7 +142,7 @@ async function readNew() {
   if (composing || edits.waits(v.mirror.id)) { takeLater(); return; }
   const made = edits.made();
   const at = cursor();
-  const data = await readPage(v.mirror.id, v.mirror.drawn, at).catch(() => null);
+  const data = await readPage(v.mirror.id, v.mirror.drawn, at).catch((e) => { if (e instanceof Error) takeLater(); }); // no answer in time: once more
   if (!data || !v.title.isConnected) return;
   if (composing || edits.made() !== made || JSON.stringify(cursor()) !== JSON.stringify(at)) { takeLater(); return; }
   drawTaken(v, data);
@@ -186,33 +198,43 @@ async function dbEdit(page, edits) {
 
 function cellInput(page, col, row, state) {
   const cell = row.cells[col.id];
+  // `put`: a saved value back into the field
+  let put = () => {};
+  const keep = cellOf(cell, (value) => ask({ do: "db_edit", page, edits: [{ do: "set_cell", row: row.id, prop: col.id, value }] }),
+    (value) => { row.cells[col.id] = value; put(value); }, fail);
+  const save = (value, text) => { row.cells[col.id] = value; keep(value, text || `${col.name} emptied`); };
   if (col.type === "rollup") return el("span", { className: "dbval", text: Array.isArray(cell) ? cell.join(", ") : cell == null ? "" : String(cell) });
   if (col.type === "relation") {
     // the other database's rows, any number of them chosen
     const s = el("select", { multiple: true, ariaLabel: col.name, className: "dbrel",
       onchange: () => {
-        const value = [...s.selectedOptions].map((o) => o.value);
-        row.cells[col.id] = value;
-        dbEdit(page, [{ do: "set_cell", row: row.id, prop: col.id, value }]).catch(() => {});
+        const on = [...s.selectedOptions];
+        save(on.map((o) => o.value), on.map((o) => o.text).join(", "));
       } },
     ...(state.options?.[col.id] ?? []).map((o) => el("option", { value: o.id, text: o.name || "Untitled", selected: (cell ?? []).includes(o.id) })));
+    put = (v) => { for (const o of s.options) o.selected = (v ?? []).includes(o.value); };
     return s;
   }
-  const save = (value) => { row.cells[col.id] = value; dbEdit(page, [{ do: "set_cell", row: row.id, prop: col.id, value }]).catch(() => {}); };
   if (col.type === "formula") return el("span", { className: "dbval", text: cell == null ? "" : String(cell?.date != null ? dayOf(cell) : cell) });
-  if (col.type === "checkbox") return el("input", { type: "checkbox", checked: Boolean(cell), ariaLabel: col.name, onchange: (e) => save(e.target.checked) });
+  if (col.type === "checkbox") {
+    const c = el("input", { type: "checkbox", checked: Boolean(cell), ariaLabel: col.name, onchange: () => save(c.checked, `${col.name} ${c.checked ? "on" : "off"}`) });
+    put = (v) => { c.checked = Boolean(v); };
+    return c;
+  }
   if (col.type === "select") {
-    const s = el("select", { ariaLabel: col.name, onchange: () => save(s.value || null) }, el("option", { value: "", text: "" }),
+    const s = el("select", { ariaLabel: col.name, onchange: () => save(s.value || null, s.value) }, el("option", { value: "", text: "" }),
       ...(col.options ?? []).map((o) => el("option", { value: o, text: o })));
-    s.value = cell ?? "";
+    put = (v) => { s.value = v ?? ""; };
+    put(cell);
     return s;
   }
   const kind = col.type === "number" ? "number" : col.type === "date" ? "date" : "text";
   const i = el("input", { type: kind, ariaLabel: col.name, value: kind === "date" ? dayOf(cell) : (cell ?? ""),
     onchange: () => {
       const v = i.value;
-      save(v === "" ? null : kind === "number" ? Number(v) : kind === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v);
+      save(v === "" ? null : kind === "number" ? Number(v) : kind === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
     } });
+  put = (v) => { i.value = kind === "date" ? dayOf(v) : (v ?? ""); };
   return i;
 }
 
@@ -1026,15 +1048,18 @@ export const pages = {
         return;
       }
       await reads.next(async () => {
-        let data, made;
+        let data, made, copy;
         do {
           if (!wrap.isConnected) return;
           made = edits.made();
-          data = edits.waits(page) && mirrors.get(page) || await readPage(page, mirrors.get(page)?.drawn);
+          copy = edits.waits(page) && mirrors.get(page);
+          data = copy || await readPage(page, mirrors.get(page)?.drawn);
         } while (edits.made() !== made); // something was still sent meanwhile: read with it
         if (!wrap.isConnected) return;
         main.replaceChildren(pageView(page, data, spaces));
         if (data.more) takeLater();
+        // the window's own copy, as its edits wait: read once they are taken
+        if (copy) takeLater();
         if (p.focus) main.querySelector(".ptitle").focus();
       });
     }).catch((e) => {
@@ -1046,7 +1071,7 @@ export const pages = {
   leave() {
     closeSlash();
     // on another screen too the person hears that something is not saved yet
-    flush().then(() => { if (edits.pending() && here() !== "pages") fail("Pages: something you typed is not saved yet, and is gone if you lock or close the app. Open Pages to see why."); });
+    flush().then(() => { if (holds() && here() !== "pages") fail("Pages: something you typed is not saved yet, and is gone if you lock or close the app. Open Pages to see why."); });
   },
   // another device's changes came in: the list, and the open page in its place
   async changed(services) {
