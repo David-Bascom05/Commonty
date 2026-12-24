@@ -100,7 +100,11 @@ let
       machines = if protects then withProtection from else from;
     in
     # a time budget is measured against what ships
-    assert asShipped || build == "test" || !(timed text) || throw "${area}/${name} asserts a time: list it in `shipped`";
+    assert
+      asShipped
+      || build == "test"
+      || !(timed text)
+      || throw "${area}/${name} asserts a time: list it in `shipped`";
     machines.testers.runNixOSTest (
       { config, ... }:
       {
@@ -112,7 +116,12 @@ let
             inherit inputs;
             self =
               if protects then
-                self // { packages = self.packages // { ${system} = packagesFrom machines; }; }
+                self
+                // {
+                  packages = self.packages // {
+                    ${system} = packagesFrom machines;
+                  };
+                }
               else if asShipped then
                 self
               else
@@ -126,7 +135,12 @@ let
         defaults.hardware.cpu.intel.updateMicrocode = pkgs.lib.mkForce false;
         defaults.documentation.enable = pkgs.lib.mkDefault false;
         testScript =
-          "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
+          "nix = ${
+            builtins.toJSON (
+              # whether these machines have home-loss protection: "yes" or ""
+              { protects = if protects then "yes" else ""; } // (config.passthru.scriptEnv or { }) // env
+            )
+          }\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
           + builtins.readFile ./${area}/${script}.py;
         # a VM's QEMU network reaches nothing outside (a container, a box as
@@ -312,7 +326,8 @@ in
           stale = with' (pin "/nix/store/another.drv");
         };
     in
-    assert moved == [ ] || throw "tests/default.nix's packagesFrom differs from flake.nix: ${toString moved}";
+    assert
+      moved == [ ] || throw "tests/default.nix's packagesFrom differs from flake.nix: ${toString moved}";
     assert gone == [ ] || throw "no such VM test, listed as shipped: ${toString gone}";
     assert timed "x\n    assert took < 60, 'slow'\n" && timed "assert worst < 2000";
     assert !(timed "assert size < 60");
@@ -324,11 +339,12 @@ in
       "dangerous_configuration"
       "legacy_compatibility"
     ];
-    assert !(builtins.any unshared [
-      "std"
-      "derive"
-      "zeroize"
-    ]);
+    assert
+      !(builtins.any unshared [
+        "std"
+        "derive"
+        "zeroize"
+      ]);
     # the full image's stored disk (core/ci/images/ubuntu-full): a box's image
     # never reads it, and the test takes it only for the very recipe it was
     # made from
@@ -356,10 +372,18 @@ in
   # what the box report says of the boxes storing with it: "ONE COPY ONLY"
   # only for a list that was read (commonty-storage-box peers checks each
   # entry), and a list that cannot be fetched as its own matter
-  storage-alone = pkgs.runCommand "storage-alone" { nativeBuildInputs = [ pkgs.jq pkgs.gawk ]; } ''
-    bash ${./alerts/boxes-list.sh} ${../os/base/alerts/report.sh}
-    touch $out
-  '';
+  storage-alone =
+    pkgs.runCommand "storage-alone"
+      {
+        nativeBuildInputs = [
+          pkgs.jq
+          pkgs.gawk
+        ];
+      }
+      ''
+        bash ${./alerts/boxes-list.sh} ${../os/base/alerts/report.sh}
+        touch $out
+      '';
 
   # what a box needs before its disks open: a machine whose early boot lacked
   # a GPU's driver and firmware did not boot (docs/design/os.md, Unlock). The
@@ -380,9 +404,18 @@ in
 
   # no Worker reads the caller's address but where listed, and every Worker
   # deploys with its logs off (docs/design/addresses.md)
-  no-addresses = pkgs.runCommand "no-addresses" { nativeBuildInputs = [ pkgs.gnugrep pkgs.gawk pkgs.findutils ]; } ''
-    bash ${./no-addresses.sh} ${self} > $out || { cat $out; exit 1; }
-  '';
+  no-addresses =
+    pkgs.runCommand "no-addresses"
+      {
+        nativeBuildInputs = [
+          pkgs.gnugrep
+          pkgs.gawk
+          pkgs.findutils
+        ];
+      }
+      ''
+        bash ${./no-addresses.sh} ${self} > $out || { cat $out; exit 1; }
+      '';
 
   # the merge queue's logic against a stand-in GitHub (docs/design/ci.md,
   # Merge queue)
@@ -404,10 +437,19 @@ in
 
   # every icon is what app/logo/generate.py makes from the one logo, and there
   # is no other (app/logo/README.md)
-  logo = pkgs.runCommand "logo" { nativeBuildInputs = [ pkgs.python3 pkgs.librsvg pkgs.imagemagick ]; } ''
-    python3 -B ${self}/app/logo/test.py -v
-    touch $out
-  '';
+  logo =
+    pkgs.runCommand "logo"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.librsvg
+          pkgs.imagemagick
+        ];
+      }
+      ''
+        python3 -B ${self}/app/logo/test.py -v
+        touch $out
+      '';
 
   # no cookie for the whole domain anywhere (docs/design/compute.md)
   cookies = pkgs.runCommand "cookies" { nativeBuildInputs = [ pkgs.python3 ]; } ''
@@ -425,7 +467,9 @@ in
         ];
       }
       ''
-        bash ${./git/site-test.sh} ${./git} ${pkgs.callPackage ../app/git-site.nix { }} ${pkgs.chromium}/bin/chromium > log
+        bash ${./git/site-test.sh} ${./git} ${
+          pkgs.callPackage ../app/git-site.nix { }
+        } ${pkgs.chromium}/bin/chromium > log
         cat log
         mv log $out
       '';
@@ -490,7 +534,8 @@ in
     assert !(storageOf { } place sealed).commonty.storage.enable;
     assert !(storageOf service { } sealed).commonty.storage.enable;
     # a box below the storage memory floor keeps nothing (capability.nix)
-    assert !(storageOf service (place // { memory = 1024 * 1024 * 1024; }) sealed).commonty.storage.enable;
+    assert
+      !(storageOf service (place // { memory = 1024 * 1024 * 1024; }) sealed).commonty.storage.enable;
     assert !(storageOf service place null).commonty.storage.enable;
     assert !(storageOf service place other).commonty.storage.enable;
     assert on.enable && on.ownersFile == box.sops.secrets.storage-owner.path;
@@ -502,15 +547,28 @@ in
     assert on.region == "us-east" && on.home == "house" && on.dataDir == "/data/storage";
     # every storage unit gives up on a thread stuck on a dead disk within
     # seconds, so the box still shuts down (tests/storage/disks.py)
-    assert builtins.all (
-      u: builtins.elem (box.systemd.services.${u}.serviceConfig.TimeoutStopSec or "") [ "10s" "20s" ]
-    ) [ "commonty-storage" "commonty-retention" "commonty-retention-custodian" "commonty-retention-snapshots" ];
+    assert builtins.all
+      (
+        u:
+        builtins.elem (box.systemd.services.${u}.serviceConfig.TimeoutStopSec or "") [
+          "10s"
+          "20s"
+        ]
+      )
+      [
+        "commonty-storage"
+        "commonty-retention"
+        "commonty-retention-custodian"
+        "commonty-retention-snapshots"
+      ];
     # members an admin removed: read from the users log once the fleet names
     # its key, checked with the admin keys; nothing without it
     assert settings.users == null && settings.users_owner == null;
     assert
       let
-        withUsers = storageOf (service // { usersOwner = "3333333333333333333333333333333333333333333333333333333333333333"; }) place sealed;
+        withUsers = storageOf (
+          service // { usersOwner = "3333333333333333333333333333333333333333333333333333333333333333"; }
+        ) place sealed;
         u = builtins.fromJSON withUsers.environment.etc."commonty-storage/box.json".source.text;
       in
       u.users == "https://users.commonty.org"
@@ -523,12 +581,16 @@ in
     # with the users service a box stores with no owner's key in its secrets at all
     assert
       let
-        members = storageOf (service // { usersOwner = "3333333333333333333333333333333333333333333333333333333333333333"; }) place other;
+        members = storageOf (
+          service // { usersOwner = "3333333333333333333333333333333333333333333333333333333333333333"; }
+        ) place other;
       in
       members.commonty.storage.enable
       && members.commonty.storage.ownersFile == null
       && !(members.sops.secrets ? storage-owner)
-      && (builtins.fromJSON members.environment.etc."commonty-storage/box.json".source.text).owners_file == null;
+      &&
+        (builtins.fromJSON members.environment.etc."commonty-storage/box.json".source.text).owners_file
+        == null;
     pkgs.writeText "storage-config" "ok";
 
   # a box takes members' mail only once it stores, the fleet has the mail
@@ -547,15 +609,25 @@ in
       both = builtins.toFile "box.yaml" "storage-owner: ENC[AES256_GCM,data:x,type:str]\nmail-accounts: ENC[AES256_GCM,data:y,type:str]\nsops:\n    age: []\n";
       storesOnly = builtins.toFile "box.yaml" "storage-owner: ENC[AES256_GCM,data:x,type:str]\nsops:\n    age: []\n";
       box = storageOf service place both;
-      placed = storageOf (
-        service
-        // {
-          controlUrl = "https://control.invalid";
-          controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
-          usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
-          usersUrl = "https://users.invalid";
-        }
-      ) (place // { cpus = 4; memory = 8 * 1024 * 1024 * 1024; }) both;
+      placed =
+        storageOf
+          (
+            service
+            // {
+              controlUrl = "https://control.invalid";
+              controlKey = "3333333333333333333333333333333333333333333333333333333333333333";
+              usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+              usersUrl = "https://users.invalid";
+            }
+          )
+          (
+            place
+            // {
+              cpus = 4;
+              memory = 8 * 1024 * 1024 * 1024;
+            }
+          )
+          both;
       settings = builtins.fromJSON box.environment.etc."commonty-mail/box.json".source.text;
     in
     assert box.commonty.mail.enable;
@@ -564,7 +636,14 @@ in
     assert !(storageOf service { } both).commonty.mail.enable;
     assert settings.accounts_file == box.sops.secrets.mail-accounts.path;
     # with a users service nothing is written by hand
-    assert (storageOf (service // { usersOwner = "4444444444444444444444444444444444444444444444444444444444444444"; usersUrl = "https://users.invalid"; }) place storesOnly).commonty.mail.enable;
+    assert
+      (storageOf (
+        service
+        // {
+          usersOwner = "4444444444444444444444444444444444444444444444444444444444444444";
+          usersUrl = "https://users.invalid";
+        }
+      ) place storesOnly).commonty.mail.enable;
     assert box.sops.secrets.mail-accounts.owner == "commonty-storage";
     assert settings.worker == "https://mail.invalid" && settings.data == "/data/storage";
     assert box.systemd.services.commonty-mail.serviceConfig.User == "commonty-storage";
@@ -575,8 +654,8 @@ in
     assert placed.systemd.services.commonty-mail.wantedBy == [ ];
     assert placed.systemd.services.commonty-storage.wantedBy != [ ];
     assert
-      (builtins.head (builtins.filter (c: c.adapter == "SealedMail") placed.commonty.control.contracts)).mode
-      == "Replicated";
+      (builtins.head (builtins.filter (c: c.adapter == "SealedMail") placed.commonty.control.contracts))
+      .mode == "Replicated";
     pkgs.writeText "mail-config" "ok";
 
   # the lean Windows image on every box that can run Windows VMs, never by
@@ -622,12 +701,20 @@ in
             };
           };
         }).config;
-      settings = c: builtins.fromJSON (builtins.unsafeDiscardStringContext c.environment.etc."commonty-ci/config.json".source.text);
+      settings =
+        c:
+        builtins.fromJSON (
+          builtins.unsafeDiscardStringContext c.environment.etc."commonty-ci/config.json".source.text
+        );
       big = boxOf (16 * gib) "x86_64-linux";
       small = boxOf (8 * gib) "x86_64-linux";
       arm = boxOf (16 * gib) "aarch64-linux";
     in
-    assert big.commonty.ci.images.build == [ "nixos" "windows-lean" ];
+    assert
+      big.commonty.ci.images.build == [
+        "nixos"
+        "windows-lean"
+      ];
     assert big.commonty.ci.images.memoryGiB == 7;
     assert (settings big).installed ? windows;
     assert builtins.elem "ci-image:windows-lean" big.commonty.control.capabilities;
@@ -644,46 +731,57 @@ in
     # capability.nix): a quarter of its cores and memory, its images built
     # by the box itself, and the release says so to the controller
     assert big.commonty.compute.enable;
-    assert big.commonty.compute.capacity == { cpuMillis = 2000; memory = 4 * gib; };
+    assert
+      big.commonty.compute.capacity == {
+        cpuMillis = 2000;
+        memory = 4 * gib;
+      };
     assert builtins.elem "compute-memory:4096" big.commonty.control.capabilities;
-    assert builtins.elem "commonty-compute-orders" big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
+    assert builtins.elem "commonty-compute-orders"
+      big.systemd.services.commonty-control.serviceConfig.SupplementaryGroups;
     # the storage service hands the private network's attach socket to the
     # compute service's group: it must be in it to (release 0.36 was not)
     assert big.commonty.storage.networkAttachGroup == "commonty-compute";
-    assert builtins.elem "commonty-compute" big.systemd.services.commonty-storage.serviceConfig.SupplementaryGroups;
+    assert builtins.elem "commonty-compute"
+      big.systemd.services.commonty-storage.serviceConfig.SupplementaryGroups;
     # and asks the compute service what a computer is doing, for its owner
     assert big.commonty.storage.computeNow == "/run/commonty-compute/now.sock";
-    assert builtins.elem "commonty-compute-now" big.systemd.services.commonty-storage.serviceConfig.SupplementaryGroups;
+    assert builtins.elem "commonty-compute-now"
+      big.systemd.services.commonty-storage.serviceConfig.SupplementaryGroups;
     assert !small.commonty.compute.enable && !arm.commonty.compute.enable;
     assert !(builtins.elem "compute" small.commonty.control.capabilities);
-    assert (big.systemd.services ? commonty-compute-images) == ((pkgs.lib.importJSON ../core/compute/images/pin.json).revision != null);
+    assert
+      (big.systemd.services ? commonty-compute-images)
+      == ((pkgs.lib.importJSON ../core/compute/images/pin.json).revision != null);
     # both image builders built (and so shellchecked), with their word on
     # each build (os/services/images/say.nix)
-    pkgs.writeText "ci-windows-lean-capability" (big.systemd.services.commonty-ci-images.serviceConfig.ExecStart
-      + "\n" + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart);
+    pkgs.writeText "ci-windows-lean-capability" (
+      big.systemd.services.commonty-ci-images.serviceConfig.ExecStart
+      + "\n"
+      + big.systemd.services.commonty-compute-images.serviceConfig.ExecStart
+    );
 
   # what the builders write is what the control agent reads
   # (observe.rs, image_builds): each state, the reason cut to 200, an
   # image once ready staying ready when a newer build fails
-  image-builds-say =
-    pkgs.runCommand "image-builds-say" { nativeBuildInputs = [ pkgs.jq ]; } ''
-      export HOME=$TMPDIR
-      sed "s#/var/lib/commonty-image-builds#$TMPDIR/builds#" > say.sh <<'EOS'
-      ${import ../os/services/images/say.nix "ci"}
-      EOS
-      . ./say.sh
-      say nixos building
-      jq -e '.image == "commonty/nixos" and .use == "ci" and .state == "building" and .reason == "" and (.at | type == "number")' builds/ci-nixos.json
-      kept nixos failed "the build failed"
-      jq -e '.state == "failed" and .reason == "the build failed"' builds/ci-nixos.json
-      say nixos ready
-      kept nixos failed "$(printf 'x%.0s' $(seq 300))"
-      jq -e '.state == "ready" and (.reason | startswith("a newer build: x")) and (.reason | length) == 200' builds/ci-nixos.json
-      kept windows-lean cannot "the box has no Windows licence of its own"
-      jq -e '.state == "cannot"' builds/ci-windows-lean.json
-      [ "$(stat -c %a builds/ci-nixos.json)" = 644 ]
-      touch $out
-    '';
+  image-builds-say = pkgs.runCommand "image-builds-say" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    export HOME=$TMPDIR
+    sed "s#/var/lib/commonty-image-builds#$TMPDIR/builds#" > say.sh <<'EOS'
+    ${import ../os/services/images/say.nix "ci"}
+    EOS
+    . ./say.sh
+    say nixos building
+    jq -e '.image == "commonty/nixos" and .use == "ci" and .state == "building" and .reason == "" and (.at | type == "number")' builds/ci-nixos.json
+    kept nixos failed "the build failed"
+    jq -e '.state == "failed" and .reason == "the build failed"' builds/ci-nixos.json
+    say nixos ready
+    kept nixos failed "$(printf 'x%.0s' $(seq 300))"
+    jq -e '.state == "ready" and (.reason | startswith("a newer build: x")) and (.reason | length) == 200' builds/ci-nixos.json
+    kept windows-lean cannot "the box has no Windows licence of its own"
+    jq -e '.state == "cannot"' builds/ci-windows-lean.json
+    [ "$(stat -c %a builds/ci-nixos.json)" = 644 ]
+    touch $out
+  '';
 
   # the installer's look for newer firmware, against a stand-in for fwupd
   firmware =
@@ -1074,28 +1172,35 @@ in
         inherit (pkgs) lib;
       };
     in
-    pkgs.runCommand "cargo-nix-current" { nativeBuildInputs = [ pkgs.crate2nix pkgs.cargo ]; } ''
-      cp -r ${rust.cargoSource [ ]} src
-      chmod -R u+w src
-      cd src
-      export CARGO_HOME=$TMPDIR/cargo-home
-      mkdir -p $CARGO_HOME
-      cat > $CARGO_HOME/config.toml <<EOF
-      [source.crates-io]
-      replace-with = "vendored-sources"
-      [source.vendored-sources]
-      directory = "${vendor}"
-      [net]
-      offline = true
-      EOF
-      crate2nix generate
-      if ! diff -u ${../Cargo.nix} Cargo.nix > $TMPDIR/diff; then
-        head -60 $TMPDIR/diff
-        echo "Cargo.nix is not what crate2nix makes from Cargo.lock (run: nix run .#cargo-nix)"
-        exit 1
-      fi
-      touch $out
-    '';
+    pkgs.runCommand "cargo-nix-current"
+      {
+        nativeBuildInputs = [
+          pkgs.crate2nix
+          pkgs.cargo
+        ];
+      }
+      ''
+        cp -r ${rust.cargoSource [ ]} src
+        chmod -R u+w src
+        cd src
+        export CARGO_HOME=$TMPDIR/cargo-home
+        mkdir -p $CARGO_HOME
+        cat > $CARGO_HOME/config.toml <<EOF
+        [source.crates-io]
+        replace-with = "vendored-sources"
+        [source.vendored-sources]
+        directory = "${vendor}"
+        [net]
+        offline = true
+        EOF
+        crate2nix generate
+        if ! diff -u ${../Cargo.nix} Cargo.nix > $TMPDIR/diff; then
+          head -60 $TMPDIR/diff
+          echo "Cargo.nix is not what crate2nix makes from Cargo.lock (run: nix run .#cargo-nix)"
+          exit 1
+        fi
+        touch $out
+      '';
 
   # boxes in two homes, a laptop and the storage Worker: files kept, repaired, checked
   # every subtest runs now (the liar and box removal pass): about 25 minutes on the laptop
@@ -1142,7 +1247,10 @@ in
   control-way-back =
     let
       released = "${inputs.released}/core";
-      rust = import "${released}/rust.nix" { inherit pkgs; inherit (pkgs) lib; };
+      rust = import "${released}/rust.nix" {
+        inherit pkgs;
+        inherit (pkgs) lib;
+      };
       worker = pkgs.runCommand "controller-released-with-our-state" { } ''
         mkdir -p $out/tests
         cp -r ${released}/control/worker/{Cargo.toml,src} $out/
@@ -1157,15 +1265,36 @@ in
     ).test;
   # a job on each engine a box runs Linux jobs on (docs/design/ci.md, VM
   # engines): Cloud Hypervisor, the default, and QEMU
-  ci-vm = vm "ci" "ci-vm" { helpers = [ ./ci/attempt.py ]; timeout = 900; };
-  ci-vm-qemu = vm "ci" "ci-vm-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 900; script = "ci-vm"; };
+  ci-vm = vm "ci" "ci-vm" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 900;
+  };
+  ci-vm-qemu = vm "ci" "ci-vm-qemu" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 900;
+    script = "ci-vm";
+  };
   # a thin overlay per job: a 256 GiB image on a box giving 64 GiB, and a job
   # writing past its scratch stopped
-  ci-vm-thin = vm "ci" "ci-vm-thin" { helpers = [ ./ci/attempt.py ]; timeout = 1200; };
-  ci-vm-thin-qemu = vm "ci" "ci-vm-thin-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 1200; script = "ci-vm-thin"; };
+  ci-vm-thin = vm "ci" "ci-vm-thin" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 1200;
+  };
+  ci-vm-thin-qemu = vm "ci" "ci-vm-thin-qemu" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 1200;
+    script = "ci-vm-thin";
+  };
   # an outbound job reaches the internet and nothing of the box or its LAN
-  ci-egress = vm "ci" "ci-egress" { helpers = [ ./ci/attempt.py ]; timeout = 900; };
-  ci-egress-qemu = vm "ci" "ci-egress-qemu" { helpers = [ ./ci/attempt.py ]; timeout = 900; script = "ci-egress"; };
+  ci-egress = vm "ci" "ci-egress" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 900;
+  };
+  ci-egress-qemu = vm "ci" "ci-egress-qemu" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 900;
+    script = "ci-egress";
+  };
   # a hosted VM's traffic: the internet only (docs/design/compute.md)
   compute-egress = vm "compute" "compute-egress" { timeout = 900; };
   # a real computer booted from the controller's orders, checked from inside
@@ -1175,13 +1304,25 @@ in
   # each conversion on a box its own user, reaching no other (docs/design/movies.md, Playing)
   movies-convert-vm = vm "movies" "convert-vm" { };
   # the same job in the Commonty image
-  ci-vm-commonty = vm "ci" "ci-vm-commonty" { helpers = [ ./ci/attempt.py ]; timeout = 1800; script = "ci-vm"; };
+  ci-vm-commonty = vm "ci" "ci-vm-commonty" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 1800;
+    script = "ci-vm";
+  };
   # the Ubuntu image's root and engine wrapper, on a plain machine
   ci-ubuntu-root = vm "ci" "ci-ubuntu-root" { timeout = 1200; };
   # the same job in the Ubuntu image
-  ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" { helpers = [ ./ci/attempt.py ]; timeout = 1800; script = "ci-vm"; };
+  ci-vm-ubuntu = vm "ci" "ci-vm-ubuntu" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 1800;
+    script = "ci-vm";
+  };
   # the same job in the full Ubuntu image (laptop: the image builds on the data disk)
-  ci-vm-ubuntu-full = vm "ci" "ci-vm-ubuntu-full" { helpers = [ ./ci/attempt.py ]; timeout = 2400; script = "ci-vm"; };
+  ci-vm-ubuntu-full = vm "ci" "ci-vm-ubuntu-full" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 2400;
+    script = "ci-vm";
+  };
   # the runner images, built
   # the self-test guest (the ci-vm test's), as a box builds it
   ci-image-nixos = pkgs.callPackage ../core/ci/image.nix { };
@@ -1215,8 +1356,13 @@ in
   # there once the lock is
   ci-windows-lean-record = (pkgs.callPackage ../core/ci/images/windows-lean { }).record;
   ci-windows-lean-builder =
-    let lean = pkgs.callPackage ../core/ci/images/windows-lean { };
-    in if lean.build == null then pkgs.runCommand "ci-windows-lean-no-lock-yet" { } "touch $out" else lean.build;
+    let
+      lean = pkgs.callPackage ../core/ci/images/windows-lean { };
+    in
+    if lean.build == null then
+      pkgs.runCommand "ci-windows-lean-no-lock-yet" { } "touch $out"
+    else
+      lean.build;
   # GitHub's whole Windows tool set, a later option built on no box: its
   # recorder (core/ci/images/windows-full)
   # lean given: callPackage would otherwise fill it with pkgs.lean, a derivation
@@ -1229,11 +1375,20 @@ in
   # a private job through storage, from the app's side to the box's agent,
   # run by the installed executor (docs/design/ci.md, Carrying a private job)
   # a Windows job (an evaluation image added to the store by hand)
-  ci-vm-windows = vm "ci" "ci-vm-windows" { helpers = [ ./ci/attempt.py ]; timeout = 3600; };
+  ci-vm-windows = vm "ci" "ci-vm-windows" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 3600;
+  };
   # the same job's disks, kept for a run one level down (inside the test VM
   # QEMU's AHCI crashes once nested Windows resets its port): the fixture's
   # read-output then checks what the guest wrote (tests/ci/windows-one-level.sh)
-  ci-vm-windows-disks = vm "ci" "ci-vm-windows" { helpers = [ ./ci/attempt.py ]; timeout = 1200; env = { keepDisks = 1; }; };
+  ci-vm-windows-disks = vm "ci" "ci-vm-windows" {
+    helpers = [ ./ci/attempt.py ];
+    timeout = 1200;
+    env = {
+      keepDisks = 1;
+    };
+  };
   ci-windows-one-level =
     let
       firmware = (pkgs.callPackage ../core/ci/images/windows { }).firmware;
@@ -1241,7 +1396,9 @@ in
     in
     pkgs.writeShellScript "ci-windows-one-level" ''
       export QEMU_DIR=${pkgs.qemu_kvm}/bin OVMF_CODE=${firmware.code} OVMF_VARS=${firmware.vars} SWTPM=${firmware.swtpm}
-      export FIXTURE=${fixture}/bin/commonty-ci-fixture PATH=${pkgs.lib.makeBinPath [ pkgs.coreutils ]}:$PATH
+      export FIXTURE=${fixture}/bin/commonty-ci-fixture PATH=${
+        pkgs.lib.makeBinPath [ pkgs.coreutils ]
+      }:$PATH
       exec ${pkgs.bash}/bin/bash ${./ci/windows-one-level.sh} "$@"
     '';
   private-ci-vm = vm "ci" "private-ci-vm" { timeout = 1200; };
