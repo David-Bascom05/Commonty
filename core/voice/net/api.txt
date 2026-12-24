@@ -13,6 +13,7 @@ crate: pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_
 crate: pub async fn ask_over(conn: &Conn, r: Request<'_>) -> Result<(String, Option<String>), Error>
 crate: pub const STEP: Duration
 crate: pub fn set_dump_hook(h: impl Fn() -> String + Send + Sync + 'static)
+crate: pub fn set_jitter(max: Duration, seed: u64)
 crate: pub fn set_step(d: Duration)
 crate: pub fn wipe(job: &mut Job)
 crate: pub struct Helper

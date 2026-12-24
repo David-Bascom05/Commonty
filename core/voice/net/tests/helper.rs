@@ -38,6 +38,11 @@ async fn rig(texts: Vec<Vec<Event>>) -> (Rig, Arc<dyn Transport>) {
     // every wait of the helper path is bounded here, and one that does not end prints where it is stuck
     // and what every rig of this process holds (devices, switch, power, what the model was asked)
     commonty_voice_net::set_step(std::time::Duration::from_secs(10));
+    // COMMONTY_JITTER_US=<most pause> COMMONTY_JITTER_SEED=<n>: pauses of up to that long around every wait, to look for a race
+    if let Some(us) = std::env::var("COMMONTY_JITTER_US").ok().and_then(|v| v.parse::<u64>().ok()) {
+        let seed = std::env::var("COMMONTY_JITTER_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+        commonty_voice_net::set_jitter(std::time::Duration::from_micros(us), seed);
+    }
     commonty_voice_net::set_dump_hook(|| {
         STATES.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(n, f)| format!("  [{n}] {}\n", f())).collect()
     });

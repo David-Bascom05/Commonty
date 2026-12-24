@@ -22,6 +22,31 @@ pub fn set_step(d: Duration) {
     STEP_MS.store(d.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
 }
 
+static JITTER_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static JITTER_STATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x9e37_79b9_7f4a_7c15);
+
+/// For tests that look for a race: every wait in the helper path is preceded and followed by a pause of
+/// up to `max` (0 turns it off), drawn from a generator seeded with `seed`, so a run that hung can be
+/// run again with the same delays.
+pub fn set_jitter(max: Duration, seed: u64) {
+    JITTER_STATE.store(seed | 1, std::sync::atomic::Ordering::SeqCst);
+    JITTER_MS.store(max.as_micros() as u64, std::sync::atomic::Ordering::SeqCst);
+}
+
+async fn jitter() {
+    let max = JITTER_MS.load(std::sync::atomic::Ordering::Relaxed);
+    if max == 0 {
+        return;
+    }
+    // xorshift: the next of a shared sequence
+    let mut x = JITTER_STATE.load(std::sync::atomic::Ordering::Relaxed);
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    JITTER_STATE.store(x, std::sync::atomic::Ordering::Relaxed);
+    tokio::time::sleep(Duration::from_micros(x % (max + 1))).await;
+}
+
 fn step() -> Duration {
     Duration::from_millis(STEP_MS.load(std::sync::atomic::Ordering::SeqCst))
 }
@@ -90,8 +115,11 @@ pub fn set_dump_hook(h: impl Fn() -> String + Send + Sync + 'static) {
 /// A wait of at most `step()`, written down while it lasts; when it does not end, the state is
 /// printed to stderr and the wait fails with the label.
 async fn bound<T>(label: &'static str, f: impl std::future::Future<Output = T>) -> Result<T, Error> {
+    jitter().await;
     let _w = trace::begin(label);
-    match tokio::time::timeout(step(), f).await {
+    let waited = tokio::time::timeout(step(), f).await;
+    jitter().await;
+    match waited {
         Ok(v) => Ok(v),
         Err(_) => {
             eprintln!("{}", trace::dump(label));
@@ -216,7 +244,7 @@ impl Helper {
                 if write_frame(&mut s, &Frame::Refused { why: format!("{r:?}") }).await.is_ok() {
                     let _ = bound("refuse: shutdown", s.send.shutdown()).await;
                     // the answer is read before the connection goes
-                    let _ = bound("refuse: closed", conn.closed()).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
                 }
             }
         }

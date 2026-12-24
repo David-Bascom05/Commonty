@@ -944,6 +944,10 @@ Second pull request (stacked on the first):
   device asks the fastest fresh helper holding the model first (`helper::order`), the
   next when one refuses or is gone, and finishes alone with none left.
 
+- The helper path's tests bound every wait and, when one does not end, print the waits in
+  flight, the threads and the rigs' state; they can be run with injected delays
+  (`COMMONTY_JITTER_US`, `COMMONTY_JITTER_SEED`) to look for a race.
+
 Not yet: the little floating window (a second window: the app's audit allows
 one; David to decide), Android's input method and recognition service in the
 APK (Kotlin and the engine for the NDK: this machine has no Android SDK, so
