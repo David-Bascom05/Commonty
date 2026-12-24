@@ -693,6 +693,12 @@ pub trait Frames {
     fn notes(&self) -> bool {
         false
     }
+    // whether the round asked the box: one it did not is as silent as before
+    fn asked(&self, _place: u64) -> bool {
+        true
+    }
+    // such a box answered for a piece now
+    fn heard(&self, _place: u64) {}
 }
 
 // every box is asked, always
@@ -856,6 +862,11 @@ impl Silences {
 
     pub fn places(&self) -> impl Iterator<Item = u64> + '_ {
         self.at.keys().copied()
+    }
+
+    // whether this round asked it
+    pub fn asked(&self, place: u64) -> bool {
+        self.at.get(&place).is_none_or(|e| e.unasked != self.round)
     }
 
     pub fn of(&self, place: u64, now: u64) -> u64 {
@@ -1368,6 +1379,33 @@ pub fn run_box_names(
                         if fleet.store(r.place).is_some_and(|s| header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds) {
                             st.holders.push(Holder { piece: t.piece, place: r.place, gen: r.gen });
                             changed = true;
+                            continue;
+                        }
+                    }
+                    // Rebuilt before, and let go since: a box that reaches
+                    // the holder thought silent has seen it back. It is asked
+                    // now, not when its time comes, and nothing is rebuilt
+                    // before it is. Whoever lets a copy go leaves its
+                    // generation in the list
+                    let let_go = receipt.as_ref().map_or(listed > 0, |r| {
+                        !seen.iter().any(|x| x.holder.piece == t.piece && x.holder.place == r.place && x.silent_for != LOST)
+                    });
+                    if let_go {
+                        let asked: Vec<Word> = st.holders.iter().filter(|x| x.piece == t.piece && !h.frames.asked(x.place))
+                            .filter_map(|x| Some((x, fleet.places.iter().position(|p| p.id == x.place).and_then(|i| fleet.stores[i].as_ref())?)))
+                            .map(|(x, s)| (x, header_state(s.as_ref(), &st, t.piece as u32, 1)))
+                            .map(|(x, word)| {
+                                if word == Word::Holds {
+                                    quiet.answered(&Quiet::key(&owner.owner, x.place, &st, t.piece as u32));
+                                    h.frames.heard(x.place);
+                                }
+                                word
+                            }).collect();
+                        if asked.contains(&Word::Holds) {
+                            continue;
+                        }
+                        if asked.contains(&Word::NotAsked) {
+                            report.put_off += 1;
                             continue;
                         }
                     }

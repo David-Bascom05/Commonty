@@ -271,6 +271,7 @@ const REBUILD_WAIT: u64 = 300;
 // day's share of checks has room and nothing lost waits for frames
 struct Shared {
     budget: Arc<RelayBudget>,
+    peers: Arc<crate::resource::PeerCache>,
     // the stripe of the round to look after, if any
     pick: Option<usize>,
     at: std::cell::Cell<usize>,
@@ -290,6 +291,12 @@ impl Frames for Shared {
     }
     fn notes(&self) -> bool {
         true
+    }
+    fn asked(&self, place: u64) -> bool {
+        self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).asked(place)
+    }
+    fn heard(&self, place: u64) {
+        self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).note(place, Asked::Answered, now());
     }
     fn rebuild(&self, frames: u32) -> bool {
         let there = self.budget.left(now()) >= frames && now() < self.until;
@@ -941,6 +948,7 @@ impl Repairer {
         owners.sort();
         let frames = |pick: Option<usize>| Shared {
             budget: self.relay_budget.clone().unwrap_or_else(crate::relay_budget::global),
+            peers: self.peers.clone(),
             pick,
             at: Default::default(),
             sent: Default::default(),

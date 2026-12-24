@@ -6,10 +6,12 @@
 #[path = "support/relay_world.rs"]
 mod relay_world;
 use commonty_storage::boxes::PieceStore;
+use commonty_storage::repair::good_piece;
+use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage_net::relay_budget::{Urgency, BOOK, BOX, CHECKS};
 use commonty_storage_net::wire::now;
 use commonty_storage_core::disks::disk_place;
-use relay_world::{world, CLOCK};
+use relay_world::{world, World, CLOCK};
 use std::sync::atomic::Ordering;
 
 #[test]
@@ -59,4 +61,60 @@ fn a_disk_pulled_behind_the_relay_is_missed_after_a_day() {
     w.rounds(96);
     assert!(silent() >= 86_400 - 900, "{}", silent());
     assert_eq!(r.silence(w.place(1), now()), 0);
+}
+
+// Box 3 is long away, its pieces rebuilt. Box 0 reaches it another way, and
+// lets go of what was rebuilt on it once box 3 has its own; `lost`: whether
+// box 3 is there or not
+fn let_go(w: &World, lost: bool) -> usize {
+    let mut n = 0;
+    for st in &w.stripes {
+        let Some(h) = st.holders.iter().find(|h| h.place == w.place(3)) else { continue };
+        let name = piece_name(&st.bundle, 2, 1, h.piece as u32);
+        if !w.boxes[0].space.exists(&name).unwrap() || !lost && good_piece(&w.boxes[3].space, st, h.piece as u32).is_none() { continue; }
+        w.boxes[0].space.delete(&name).unwrap();
+        n += 1;
+        let record = stripe_name(&st.bundle, 2, 1);
+        let mut new = w.boxes.iter().filter_map(|b| b.space.get(&record).ok()).map(|b| Stripe::decode(&b).unwrap()).max_by_key(|s| s.rev).unwrap();
+        let gen = new.holders.iter().map(|h| h.gen).max().unwrap();
+        new.holders.retain(|x| x.place != w.place(0) && x.place != h.place);
+        new.holders.push(commonty_storage_core::durable::Holder { gen, ..*h });
+        new.rev += 1;
+        for b in &w.boxes { b.space.put(&record, &new.encode()).unwrap(); }
+    }
+    n
+}
+
+#[test]
+fn a_rebuilt_piece_let_go_again_is_not_rebuilt_when_its_box_is_back() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for hours in [5, 9] {
+        let w = world(4, 16);
+        w.midnight();
+        w.rounds(4);
+        w.boxes[3].up.store(false, Ordering::SeqCst);
+        w.rounds(hours * 4);
+        assert_eq!(w.missing(), 0);
+        w.boxes[3].up.store(true, Ordering::SeqCst);
+        assert_eq!(let_go(&w, false), 4);
+        for _ in 0..12 {
+            let r = w.rounds(1);
+            assert_eq!((r.iter().map(|r| r.rebuilt).sum::<usize>(), let_go(&w, false), w.missing()), (0, 0, 0), "{hours} h away: {r:?}");
+        }
+    }
+}
+
+// The same copies gone with box 3 still away: they are lost, and rebuilt
+// within an hour
+#[test]
+fn a_rebuilt_piece_gone_while_its_box_is_away_is_rebuilt_again() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 16);
+    w.midnight();
+    w.rounds(4);
+    w.boxes[3].up.store(false, Ordering::SeqCst);
+    w.rounds(20);
+    assert_eq!((w.missing(), let_go(&w, true), w.missing()), (0, 4, 4));
+    w.rounds(4);
+    assert_eq!(w.missing(), 0);
 }
