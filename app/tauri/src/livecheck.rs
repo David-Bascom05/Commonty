@@ -477,10 +477,10 @@ fn seed_film(t: &T) -> Result<(), String> {
     }
     commonty_app_movies::movies::dropped(&t.app.state::<Device>(), vec![film]);
     t.eval("window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))");
-    if !t.until("[...document.querySelectorAll('.mv-pop-foot button')].some((b) => b.textContent.startsWith('Add'))", 120) {
+    if !t.until("[...document.querySelectorAll('.mv-pop .c-popup-foot button')].some((b) => b.textContent.startsWith('Add'))", 120) {
         return Err("Movies did not offer to add the dropped film".into());
     }
-    t.page("[...document.querySelectorAll('.mv-pop-foot button')].find((b) => b.textContent.startsWith('Add')).click()", 30)?;
+    t.page("[...document.querySelectorAll('.mv-pop .c-popup-foot button')].find((b) => b.textContent.startsWith('Add')).click()", 30)?;
     let began = Instant::now();
     let done = t.until("!document.querySelector('.mv-shelf.adding') && [...document.querySelectorAll('.mv-card .t')].some((c) => c.textContent === 'Sintel')", 3 * 3600);
     t.say("film seeded", done, format!("added in {} s", began.elapsed().as_secs()));
