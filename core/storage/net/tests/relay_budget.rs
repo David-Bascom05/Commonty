@@ -35,9 +35,7 @@ fn relay_for(answer: impl Fn(&str) -> u16 + Send + Sync + 'static) -> (String, A
             let (count, answer) = (count.clone(), answer.clone());
             std::thread::spawn(move || {
                 let mut s = s;
-                let mut buf = vec![0u8; 1 << 16];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let head = whole_request(&mut s);
                 let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
                 count.fetch_add(1, Ordering::SeqCst);
                 let status = answer(&path);
@@ -48,6 +46,24 @@ fn relay_for(answer: impl Fn(&str) -> u16 + Send + Sync + 'static) -> (String, A
         }
     });
     (url, seen)
+}
+
+// a request read to its end, however many parts it comes in, and its head:
+// answered and closed with some of it unread, the sender may lose the answer
+fn whole_request(s: &mut std::net::TcpStream) -> String {
+    let (mut got, mut buf) = (Vec::new(), vec![0u8; 1 << 16]);
+    loop {
+        let n = s.read(&mut buf).unwrap_or(0);
+        got.extend_from_slice(&buf[..n]);
+        let head = got.windows(4).position(|w| w == b"\r\n\r\n").map(|at| String::from_utf8_lossy(&got[..at + 4]).to_string());
+        let whole = head.as_ref().is_some_and(|h| {
+            let len = h.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok());
+            got.len() >= h.len() + len.unwrap_or(0)
+        });
+        if n == 0 || whole {
+            return head.unwrap_or_default();
+        }
+    }
 }
 
 fn store(url: &str, to: [u8; 32], budget: &Arc<RelayBudget>) -> RemoteStore {
