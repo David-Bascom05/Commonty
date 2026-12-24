@@ -362,7 +362,18 @@ fn trash_lists_deletions_not_renames_and_puts_back() {
     w.c.restore("a.txt", t[1].version).unwrap();
     assert_eq!(w.c.get("a.txt").unwrap(), b"one");
     assert_eq!(w.c.deleted().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), vec!["b.txt"]);
-    w.c.put("b.txt", b"new").unwrap();
+    // many at once, in one record, all or none; one of them to another name
+    w.c.delete("a.txt").unwrap();
+    let (a, b) = (w.c.deleted().iter().find(|l| l.name == "a.txt").unwrap().version, t[0].version);
+    let before = records(&w.c);
+    assert!(w.c.restore_all(&[("a.txt".into(), a), ("..".into(), b)]).is_err());
+    assert_eq!((records(&w.c), w.c.deleted().len()), (before, 2));
+    assert_eq!(w.c.restore_all(&[("a.txt".into(), a), ("b (2).txt".into(), b)]).unwrap(), 2);
+    assert_eq!((records(&w.c), w.c.deleted().len()), (before + 1, 0));
+    assert_eq!(w.c.get("b (2).txt").unwrap(), b"two");
+    w.c.delete("b (2).txt").unwrap();
+    assert_eq!(w.c.deleted().len(), 1);
+    w.c.put("b (2).txt", b"new").unwrap();
     assert!(w.c.deleted().is_empty(), "a name written again is no longer in Trash");
 }
 

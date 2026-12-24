@@ -244,6 +244,36 @@ impl Client {
         Ok(going.len())
     }
 
+    /// Old versions made current again, each `(path, version)`, as one commit
+    /// or none of them; a path another file has since is a new version of that
+    /// file, as `restore` makes it. A version put back at another path than its
+    /// own is no longer in Trash either
+    pub fn restore_all(&mut self, back: &[(String, VersionId)]) -> Result<usize, Error> {
+        self.settle()?;
+        let wanted: BTreeSet<VersionId> = back.iter().map(|(_, v)| *v).collect();
+        let idx = &self.cat.index;
+        let old: BTreeMap<VersionId, (Hash, u64)> =
+            idx.versions.iter().filter(|v| wanted.contains(&v.id) && !v.deleted && !contains_id(&idx.forgotten, &v.id)).map(|v| (v.id, (v.content, v.size))).collect();
+        let mut plan = Vec::with_capacity(back.len());
+        for (path, version) in back {
+            let path = usable_name(path)?;
+            let Some((content, size)) = old.get(version).copied() else {
+                return Err(Error::NotFound(format!("version {}:{}", version.device, version.seq)));
+            };
+            if !self.cat.manifests.contains_key(&content) {
+                return Err(Error::Corrupt("manifest"));
+            }
+            let parent = self.head_of(&path).map_or(*version, |v| v.id);
+            plan.push((path, content, size, parent));
+        }
+        let n = plan.len();
+        for (path, content, size, parent) in plan {
+            self.add_version(path.into_bytes(), content, size, false, Some(parent));
+        }
+        self.commit_log()?;
+        Ok(n)
+    }
+
     // the earlier versions of files renamed into these: each version whose
     // parent is at another path, and that parent's own line, followed back
     pub(super) fn renamed_from<'a>(&'a self, here: &[&'a Version]) -> Vec<&'a Version> {
