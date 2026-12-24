@@ -35,6 +35,17 @@ fn put(d: &Device, name: &str, bytes: &[u8]) {
     })
     .unwrap();
     Hooks.synced(d, &commonty_app_device::reads::services_of(name).into_iter().collect());
+    read_behind(d);
+}
+
+// what a sync brought is read behind the window: until that is over
+fn read_behind(d: &Device) {
+    catch_up(&d.this_sitting().unwrap(), WHO);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while d.this_sitting().unwrap().memory(|o: &mut Open| o.reading).unwrap() {
+        assert!(std::time::Instant::now() < until, "still reading");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 fn titles(d: &Device, team: &str) -> BTreeSet<String> {
@@ -157,6 +168,25 @@ fn a_file_that_cannot_be_read_stops_projects_and_is_not_written_over() {
         assert!(ask(&d, json!({ "do": "home" })).is_err(), "{bad}");
         assert_eq!(d.with_client(|c| c.get(&name).map_err(|e| e.to_string())).unwrap(), bad.as_bytes());
     }
+}
+
+#[test]
+fn what_another_device_wrote_and_cannot_be_read_yet_holds_up_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM" })).unwrap());
+    let name = Name { team: team.clone(), money: false, peer: 5, n: 0 }.to_string();
+    // named by a sync, and not to be read now
+    put(&d, &name, b"junk");
+    ask(&d, json!({ "do": "create", "team": team, "title": "Here" })).unwrap();
+    assert_eq!(titles(&d, &team), ["Here".to_string()].into());
+    // it can be read: in by itself, beside what was made meanwhile
+    put(&d, &name, json!({ "v": 1, "team": team, "space": "", "changes": [testing::change(1, 5, "a")] }).to_string().as_bytes());
+    read_behind(&d);
+    let held = || with(&d, WHO, |w| w.teams[0].team.changes().iter().any(|c| c.stamp.peer == 5)).unwrap();
+    assert!(held());
+    again(&d);
+    assert!(held() && titles(&d, &team).contains("Here"));
 }
 
 #[test]

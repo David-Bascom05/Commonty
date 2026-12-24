@@ -5,6 +5,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { act, addLine } from "./parts.js";
 
 let ctx = null; // { ask, picker, draw, refresh, fail, toast }
 const issueLinks = new Map();
@@ -19,6 +20,8 @@ export async function load(place) {
 
 const ICON = { repo: "repo", branch: "branch", pull: "pull", gitIssue: "issue", page: "file", file: "clip", photo: "photos" };
 const STATE = { open: "Open", draft: "Draft", review: "In review", merged: "Merged", closed: "Closed" };
+const TONE = { open: "blue", review: "blue", merged: "green" };
+const stateBadge = (s) => el("c-badge", { className: "st", tone: TONE[s] ?? "grey", text: STATE[s] ?? s });
 const writes = (r) => ["write", "manage", "owner"].includes(r);
 const manages = (r) => ["manage", "owner"].includes(r);
 
@@ -27,11 +30,9 @@ function chip(l, canEdit) {
   return el("span", { className: `pj-linkchip${l.open ? "" : " shut"}`, dataset: { kind: l.kind, id: l.id }, title: l.branch ? `${title} (${l.branch})` : title },
     icon(ICON[l.kind] ?? "clip", 14),
     el("span", { className: "title", text: title }),
-    l.state ? el("span", { className: `st s-${l.state}`, text: STATE[l.state] ?? l.state }) : null,
+    l.state ? stateBadge(l.state) : null,
     l.kind === "pull" && canEdit
-      ? el("button", { type: "button", className: `closes${l.closes ? " on" : ""}`, ariaPressed: String(l.closes), text: l.closes ? "closes" : "links",
-        title: "Whether merging closes the issue",
-        onclick: async () => { l.closes = !l.closes; ctx.draw(); try { await ctx.ask({ do: "setCloses", id: l.id, closes: l.closes }); } catch (e) { ctx.fail(e); } ctx.refresh(); } })
+      ? act(l.closes ? "closes" : "links", async () => { l.closes = !l.closes; ctx.draw(); try { await ctx.ask({ do: "setCloses", id: l.id, closes: l.closes }); } catch (e) { ctx.fail(e); } ctx.refresh(); }, { variant: "quiet", cls: "closes", title: "Whether merging closes the issue" })
       : (l.kind === "pull" && l.closes ? el("span", { className: "closes", text: "closes" }) : null),
     canEdit ? el("button", { type: "button", className: "x", ariaLabel: "Remove link", onclick: async () => {
       for (const m of [issueLinks, projectLinks]) for (const v of m.values()) v.links = v.links.filter((x) => x.id !== l.id);
@@ -41,49 +42,44 @@ function chip(l, canEdit) {
     } }, icon("x", 10)) : null);
 }
 
-async function add(a) {
+// the link among the others at once, saved behind
+async function add(a, shown) {
+  const v = a.from.on === "issue" ? issueLinks.get(a.from.id) : projectLinks.get(a.from.id);
+  v?.links.push({ id: "new", open: true, kind: a.to.kind, closes: a.closes, ...shown });
+  ctx.draw();
   try { await ctx.ask({ do: "link", ...a }); ctx.toast("Linked"); } catch (e) { ctx.fail(e); }
   ctx.refresh();
 }
 
-export async function linkPull(issue) {
-  let ans;
-  try { ans = await ctx.ask({ do: "gitPulls", issue }); } catch (e) { ctx.fail(e); return; }
-  if (!ans.pulls.length) { ctx.toast("Link a repository first: its pull requests show here"); return; }
-  ctx.picker("Link pull request", ans.pulls.map((p, i) => ({ value: i, label: `${p.repoName}#${p.number} ${p.title}`, mark: icon("pull", 14) })), {
-    onpick: (i) => {
-      const p = ans.pulls[i];
+export function linkPull(issue) {
+  ctx.picker("Link pull request", ctx.ask({ do: "gitPulls", issue }).then((ans) => ans.pulls.map((p) => ({ value: p, label: `${p.repoName}#${p.number} ${p.title}`, mark: icon("pull", 14) }))), {
+    none: "Link a repository first: its pull requests show here",
+    onpick: (p) => {
       setTimeout(() => ctx.picker(`${p.repoName}#${p.number}, when it merges`, [{ value: true, label: "Close the issue" }, { value: false, label: "Only link it" }], {
-        onpick: (closes) => add({ from: { on: "issue", id: issue }, to: { kind: "pull", repo: p.repo, pull: p.number }, closes }),
+        onpick: (closes) => add({ from: { on: "issue", id: issue }, to: { kind: "pull", repo: p.repo, pull: p.number }, closes }, { title: p.title, repo: p.repoName, number: p.number }),
       }), 0);
     },
   });
 }
 
-async function linkRepo(from, team) {
-  let ans;
-  try { ans = await ctx.ask({ do: "gitRepos" }); } catch (e) { ctx.fail(e); return; }
-  if (!ans.repos.length) { ctx.toast("No repositories you can read"); return; }
-  ctx.picker("Link repository", ans.repos.map((r) => ({ value: r.id, label: r.name, mark: icon("repo", 14) })), {
-    onpick: (repo) => add({ from, team, to: { kind: "repo", repo } }),
+function linkRepo(from, team) {
+  ctx.picker("Link repository", ctx.ask({ do: "gitRepos" }).then((ans) => ans.repos.map((r) => ({ value: r, label: r.name, mark: icon("repo", 14) }))), {
+    none: "No repositories you can read",
+    onpick: (r) => add({ from, team, to: { kind: "repo", repo: r.id } }, { title: r.name }),
   });
 }
 
-async function linkGitIssue(issue) {
-  let ans;
-  try { ans = await ctx.ask({ do: "gitIssues", issue }); } catch (e) { ctx.fail(e); return; }
-  if (!ans.issues.length) { ctx.toast("Link a repository first: its issues show here"); return; }
-  ctx.picker("Link Git issue", ans.issues.map((g, i) => ({ value: i, label: `${g.repoName}#${g.number} ${g.title}`, mark: icon("issue", 14) })), {
-    onpick: (i) => add({ from: { on: "issue", id: issue }, to: { kind: "gitIssue", repo: ans.issues[i].repo, number: ans.issues[i].number } }),
+function linkGitIssue(issue) {
+  ctx.picker("Link Git issue", ctx.ask({ do: "gitIssues", issue }).then((ans) => ans.issues.map((g) => ({ value: g, label: `${g.repoName}#${g.number} ${g.title}`, mark: icon("issue", 14) }))), {
+    none: "Link a repository first: its issues show here",
+    onpick: (g) => add({ from: { on: "issue", id: issue }, to: { kind: "gitIssue", repo: g.repo, number: g.number } }, { title: g.title, repo: g.repoName, number: g.number }),
   });
 }
 
-async function linkLibrary(from) {
-  let ans;
-  try { ans = await ctx.ask({ do: "library" }); } catch (e) { ctx.fail(e); return; }
-  if (!ans.items.length) { ctx.toast("Nothing in Pages, Files or Photos to link"); return; }
-  ctx.picker("Link a page or file", ans.items.map((x) => ({ value: x, label: x.title, mark: icon(ICON[x.kind] ?? "clip", 14) })), {
-    onpick: (x) => add({ from, to: x.kind === "page" ? { kind: "page", page: x.id } : { kind: "file", file: x.id, photo: x.kind === "photo" } }),
+function linkLibrary(from) {
+  ctx.picker("Link a page or file", ctx.ask({ do: "library" }).then((ans) => ans.items.map((x) => ({ value: x, label: x.title, mark: icon(ICON[x.kind] ?? "clip", 14) }))), {
+    none: "Nothing in Pages, Files or Photos to link",
+    onpick: (x) => add({ from, to: x.kind === "page" ? { kind: "page", page: x.id } : { kind: "file", file: x.id, photo: x.kind === "photo" } }, { title: x.title }),
   });
 }
 
@@ -119,11 +115,8 @@ export function issueButtons(issue) {
   const v = issueLinks.get(issue);
   if (!v) return [];
   return [
-    el("button", { type: "button", className: `pj-follow${v.subscribed ? " on" : ""}`, ariaPressed: String(v.subscribed), title: "Notifications for this issue",
-      onclick: () => toggleSubscribe(issue) }, icon("bell", 14), el("span", { text: v.subscribed ? "Subscribed" : "Subscribe" })),
-    el("button", { type: "button", className: `pj-follow${v.muted ? " on" : ""}`, ariaPressed: String(v.muted),
-      onclick: () => { v.muted = !v.muted; ctx.draw(); ctx.ask({ do: "mute", scope: { on: "issue", id: issue }, on: v.muted }).catch(ctx.fail); } },
-    icon("mute", 14), el("span", { text: v.muted ? "Muted" : "Mute" })),
+    act(v.subscribed ? "Subscribed" : "Subscribe", () => toggleSubscribe(issue), { ic: "bell", cls: "pj-follow", title: "Notifications for this issue" }),
+    act(v.muted ? "Muted" : "Mute", () => { v.muted = !v.muted; ctx.draw(); ctx.ask({ do: "mute", scope: { on: "issue", id: issue }, on: v.muted }).catch(ctx.fail); }, { ic: "mute", cls: "pj-follow" }),
   ];
 }
 
@@ -133,7 +126,7 @@ export function issueSection(issue, team) {
   if (!v) return sec;
   const can = writes(v.rung);
   sec.append(el("div", { className: "pj-linkchips" }, ...v.links.map((l) => chip(l, can)),
-    can ? el("button", { type: "button", className: "pj-addline", onclick: () => linkMenu({ on: "issue", id: issue }, team, v.rung) }, icon("plus", 14), el("span", { text: "Link" })) : null));
+    can ? addLine("Link", () => linkMenu({ on: "issue", id: issue }, team, v.rung)) : null));
   return sec;
 }
 
@@ -142,13 +135,11 @@ export function projectSection(project, team) {
   const sec = el("section", { className: "pj-miles pj-links" }, el("h3", { text: "Repositories and pages" }));
   if (!v) return sec;
   sec.append(el("div", { className: "pj-linkchips" }, ...v.links.map((l) => chip(l, l.kind === "repo" ? manages(v.rung) : writes(v.rung))),
-    writes(v.rung) ? el("button", { type: "button", className: "pj-addline", onclick: () => linkMenu({ on: "project", id: project }, team, v.rung) }, icon("plus", 14), el("span", { text: "Link" })) : null));
+    writes(v.rung) ? addLine("Link", () => linkMenu({ on: "project", id: project }, team, v.rung)) : null));
   if (v.pulls.length) {
     sec.append(el("h3", { text: "Pull requests" }), ...v.pulls.map((p) => el("div", { className: "pj-mile pj-pull", dataset: { kind: "pull" }, title: `${p.repo}#${p.number} ${p.title}` },
-      el("span", { className: "name", text: `${p.repo}#${p.number} ${p.title}` }), el("span", { className: `pj-pr st s-${p.state}`, text: STATE[p.state] ?? p.state }))));
+      el("span", { className: "name", text: `${p.repo}#${p.number} ${p.title}` }), stateBadge(p.state))));
   }
-  sec.append(el("button", { type: "button", className: `pj-follow${v.subscribed ? " on" : ""}`, ariaPressed: String(v.subscribed),
-    onclick: () => { v.subscribed = !v.subscribed; ctx.draw(); ctx.ask({ do: "subscribeProject", project, on: v.subscribed }).catch(ctx.fail); } },
-  icon("bell", 14), el("span", { text: v.subscribed ? "Following updates" : "Follow updates" })));
+  sec.append(act(v.subscribed ? "Following updates" : "Follow updates", () => { v.subscribed = !v.subscribed; ctx.draw(); ctx.ask({ do: "subscribeProject", project, on: v.subscribed }).catch(ctx.fail); }, { ic: "bell", cls: "pj-follow" }));
   return sec;
 }

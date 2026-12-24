@@ -3,9 +3,10 @@
 // from the last answer at once, asked again behind; a change painted at once
 "use strict";
 
-import { el, icon } from "../../kit/dom.js";
+import { el } from "../../kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
 import { extraSections } from "../projects/settings-extras.js";
+import { backLink, drawIdle, field } from "../projects/parts.js";
 
 const ask = (action) => invoke("projects", { action });
 let teams = null;
@@ -22,11 +23,11 @@ function row(label, control) {
   return el("div", { className: "pj-set-row" }, el("span", { text: label }), control);
 }
 
-async function set(team, field, value, extra = {}) {
+async function set(team, key, value, extra = {}) {
   try {
-    metas.set(team, await ask({ do: "setTeam", team, field, value, ...extra }));
-  } catch (e) { fail(e); }
-  draw();
+    metas.set(team, await ask({ do: "setTeam", team, field: key, value, ...extra }));
+    if (root?.isConnected) drawIdle(root, draw);
+  } catch (e) { fail(e); load(); }
 }
 
 function toggle(label, on, change) {
@@ -39,7 +40,7 @@ const SCALES = [["off", "Off"], ["points", "Points (1, 2, 3, 5, 8)"], ["tshirt",
 
 function body() {
   const m = metas.get(picked);
-  const out = [el("div", {}, el("button", { type: "button", className: "back-link", onclick: () => go("projects") }, icon("back"), "Back to Projects"))];
+  const out = [el("div", {}, backLink("Back to Projects", () => go("projects")))];
   if (!teams) return [...out, el("div", { className: "pj-loading", ariaBusy: "true" })];
   if (!teams.length) return [...out, el("p", { className: "pj-set-none", text: "No teams yet" })];
   if (teams.length > 1) {
@@ -57,10 +58,14 @@ function body() {
     ...[[0, "Off"], [1, "One week"], [2, "Two weeks"], [3, "Three weeks"], [4, "Four weeks"]].map(([v, t]) => el("option", { value: v, text: t, selected: v === m.cycleWeeks })));
   const start = el("input", { type: "date", value: m.cycleStart ?? "", ariaLabel: "First cycle starts", disabled: !manage,
     onchange: (e) => e.target.value && set(m.id, "cycleStart", e.target.value) });
-  const newLabel = el("input", { placeholder: "New label", ariaLabel: "New label", maxLength: 100, disabled: !manage,
+  const newLabel = field("New label", { readonly: !manage,
     onkeydown: async (e) => {
-      if (e.key !== "Enter" || !e.target.value.trim()) return;
-      try { await ask({ do: "addLabel", team: m.id, name: e.target.value }); e.target.value = ""; await load(); } catch (err) { fail(err); }
+      const name = newLabel.value.trim();
+      if (e.key !== "Enter" || !name) return;
+      m.labels.push({ id: "new", name, color: "" });
+      draw();
+      try { await ask({ do: "addLabel", team: m.id, name }); } catch (err) { fail(err); }
+      load();
     } });
   out.push(
     section("Team",
@@ -83,9 +88,9 @@ function body() {
       el("input", { type: "number", min: 0, max: 999, value: s.wip ?? "", placeholder: "No limit", ariaLabel: `Limit for ${s.name}`, className: "pj-wip", disabled: !manage,
         onchange: (e) => set(m.id, "wip", e.target.value === "" ? null : Number(e.target.value), { status: s.id }) })))),
     section("Labels", ...m.labels.map((l) => el("c-row", { icon: "label", title: l.name, action: manage ? "Remove" : "", danger: true, confirm: `Remove ${l.name} from every issue?`,
-      onaction: () => set(m.id, "removeLabel", l.id) })), newLabel),
+      onaction: () => { m.labels = m.labels.filter((x) => x !== l); draw(); set(m.id, "removeLabel", l.id); } })), newLabel),
     section("Roles", ...m.roles.map((r) => row(r.name, el("span", { className: "pj-set-note", text: [r.rung[0].toUpperCase() + r.rung.slice(1), ...r.limits.map((x) => `not ${LIMIT[x] ?? x}`)].join(" · ") })))),
-    ...extraSections(m, manage, section, row, async () => { await load(); draw(); }));
+    ...extraSections(m, manage, section, row, draw, load));
   return out;
 }
 
@@ -109,7 +114,7 @@ async function load() {
       follows.set(picked, f);
     }
   } catch (e) { fail(e); }
-  draw();
+  if (root?.isConnected) drawIdle(root, draw);
 }
 
 // Settings' Projects page: what is known now, then asked again

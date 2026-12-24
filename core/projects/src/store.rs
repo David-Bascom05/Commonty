@@ -197,6 +197,15 @@ pub struct Reg {
     pub position: u64,
 }
 
+/// Which of two edits of one field stands: the one this puts last, on every
+/// device. The one place that says so: the registers and the activity's order
+/// both ask here. Now by the stamp alone, so of two edits made apart the one
+/// from the device that had seen more changes stands, whatever the writers'
+/// clocks (`_at`) say
+fn standing(stamp: Stamp, _at: i64) -> impl Ord {
+    stamp
+}
+
 /// The longest a writer's clock may be ahead of the reader's (P15)
 pub const SKEW: i64 = 300;
 
@@ -351,8 +360,8 @@ impl Team {
     // the oldest counted one: the first create stands, never a later one
     fn put(&mut self, c: &Change) -> bool {
         if let Some(r) = self.regs.get(&c.key) {
-            let first_stands = c.key.field == "created";
-            if (first_stands && r.stamp <= c.stamp) || (!first_stands && r.stamp >= c.stamp) {
+            let stays = if c.key.field == "created" { r.stamp <= c.stamp } else { standing(r.stamp, r.at) >= standing(c.stamp, c.at) };
+            if stays {
                 return false;
             }
         }
@@ -941,7 +950,7 @@ impl Team {
         };
         let all = self.log.changes();
         let mut cs: Vec<(usize, &Change)> = idx.iter().map(|&i| (i, &all[i])).filter(|(_, c)| self.allowed(c)).collect();
-        cs.sort_by_key(|(_, c)| c.stamp);
+        cs.sort_by_key(|(_, c)| standing(c.stamp, c.at));
         let mut last: HashMap<&str, Value> = HashMap::new();
         let mut prev_t = i64::MIN;
         let mut out = Vec::new();

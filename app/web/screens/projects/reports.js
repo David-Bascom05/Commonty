@@ -8,6 +8,7 @@
 import { el } from "../../kit/dom.js";
 import { ask, x, bar, loading, save } from "./extras.js";
 import { reportView } from "./charts.js";
+import { act } from "./parts.js";
 
 function projectOf(p) {
   return p.id ?? x.meta(p.team)?.projects[0]?.id;
@@ -35,7 +36,7 @@ export function draw(p, ans) {
       el("option", { value: "", text: "Current" }), ...m.cycles.map((c) => el("option", { value: c.id, text: `Cycle ${c.number}`, selected: c.id === p.cycle })))) : null;
   const box = el("div", { className: "pj-listwrap pj-reports" }, bar(`${m?.name ?? ""} · Reports`, cyc, pick));
   if (!ans) { box.append(loading()); return box; }
-  const tile = (title, report, csv) => el("div", { className: "pj-tile" }, el("h3", {}, title, el("button", { type: "button", className: "pj-act", text: "CSV", onclick: () => save(csv) })), reportView(report, { bare: true, table: false }));
+  const tile = (title, report, csv) => el("div", { className: "pj-tile" }, el("h3", {}, title, act("CSV", () => save(csv))), reportView(report, { bare: true, table: false }));
   box.append(el("div", { className: "pj-grid" },
     ans.cycle ? tile(`${ans.cycle.title} · burndown`, ans.cycle, { do: "csv", of: "report", kind: "cycle", team: p.team, id: p.cycle }) : el("div", { className: "pj-tile" }, el("h3", { text: "Cycles" }), el("p", { className: "pj-quiet", text: "Cycles are off for this team" })),
     tile("Created and closed per week", ans.team, { do: "csv", of: "report", kind: "team", team: p.team }),

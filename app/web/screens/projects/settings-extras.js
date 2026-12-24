@@ -7,6 +7,8 @@
 import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, toast } from "../../app.js";
 
+import { field } from "./parts.js";
+
 const ask = (action) => invoke("projects", { action });
 const KINDS = [["text", "Text"], ["number", "Number"], ["select", "Select"], ["multiSelect", "Multi-select"], ["date", "Date"], ["person", "Person"], ["checkbox", "Checkbox"], ["url", "Link"]];
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -26,11 +28,11 @@ export function repeatWords(r) {
 function recurring(m, manage, section, run) {
   const writes = manage || m.rung === "write";
   const pick = (label, options) => el("select", { ariaLabel: label, disabled: !writes }, ...options.map(([v, t]) => el("option", { value: v, text: t })));
-  const title = el("input", { placeholder: "Issue title", ariaLabel: "Recurring issue", maxLength: 500, disabled: !writes });
+  const title = field("Issue title", { className: "pj-rec", readonly: !writes });
   const every = pick("Repeats", [["1", "Every week"], ["2", "Every 2 weeks"], ["4", "Every 4 weeks"], ["nth", "Every month, on a weekday"], ["day", "Every month, on a day"]]);
   const nth = pick("Which", NTH);
   const weekday = pick("Weekday", WEEKDAYS.map((d, i) => [i, d]));
-  const day = el("input", { type: "number", min: 1, max: 31, value: 1, ariaLabel: "Day of the month", disabled: !writes });
+  const day = field("Day of the month", { type: "number", value: "1", readonly: !writes });
   const fit = () => { nth.hidden = every.value !== "nth"; weekday.hidden = every.value === "day"; day.hidden = every.value !== "day"; };
   every.addEventListener("change", fit);
   fit();
@@ -41,42 +43,51 @@ function recurring(m, manage, section, run) {
       : every.value === "day" ? { every: "monthDay", day: Math.min(31, Math.max(1, Number(day.value) || 1)) } : { every: "weeks", weeks: Number(every.value), weekday: w };
     const n = new Date();
     const from = [n.getFullYear(), String(n.getMonth() + 1).padStart(2, "0"), String(n.getDate()).padStart(2, "0")].join("-");
-    run({ do: "template", team: m.id, template: { id: "", title: title.value, repeat, from, status: null, assignee: null, labels: [], stopped: false } });
+    const template = { id: "", title: title.value.trim(), repeat, from, status: null, assignee: null, labels: [], stopped: false };
+    run({ do: "template", team: m.id, template }, () => { m.templates = [...(m.templates ?? []), template]; });
   };
   return section("Recurring issues",
     ...(m.templates ?? []).filter((t) => !t.stopped).map((t) => el("c-row", { icon: "clock", title: t.title, meta: repeatWords(t.repeat), action: writes ? "Stop" : "", danger: true,
-      confirm: `Stop making ${t.title}? The issues made so far stay.`, onaction: () => run({ do: "template", team: m.id, id: t.id, template: { ...t, stopped: true } }) })),
+      confirm: `Stop making ${t.title}? The issues made so far stay.`, onaction: () => run({ do: "template", team: m.id, id: t.id, template: { ...t, stopped: true } }, () => { t.stopped = true; }) })),
     el("div", { className: "pj-set-add" }, title, every, nth, weekday, day, el("c-button", { label: "Add", size: "small", variant: "secondary", disabled: !writes, onclick: add })));
 }
 
-// `section` and `row` are the settings page's own; `after` reloads it
-export function extraSections(m, manage, section, row, after) {
-  const run = async (a) => {
+// `section` and `row` are the settings page's own; `draw` draws it from what is
+// held, `after` asks for it again. `paint` puts the change in what is held
+export function extraSections(m, manage, section, row, draw, after) {
+  const run = async (a, paint) => {
+    paint();
+    draw();
     try { await ask(a); } catch (e) { fail(e); }
     after();
   };
-  const name = el("input", { placeholder: "Field name", ariaLabel: "Field name", maxLength: 100, disabled: !manage });
+  const name = field("Field name", { readonly: !manage });
   const kind = el("select", { ariaLabel: "Kind", disabled: !manage }, ...KINDS.map(([v, t]) => el("option", { value: v, text: t })));
-  const opts = el("input", { placeholder: "Options, comma between", ariaLabel: "Options", disabled: !manage });
-  const add = el("div", { className: "pj-set-add" }, name, kind, opts, el("c-button", { label: "Add field", size: "small", variant: "secondary", disabled: !manage,
-    onclick: () => name.value.trim() && run({ do: "addField", team: m.id, name: name.value, kind: kind.value, options: opts.value.split(",").map((s) => s.trim()).filter(Boolean) }) }));
+  const opts = field("Options, comma between", { readonly: !manage });
+  const addField = () => {
+    if (!name.value.trim()) { name.focus(); return; }
+    const f = { name: name.value.trim(), kind: kind.value, options: opts.value.split(",").map((s) => s.trim()).filter(Boolean) };
+    run({ do: "addField", team: m.id, ...f }, () => { m.fields = [...(m.fields ?? []), { ...f, id: "new", options: f.options.map((n) => ({ id: n, name: n })) }]; });
+  };
+  const setCalendar = (change) => run({ do: "setCalendar", team: m.id, ...change }, () => { m.calendar = { ...m.calendar, ...change }; });
+  const add = el("div", { className: "pj-set-add" }, name, kind, opts, el("c-button", { label: "Add field", size: "small", variant: "secondary", disabled: !manage, onclick: addField }));
   const week = m.calendar?.week ?? 31;
   const holidays = m.calendar?.holidays ?? [];
-  const hol = el("input", { type: "date", ariaLabel: "Holiday", disabled: !manage });
+  const hol = field("Holiday", { type: "date", readonly: !manage });
   return [
     recurring(m, manage, section, run),
     section("Custom fields",
       ...(m.fields ?? []).map((f) => el("c-row", { icon: "label", title: f.name, meta: [KINDS.find((k) => k[0] === f.kind)?.[1] ?? f.kind, f.options.map((o) => o.name).join(", ")].filter(Boolean).join(" · "),
-        action: manage ? "Remove" : "", danger: true, confirm: `Remove ${f.name} from every issue?`, onaction: () => run({ do: "editField", team: m.id, id: f.id, deleted: true }) })),
+        action: manage ? "Remove" : "", danger: true, confirm: `Remove ${f.name} from every issue?`, onaction: () => run({ do: "editField", team: m.id, id: f.id, deleted: true }, () => { m.fields = m.fields.filter((y) => y !== f); }) })),
       add),
     section("Working days",
-      row("Days worked", el("div", { className: "pj-days", role: "group", ariaLabel: "Days worked" }, ...DAYS.map((d, i) => el("button", { type: "button", className: "pj-day", text: d, disabled: !manage, ariaPressed: String(Boolean(week & (1 << i))),
-        onclick: () => run({ do: "setCalendar", team: m.id, week: week ^ (1 << i) }) })))),
+      row("Days worked", el("div", { className: "pj-days", role: "group", ariaLabel: "Days worked" }, ...DAYS.map((d, i) => el("span", { className: "pj-day" }, el("span", { text: d }),
+        toggle(WEEKDAYS[i], Boolean(week & (1 << i)), () => (manage ? setCalendar({ week: week ^ (1 << i) }) : draw())))))),
       row("Holidays", el("div", { className: "pj-holidays" }, ...holidays.map((h) => el("span", { className: "pj-label" }, h,
-        manage ? el("button", { type: "button", className: "pj-x", ariaLabel: `Remove ${h}`, onclick: () => run({ do: "setCalendar", team: m.id, holidays: holidays.filter((x) => x !== h) }) }, icon("x", 10)) : null)),
-      hol, el("c-button", { label: "Add", size: "small", variant: "secondary", disabled: !manage, onclick: () => hol.value && run({ do: "setCalendar", team: m.id, holidays: [...holidays, hol.value] }) })))),
+        manage ? el("button", { type: "button", className: "pj-x", ariaLabel: `Remove ${h}`, onclick: () => setCalendar({ holidays: holidays.filter((x) => x !== h) }) }, icon("x", 10)) : null)),
+      hol, el("c-button", { label: "Add", size: "small", variant: "secondary", disabled: !manage, onclick: () => hol.value && setCalendar({ holidays: [...holidays, hol.value] }) })))),
     section("Workload",
-      row("Show each person's load against their hours", toggle("Workload", m.workload, (on) => run({ do: "setCalendar", team: m.id, workload: on })))),
+      row("Show each person's load against their hours", toggle("Workload", m.workload, (on) => run({ do: "setCalendar", team: m.id, workload: on }, () => { m.workload = on; })))),
     section("Export",
       row("The team as CSV and Markdown, in a zip", el("c-button", { label: "Export", size: "small", variant: "secondary", onclick: async () => {
         try { const r = await ask({ do: "save", action: { do: "exportTeam", team: m.id } }); if (r.saved) toast(`Saved ${r.name}`); } catch (e) { fail(e); }

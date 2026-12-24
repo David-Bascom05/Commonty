@@ -9,6 +9,7 @@
 import { el } from "../../kit/dom.js";
 import { fail, toast } from "../../app.js";
 import { ask, x, bar } from "./extras.js";
+import { field } from "./parts.js";
 
 const SOURCES = [["linear", "Linear", "its CSV or JSON export"], ["github", "GitHub", "issues JSON, or a token"], ["gitlab", "GitLab", "issues JSON, or a token"],
   ["jira", "Jira", "its CSV export"], ["trello", "Trello", "the board's JSON"], ["asana", "Asana", "its JSON export"], ["csv", "CSV", "any file, columns mapped by hand"]];
@@ -27,9 +28,8 @@ export function draw(p) {
   const m = x.meta(p.team);
   const s = st(p.team);
   const box = el("div", { className: "pj-listwrap pj-import" }, bar(`${m?.name ?? ""} · Import`));
-  const sources = el("div", { className: "pj-sources", role: "radiogroup", ariaLabel: "From" },
-    ...SOURCES.map(([k, name, what]) => el("button", { type: "button", className: "pj-source", role: "radio", ariaChecked: String(s.source === k), ariaPressed: String(s.source === k),
-      onclick: () => { s.source = k; s.found = null; x.redraw(p); } }, el("strong", { text: name }), el("span", { text: what }))));
+  const sources = el("c-choice", { ariaLabel: "From", cols: 3, options: SOURCES.map(([value, label, line]) => ({ value, label, line })), value: s.source,
+    onchange: (e) => { s.source = e.detail; s.found = null; x.redraw(p); } });
   const file = el("input", { type: "file", className: "pj-file", ariaLabel: "Export file", accept: ".csv,.json,.txt" });
   file.addEventListener("change", () => readFile(p, file.files?.[0]));
   const drop = el("div", { className: "pj-drop",
@@ -40,16 +40,25 @@ export function draw(p) {
   el("label", { className: "pj-act" }, "Choose file", file));
   const from = el("div", { className: "pj-tile" }, el("h3", { text: "From" }), sources, drop);
   if (s.source === "github" || s.source === "gitlab") {
-    const repo = el("input", { placeholder: s.source === "github" ? "owner/repository" : "group/project", ariaLabel: "Repository" });
-    const token = el("input", { type: "password", placeholder: "Token", ariaLabel: "Token", autocomplete: "off" });
+    const repo = field("Repository", { value: s.repo ?? "", placeholder: s.source === "github" ? "owner/repository" : "group/project" });
+    const token = field("Token", { type: "password" });
     from.append(el("div", { className: "pj-form row pj-api" }, repo, token, el("c-button", { label: "Read", size: "small", variant: "secondary", onclick: async () => {
       const t = token.value;
       token.value = "";
-      try { show(p, await ask({ do: "importApi", team: p.team, format: s.source, repo: repo.value, token: t })); } catch (e) { fail(e); }
+      s.repo = repo.value;
+      read(p, ask({ do: "importApi", team: p.team, format: s.source, repo: repo.value, token: t }));
     } })), el("p", { className: "pj-quiet", text: "The token stays in the app on this device and is forgotten when the import is read." }));
   }
-  box.append(el("div", { className: "pj-grid" }, from, s.found ? mapping(p, s) : el("div", { className: "pj-tile" }, el("h3", { text: "Found" }), el("p", { className: "pj-quiet", text: "Nothing read yet" }))));
+  box.append(el("div", { className: "pj-grid" }, from, s.found && !s.busy ? mapping(p, s) : el("div", { className: "pj-tile" }, el("h3", { text: "Found" }), s.busy ? el("c-notice", { text: s.busy }) : el("p", { className: "pj-quiet", text: "Nothing read yet" }))));
   return box;
+}
+
+// what is being done is said at once; the person may go elsewhere meanwhile
+async function read(p, found, name = "", words = "Reading the issues") {
+  const s = st(p.team);
+  s.busy = words;
+  x.redraw(p);
+  try { const got = await found; s.busy = ""; show(p, got, name); } catch (e) { s.busy = ""; fail(e); x.redraw(p); }
 }
 
 async function readFile(p, f) {
@@ -58,7 +67,7 @@ async function readFile(p, f) {
   const bytes = new Uint8Array(await f.arrayBuffer());
   let bin = "";
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  try { show(p, await ask({ do: "importRead", team: p.team, format: st(p.team).source, data: btoa(bin) }), f.name); } catch (e) { fail(e); }
+  read(p, ask({ do: "importRead", team: p.team, format: st(p.team).source, data: btoa(bin) }), f.name);
 }
 
 function show(p, found, name = "") {
@@ -83,12 +92,16 @@ function mapping(p, s) {
   const fields = [["", "Keep it in the description"], ...(m.fields ?? []).map((q) => [q.id, q.name])];
   const targets = f.targets.map((t) => [t, t ? t[0].toUpperCase() + t.slice(1) : "Leave out"]);
   const go = async () => {
+    s.busy = `Importing ${f.issues} issue${f.issues === 1 ? "" : "s"}`;
+    x.redraw(p);
     try {
       const r = await ask({ do: "importApply", team: p.team, pending: f.pending, mapping: map });
+      s.busy = "";
       s.found = null;
       toast(`${r.made} issue${r.made === 1 ? "" : "s"} imported`);
+      if (!x.at(p)) return;
       x.moveTo({ kind: "list", team: p.team, scope: "" });
-    } catch (e) { fail(e); }
+    } catch (e) { s.busy = ""; fail(e); x.redraw(p); }
   };
   return el("div", { className: "pj-tile" }, el("h3", {}, `Found${f.file ? ` in ${f.file}` : ""}`, el("span", { className: "pj-found", text: `${f.issues} issue${f.issues === 1 ? "" : "s"}${f.skipped.length ? `, ${f.skipped.length} left out` : ""}` })),
     f.sample.length ? el("ul", { className: "pj-sample" }, ...f.sample.slice(0, 5).map((q) => el("li", { text: `${q.key ? `${q.key} ` : ""}${q.title}` }))) : null,

@@ -41,6 +41,8 @@ struct Open {
     read: Files,
     // another device's changes came, not read yet
     stale: bool,
+    // they are being read, behind the window
+    reading: bool,
     // moves on with every action: what was read beside one is read again
     turn: u64,
 }
@@ -222,11 +224,35 @@ fn log_of(device: &Device, me: &str, team: &str, space: &str, money: bool) -> Sa
     SavedLog::new(device.saves(APP), space, Name { team: team.into(), money, peer: peer_of(me, team), n: 0 })
 }
 
-/// The person's workspace of this sitting, with what other devices wrote
+/// What other devices wrote since the first look, one reading at a time.
+/// Whether it was read now
+fn catch_up(sitting: &Sitting, who: &str) -> bool {
+    let begin = |o: &mut Open| o.ws.is_some() && o.stale && !std::mem::replace(&mut o.reading, true);
+    if !sitting.memory(begin).unwrap_or(false) {
+        return false;
+    }
+    let got = read(sitting, who);
+    let _ = sitting.memory(|o: &mut Open| o.reading = false);
+    // else still to be read: the next action or sync tries again
+    got.inspect_err(|e| eprintln!("projects: another device's changes are not read yet: {e}")).is_ok()
+}
+
+/// The person's workspace of this sitting: read at the first look, and from
+/// then on what is held, at once. What a sync named may not be on this device
+/// yet, nor its box in reach: it is read behind the window, never waited for
 fn with<T>(device: &Device, who: &str, f: impl FnOnce(&mut Workspace) -> T) -> Result<T, String> {
     device.unlocked_here()?;
     let sitting = device.this_sitting().ok_or("locked")?;
-    read(&sitting, who)?;
+    if sitting.memory(|o: &mut Open| o.ws.is_none()).ok_or("locked")? {
+        read(&sitting, who)?;
+    } else if sitting.memory(|o: &mut Open| o.stale && !o.reading).unwrap_or(false) {
+        let who = who.to_string();
+        device.behind(APP, move |s| {
+            if catch_up(s, &who) {
+                s.device().tell_page(APP);
+            }
+        });
+    }
     sitting
         .memory(|o: &mut Open| {
             o.turn += 1;
@@ -296,6 +322,10 @@ impl Service for Hooks {
     fn synced(&self, device: &Device, services: &BTreeSet<&'static str>) {
         if let Some(s) = device.this_sitting().filter(|_| services.contains(APP)) {
             let _ = s.memory(|o: &mut Open| o.stale = true);
+            // on the sync's own thread: the page is told when this is done
+            if let Ok(who) = who(device) {
+                catch_up(&s, &who);
+            }
         }
     }
 }
