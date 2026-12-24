@@ -139,7 +139,7 @@ pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -
 
 impl Shortcut {
     /// The next press or release of the shortcut; None once the connection is closed.
-    pub fn next(&mut self) -> Option<Edge> {
+    pub fn wait(&mut self) -> Option<Edge> {
         loop {
             let msg = self.signals.next()?.ok()?;
             let header = msg.header();

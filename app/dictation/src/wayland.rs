@@ -57,7 +57,7 @@ fn run(sitting: &Sitting) {
         return;
     }
     let mut typing_session: Option<Keyboard> = None;
-    while let Some(edge) = shortcut.next() {
+    while let Some(edge) = shortcut.wait() {
         if !sitting.now() {
             break;
         }

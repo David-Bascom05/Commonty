@@ -115,12 +115,12 @@ fn the_shortcut_is_bound_once_and_its_press_and_release_come_and_nothing_else() 
     signal(&f, "Activated", &session, "other");
     signal(&f, "Activated", "/org/freedesktop/portal/desktop/session/x/y", "dictate");
     signal(&f, "Activated", &session, "dictate");
-    assert_eq!(sc.next(), Some(Edge::Down));
+    assert_eq!(sc.wait(), Some(Edge::Down));
     signal(&f, "Deactivated", &session, "dictate");
-    assert_eq!(sc.next(), Some(Edge::Up));
+    assert_eq!(sc.wait(), Some(Edge::Up));
     // dropping the closer ends the wait
     drop(closer);
-    assert_eq!(sc.next(), None);
+    assert_eq!(sc.wait(), None);
 }
 
 #[test]

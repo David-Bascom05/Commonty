@@ -12,7 +12,7 @@ crate: impl Keyboard :: pub fn key(&self, keysym: i32) -> Result<(), Error>
 crate: impl Keyboard :: pub fn text(&self, text: &str) -> Result<(), Error>
 crate: impl Shortcut
 crate: impl Shortcut :: pub fn connection(&self) -> &Connection
-crate: impl Shortcut :: pub fn next(&mut self) -> Option<Edge>
+crate: impl Shortcut :: pub fn wait(&mut self) -> Option<Edge>
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub fn bind(address: Option<&str>, id: &str, description: &str, trigger: &str) -> Result<(Shortcut, Closer), Error>
