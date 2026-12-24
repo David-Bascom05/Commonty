@@ -204,7 +204,7 @@ impl Pages {
             .map(|(section, n, parent)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "parent": parent, "section": section }))
             .collect();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
-        json!({ "tree": tree, "last": last,
+        json!({ "tree": tree, "last": last, "said": self.sync.said.take(),
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
             "problems": self.problems(),
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
@@ -593,6 +593,8 @@ impl Pages {
                 let b = self.real(id, s("block")?);
                 let key = s("key")?;
                 if !["checked", "language", "name", "namespace", "photo"].contains(&key) { return Err("unknown property".into()); }
+                // one value goes in one object
+                if e["value"].to_string().len() > MAX_TEXT { return Err("too long".into()); }
                 // a file's name and where it is: short text, nothing else
                 if matches!(key, "name" | "namespace" | "photo") && e["value"].as_str().is_none_or(|v| v.len() > 1_000) && !e["value"].is_null() {
                     return Err("a name is text".into());
@@ -683,6 +685,7 @@ mod comments;
 #[path = "pages_sync.rs"]
 mod sync_;
 pub use sync_::{Chain, Objects};
+pub(crate) use sync_::{JOURNAL, STATE};
 use sync_::Syncing;
 
 /// The block kinds the window draws
@@ -992,6 +995,120 @@ pub(crate) mod tests {
         other.pull(&mb).unwrap();
         assert_eq!(other.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "second, typed offline");
         assert_eq!(back.push(&mut ma).unwrap(), 0);
+    }
+
+    // What a device kept and stored with the first version of these files
+    // (pages_kept_fixture.json: one text sent, the next only in the journal)
+    // reads the same, and is written on
+    #[test]
+    fn a_folder_of_the_first_version_reads_and_is_written_on() {
+        let f: Value = serde_json::from_str(include_str!("pages_kept_fixture.json")).unwrap();
+        let (mut ma, mb, files) = two();
+        for (path, bytes) in f["files"].as_object().unwrap() { files.borrow_mut().insert(path.clone(), base64::Engine::decode(&base64::engine::general_purpose::STANDARD, bytes.as_str().unwrap()).unwrap()); }
+        for name in ["state", "journal"] { ma.disk.borrow_mut().insert(name.into(), f[name].to_string().into_bytes()); }
+        let page = f["page"].as_str().unwrap();
+        let shown = |p: &mut Pages| {
+            let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+            (r["title"].as_str().unwrap().to_string(), r["blocks"][0]["text"].as_str().unwrap().to_string())
+        };
+        let mut a = Pages::new(ma.device());
+        assert!(a.restore(&ma).unwrap());
+        assert_eq!(shown(&mut a), ("Trip".into(), "sent, then typed offline".into()));
+        let block = a.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["id"].clone();
+        edit(&mut a, page, json!([{ "do": "set_text", "block": block, "text": "sent, then typed offline, then here" }]));
+        a.after_edit(&mut ma, 0).unwrap();
+        a.pull(&ma).unwrap();
+        a.push(&mut ma).unwrap();
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        assert_eq!(shown(&mut b), ("Trip".into(), "sent, then typed offline, then here".into()));
+        assert!(b.problems().is_empty(), "{:?}", b.problems());
+        // and the first version would find all it knew: nothing in the files' shape is new
+        let fields = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(fields(&serde_json::from_slice(&ma.kept("state").unwrap()).unwrap()), fields(&f["state"]));
+    }
+
+    // More than one object may hold, on one page between two flushes: the
+    // other device has it all, and so has this one from its own disk
+    #[test]
+    fn a_page_larger_than_one_object_reaches_the_other_device_and_opens_here() {
+        let (mut ma, mb, files) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, block) = first(&mut a);
+        let mut x = 7u64;
+        let mut text = || (0..3_800).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; format!("{x:016x}") }).collect::<String>();
+        let mut last = String::new();
+        for _ in 0..150 {
+            last = text();
+            edit(&mut a, &page, json!([{ "do": "set_text", "block": block, "text": "" }, { "do": "set_text", "block": block, "text": last }]));
+        }
+        a.after_edit(&mut ma, 0).unwrap();
+        a.push(&mut ma).unwrap();
+        assert!(files.borrow().values().all(|b| b.len() < update::MAX_UPDATE + 1_000));
+        assert_eq!(a.push(&mut ma).unwrap(), 0);
+        let shown = |p: &mut Pages| p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"].as_str().unwrap().to_string();
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        assert!(b.problems().is_empty(), "{:?}", b.problems());
+        assert!(shown(&mut b) == last);
+        // a device that starts now, with all there is, and once the objects
+        // a snapshot covers are gone
+        for covered_gone in [false, true] {
+            if covered_gone { files.borrow_mut().retain(|k, _| !k.contains("/u/") || k.starts_with(&format!("{ROOT}{}", hex(&sidebar_id(PRIVATE))))); }
+            let mut fresh = Pages::new(mb.device());
+            fresh.pull(&mb).unwrap();
+            assert!(fresh.problems().is_empty(), "{:?}", fresh.problems());
+            assert!(shown(&mut fresh) == last);
+        }
+        let kept = ma.kept("state").unwrap().len();
+        let began = std::time::Instant::now();
+        let mut back = Pages::new(ma.device());
+        assert!(back.restore(&ma).unwrap());
+        eprintln!("== {} kB kept, open in {} ms", kept >> 10, began.elapsed().as_millis());
+        assert!(shown(&mut back) == last);
+    }
+
+    // one file made into a page, all of it one block's text or its title
+    #[test]
+    fn a_file_imported_as_one_text_or_one_title_reaches_the_other_device() {
+        let mut x = 11u64;
+        let long: String = (0..44_000).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; format!("{}\n", format!("{x:016x}").repeat(7)) }).collect();
+        let one_line = long.replace('\n', "");
+        for action in [json!({ "do": "import", "markdown": format!("# Log\n```\n{long}```\n") }),
+            json!({ "do": "import_folder", "files": [{ "path": "a.html", "text": format!("<title>{one_line}</title><body>x</body>") }] }),
+            json!({ "do": "import_enex", "xml": format!("<note><title>{one_line}</title><content>x</content></note>") })] {
+            let (mut ma, mb, _) = two();
+            let mut a = Pages::new(ma.device());
+            a.handle(&action).unwrap();
+            a.after_edit(&mut ma, 0).unwrap();
+            a.push(&mut ma).unwrap();
+            let mut b = Pages::new(mb.device());
+            b.pull(&mb).unwrap();
+            assert!(b.problems().is_empty(), "{}: {:?}", action["do"], b.problems());
+            let all = |p: &mut Pages| {
+                let pages: Vec<String> = p.all_nodes().into_iter().map(|(_, n, _)| n.page).collect();
+                pages.iter().map(|i| p.handle(&json!({ "do": "read", "page": i })).unwrap()).map(|r| (r["title"].clone(), r["blocks"].as_array().unwrap().iter().map(|b| b["text"].clone()).collect::<Vec<_>>())).collect::<Vec<_>>()
+            };
+            let (here, there) = (all(&mut a), all(&mut b));
+            assert!(!there.is_empty() && here == there, "{}: not the same there", action["do"]);
+            assert!(there.iter().any(|(t, b)| b.iter().chain([t]).any(|x| x.as_str().unwrap().len() > 4_700_000)), "{}: cut short", action["do"]);
+        }
+    }
+
+    // edits of which one was refused: those before it are kept before they are sent
+    #[test]
+    fn what_a_refused_batch_did_change_is_kept_before_it_is_sent() {
+        let (mut ma, _, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, block) = first(&mut a);
+        a.after_edit(&mut ma, 0).unwrap();
+        a.push(&mut ma).unwrap();
+        assert!(a.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": block, "text": "done" }, { "do": "nothing" }] })).is_err());
+        ma.fail_puts = true;
+        assert!(a.push(&mut ma).is_err());
+        let mut back = Pages::new(ma.device());
+        assert!(back.restore(&ma).unwrap());
+        assert_eq!(back.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "done");
     }
 
     // a page made, the device locked before any write went out, then unlocked

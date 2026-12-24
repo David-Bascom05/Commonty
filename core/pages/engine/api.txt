@@ -43,6 +43,7 @@ crate: impl Doc :: pub fn entries(&self, map: &str) -> BTreeMap<String, serde_js
 crate: impl Doc :: pub fn history(&self) -> Result<Vec<Version>, Error>
 crate: impl Doc :: pub fn id(&self) -> DocId
 crate: impl Doc :: pub fn import(&mut self, bytes: &[u8]) -> Result<(), Error>
+crate: impl Doc :: pub fn import_own(&mut self, bytes: &[u8]) -> Result<(), Error>
 crate: impl Doc :: pub fn json(&self) -> serde_json::Value
 crate: impl Doc :: pub fn load(id: DocId, device: &DeviceKey, snapshot: &[u8]) -> Result<Doc, Error>
 crate: impl Doc :: pub fn mark(&mut self, id: &str, start: usize, end: usize, key: &str, value: &serde_json::Value) -> Result<(), Error>
@@ -56,6 +57,7 @@ crate: impl Doc :: pub fn own_counter(&self) -> i32
 crate: impl Doc :: pub fn page_census(&self) -> (usize, usize)
 crate: impl Doc :: pub fn pages(&self) -> Vec<PageNode>
 crate: impl Doc :: pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
+crate: impl Doc :: pub fn peek_some(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
 crate: impl Doc :: pub fn peer(&self) -> u64
 crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn redo(&mut self) -> Result<bool, Error>

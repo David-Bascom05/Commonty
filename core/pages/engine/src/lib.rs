@@ -136,7 +136,7 @@ impl Doc {
 
     pub fn load(id: DocId, device: &DeviceKey, snapshot: &[u8]) -> Result<Doc, Error> {
         let mut d = Doc::new(id, device)?;
-        d.import(snapshot)?;
+        d.import_own(snapshot)?;
         d.taken = d.own_counter();
         Ok(d)
     }
@@ -186,6 +186,21 @@ impl Doc {
         Ok(Some((now, bytes)))
     }
 
+    /// As `peek_since`, but no more than one object may hold: the rest is
+    /// asked for from where this one ends
+    pub fn peek_some(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
+        let Some((mut to, mut bytes)) = self.peek_since(from)? else { return Ok(None) };
+        let from = from.max(0);
+        while bytes.len() > MAX_UPDATE {
+            let n = (to - from) as u64;
+            if n <= 1 { return Err(Error::TooLarge); }
+            to = from + (n * MAX_UPDATE as u64 * 9 / 10 / bytes.len() as u64).clamp(1, n - 1) as i32;
+            let span = IdSpan::new(self.peer, from, to);
+            bytes = self.doc.export(ExportMode::updates_in_range(vec![span])).map_err(corrupt)?;
+        }
+        Ok(Some((to, bytes)))
+    }
+
     // takes another device's update; refused whole, with the document as it
     // was, when it does not parse (T6). Dependencies not yet here wait inside
     // the engine and are applied when they come (T10)
@@ -193,6 +208,11 @@ impl Doc {
         if bytes.len() > MAX_UPDATE {
             return Err(Error::TooLarge);
         }
+        self.import_own(bytes)
+    }
+
+    /// What this device kept itself, of any size
+    pub fn import_own(&mut self, bytes: &[u8]) -> Result<(), Error> {
         LoroDoc::decode_import_blob_meta(bytes, true).map_err(corrupt)?;
         let st = self.doc.import_with(bytes, "remote").map_err(corrupt)?;
         self.waiting = st.pending.is_some();
