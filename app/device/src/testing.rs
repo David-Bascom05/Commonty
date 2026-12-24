@@ -258,3 +258,31 @@ pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, st
         (out, cpu, wall)
     })
 }
+
+/// A sync that holds the storage until this is dropped
+pub struct Held(Option<std::sync::mpsc::Sender<()>>, Option<std::thread::JoinHandle<()>>);
+
+pub fn hold_client(d: &Device) -> Held {
+    let (taken, is_taken) = std::sync::mpsc::channel();
+    let (let_go, gone) = std::sync::mpsc::channel::<()>();
+    let d = d.clone();
+    let t = std::thread::spawn(move || {
+        let held = d.with_client_lent(|_| {
+            taken.send(()).unwrap();
+            let _ = gone.recv();
+            Ok(())
+        });
+        held.unwrap();
+    });
+    is_taken.recv().unwrap();
+    Held(Some(let_go), Some(t))
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.take();
+        if let Some(t) = self.1.take() {
+            let _ = t.join();
+        }
+    }
+}

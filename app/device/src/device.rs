@@ -213,6 +213,15 @@ impl By<'_> {
     pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.device.save_file_by(Some(self.app), name, bytes)
     }
+
+    /// `with_client_lent` for what is too large to keep in saves: a sync is
+    /// waited out, however long, and never refused
+    pub fn with_client_waiting<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        if self.device.away() {
+            drop(self.device.client_inner(None)?);
+        }
+        self.with_client_lent(f)
+    }
 }
 
 impl Lent<'_> {
@@ -1504,6 +1513,11 @@ impl Device {
         drop(inner);
         self.changed_here(by, [name].iter());
         Ok(())
+    }
+
+    /// Whether a sync or another call has the client
+    pub fn away(&self) -> bool {
+        self.inner().away
     }
 
     /// `f` on the client if it is here and free this moment: false, and
