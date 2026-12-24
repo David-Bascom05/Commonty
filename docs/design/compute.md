@@ -841,7 +841,11 @@ Built:
   trashed, restored, failed with the box's words, and a start after the
   box came back as `box-restarted` or, when it booted into another
   system, `box-updated`. An answer is given again for 2 seconds, at most
-  8 asks at once. The page adds this device's own connections
+  8 asks at once. This
+  box need hold nothing of the member's account: a key it lets in only
+  for the private networks may also open this ask and a game server's
+  (`game.rs`), which check it against those records, and nothing else.
+  The page adds this device's own connections
   (`computers.connect`, the last 10 per computer, in the device's folder).
 
 - Game servers on a box (built 2026-12-19, games.md): a computer whose OS
