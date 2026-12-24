@@ -86,6 +86,8 @@ struct Mark {
     at: u64,
     places: BTreeSet<u64>,
     answered: BTreeSet<u64>,
+    // how often in a row a box did not take the record (2: that often or more)
+    refused: u8,
     head: String,
 }
 
@@ -110,8 +112,8 @@ fn read_marks(dir: &Dir) -> Marks {
     text.lines()
         .filter_map(|l| {
             let w: Vec<&str> = l.split(' ').collect();
-            let [name, record, at, places, answered, head] = w[..] else { return None };
-            let mark = Mark { record: record.into(), at: at.parse().ok()?, places: set(places)?, answered: set(answered)?, head: head.into() };
+            let [name, record, at, places, answered, refused, head] = w[..] else { return None };
+            let mark = Mark { record: record.into(), at: at.parse().ok()?, places: set(places)?, answered: set(answered)?, refused: refused.parse().ok()?, head: head.into() };
             (mark.head.len() == HEAD).then(|| (name.to_string(), mark))
         })
         .collect()
@@ -120,7 +122,7 @@ fn read_marks(dir: &Dir) -> Marks {
 fn write_marks(dir: &Dir, marks: &Marks) {
     let mut text = String::new();
     for (name, m) in marks {
-        text.push_str(&format!("{name} {} {} {} {} {}\n", m.record, m.at, numbers(&m.places), numbers(&m.answered), m.head));
+        text.push_str(&format!("{name} {} {} {} {} {} {}\n", m.record, m.at, numbers(&m.places), numbers(&m.answered), m.refused, m.head));
     }
     if let Ok(_turn) = dir.writing() {
         let _ = std::fs::write(dir.join(FILE), text);
@@ -138,6 +140,16 @@ const NEAR: u64 = 1 << 32;
 pub(crate) fn top(records: &[Keep], ever: &Signers) -> u64 {
     let ours = records.iter().filter(|kp| kp.valid(ever)).map(|kp| kp.rev).max().unwrap_or(0);
     records.iter().map(|kp| kp.rev).filter(|r| *r <= ours.saturating_add(NEAR)).max().unwrap_or(0)
+}
+
+// how a stripe's turn ended
+enum End {
+    // every box concerned that answers has the record; whether one was signed
+    Done(bool, BTreeSet<u64>),
+    // a box answered that it does not take it
+    Refused(BTreeSet<u64>),
+    // a box did not answer, or a newer decision came meanwhile
+    Again,
 }
 
 struct Decision {
@@ -165,6 +177,7 @@ pub struct Keeps {
     next: AtomicUsize,
     done: AtomicUsize,
     signed: AtomicUsize,
+    waiting: AtomicUsize,
     unheard: Mutex<BTreeMap<u64, usize>>,
     marks: Mutex<(Marks, Instant)>,
     dir: Dir,
@@ -192,12 +205,13 @@ impl Client {
                         || m.head != head
                         || at < m.at
                         || at - m.at >= AGAIN
+                        || m.refused == 1
                         || m.places.iter().copied().filter(|p| stores.contains_key(p)).collect::<BTreeSet<_>>() != m.answered
                 })
             })
             .collect();
         // first those not done, or that failed, at the last pass
-        due.sort_by_key(|st| marks.contains_key(&keep_name(&st.bundle, st.k, st.m)));
+        due.sort_by_key(|st| marks.get(&keep_name(&st.bundle, st.k, st.m)).is_some_and(|m| m.at > 0 && m.refused == 0));
         let receipts = (due.len() >= LISTED).then(|| {
             stores.iter().filter_map(|(p, s)| Some((*p, s.list("receipts/").ok()?.into_iter().collect()))).collect()
         });
@@ -216,6 +230,7 @@ impl Client {
             next: AtomicUsize::new(0),
             done: AtomicUsize::new(0),
             signed: AtomicUsize::new(0),
+            waiting: AtomicUsize::new(0),
             unheard: Default::default(),
             marks: Mutex::new((marks, Instant::now())),
             dir: self.dir.clone(),
@@ -247,6 +262,12 @@ impl Keeps {
         self.signed.load(SeqCst)
     }
 
+    /// How many stripes a box refused a second time in a row in this pass:
+    /// they wait for the hourly round
+    pub fn waiting(&self) -> usize {
+        self.waiting.load(SeqCst)
+    }
+
     /// The next stripe done; false when none is left or the device was
     /// locked: a later pass goes on from there
     pub fn step(&self) -> bool {
@@ -262,15 +283,27 @@ impl Keeps {
             unheard: Cell::new(None),
             read: Default::default(),
         };
-        let done = self.decide(&asks, known).and_then(|d| self.give(&asks, known, d));
-        match done {
-            Some((wrote, places)) => {
+        let name = keep_name(&known.bundle, known.k, known.m);
+        match self.decide(&asks, known).map_or(End::Again, |d| self.give(&asks, known, d)) {
+            End::Done(wrote, places) => {
                 self.done.fetch_add(1, SeqCst);
                 self.signed.fetch_add(wrote as usize, SeqCst);
-                self.note(&asks, known, places);
+                self.note(&asks, known, places, 0);
             }
-            None => {
-                self.marks.lock().unwrap_or_else(|e| e.into_inner()).0.remove(&keep_name(&known.bundle, known.k, known.m));
+            // the next pass goes by what that box holds now; refused then
+            // too, the stripe waits for the hourly round
+            End::Refused(places) => {
+                let before = self.marks.lock().unwrap_or_else(|e| e.into_inner()).0.get(&name).map_or(0, |m| m.refused);
+                self.waiting.fetch_add((before == 1) as usize, SeqCst);
+                self.note(&asks, known, places, (before + 1).min(2));
+            }
+            End::Again => {
+                let mut m = self.marks.lock().unwrap_or_else(|e| e.into_inner());
+                match m.0.get_mut(&name) {
+                    Some(m) if m.refused > 0 => m.at = 0,
+                    _ => drop(m.0.remove(&name)),
+                }
+                drop(m);
                 if let Some(p) = asks.unheard.get() {
                     *self.unheard.lock().unwrap_or_else(|e| e.into_inner()).entry(p).or_default() += 1;
                 }
@@ -293,9 +326,9 @@ impl Keeps {
         self.ended.as_ref().is_some_and(|e| e.load(SeqCst))
     }
 
-    fn note(&self, asks: &Asks, known: &Stripe, places: BTreeSet<u64>) {
+    fn note(&self, asks: &Asks, known: &Stripe, places: BTreeSet<u64>, refused: u8) {
         let answered = places.iter().copied().filter(|p| asks.stores.contains_key(p)).collect();
-        let mark = Mark { record: record_of(known), at: self.at, places, answered, head: self.head.clone() };
+        let mark = Mark { record: record_of(known), at: self.at, places, answered, refused, head: self.head.clone() };
         let mut m = self.marks.lock().unwrap_or_else(|e| e.into_inner());
         m.0.insert(keep_name(&known.bundle, known.k, known.m), mark);
         if m.1.elapsed() >= NOTE && !self.over() {
@@ -316,15 +349,23 @@ impl Keeps {
         let st = self.freshest(asks, known);
         let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
         let name = keep_name(&st.bundle, st.k, st.m);
-        let records: Vec<Keep> = places
-            .iter()
-            .filter_map(|p| {
-                let bytes = asks.get(p, &name)?;
-                let kp = self.record(&st, &bytes)?;
-                asks.read.borrow_mut().insert(bytes);
-                Some(kp)
-            })
-            .collect();
+        // the boxes the stripe lists, and those a record of the owner keeps a
+        // piece at: the new record goes to them too
+        let mut records: Vec<(u64, Keep)> = Vec::new();
+        let (mut ask, mut asked) = (places.clone(), BTreeSet::new());
+        while let Some(p) = ask.pop_first() {
+            asked.insert(p);
+            let Some(bytes) = asks.get(&p, &name) else { continue };
+            let Some(kp) = self.record(&st, &bytes) else { continue };
+            if kp.valid(&self.signers) {
+                ask.extend(kp.kept.iter().map(|h| h.place).filter(|p| !asked.contains(p)));
+            }
+            asks.read.borrow_mut().insert(bytes);
+            records.push((p, kp));
+        }
+        // of two of one revision, that of a box the stripe lists
+        records.sort_by_key(|(p, _)| (places.contains(p), *p));
+        let records: Vec<Keep> = records.into_iter().map(|(_, kp)| kp).collect();
         let top = top(&records, &self.ever);
         let last = records.into_iter().filter(|kp| kp.valid(&self.signers)).max_by_key(|kp| kp.rev);
         let mut kept: Vec<Holder> = Vec::new();
@@ -396,10 +437,9 @@ impl Keeps {
     }
 
     // The record on every box concerned that does not say the same already.
-    // None, and so done again, when a box did not answer or did not take it
-    // (it holds a higher revision than was known here, whose signer may not
-    // count), or one has a newer decision this was not worked out from
-    fn give(&self, asks: &Asks, known: &Stripe, d: Decision) -> Option<(bool, BTreeSet<u64>)> {
+    // Refused when a box did not take it: it holds a higher revision than was
+    // known here, whose signer may not count
+    fn give(&self, asks: &Asks, known: &Stripe, d: Decision) -> End {
         let name = keep_name(&d.st.bundle, d.st.k, d.st.m);
         let places: BTreeSet<u64> = d.st.holders.iter().chain(&d.kept).chain(&known.holders).map(|h| h.place).collect();
         let to: BTreeSet<u64> = d.st.holders.iter().chain(&d.kept).map(|h| h.place).collect();
@@ -409,17 +449,17 @@ impl Keeps {
             let old = bytes.as_ref().and_then(|b| self.record(&d.st, b));
             let new = bytes.is_some_and(|b| !asks.read.borrow().contains(&b));
             if asks.unheard.get().is_some() || (new && old.as_ref().is_some_and(|o| o.rev >= d.rev && o.valid(&self.signers))) {
-                return None;
+                return End::Again;
             }
             if !old.is_some_and(|o| o.valid(&self.signers) && o.kept == d.kept && o.seen == d.seen) {
                 put.push(p);
             }
         }
         if put.is_empty() {
-            return Some((false, places));
+            return End::Done(false, places);
         }
         if self.over() {
-            return None;
+            return End::Again;
         }
         let mut keep = Keep { bundle: d.st.bundle, k: d.st.k, m: d.st.m, rev: d.rev, seen: d.seen, kept: d.kept, signer: [0; 32], signature: [0; 64] };
         keep.sign(self.device.as_ref());
@@ -436,6 +476,10 @@ impl Keeps {
                 }
             }
         }
-        taken.then_some((wrote, places))
+        match (taken, asks.unheard.get()) {
+            (true, _) => End::Done(wrote, places),
+            (false, None) => End::Refused(places),
+            (false, Some(_)) => End::Again,
+        }
     }
 }

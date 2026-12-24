@@ -345,6 +345,14 @@ impl Slow {
     pub fn each(&self, ms: u64) {
         self.each.store(ms, std::sync::atomic::Ordering::SeqCst);
     }
+    /// The names of its files that begin so
+    pub fn names(&self, prefix: &str) -> Vec<String> {
+        self.files.lock().unwrap().keys().filter(|n| n.starts_with(prefix)).cloned().collect()
+    }
+    /// A file gone from it
+    pub fn take(&self, name: &str) {
+        self.files.lock().unwrap().remove(name);
+    }
     /// No list of names that begin so from now on; none: every list again
     pub fn refuse(&self, prefix: Option<&str>) {
         *self.refuses.lock().unwrap() = prefix.map(str::to_string);
@@ -370,11 +378,11 @@ impl commonty_storage::boxes::PieceStore for Slow {
         Ok(())
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
-        let mut then = self.then.lock().unwrap();
-        if then.as_ref().is_some_and(|(p, _)| name.starts_with(p.as_str())) {
-            (then.take().unwrap().1)();
+        // run without the lock: it may wait while other files are read
+        let then = self.then.lock().unwrap().take_if(|(p, _)| name.starts_with(p.as_str()));
+        if let Some((_, f)) = then {
+            f();
         }
-        drop(then);
         self.files().get(name).cloned().ok_or_else(|| commonty_storage::boxes::absent(name))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-type Hook = Box<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
+type Hook = Arc<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
 
 /// A box that takes its time, counts, and answers by a hook first
 #[derive(Default)]
@@ -28,14 +28,14 @@ impl Slow {
         if name.starts_with("stripes/") {
             self.stripes.fetch_add(1, SeqCst);
         }
-        match &*self.hook.lock().unwrap() {
-            Some(h) => h(name)?,
-            None => {}
+        let hook = self.hook.lock().unwrap().clone();
+        if let Some(h) = hook {
+            h(name)?;
         }
         Ok(&self.inner)
     }
     fn hook(&self, h: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) {
-        *self.hook.lock().unwrap() = Some(Box::new(h));
+        *self.hook.lock().unwrap() = Some(Arc::new(h));
     }
 }
 
@@ -286,8 +286,12 @@ fn a_made_up_record_stops_nothing() {
         std::fs::remove_file(w.c.dir().join("keeps-signed")).unwrap();
         let k = w.c.keeps_due();
         run(&k, 1);
-        assert_eq!((k.due(), k.done()), (2, 1), "not done where a box did not take it");
-        assert_eq!(w.c.keeps_due().due(), 1);
+        assert_eq!((k.due(), k.done(), k.waiting()), (2, 1, 0), "not done where a box did not take it");
+        // once more by what the box holds now, then with the hourly round
+        let k = w.c.keeps_due();
+        run(&k, 1);
+        assert_eq!((k.due(), k.done(), k.waiting()), (1, 0, 1));
+        assert_eq!(w.c.keeps_due().due(), 0, "it came back at every sync");
         for b in &w.boxes[1..] {
             let kp = read(b, &name(0));
             assert!(kp.valid(&w.c.signers()) && kp.bundle == sts[0].bundle && kp.rev < 10, "revision {}", kp.rev);
@@ -340,6 +344,86 @@ fn a_record_of_no_present_signer_is_gone_above() {
     assert_eq!((k.due(), k.done()), (1, 1));
     let now = read(&w.boxes[0], &name);
     assert!(now.valid(&w.c.signers()) && now.rev == 91 && now.kept == before, "{now:?}");
+}
+
+/// The last record keeps a piece on a box the stripe's own list does not name
+/// (yet): what that box holds is read before the decision, so the new record
+/// goes above it there too, and rests on the newest decision
+#[test]
+fn a_box_only_the_last_record_names_is_read_first() {
+    for theirs_counts in [false, true] {
+        let w = world(8, 1);
+        run(&w.c.keeps_due(), 1);
+        let st = w.c.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+        let name = keep_name(&st.bundle, st.k, st.m);
+        let first = st.holders[0];
+        let out = (1..=8).rev().find(|p| *p > first.place && !st.holders.iter().any(|h| h.place == *p)).expect("a box without a piece");
+        let piece = piece_name(&st.bundle, st.k, st.m, first.piece as u32);
+        let bytes = w.boxes[first.place as usize - 1].inner.get(&piece).unwrap();
+        w.boxes[out as usize - 1].inner.put(&piece, &bytes).unwrap();
+        let mut kp = read(&w.boxes[first.place as usize - 1], &name);
+        kp.rev = 10;
+        kp.kept.push(commonty_storage_core::durable::Holder { place: out, ..first });
+        kp.sign(w.c.device_key().as_ref());
+        for h in &st.holders {
+            w.boxes[h.place as usize - 1].inner.put(&name, &kp.encode()).unwrap();
+        }
+        let mut newer = kp.clone();
+        newer.rev = 40;
+        // that box's own word: only it still keeps the first piece
+        newer.kept.retain(|h| h.piece != first.piece || h.place == out);
+        match theirs_counts {
+            true => newer.sign(w.c.device_key().as_ref()),
+            false => newer.sign(&ed25519_dalek::SigningKey::from_bytes(&[7; 32])),
+        }
+        w.boxes[out as usize - 1].inner.put(&name, &newer.encode()).unwrap();
+        std::fs::remove_file(w.c.dir().join("keeps-signed")).unwrap();
+        let k = w.c.keeps_due();
+        run(&k, 1);
+        assert_eq!((k.due(), k.done()), (1, 1), "signer of the account: {theirs_counts}");
+        for p in st.holders.iter().map(|h| h.place).chain([out]) {
+            let now = read(&w.boxes[p as usize - 1], &name);
+            assert!(now.valid(&w.c.signers()) && now.rev == 41, "box {p}: revision {}", now.rev);
+            assert!(now.kept.iter().any(|h| h.piece == first.piece && h.place == out));
+        }
+        assert_eq!(w.c.keeps_due().due(), 0);
+    }
+}
+
+/// Two records of one revision that say different things: the one on a box the
+/// stripe lists counts, not that of a box only it names
+#[test]
+fn of_two_of_one_revision_a_listed_boxs_counts() {
+    let w = world(8, 1);
+    run(&w.c.keeps_due(), 1);
+    let st = w.c.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+    let name = keep_name(&st.bundle, st.k, st.m);
+    let first = st.holders[0];
+    let out = (1..=8).rev().find(|p| *p > first.place && !st.holders.iter().any(|h| h.place == *p)).unwrap();
+    let piece = piece_name(&st.bundle, st.k, st.m, first.piece as u32);
+    let bytes = w.boxes[first.place as usize - 1].inner.get(&piece).unwrap();
+    w.boxes[out as usize - 1].inner.put(&piece, &bytes).unwrap();
+    w.boxes[first.place as usize - 1].inner.put(&piece, b"damaged").unwrap();
+    let mut kp = read(&w.boxes[first.place as usize - 1], &name);
+    kp.rev = 10;
+    // without the only whole copy
+    let mut without = kp.clone();
+    without.sign(w.c.device_key().as_ref());
+    w.boxes[out as usize - 1].inner.put(&name, &without.encode()).unwrap();
+    kp.kept.push(commonty_storage_core::durable::Holder { place: out, ..first });
+    kp.sign(w.c.device_key().as_ref());
+    for h in &st.holders {
+        w.boxes[h.place as usize - 1].inner.put(&name, &kp.encode()).unwrap();
+    }
+    std::fs::remove_file(w.c.dir().join("keeps-signed")).unwrap();
+    let k = w.c.keeps_due();
+    run(&k, 1);
+    assert_eq!((k.due(), k.done()), (1, 1));
+    for p in st.holders.iter().map(|h| h.place).chain([out]) {
+        let now = read(&w.boxes[p as usize - 1], &name);
+        let at: Vec<u64> = now.kept.iter().filter(|h| h.piece == first.piece).map(|h| h.place).collect();
+        assert_eq!((now.rev, at), (11, vec![out]), "box {p}");
+    }
 }
 
 /// A device taken off the account signed with a revision near the last there
@@ -414,13 +498,14 @@ fn a_silent_box_ends_no_pass() {
 #[test]
 fn a_pass_does_not_win_over_a_box_emptied_meanwhile() {
     for at in ["stripes/", "pieces/", "keep/"] {
-        let mut w = world(4, 1);
+        let mut w = world(6, 1);
         run(&w.c.keeps_due(), 1);
         doubled(&w);
         std::fs::remove_file(w.c.dir().join("keeps-signed")).unwrap();
         let st = w.c.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
         let name = keep_name(&st.bundle, st.k, st.m);
-        let from = st.holders[2].place;
+        // a piece is read only where the record has to choose: `doubled`'s copy
+        let from = if at == "pieces/" { st.holders.iter().map(|h| h.place).find(|p| *p != st.holders[0].place).unwrap() } else { st.holders[2].place };
         let ((out, is_out), (go, wait)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
         let wait = Mutex::new(Some((out, wait)));
         // the pass stops in this call until the box is empty
@@ -434,10 +519,12 @@ fn a_pass_does_not_win_over_a_box_emptied_meanwhile() {
             }
             Ok(())
         });
+        // as the app empties one: it takes nothing new from then on
+        w.c.set_drained([(from, 1)].into()).unwrap();
         let pass = w.c.read_copy().keeps_due();
         std::thread::scope(|sc| {
             sc.spawn(|| run(&pass, 1));
-            is_out.recv().unwrap();
+            is_out.recv_timeout(Duration::from_secs(30)).expect("the pass did not ask this box");
             w.c.drain(from).unwrap();
             drop(go);
         });

@@ -1031,6 +1031,7 @@ crate::keeps: impl Keeps :: pub fn due(&self) -> usize
 crate::keeps: impl Keeps :: pub fn save(&self)
 crate::keeps: impl Keeps :: pub fn signed(&self) -> usize
 crate::keeps: impl Keeps :: pub fn step(&self) -> bool
+crate::keeps: impl Keeps :: pub fn waiting(&self) -> usize
 crate::keeps: pub struct Keeps
 crate::kept: pub fn every_damage(whole: &[u8]) -> impl Iterator<Item = Vec<u8>> + '_
 crate::kept: pub fn give_up_damaged<T>(path: &Path, parse: impl Fn(&[u8]) -> Option<T>) -> io::Result<()>
