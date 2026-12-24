@@ -1632,14 +1632,22 @@ pub struct Again {
     // boxes that took no record of this owner: the others' are given to
     // them, and the next try begins after the one refused
     refused: BTreeMap<(Hash, u64), (Wait, String)>,
+    // whose record was taken last in this round; and in the last one that
+    // ran out of frames, which the next begins after
+    sent: Option<Hash>,
+    last: Option<Hash>,
     // the owner and the note a round was over at: the next goes on after it
     pub at: Option<(Hash, String)>,
 }
 impl Again {
     /// One round over `owners`, in order, from where the last one was over,
-    /// for as long as `each` says to go on
+    /// for as long as `each` says to go on; else after the member that got
+    /// the last of the relay's frames
     pub fn round(&mut self, owners: &[Hash], now: u64, mut each: impl FnMut(&Hash, &mut Again) -> bool) {
-        let first = self.at.as_ref().map_or(0, |(at, _)| owners.partition_point(|o| o < at) % owners.len().max(1));
+        let next = self.at.as_ref().map(|(at, _)| owners.partition_point(|o| o < at));
+        let turn = self.last.as_ref().map(|last| owners.partition_point(|o| o <= last));
+        let first = next.or(turn).unwrap_or(0) % owners.len().max(1);
+        self.sent = None;
         self.tried.retain(|_, t| owners.last().is_some_and(|last| *t < *last));
         for (i, owner) in owners[first..].iter().chain(&owners[..first]).enumerate() {
             if !each(owner, self) {
@@ -1741,12 +1749,14 @@ pub fn deliver(
                         answers.insert(place);
                     }
                     report.records_sent += 1;
+                    again.sent = Some(owner.owner);
                 }
                 Err(e) => {
                     let unasked = crate::boxes::not_asked(&e);
                     passed.insert(place, unasked);
                     if unasked {
                         report.put_off += 1;
+                        again.last = again.sent.take().or(again.last);
                     } else {
                         if !crate::round::is_over(&e) {
                             let was = again.boxes.get(&place).copied();
@@ -1830,6 +1840,14 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen], mine: &dyn PieceStore, keep
     erasure::restore(&pieces, k, m, st.piece_len as usize).ok()
 }
 
+// a stripe with a piece to be rebuilt: how many more it can lose, and the
+// relay's frames a rebuild may take
+pub struct Due {
+    pub spare: u64,
+    pub frames: u32,
+    pub name: String,
+}
+
 // Stripes this box holds a record of that miss a piece, by the holders the
 // record names and how long each has been silent: read on this box alone, no
 // box asked
@@ -1837,7 +1855,7 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen], mine: &dyn PieceStore, keep
 pub struct Missing {
     pub pieces: usize,
     // the stripes with one due whose rebuild falls to this box
-    pub mine: Vec<String>,
+    pub mine: Vec<Due>,
     // where to go on; None once the records are all read
     pub next: Option<String>,
 }
@@ -1866,7 +1884,7 @@ pub fn missing(
         // after twice the wait it is any holder's (run_box_names)
         let double = (0..st.n() as u64).any(|i| st.holders.iter().filter(|h| h.piece == i && up.contains(&h.place)).count() > 1);
         if lost.iter().any(|(piece, s)| *s >= threshold(spare) && (repairer(&up, *piece) == Some(me) || (double && *s >= 2 * threshold(spare)))) {
-            out.mine.push(name);
+            out.mine.push(Due { spare, frames: frames_for(&st), name });
         }
     }
     Ok(out)

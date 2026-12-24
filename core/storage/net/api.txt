@@ -1048,6 +1048,15 @@ crate::tpm: pub fn spki_url(tpm: &str) -> String
 crate::tpm: pub fn take(kept: &mut Bindings, name: &str, key: &Key, at: u64) -> Result<(), String>
 crate::tpm: pub fn verify(tpm: &str, name: &str, key: &Key, at: u64, sig: &str) -> bool
 crate::tpm: pub type Bindings = std::collections::BTreeMap<String, Taken>
+crate::turns: #[derive(Default)] pub struct Turns
+crate::turns: impl Turns
+crate::turns: impl Turns :: pub fn add(&mut self, owner: &Key, due: Due, of: usize)
+crate::turns: impl Turns :: pub fn is_empty(&self) -> bool
+crate::turns: impl Turns :: pub fn len(&self) -> usize
+crate::turns: impl Turns :: pub fn next(&mut self, below: u32) -> Option<Item>
+crate::turns: impl Turns :: pub fn put_back(&mut self, (owner, at, frames): Item, first: bool)
+crate::turns: impl Turns :: pub fn read_whole(&mut self)
+crate::turns: pub type Item = (Key, At, u32)
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Binding = 9
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: CapacityGrant = 20

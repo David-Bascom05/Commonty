@@ -15,7 +15,7 @@ const T0: u64 = 1_800_000_000;
 
 // a box that takes a record as a box of 0.46 does, never over a newer one; or
 // answers no; or has no frame for it; or does not answer
-struct Box_ { mem: MemStore, mood: AtomicU8, asked: AtomicUsize, never: Mutex<BTreeSet<String>> }
+struct Box_ { mem: MemStore, room: AtomicUsize, mood: AtomicU8, asked: AtomicUsize, never: Mutex<BTreeSet<String>> }
 impl Box_ {
     fn asked(&self) -> io::Result<&MemStore> {
         self.asked.fetch_add(1, SeqCst);
@@ -28,11 +28,16 @@ impl Box_ {
     }
 }
 impl PieceStore for Box_ {
+    #[allow(deprecated)] // fetch_update supports the repository's Rust 1.85 MSRV.
     fn put(&self, n: &str, b: &[u8]) -> io::Result<()> {
         let mem = self.asked()?;
         let newer = |old: &[u8]| Stripe::decode(old).is_ok_and(|o| Stripe::decode(b).is_ok_and(|s| o.rev > s.rev));
         if self.mood.load(SeqCst) == 1 || self.never.lock().unwrap().contains(n) || mem.get(n).is_ok_and(|old| newer(&old)) {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "an older record"));
+        }
+        // each record a frame, of those the relay has left
+        if n.starts_with("stripes/") {
+            self.room.fetch_update(SeqCst, SeqCst, |r| r.checked_sub(1)).map_err(|_| unasked("relay budget".into()))?;
         }
         mem.put(n, b)
     }
@@ -64,7 +69,7 @@ fn world(stripes: u8) -> World {
 
 fn world_of(keys: Keys, stripes: u8) -> World {
     let mine = Arc::new(MemStore::new(1 << 30));
-    let other = Arc::new(Box_ { mem: MemStore::new(1 << 30), mood: 0.into(), asked: 0.into(), never: Default::default() });
+    let other = Arc::new(Box_ { mem: MemStore::new(1 << 30), room: usize::MAX.into(), mood: 0.into(), asked: 0.into(), never: Default::default() });
     let place = |id| Place { id, region: 1, home: 1, box_id: id, up: true, free: 1 << 30 };
     let fleet = Fleet { places: vec![place(1), place(2)], stores: vec![Some(mine.clone()), Some(other.clone())] };
     let w = World { keys, mine, other, fleet, again: Again::default() };
@@ -331,7 +336,7 @@ fn two_boxes(keys: &[Keys], runs: [(usize, usize); 2]) -> Option<u64> {
     let mut thirds = Vec::new();
     let mut worlds: Vec<World> = keys.iter().enumerate().map(|(i, k)| {
         let mut w = world_of(k.clone(), 1);
-        let third = Arc::new(Box_ { mem: MemStore::new(1 << 30), mood: 0.into(), asked: 0.into(), never: Default::default() });
+        let third = Arc::new(Box_ { mem: MemStore::new(1 << 30), room: usize::MAX.into(), mood: 0.into(), asked: 0.into(), never: Default::default() });
         w.fleet.places.push(Place { id: 3, box_id: 3, ..w.fleet.places[1] });
         w.fleet.stores.push(Some(third.clone()));
         w.mine.put(&stripe_name(&[0; 32], 2, 1).replace("stripes/", "unsent/3/"), b"1").unwrap();
@@ -365,6 +370,33 @@ fn two_boxes_that_fail_with_different_members_both_take_all_the_others() {
         println!("{a} and {b}: longest {:?} h, {never} of {} not in a day", hours.iter().flatten().max(), hours.len());
         assert_eq!(never, 0, "{a} and {b}");
     }
+}
+
+// Only the relay reaches the box: ten records a day get through, whoever's.
+// One member with a hundred of them does not take every day's
+#[test]
+fn a_days_frames_do_not_all_go_to_the_first_member() {
+    let mut worlds: Vec<World> = members(5).into_iter().enumerate().map(|(i, k)| world_of(k, if i == 0 { 100 } else { 1 })).collect();
+    let mut again = Again::default();
+    let sent = |worlds: &[World]| 104 - worlds.iter().map(World::notes).sum::<usize>();
+    for day in 0..3 {
+        let before = sent(&worlds);
+        for r in 0..96 {
+            worlds.sort_by_key(|w| w.keys.owner());
+            let owners: Vec<_> = worlds.iter().map(|w| w.keys.owner()).collect();
+            again.round(&owners, T0 + day * 86_400 + r * 900, |owner, again| {
+                let i = owners.iter().position(|o| o == owner).unwrap();
+                // as many of this member's as there are frames for
+                let left = 10 - (sent(&worlds) - before);
+                worlds[i].other.room.store(left, SeqCst);
+                worlds[i].turn(again, T0 + day * 86_400 + r * 900, 0, &|| false);
+                again.at.is_none()
+            });
+        }
+        assert_eq!(sent(&worlds) - before, 10);
+    }
+    let left: Vec<usize> = worlds.iter().map(World::notes).collect();
+    assert_eq!(left, [74, 0, 0, 0, 0]);
 }
 
 #[test]

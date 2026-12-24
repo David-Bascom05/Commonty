@@ -3,6 +3,7 @@ use crate::config::{place_for, place_id, BoxConfig};
 use crate::relay_budget::{sent_here, set_work, working, RelayBudget, Work};
 use crate::remote::{RemoteStore, Route};
 use crate::resource::{DiskSaid, Said};
+use crate::turns::Turns;
 use crate::removed::{Removed, UsersLog};
 use crate::wire::{hex, now, Key, MOST_FRAME};
 use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
@@ -263,7 +264,7 @@ struct Behind {
     counting: usize,
     // as of the last whole reading of the records
     pieces: usize,
-    todo: std::collections::BTreeSet<(Key, String)>,
+    todo: Turns,
 }
 
 // A box that answered without a piece it was to hold may have lost them all, as
@@ -273,7 +274,7 @@ struct Behind {
 struct Search {
     after: (Key, String),
     read: bool,
-    todo: std::collections::BTreeSet<(Key, String)>,
+    todo: Turns,
     // pieces it had after all, one after another
     held: u32,
 }
@@ -289,7 +290,6 @@ const HELD_ENOUGH: u32 = 4;
 const SEARCH_REST: u64 = 86_400;
 const BEHIND_PAGE: usize = 512;
 const BEHIND_A_ROUND: usize = 4096;
-const MOST_TODO: usize = 8192;
 // how long a round goes on beginning rebuilds, waiting out the relay's minutes
 const REBUILD_FOR: u64 = 200;
 // what a search leaves for the rebuild it may lead to
@@ -1180,10 +1180,8 @@ impl Repairer {
                     Ok(m) => {
                         read += BEHIND_PAGE;
                         behind.counting += m.pieces;
-                        for name in m.mine {
-                            if behind.todo.len() < MOST_TODO {
-                                behind.todo.insert((owner, name));
-                            }
+                        for due in m.mine {
+                            behind.todo.add(&owner, due, owners.len());
                         }
                         match m.next {
                             Some(next) => behind.after.1 = next,
@@ -1204,6 +1202,7 @@ impl Repairer {
         if whole {
             behind.pieces = std::mem::take(&mut behind.counting);
             behind.after = Default::default();
+            behind.todo.read_whole();
         }
         let helpers = Helpers {
             spots: 0,
@@ -1216,25 +1215,29 @@ impl Repairer {
             frames,
         };
         let mut refused = 0;
-        while let Some((owner, name)) = behind.todo.pop_first() {
+        // one without frames lets those by that take fewer
+        let (mut below, mut back) = (u32::MAX, true);
+        while let Some(item) = behind.todo.next(below) {
+            let (owner, name) = (item.0, item.1 .1.clone());
             let space = scoped(fleet, &owner);
             let signers = signers_in(&Scoped::new(self.stores[0].clone(), &owner), &owner);
             let (mut part, _) = working(Work::Any, || run_box_names(&space, 0, &signers, silence, &helpers, std::slice::from_ref(&name)));
             // not looked at, the round is over: the next begins with it
             if part.stripes == 0 && asks.over() {
-                behind.todo.insert((owner, name));
+                behind.todo.put_back(item, back);
                 break;
             }
             part.stripes = 0;
             refused += part.lease_refused;
             r.add(&part);
             behind.pieces = behind.pieces.saturating_sub(part.rebuilt);
-            // no frames today, no time in this round, repair's own rate spent,
-            // or a Worker that grants nothing
             if part.put_off + part.throttled > 0 {
-                behind.todo.insert((owner, name));
+                below = item.2;
+                behind.todo.put_back(item, std::mem::take(&mut back));
             }
-            if part.put_off + part.throttled > 0 || refused >= 8 || now() >= frames.until {
+            // repair's own rate spent, a Worker that grants nothing, or no
+            // time in this round
+            if part.throttled > 0 || refused >= 8 || now() >= frames.until {
                 break;
             }
         }
@@ -1285,7 +1288,8 @@ impl Repairer {
             if !s.read {
                 self.read_for(s, owners, me, &|p| if p == place { u64::MAX } else { silence(p) });
             }
-            while let Some((owner, name)) = (!over).then(|| s.todo.pop_first()).flatten() {
+            while let Some(item) = (!over).then(|| s.todo.next(u32::MAX)).flatten() {
+                let (owner, name) = (item.0, item.1 .1.clone());
                 let space = scoped(fleet, &owner);
                 let signers = signers_in(&Scoped::new(self.stores[0].clone(), &owner), &owner);
                 let (mut part, _) = working(Work::Any, || run_box_names(&space, 0, &signers, silence, &helpers, std::slice::from_ref(&name)));
@@ -1301,7 +1305,7 @@ impl Repairer {
                 // no word of it: no frames left, or the round is over
                 let spent = holds.is_none() && frames.budget.left(now()) < SEARCH_FRAMES;
                 if later || spent || holds.is_none() && (asks.over() || now() >= frames.until) {
-                    s.todo.insert((owner, name));
+                    s.todo.put_back(item, true);
                     over = true;
                 }
                 r.add(&part);
@@ -1310,7 +1314,7 @@ impl Repairer {
                     r.put_off += s.todo.len();
                 }
                 if s.held >= HELD_ENOUGH {
-                    s.todo.clear();
+                    s.todo = Turns::default();
                     s.read = true;
                 }
                 over |= now() >= frames.until || asks.over();
@@ -1333,12 +1337,12 @@ impl Repairer {
             let local = Scoped::new(self.stores[0].clone(), &owner);
             let signers = signers_in(&local, &owner);
             loop {
-                if read >= BEHIND_A_ROUND || s.todo.len() >= MOST_TODO {
+                if read >= BEHIND_A_ROUND {
                     return;
                 }
                 let Ok(m) = missing(&local, me, &signers, silence, &s.after.1, BEHIND_PAGE) else { return };
                 read += BEHIND_PAGE;
-                s.todo.extend(m.mine.into_iter().map(|name| (owner, name)));
+                m.mine.into_iter().for_each(|due| s.todo.add(&owner, due, owners.len()));
                 match m.next {
                     Some(next) => s.after.1 = next,
                     None => break,
