@@ -100,6 +100,7 @@ impl Objects for Boxes<'_> {
         self.saves.read(self.client, APP, path)?.map(|t| t.bytes).ok_or_else(|| "no longer there".into())
     }
     fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        crate::pages::signed_now(bytes)?;
         self.saves.save(APP, path, bytes, None).map(|_| ()).map_err(|e| e.to_string())
     }
     fn grow(&mut self, path: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved> {
@@ -120,6 +121,8 @@ impl Objects for Boxes<'_> {
     }
     fn chain(&self) -> Chain {
         let a = self.client.account();
+        // an account that lists no device yet has this one alone
+        if a.start == 0 && a.links.is_empty() { return Chain { start: 0, links: vec![vec![self.device()]] }; }
         Chain { start: a.start, links: a.links.iter().map(|l| l.devices.iter().map(|d| d.sign).collect()).collect() }
     }
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {

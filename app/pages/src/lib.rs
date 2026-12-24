@@ -17,6 +17,7 @@ pub mod pages;
 pub mod pages_boxes;
 pub mod pages_md;
 pub mod pages_pdf;
+mod pages_typed;
 
 use crate::pages::{Objects, Pages};
 use crate::pages_boxes::{restored, Boxes, Disk, Fetched};
@@ -37,6 +38,8 @@ struct Open {
     dir: PathBuf,
     seal: Key,
     device: [u8; 32],
+    // what was typed while edits waited; None: it cannot be read now
+    typed: Option<pages_typed::Typed>,
 }
 
 #[derive(Default)]
@@ -87,7 +90,11 @@ fn open_with(dir: PathBuf, client: &Client, saves: &Arc<Folder>) -> Result<Open,
     if let Err(e) = pages.pull(&b) { eprintln!("pages: read what is stored: {e}"); }
     if !pages.behind() && pages.own_missing(&b) { pages.read_own_first(None); }
     pages.caught_up(&b);
-    Ok(Open { pages, dir, seal, device: me })
+    let typed = pages_typed::load(&b, pages.typed_to);
+    let mut o = Open { pages, dir: dir.clone(), seal, device: me, typed };
+    let mut b = Boxes { client, saves: saves.clone(), dir: &dir, seal };
+    if let Err(e) = pages_typed::put_in(&mut o, &mut b) { eprintln!("pages: what was typed while edits waited stays kept: {e}"); }
+    Ok(o)
 }
 
 impl PagesExt for Device {
@@ -106,14 +113,21 @@ impl PagesExt for Device {
             let Some(o) = d.0.as_mut() else { return Err("locked".to_string()) };
             // `each`: the window keeps what is not taken now and sends it again (edits.js)
             let each = action["each"] == true;
+            let dir = o.dir.clone();
+            let mut b = Boxes { client: &client, saves: saves.clone(), dir: &dir, seal: o.seal };
+            if action["do"] == "hold" { return pages_typed::hold(o, &b, &action["edits"]); }
             if writes(action) && o.pages.behind() {
                 let why = o.pages.why_behind();
-                return if each { Ok(json!({ "wait": why })) } else { Err(why) };
+                // `hold`: the window's edits can be kept until then
+                return if each { Ok(json!({ "wait": why, "hold": o.typed.is_some() })) } else { Err(why) };
             }
+            if let Err(e) = pages_typed::put_in(o, &mut b) { eprintln!("pages: what was typed while edits waited stays kept: {e}"); }
             let mut out = o.pages.handle(action)?;
             if writes(action) {
                 // on this device before the window hears back: a failed save, a lock or a crash after this loses nothing
-                match o.pages.after_edit(&mut Boxes { client: &client, saves: saves.clone(), dir: &o.dir, seal: o.seal }) {
+                let took = out["done"].as_u64().filter(|_| each).map_or(0, |n| n + u64::from(out["why"].is_string()));
+                let kept = o.pages.after_edit(&mut b);
+                match kept.and(pages_typed::window_took(o, &mut b, took)) {
                     // the documents have it, the disk has not
                     Err(e) if each => out["unwritten"] = json!(e),
                     kept => kept.map_err(|e| format!("could not keep the change on this device: {e}"))?,
@@ -200,6 +214,26 @@ fn sync_steps(held: Documents, dir: &Path, client: &Client, saves: &Arc<Folder>,
     step(&mut |o| o.pages.push(&mut boxes(o)).map(|_| ()))
 }
 
+// Edits that wait for an object of this device's own: whether that ended now
+fn wait_on(held: Documents, client: &Client, saves: &Arc<Folder>, now: u64) -> bool {
+    let (mut ended, mut lacks) = (false, None);
+    held(&mut |d| lacks = d.as_ref().filter(|o| o.typed.is_none()).map(|o| (o.dir.clone(), o.seal, o.pages.typed_to)));
+    // read before the documents are held: a box may be waited for
+    if let Some((dir, seal, done)) = lacks {
+        let mut typed = pages_typed::load(&Boxes { client, saves: saves.clone(), dir: &dir, seal }, done);
+        held(&mut |d| if let Some(o) = d { if o.typed.is_none() { o.typed = typed.take(); } });
+    }
+    held(&mut |d| if let Some(o) = d {
+        let dir = o.dir.clone();
+        let mut b = Boxes { client, saves: saves.clone(), dir: &dir, seal: o.seal };
+        match pages_typed::after_sync(o, &mut b, now) {
+            Ok(e) => ended = e,
+            Err(e) => eprintln!("pages: what was typed while edits waited stays kept: {e}"),
+        }
+    });
+    ended
+}
+
 struct PagesService;
 
 impl commonty_app_device::hooks::Service for PagesService {
@@ -208,6 +242,10 @@ impl commonty_app_device::hooks::Service for PagesService {
     fn after_sync(&self, device: &Device) {
         let (Some(sitting), Ok(client)) = (device.this_sitting(), device.read_copy()) else { return };
         sync_pages(&sitting, &client);
+        let saves = folder(&device.storage_dir());
+        if wait_on(&|f| { sitting.memory(|d: &mut Docs| f(&mut d.0)); }, &client, &saves, client.now()) {
+            device.changed.lock().unwrap_or_else(|e| e.into_inner()).insert("pages");
+        }
     }
     // the member's own space changed (a feed signal): read at once when it was
     // a page of the open documents
@@ -231,6 +269,8 @@ pub mod prelude {
 
 #[cfg(all(test, unix))]
 mod e2e_hold;
+#[cfg(all(test, unix))]
+mod e2e_kept;
 #[cfg(test)]
 mod e2e_open_page;
 
@@ -246,7 +286,7 @@ mod tests {
         BoxRec { place: i as u64 + 1, path: format!("mem:{}", i + 1), region: format!("r{i}"), home: format!("h{i}"), name: format!("b{i}") }
     }
 
-    fn attach(c: &mut Client, bs: &[Arc<MemStore>]) {
+    pub(crate) fn attach(c: &mut Client, bs: &[Arc<MemStore>]) {
         for (i, b) in bs.iter().enumerate() {
             let r = rec(i);
             c.attach(r.place, &r.region, &r.home, &r.name, b.clone());
@@ -258,11 +298,11 @@ mod tests {
         two_devices_on(dir, &boxes())
     }
 
-    fn boxes() -> Vec<Arc<MemStore>> {
+    pub(crate) fn boxes() -> Vec<Arc<MemStore>> {
         (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect()
     }
 
-    fn two_devices_on(dir: &std::path::Path, bs: &[Arc<MemStore>]) -> (Client, Client) {
+    pub(crate) fn two_devices_on(dir: &std::path::Path, bs: &[Arc<MemStore>]) -> (Client, Client) {
         let (mut a, _) = Client::init(&dir.join("laptop"), "laptop").unwrap();
         a.clock = Some(1_000_000);
         attach(&mut a, bs);

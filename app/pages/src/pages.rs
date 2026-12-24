@@ -43,6 +43,8 @@ pub struct Pages {
     last: Option<String>,
     // documents changed since they were last journaled
     touched: Vec<DocId>,
+    // how far the documents have what was typed while edits waited (pages_typed.rs)
+    pub(crate) typed_to: u64,
     sync: Syncing,
 }
 
@@ -120,7 +122,7 @@ struct View {
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
         Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
-            prefs: Prefs::default(), last: None, touched: vec![], sync: Syncing::default() }
+            prefs: Prefs::default(), last: None, touched: vec![], typed_to: 0, sync: Syncing::default() }
     }
 
     /// The spaces the person is in, as (id, title); each has a section
@@ -870,7 +872,7 @@ mod comments;
 #[path = "pages_sync.rs"]
 mod sync_;
 pub use sync_::{Chain, Objects};
-pub(crate) use sync_::{JOURNAL, STATE};
+pub(crate) use sync_::{signed_now, JOURNAL, STATE};
 use sync_::Syncing;
 
 /// The block kinds the window draws
@@ -1018,6 +1020,7 @@ pub(crate) mod tests {
         // no box to be had: what is saved waits here
         fail_puts: bool,
         disk_full: bool,
+        locked: bool,
         // core's saves: what storage has not, when each was begun and last typed on (ms)
         saves: Rc<RefCell<BTreeMap<String, Saved>>>,
         now: u64,
@@ -1046,6 +1049,7 @@ pub(crate) mod tests {
         fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.saves.borrow().get(path).map(|s| s.0.clone()).or(self.w.files.borrow().get(path).cloned()).ok_or("none".into()) }
         fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
             if self.disk_full { return Err("this device's disk is full".into()); }
+            signed_now(bytes)?;
             self.saves.borrow_mut().insert(path.into(), (bytes.to_vec(), self.now, self.now));
             self.give(&[path.into()]);
             Ok(())
@@ -1069,7 +1073,7 @@ pub(crate) mod tests {
             paths.into_iter().filter(|p| self.saves.borrow().contains_key(p)).collect()
         }
         fn delete(&mut self, path: &str) -> Result<(), String> { self.w.files.borrow_mut().remove(path); Ok(()) }
-        fn sign(&self, m: &[u8]) -> [u8; 64] { ed25519_dalek::Signer::sign(&self.key, m).to_bytes() }
+        fn sign(&self, m: &[u8]) -> [u8; 64] { if self.locked { [0; 64] } else { ed25519_dalek::Signer::sign(&self.key, m).to_bytes() } }
         fn device(&self) -> DeviceKey { self.key.verifying_key().to_bytes() }
         fn chain(&self) -> Chain { Chain { start: 0, links: self.links.clone() } }
         fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.borrow_mut().insert(name.into(), bytes.to_vec()); Ok(()) }
@@ -1079,7 +1083,7 @@ pub(crate) mod tests {
     fn key(n: u8) -> ed25519_dalek::SigningKey { ed25519_dalek::SigningKey::from_bytes(&[n; 32]) }
     pub(crate) fn public(n: u8) -> DeviceKey { key(n).verifying_key().to_bytes() }
     pub(crate) fn mem(w: &World, n: u8, links: Vec<Vec<DeviceKey>>) -> Mem {
-        Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk_full: false, saves: Default::default(), now: 0, disk: Default::default(), at_put: Default::default() }
+        Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk_full: false, locked: false, saves: Default::default(), now: 0, disk: Default::default(), at_put: Default::default() }
     }
 
     fn two() -> (Mem, Mem, Shared) {
@@ -2218,7 +2222,7 @@ pub(crate) mod tests {
     }
 
     // the highest names there are, put there by another device: an edit goes
-    // out under a name the others read, or not at all, and that is said
+    // out under a name the others read, whether those can be read or not
     #[test]
     fn the_highest_name_does_not_use_up_the_numbers() {
         for top in [9_999_999_999_999_999u64, 9_999_999_999_999_998] {
@@ -2237,18 +2241,12 @@ pub(crate) mod tests {
                 types(&mut a, &mut h, &page, &block, "four").unwrap();
                 types(&mut a, &mut h, &page, &block, "five").unwrap();
                 assert!(files.borrow().keys().all(|k| k.rsplit('/').next().unwrap().len() == 16), "{top} {start} {hidden}");
-                if hidden {
-                    assert!(a.problems().iter().any(|p| p.contains("is not sent")), "{:?}", a.problems());
-                    if top == 9_999_999_999_999_999 {
-                        h.hidden = None;
-                        a.pull(&h).unwrap();
-                        a.push(&mut h).unwrap();
-                        read("five");
-                    }
-                } else {
-                    assert!(files.borrow().contains_key(&name(5)));
-                    read("five");
-                }
+                assert!(files.borrow().contains_key(&name(5)));
+                read("five");
+                h.hidden = None;
+                a.pull(&h).unwrap();
+                a.push(&mut h).unwrap();
+                read("five");
             }
         }
     }
@@ -2342,6 +2340,153 @@ pub(crate) mod tests {
             b.pull(&mb).unwrap();
             assert_eq!(texts(&mut b, &page), "sent, then typed", "locked {locked}: {:?}", b.problems());
         }
+    }
+
+    // Locked while an edit or a snapshot is on its way: the key signs no more.
+    // Neither is told as saved nor given to core, what was there stays as it
+    // was, and the edit goes out after the unlock
+    #[test]
+    fn nothing_without_a_signature_is_saved() {
+        let (mut ma, mb, files) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, block) = first(&mut a);
+        ma.fail_puts = true;
+        types(&mut a, &mut ma, &page, &block, "told").unwrap();
+        let saves = ma.saves.borrow().clone();
+        a.sync.snapshot_due.insert(unhex(&page).unwrap());
+        ma.locked = true;
+        edit(&mut a, &page, json!([{ "do": "set_text", "block": block, "text": "in the middle" }]));
+        assert_eq!(a.after_edit(&mut ma).unwrap_err(), "locked");
+        assert_eq!(a.push(&mut ma).unwrap_err(), "locked");
+        assert_eq!(*ma.saves.borrow(), saves);
+        // the snapshot alone, with no edit to refuse first
+        ma.locked = false;
+        types(&mut a, &mut ma, &page, &block, "in the middle").unwrap();
+        let saves = ma.saves.borrow().clone();
+        a.sync.snapshot_due.insert(unhex(&page).unwrap());
+        ma.locked = true;
+        assert_eq!(a.push(&mut ma).unwrap_err(), "locked");
+        assert_eq!(*ma.saves.borrow(), saves);
+        (ma.locked, ma.fail_puts) = (false, false);
+        let mut a = Pages::new(ma.device());
+        a.restore(&ma).unwrap();
+        a.pull(&ma).unwrap();
+        a.sync.snapshot_due.insert(unhex(&page).unwrap());
+        a.push(&mut ma).unwrap();
+        assert!(files.borrow().keys().any(|k| k.contains("/s/")));
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        assert!(b.problems().is_empty(), "{:?}", b.problems());
+        assert_eq!(texts(&mut b, &page), "in the middle");
+    }
+
+    // damaged names of this device's own, with nothing behind them that can be
+    // read: one further on than it can have written stops nothing at all, one
+    // within reach is waited for and then given up. The numbers go on after it
+    #[test]
+    fn a_damaged_name_does_not_stop_editing() {
+        use crate::pages::sync_::{AHEAD, LAST};
+        for (n, waits) in [(3, true), (2 + AHEAD, true), (3 + AHEAD, false), (5_000_000_000, false), (LAST - 1, false), (LAST, false)] {
+            for (kept, what) in [(true, "u"), (false, "u"), (false, "s")] {
+                let (mut ma, mb, files) = two();
+                let mut a = Pages::new(ma.device());
+                let (page, block) = first(&mut a);
+                for t in ["one", "one two"] { types(&mut a, &mut ma, &page, &block, t).unwrap(); a.push(&mut ma).unwrap(); }
+                let real = files.borrow().keys().rfind(|k| k.contains(&format!("{page}/u/"))).unwrap().clone();
+                assert!(real.ends_with("/0000000000000002"), "{real}");
+                // a snapshot's numbers begin at none
+                let n = if what == "s" { n - 2 } else { n };
+                let bad = format!("{}{n:016}", &real[..real.len() - 16]).replace("/u/", &format!("/{what}/"));
+                files.borrow_mut().insert(bad.clone(), b"damaged".to_vec());
+                if !kept { ma.disk.borrow_mut().clear(); }
+                let mut h = Hide { m: &mut ma, hidden: Some(bad.clone()), lies: false, no_room: false };
+                let mut a = Pages::new(h.device());
+                if !a.restore(&h).unwrap() { a.read_own_first(None); }
+                a.pull(&h).unwrap();
+                if !a.behind() && a.own_missing(&h) { a.read_own_first(None); }
+                assert_eq!(!a.caught_up(&h), waits, "{n} {what}, kept {kept}");
+                if waits { assert!(a.give_up(&h), "{n} {what}, kept {kept}"); }
+                types(&mut a, &mut h, &page, &block, "one two three").unwrap();
+                a.push(&mut h).unwrap();
+                // a restart waits for it no more
+                let mut a = Pages::new(h.device());
+                a.restore(&h).unwrap();
+                a.pull(&h).unwrap();
+                assert!(!a.own_missing(&h), "{n} {what}, kept {kept}");
+                let next = if waits && what == "u" { n + 1 } else { 3 };
+                assert!(files.borrow().contains_key(&format!("{}{next:016}", &real[..real.len() - 16])), "{n} {what}: {:?}", files.borrow().keys());
+                files.borrow_mut().remove(&bad);
+                let mut b = Pages::new(mb.device());
+                b.pull(&mb).unwrap();
+                assert_eq!(texts(&mut b, &page), "one two three", "{n} {what}, kept {kept}: {:?}", b.problems());
+            }
+        }
+    }
+
+    // core's saves are lost with a snapshot that storage had not taken, and
+    // the copy here says it was written: it is written again, once
+    #[test]
+    fn a_snapshot_lost_with_cores_saves_is_written_again() {
+        for lost in [true, false] {
+            let (mut ma, _, files) = two();
+            let mut a = Pages::new(ma.device());
+            let (page, block) = first(&mut a);
+            types(&mut a, &mut ma, &page, &block, "one").unwrap();
+            a.push(&mut ma).unwrap();
+            a.sync.snapshot_due.insert(unhex(&page).unwrap());
+            ma.fail_puts = true;
+            a.push(&mut ma).unwrap();
+            assert!(ma.saves.borrow().keys().any(|k| k.contains("/s/")));
+            if lost { ma.saves.borrow_mut().clear(); }
+            ma.fail_puts = false;
+            let mut a = Pages::new(ma.device());
+            a.restore(&ma).unwrap();
+            for _ in 0..3 { a.pull(&ma).unwrap(); a.push(&mut ma).unwrap(); }
+            let snaps: Vec<_> = files.borrow().keys().filter(|k| k.contains("/s/")).cloned().collect();
+            assert_eq!(snaps.len(), 1, "lost {lost}: {snaps:?}");
+            let bytes = files.borrow()[&snaps[0]].clone();
+            let mut whole = Doc::new(unhex(&page).unwrap(), &public(9)).unwrap();
+            whole.import(update::unpack(&bytes).unwrap().1).unwrap();
+            assert_eq!(plain(&whole.blocks()[0]), "one");
+        }
+    }
+
+    // A snapshot is taken while this device's newest object still grows. What
+    // the snapshot covers goes after thirty days, that object never: what it
+    // grew by later is in no snapshot, and a device that lost what it kept
+    // counts on from it
+    #[test]
+    fn clean_up_leaves_the_newest_object() {
+        let (mut ma, mb, files) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, block) = first(&mut a);
+        for t in ["one", "one two"] { types(&mut a, &mut ma, &page, &block, t).unwrap(); a.push(&mut ma).unwrap(); }
+        ma.fail_puts = true;
+        types(&mut a, &mut ma, &page, &block, "one two three").unwrap();
+        a.sync.snapshot_due.insert(unhex(&page).unwrap());
+        a.push(&mut ma).unwrap();
+        // the same object, after the snapshot
+        ma.now += 500;
+        types(&mut a, &mut ma, &page, &block, "one two three four").unwrap();
+        ma.fail_puts = false;
+        a.push(&mut ma).unwrap();
+        ma.w.clock.set(31 * 24 * 3600);
+        a.push(&mut ma).unwrap();
+        let left: Vec<String> = files.borrow().keys().filter(|k| k.contains(&format!("{page}/u/"))).cloned().collect();
+        assert!(left.len() == 1 && left[0].ends_with("/0000000000000003"), "{left:?}");
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        assert_eq!(texts(&mut b, &page), "one two three four", "{:?}", b.problems());
+        ma.disk.borrow_mut().clear();
+        let mut a = Pages::new(ma.device());
+        a.read_own_first(None);
+        a.pull(&ma).unwrap();
+        assert!(a.caught_up(&ma));
+        types(&mut a, &mut ma, &page, &block, "one two three four five").unwrap();
+        a.push(&mut ma).unwrap();
+        assert!(files.borrow().keys().any(|k| k.contains(&format!("{page}/u/")) && k.ends_with("/0000000000000004")));
+        b.pull(&mb).unwrap();
+        assert_eq!(texts(&mut b, &page), "one two three four five", "{:?}", b.problems());
     }
 
     // an object core has sent grows no more: what is typed next goes into the

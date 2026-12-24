@@ -97,7 +97,8 @@ pub trait Objects {
     fn delete(&mut self, _path: &str) -> Result<(), String> {
         Err("not supported".into())
     }
-    /// this device's signature, made where its key is kept
+    /// this device's signature, made where its key is kept; all zeros once
+    /// it is locked: what would carry that is not written
     fn sign(&self, message: &[u8]) -> [u8; 64];
     fn device(&self) -> DeviceKey;
     /// the account's device lists, link by link
@@ -165,7 +166,22 @@ pub(super) fn parse_path(path: &str) -> Option<(DocId, Put, DeviceKey, u64)> {
 }
 
 // the last number a name has room for
-const LAST: u64 = 9_999_999_999_999_999;
+pub(super) const LAST: u64 = 9_999_999_999_999_999;
+
+// How far ahead of what this device has of its own a name can be one it wrote:
+// an object of a document begins two seconds after the one before it at the
+// soonest, so this many are most of a year without a pause. A name further on
+// is damaged or senseless: no number follows it and no edit waits for it
+pub(super) const AHEAD: u64 = 1 << 24;
+
+const LOCKED: &str = "locked";
+const NO_SIGNATURE: [u8; 64] = [0; 64];
+
+/// An object sealed after the lock, whose key signs no more: never written,
+/// as no device would take it and what it covers would go
+pub fn signed_now(bytes: &[u8]) -> Result<(), String> {
+    if update::unpack(bytes).is_ok_and(|(s, _)| s.sig == NO_SIGNATURE) { Err(LOCKED.into()) } else { Ok(()) }
+}
 
 fn not_kept(e: impl std::fmt::Display) -> String {
     format!("its disk does not take it ({e}). Free some space before you lock or close the app: until then what you typed is only in this window")
@@ -293,6 +309,13 @@ struct Saved {
     // the kind of state this is: 0 before the first pull took a restored list for one read from storage
     #[serde(default)]
     repair: u8,
+    // written only once something was typed while edits waited
+    #[serde(default, skip_serializing_if = "is_none_yet")]
+    typed_to: u64,
+}
+
+fn is_none_yet(n: &u64) -> bool {
+    *n == 0
 }
 
 fn b64(b: &[u8]) -> String {
@@ -437,7 +460,7 @@ impl Pages {
         let signed = update::seal_with(id, self.kind_of(&id), seq, o.chain().position(), &body, me, &|m| o.sign(m));
         let (path, packed) = (object_path(&id, &me, seq), update::pack(&signed, &body));
         let bytes = packed.len() as u64;
-        let told = o.grow(&path, packed, stamp);
+        let told = if signed.sig == NO_SIGNATURE { Err(NotSaved::Refused(LOCKED.into())) } else { o.grow(&path, packed, stamp) };
         Some(Saving { id, path, seq, from, to, bytes, more, told })
     }
 
@@ -471,7 +494,7 @@ impl Pages {
                 Err(e) => {
                     self.sync.numbered = false;
                     self.sync.unsaved.push(s.id);
-                    failed = Err(not_kept(e));
+                    failed = Err(if e == NotSaved::Refused(LOCKED.into()) { LOCKED.into() } else { not_kept(e) });
                     continue;
                 }
             }
@@ -593,6 +616,12 @@ impl Pages {
         self.sync.said = said;
     }
 
+    /// Told once, with the next drawing of the list
+    pub fn say(&mut self, what: &str) {
+        let before = self.sync.said.take().map_or(String::new(), |s| s + "\n");
+        self.sync.said = Some(before + what);
+    }
+
     /// Whether edits wait for `read_own_first`
     pub fn behind(&self) -> bool {
         self.sync.behind
@@ -601,9 +630,43 @@ impl Pages {
     /// Asked of the storage itself, which lists every object: whether all of
     /// this device's own are read
     pub fn caught_up(&mut self, o: &dyn Objects) -> bool {
-        let me = o.device();
-        self.sync.behind = self.sync.behind && o.list(ROOT).iter().any(|p| !self.sync.seen.contains(p) && !self.sync.foreign.contains(p) && parse_path(p).is_some_and(|f| f.2 == me));
+        self.sync.behind = self.sync.behind && !self.own_unread(&o.list(ROOT)).is_empty();
         !self.sync.behind
+    }
+
+    /// The end of that wait, after a pull that could not read them: this
+    /// device's own objects that cannot be had count as read, and are never
+    /// read later, as edits may carry their numbers from here on. Not one that
+    /// was read and waits for another device's change. Whether edits go on
+    pub fn give_up(&mut self, o: &dyn Objects) -> bool {
+        for ((id, update), names) in self.own_unread(&o.list(ROOT)) {
+            for (seq, path) in names {
+                if self.sync.waits.contains_key(&path) { continue; }
+                let last = if update { self.sync.own_seq.entry(id) } else { self.sync.snap_seq.entry(id) }.or_insert(0);
+                *last = (*last).max(seq);
+                self.done_with(&path, if update { Put::Update } else { Put::Snapshot });
+            }
+        }
+        self.caught_up(o)
+    }
+
+    // This device's own names in the list that are not read, by document and
+    // whether they are updates, in order. None that is too far on (`AHEAD`),
+    // and none it did not sign
+    fn own_unread(&self, all: &[String]) -> HashMap<(DocId, bool), Vec<(u64, String)>> {
+        let mut mine: HashMap<(DocId, bool), Vec<(u64, String)>> = HashMap::new();
+        for path in all {
+            if self.sync.seen.contains(path) || self.sync.foreign.contains(path) { continue; }
+            if let Some((id, what, _, seq)) = parse_path(path).filter(|f| f.2 == self.device) { mine.entry((id, what == Put::Update)).or_default().push((seq, path.clone())); }
+        }
+        for ((id, update), names) in &mut mine {
+            names.sort();
+            let mut last = if *update { self.sync.own_seq.get(id) } else { self.sync.snap_seq.get(id) }.copied().unwrap_or(0);
+            let far = names.iter().position(|(seq, _)| { let far = *seq > last.saturating_add(AHEAD); last = last.max(*seq); far });
+            names.truncate(far.unwrap_or(names.len()));
+        }
+        mine.retain(|_, names| !names.is_empty());
+        mine
     }
 
     // what a pull asks for, in its order
@@ -633,15 +696,19 @@ impl Pages {
     // the object can be read now or not: the others read each name once. A
     // name with something in it that this device did not sign does not count
     fn number_on(&mut self, o: &dyn Objects) {
-        let me = o.device();
-        let mut mine: HashMap<(DocId, bool), Vec<(u64, String)>> = HashMap::new();
-        for path in o.list(ROOT) {
-            if self.sync.seen.contains(&path) || self.sync.foreign.contains(&path) { continue; }
-            if let Some((id, what, _, seq)) = parse_path(&path).filter(|f| f.2 == me) { mine.entry((id, what == Put::Update)).or_default().push((seq, path)); }
+        let (me, all) = (o.device(), o.list(ROOT));
+        // a snapshot noted as written that is in neither storage nor core's
+        // saves was lost with those: it is written again
+        if !all.is_empty() {
+            let there: HashSet<&String> = all.iter().collect();
+            let gone: Vec<DocId> = self.sync.snap_seq.iter().filter(|(id, n)| { let p = snapshot_path(id, &me, **n); self.sync.seen.contains(&p) && !there.contains(&p) }).map(|(id, _)| *id).collect();
+            for id in gone {
+                self.sync.seen.remove(&snapshot_path(&id, &me, self.sync.snap_seq[&id]));
+                self.sync.snapshot_due.insert(id);
+            }
         }
         self.sync.named.clear();
-        for (of, mut names) in mine {
-            names.sort();
+        for (of, mut names) in self.own_unread(&all) {
             while let Some((seq, path)) = names.pop() {
                 match o.get(&path) {
                     Ok(b) if not_signed(&b, &of.0, &me, seq) => { self.sync.foreign.insert(path); continue }
@@ -675,9 +742,8 @@ impl Pages {
     /// than what was kept here, with edits that are not here at all. An edit
     /// made now would carry the number of one of those (`read_own_first`)
     pub fn own_missing(&self, o: &dyn Objects) -> bool {
-        let me = o.device();
-        o.list(ROOT).iter().filter(|p| !self.sync.seen.contains(*p) && !self.sync.foreign.contains(*p)).filter_map(|p| parse_path(p))
-            .any(|(id, what, dev, seq)| what == Put::Update && dev == me && seq > self.sync.kept_seq.get(&id).copied().unwrap_or(0) && !self.unread_edits(&id))
+        self.own_unread(&o.list(ROOT)).iter()
+            .any(|((id, update), names)| *update && names.iter().any(|(seq, _)| *seq > self.sync.kept_seq.get(id).copied().unwrap_or(0)) && !self.unread_edits(id))
     }
 
     // the number for this device's next object of a document, None when there is none
@@ -735,6 +801,8 @@ impl Pages {
                         self.sync.seen.remove(&path);
                         if what == Put::Snapshot { self.sync.missed.insert(path.clone()); }
                         self.problem(format!("could not read {} ({}): {e}", short(&path), what_is(what)));
+                        // too far on to be its own (`AHEAD`), and for good: the numbers may come near it
+                        if dev == me && !self.own_unread(&o.list(ROOT)).values().flatten().any(|n| n.1 == path) { self.sync.seen.insert(path); }
                         continue;
                     }
                 };
@@ -897,6 +965,7 @@ impl Pages {
         s.last = self.last.clone();
         s.refused = self.sync.refused;
         s.repair = 2;
+        s.typed_to = self.typed_to;
         Ok(s)
     }
 
@@ -937,6 +1006,7 @@ impl Pages {
             for (i, d, c) in &s.snapped_to { if let Some(d) = unhex32(d) { self.sync.snapped_to.insert((id(i)?, d), *c); } }
             self.prefs = Prefs { resume: s.resume, shortcuts: s.shortcuts };
             self.last = s.last;
+            self.typed_to = s.typed_to;
             self.sync.refused = s.refused;
             // A state written before the first pull stopped guessing may say that edits were sent
             // which never left this device (the page list, read back from the disk, taken for one
