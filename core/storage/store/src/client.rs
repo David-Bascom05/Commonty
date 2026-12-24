@@ -3809,10 +3809,9 @@ impl Client {
             return;
         }
         self.changed_in.insert(folder);
-        if let Some(p) = parent.filter(|p| self.coming.still_newest.contains(p)) {
-            let coming = Arc::make_mut(&mut self.coming);
-            coming.still_newest.remove(&p);
-            coming.unread.insert(p);
+        // made on a version on its way, or on the last one readable before it
+        if parent.is_some_and(|p| self.coming.still_newest.contains(&p) || self.coming.unread.contains(&p)) {
+            self.find_coming();
         }
     }
 
@@ -5669,11 +5668,16 @@ impl Client {
                 }
                 let Ok(sealed) = s.get(name) else { continue };
                 let Some(c) = self.open_catalog(name, &sealed) else { continue };
-                // a mark counts only for the catalog it names
-                if let Some(m) = mark.filter(|m| *m == change_key_of(&c)) {
+                // moving a chunk or marking a bundle is a save of the catalog
+                // that numbers no version
+                let old = theirs.get(&c.device);
+                let newer = old.is_none_or(|old| (old.seq, old.snapshot) < (c.seq, c.snapshot));
+                // a mark counts only for the catalog it names, and only when
+                // that is the one taken in, from this box or another
+                if let Some(m) = mark.filter(|m| *m == change_key_of(&c) && (newer || old.is_some_and(|old| *m == change_key_of(old)))) {
                     self.taken.insert(c.device, m.to_string());
                 }
-                if theirs.get(&c.device).is_none_or(|old| old.seq < c.seq) {
+                if newer {
                     theirs.insert(c.device, c);
                 }
             }
@@ -5928,6 +5932,17 @@ impl Client {
     // this device's catalog, sealed, on every reachable box, told or not;
     // how many took it
     pub fn publish(&self) -> Result<usize, Error> {
+        Ok(self.publish_where()?.len())
+    }
+
+    // The same; whether every box of the account took it, one its pieces are
+    // moved off aside
+    fn publish_to_all(&self) -> Result<bool, Error> {
+        let took = self.publish_where()?;
+        Ok(self.cat.boxes.iter().map(|b| b.place).filter(|p| !self.drained.contains_key(p)).all(|p| took.contains(&p)))
+    }
+
+    fn publish_where(&self) -> Result<Vec<u64>, Error> {
         if self.copy {
             return Err(Error::Refused("a read copy tells the boxes nothing".into()));
         }
@@ -5939,9 +5954,10 @@ impl Client {
         )?;
         Ok(self
             .stores
-            .values()
-            .filter(|s| s.put(&name, &sealed).is_ok())
-            .count())
+            .iter()
+            .filter(|(_, s)| s.put(&name, &sealed).is_ok())
+            .map(|(p, _)| *p)
+            .collect())
     }
 
     // Cleanup
@@ -6041,6 +6057,7 @@ impl Client {
             .filter(|b| b.state == BundleState::Stored)
             .cloned()
             .collect();
+        let mut unused = Vec::new();
         for b in stored {
             match self.fate_of(&b, &live).0 {
                 BundleFate::Delete if self.stored_elsewhere(&b, &live) => {
@@ -6050,15 +6067,7 @@ impl Client {
                     }
                     seen.insert(me);
                     if devices.is_subset(seen) {
-                        for st in [&b.stripe, &b.old].into_iter().flatten() {
-                            self.drop_stripe(&self.freshest_stripe(st));
-                        }
-                        self.cat.bundles.remove(&b.id);
-                        self.cat.condemned.remove(&b.id);
-                        self.cat.gone.insert(b.id, ());
-                        self.cat.chunks.retain(|_, l| l.bundle != b.id);
-                        let _ = self.dir.remove(self.cache_path(&b.id));
-                        report.deleted += 1;
+                        unused.push(b);
                     } else {
                         report.waiting_for_devices += 1;
                     }
@@ -6066,6 +6075,26 @@ impl Client {
                 BundleFate::Repack => report.worth_repacking += 1,
                 BundleFate::Keep | BundleFate::Delete => {}
             }
+        }
+        // The catalog that needs none of them is on this disk and on every
+        // box before anything goes: a crash here, or a device that has only
+        // some of the boxes to go by, never looks for a file where it was
+        if !unused.is_empty() {
+            self.save()?;
+            if !self.publish_to_all()? {
+                return Err(Error::Refused("not every box took this device's catalog: nothing was deleted".into()));
+            }
+        }
+        for b in unused {
+            for st in [&b.stripe, &b.old].into_iter().flatten() {
+                self.drop_stripe(&self.freshest_stripe(st));
+            }
+            self.cat.bundles.remove(&b.id);
+            self.cat.condemned.remove(&b.id);
+            self.cat.gone.insert(b.id, ());
+            self.cat.chunks.retain(|_, l| l.bundle != b.id);
+            let _ = self.dir.remove(self.cache_path(&b.id));
+            report.deleted += 1;
         }
         report.strays = self.clean_strays();
         self.save()?;
