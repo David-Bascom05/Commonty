@@ -110,8 +110,7 @@
 .mv-player { position: fixed; inset: 0; z-index: 60; background: #000; color: #fff; display: flex; align-items: center; justify-content: center; outline: none; }
 .mv-video { width: 100%; height: 100%; object-fit: contain; background: #000; }
 .mv-held { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
-.mv-p-top { position: absolute; left: 0; right: 0; top: 0; padding: 20px 28px; display: flex; justify-content: space-between; align-items: flex-start; background: linear-gradient(rgba(0, 0, 0, .65), transparent); }
-.mv-p-top span { color: #AEB9C6; font-size: 14px; }
+.mv-p-top { position: absolute; left: 0; right: 0; top: 0; padding: 20px 28px; display: flex; justify-content: flex-end; align-items: flex-start; background: linear-gradient(rgba(0, 0, 0, .65), transparent); }
 .mv-p-top, .mv-controls, .mv-center { transition: opacity .25s ease; }
 .mv-player.idle { cursor: none; }
 .mv-player.idle .mv-p-top, .mv-player.idle .mv-controls { opacity: 0; pointer-events: none; }

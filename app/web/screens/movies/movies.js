@@ -664,10 +664,9 @@ function play(t, v, resume, convert = false, burn = null) {
       time, el("span", { className: "grow" }),
       subsBtn, castBtn, el("span", { className: "mv-sound" }, muteBtn, volume),
       btn({ className: "mv-ic", ariaLabel: "Whole screen", onclick: full }, icon("full"))));
-  const overlay = el("div", { className: "mv-player", role: "dialog", ariaLabel: "Player", tabIndex: -1 },
+  const overlay = el("div", { className: "mv-player", role: "dialog", ariaLabel: t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name, tabIndex: -1 },
     video, subsLine,
     el("div", { className: "mv-p-top" },
-      el("div", {}, el("b", { text: t.kind === "show" ? `${t.name} · ${epLabel(v)}` : t.name }), el("br"), el("span", { text: v.name || "" })),
       btn({ className: "mv-btn ghost", text: "Close", onclick: () => stopPlaying() })),
     el("div", { className: "mv-center" }, bigPlay), note, controls);
   overlay.dataset.subs = lib?.subtitles?.size || "medium";
