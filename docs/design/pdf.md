@@ -41,3 +41,42 @@ Courier, and **Tinos** for Times (Regular, Bold, Italic, Bold Italic; SIL Open F
 `core/pdf/fonts/README.md` says where each file comes from, how it was cut, and holds the hashes. Symbol and
 ZapfDingbats draw nothing, and leave a visible place, until a font for them is chosen. No other font is added
 without asking.
+
+## Where the viewer lives, and its door
+
+Apps share viewers without depending on one another. A viewer that more than one app shows (the PDF viewer
+first: Files, Pages, Mail, later the editor) is not in any app. It is in a shared place below the apps and
+above core: `app/shared/<name>/` (Rust) and `app/web/shared/<name>/` (page code); no new top-level folder.
+The direction is app -> shared -> core and never back. A shared viewer uses the kit and core's public tools
+only, knows no app and not the device, and is handed what it shows and what it may do. `.github/layers.py`
+refuses a shared crate that uses an app or the device, and an app that uses another app;
+`.github/tests/test_web_layers.py` refuses the same in the page code (an app importing another app's screen,
+shared code importing anything but the kit, vendored libraries and itself).
+
+The library (`core/pdf`) is core: it reads, draws and writes PDFs and has no screen. The viewer (`app/shared/pdf`
+and `app/web/shared/pdf`) is the thing with a screen. The door is small:
+
+**In Rust** (`commonty-shared-pdf`), what an app does:
+- `Sessions::open(bytes, &Cancel) -> Result<u64, Failure>`: the app got the bytes its own way (Files from
+  storage, Mail from an attachment, Pages from an embed) and decides what may be opened. The id it gets back is what
+  it gives its window code. `Failure` says why a file cannot be shown (not a PDF, locked, past a limit, too many
+  open), and the app then shows its file card.
+- `Sessions::close(id)` and `close_all()` (a lock).
+- `Sessions::handle(&action)`: the one JSON action from the window, behind the shell's `pdf` command:
+  `{ do: "info" | "close", session }`, later `tile`, `text`, `search`. The shell registers the command and the `pdf:`
+  scheme for tiles; it holds the `Sessions`.
+
+**In the page** (`app/web/shared/pdf/pdf.js`):
+
+    mountPdf(host, { session, call, title, actions, onClose }) -> { close() }
+
+- `session`: the id from `Sessions::open`.
+- `call(action)`: the app's way to the shell's `pdf` command, `(a) => invoke("pdf", { action: a })`; the viewer adds `session`.
+- `title`: the file's name (the file's own title when none).
+- `actions`: `[{ label, onclick }]`, buttons in the bar for what the person may do with this file here (save a
+  copy, put it in a page, download): the app's, not the viewer's.
+- `onClose`: called when the person closes the viewer.
+- It imports `../../kit/dom.js` and nothing else; CSS under `.pdfv`.
+
+Whoever builds on it (the editor included) adds actions to `Sessions::handle` and options to `mountPdf`, and keeps
+this page true.

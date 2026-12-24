@@ -65,6 +65,7 @@ members = [
 
     "core/pages/core",
     "core/pdf",
+    "app/shared/pdf",
     "core/pages/engine",
     "core/games/core",
     "core/games/box",

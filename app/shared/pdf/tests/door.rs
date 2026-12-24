@@ -1,0 +1,59 @@
+use commonty_pdf::Cancel;
+use commonty_shared_pdf::{Failure, Sessions, MAX_OPEN};
+use serde_json::json;
+
+fn file() -> Vec<u8> {
+    let content = "BT /F1 12 Tf 72 700 Td (Hello) Tj ET";
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Rotate 90 /Contents 4 0 R >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offs = vec![];
+    for (i, o) in objs.iter().enumerate() {
+        offs.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let x = out.len();
+    out.extend_from_slice(b"xref\n0 5\n0000000000 65535 f \n");
+    for o in offs {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n").as_bytes());
+    out
+}
+
+#[test]
+fn an_app_opens_with_bytes_and_the_window_asks_for_the_info() {
+    let s = Sessions::new();
+    let id = s.open(file(), &Cancel::new()).unwrap();
+    let r = s.handle(&json!({ "do": "info", "session": id })).unwrap();
+    // 300x400 turned 90 degrees
+    assert_eq!(r["pages"], json!([{ "w": 400.0, "h": 300.0 }]));
+    s.handle(&json!({ "do": "close", "session": id })).unwrap();
+    assert!(s.handle(&json!({ "do": "info", "session": id })).is_err());
+}
+
+#[test]
+fn what_cannot_be_shown_says_why_and_never_panics() {
+    let s = Sessions::new();
+    assert_eq!(s.open(b"not a pdf".to_vec(), &Cancel::new()).err(), Some(Failure::NotPdf));
+    let c = Cancel::new();
+    c.stop();
+    assert_eq!(s.open(file(), &c).err(), Some(Failure::Stopped));
+    assert!(s.handle(&json!({ "do": "nope", "session": 1 })).is_err());
+    assert!(s.handle(&json!({ "do": "info" })).is_err());
+}
+
+#[test]
+fn the_window_holds_a_few_and_a_lock_drops_them() {
+    let s = Sessions::new();
+    for _ in 0..MAX_OPEN {
+        s.open(file(), &Cancel::new()).unwrap();
+    }
+    assert_eq!(s.open(file(), &Cancel::new()).err(), Some(Failure::TooMany));
+    s.close_all();
+    assert!(s.open(file(), &Cancel::new()).is_ok());
+}

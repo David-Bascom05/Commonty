@@ -7,6 +7,7 @@ crate: pub mod fonts
 crate: pub mod lexer
 crate: pub mod limits
 crate: pub mod object
+crate: pub mod page
 crate: pub mod parse
 crate: pub mod xref
 crate: pub use cancel::Cancel
@@ -16,6 +17,7 @@ crate: pub use error::Result
 crate: pub use lexer::
 crate: pub use limits::Limits
 crate: pub use object::
+crate: pub use page::
 crate: pub use parse::
 crate: pub use xref::
 crate::cancel: #[derive(Clone, Debug, Default)] pub struct Cancel(Arc<AtomicBool>)
@@ -169,6 +171,19 @@ crate::object: impl Span :: pub fn new(start: usize, end: usize) -> Span
 crate::object: impl Span :: pub fn of<'a>(&self, data: &'a[u8]) -> Option<&'a[u8]>
 crate::object: impl Span :: pub fn range(&self) -> Range<usize>
 crate::object: pub type Dict = BTreeMap<Name, Object>
+crate::page: #[derive(Clone, Debug)] pub struct Page
+crate::page: #[derive(Clone, Debug)] pub struct Page :: pub crop_box: [f64; 4]
+crate::page: #[derive(Clone, Debug)] pub struct Page :: pub dict: Dict
+crate::page: #[derive(Clone, Debug)] pub struct Page :: pub id: ObjId
+crate::page: #[derive(Clone, Debug)] pub struct Page :: pub media_box: [f64; 4]
+crate::page: #[derive(Clone, Debug)] pub struct Page :: pub rotate: i32
+crate::page: impl Document
+crate::page: impl Document :: pub fn catalog(&self) -> Result<Arc<Object>>
+crate::page: impl Document :: pub fn pages(&self, cancel: &Cancel) -> Result<Vec<Page>>
+crate::page: impl Document :: pub fn title(&self) -> Option<String>
+crate::page: impl Page
+crate::page: impl Page :: pub fn size(&self) -> (f64, f64)
+crate::page: pub fn text_string(b: &[u8]) -> String
 crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect
 crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect :: pub id: ObjId
 crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect :: pub object: Object

@@ -893,6 +893,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-shared-pdf" = rec {
+      packageId = "commonty-shared-pdf";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-shared-pdf";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-storage" = rec {
       packageId = "commonty-storage";
       build = internal.buildRustCrateWithFeatures {
@@ -10312,6 +10322,24 @@ rec {
           {
             name = "x509-parser";
             packageId = "x509-parser";
+          }
+        ];
+
+      };
+      "commonty-shared-pdf" = rec {
+        crateName = "commonty-shared-pdf";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/shared/pdf; };
+        libName = "commonty_shared_pdf";
+        dependencies = [
+          {
+            name = "commonty-pdf";
+            packageId = "commonty-pdf";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
           }
         ];
 
