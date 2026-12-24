@@ -203,6 +203,10 @@ pub fn set_setting(
 
 /// Crash reports (docs/design/app.md, Crash reports): the next waiting, to
 /// show as it would go, and Send, Don't send or Always send
+/// What an error's text is without anything a person wrote (explain.rs)
+#[tauri::command(async)]
+pub fn explain(device: State<'_, Device>, text: String) -> Result<serde_json::Value, String> { device.in_one_sitting(|| Ok(crate::explain::answer(&text))) }
+
 #[tauri::command(async)]
 pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     crate::crash::command(&device, &action)
