@@ -19,7 +19,9 @@ crate: impl std::fmt::Display for Error
 crate: pub fn note_change(path: &std::path::Path)
 crate: pub mod account
 crate: pub mod adding
+crate: pub mod blobs
 crate: pub mod boxes
+crate: pub mod cache
 crate: pub mod catalog
 crate: pub mod cli
 crate: pub mod client
@@ -192,6 +194,17 @@ crate::adding: pub fn new_short_code() -> Result<String, Error>
 crate::adding: pub fn post_offer(code: &str, offer: &Offer, mailbox: &dyn PieceStore) -> Result<(), Error>
 crate::adding: pub fn read_offer(code: &str, mailbox: &dyn PieceStore) -> Result<Option<Offer>, Error>
 crate::adding: pub fn withdraw(code: &str, mailbox: &dyn PieceStore)
+crate::blobs: pub trait Blobs: Sync
+crate::blobs: pub trait Blobs: Sync :: fn age(&self) -> Option<i64>
+crate::blobs: pub trait Blobs: Sync :: fn delete(&self, name: &str) -> Result<(), String>
+crate::blobs: pub trait Blobs: Sync :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
+crate::blobs: pub trait Blobs: Sync :: fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String>
+crate::blobs: pub trait Blobs: Sync :: fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String>
+crate::blobs: pub trait Blobs: Sync :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::blobs: pub trait Blobs: Sync :: fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String>
+crate::blobs: pub trait Blobs: Sync :: fn put_source(&self, name: &str, r: &mut dyn std::io::Read, _len: u64) -> Result<(), String>
+crate::blobs: pub trait Blobs: Sync :: fn sources_done(&self) -> Result<(), String>
+crate::blobs: pub trait Blobs: Sync :: fn update(&self, name: &str, _join: crate::merged::Join, change: &mut crate::merged::Change) -> Result<Option<Vec<u8>>, String>
 crate::boxes: #[cfg(unix)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[cfg(windows)] pub fn disk_space(dir: &Path) -> io::Result<(u64, u64)>
 crate::boxes: #[derive(Debug)] pub struct Absent(pub String)
@@ -309,6 +322,47 @@ crate::boxes: pub trait PieceStore: Send + Sync :: fn retirement_proof(&self, _n
 crate::boxes: pub trait PieceStore: Send + Sync :: fn shared_challenge(&self, _namespace: &str) -> io::Result<[u8; 32]>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn space(&self) -> io::Result<(u64, u64)>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn takes_checkpoints(&self) -> io::Result<bool>
+crate::cache: impl Disk
+crate::cache: impl Disk :: pub fn get(&self, name: &str) -> Option<Vec<u8>>
+crate::cache: impl Disk :: pub fn has(&self, name: &str) -> bool
+crate::cache: impl Disk :: pub fn keep(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::cache: impl Disk :: pub fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String>
+crate::cache: impl Disk :: pub fn new(dir: &Path, key: [u8; 32]) -> Result<Disk, String>
+crate::cache: impl Disk :: pub fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::cache: impl Disk :: pub fn remove(&self, name: &str)
+crate::cache: impl Drop for Recent
+crate::cache: impl Held
+crate::cache: impl Held :: pub fn bytes(&self) -> u64
+crate::cache: impl Held :: pub fn cap(&self) -> u64
+crate::cache: impl Held :: pub fn forget(&self, name: &str)
+crate::cache: impl Held :: pub fn get(&self, name: &str) -> Option<Vec<u8>>
+crate::cache: impl Held :: pub fn has(&self, name: &str) -> bool
+crate::cache: impl Held :: pub fn put(&self, name: &str, bytes: &[u8])
+crate::cache: impl Held :: pub fn set_cap(&self, cap: u64)
+crate::cache: impl Held :: pub fn set_safe(&self, safe: Safe)
+crate::cache: impl Held :: pub fn settle(&self)
+crate::cache: impl Held :: pub fn settled(&self) -> bool
+crate::cache: impl Memory
+crate::cache: impl Memory :: pub fn forget(&self, name: &str)
+crate::cache: impl Memory :: pub fn get(&self, name: &str) -> Option<Arc<Vec<u8>>>
+crate::cache: impl Memory :: pub fn has(&self, name: &str) -> bool
+crate::cache: impl Memory :: pub fn new(most: usize) -> Memory
+crate::cache: impl Memory :: pub fn put(&self, name: &str, bytes: Arc<Vec<u8>>)
+crate::cache: impl Recent
+crate::cache: impl Recent :: pub fn flush(&self)
+crate::cache: impl Recent :: pub fn forget(&self, name: &str)
+crate::cache: impl Recent :: pub fn keep(&self, name: &str, bytes: Vec<u8>)
+crate::cache: impl Recent :: pub fn new(dir: &Path, key: [u8; 32], cap: u64, owns: &[&str]) -> Result<Recent, String>
+crate::cache: impl Recent :: pub fn put(&self, name: &str, bytes: &[u8])
+crate::cache: impl WriteState
+crate::cache: impl std::ops::Deref for Recent
+crate::cache: pub const MOVIES: &[&str]
+crate::cache: pub const PHOTOS: &[&str]
+crate::cache: pub struct Disk
+crate::cache: pub struct Held
+crate::cache: pub struct Memory
+crate::cache: pub struct Recent
+crate::cache: pub type Safe = Arc<dyn Fn(&str) -> bool + Send + Sync>
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc :: pub bundle: Hash
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct ChunkLoc :: pub key: Option<Hash>

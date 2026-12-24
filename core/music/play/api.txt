@@ -1,0 +1,217 @@
+# commonty-music-play: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug)] pub enum Error
+crate: #[derive(Debug)] pub enum Error :: Broken(String)
+crate: #[derive(Debug)] pub enum Error :: Encode(String)
+crate: #[derive(Debug)] pub enum Error :: Io(std::io::Error)
+crate: #[derive(Debug)] pub enum Error :: NotWanted
+crate: #[derive(Debug)] pub enum Error :: Output(String)
+crate: #[derive(Debug)] pub enum Error :: Unsupported(String)
+crate: impl From<std::io::Error> for Error
+crate: impl std::error::Error for Error
+crate: impl std::fmt::Display for Error
+crate: pub mod decode
+crate: pub mod encode
+crate: pub mod gain
+crate: pub mod ogg
+crate: pub mod output
+crate: pub mod player
+crate: pub mod quality
+crate: pub mod queue
+crate: pub mod resample
+crate: pub mod source
+crate: pub use encode::
+crate: pub use gain::Gain
+crate: pub use output::
+crate: pub use player::
+crate: pub use quality::
+crate: pub use queue::
+crate: pub use source::RangeSource
+crate::decode: impl Decoder
+crate::decode: impl Decoder :: pub fn channels(&self) -> usize
+crate::decode: impl Decoder :: pub fn frames(&self) -> Option<u64>
+crate::decode: impl Decoder :: pub fn open(src: Arc<dyn RangeSource>, delay: u32, padding: u32, length: Option<u64>) -> Result<Decoder, Error>
+crate::decode: impl Decoder :: pub fn rate(&self) -> u32
+crate::decode: impl Decoder :: pub fn read(&mut self, out: &mut Vec<f32>) -> Result<bool, Error>
+crate::decode: impl Decoder :: pub fn seek(&mut self, frame: u64) -> Result<(), Error>
+crate::decode: impl OpusRaw
+crate::decode: impl Raw for OpusRaw
+crate::decode: impl Raw for SymRaw
+crate::decode: impl SymRaw
+crate::decode: pub const MAX_BLOCK: usize
+crate::decode: pub const MAX_CHANNELS: usize
+crate::decode: pub const MAX_RATE: u32
+crate::decode: pub const MIN_RATE: u32
+crate::decode: pub const OPUS_RATE: u32
+crate::decode: pub struct Decoder
+crate::encode: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Small
+crate::encode: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Small :: pub bytes: u64
+crate::encode: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Small :: pub channels: u8
+crate::encode: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Small :: pub frames: u64
+crate::encode: pub fn encode_small(track: &Track, src: Arc<dyn RangeSource>, out: &mut dyn Write) -> Result<Small, Error>
+crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain
+crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain :: Album
+crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain :: Off
+crate::gain: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Gain :: Track
+crate::gain: pub fn factor(mode: Gain, tags: &Tags) -> f32
+crate::ogg: #[derive(Clone, Debug)] pub struct Page
+crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub at: u64
+crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub data: Vec<u8>
+crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub flags: u8
+crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub granule: i64
+crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub lacing: Vec<u8>
+crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub len: u64
+crate::ogg: #[derive(Clone, Debug)] pub struct Page :: pub serial: u32
+crate::ogg: #[derive(Debug)] pub enum Error
+crate::ogg: #[derive(Debug)] pub enum Error :: Broken(&'static str)
+crate::ogg: #[derive(Debug)] pub enum Error :: Io(io::Error)
+crate::ogg: impl From<io::Error> for Error
+crate::ogg: impl Packets
+crate::ogg: impl Packets :: pub fn new(src: Arc<dyn RangeSource>, at: u64, serial: Option<u32>) -> Self
+crate::ogg: impl Packets :: pub fn packet(&mut self) -> Result<Option<Packet>, Error>
+crate::ogg: impl Packets :: pub fn position(&self) -> u64
+crate::ogg: impl Packets :: pub fn resume(src: Arc<dyn RangeSource>, at: u64, serial: u32) -> Self
+crate::ogg: impl Packets :: pub fn serial(&self) -> Option<u32>
+crate::ogg: impl Page
+crate::ogg: impl Page :: pub fn end(&self) -> u64
+crate::ogg: impl<W: Write> Writer<W>
+crate::ogg: impl<W: Write> Writer<W> :: pub fn finish(mut self) -> io::Result<(W, u64)>
+crate::ogg: impl<W: Write> Writer<W> :: pub fn flush(&mut self) -> io::Result<()>
+crate::ogg: impl<W: Write> Writer<W> :: pub fn maybe_flush(&mut self) -> io::Result<()>
+crate::ogg: impl<W: Write> Writer<W> :: pub fn new(w: W, serial: u32) -> Self
+crate::ogg: impl<W: Write> Writer<W> :: pub fn packet(&mut self, p: &[u8], granule: i64) -> io::Result<()>
+crate::ogg: pub const CONTINUED: u8
+crate::ogg: pub const FIRST: u8
+crate::ogg: pub const LAST: u8
+crate::ogg: pub const MAX_CANDIDATES: usize
+crate::ogg: pub const MAX_PACKET: usize
+crate::ogg: pub const MAX_SCAN: u64
+crate::ogg: pub fn crc(data: &[u8]) -> u32
+crate::ogg: pub fn find_page(src: &dyn RangeSource, from: u64, window: u64) -> Result<Option<Page>, Error>
+crate::ogg: pub fn page_at(src: &dyn RangeSource, at: u64) -> Result<Option<Page>, Error>
+crate::ogg: pub struct Packet
+crate::ogg: pub struct Packet :: pub data: Vec<u8>
+crate::ogg: pub struct Packet :: pub granule: Option<i64>
+crate::ogg: pub struct Packet :: pub skipped: bool
+crate::ogg: pub struct Packets
+crate::ogg: pub struct Packets :: pub ended: bool
+crate::ogg: pub struct Writer<W: Write>
+crate::ogg: pub struct Writer<W: Write> :: pub written: u64
+crate::output: #[derive(Clone)] pub struct NullClock
+crate::output: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct OutFormat
+crate::output: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct OutFormat :: pub channels: u16
+crate::output: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct OutFormat :: pub rate: u32
+crate::output: impl CpalOutput
+crate::output: impl CpalOutput :: pub fn open_default() -> Result<CpalOutput, Error>
+crate::output: impl Drop for CpalOutput
+crate::output: impl NullClock
+crate::output: impl NullClock :: pub fn frames_in(&self, ms: u64) -> usize
+crate::output: impl NullClock :: pub fn run_ms(&self, ms: u64)
+crate::output: impl NullClock :: pub fn take(&self, frames: usize) -> Vec<f32>
+crate::output: impl NullOutput
+crate::output: impl NullOutput :: pub fn new(format: OutFormat) -> (NullOutput, NullClock)
+crate::output: impl Output for CpalOutput
+crate::output: impl Output for NullOutput
+crate::output: pub struct CpalOutput
+crate::output: pub struct NullOutput
+crate::output: pub trait Output: Send
+crate::output: pub trait Output: Send :: fn format(&self) -> OutFormat
+crate::output: pub trait Output: Send :: fn start(&mut self, feed: Feed) -> Result<(), Error>
+crate::player: #[derive(Clone)] pub struct Feed(Arc<Shared>)
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Empty
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Locked
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: Mismatch
+crate::player: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Refused :: NotInQueue
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub at: usize
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub buffered_ms: u64
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub last_error: Option<(TrackRef, String)>
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub length_ms: Option<u64>
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub locked: bool
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub next_ready_ms: Option<u64>
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub playing: bool
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub position_ms: u64
+crate::player: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Status :: pub track: Option<TrackRef>
+crate::player: impl Drop for Guard<'_>
+crate::player: impl Drop for Player
+crate::player: impl Drop for Stream
+crate::player: impl Feed
+crate::player: impl Feed :: pub fn fill(&self, out: &mut[f32])
+crate::player: impl Feed :: pub fn fill_waiting(&self, out: &mut[f32])
+crate::player: impl Inner
+crate::player: impl Player
+crate::player: impl Player :: pub fn clear(&self)
+crate::player: impl Player :: pub fn lock(&self)
+crate::player: impl Player :: pub fn lock_out(&self)
+crate::player: impl Player :: pub fn new(mut output: Box<dyn Output>, seed: u64) -> Result<Player, Error>
+crate::player: impl Player :: pub fn next(&self) -> Result<(), Refused>
+crate::player: impl Player :: pub fn pause(&self)
+crate::player: impl Player :: pub fn play(&self) -> Result<(), Refused>
+crate::player: impl Player :: pub fn play_ref(&self, r: &TrackRef) -> Result<(), Refused>
+crate::player: impl Player :: pub fn previous(&self) -> Result<(), Refused>
+crate::player: impl Player :: pub fn restore(&self, queue: LockedQueue, state: &State) -> Result<(), Refused>
+crate::player: impl Player :: pub fn seek(&self, ms: u64) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_gain(&self, mode: Gain) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_network(&self, network: Network)
+crate::player: impl Player :: pub fn set_original_on_data(&self, on: bool) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_queue(&self, queue: LockedQueue, start: usize) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_repeat(&self, r: Repeat) -> Result<(), Refused>
+crate::player: impl Player :: pub fn set_shuffle(&self, on: bool) -> Result<(), Refused>
+crate::player: impl Player :: pub fn snapshot(&self) -> State
+crate::player: impl Player :: pub fn status(&self) -> Status
+crate::player: impl Player :: pub fn toggle(&self) -> Result<(), Refused>
+crate::player: impl Player :: pub fn unlock(&self, _library: &dyn Library)
+crate::player: impl Shared
+crate::player: impl Stream
+crate::player: impl std::ops::Deref for Guard<'_>
+crate::player: impl std::ops::DerefMut for Guard<'_>
+crate::player: pub const AHEAD_MS: u64
+crate::player: pub const RESTART_MS: u64
+crate::player: pub struct Player
+crate::quality: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Network
+crate::quality: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Network :: pub metered: bool
+crate::quality: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Version
+crate::quality: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Version :: Original
+crate::quality: #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)] pub enum Version :: Small
+crate::quality: pub fn choose(has_small: bool, network: Network, original_on_data: bool) -> Version
+crate::queue: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Repeat
+crate::queue: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Repeat :: All
+crate::queue: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Repeat :: Off
+crate::queue: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Repeat :: One
+crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State
+crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub at: usize
+crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub order: Vec<usize>
+crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub playing: bool
+crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub position_ms: u64
+crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub queue: Vec<TrackRef>
+crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub repeat: Repeat
+crate::queue: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct State :: pub shuffle: bool
+crate::queue: impl LockedQueue
+crate::queue: impl LockedQueue :: pub fn build(library: &dyn Library, refs: &[TrackRef]) -> Result<LockedQueue, Error>
+crate::queue: impl LockedQueue :: pub fn index_of(&self, r: &TrackRef) -> Option<usize>
+crate::queue: impl LockedQueue :: pub fn is_empty(&self) -> bool
+crate::queue: impl LockedQueue :: pub fn len(&self) -> usize
+crate::queue: impl LockedQueue :: pub fn refs(&self) -> Vec<TrackRef>
+crate::queue: pub struct Item
+crate::queue: pub struct Item :: pub original: Arc<dyn FileHandle>
+crate::queue: pub struct Item :: pub small: Option<Arc<dyn FileHandle>>
+crate::queue: pub struct Item :: pub track: Track
+crate::queue: pub struct Item :: pub track_ref: TrackRef
+crate::queue: pub struct LockedQueue
+crate::queue: pub trait FileHandle: Send + Sync
+crate::queue: pub trait FileHandle: Send + Sync :: fn open(&self) -> io::Result<Arc<dyn RangeSource>>
+crate::queue: pub trait Library
+crate::queue: pub trait Library :: fn item(&self, r: &TrackRef) -> Result<Item, Error>
+crate::resample: impl Resampler
+crate::resample: impl Resampler :: pub fn flush(&mut self, out: &mut Vec<f32>)
+crate::resample: impl Resampler :: pub fn needed(from: u32, to: u32) -> bool
+crate::resample: impl Resampler :: pub fn new(from: u32, to: u32, channels: usize) -> Resampler
+crate::resample: impl Resampler :: pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>)
+crate::resample: pub fn channels(input: &[f32], from: usize, to: usize, out: &mut Vec<f32>)
+crate::resample: pub struct Resampler
+crate::source: impl Cursor
+crate::source: impl Read for Cursor
+crate::source: impl Seek for Cursor
+crate::source: impl symphonia::core::io::MediaSource for Cursor
+crate::source: pub fn read_full(src: &dyn RangeSource, at: u64, buf: &mut[u8]) -> io::Result<usize>
+crate::source: pub use commonty_music_core::source::RangeSource

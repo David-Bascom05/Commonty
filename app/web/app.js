@@ -31,6 +31,7 @@ import * as org from "./screens/settings/org.js";
 import * as photosScreens from "./screens/photos/photos.js";
 import * as moviesScreens from "./screens/movies/movies.js";
 import * as projectsScreens from "./screens/projects/projects.js";
+import * as musicScreens from "./screens/music/music.js";
 import * as pagesScreens from "./screens/pages/pages.js";
 import * as passwordsScreens from "./screens/passwords/passwords.js";
 import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./space.js";
@@ -87,6 +88,7 @@ const screens = {
   ...photosScreens.screens,
   ...moviesScreens.screens,
   ...projectsScreens.screens,
+  ...musicScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
 };
@@ -188,6 +190,7 @@ function settle() {
     photosScreens.forgetSession();
     moviesScreens.forgetSession();
     window.dispatchEvent(new CustomEvent("commonty-locked"));
+    musicScreens.forgetSession();
     if (current?.name !== "locked") go("locked");
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else

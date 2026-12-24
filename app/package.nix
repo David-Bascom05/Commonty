@@ -129,6 +129,7 @@ let
       "-p"
       "commonty-app-movies"
       "-p"
+      "commonty-app-music"
       "commonty-app-pages"
       "-p"
       "commonty-app-projects"

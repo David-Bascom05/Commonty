@@ -30,6 +30,7 @@ const allowed = new Set([
   "agent",
   "photos",
   "movies",
+  "music",
   "pages",
   "apps",
   "games",

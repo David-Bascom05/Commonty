@@ -5,7 +5,7 @@
 //! person sets (`Recent`, Settings, Keep recently viewed), the least
 //! recently used going first; and the memory cache of what is near the
 //! screen.
-use commonty_storage::{crypto, kept};
+use crate::{crypto, kept};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

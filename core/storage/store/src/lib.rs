@@ -9,7 +9,9 @@
 
 pub mod account;
 pub mod adding;
+pub mod blobs;
 pub mod boxes;
+pub mod cache;
 pub mod catalog;
 pub mod cli;
 pub mod client;

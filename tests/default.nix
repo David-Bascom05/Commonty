@@ -829,6 +829,9 @@ in
   # Movies' rules: names, the library, TMDB's months, progress, who sees a
   # library and which boxes convert it (docs/design/movies.md)
   movies = pkgs.callPackage ../core/movies/package.nix { runTests = true; };
+  # Music's rules: the tag reader, albums and artists, rights in a shared
+  # library, history and playlist matching (docs/design/music.md)
+  music = pkgs.callPackage ../core/music/package.nix { runTests = true; };
   # Pages' rules without the merge engine: levels and permission boundaries,
   # the signed update header, gaps and snapshot checks, formulas and views
   # (docs/design/pages.md)

@@ -29,6 +29,8 @@ commonty-app-device = { path = "../device" }
 commonty-app-org = { path = "../org" }
 commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }
+commonty-app-music = { path = "../music" }
+commonty-music-core = { path = "../../core/music/core" }
 commonty-app-pages = { path = "../pages" }
 commonty-app-mail = { path = "../mail" }
 commonty-app-projects = { path = "../projects" }
