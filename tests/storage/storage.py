@@ -463,9 +463,11 @@ with subtest("this box is mine: each member sees their own boxes, renames one, r
     # the box taken off later is the liar, honest again: the damaged copies it
     # keeps as evidence (pinned) still take its disk, so no piece of their
     # stripes may move onto it, while any other box can take its pieces. The
-    # box kept is a1, or a2 when a1 was the liar
-    gone = liar
-    keeper = "a2" if liar == "a1" else "a1"
+    # box kept is a1, or a2 when a1 was the liar. With home-loss protection
+    # off (src/protection.rs) nothing is kept as evidence: the liar holds no
+    # copy any more, and the other box of its home is the one taken off
+    other_a = "a2" if liar == "a1" else "a1"
+    gone, keeper = (liar, other_a) if pieces(liar) else (other_a, liar)
     laptop.succeed(f"commonty-storage mine add {keeper} attic")
     laptop.succeed(f"commonty-storage mine add {gone} garage")
     laptop.fail(f"commonty-storage mine add {gone} again")
@@ -640,10 +642,13 @@ with subtest("an admin removes a member: refused at once, nothing erased without
 
     # Past the old grace nothing is erased either. Even a terminal account
     # purge is not evidence of expiry of the mandatory storage retention.
+    # With and without home-loss protection: a space goes only by an accepted
+    # purge in the users log (removed.rs), and there is none here
     import time
     time.sleep(65)  # the boxes' old grace (removedGrace, storage.nix) and a little
-    for n, m in named.items():
+    for n in named:
         assert space(n, other) == held_theirs[n], n
+    for n, m in named.items():
         # the members an admin removed, in the server's own state (stateDir)
         m.succeed(f"grep -q {other} /data/storage-state/removed.json")
     laptop.fail(f"{after} commonty-storage sync && {after} commonty-storage get theirs /tmp/refused")

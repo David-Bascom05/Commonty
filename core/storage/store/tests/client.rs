@@ -558,13 +558,13 @@ fn home_loss_status_checks_holders_and_never_certifies_metadata_by_piece_count()
     assert!(warnings.iter().any(|s| s.starts_with("BEST EFFORT:")), "{warnings:?}");
 
     // A catalog claiming three holders of one piece is not three pieces.
-    for b in w.c.cat.bundles.values_mut() {
+    w.c.cat.bundles.change(|_| true, |b| {
         if let Some(st) = &mut b.stripe {
             for h in &mut st.holders {
                 h.piece = 0;
             }
         }
-    }
+    });
     assert!(w.c.status().warnings.iter().any(|s| s.starts_with("HOME-LOSS PROTECTION UNMET:")));
     assert_eq!(w.c.status().worst.unwrap().home_failures, 0);
 }
@@ -1022,9 +1022,46 @@ fn a_shared_file_hands_out_chunk_keys_only() {
     b.len = old.len() as u64;
     b.chunks[0].len = old.len() as u64;
     w.c.save().unwrap();
-    w.c.flush().unwrap();
+    w.c.sync().unwrap();
     let gen = w.c.ring().current().1.data;
+    // as the app does it: its flushes only close bundles for upload. While
+    // the boxes take nothing the file is where it was
+    w.c.upload_elsewhere = true;
+    for s in &w.boxes {
+        s.fail_puts.store(true, Ordering::SeqCst);
+    }
+    assert!(w.c.shared_chunks("photo.jpg").is_err());
+    for s in &w.boxes {
+        s.fail_puts.store(false, Ordering::SeqCst);
+    }
+    w.c.sync().unwrap();
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("photo.jpg").unwrap(), body);
+    // sent ahead of it with the client free between the steps
+    let (before, mut sent) = (w.c.cat.chunks[&id], Default::default());
+    let up = w.c.read_copy().own_keys("photo.jpg", &mut sent).unwrap().unwrap().prepare().unwrap();
+    assert!(w.c.start_upload(&up).unwrap());
+    w.c.put("meanwhile", b"saved").unwrap();
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("photo.jpg").unwrap(), body);
+    up.send().unwrap();
+    w.c.finish_upload(up).unwrap();
+    assert!(w.c.own_keys("photo.jpg", &mut sent).unwrap().is_none());
+    // a merge brought another device's place back: not sent again and again
+    let moved = w.c.cat.chunks.insert(id, before).unwrap();
+    assert!(w.c.own_keys("photo.jpg", &mut sent).is_err());
+    assert_eq!(w.c.get("photo.jpg").unwrap(), body);
+    w.c.cat.chunks.insert(id, moved);
     let shared = w.c.shared_chunks("photo.jpg").unwrap();
+    for b in &w.boxes {
+        b.offline.store(true, Ordering::SeqCst);
+    }
+    assert_eq!(w.c.get("photo.jpg").unwrap(), body, "from this device");
+    for b in &w.boxes {
+        b.offline.store(false, Ordering::SeqCst);
+    }
+    let (_d, r) = fresh_reader(&mut w);
+    assert_eq!(r.get("photo.jpg").unwrap(), body);
     assert_eq!(shared.len(), 1);
     assert_ne!(shared[0].key, gen, "never a generation's key");
     let bundle = w.c.fetch_bundle(&shared[0].stripe).unwrap();
@@ -1073,6 +1110,7 @@ fn a_budgeted_flush_goes_a_bundle_at_a_time() {
 // counts as done: a best-effort or failed one is tried again by such a flush
 // within the hour (storage-speed-net: each try took a minute), and its
 // warning is said every time meanwhile
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_flush_with_nothing_new_commits_no_recovery_and_never_claims_protection() {
     let t = tempfile::TempDir::new().unwrap();
@@ -1257,6 +1295,7 @@ mod pins {
 
     // Once protected, newer pins that move or drop a pinned home are not
     // taken, however they are numbered and whoever of the account signed them
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn protected_homes_are_never_moved_or_dropped_by_newer_pins() {
         let t = tempfile::TempDir::new().unwrap();
@@ -1331,6 +1370,7 @@ mod pins {
     // The signed assignment of boxes to homes that cannot be read now is not
     // "none yet": nothing is signed in its place
     #[test]
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     fn an_assignment_that_cannot_be_read_is_not_begun_again() {
         let t = tempfile::TempDir::new().unwrap();
         let s = stores();
@@ -1489,6 +1529,7 @@ mod pins {
 // with the app only, who never pins a home, gets protected admission once
 // the boxes' observed homes put its boxes in three homes; and protection,
 // once established, never falls back to best effort when those homes fold.
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn observed_homes_give_an_app_only_owner_protected_admission() {
     use commonty_storage::boxes::MemStore;
@@ -1591,6 +1632,7 @@ fn deleted_files_still_count_against_the_allowance_while_retained() {
 // everything else from being protected: it is on its way, said as such, and
 // covered by itself once it arrives (found on a first device that never
 // reached "protected": "recovery chunk missing").
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
     use commonty_storage::boxes::MemStore;
@@ -1650,6 +1692,7 @@ fn a_file_still_on_its_way_from_another_device_holds_up_only_itself() {
 // Data stored while every box counted as one home is moved once the boxes'
 // homes are known: by the owner's own device, a part with each sync (never
 // all at once), each sync going on by itself until it is protected.
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn data_stored_under_one_home_is_spread_a_part_at_a_time() {
     use commonty_storage::boxes::MemStore;
@@ -1889,6 +1932,7 @@ fn a_catch_up_without_changes_of_its_own_reads_nothing_back() {
 // Saves first, the boxes' homes heard after: the commit made without them may
 // hold everything in one house, so the next flush commits again.
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn homes_first_heard_after_a_save_make_the_next_flush_commit_again() {
     use commonty_storage::boxes::MemStore;
     use std::sync::Arc;
@@ -1910,6 +1954,7 @@ fn homes_first_heard_after_a_save_make_the_next_flush_commit_again() {
 // Something new arrives at every sync for a week: the checks that read back
 // are put off, and each still runs.
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 fn recovery_checks_run_though_every_sync_takes_something_in() {
     use commonty_storage::boxes::MemStore;
     use std::sync::Arc;

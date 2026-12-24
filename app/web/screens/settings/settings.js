@@ -6,11 +6,13 @@ import { el, icon } from "../../kit/dom.js";
 import { invoke, take, status, go, refresh, toast, fail, phone, when, here, settingsWrite } from "../../app.js";
 import { drawQr } from "../signin/signin.js";
 import "../../kit/sidenav.js";
+import { boxMeta } from "./box-meta.js";
 import { orgsTab } from "./org.js";
 import { appsTab } from "./apps.js";
 import { moviesTab } from "./movies.js";
 import { pagesTab } from "./pages.js";
 import { networkTab } from "./network.js";
+import { programsTab } from "./programs.js";
 import { montyTab } from "./monty.js";
 import { passwordsTab } from "./passwords.js";
 import { translateTab } from "./translate.js";
@@ -327,6 +329,7 @@ function hardware() {
     catch (e) { boxes.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
     if (!list.length) { boxes.replaceChildren(el("div", { className: "empty", text: "No boxes yet" })); return; }
     boxes.replaceChildren(...list.map((b) => {
+      if (b.leaving) return el("c-row", { icon: "box", title: b.name, meta: "Removed. Keep it on until its files have moved to a box with room." });
       const row = el("c-row", {
         icon: "box", title: b.name,
         badge: b.up ? undefined : "Away", badgeTone: "grey",
@@ -356,7 +359,7 @@ function hardware() {
     joined.replaceChildren(...list.map((b) => {
       const row = el("c-row", {
         icon: "box", title: shortKey(b.key),
-        meta: b.seen ? `Last heard ${new Date(b.seen * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}` : "Not heard from yet",
+        meta: boxMeta(b),
         badge: lifeWord(b.lifecycle), badgeTone: lifeTone[b.lifecycle] ?? "grey",
       });
       const change = (what, done) => async () => {
@@ -423,22 +426,25 @@ function storageTab() {
   keep.value = String(s.cacheMb);
   // uploads as they go: read again while the tab is open
   const uploads = el("c-row", { icon: "upload", title: "Uploads", className: "uploads" });
-  const drawUploads = (u) => uploads.update({ meta: u?.error ?? "",
-    badge: u?.waiting ? `${u.waiting.toLocaleString()} waiting` : "Up to date",
-    badgeTone: u?.error ? "amber" : u?.waiting ? "grey" : "green" });
-  drawUploads(status.uploads);
+  const drawUploads = ({ uploads: u, notOnBoxes, notOnBoxesUnknown }) => {
+    const missing = u?.missing || notOnBoxes?.length || notOnBoxesUnknown;
+    uploads.update({ meta: u?.error ?? "",
+      badge: u?.waiting ? `${u.waiting.toLocaleString()} waiting` : missing ? "Not complete" : "Up to date",
+      badgeTone: u?.error || missing ? "amber" : u?.waiting ? "grey" : "green" });
+  };
+  drawUploads(status);
   clearTimeout(uploadsTimer);
   const again = () => {
     uploadsTimer = setTimeout(() => {
       if (!uploads.isConnected) return;
-      invoke("status").then((st) => { if (uploads.isConnected) drawUploads(st.uploads); }, () => {}).finally(again);
+      invoke("status").then((st) => { if (uploads.isConnected) drawUploads(st); }, () => {}).finally(again);
     }, 3000);
   };
   again();
   const shared = status.sharedProtection;
   const sharedOverdue = !shared || shared.checkedAt > Date.now() / 1000 || Date.now() / 1000 - shared.checkedAt > 2 * 86400;
   const sharedPending = sharedOverdue || shared?.pending > 0;
-  const sharedRow = status.organisations ? el("c-row", {
+  const sharedRow = status.organisations && status.protects ? el("c-row", {
     icon: "file", title: "Shared storage protection",
     badge: sharedPending ? "Verification pending" : shared.bestEffort ? "Best effort" : shared.protected ? "Protected" : "No shared files",
     badgeTone: sharedPending || shared?.bestEffort ? "amber" : "green",
@@ -652,11 +658,12 @@ export const settings = {
     tabs.push({ key: "device", label: "This device", icon: "laptop" });
     if (status.account) tabs.push({ key: "network", label: "Network", icon: "globe" });
     if (status.account) tabs.push({ key: "passwords", label: "Passwords", icon: "password" });
+    if (status.account) tabs.push({ key: "programs", label: "Programs", icon: "key" });
     if (status.account && status.apps?.includes("translate") && mineOn("translate")) tabs.push({ key: "translate", label: "Translate", icon: "translate" });
     if (status.account && status.organisations) tabs.push({ key: "orgs", label: "Organisations", icon: "team" });
     if (status.developer) tabs.push({ key: "developer", label: "Developer settings", icon: "code" });
     let tab = p.tab ?? lastTab;
-    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "pages", "network", "passwords", "translate", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
+    if (!tabs.some((t) => t.key === tab) || (["account", "apps", "movies", "pages", "network", "passwords", "programs", "translate", "admin", "hardware", "storage", "monty"].includes(tab) && !status.account)) tab = status.account ? "account" : "device";
     lastTab = tab;
     opened = p.tab !== undefined;
     // what Monty may know of this page: which one, and the apps that are off
@@ -668,7 +675,7 @@ export const settings = {
       go("settings", { tab: e.detail });
       if (!phone.matches) document.querySelector(".settings c-sidenav")?.focusActive();
     });
-    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, pages: pagesTab, network: networkTab, passwords: passwordsTab, translate: translateTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
+    const body = tab === "orgs" ? orgsTab(p) : { account, apps: appsTab, movies: moviesTab, pages: pagesTab, network: networkTab, passwords: passwordsTab, programs: programsTab, translate: translateTab, admin, hardware, storage: storageTab, monty: montyTab, device, developer }[tab]();
     return el("div", { className: `settings${opened ? " open" : ""}` },
       el("nav", { className: "side" }, bar),
       el("div", { className: "page" }, el("h1", { className: "page-title", text: shown.find((t) => t.key === tab)?.label ?? "" }), body));

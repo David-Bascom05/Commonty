@@ -17,47 +17,12 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 use commonty_app_device::testing::*;
 use crate::prelude::*;
-use commonty_app_movies::prelude::*;
 
 // Photos in the app (photos.rs): files come only from the person's own pick,
 // nothing answers while locked, and the hidden folder asks the device again
-// `region` run while a sync holds the client, the sync given back only
-// once `region` is done: nothing in it may wait for the client (counted
-// where every wait for it begins, `Device::client_inner`, so a wait that
-// gives up counts too), and one that waits on never finishes while it is
-// out (the sync gives it back after SYNC_HELD at most): both fail by
-// themselves, on any machine. And what `region` did, timed by
-// this thread's time on a CPU, which a busy machine does not stretch: the
-// wall clock also counted every moment the thread waited for a CPU, and an
-// Intel Mac runner, four tests at once beside git pushes, timed 4 ms of
-// work at 168 ms (2026-12-21, photos_an_older_library_upgrades_...)
-const SYNC_HELD: std::time::Duration = std::time::Duration::from_secs(30);
-fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration) {
-    std::thread::scope(|s| {
-        let (out_tx, out_rx) = std::sync::mpsc::channel();
-        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
-        let away = s.spawn(move || laptop.with_client_away(|_| {
-            out_tx.send(()).unwrap();
-            done_rx.recv_timeout(SYNC_HELD).is_ok()
-        }));
-        out_rx.recv().unwrap();
-        let waits = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst);
-        let (cpu, wall) = (commonty_app_device::thread_cpu::now(), std::time::Instant::now());
-        let out = region();
-        let (cpu, wall) = (commonty_app_device::thread_cpu::now() - cpu, wall.elapsed());
-        let waited = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst) - waits;
-        let _ = done_tx.send(());
-        assert_eq!(away.join().unwrap(), Some(true), "it waited for the sync: done only after the sync gave the client back ({wall:?})");
-        assert_eq!(waited, 0, "it waited for the client {waited} times behind a sync ({wall:?})");
-        (out, cpu, wall)
-    })
-}
-
 #[test]
 fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     crate::register();
-    // Movies' hooks too, as the app has them: the lock forgets both
-    commonty_app_movies::register();
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
     std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
@@ -86,6 +51,17 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
     assert_eq!(ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 2);
+    // Files, or anything else that is not Photos, changes one of its files:
+    // Photos shows it without being asked to read again
+    let third = laptop.photos_add(vec![("third.jpg".into(), jpeg(120), 1_700_000_200)]).unwrap()[0]["id"].as_str().unwrap().to_string();
+    let count = || ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"].clone();
+    assert_eq!(count(), 3);
+    laptop.with_client_mut(|c| c.delete(&format!("photos/e/{third}")).map_err(|e| e.to_string())).unwrap();
+    let t = std::time::Instant::now();
+    while count() != 2 {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "Photos was not told");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let (bytes, kind, keep) = pic("g", &id).unwrap();
     assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg" && keep);
     // fitted to the viewer: asked ahead, then opened at that size
@@ -107,7 +83,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
     let t = std::time::Instant::now();
-    while !crate::photos::keys_kept(&laptop.dir) {
+    while !crate::photos::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -119,27 +95,6 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
         assert!(laptop.photo_bytes(&format!("/{token}/g/{id}")).is_ok());
     });
     assert!(took < std::time::Duration::from_millis(100), "Photos took {took:?} behind a sync ({wall:?} by the wall clock)");
-    // Movies the same (2026-12-11: an empty library stayed blank behind a
-    // sync): used here once, then after an unlock it opens from this
-    // device's copy, empty, without waiting for the client
-    let movies = |d: &str| laptop.movies(&serde_json::json!({ "do": d }));
-    assert_eq!(movies("open").unwrap()["films"], serde_json::json!([]));
-    laptop.lock(Why::Asked);
-    assert!(!commonty_app_movies::movies::keys_kept(&laptop.dir), "Movies' keys outlived the lock");
-    assert!(movies("open").is_err());
-    let p = pin();
-    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
-    let t = std::time::Instant::now();
-    while !commonty_app_movies::movies::keys_kept(&laptop.dir) {
-        assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Movies keys");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    commonty_app_movies::movies::close_libraries(&laptop);
-    let ((), took, wall) = with_a_sync_out(&laptop, || {
-        let home = movies("open").unwrap();
-        assert!(home["token"].is_string() && home["titles"] == serde_json::json!({}));
-    });
-    assert!(took < std::time::Duration::from_millis(100), "Movies took {took:?} behind a sync ({wall:?} by the wall clock)");
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
 
@@ -191,12 +146,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     // Photos' keys kept from the unlock (never the device key) go at a lock,
     // and reads with them
     let t = std::time::Instant::now();
-    while !crate::photos::keys_kept(&laptop.dir) {
+    while !crate::photos::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     laptop.lock(Why::Asked);
-    assert!(!crate::photos::keys_kept(&laptop.dir), "the keys outlived the lock");
+    assert!(!crate::photos::keys_kept(&laptop), "the keys outlived the lock");
     assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err());
     crate::photos::close_library(&laptop);
     assert!(ask(serde_json::json!({ "do": "open", "view": "timeline" })).is_err(), "nothing opens Photos while locked");
@@ -214,8 +169,6 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
 #[test]
 fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     crate::register();
-    // Movies' hooks too, as the app has them: the lock forgets both
-    commonty_app_movies::register();
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
     std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
@@ -264,7 +217,7 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
     let p = pin();
     laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
     let t = std::time::Instant::now();
-    while !crate::photos::keys_kept(&laptop.dir) {
+    while !crate::photos::keys_kept(&laptop) {
         assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Photos keys");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
@@ -318,8 +271,6 @@ fn photos_an_older_library_upgrades_without_waiting_or_losing_anything() {
 #[test]
 fn photos_videos_show_when_made_and_get_a_picture_of_their_own() {
     crate::register();
-    // Movies' hooks too, as the app has them: the lock forgets both
-    commonty_app_movies::register();
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
     std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
@@ -361,7 +312,7 @@ fn photos_videos_show_when_made_and_get_a_picture_of_their_own() {
     // ffmpeg only ever runs contained: where this computer cannot contain it
     // (Ubuntu 24.04's runners refuse bubblewrap its namespaces), no frame is
     // made, the marked tile stays, and the entry is not tried again here
-    let contained = commonty_movies_convert::sandbox::command("ffmpeg", &["-version".to_string()]).is_ok_and(|mut c| {
+    let contained = commonty_storage_ffmpeg::sandbox::command("ffmpeg", &["-version".to_string()]).is_ok_and(|mut c| {
         c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
     });
     if contained {
@@ -388,8 +339,6 @@ fn photos_videos_show_when_made_and_get_a_picture_of_their_own() {
 #[test]
 fn photos_import_ente_with_its_key_and_takeout() {
     crate::register();
-    // Movies' hooks too, as the app has them: the lock forgets both
-    commonty_app_movies::register();
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
     std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
@@ -464,8 +413,6 @@ fn photos_import_ente_with_its_key_and_takeout() {
 #[test]
 fn photos_backup_sends_new_files_once_and_one_way() {
     crate::register();
-    // Movies' hooks too, as the app has them: the lock forgets both
-    commonty_app_movies::register();
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
     std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
@@ -551,4 +498,55 @@ fn photos_a_photo_added_elsewhere_shows_on_the_next_signal() {
         std::thread::sleep(std::time::Duration::from_millis(200));
         phone.sync_on_signal(&signal, &|| {});
     }
+}
+
+// This device's disk is full while an import runs: what was refused for lack
+// of room waits and comes in once there is, the list kept in memory where
+// even it could not be written; a file that is gone is told and dropped
+#[test]
+fn photos_import_goes_on_once_the_disk_has_room() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+    laptop.photos(&serde_json::json!({ "do": "session" })).unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let t = src.path().join("Takeout");
+    std::fs::create_dir_all(t.join("Trip")).unwrap();
+    std::fs::write(t.join("Trip/IMG_9.PNG"), b"nine").unwrap();
+    std::fs::write(t.join("Trip/IMG_8.PNG"), b"eight").unwrap();
+    laptop.photos_import_picked("takeout", vec![t.clone()]);
+    let found = laptop.photos_import_plan("takeout", None).unwrap();
+    // nothing more can be written: not the files, not the list of them
+    let photos = w.tmp.path().join("laptop/photos");
+    let _ = std::fs::remove_dir_all(photos.join("tmp"));
+    std::fs::write(photos.join("tmp"), b"").unwrap();
+    let full = Arc::new(commonty_storage::boxes::Faults::default());
+    laptop.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+    full.full_after(0);
+    laptop.photos_import_run(found);
+    let st = laptop.photos_import_state();
+    assert_eq!(st["waiting"].as_u64(), Some(2), "what was not written waits: {st}");
+    assert!(st["failures"].to_string().contains("disk is full"), "said: {st}");
+    // one of them is gone by the time there is room
+    std::fs::remove_file(t.join("Trip/IMG_8.PNG")).unwrap();
+    full.disarm();
+    laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+    std::fs::remove_file(photos.join("tmp")).unwrap();
+    laptop.photos_resume();
+    let st = laptop.photos_import_state();
+    assert_eq!((st["waiting"].as_u64(), st["failed"].as_u64()), (Some(0), Some(1)), "{st}");
+    assert!(st["failures"].to_string().contains("IMG_8"), "a file that is gone is told: {st}");
+    assert_eq!(laptop.photos(&serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 1);
 }

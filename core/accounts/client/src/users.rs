@@ -4,14 +4,14 @@
 // the Worker's word. The log seen is kept (on disk too, `kept_at`), and
 // each fetch must extend it.
 
-use crate::transport::{Http, Transport};
+use crate::transport::{Answer, Http, Transport};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use commonty_accounts_core::log::{last_seq, Action, Entry, Key, HEARTBEAT_GAP};
 use commonty_accounts_core::signin::{self, Change, Step, Way, PASSWORD};
 use commonty_accounts_core::username::Name;
 use commonty_accounts_worker::password;
-use commonty_accounts_worker::service::{check_more, State, PAGE};
+use commonty_accounts_worker::service::{check_more, Failure, State, PAGE};
 use commonty_accounts_worker::wire::{
     heads_part, hold_bytes, request, root_bytes, rotate_bytes, signed_bytes, way_bytes, Act, Record, Sig, Signed,
     SignedHead,
@@ -53,33 +53,59 @@ struct Known {
     signed: Option<SignedHead>,
     // proof the Worker showed two histories, said in words
     forked: Option<String>,
+    // a record this device once held, when its file was damaged before it:
+    // until the log read again holds it, nothing is decided (`decided`)
+    floor: Option<Record>,
+    // the file is still as the damage left it: the bytes and records of it
+    // that are good, and whether whole records follow them. Nothing is added
+    // to it until it is put right (`put_right`)
+    unmended: Option<(usize, usize, bool)>,
 }
 
-// what is kept beside the records, as JSON {"signed": head, "forked": why}
-#[derive(Default)]
+// what is kept beside the records, as JSON {"signed": head, "forked": why,
+// "floor": record, "sum": a hash of these}
+#[derive(Default, PartialEq, Debug)]
 struct Side {
     signed: Option<SignedHead>,
     forked: Option<String>,
+    floor: Option<Record>,
 }
 
 impl Side {
-    fn read(b: &[u8]) -> Side {
-        let Ok(v) = serde_json::from_slice::<Value>(b) else { return Side::default() };
-        Side {
-            signed: serde_json::from_value(v["signed"].clone()).ok(),
-            forked: v["forked"].as_str().map(String::from),
-        }
+    fn of(k: &Known) -> Side {
+        Side { signed: k.signed.clone(), forked: k.forked.clone(), floor: k.floor.clone() }
+    }
+
+    // none if it is damaged. One of an earlier version has no sum
+    fn read(b: &[u8]) -> Option<Side> {
+        let v = serde_json::from_slice::<Value>(b).ok().filter(Value::is_object)?;
+        let side = Side {
+            signed: serde_json::from_value(v["signed"].clone()).ok()?,
+            forked: serde_json::from_value(v["forked"].clone()).ok()?,
+            floor: serde_json::from_value(v["floor"].clone()).ok()?,
+        };
+        (v["sum"].is_null() || v["sum"].as_str() == Some(&side.sum())).then_some(side)
+    }
+
+    fn sum(&self) -> String {
+        use sha2::Digest;
+        hex::encode(sha2::Sha256::digest(json!([self.signed, self.forked, self.floor]).to_string()))
     }
 
     fn bytes(&self) -> Vec<u8> {
-        json!({ "signed": self.signed, "forked": self.forked }).to_string().into_bytes()
+        json!({ "signed": self.signed, "forked": self.forked, "floor": self.floor, "sum": self.sum() }).to_string().into_bytes()
+    }
+
+    fn write(&self, log: &std::path::Path) -> std::io::Result<()> {
+        let at = head_path(log);
+        write_whole(&at, &at.with_extension("tmp"), &self.bytes())
     }
 }
 
 pub use commonty_accounts_worker::service::LogCopy;
 
 pub struct Users {
-    t: Box<dyn Transport>,
+    t: std::sync::Arc<dyn Transport>,
     owner: Key,
     admins: Vec<String>,
     // the log as last checked; never held across a call to the Worker
@@ -145,10 +171,10 @@ impl Users {
     // `admins`: fleet.json's adminKeys, which sign the first invite for it
     pub fn new(t: Box<dyn Transport>, owner: Key, admins: Vec<String>) -> Users {
         Users {
-            t,
+            t: t.into(),
             owner,
             admins,
-            known: Mutex::new(Known { records: Vec::new(), st: State::new(owner), head: [0; 32], signed: None, forked: None }),
+            known: Mutex::new(Known { records: Vec::new(), st: State::new(owner), head: [0; 32], signed: None, forked: None, floor: None, unmended: None }),
             file: None,
             copies: Mutex::new(Vec::new()),
             read_at: Mutex::new(None),
@@ -184,12 +210,22 @@ impl Users {
         &self.admins
     }
 
+    // one request, waited for no longer than this thread's budget allows
+    fn send(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        if !crate::budget::bounded() {
+            return self.t.call(method, path, body);
+        }
+        let t = self.t.clone();
+        let (method, path, body) = (method.to_string(), path.to_string(), body.to_vec());
+        crate::budget::wait(move || t.call(&method, &path, &body)).unwrap_or_else(|| Err("no answer in time".into()))
+    }
+
     pub(crate) fn raw(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
         self.call(method, path, body)
     }
 
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
-        answer(self.t.call(method, path, body).map_err(|e| format!("{UNREACHABLE}: {e}"))?)
+        answer(self.send(method, path, body).map_err(|e| format!("{UNREACHABLE}: {e}"))?)
     }
 
     // the Worker's own word on whose fleet it serves: checked, not trusted
@@ -202,31 +238,78 @@ impl Users {
     }
 
     // The log kept at `path` from now on: what is there is read and checked
-    // once, and the Worker must go on from it. A file that does not check
-    // out is set aside (`.bad`) and the log is read again from the start.
-    // The newest signed head and any proof of two histories are kept beside
-    // it (`<path>.head`).
-    pub fn kept_at(mut self, path: PathBuf) -> Users {
-        let records = read_kept(&path);
-        let mut st = State::new(self.owner);
-        let mut head = [0u8; 32];
-        let side = std::fs::read(head_path(&path)).map(|b| Side::read(&b)).unwrap_or_default();
-        let k = self.known.get_mut().unwrap_or_else(|e| e.into_inner());
-        match check_more(self.owner, &self.admins, &mut st, &mut head, 0, &records) {
-            Ok(()) => {
-                k.records = records;
-                k.st = st;
-                k.head = head;
-            }
-            Err(f) => {
-                eprintln!("users log kept at {}: {}; read again", path.display(), f.message());
-                let _ = std::fs::rename(&path, path.with_extension("bad"));
+    // once, and the Worker must go on from it. The newest signed head and any
+    // proof of two histories are kept beside it (`<path>.head`).
+    //
+    // A damaged file is copied beside (`.bad`) and cut to the records before
+    // the damage; the log is read again from there. What it held after the
+    // damage is written down first (`floor`), so that neither a restart nor
+    // the Worker can make less of it. With no room to write that, the file
+    // stays as it is and all this is known in memory: the next start finds
+    // the same. A file that cannot be read now is an error: ask again (docs/design/core-data.md, Marks).
+    pub fn kept_at(mut self, path: PathBuf) -> Result<Users, String> {
+        let bytes = kept_file(&path)?.unwrap_or_default();
+        let mut side = match kept_file(&head_path(&path))? {
+            None => Side::default(),
+            Some(b) => Side::read(&b).unwrap_or_else(|| {
+                eprintln!("users log head kept beside {} is damaged: the log itself is gone by", path.display());
+                Side::default()
+            }),
+        };
+        let lines: Vec<&[u8]> = bytes.split_inclusive(|c| *c == b'\n').filter_map(|l| l.strip_suffix(b"\n")).collect();
+        let read: Vec<Option<Record>> = lines.iter().map(|l| serde_json::from_slice(l).ok()).collect();
+        let mut known = Known { records: Vec::new(), st: State::new(self.owner), head: [0; 32], signed: None, forked: None, floor: None, unmended: None };
+        let up_to: Vec<Record> = read.iter().map_while(Clone::clone).collect();
+        if check_more(self.owner, &self.admins, &mut known.st, &mut known.head, 0, &up_to).is_ok() {
+            known.records = up_to;
+        } else {
+            // one at a time, up to the damaged one
+            (known.st, known.head) = (State::new(self.owner), [0; 32]);
+            for (i, r) in up_to.into_iter().enumerate() {
+                let (mut st, mut head) = (known.st.clone(), known.head);
+                if check_more(self.owner, &self.admins, &mut st, &mut head, i as u64, std::slice::from_ref(&r)).is_err() {
+                    break;
+                }
+                (known.st, known.head) = (st, head);
+                known.records.push(r);
             }
         }
-        k.signed = side.signed;
-        k.forked = side.forked;
+        let good = known.records.len();
+        let whole: usize = lines[..good].iter().map(|l| l.len() + 1).sum();
+        if good < read.len() {
+            // the last record that follows from the one before it: neither
+            // of the two is what was damaged. One right after the damaged
+            // record is left out; a signed head tells of it, if one came
+            let follows = |j: &usize| match (&read[j - 1], &read[*j]) {
+                (Some(a), Some(b)) => self.links(a, b),
+                _ => false,
+            };
+            let last = (good + 1..read.len()).rev().find(follows).and_then(|j| read[j].clone());
+            if last.as_ref().map(|r| r.index) > side.floor.as_ref().map(|r| r.index) {
+                side.floor = last;
+            }
+            eprintln!("users log kept at {} is damaged after {good} records: read again from there", path.display());
+        }
+        (known.signed, known.forked, known.floor) = (side.signed, side.forked, side.floor);
+        // a line cut short by a crash goes the same way, without a word
+        known.unmended = (whole < bytes.len()).then_some((whole, good, good < read.len()));
+        if let Err(e) = put_right(&path, &mut known, &[]) {
+            eprintln!("users log kept at {} not put right yet: {e}", path.display());
+        }
+        self.known = Mutex::new(known);
         self.file = Some(path);
-        self
+        Ok(self)
+    }
+
+    // whether `b` follows from `a`: its place, its signature and the hash
+    // over both, whatever the rules say of it
+    fn links(&self, a: &Record, b: &Record) -> bool {
+        let mut head = [0u8; 32];
+        if a.index.checked_add(1) != Some(b.index) || hex::decode_to_slice(&a.hash, &mut head).is_err() {
+            return false;
+        }
+        let checked = check_more(self.owner, &self.admins, &mut State::new(self.owner), &mut head, b.index, std::slice::from_ref(b));
+        !matches!(checked, Err(Failure::Corrupt(_) | Failure::BadSignature | Failure::Malformed(_)))
     }
 
     // Another copy of the log to read beside the Worker (the boxes', as the
@@ -282,23 +365,19 @@ impl Users {
     // `state`, with the names key a caller holds pinned for its whole check
     // (access.rs holds the lock meanwhile)
     pub(crate) fn state_with(&self, names: Option<Key>) -> Result<State, String> {
-        if let Some(why) = self.forked() {
-            return Err(format!("{FORKED} ({why})"));
-        }
+        self.forked().map_or(Ok(()), |why| Err(format!("{FORKED} ({why})")))?;
         let from = self.lock().records.len();
         let worker = self.fetch_worker(from);
         if let Ok((new, signed)) = &worker {
             self.take(names, from, new, signed.as_ref(), false)?;
         }
         let copied = self.take_copy(names);
-        if let Some(why) = self.forked() {
-            return Err(format!("{FORKED} ({why})"));
-        }
+        self.decided(names, if worker.is_ok() { SHORTER } else { MENDING })?;
         match worker {
             Ok(_) => {
                 *self.read_at.lock().unwrap_or_else(|e| e.into_inner()) = Some(now());
                 self.answered.fetch_add(1, Ordering::SeqCst);
-                Ok(self.lock().st.clone())
+                self.decided(names, SHORTER)
             }
             // the Worker out of reach: the copy, or what was checked before,
             // while that is at most a day old (the newest signed head's time,
@@ -309,9 +388,50 @@ impl Users {
                 if at.is_none_or(|at| now().saturating_sub(at) > HEARTBEAT_GAP) {
                     return Err(format!("{e}, and the log this device holds is more than a day old"));
                 }
-                Ok(self.lock().st.clone())
+                self.decided(names, MENDING)
             }
             Err(e) => Err(e),
+        }
+    }
+
+    // The state held, for whoever decides on it: the one way out. Not while
+    // there is proof of two histories, and not while the log here is less
+    // than this device has seen: the record kept from before damage to its
+    // file (`floor`), and the newest head the Worker signed. `short` says why
+    fn decided(&self, names: Option<Key>, short: &str) -> Result<State, String> {
+        let mut k = self.lock();
+        if let Some(why) = &k.forked {
+            return Err(format!("{FORKED} ({why})"));
+        }
+        self.only_signed(&mut k, names);
+        let mut parts = None;
+        if let Some(f) = k.floor.clone() {
+            match k.records.get(f.index as usize) {
+                None => return Err(short.into()),
+                Some(r) if *r == f => {
+                    k.floor = None;
+                    self.keep_side(&k);
+                }
+                Some(_) => parts = Some(f.index),
+            }
+        }
+        if let Some(s) = k.signed.as_ref().filter(|_| names.is_some() && parts.is_none()) {
+            if (k.records.len() as u64) < s.count {
+                return Err(short.into());
+            }
+            parts = s.parts(&k.records).then_some(s.count);
+        }
+        let Some(at) = parts else { return Ok(k.st.clone()) };
+        drop(k);
+        Err(self.fork(format!("record {at} is another than this device holds proof of")))
+    }
+
+    // a kept head the names key did not sign is a damaged one, and proves
+    // nothing against anybody
+    fn only_signed(&self, k: &mut Known, names: Option<Key>) {
+        if names.is_some_and(|n| k.signed.as_ref().is_some_and(|s| !s.valid(&self.owner, &n))) {
+            eprintln!("users log: the head kept here is not one the users service signed; passed over");
+            k.signed = None;
         }
     }
 
@@ -326,7 +446,9 @@ impl Users {
     // older than a day, so the screen says it may be out of date
     pub fn display_state(&self) -> (State, bool) {
         let stale = self.fresh_at().is_none_or(|at| now().saturating_sub(at) > HEARTBEAT_GAP);
-        (self.lock().st.clone(), stale)
+        let k = self.lock();
+        let less = k.floor.is_some() || k.signed.as_ref().is_some_and(|s| (k.records.len() as u64) < s.count);
+        (k.st.clone(), stale || less)
     }
 
     // the Worker's records from `from` on, and the head it signed with them
@@ -338,8 +460,7 @@ impl Users {
             // reads its own writes at once
             let at = from + new.len();
             let r = self
-                .t
-                .call("GET", &format!("/v1/log?from={at}&limit={PAGE}&fresh=1"), b"")
+                .send("GET", &format!("/v1/log?from={at}&limit={PAGE}&fresh=1"), b"")
                 .map_err(|e| format!("{UNREACHABLE}: {e}"))?;
             // the server or its edge failing says nothing about the log: no
             // answer, so the log held stands as when it is out of reach
@@ -390,13 +511,11 @@ impl Users {
     pub fn read_copy(&self, c: &dyn LogCopy) -> Result<State, String> {
         let names = *self.names_key.lock().unwrap_or_else(|e| e.into_inner());
         self.take_one(names, c)?;
-        if let Some(why) = self.forked() {
-            return Err(format!("{FORKED} ({why})"));
-        }
+        self.decided(names, MENDING)?;
         if self.fresh_at().is_none_or(|at| now().saturating_sub(at) > HEARTBEAT_GAP) {
             return Err("the users service cannot be reached, and no newer log than a day old is at hand".into());
         }
-        Ok(self.lock().st.clone())
+        self.decided(names, MENDING)
     }
 
     fn take_one(&self, names: Option<Key>, c: &dyn LogCopy) -> Result<bool, String> {
@@ -426,6 +545,7 @@ impl Users {
             (None, Some(_)) if must => return Ok(()),
             _ => None,
         };
+        self.only_signed(&mut self.lock(), names);
         // only what the signed head covers counts
         let end = signed.as_ref().map_or(from + new.len(), |h| (h.count as usize).clamp(from, from + new.len()));
         let new = &new[..end - from];
@@ -464,7 +584,7 @@ impl Users {
             }
             let mut k = self.lock();
             if k.records.len() == have {
-                self.keep(rest);
+                self.keep(&mut k, rest);
                 k.records.extend_from_slice(rest);
                 k.st = st;
                 k.head = head;
@@ -479,14 +599,20 @@ impl Users {
     fn note_head(&self, signed: Option<SignedHead>) -> Result<(), String> {
         let Some(h) = signed else { return Ok(()) };
         let mut k = self.lock();
+        // the head held is let go for a newer one only when the log goes
+        // through it: after damage the log was read again, and may be another
+        if let Some(s) = k.signed.as_ref().filter(|s| s.parts(&k.records)) {
+            let at = s.count;
+            drop(k);
+            return Err(self.fork(format!("record {at} is another than this device holds proof of")));
+        }
         if h.parts(&k.records) || k.signed.as_ref().is_some_and(|s| heads_part(s, &h)) {
             drop(k);
             return Err(self.fork(format!("the users service signed two heads at record {}", h.count)));
         }
         if h.on(&k.records) && k.signed.as_ref().is_none_or(|s| s.count < h.count) {
             k.signed = Some(h);
-            let side = Side { signed: k.signed.clone(), forked: k.forked.clone() };
-            self.keep_side(&side);
+            self.keep_side(&k);
         }
         Ok(())
     }
@@ -496,19 +622,15 @@ impl Users {
         let mut k = self.lock();
         if k.forked.is_none() {
             k.forked = Some(why.clone());
-            let side = Side { signed: k.signed.clone(), forked: k.forked.clone() };
-            self.keep_side(&side);
+            self.keep_side(&k);
         }
         format!("{FORKED} ({why})")
     }
 
-    fn keep_side(&self, side: &Side) {
+    fn keep_side(&self, k: &Known) {
         let Some(path) = &self.file else { return };
-        let hp = head_path(path);
-        let tmp = hp.with_extension("tmp");
-        let wrote = std::fs::write(&tmp, side.bytes()).and_then(|_| std::fs::rename(&tmp, &hp));
-        if let Err(e) = wrote {
-            eprintln!("users log head not kept at {}: {e}", hp.display());
+        if let Err(e) = Side::of(k).write(path) {
+            eprintln!("users log head not kept beside {}: {e}", path.display());
         }
     }
 
@@ -523,21 +645,19 @@ impl Users {
 
     // records just checked, added to the file (under the log's lock, so the
     // file holds them in order)
-    fn keep(&self, records: &[Record]) {
+    fn keep(&self, k: &mut Known, records: &[Record]) {
         let Some(path) = &self.file else { return };
-        let mut out = Vec::new();
-        for r in records {
-            if let Ok(line) = serde_json::to_vec(r) {
-                out.extend(line);
-                out.push(b'\n');
-            }
-        }
         // a first run reads the log before anything else made the folder: a
         // record not written there leaves a gap the next start cannot replay
         let folder = path.parent().map_or(Ok(()), std::fs::create_dir_all);
-        let wrote = folder
-            .and_then(|_| std::fs::OpenOptions::new().create(true).append(true).open(path))
-            .and_then(|mut f| f.write_all(&out).and_then(|_| f.sync_data()));
+        let wrote = folder.and_then(|_| {
+            if k.unmended.is_some() {
+                return put_right(path, k, records);
+            }
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(path)?;
+            f.write_all(&lines_of(records))?;
+            f.sync_data()
+        });
         if let Err(e) = wrote {
             eprintln!("users log not kept at {}: {e}", path.display());
         }
@@ -1116,7 +1236,7 @@ impl Users {
         let body = json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "at": now,
                            "signature": hex::encode(sig) })
             .to_string();
-        let r = self.t.call("POST", "/v1/tmdb", body.as_bytes())?;
+        let r = self.send("POST", "/v1/tmdb", body.as_bytes())?;
         if r.status == 404 {
             return Ok(None);
         }
@@ -1150,7 +1270,7 @@ impl Users {
 
     // the account's mail key as last published: (generation, key, sequence)
     pub fn mail_key(&self, account: &Key) -> Result<Option<(u64, Key, u64)>, String> {
-        let r = self.t.call("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
+        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
         if r.status == 404 {
             return Ok(None);
         }
@@ -1167,7 +1287,7 @@ impl Users {
     // devices now, and the signature is over this very key. A sender seals
     // only to such a key, whatever the users or mail Worker says.
     pub fn verified_mail_key(&self, st: &State, account: &Key) -> Result<(u64, Key), String> {
-        let r = self.t.call("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
+        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
         if r.status == 404 {
             return Err("that member cannot receive mail yet".into());
         }
@@ -1414,12 +1534,12 @@ impl Users {
     }
 
     pub fn mailbox_put(&self, id: &str, body: &[u8]) -> Result<(), String> {
-        let r = self.t.call("PUT", &format!("/v1/mailbox/{id}"), body)?;
+        let r = self.send("PUT", &format!("/v1/mailbox/{id}"), body)?;
         answer(r).map(|_| ())
     }
 
     pub fn mailbox_get(&self, id: &str) -> Result<Option<Vec<u8>>, String> {
-        let r = self.t.call("GET", &format!("/v1/mailbox/{id}"), b"")?;
+        let r = self.send("GET", &format!("/v1/mailbox/{id}"), b"")?;
         if r.status == 404 {
             return Ok(None);
         }
@@ -1432,7 +1552,7 @@ impl Users {
     }
 
     pub fn mailbox_delete(&self, id: &str) -> Result<(), String> {
-        answer(self.t.call("DELETE", &format!("/v1/mailbox/{id}"), b"")?).map(|_| ())
+        answer(self.send("DELETE", &format!("/v1/mailbox/{id}"), b"")?).map(|_| ())
     }
 
     // A password for the account, asked for by one of its ways (`by`): the
@@ -1525,7 +1645,50 @@ fn now() -> u64 {
 
 const UNREACHABLE: &str = "the users service cannot be reached";
 const SHORTER: &str = "the users service's log got shorter than this device saw: it is not to be trusted";
+// the log here was damaged, and what it lacks is not read again yet
+const MENDING: &str = "this device's copy of the list of accounts is damaged: it is read again as soon as the users service can be reached";
 const FORKED: &str = "the users service shows a different history than this device saw before: it is not to be trusted";
+
+fn lines_of(records: &[Record]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for line in records.iter().filter_map(|r| serde_json::to_vec(r).ok()) {
+        out.extend(line);
+        out.push(b'\n');
+    }
+    out
+}
+
+// A damaged file, in one step: what is good of it, and after that the
+// records read since and `more`. What it held is written beside first
+// (`floor`, and the file itself as `.bad`)
+fn put_right(path: &std::path::Path, k: &mut Known, more: &[Record]) -> std::io::Result<()> {
+    let Some((whole, good, damaged)) = k.unmended else { return Ok(()) };
+    if damaged {
+        Side::of(k).write(path)?;
+        std::fs::copy(path, path.with_extension("bad"))?;
+    }
+    let mut bytes = std::fs::read(path)?;
+    bytes.truncate(whole);
+    bytes.extend(lines_of(&k.records[good..]));
+    bytes.extend(lines_of(more));
+    write_whole(path, &path.with_extension("tmp"), &bytes)?;
+    k.unmended = None;
+    Ok(())
+}
+
+// on the disk when this returns Ok, and until then the one before
+fn write_whole(at: &std::path::Path, tmp: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut f = std::fs::File::create(tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(tmp, at)?;
+    #[cfg(unix)]
+    if let Some(dir) = at.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
 
 fn head_path(path: &std::path::Path) -> PathBuf {
     let mut p = path.as_os_str().to_owned();
@@ -1533,29 +1696,36 @@ fn head_path(path: &std::path::Path) -> PathBuf {
     PathBuf::from(p)
 }
 
-// The records kept at `path`, one a line. A line cut short by a crash ends
-// them, and is cut off the file so what is added next follows the last whole one.
-fn read_kept(path: &std::path::Path) -> Vec<Record> {
-    let Ok(b) = std::fs::read(path) else { return vec![] };
-    let mut out = Vec::new();
-    let mut whole = 0;
-    for line in b.split_inclusive(|c| *c == b'\n') {
-        let Some(l) = line.strip_suffix(b"\n") else { break };
-        let Ok(r) = serde_json::from_slice::<Record>(l) else { break };
-        out.push(r);
-        whole += line.len();
+// A kept file; none only when there is none
+fn kept_file(path: &std::path::Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{} cannot be read now: {e}", path.display())),
     }
-    if whole < b.len() {
-        let cut = std::fs::OpenOptions::new().write(true).open(path).and_then(|f| f.set_len(whole as u64));
-        if let Err(e) = cut {
-            eprintln!("users log kept at {}: {e}", path.display());
-        }
-    }
-    out
 }
 
 fn sig_of(v: &Value) -> Result<[u8; 64], String> {
     let mut sig = [0u8; 64];
     hex::decode_to_slice(v.as_str().unwrap_or(""), &mut sig).map_err(|_| "the users service answered without a signature")?;
     Ok(sig)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_kept_beside_the_log_is_read_only_whole() {
+        let side = Side { forked: Some("two histories".into()), ..Side::default() };
+        let kept = String::from_utf8(side.bytes()).unwrap();
+        assert_eq!(Side::read(kept.as_bytes()), Some(side));
+        // still JSON, saying something else than was summed
+        assert_eq!(Side::read(kept.replace("two histories", "two historieZ").as_bytes()), None);
+    }
+
+    #[test]
+    fn a_signed_rotation_is_good_for_a_day() {
+        assert_eq!(ROTATION_GOOD_FOR, 86_400);
+    }
 }

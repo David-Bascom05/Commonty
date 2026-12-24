@@ -49,6 +49,7 @@ fn preparation_requires_exact_history_and_final_authority_witness() {
     assert!(!certify(&dropped_anchor,required).placement_covered_digests(&dropped_anchor).unwrap().contains(blake3::hash(&old).as_bytes()));
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn offline_recovery_discovers_embedded_original_catalog_when_outer_catalog_omits_it(){
     use commonty_storage::{boxes::{DirStore,PieceStore},keys::Keys};
@@ -58,7 +59,7 @@ fn offline_recovery_discovers_embedded_original_catalog_when_outer_catalog_omits
     let signer=client.device_key();
     let old=Envelope::create_retaining(&client.cat,client.ring(),client.account(),signer.as_ref(),false,
         vec![],vec![],1,vec![],&BTreeMap::new(),&[],&[],vec![]).unwrap();
-    let mut empty=client.cat.clone();empty.index.versions.clear();empty.bundles.clear();
+    let mut empty=client.cat.clone();empty.index.versions=Default::default();empty.bundles.clear();
     let outer=Envelope::create_retaining(&empty,client.ring(),client.account(),signer.as_ref(),true,
         vec![recovery::name(&old)],vec![],2,vec![],&BTreeMap::new(),&[],&[],vec![old.clone()]).unwrap();
     let store=DirStore::create_local(disk.path()).unwrap();

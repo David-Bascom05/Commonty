@@ -2,7 +2,7 @@
 # started as a person starts it (the sign-in screen, from the real device),
 # then walked through signing in and the phone's screens with the made-up
 # account (app/tauri/src/walk.rs), every step waiting on what it should show.
-#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs>
+#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh> <after.sh> <commonty-users-local>
 #   (tests/default.nix, android-vm)
 set -euo pipefail
 apk=$1
@@ -102,17 +102,48 @@ $adb logcat -c
 log() { $adb logcat -d -v raw -s RustStdoutStderr:I 2>/dev/null; }
 seen() { log | grep -qF -- "$1"; }
 
+# A PIN as the screen lock, and the phone unlocked with it: what the device
+# key needs. Each key once the screen it is for is up: a key sent while the
+# phone is still waking is lost, and the PIN then goes nowhere
+awake_power() { $adb shell dumpsys power | grep -q "mWakefulness=Awake"; }
+awake() { awake_power && $adb shell dumpsys window | grep -q "mDreamingLockscreen=false" && ! $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
+set_pin() {
+  $adb shell locksettings set-pin 1111 >&2
+  $adb shell input keyevent KEYCODE_SLEEP
+  asleep() { ! awake_power; }
+  most=30 until_ok "the emulator asleep" asleep
+  $adb shell input keyevent KEYCODE_WAKEUP
+  lock_screen() { awake_power && $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
+  most=30 until_ok "the lock screen" lock_screen
+  $adb shell input keyevent KEYCODE_MENU
+  most=30 until_ok "the PIN pad" screen_says "com.android.systemui:id/pinEntry"
+  $adb shell input text 1111
+  $adb shell input keyevent KEYCODE_ENTER
+  most=30 until_ok "the emulator unlocked" awake
+}
+
 # Started as a person starts it: the app shows its sign-in screen, from the
 # real device's status. The screen's text, through the accessibility tree
 $adb shell am start -W -n $pkg/.MainActivity >&2
-screen_says() { $adb exec-out uiautomator dump /dev/tty 2>/dev/null | grep -qF -- "$1"; }
-most=120 until_ok "the sign-in screen" screen_says "Join with an invite" || {
+# read whole first: under pipefail a `grep -q` that stops early fails the pipe
+screen_says() { local d; d=$($adb exec-out uiautomator dump /dev/tty 2>/dev/null); grep -qF -- "$1" <<<"$d"; }
+# with no screen lock yet, the device can make no key, and says so
+most=120 until_ok "the sign-in screen" screen_says "Set a screen lock on this phone first" || {
   log >&2
   $adb exec-out uiautomator dump /dev/tty >&2 || true
   exit 1
 }
-say "the sign-in screen shows"
+say "the sign-in screen asks for a screen lock"
 mem "at the sign-in screen"
+# each way in, tapped in the real window against the real device (signin.sh)
+# shellcheck disable=SC1090
+. "$7"
+# then signed up for real, and what comes after (after.sh)
+userslocal=$9 # after.sh runs it
+# shellcheck disable=SC2034
+export userslocal
+# shellcheck disable=SC1090
+. "$8"
 $adb shell am force-stop $pkg
 
 # The walk: asked for by a file only adb can put in a debuggable build's folder
@@ -142,8 +173,6 @@ service_stopped() { ! service_runs; }
 secure() { $adb shell dumpsys window windows | grep -A15 "$pkg/$pkg.MainActivity" | grep -q SECURE; }
 not_secure() { ! secure; }
 note_shows() { $adb shell dumpsys notification --noredact | grep -qF "2 new messages"; }
-awake_power() { $adb shell dumpsys power | grep -q "mWakefulness=Awake"; }
-awake() { awake_power && $adb shell dumpsys window | grep -q "mDreamingLockscreen=false" && ! $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
 background() {
   $adb shell am force-stop $pkg
   $adb shell run-as $pkg touch files/background-test
@@ -317,20 +346,7 @@ say "push: a note by a key the album does not name said Someone"
 # which needs a lock screen and the person to have unlocked the phone
 # lately: the emulator gets a PIN and is unlocked with it
 $adb shell am force-stop $pkg
-$adb shell locksettings set-pin 1111 >&2
-# each key once the screen it is for is up: a key sent while the phone is
-# still waking is lost, and the PIN then goes nowhere
-$adb shell input keyevent KEYCODE_SLEEP
-asleep() { ! awake_power; }
-most=30 until_ok "the emulator asleep" asleep
-$adb shell input keyevent KEYCODE_WAKEUP
-lock_screen() { awake_power && $adb shell dumpsys window | grep -q "isKeyguardShowing=true"; }
-most=30 until_ok "the lock screen" lock_screen
-$adb shell input keyevent KEYCODE_MENU
-most=30 until_ok "the PIN pad" screen_says "com.android.systemui:id/pinEntry"
-$adb shell input text 1111
-$adb shell input keyevent KEYCODE_ENTER
-most=30 until_ok "the emulator unlocked" awake
+set_pin
 $adb shell run-as $pkg touch files/keystore-test
 $adb logcat -c
 $adb shell am start -W -n $pkg/.MainActivity >&2

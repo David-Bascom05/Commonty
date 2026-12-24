@@ -307,6 +307,9 @@ engines).
     the qcow2 headers, and only in the Nix store or the image's own folder;
     ten files beneath a job's disk is Cloud Hypervisor's limit
     (`cloud_hypervisor_reads_every_layer_of_an_image`).
+    A guest image starts its job on either engine: the request comes on a
+    disk here and through fw_cfg on QEMU, and the full Ubuntu image's unit
+    takes either (`.github/tests/test_guest_units.py`).
   - Devices: virtio-blk disks, one virtio-net only for an outbound job,
     vsock for the result, and its entropy device. No VFIO, virtio-fs, pmem,
     vDPA, user devices or a second NIC; `ch::check` refuses each.
@@ -515,6 +518,9 @@ failed", never cancelled or failed. A job whose `if:` uses `always()`,
 `failure()` or `cancelled()` still runs, and the failed job itself runs out.
 Within a matrix, GitHub's `fail-fast` alone says what happens to the other
 legs.
+
+A job sent to a box by hand has no run: its owner stops it (the app's
+`stopJob`), and nothing it made is collected.
 
 Threats: a box lies that a step failed (it could as well report the job
 failed; it changes only its own job's run); another account stops a job
@@ -1230,6 +1236,18 @@ The rules lean to running: a path they do not know needs every system. What
 they can still miss (a pure crate's body change that only one system's tests
 show) is the queue's blind spot: main tests nothing again.
 
+### apt
+
+A runner's apt once spent 15 minutes on 191 MB: a slow mirror, one file
+stalled seven minutes. Every install goes through `.github/apt-install.sh`: a
+silent connection is dropped after 15 s, an attempt after 2 min, and the next
+takes Ubuntu's main archive first, keeping what was already fetched.
+
+The app's Linux jobs keep the `.deb` files (`.github/actions/apt`), saved by
+main's `linux` job once a week and image, about 0.2 GB of the 10. apt itself
+takes a file it finds in its folder on its size alone, so the script hands it
+only those whose SHA-256 is the signed index's. A release keeps nothing.
+
 ### Caches from main
 
 Decided by David 2026-12-20: "cache the build of each OS and thing that is
@@ -1318,6 +1336,31 @@ Windows' clippy is a job of its own beside its tests (`platforms-lint`), which
 reads their cache and saves none. The Apple-silicon Mac lints the Macs' code
 for both; no app crate has code for one Mac's processor
 (`.github/tests/test_units.py`). Linux lints in its own job.
+
+A `cargo test` of other packages is another set of features, and with it
+another build of every crate above the first that differs. So the device's
+recovery tests, run by themselves against a software TPM, name the same
+packages and filter (`--lib e2e_recovery`).
+
+A feature turned on in a crate low down (`zeroize`, `serde_json`, `chacha20`)
+would rebuild everything built on it. So the app's tested jobs take every
+outside crate's features from the whole workspace, whatever they select
+(`.github/actions/cargo-unify`: Cargo's `feature-unification = workspace`).
+Cargo has this on nightly only: a pinned nightly cargo drives the job's
+stable rustc, which is also what build scripts and crates that probe for
+nightly see. What ships is built by stable cargo alone, with each package's
+own features.
+
+Measured on four cores (2026-12-23), batch 5 built over `main`'s build: 6 min
+20 s and 248 outside crates, against 10 min 10 s and 395. A build of `main`
+from nothing compiles 786 crates against 783. Much of the 248 is new: host
+copies (build scripts, procedural macros) with features of their own.
+
+`cargo test` runs one test binary after another, and most of a binary's time
+is waiting. Linux's unit tests go through `.github/test-run.py`: cargo builds
+and hands each binary over, and four run at a time, the longest first. On four
+cores, 350 binaries took 19 min one after another and 6 to 7 min this way.
+A test must therefore keep to folders and ports of its own.
 
 ### Debug information and optimisation
 

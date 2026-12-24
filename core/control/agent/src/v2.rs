@@ -327,68 +327,14 @@ pub fn apply(
     let Some(plan) = journal.desired.clone() else {
         return Ok(());
     };
+    // one that fails keeps none of the others from its turn: it is tried
+    // again at the next, and the first such error is said
+    let mut failed = None;
     for id in &plan.stops {
-        if let Some(old) = journal.applied.get(id) {
-            let contract = config
-                .contracts
-                .iter()
-                .find(|c| c.id == old.service)
-                .ok_or("installed adapter disappeared")?;
-            if let Some(job) = &old.job {
-                driver.job(job, "cancel")?;
-            } else if config.by_boxes(contract) {
-                // placed by the boxes (copies_wanted), never by a plan
-            } else {
-                driver.service(contract.adapter, false)?;
-            }
-            journal.applied.remove(id);
-        }
-        if !journal.stopped.contains(id) {
-            journal.stopped.push(*id);
-        }
+        failed = failed.or(stop(config, journal, driver, *id).err());
     }
     for assignment in &plan.assignments {
-        // kept for an older release alone (remembered, below)
-        if !assignment.desired {
-            continue;
-        }
-        let contract = config
-            .contracts
-            .iter()
-            .find(|c| c.id == assignment.service)
-            .ok_or("installed adapter disappeared")?;
-        if let Some(job) = &assignment.job {
-            let observed = driver.job(job, "ensure")?;
-            if matches!(
-                observed.state,
-                ExecutionState::Unknown | ExecutionState::Cancelled
-            ) && !journal.failed.iter().any(|f| f.assignment == job.id)
-            {
-                journal.failed.push(FailedAttempt {
-                    assignment: job.id,
-                    generation: job.generation,
-                });
-            }
-            if let Some(candidate) = observed.candidate {
-                if candidate.job != job.job
-                    || candidate.assignment != job.id
-                    || candidate.attempt != job.attempt
-                    || candidate.generation != job.generation
-                {
-                    return Err("executor result identity mismatch".into());
-                }
-                if !journal
-                    .candidates
-                    .iter()
-                    .any(|c| c.assignment == candidate.assignment)
-                {
-                    journal.candidates.push(candidate);
-                }
-            }
-        } else if !config.by_boxes(contract) {
-            driver.service(contract.adapter, true)?;
-        }
-        journal.applied.insert(assignment.id, assignment.clone());
+        failed = failed.or(run(config, journal, driver, assignment).err());
     }
     journal.events = plan.events;
     // a controller that refuses plans for a while must not make the reports
@@ -401,8 +347,81 @@ pub fn apply(
     journal.failed.drain(..extra);
     let extra = journal.candidates.len().saturating_sub(64);
     journal.candidates.drain(..extra);
+    failed.map_or(Ok(()), Err)
+}
+
+fn stop(config: &Config, journal: &mut Journal, driver: &mut impl Driver, id: u64) -> Result<(), String> {
+    if let Some(old) = journal.applied.get(&id) {
+        let contract = config
+            .contracts
+            .iter()
+            .find(|c| c.id == old.service)
+            .ok_or("installed adapter disappeared")?;
+        if let Some(job) = &old.job {
+            driver.job(job, "cancel")?;
+        } else if config.by_boxes(contract) {
+            // placed by the boxes (copies_wanted), never by a plan
+        } else {
+            driver.service(contract.adapter, false)?;
+        }
+        journal.applied.remove(&id);
+    }
+    if !journal.stopped.contains(&id) {
+        journal.stopped.push(id);
+    }
     Ok(())
 }
+
+fn run(
+    config: &Config,
+    journal: &mut Journal,
+    driver: &mut impl Driver,
+    assignment: &commonty_control_worker::scheduler::Assignment,
+) -> Result<(), String> {
+    // kept for an older release alone (remembered, below)
+    if !assignment.desired {
+        return Ok(());
+    }
+    let contract = config
+        .contracts
+        .iter()
+        .find(|c| c.id == assignment.service)
+        .ok_or("installed adapter disappeared")?;
+    if let Some(job) = &assignment.job {
+        let observed = driver.job(job, "ensure")?;
+        if matches!(
+            observed.state,
+            ExecutionState::Unknown | ExecutionState::Cancelled
+        ) && !journal.failed.iter().any(|f| f.assignment == job.id)
+        {
+            journal.failed.push(FailedAttempt {
+                assignment: job.id,
+                generation: job.generation,
+            });
+        }
+        if let Some(candidate) = observed.candidate {
+            if candidate.job != job.job
+                || candidate.assignment != job.id
+                || candidate.attempt != job.attempt
+                || candidate.generation != job.generation
+            {
+                return Err("executor result identity mismatch".into());
+            }
+            if !journal
+                .candidates
+                .iter()
+                .any(|c| c.assignment == candidate.assignment)
+            {
+                journal.candidates.push(candidate);
+            }
+        }
+    } else if !config.by_boxes(contract) {
+        driver.service(contract.adapter, true)?;
+    }
+    journal.applied.insert(assignment.id, assignment.clone());
+    Ok(())
+}
+
 pub fn report(
     config: &Config,
     journal: &mut Journal,

@@ -2114,6 +2114,10 @@ export class Storage {
     if (!report || !fields.every((f) => Number.isSafeInteger(report[f]) && report[f] >= 0)) {
       return text(400, 'not a report');
     }
+    // the boxes only the relay reaches, which a box behind says; one of an
+    // older release does not
+    const byRelay = (Array.isArray(report.relay_only) ? report.relay_only : [])
+      .filter((n) => typeof n === 'string' && /^[a-z0-9-]{1,63}$/.test(n)).slice(0, 8);
     const t = now();
     const name = (await this.boxes())[key].name;
     const s = await this.boxState(key);
@@ -2124,7 +2128,7 @@ export class Storage {
       stuck: report.stuck > 0 ? `${report.stuck} stripe(s) have too few pieces left to rebuild` : null,
       room: report.no_room > 0 ? `${report.no_room} piece(s) have nowhere to go: add room` : null,
       behind: s.behindSince !== null && t - s.behindSince >= behindFor
-        ? `${report.waiting} piece(s) waiting for repair since ${new Date(s.behindSince * 1000).toISOString()}` : null,
+        ? `${report.waiting} piece(s) waiting for repair since ${new Date(s.behindSince * 1000).toISOString()}${byRelay.length ? `: only the relay reaches ${byRelay.join(', ')}, a few pieces a day` : ''}` : null,
       damaged: report.bad_pieces > 0 ? `${report.bad_pieces} damaged piece(s) found and thrown away` : null,
     };
     const lines = [];
@@ -2144,7 +2148,7 @@ export class Storage {
       }
     }
     s.summary = { waiting: report.waiting > 0, stuck: report.stuck, no_room: report.no_room };
-    s.report = { ...report, at: t };
+    s.report = { ...Object.fromEntries(fields.map((f) => [f, report[f]])), relay_only: byRelay, at: t };
     const kept = (x) => JSON.stringify([x.alerted, x.behindSince ?? null, x.summary ?? null]);
     if (kept(s) !== kept(JSON.parse(before)) || t - s.at >= REFRESH) {
       s.at = t;
@@ -3074,6 +3078,9 @@ export default {
         const reserved = await reservedSender(env, peeked.from);
         const held = relayHeld(env, box, reserved, quiet, t);
         if (held) return held;
+        // said in words: the app tells the person whose clock is wrong
+        const at = now();
+        if (Math.abs(at - peeked.time) > SKEW) return text(403, `stale request: signed ${peeked.time}, the relay's clock ${at}`);
         if (!(await sending(box, frame, env, peeked))) return text(403, 'not a signed request for a box of the fleet');
         const headers = {
           [RELAYED_HEADER]: quiet ? 'quiet' : '1',

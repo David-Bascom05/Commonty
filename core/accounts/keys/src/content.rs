@@ -435,7 +435,8 @@ impl<'a> Content<'a> {
     /// The app's: a write is stored as best it can be and protected after
     /// (maintain_recovery), never refused for want of protection
     pub fn set_store_first(&mut self){self.store_first=true;}
-    pub fn recovery_protected(&self)->bool{!self.bootstrap || self.boxes.iter().any(|b|b.store.retention_protected(&prefix(&self.namespace)).unwrap_or(false))}
+    pub fn recovery_protected(&self)->bool{commonty_storage::protection::ON && self.recovery_protected_somewhere()}
+    fn recovery_protected_somewhere(&self)->bool{!self.bootstrap || self.boxes.iter().any(|b|b.store.retention_protected(&prefix(&self.namespace)).unwrap_or(false))}
 
     /// Who wrote a file: its signed entry's account, once checked against
     /// the access record (Write at the entry's ordered position). None for a
@@ -556,7 +557,8 @@ impl<'a> Content<'a> {
             (id, key, c, start)
         }).collect();
         if at != size { return Err("the shared file length does not match".into()); }
-        Ok(SharedFile { chunks, size, boxes: self.boxes.to_vec(), prefix: prefix(&self.namespace), salt: self.manifest.logical.salt, cache:Default::default() })
+        let reader = self.reader_keys.get(&self.current).ok_or("this shared item has no reader key yet")?.clone();
+        Ok(SharedFile { chunks, size, reader, boxes: self.boxes.to_vec(), prefix: prefix(&self.namespace), salt: self.manifest.logical.salt, cache:Default::default() })
     }
     // a chunk sealed under a random key of its own
     fn write_chunk(&self, id: &Key, plain: &[u8]) -> Result<Chunk, String> {
@@ -581,6 +583,11 @@ impl<'a> Content<'a> {
         let mut disks=BTreeSet::new();let mut homes=BTreeSet::new();
         let distinct:Vec<_>=self.boxes.iter().filter(|b|disks.insert(b.disk)).collect();
         if distinct.is_empty(){return Err("shared content needs a reachable storage disk".into());}
+        // off: three homes when there are, as pieces of a member's own files
+        if !commonty_storage::protection::ON {
+            let apart:Vec<_>=distinct.iter().copied().filter(|b|b.home.is_some_and(|h|h!=0 && homes.insert(h))).take(3).collect();
+            return Ok(if apart.len()==3{apart}else{distinct.into_iter().cycle().take(3).collect()});
+        }
         let protected=self.recovery_protected();
         let independent:Vec<_>=distinct.iter().copied().filter(|b|b.home.is_some_and(|h|h!=0 && homes.insert(h)) && b.store.retention_capability().unwrap_or(false)).take(3).collect();
         if independent.len()==3{return Ok(independent);}
@@ -794,6 +801,79 @@ fn read_chunk_budgeted(boxes: &[BoxStore], prefix: &str, salt: &Key, id: &Key, k
     Ok(Some(plain))
 }
 
+/// What a box needs to read one chunk of a file made public, and for nothing
+/// else (docs/design/buckets.md). Of what is sealed it opens that chunk alone.
+/// With it goes the space's reader key, which a box asks before it gives a
+/// piece: it fetches what is sealed, opens none of it, writes nothing, and
+/// stops working when the key set moves. The
+/// salt is the space's: with it, someone can tell whether bytes they already
+/// have are some chunk of this space, so give openers only of a space all of
+/// whose files are public. No disk or box is named.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Opener {
+    prefix: String,
+    id: Key,
+    key: Key,
+    salt: Key,
+    size: usize,
+    sealed: usize,
+    piece_len: usize,
+    pieces: [String; 3],
+    reader: Key,
+}
+
+impl Opener {
+    /// The plain bytes' length it gives.
+    pub fn size(&self) -> usize {
+        self.size
+    }
+
+    // whoever made it chose every field: nothing is read or allocated past a
+    // chunk's size, and only a space's pieces are named
+    fn well_formed(&self) -> bool {
+        let hex = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+        let parts: Vec<&str> = self.prefix.split('/').collect();
+        self.size <= CHUNK
+            && self.sealed <= CHUNK + 65536
+            && self.piece_len <= CHUNK
+            && self.sealed <= self.piece_len.saturating_mul(2)
+            && self.pieces.iter().all(|p| hex(p))
+            && matches!(parts.as_slice(), ["s", record, service, thing, ""]
+                if hex(record) && hex(thing) && !service.is_empty() && service.bytes().all(|b| b.is_ascii_lowercase()))
+    }
+
+    /// The seed of the key reads of its pieces are signed with
+    /// (`FileDeviceKey::from_secret`).
+    pub fn reader(&self) -> &Key {
+        &self.reader
+    }
+
+    /// The chunk, from whichever of `boxes` hold two of its pieces.
+    pub fn read(&self, boxes: &[BoxStore]) -> Result<Vec<u8>, String> {
+        if !self.well_formed() {
+            return Err("this is not a chunk's opener".into());
+        }
+        let mut pieces: Vec<Option<Vec<u8>>> = vec![None; 3];
+        for (i, hash) in self.pieces.iter().enumerate() {
+            let name = format!("{}pieces/{hash}", self.prefix);
+            pieces[i] = boxes.iter().find_map(|b| {
+                let bytes = b.store.get_range(&name, 0, self.piece_len as u64 + 1).ok()?;
+                (bytes.len() == self.piece_len && hex::encode(digest(&bytes)) == *hash).then_some(bytes)
+            });
+            if pieces.iter().flatten().count() == 2 {
+                break;
+            }
+        }
+        let data = erasure::restore_data(&pieces, 2, 1, self.piece_len).map_err(err)?;
+        let mut sealed = erasure::join(&data, 2, self.sealed);
+        let mut plain = vec![0; self.size];
+        crypto::open_chunk(&self.key, &self.salt, &self.id, &mut sealed, &mut plain)
+            .map_err(|_| "the chunk's commitment does not match")?;
+        Ok(plain)
+    }
+}
+
 /// A shared file's chunks, read by range (`Content::range_file`). Its keys
 /// open this file alone; it is dropped with the rest when the device locks.
 pub struct SharedFile {
@@ -804,9 +884,18 @@ pub struct SharedFile {
     boxes: Vec<BoxStore>,
     prefix: String,
     salt: Key,
+    reader: Zeroizing<Key>,
 }
 impl SharedFile {
     pub fn size(&self) -> u64 { self.size }
+    /// An opener for each chunk, in order: whoever holds them reads this
+    /// file, and the holder of one needs nothing else.
+    pub fn openers(&self) -> Vec<Opener> {
+        self.chunks.iter().filter_map(|(id, key, c, _)| Some(Opener {
+            prefix: self.prefix.clone(), id: *id, key: **key, salt: self.salt,
+            size: c.size, sealed: c.sealed, piece_len: c.piece_len, pieces: c.pieces.clone().try_into().ok()?, reader: *self.reader,
+        })).collect()
+    }
     /// `len` bytes from `at`, fewer only at the end.
     pub fn read_range(&self, at: u64, len: u64) -> Result<Vec<u8>, String> {
         let end = at.saturating_add(len).min(self.size);
@@ -979,6 +1068,19 @@ impl Content<'_> {
     }
 }
 
+#[path="content_recovery.rs"]
+mod recovery;
+
+pub use recovery::export_shared as export_recovery;
+
+pub use recovery::export_shared_streaming as export_recovery_streaming;
+
+pub use recovery::{ScrubProgress,ScrubStep,PlainProgress,PlainStep};
+
+#[path = "content_stream.rs"]
+mod stream;
+pub use stream::StreamingEdit;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1047,16 +1149,3 @@ mod tests {
         assert!(!commonty_accounts_core::content::reaches(&links, &id(1).name(&n), &id(3).name(&n)));
     }
 }
-
-#[path="content_recovery.rs"]
-mod recovery;
-
-pub use recovery::export_shared as export_recovery;
-
-pub use recovery::export_shared_streaming as export_recovery_streaming;
-
-pub use recovery::{ScrubProgress,ScrubStep,PlainProgress,PlainStep};
-
-#[path = "content_stream.rs"]
-mod stream;
-pub use stream::StreamingEdit;

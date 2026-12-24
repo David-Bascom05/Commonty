@@ -459,7 +459,7 @@ impl Client {
         }
         if hostile.contains(&signer) {
             atomic_write(&self.dir, "recovery-homes.unconfirmed", &bytes, self.faults.as_deref())?;
-            fs::remove_file(self.dir.join("recovery-homes"))?;
+            self.dir.remove(self.dir.join("recovery-homes"))?;
             return Err(Error::Refused("the boxes' homes were pinned by a device taken out of the account: pin each box's home again (protect-home)".into()));
         }
         self.sign_and_share_pins(pins)
@@ -604,6 +604,18 @@ impl Client {
     // place with neither is down for protection; the region is the Worker's
     // signed word, unknown if it has none
     pub(super) fn protection_places(&self) -> Result<Vec<Place>, Error> {
+        Ok(self.protection_homes()?.into_iter().map(|mut p| {
+            let space=self.stores.get(&p.id).and_then(|s|s.space().ok());
+            p.free=space.map_or(0,|s|s.0);
+            p.up&=space.is_some();
+            p
+        }).collect())
+    }
+
+    /// The same without asking any box for its room (`up`: its home is
+    /// known): from memory and this device's files, so it can run while the
+    /// client is held
+    pub(super) fn protection_homes(&self) -> Result<Vec<Place>, Error> {
         let mut pins = self.home_pins()?;
         if self.worker_key.is_some() {
             let located = self.located();
@@ -620,8 +632,7 @@ impl Client {
         let all = self.cat.boxes.iter().map(|b|(b.place,b.place))
             .chain(self.disk_places.iter().copied());
         Ok(all.map(|(id,base)| {
-            let space=self.stores.get(&id).and_then(|s|s.space().ok());
-            let mut p=Place{id,box_id:base,region:0,home:0,free:space.map_or(0,|s|s.0),up:space.is_some()};
+            let mut p=Place{id,box_id:base,region:0,home:0,free:0,up:true};
             match pins.homes.get(&base) {
                 Some((region, home)) if !region.is_empty() && !home.is_empty() && home != locate::UNKNOWN => {
                     p.region = hash64(region);
@@ -645,6 +656,8 @@ impl Client {
     // and unknown writes wait as protected ones do. The chain kept only ever moves forward
     // (refresh_account, Account::replaces), so an older unmarked one never wins.
     pub fn protection_state(&self) -> Result<Protection, Error> {
+        // off: not asked of any box, so none away holds anything up
+        if !crate::protection::ON { return Ok(Protection::BestEffort); }
         if self.dir.join(POLICY).exists() { return Ok(Protection::Established); }
         if self.account.protected() {
             self.latch_local()?;
@@ -698,7 +711,7 @@ impl Client {
     /// keep retention, counts as protected
     pub fn holds_safely(&self) -> bool {
         if self.waiting_uploads() > 0 { return false; }
-        let protected = self.account.protected() || match self.protection_state() {
+        let protected = (crate::protection::ON && self.account.protected()) || match self.protection_state() {
             Ok(Protection::Established) => true,
             Ok(Protection::BestEffort) => false,
             _ => self.stores.values().any(|s| s.retention_capability().unwrap_or(false)),
@@ -726,6 +739,7 @@ impl Client {
     }
 
     pub(super) fn latch_local(&self) -> Result<(), Error> {
+        if !crate::protection::ON { return Ok(()); }
         if !self.dir.join(POLICY).exists() {atomic_write(&self.dir, POLICY, b"commonty home-loss policy v1\n", self.faults.as_deref())?;}
         Ok(())
     }
@@ -865,8 +879,8 @@ impl Client {
         // a crash can leave extra journal records, never remove an obligation.
         if !expired_paths.is_empty() {
             for path in expired_paths {
-                if let Some(digest)=path.file_name(){let _=fs::remove_file(self.dir.join("recovery-index").join(digest));}
-                fs::remove_file(path)?;
+                if let Some(digest)=path.file_name(){let _=self.dir.remove(self.dir.join("recovery-index").join(digest));}
+                self.dir.remove(path)?;
             }
             crate::boxes::sync_dir(&self.dir.join(JOURNAL))?;
         }
@@ -882,7 +896,7 @@ impl Client {
             let Some(entry)=cursor.as_mut().and_then(Iterator::next)else{*cursor=None;break;};let entry=entry?;
             let name=entry.file_name().to_string_lossy().into_owned();
             if name.len()==64 && name.bytes().all(|b|b.is_ascii_hexdigit()) && !required.contains(&name) && entry.file_type()?.is_file() {
-                fs::remove_file(entry.path())?;removed=true;
+                self.dir.remove(entry.path())?;removed=true;
             }
         }
         if removed {crate::boxes::sync_dir(&cache)?;}
@@ -895,7 +909,7 @@ impl Client {
         for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
             let refs = snapshot.catalog.manifests.get(&v.content).ok_or(Error::Corrupt("recovery manifest missing"))?;
             if refs.iter().try_fold(0u64, |n, r| n.checked_add(r.len)) != Some(v.size) { return Err(Error::Corrupt("recovery manifest length")); }
-            for r in refs {
+            for r in refs.iter() {
                 let loc = snapshot.catalog.chunks.get(&r.id).ok_or(Error::Corrupt("recovery chunk missing"))?;
                 needed.insert(loc.bundle);
             }
@@ -965,10 +979,10 @@ impl Client {
             p.up &= self.stores.get(&p.id).is_some_and(|s| s.retention_capability().unwrap_or(false));
         }
         // where an earlier part of this move already put them
-        for (id, rec) in &mut snapshot.catalog.bundles {
+        for (id, rec) in snapshot.catalog.bundles.clone().iter() {
             let Some(now) = self.cat.bundles.get(id).and_then(|b| b.stripe.as_ref()) else { continue };
             if rec.stripe.as_ref().is_some_and(|old| old.fingerprints == now.fingerprints && old.rev < now.rev) {
-                rec.stripe = Some(now.clone());
+                snapshot.catalog.bundles.insert(*id, BundleRec { stripe: Some(now.clone()), ..rec.clone() });
             }
         }
         let checked = self.check_recovery(snapshot, &eligible, true,true)?;
@@ -1095,7 +1109,7 @@ impl Client {
         let mut restored_bundle=None;
         for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
             let mut hash=blake3::Hasher::new();hash.update(&v.content);hash.update(&v.size.to_le_bytes());hash.update(&snapshot.ring.encode());
-            if let Some(refs)=snapshot.catalog.manifests.get(&v.content) {for r in refs {
+            if let Some(refs)=snapshot.catalog.manifests.get(&v.content) {for r in refs.iter() {
                 hash.update(&r.id);hash.update(&r.len.to_le_bytes());
                 if let Some(loc)=snapshot.catalog.chunks.get(&r.id){hash.update(format!("{loc:?}").as_bytes());}
             }}
@@ -1233,7 +1247,7 @@ impl Client {
         atomic_write(&self.dir,&format!("recovery-auxiliary/{name}"),bytes,self.faults.as_deref())?;
         atomic_write(&self.dir,&format!("recovery-auxiliary/{own}"),&signed,self.faults.as_deref())?;
         // the next flush commits it, whatever the last one said
-        let _=fs::remove_file(self.dir.join(crate::client::FLUSH_COMMITTED));
+        let _=self.dir.remove(self.dir.join(crate::client::FLUSH_COMMITTED));
         // Other devices merge this device's archives only through its signed
         // manifest. Publishing is best effort: this device's own commits carry
         // the local copies regardless.
@@ -1295,7 +1309,8 @@ impl Client {
         Ok(found)
     }
     pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error> {
-        if self.account.links.is_empty(){return Ok(self.protection_status());}
+        if !crate::protection::ON || self.account.links.is_empty(){return Ok(self.protection_status());}
+        self.first_tries_gone();
         // the account says so before anything is hashed or staged, so this
         // commit carries the marked account and the next rereads nothing
         self.mark_when_protecting()?;
@@ -1495,7 +1510,7 @@ impl Client {
                 let Some(version)=snapshot.catalog.index.versions.iter().find(|v|v.id==*id)else{continue};
                 let refs=snapshot.catalog.manifests.get(&version.content).ok_or(Error::Corrupt("sample manifest"))?;
                 let mut identity=blake3::Hasher::new();identity.update(&version.content);identity.update(&version.size.to_le_bytes());
-                for r in refs {identity.update(&r.id);identity.update(&r.len.to_le_bytes());}
+                for r in refs.iter() {identity.update(&r.id);identity.update(&r.len.to_le_bytes());}
                 let fingerprint=identity.finalize().to_hex().to_string();
                 if cursor.fingerprint!=fingerprint {cursor.chunk=0;cursor.fingerprint=fingerprint;cached=None;}
                 if cursor.chunk>refs.len(){cursor.chunk=0;}
@@ -1714,6 +1729,7 @@ impl Client {
     // taken in is told. The first sync after a gap is a person's catch-up and
     // puts off still, unless five such have passed.
     pub(super) fn verify_recovery_if_due(&self,took_in:bool)->Result<(),Error> {
+        if !crate::protection::ON {return Ok(());}
         const DAY:u64=86_400;
         const WEEK:u64=7*DAY;
         // A diagnostic failure stays visible but is retried at most hourly.
@@ -1731,7 +1747,7 @@ impl Client {
             let put_off=self.dir.join(format!("{name}-put-off"));
             let waiting=due(self.verification_record(name),period);
             if waiting && took_in && !self.put_off_long_enough(&put_off,limit)? {continue;}
-            match fs::remove_file(&put_off) {
+            match self.dir.remove(&put_off) {
                 Err(e) if e.kind()!=std::io::ErrorKind::NotFound=>return Err(e.into()),
                 _=>{}
             }
@@ -1843,6 +1859,7 @@ mod resource_tests {
     // a commit in the journal is never asked of the boxes again: every pass
     // asked every box for every commit, most of a device's catch-up
     // (storage-speed-net)
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn journaled_commits_are_not_read_from_the_boxes_again() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"journal").unwrap();
@@ -1859,6 +1876,7 @@ mod resource_tests {
         assert_eq!(reads,0,"journaled commits read from the boxes again");
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn signed_history_index_is_rebuilt_after_tampering_and_never_masks_scrub_corruption() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"index").unwrap();
@@ -1876,6 +1894,7 @@ mod resource_tests {
         assert!(!client.protection_status().current_protected);
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn plaintext_sampling_resumes_a_bounded_cycle_without_early_success() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"plaintext cursor").unwrap();
@@ -1886,6 +1905,7 @@ mod resource_tests {
         let second=client.verify_recovery_sample(40).unwrap();assert!(second.success);assert!(!second.pending);assert_eq!(second.checked_versions,8);assert_eq!(second.last_success,100);
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn ciphertext_scrub_resumes_without_reporting_partial_success() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"cursor").unwrap();
@@ -1927,6 +1947,7 @@ mod resource_tests {
         assert!(checked>75_000,"{checked} objects verified");
     }
 
+    #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
     #[test]
     fn failed_verification_is_visible_without_retrying_each_sync() {
         let dir=tempfile::tempdir().unwrap();let (mut client,_)=Client::init(dir.path(),"retry").unwrap();

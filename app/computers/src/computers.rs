@@ -5,29 +5,17 @@
 //! device key: its secret never leaves the app.
 #[allow(unused_imports)]
 use crate::prelude::*;
+pub use commonty_app_device::ask_pace::openssh_public;
+use commonty_app_device::ask_pace::{BUSY_FOR, LIST_BUSY_EVERY, LIST_EVERY, LIST_MOST_WAIT};
 use commonty_app_device::control::Control;
 use commonty_app_device::device::Device;
-use commonty_app_device::sitting::{Held, Sitting};
-use ed25519_dalek::SigningKey;
+use commonty_app_device::sitting::{Held, OfSitting, Sitting};
 use serde_json::{json, Value};
 use commonty_storage::keys::DeviceKey;
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
-/// where the device's SSH key is kept, sealed to the device key
-const SSH_KEY: &str = "computer-ssh-key";
 const GIB: u64 = 1 << 30;
-
-/// An Ed25519 public key in OpenSSH's one-line form
-pub fn openssh_public(key: &[u8; 32]) -> String {
-    use base64::Engine;
-    let mut blob = Vec::with_capacity(51);
-    for part in [b"ssh-ed25519".as_slice(), key.as_slice()] {
-        blob.extend_from_slice(&(part.len() as u32).to_be_bytes());
-        blob.extend_from_slice(part);
-    }
-    format!("ssh-ed25519 {}", base64::engine::general_purpose::STANDARD.encode(blob))
-}
 
 /// The member's login on their computers: their name as a Linux user, or
 /// `member` when it makes none the box takes
@@ -386,7 +374,6 @@ fn connected(dir: &std::path::Path, who: &str, name: &str, at: u64) {
 
 /// What computers.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait ComputersExt {
-    fn ssh_key(&self) -> Result<SigningKey, String>;
     fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String>;
     fn computer_call(&self, op: &str, payload: String) -> Result<Value, String>;
     fn computers(&self, action: &Value) -> Result<Value, String>;
@@ -401,26 +388,12 @@ pub trait ComputersExt {
 }
 
 impl ComputersExt for Device {
-    /// This device's SSH key for its computers, made the first time
-    fn ssh_key(&self) -> Result<SigningKey, String> {
-        let key = self.with_client(|c| Ok(c.device_key()))?;
-        if let Some(b) = self.ownership_open(key.as_ref(), SSH_KEY)? {
-            let s: [u8; 32] = b.as_slice().try_into().map_err(|_| "the SSH key kept here is damaged")?;
-            return Ok(SigningKey::from_bytes(&s));
-        }
-        let mut s = Zeroizing::new([0u8; 32]);
-        getrandom::getrandom(s.as_mut()).map_err(|e| e.to_string())?;
-        self.ownership_save(key.as_ref(), SSH_KEY, s.as_ref())?;
-        Ok(SigningKey::from_bytes(&s))
-    }
-
     // the device key for the controller: the one kept for this sitting,
     // so a sync holding the client never holds up the page
     fn controller_key(&self) -> Result<std::sync::Arc<dyn DeviceKey>, String> {
-        let kept = KEYS.lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned();
-        match (kept, self.session()) {
-            (Some((at, k)), Some(now)) if at == now => Ok(k),
-            _ => self.with_client(|c| Ok(c.device_key())),
+        match self.this_sitting().and_then(|s| s.memory(|k: &mut KeptKey| k.0.clone())).flatten() {
+            Some(k) => Ok(k),
+            None => self.with_client(|c| Ok(c.device_key())),
         }
     }
 
@@ -518,10 +491,7 @@ impl ComputersExt for Device {
     // the list kept on the device, with only the key kept for this sitting:
     // never waits on the client
     fn computers_kept(&self, username: &str) -> Option<Value> {
-        let (at, key) = KEYS.lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned()?;
-        if self.session() != Some(at) {
-            return None;
-        }
+        let key = self.this_sitting()?.memory(|k: &mut KeptKey| k.0.clone())??;
         let sealed = std::fs::read(self.dir.join(KEPT_LIST)).ok()?;
         let plain = Zeroizing::new(key.unseal(&sealed).ok()?);
         let v: Value = serde_json::from_slice(&plain).ok()?;
@@ -625,18 +595,7 @@ impl ComputersExt for Device {
     }
 }
 
-/// The controller asked for the list at most once a minute however often
-/// the page or a program asks (2026-12-12: a loop spent the account's daily
-/// request budget in an hour), and after a failure not again for a minute,
-/// doubling up to an hour. Between, the last answer, or the last failure.
-/// While a change this device made is under way (an order its box has not
-/// answered), every LIST_BUSY_EVERY seconds for at most BUSY_FOR after it,
-/// so the page sees a restart through as it happens
-pub const LIST_EVERY: u64 = 60;
-pub const LIST_MOST_WAIT: u64 = 3600;
-pub const LIST_BUSY_EVERY: u64 = 4;
-pub const BUSY_FOR: u64 = 600;
-
+/// The list, asked for at the pace of `commonty_app_device::ask_pace`
 #[derive(Default)]
 pub struct Paced {
     /// the account it is for, when it was asked, and what came
@@ -770,25 +729,21 @@ pub fn paced_list(list: &Held<Paced>, still: impl Fn() -> Option<u64>, who: &str
     }
 }
 
-/// The device keys kept for the sitting, by device folder, as Photos' and
-/// Movies' keys are: the controller asked without the client
-static KEYS: std::sync::Mutex<BTreeMap<std::path::PathBuf, KeptKey>> = std::sync::Mutex::new(BTreeMap::new());
-
-// the sitting it was kept in, and the key
-type KeptKey = (u64, std::sync::Arc<dyn DeviceKey>);
-
-/// Unlocked: the device key kept for the sitting
-pub fn keep_key(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64) {
-    KEYS.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), (epoch, c.device_key()));
+/// The device key kept for the sitting, as Photos' and Movies' keys are: the
+/// controller asked without the client
+#[derive(Default)]
+struct KeptKey(Option<std::sync::Arc<dyn DeviceKey>>);
+impl OfSitting for KeptKey {
+    const APP: &'static str = "computers";
 }
 
-/// Locked, by any way: the kept key goes, and the list of computers
-pub fn forget(dir: &std::path::Path, ended: u64) {
-    let mut keys = KEYS.lock().unwrap_or_else(|e| e.into_inner());
-    if keys.get(dir).is_some_and(|(at, _)| *at <= ended) {
-        keys.remove(dir);
-    }
-    drop(keys);
+/// Unlocked: the device key kept for the sitting
+pub fn keep_key(sitting: &Sitting, c: &commonty_storage::client::Client) {
+    sitting.memory(|k: &mut KeptKey| k.0 = Some(c.device_key()));
+}
+
+/// Locked, by any way: the list of computers goes
+pub fn forget(ended: u64) {
     LIST.forget(ended);
 }
 
@@ -848,6 +803,7 @@ const NOW_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::SigningKey;
 
     // a terminal of the test's own: a script, run as a terminal is
     #[cfg(target_os = "linux")]

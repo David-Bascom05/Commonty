@@ -326,7 +326,7 @@ impl MailExt for Device {
         let me = self.bound().map(|b| b.username).unwrap_or_default();
         let domain = self.cfg.domain.clone();
         let last = last_list(self, &account);
-        self.with_client_mut(|c| {
+        self.by("mail").with_client_mut(|c| {
             // a list not readable yet is left alone: what comes in meanwhile
             // is held on this device and its box copy kept
             let written = lists::settle(c).and_then(|()| {
@@ -359,7 +359,7 @@ impl MailExt for Device {
                     let (Some(secret), Ok(gk)) = (secret_for(c.ring(), gen), c.ring().gen(gen)) else {
                         continue;
                     };
-                    let Ok(public) = mail_public(gk) else { continue };
+                    let public = mail_public(gk);
                     let me = Me {
                         public,
                         addresses: &addresses,
@@ -410,6 +410,15 @@ impl MailExt for Device {
             if !published || !c.holds_safely() {
                 return Ok(new);
             }
+            // a message that is not on the boxes keeps its other copies; not
+            // known which those are: all do, until the next look
+            let not_there = match c.files_not_on_boxes_read() {
+                Ok(names) => names,
+                Err(e) => { eprintln!("mail taken in, its other copies kept: {e}"); return Ok(new); }
+            };
+            taken.retain(|(_, name)| name.rsplit('/').next().and_then(|n| n.split_once('.')).is_none_or(|(id, _)| {
+                !not_there.iter().any(|f| f.strip_prefix("mail/").is_some_and(|f| f.split_once('.').is_some_and(|(of, _)| of == id)))
+            }));
             let hold=self.mail_hold(c.device_key())?;
             let mut acknowledged=std::collections::BTreeSet::new();
             for (store, name) in &taken {
@@ -437,6 +446,8 @@ impl MailExt for Device {
                 let (list, behind) = listed(self, filter)?;
                 let protection_warning = if behind {
                     Some("Showing your mail as this device last had it.".into())
+                } else if !commonty_storage::protection::ON {
+                    None
                 } else if protection.established && !protection.current_protected {
                     Some(PENDING.into())
                 } else if !protection.established {
@@ -462,7 +473,7 @@ impl MailExt for Device {
                 json!({ "changed": changed, "warning": taken.is_err().then_some(PENDING) })
             }
             Mail::Open { id } => {
-                let m = self.with_client_mut(|c| {
+                let m = self.by("mail").with_client_mut(|c| {
                     // a message opens from this device's copy when the list
                     // cannot be written; it is marked read once it can
                     let (mut index, read) = match lists::read_index(c) {
@@ -475,8 +486,10 @@ impl MailExt for Device {
                     e.read = true;
                     let entry = view(e);
                     if let Some(read) = read.filter(|_| first) {
-                        lists::write_index(c, &read, &index)?;
-                        c.save().map_err(|e| e.to_string())?;
+                        // a full disk keeps the mark back, never the message
+                        if let Err(e) = lists::write_index(c, &read, &index).and_then(|()| c.save().map_err(|e| e.to_string())) {
+                            eprintln!("mail: not marked read yet: {e}");
+                        }
                     }
                     let shown = message::show(&raw);
                     Ok(MailMessage {
@@ -494,7 +507,7 @@ impl MailExt for Device {
                 json!(m)
             }
             Mail::Mark { id, read, spam } => {
-                self.with_client_mut(|c| {
+                self.by("mail").with_client_mut(|c| {
                     let (mut index, read_from) = lists::read_index(c)?;
                     let (mut filter, filter_from) = match lists::read_filter(c) {
                         Ok((f, from)) => (f, Some(from)),
@@ -535,7 +548,7 @@ impl MailExt for Device {
                 if label.is_empty() || label.len() > 40 || label.chars().any(char::is_control) {
                     return Err("a label is 1 to 40 characters".into());
                 }
-                self.with_client_mut(|c| {
+                self.by("mail").with_client_mut(|c| {
                     let (mut index, read) = lists::read_index(c)?;
                     let e = index.get_mut(id).ok_or("no such message")?;
                     e.labels.retain(|l| l != label);
@@ -729,9 +742,9 @@ impl MailExt for Device {
     // Kept in the account's own files, so every device of it has it
     fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String> {
         let devices_of = |a: &Key| devices_in(Some(st), a);
-        self.with_client_mut(|c| {
+        self.by("mail").with_client_mut(|c| {
             let (gen, keys) = c.ring().current();
-            let public = mail_public(keys).map_err(|e| format!("{e:?}"))?;
+            let public = mail_public(keys);
             let secret = secret_for(c.ring(), gen).ok_or("no mail key")?;
             let sealed = seal_for_member(&public, gen, account, signer, copy, raw).map_err(|e| format!("{e:?}"))?;
             let addresses = [me.to_string()];
@@ -808,7 +821,7 @@ impl MailExt for Device {
     #[cfg(not(target_os = "android"))]
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String> {
         let (_, bytes) = self.attachment(id, index)?;
-        std::fs::write(to, bytes).map_err(|e| format!("{}: {e}", to.display()))
+        commonty_app_core::files::replace_file(to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| format!("{}: {e}", to.display())))
     }
 
     /// One attachment's name and bytes, for a save dialog that takes them

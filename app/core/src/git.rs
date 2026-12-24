@@ -339,7 +339,7 @@ fn text_ok(t: &str) -> Result<(), String> {
 
 /// A repository: 1 to 100 of A-Z, a-z, 0-9, '.', '_' and '-', starting
 /// with a letter or digit, no "..", not ending in ".git" in any case
-/// (git.md, Decided; core/git/core name.rs)
+/// (git.md, Decided; core/accounts/order name.rs)
 pub fn repo_ok(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()

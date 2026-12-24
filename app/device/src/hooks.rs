@@ -14,6 +14,7 @@
 //! runs after what runs: once it is done, nothing holding keys is left. A lock
 //! waits for that, and a service that does not come to it ends the app
 use crate::device::Device;
+use crate::sitting::Sitting;
 use commonty_accounts_worker::content::Namespace;
 use commonty_storage::client::Client;
 use std::collections::{BTreeMap, VecDeque};
@@ -26,13 +27,14 @@ use std::time::{Duration, Instant};
 /// unless the service says otherwise
 pub trait Service: Sync + Send {
     /// Unlocked (or signed in): what reads that never wait need from the
-    /// client (a copy to read), kept by the service under `dir` for this
-    /// sitting (`epoch`)
-    fn keep_keys(&self, _dir: &Path, _client: &Client, _epoch: u64) {}
-    /// Locked, by any way: everything the service holds of the sitting
-    /// `ended`, and of those before, is gone when this returns: keys, content, names, lists, what is asked for
-    /// and not answered yet. No default: each service says what it holds, or
-    /// that it holds nothing. It may come after the next unlock, late: what is
+    /// client (a copy to read), kept by the service for this sitting
+    fn keep_keys(&self, _sitting: &Sitting, _client: &Client) {}
+    /// Locked, by any way: what the service has to end or keep on the disk at
+    /// a lock is done when this returns, and everything it holds of the
+    /// sitting `ended`, and of those before, outside the device's memory
+    /// (`Sitting::memory`, which the device empties right after this) is gone:
+    /// keys, content, names, lists, what is asked for and not answered yet. No
+    /// default: each service says what it holds, or that it holds nothing. It may come after the next unlock, late: what is
     /// given only once a sitting stays (`Held` sees to it); keys are given again
     fn forget(&self, device: &Device, ended: u64);
     /// What its copies take of the recently viewed budget (Settings,
@@ -61,8 +63,8 @@ pub trait Service: Sync + Send {
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
         None
     }
-    /// Files of these services (by name) came from another device: what the
-    /// service keeps of its own beside the storage is read again, before the
+    /// Files of these services (by name) came from another device, or were
+    /// changed on this one by another app: what the service keeps of its own beside the storage is read again, before the
     /// window is told
     fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>) {}
     /// A sync pass ended, or the member's own space changed (a feed signal):
@@ -88,31 +90,54 @@ pub struct BoxSeen {
     pub removed: bool,
 }
 
-static SERVICES: RwLock<Vec<(&'static str, &'static dyn Service)>> = RwLock::new(Vec::new());
+struct Registered {
+    name: &'static str,
+    service: &'static dyn Service,
+    // whose it is, to tell a second registration from another app's
+    of: std::any::TypeId,
+}
+static SERVICES: RwLock<Vec<Registered>> = RwLock::new(Vec::new());
 
-/// The service named `name`, once: a second registration of a name is
-/// ignored. The device calls services in the order they were registered
-pub fn register(name: &'static str, service: &'static dyn Service) {
+/// The service named `name`, once: registering it again changes nothing,
+/// and another app under its name is a mistake, which fails every test and
+/// is left out in a release. The device calls services in the order they
+/// were registered
+pub fn register<S: Service>(name: &'static str, service: &'static S) {
+    let of = std::any::TypeId::of::<S>();
     let mut all = SERVICES.write().unwrap_or_else(|e| e.into_inner());
-    if !all.iter().any(|(n, _)| *n == name) {
-        all.push((name, service));
+    match all.iter().find(|r| r.name == name) {
+        None => all.push(Registered { name, service, of }),
+        Some(r) if r.of == of => {}
+        Some(_) => {
+            drop(all);
+            eprintln!("two apps are named {name}: the second is left out");
+            #[cfg(debug_assertions)]
+            panic!("two apps are named {name}");
+        }
     }
+}
+
+// the name, if an app is registered under it
+pub(crate) fn registered(name: &str) -> Option<&'static str> {
+    SERVICES.read().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.name == name).map(|r| r.name)
 }
 
 /// Every registered service, in order (none held while they are called)
 pub fn services() -> Vec<(&'static str, &'static dyn Service)> {
-    SERVICES.read().unwrap_or_else(|e| e.into_inner()).clone()
+    SERVICES.read().unwrap_or_else(|e| e.into_inner()).iter().map(|r| (r.name, r.service)).collect()
 }
 
 /// The most the device waits for its services while a person waits for the
 /// device, and behind the window
 pub const WAIT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(2) };
 pub const WAIT_BEHIND: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(10) };
-// calls waiting for a service to be done with the ones before
+// calls waiting for a service to be done with the ones before; the oldest is
+// dropped for one more. FORGET is none of them: it always has its place
 const MOST_WAITING: usize = 64;
+const FORGET: &str = "forget";
 
 /// The most a lock waits for its services to forget; past it the app ends
-pub const LOCK_WAIT: Duration = if cfg!(test) { Duration::from_millis(500) } else { Duration::from_secs(10) };
+pub const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 /// Time given to somebody else to come to an end, counted in short waits: one
 /// that took far longer than it should (a lid closed, the app frozen, a
@@ -216,8 +241,9 @@ fn ask<T: Send + 'static>(service: &'static str, lane: &'static str, dir: &Path,
     let mut all = lanes();
     let l = all.entry((service, lane, dir.to_path_buf())).or_default();
     l.waiting.retain(|j| !instead.contains(&j.what.as_str()));
-    if l.waiting.len() >= MOST_WAITING {
-        l.waiting.pop_front();
+    let calls = || l.waiting.iter().enumerate().filter(|(_, j)| j.what != FORGET).map(|(at, _)| at);
+    if let Some(oldest) = calls().next().filter(|_| calls().count() >= MOST_WAITING) {
+        l.waiting.remove(oldest);
     }
     l.waiting.push_back(Job { what: what.clone(), run });
     let busy = l.since.map(|t| t.elapsed());
@@ -329,7 +355,7 @@ fn in_sitting<T>(device: &Device, sitting: u64, name: &'static str, s: One, f: i
 }
 
 /// `Device::behind`: the service's work on a thread of its own, in `sitting`
-pub(crate) fn behind(name: &'static str, sitting: crate::sitting::Sitting, f: impl FnOnce(&crate::sitting::Sitting) + Send + 'static) -> bool {
+pub(crate) fn behind(name: &'static str, sitting: Sitting, f: impl FnOnce(&Sitting) + Send + 'static) -> bool {
     let service = services().into_iter().find(|(n, _)| *n == name).map(|(_, s)| s);
     let begun = std::thread::Builder::new().name(format!("{name} behind")).spawn(move || match (service, sitting.device().sitting()) {
         (Some(s), Some(now)) if sitting.now() => {
@@ -379,7 +405,7 @@ fn keep_keys_of(device: &Device, name: &'static str, s: One) -> Option<Asked<Opt
     let sitting = device.sitting()?;
     let client = device.read_copy().ok()?;
     let d = device.clone();
-    Some(ask(name, SITTING, &device.dir, "keep_keys".into(), &["keep_keys"], move || in_sitting(&d, sitting, name, s, || s.keep_keys(&d.dir, &client, sitting))))
+    Some(ask(name, SITTING, &device.dir, "keep_keys".into(), &["keep_keys"], move || in_sitting(&d, sitting, name, s, || s.keep_keys(&Sitting::of(&d, sitting), &client))))
 }
 
 fn client_synced_of(device: &Device, name: &'static str, s: One) -> Option<Asked<Option<()>>> {
@@ -395,10 +421,22 @@ fn give_keys(device: &Device, name: &'static str, s: One) {
     let _ = client_synced_of(device, name, s);
 }
 
+// Before every call that waits: those are dropped for it, unasked. The one that
+// runs as the lock comes is let to its end, and the lock waits for both
 fn forget_of(device: &Device, name: &'static str, s: One, ended: u64) -> Asked<()> {
     let d = device.clone();
-    ask(name, SITTING, &device.dir, "forget".into(), HOLDS_KEYS, move || s.forget(&d, ended))
+    let asked = ask(name, SITTING, &device.dir, FORGET.into(), HOLDS_KEYS, move || {
+        s.forget(&d, ended);
+        d.memory.forget(name, ended);
+    });
+    #[cfg(test)]
+    FORGETS.lock().unwrap().push((name, device.dir.clone()));
+    asked
 }
+
+// each time a service was asked to forget
+#[cfg(test)]
+pub(crate) static FORGETS: Mutex<Vec<(&str, PathBuf)>> = Mutex::new(Vec::new());
 
 /// The services told of a sitting begun, with nothing of the device's held
 pub fn keep_keys(device: &Device) {
@@ -414,10 +452,21 @@ pub fn keep_keys(device: &Device) {
 /// never waits. What is given back does, until each has: the app ends if one
 /// does not (`on_unclean`)
 pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static {
-    let asked: Vec<_> = services().into_iter().map(|(name, s)| (name, forget_of(device, name, s, ended))).collect();
+    let mut asked: Vec<_> = services().into_iter().map(|(name, s)| (name, forget_of(device, name, s, ended))).collect();
+    // an app the device tells nothing
+    for name in device.memory.apps() {
+        if !asked.iter().any(|(n, _)| *n == name) {
+            let d = device.clone();
+            asked.push((name, ask(name, SITTING, &device.dir, FORGET.into(), &[], move || d.memory.forget(name, ended))));
+        }
+    }
     let device = device.clone();
     move || {
-        let mut patience = Patience::new(LOCK_WAIT);
+        #[cfg(not(test))]
+        let most = LOCK_WAIT;
+        #[cfg(test)]
+        let most = device.lock_wait.get().copied().unwrap_or(LOCK_WAIT);
+        let mut patience = Patience::new(most);
         // no answer: it failed, or never came to it
         let not: Vec<&'static str> = asked
             .into_iter()
@@ -434,10 +483,21 @@ pub fn forget(device: &Device, ended: u64) -> impl FnOnce() + Send + 'static {
             })
             .map(|(name, _)| name)
             .collect();
+        given_back();
         if !not.is_empty() {
             let f = *UNCLEAN.read().unwrap_or_else(|e| e.into_inner());
             f(&device, &not);
         }
+    }
+}
+
+// What was let go leaves the process too: the C library keeps freed memory
+// for the next time (other systems' give it back by themselves)
+fn given_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: takes no pointer; it may be called at any time, from any thread
+    unsafe {
+        libc::malloc_trim(0);
     }
 }
 
@@ -541,6 +601,25 @@ pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str
     let changed = changed.clone();
     let what = format!("synced {changed:?}");
     tell_sitting(device, SYNC, &what, WAIT_BEHIND, move |s, d| s.synced(d, &changed));
+}
+
+/// The apps whose files changed, each with the app that changed them, if known
+pub(crate) type ChangedBy = std::collections::BTreeSet<(&'static str, Option<&'static str>)>;
+
+/// Files of these apps changed on this device: each app is told of what
+/// another changed, or nobody known, by the call a sync makes; never of what it
+/// changed itself
+pub(crate) fn changed_here(device: &Device, changed: &ChangedBy) {
+    let Some(sitting) = device.sitting() else { return };
+    let end = Instant::now() + WAIT_BEHIND;
+    for (name, s) in services() {
+        let others: std::collections::BTreeSet<_> = changed.iter().filter(|(_, by)| *by != Some(name)).map(|(of, _)| *of).collect();
+        if others.is_empty() {
+            continue;
+        }
+        let (what, d) = (format!("synced {others:?}"), device.clone());
+        ask(name, SYNC, &device.dir, what.clone(), &[&what], move || in_sitting(&d, sitting, name, s, || s.synced(&d, &others))).until(end, WAIT_BEHIND);
+    }
 }
 
 pub fn records_changed(device: &Device) {

@@ -129,10 +129,12 @@ Fixed (the `relay-budget` branch):
   device counts its own relay frames, a minute's and a day's, before
   anything is sent; the storage Worker holds every sender and every box's
   mailbox to theirs, refusing with a Retry-After before any object where it
-  can. A node refused backs off, doubling to 30 minutes; repair treats a
-  frame its budget held back as the box out of reach for that round
-  (silent, never "lost"), so a stripe is never retried through the relay in
-  a loop and nothing is rebuilt because of a refusal.
+  can. A node refused backs off, doubling to 30 minutes. A frame held back
+  is a box not asked, which repair takes for no word at all: no clock of
+  its silence starts or runs by it, nothing is called missing or stuck, and
+  the box keeps the room it last said it had. (Until 2026-12-23 it counted
+  as silence: with no direct path, ten minutes without frames made every
+  other box look gone.)
 - Mixed releases: a box or app reads the addresses an old Worker's list
   still carries (each box's own signature, as before 0.46; never the relay
   it names, which no Worker vouched for), takes them into its reach book
@@ -203,6 +205,29 @@ members' devices at one box          600   all but RELAY_RESERVED (40%), which i
                                            the fleet's boxes, this service and the fleet
                                            owner's devices
 ```
+
+A box's 200 a day are shared out in this order (relay_budget.rs, service.rs):
+
+```
+the reach book     40 a day and 2 a minute that nothing else may use
+records noted      first of the 160 left: the record of a piece already sent,
+                   when the box it went to has not confirmed it, up to 3
+                   frames each and none to a box that is silent
+rebuilds           next; one starts only when
+                   all its frames are there, waits out a full minute or a
+                   short refusal by the Worker, and what
+                   it read stays on the box's disk until it is done
+an emptied disk    next: what else a box is to hold that answered without a
+                   piece, 2 frames asked for each and about 9 in all for one
+                   rebuilt; ended by four found in a row
+room and disks     of a box only the relay reaches: every 3 hours, every
+                   hour for all of them together at most; disks once a day
+checks             60 at most, spread over the day, none while a rebuild waits
+                   or an emptied disk is gone through
+```
+
+A box reached any other way is asked as always, at no cost here. Which stripes
+miss a piece a box reads from its own records, so finding out costs no frame.
 
 No one sender can lock others out of a box: past its share its frames are
 refused and only its own (the mailbox says `x-commonty-spent: sender`).
@@ -359,6 +384,11 @@ makes away from home is a Worker request and a Durable Object request. A
 Photos library browsed from a phone on mobile data is thousands a day. Since
 2026-12-20 it is capped (Per path caps): a device away with no box relay to
 go through gets 100 frames a day and then waits for midnight.
+
+App 0.14 does not hold itself to that yet: the storage Worker's caps are off
+(`fleet/workers.json`, `RELAY_SCALE`), and the app's are 300 a minute and
+5,000 a day (`relay_budget.rs`, `DEVICE_FOR_NOW`), enough to stop a loop.
+Both go back before the fleet grows: the worst day above counts on them.
 
 ## The rules
 

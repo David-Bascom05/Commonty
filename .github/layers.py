@@ -27,12 +27,18 @@ LAYERS = {
     "core/accounts/core": RULES,
     "core/accounts/guests": RULES,
     "core/control/core": RULES,
+    # what CI may do, the controller's rule for its sign-in tokens too
+    "core/ci/core": RULES,
     "core/compute/core": RULES,
     "core/updates/core": RULES,
+    # whether this machine is on its battery: one rule, read from /sys
+    "core/power": RULES,
     "core/storage": CORE,
     "core/accounts": CORE,
     "core/transport": CORE,
     "core/feed": CORE,
+    # S3 and public sites over a store: the app serves them here, a box there
+    "core/buckets": CORE,
     "core/network": CORE,
     "core/control": CORE,
     "core/compute": CORE,
@@ -51,15 +57,18 @@ LAYERS = {
     "app/updater": DEVICE,
     "app/org": DEVICE,
     "app/tauri": SHELL,
+    # the box's program for computers, with the games on them
+    "core/compute/program": SHELL,
     # every app's Monty tools, put together for the window
     "core/monty/all": SHELL,
     "core/accounts/mailtest": TESTS,
+    "core/accounts/testing": TESTS,
     "core/ci/testing": TESTS,
     "core/git/testing": TESTS,
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
-    "core/ci": "ci",
+    "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
     "core/games": "games",
     "core/git": "git",
@@ -115,6 +124,9 @@ def now():
 
 
 WINDOW = "app/tauri"
+# crates of core that run in the window's process with a person's pictures and
+# films, moved there from Photos and Movies: looked at as those are
+WATCHED = ("core/storage/ffmpeg", "core/storage/media")
 # every way a thread, or a task that outlives its caller, is started
 # (thread::scope ends with its caller)
 STARTS = re.compile(r"thread::spawn\b|thread::Builder\b|\bspawn_blocking\b|async_runtime::spawn\b|tokio::spawn\b|task::spawn\b"
@@ -136,19 +148,31 @@ def shipped(text):
     return "\n".join(out)
 
 
+# memory that outlives its caller: a static that can change after it was made.
+# Atomics hold a number or a flag, never a person's things
+STATICS = re.compile(r"(?<!')\bstatic\s+(?:mut\s+)?(\w+)\s*:(?!:)\s*([^=;]+?)\s*=")
+CHANGES = re.compile(r"\b(?:Mutex|RwLock|RefCell|Cell|UnsafeCell|OnceLock|OnceCell|LazyLock|LazyCell|Held)\b")
+
+
+def statics(text):
+    """The statics in `text` that can hold something, sorted"""
+    return sorted(n for n, t in STATICS.findall(shipped(text)) if CHANGES.search(t))
+
+
 def in_window(ships, layer_of=layer):
-    """The apps' crates that run in the app's process, and the window's"""
+    """The apps' crates that run in the app's process, the window's, and WATCHED"""
     seen, todo = set(), [WINDOW]
     while todo:
         d = todo.pop()
         if d not in seen:
             seen.add(d)
             todo += ships.get(d, [])
-    return sorted(d for d in seen if ORDER.get(layer_of(d), APP) >= APP)
+    return sorted(d for d in seen if ORDER.get(layer_of(d), APP) >= APP or d in WATCHED)
 
 
-def starts(root=units.ROOT, dirs=None):
-    """{file: how many threads or tasks it starts by itself}, for `dirs`"""
+def sources(see, root=units.ROOT, dirs=None):
+    """{file: what `see` finds in it}, for `dirs` (what runs in the window's
+    process), where it finds something"""
     if dirs is None:
         dirs = in_window(units.graph(("dependencies", "build-dependencies"))[1])
     out = {}
@@ -158,10 +182,20 @@ def starts(root=units.ROOT, dirs=None):
                 if f.endswith(".rs"):
                     path = os.path.join(top, f)
                     with open(path, encoding="utf-8") as r:
-                        n = len(STARTS.findall(shipped(r.read())))
-                    if n:
-                        out[os.path.relpath(path, root)] = n
+                        found = see(r.read())
+                    if found:
+                        out[os.path.relpath(path, root)] = found
     return out
+
+
+def starts(root=units.ROOT, dirs=None):
+    """{file: how many threads or tasks it starts by itself}"""
+    return sources(lambda text: len(STARTS.findall(shipped(text))), root, dirs)
+
+
+def keeps(root=units.ROOT, dirs=None):
+    """{file: its statics that can hold something}"""
+    return sources(statics, root, dirs)
 
 
 if __name__ == "__main__":

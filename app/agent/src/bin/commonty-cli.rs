@@ -214,6 +214,15 @@ fn git(args: &[String]) -> Result<(), String> {
     let mut c = Client::connect(Service::Git)?;
     let v = c.call(&req)?;
     match v.as_array() {
+        _ if v["waiting"].is_number() => {
+            let (waiting, boxes) = (v["waiting"].as_u64().unwrap_or(0), v["boxes"].as_u64().unwrap_or(0));
+            if waiting > 0 {
+                println!("No longer listed. {waiting} of {boxes} boxes have not answered yet: each removes it when it does.");
+            }
+            if v["finished"] == false {
+                println!("No longer listed. Removing it is not finished: it goes on at your next look.");
+            }
+        }
         Some(list) => list.iter().for_each(|m| println!("{}", show_repo(m))),
         None if v.is_object() => println!("{}", show_repo(&v)),
         None => {}

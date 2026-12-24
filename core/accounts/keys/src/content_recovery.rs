@@ -157,6 +157,9 @@ impl Content<'_> {
         for name in checkpoint.roots {self.recovery_known.insert(name.clone());self.recovery_frontier.insert(name);}
         Ok(())
     }
+    /// Whether there is a root to remember: a list of none is not kept, as
+    /// one that is missing reads the same.
+    pub fn remembers_recovery_roots(&self)->bool{!self.recovery_frontier.is_empty()}
     pub fn export_recovery_roots(&self)->Result<Vec<u8>,String>{
         let mut checkpoint=RootCheckpoint{namespace:prefix(&self.namespace),signer:self.way.public(),roots:self.recovery_frontier.iter().cloned().collect(),signature:vec![]};
         let mut message=b"commonty shared remembered roots v1\0".to_vec();message.extend(serde_json::to_vec(&checkpoint).map_err(err)?);
@@ -741,6 +744,7 @@ impl Content<'_> {
     }
 
     pub(super) fn commit_recovery_manifest(&mut self,_sealed:&[u8])->Result<(),String>{
+        if !commonty_storage::protection::ON{return Ok(());}
         *self.recovery_checks.lock().map_err(err)?=Checks{remaining:self.recovery_work_budget,..Default::default()};
         let prefix=prefix(&self.namespace);
         let homes:BTreeSet<_>=self.boxes.iter().filter(|b|b.store.retention_capability().unwrap_or(false)).filter_map(|b|b.home).collect();

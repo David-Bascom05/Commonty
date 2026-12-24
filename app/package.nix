@@ -87,6 +87,8 @@ let
     ./tauri/icons
     # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
     ./photos/map
+    # used folders as releases left them, which a photos test opens
+    ./photos/tests/data
     ./web
     ./isolation
     ../fleet/fleet.json
@@ -98,6 +100,8 @@ let
     ../core/translate/pack
     # the Ente fixtures the Photos import's end-to-end test reads
     ../core/photos/import/tests
+    # named by the storage crate's manifest, so cargo wants the file
+    ../core/storage/store/tests/scale_pins.rs
   ];
   app = rustPlatform.buildRustPackage {
     pname = "commonty-app";

@@ -65,6 +65,12 @@ grants anything new.
   every namespace. One connection carries every space the device follows.
   When it drops, the next nearest is tried (1 s, doubling to 30 s), and on
   a new network all of them again.
+- A silent box (cable out, no power: packets dropped, nothing refused)
+  closes nothing. The connection's keep-alive brings a datagram every 5 s,
+  so a box not heard for 6.5 s is silent: the device follows the next one
+  at once, between 1.5 and 6.5 s after the box went, and does not dial the
+  silent one again while there is another. Nothing more is sent to know it,
+  directly or through a relay.
 - Steady state: no polling. The connection's QUIC keepalive is the only
   traffic while nothing changes. The app keeps a safety resync every hour
   (`sync::SAFETY_EVERY`), at once on a new network, and one catch-up after
@@ -321,7 +327,7 @@ Account creation is David's. Once, in a browser:
   the handle asked of the storage Worker when the FCM token is new
   (`feed::push_handle`, kept in `feed-push.json`), the emulator walk's FCM
   wake while locked, and the app test of a change on one device on another
-  within a second (`net.rs`). FCM needs fleet.json `fcm` (projectId, appId,
+  by its signal alone (`net.rs`). FCM needs fleet.json `fcm` (projectId, appId,
   apiKey, senderId) from David's Firebase project and the Worker's
   `FCM_SERVICE_ACCOUNT` (Setting up FCM, above).
 - Handoff, 2026-12-10, after #174, #175 and #183 merged. Left to do, in

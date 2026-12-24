@@ -78,6 +78,8 @@ struct World {
     set_up: bool,
     unlocked: bool,
     needs_pin: bool,
+    /// a phone without a screen lock
+    needs_lock: bool,
     joining: bool,
     /// this device's camera reads codes (a phone)
     camera: bool,
@@ -92,6 +94,7 @@ struct World {
     no_account: bool,
     password: bool,
     offline: bool,
+    clock_wrong: bool,
     space: Option<String>,
     // a slow network: each of the window's git calls waits this long first,
     // as a far box would make it
@@ -110,6 +113,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     set_up: false,
     unlocked: false,
     needs_pin: true,
+    needs_lock: false,
     joining: false,
     camera: cfg!(target_os = "android"),
     took: false,
@@ -120,6 +124,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     no_account: false,
     password: true,
     offline: false,
+    clock_wrong: false,
     git_slow_ms: 0,
     net_slow_ms: 0,
     status_slow_ms: 0,
@@ -182,6 +187,7 @@ fn status_now() -> Value {
         "setUp": w.set_up,
         "unlocked": w.unlocked,
         "needsPin": w.needs_pin,
+        "needsLock": w.needs_lock,
         "keyStore": "the TPM",
         "version": env!("CARGO_PKG_VERSION"),
         "signIn": ["recovery", "password", "securityKey", "nativePasskey"],
@@ -195,6 +201,7 @@ fn status_now() -> Value {
         "mailDomain": "commonty.org",
         "updateReady": w.update_ready.then_some("0.2"),
         "offline": w.offline && w.unlocked,
+        "clockWrong": w.clock_wrong && w.unlocked,
         "canScan": w.camera,
         "gitReadOnly": cfg!(target_os = "android"),
         // the walk shows organisations, which the app keeps hidden for now
@@ -389,7 +396,7 @@ pub(crate) fn signed_in() {
 fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
-        "status" | "unlock" | "lock" | "activity" | "set_setting" => true,
+        "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
         "list_things" | "open_thing" => true,
         "translate" => true,
         "mail" => matches!(what, "list" | "read"),
@@ -421,7 +428,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             lock();
             Ok(Value::Null)
         }
-        "activity" => Ok(Value::Null),
+        "activity" | "leave" => Ok(Value::Null),
         "sign_in" => sign_in(args["way"].clone()),
         "manage" => manage(args["action"].clone()),
         "mail" => mail(args["action"].clone()),
@@ -451,7 +458,9 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
                 commonty_app_device::devkey::check_new_pin(&new).map(|_| Value::Null)
             }
         }
-        "git" => git(args["action"].clone(), args["space"].as_str()),
+        "git" => git(args["action"].clone(), args["space"].as_str()).inspect_err(|e| {
+            *GIT_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = Some(e.clone());
+        }),
         // Hidden asks for the device's PIN when the walk's world needs one
         "photos" if args["action"]["do"] == "openHidden" && world().needs_pin && args["pin"].as_str().unwrap_or("").is_empty() =>
             Err("type the device PIN".into()),
@@ -468,6 +477,10 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "translate" => crate::walk_translate::translate(&args["action"]),
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
+        "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
+            "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
+            "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
+            "actions": ["get", "head", "list", "put"] }] })),
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
         "opened_code" => Ok(Value::Null),
@@ -844,6 +857,7 @@ fn boxes() -> std::sync::MutexGuard<'static, Vec<Value>> {
     if b.is_empty() {
         b.push(json!({ "id": "box-7f3a", "name": "home1", "added": 1_796_000_000, "up": true }));
         b.push(json!({ "id": "box-c21e", "name": "cabin", "added": 1_796_100_000, "up": false }));
+        b.push(json!({ "id": "box-90bd", "name": "attic", "added": 1_796_200_000, "up": true, "leaving": true }));
     }
     b
 }
@@ -932,8 +946,12 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         return Ok(json!({}));
     }
     if name == "walk-step" {
+        // a step's: its name and whether it held; a layout's: a string
+        if let Some(held) = value["held"].as_bool() {
+            STEP_HELD.store(held, std::sync::atomic::Ordering::SeqCst);
+        }
         let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
-        *seen = value.as_str().map(String::from);
+        *seen = value.as_str().or(value["step"].as_str()).map(String::from);
         STEP.1.notify_all();
         return Ok(json!({}));
     }
@@ -942,6 +960,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
+        w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
         w.update_ready = value["updateReady"].as_bool().unwrap_or(w.update_ready);
         w.camera = value["camera"].as_bool().unwrap_or(w.camera);
         w.compared = value["compared"].as_bool().unwrap_or(w.compared);
@@ -1028,6 +1047,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_branch(repo, "beans")?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(wrong) = value["clockWrong"].as_bool() {
+            w.clock_wrong = wrong;
+        }
         if let Some(off) = value["offline"].as_bool() {
             w.offline = off;
             // as the app tells it when a service stops answering
@@ -1044,6 +1066,13 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
 const STEP_MOST: Duration = Duration::from_secs(30);
 // the step the page last reported, and a wakeup when it does
 static STEP: (Mutex<Option<String>>, std::sync::Condvar) = (Mutex::new(None), std::sync::Condvar::new());
+// whether the step last reported held
+static STEP_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+// the last error Git gave the walk's page, for a step that did not hold
+static GIT_ERROR: Mutex<Option<String>> = Mutex::new(None);
+// steps in a row that did not hold, and the first of them: at FAILED_MOST
+// the walk stops, a broken section costing minutes, not the whole timeout
+const FAILED_MOST: usize = 5;
 
 fn step_seen(name: &str, most: Duration) -> bool {
     let start = std::time::Instant::now();
@@ -1532,6 +1561,8 @@ fn desktop() -> Vec<Step> {
         s("GitColdSlowHome", GIT_COLD, ".git-home .repo-row"),
         s("GitRepoColdSlow", "__w.openRepo('hedge')", "=(window.__note = `never opened, 800 ms network: files in ${Math.round(window.__repo)} ms${window.__repo < 0 ? ` (shown: ${document.querySelector('c-repohead .repo')?.textContent} ${[...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join()} ${window.__errors.slice(-3).join(' ')})` : ''}`) && window.__repo >= 0 && window.__repo < 100"),
         s("GitColdFast", "__w.world({ gitSlow: 0, gitBoxSlow: 0 })", "=document.querySelector('.readme .md h1')?.textContent === 'Garden planner'"),
+        s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
+        s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
@@ -1560,7 +1591,7 @@ fn desktop() -> Vec<Step> {
         s("SettingsStorage", "__w.click('c-sidenav button', 'Storage')", "=document.querySelector('.storage-tab .storage:not([hidden]) .meter') && document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && [...document.querySelectorAll('.storage-tab select')].some((x) => x.ariaLabel === 'Keep recently viewed')"),
         s("SettingsUploadsWaiting", "__w.world({ uploadsWaiting: 3, uploadsError: 'box-9b1c did not answer' })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === '3 waiting' && document.querySelector('.storage-tab c-row.uploads .meta')?.textContent === 'box-9b1c did not answer'"),
         s("SettingsUploadsDone", "__w.world({ uploadsWaiting: 0 })", "=document.querySelector('.storage-tab c-row.uploads c-badge')?.textContent === 'Up to date' && !document.querySelector('.storage-tab c-row.uploads .meta')"),
-        s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter')"),
+        s("SettingsHardware", "__w.click('c-sidenav button', 'Hardware')", "=document.querySelector('.joined-boxes') && !document.querySelector('.storage .meter') && [...document.querySelectorAll('c-row')].some((r) => r.textContent.startsWith('attic') && r.textContent.includes('Keep it on') && !r.querySelector('.act'))"),
         s("FleetBoxes", "", "=document.querySelectorAll('.joined-boxes c-row').length === 1 && document.querySelector('.joined-boxes c-badge')?.textContent === 'Active' && document.querySelector('.joined-boxes .meta')?.textContent.startsWith('Last heard')"),
         s("FleetBoxPaused", "__w.click('.joined-boxes c-row .act', 'Pause')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Paused' && [...document.querySelectorAll('.joined-boxes .act')].some((b) => b.textContent === 'Resume')"),
         s("FleetBoxResumed", "__w.click('.joined-boxes c-row .act', 'Resume')", "=document.querySelector('.joined-boxes c-badge')?.textContent === 'Active'"),
@@ -1705,6 +1736,13 @@ fn desktop() -> Vec<Step> {
         s("PagesOn", "__w.world({ pages: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", ".apps .app[data-key=pages]"),
         s("PagesOpen", "__w.click('.apps .app[data-key=pages]')", "=[...document.querySelectorAll('.pages-side .pt .label')].map((l) => l.textContent).join() === 'Welcome,Costs,Family trip' && [...document.querySelectorAll('.pages-side .pghead > span:first-child')].map((h) => h.textContent).join() === 'Private,ourfamily'"),
         s("PagesBlocks", "window.__n = document.querySelectorAll('.pages-screen .blk').length", "=window.__n === 4 && document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome' && document.querySelector('.pages-screen .blk.todo .tick') && document.querySelector('.pages-screen .blk .txt.h2')?.textContent === 'Hello'"),
+        // another device goes on in the open page: without the cursor in it, with it, at a key, and with a block of its own
+        s("PagesCame", "document.activeElement?.blur(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'set_text', block: 'w2', text: 'First line, on the phone' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'First line, on the phone')"),
+        s("PagesCameCursor", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent.startsWith('First line')); t.focus(); getSelection().collapse(t.firstChild, 10); })(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'set_text', block: 'w2', text: 'The First line, on the phone' }, { do: 'set_text', block: 'w2', text: 'The First line here, on the phone' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'The First line here, on the phone') && document.activeElement.textContent.startsWith('The First') && getSelection().anchorOffset === 14 && getSelection().isCollapsed"),
+        s("PagesCameKey", "(() => { const t = document.activeElement; t.textContent = t.textContent.slice(0, 14) + 's' + t.textContent.slice(14); t.dispatchEvent(new Event('input', { bubbles: true })); })(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'add_block', after: 'w2', new: 'o1', type: 'text' }, { do: 'set_text', block: 'o1', text: 'A block from the phone' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'The First lines here, on the phone') && [...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'A block from the phone') && document.activeElement?.textContent === 'The First lines here, on the phone'"),
+        s("PagesCameWord", "(() => { const t = document.activeElement; t.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); window.__word = null; setTimeout(() => { window.__word = document.activeElement?.textContent; }, 1200); })(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'set_text', block: 'w2', text: 'First line' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=window.__word === 'The First lines here, on the phone'"),
+        s("PagesCameWordDone", "document.activeElement.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'First line')"),
+        s("PagesCameGone", "window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'delete_block', block: 'o1' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].length === 4 && document.activeElement?.textContent === 'First line'"),
         // a Markdown shortcut typed at the start of a block makes it a list item
         s("PagesShortcut", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent === 'Scratch'); t.focus(); t.textContent = '- item'; t.dispatchEvent(new Event('input', { bubbles: true })); })()", "=!!document.querySelector('.pages-screen .blk.bullet') && document.querySelector('.pages-screen .blk.bullet .txt')?.textContent === 'item'"),
         // "/" opens the block menu, narrowed by what follows; Enter takes the first
@@ -1839,19 +1877,39 @@ fn phone() -> Vec<Step> {
     ]
 }
 
-/// On the phone: signing in, then the phone's screens, and reading a new
-/// device's code with the camera
-#[cfg(target_os = "android")]
+/// On the phone: signing in from its own first screen, then the phone's
+/// screens, and reading a new device's code with the camera. Every way in the
+/// computer's walk takes is taken here through the buttons a phone shows: it
+/// starts at scanning, and "Back to sign in" comes back there
+#[cfg(any(target_os = "android", test))]
 fn android() -> Vec<Step> {
-    // a new phone: scanning first; then the same steps as a computer's
     let mut steps = vec![
-        s("PhoneWelcome", "", "=document.querySelector('.gate .card-in c-button button')?.textContent === 'Scan a code from your computer'"),
-        s("Login", "__w.world({ camera: false }).then(() => import('./app.js')).then((a) => a.refresh().then(() => a.go('login')))", "c-field#name"),
+        // a phone without a screen lock says so before any way in, and goes on by itself once it has one
+        s("PhoneScreenLock", "__w.world({ needsLock: true }).then(() => window.dispatchEvent(new Event('commonty-account')))", "=document.querySelector('.gate h1')?.textContent === 'Set a screen lock on this phone first'"),
+        s("PhoneWelcome", "__w.world({ needsLock: false })", "=document.querySelector('.gate .card-in c-button button')?.textContent === 'Scan a code from your computer'"),
+        s("Login", "__w.click('.gate .card-in c-button button', 'I have a username and password')", "c-field#name"),
+        s("SecurityKey", "__w.click('.gate .out .link', 'Use a security key')", "c-field#key-pin"),
+        s("Recovery", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => { __w.click('.gate .out .link', 'Passkey, security key or recovery key'); setTimeout(() => __w.click('.gate .out .link', 'Use your recovery key'), 300); }, 300)", "c-field#recovery"),
+        // a new device shows its code, no username typed
+        s("Approve", "__w.click('.gate .out .link', 'Back to sign in'); setTimeout(() => { __w.click('.gate .out .link', 'Passkey, security key or recovery key'); setTimeout(() => { __w.type('#signin-pin input', '123456'); __w.click('.gate .out .link', 'Show a code for a signed-in device'); }, 300); }, 300)", ".approve-card canvas"),
+        s("ApproveOlder", "__w.click('.gate .approve-card .link', 'no device is waiting')", "c-field#older-name"),
+        s("ApproveCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
+        // or a signed-in device's code is typed here
+        s("TypeCode", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .out .link', 'Type the code instead'), 300)", "c-field#device-code"),
+        s("TypedCode", "__w.type('#device-code input', 'K7D2-P4X9-M2C8-QRTV'); __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Continue')", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there' && getComputedStyle(document.querySelector('.approve-card .mine')).display === 'none'"),
+        // or the computer's code is scanned, the phone's own way
+        // while the answer is waited for, the button says so
+        s("Trying", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.world({ netSlow: 2000 }).then(() => { __w.type('#signin-pin input', '123456'); __w.click('.gate c-button button', 'Scan a code from your computer'); }), 300)", "=document.querySelector('.gate c-button button')?.textContent === 'Trying…'"),
+        s("Scanned", "__w.world({ netSlow: 0 })", "=document.querySelector('.approve-card h1')?.textContent === 'Almost there'"),
+        s("ScannedCompare", "__w.world({ compared: true })", "=document.querySelector('.approve-card .check-number:not([hidden])')?.textContent === '482 913'"),
+        s("Join", "__w.click('.gate .out .link', 'Cancel'); setTimeout(() => __w.click('.gate .card-in c-button button', 'Join with an invite'), 300)", "c-field#invite"),
     ];
-    steps.extend(desktop().into_iter().skip(1).take_while(|st| st.name != "Mail"));
+    // from the invite to Home the screens and their steps are the computer's
+    steps.extend(desktop().into_iter().skip_while(|st| st.name != "PickName").take_while(|st| st.name != "Mail"));
     steps.extend(phone());
-    steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => import('./app.js')).then((a) => a.refresh()).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
-    steps.extend(desktop().into_iter().filter(|st| st.name == "ScanCode"));
+    steps.push(s("PhoneAddDevice", "__w.world({ camera: true, compared: false }).then(() => { __w.menu('Settings'); setTimeout(() => { __w.click('c-sidenav button', 'Account'); setTimeout(() => __w.click('c-button button', 'Add a device'), 300); }, 600); })", ".adding canvas"));
+    // the other direction, from that screen: the phone reads a new device's code
+    steps.push(s("ScanCode", "__w.click('.flow c-button button', 'Scan its code')", "=document.querySelector('.adding c-notice')?.textContent.includes('is asking')"));
     steps
 }
 
@@ -2073,11 +2131,13 @@ pub fn run(app: tauri::AppHandle) {
             // a shorter walk too: steps whose names start with any of
             // WALK_SKIP's (comma separated) are left out
             let skip: Vec<String> = std::env::var("WALK_SKIP").map(|v| v.split(',').filter(|p| !p.is_empty()).map(String::from).collect()).unwrap_or_default();
+            let mut failed: Vec<&str> = Vec::new();
             for st in steps {
                 if skip.iter().any(|p| st.name.starts_with(p.as_str())) {
                     continue;
                 }
                 *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                *GIT_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if !st.act.is_empty() {
                     let _ = w.eval(on_page(st.act));
                 }
@@ -2090,14 +2150,27 @@ pub fn run(app: tauri::AppHandle) {
                 // STEP_MOST has gone by, by the page's own clock; the page says
                 // when, so a slow machine waits longer instead of failing
                 let _ = w.eval(format!(
-                    "(() => {{ const t0 = Date.now(); const look = () => {{ let ok = false; try {{ ok = Boolean({check}); }} catch (e) {{}}\
-                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : ''); if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {name:?} }}); }}\
+                    "(() => {{ const t0 = Date.now(), e0 = window.__errors.length; const look = () => {{ let ok = false, why = ''; try {{ ok = Boolean({check}); }} catch (e) {{ why = String(e); }}\
+                       if (ok || Date.now() - t0 > {most}) {{ window.__steps.push([{name:?}, ok]); if (!ok) {{ const last = window.__errors.length > e0 ? window.__errors[window.__errors.length - 1] : why; window.__note = 'did not hold' + (window.__note ? ': ' + window.__note : '') + (last ? '; last error: ' + last : ''); }} if (window.__note) {{ window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: String(window.__note) }}); window.__note = null; }} window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-step', value: {{ step: {name:?}, held: ok }} }}); }}\
                        else setTimeout(look, 100); }}; setTimeout(look, 1400); }})();",
                     name = st.name,
                     most = STEP_MOST.as_millis(),
                 ));
                 if !step_seen(st.name, STEP_MOST + Duration::from_secs(15)) {
                     eprintln!("walk: {} not reported: the page stopped answering", st.name);
+                    STEP_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+                if STEP_HELD.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    failed.clear();
+                } else {
+                    if let Some(e) = GIT_ERROR.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        eprintln!("walk:   Git said: {e}");
+                    }
+                    failed.push(st.name);
+                    if failed.len() >= FAILED_MOST {
+                        eprintln!("walk: stopped: {} steps in a row did not hold, from {} on", failed.len(), failed[0]);
+                        crate::testexit::end(1);
+                    }
                 }
                 eprintln!("walk: {} ({} s)", st.name, began.elapsed().as_secs());
                 shot(st.name);
@@ -2558,6 +2631,18 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
 
 #[cfg(all(test, not(target_os = "android")))]
 mod sections {
+    /// A way in that the computer's walk takes and the phone's does not would
+    /// go unseen on the phone
+    #[test]
+    fn the_phone_takes_every_way_in_the_computer_does() {
+        let phone: Vec<&str> = android().iter().map(|s| s.name).collect();
+        for st in desktop().into_iter().take_while(|st| st.name != "Mail") {
+            // the computer's look at the phone's first screen is the phone's first step
+            let name = if st.name == "Welcome" { "PhoneWelcome" } else { st.name };
+            assert!(phone.contains(&name), "{name} is not walked on the phone");
+        }
+    }
+
     use super::*;
 
     // every boundary names a step of its list and a known section, every

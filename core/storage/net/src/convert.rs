@@ -11,7 +11,7 @@
 // devices of the owner whose file it is.
 use crate::server::PieceServer;
 use crate::wire::Key;
-use commonty_movies_convert::order::{self, Kind, Order, Start};
+use commonty_storage_convert::{self as order, Kind, Order, Start};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::shared::{self, RefReader};
 use commonty_transport::{Conn, Kind as PeerKind};
@@ -22,7 +22,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-pub use commonty_movies_convert::order::ALPN;
+pub use commonty_storage_convert::ALPN;
 
 // conversions at once on this box, and for one owner
 pub const MOST: usize = 3;
@@ -82,7 +82,7 @@ impl Convert {
         let vk = ed25519_dalek::VerifyingKey::from_bytes(&o.device).map_err(|_| "not a device key")?;
         vk.verify_strict(&o.signed_bytes(), &ed25519_dalek::Signature::from_bytes(&sig))
             .map_err(|_| "an order its device did not sign")?;
-        commonty_movies_convert::plan::demuxer(&o.container).ok_or("not a video container")?;
+        commonty_storage_convert::demuxer(&o.container).ok_or("not a video container")?;
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         seen.retain(|_, at| at.abs_diff(now) <= order::FRESH);
         if seen.insert(o.nonce, o.at).is_some() {
@@ -188,7 +188,8 @@ impl Convert {
         let sock = std::os::unix::net::UnixStream::connect(&self.socket).map_err(|e| format!("the converter: {e}"))?;
         let mut w = BufWriter::new(sock.try_clone().map_err(|e| e.to_string())?);
         let mut r = BufReader::new(sock);
-        let start = Start { container: o.container.clone(), from_ms: o.from_ms, height: o.target().height, kbps: o.target().kbps, total: o.total, copy: o.copy, burn: o.burn };
+        let (height, kbps) = commonty_storage_convert::asked(o.height, o.kbps);
+        let start = Start { container: o.container.clone(), from_ms: o.from_ms, height, kbps, total: o.total, copy: o.copy, burn: o.burn };
         order::write_frame(&mut w, Kind::Start, &start.encode()).map_err(|e| e.to_string())?;
         loop {
             match order::read_frame(&mut r).map_err(|e| e.to_string())? {

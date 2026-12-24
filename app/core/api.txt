@@ -4,14 +4,11 @@ crate: pub mod apps
 crate: pub mod audit
 crate: pub mod commands
 crate: pub mod crash
+crate: pub mod files
 crate: pub mod git
 crate: pub mod lock
 crate: pub mod message
 crate: pub mod org
-crate: pub mod pages
-crate: pub mod pages_boxes
-crate: pub mod pages_md
-crate: pub mod pages_pdf
 crate: pub mod recovery_schedule
 crate: pub mod release
 crate: pub mod settings
@@ -100,6 +97,7 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub damaged: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub error: Option<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub missing: usize
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub unstored: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub waiting: usize
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin
@@ -162,6 +160,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Poll { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Prepare
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Recovery { name: String, key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: ScreenLock
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: SecurityKey { name: String, pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Stop
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias
@@ -186,6 +185,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Accoun
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub added: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub id: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub leaving: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub up: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct ClosedView
@@ -265,6 +265,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub account: Option<AccountView>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub apps: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub can_scan: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub clock_wrong: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub crash_waiting: usize
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub developer: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub ended_for: Vec<String>
@@ -277,11 +278,13 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub key_store: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub lock_previews: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub mail_domain: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub needs_lock: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub needs_pin: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes_unknown: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub offline: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub organisations: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub protects: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub set_up: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub settings: Settings
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub shared_protection: Option<SharedProtection>
@@ -315,6 +318,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct WayVie
 crate::commands: pub const ADD_LINK: &str
 crate::commands: pub const COMMANDS: &[&str]
 crate::commands: pub const VIEW_LIMIT: usize
+crate::commands: pub const WHILE_LOCKED: &[&str]
 crate::commands: pub fn permission(command: &str) -> String
 crate::commands: pub fn scanned_code(text: &str) -> Option<String>
 crate::commands: pub fn view(name: &str, bytes: &[u8]) -> View
@@ -355,6 +359,7 @@ crate::crash: pub fn scrub(message: &str, fixed: bool) -> String
 crate::crash: pub fn shown(r: &Report) -> String
 crate::crash: pub fn source_path(file: &str) -> String
 crate::crash: pub struct Waiting
+crate::files: pub fn replace_file<T>(to: &Path, fill: impl FnOnce(&mut std::fs::File) -> Result<T, String>) -> Result<T, String>
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionAdd { repo: String, uses: String }
 crate::git: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Git :: ActionUpdate { repo: String, uses: String, to: String }
@@ -558,51 +563,6 @@ crate::org: pub fn role_ok(s: &str) -> bool
 crate::org: pub fn rung_ok(s: &str) -> bool
 crate::org: pub fn service_ok(s: &str) -> bool
 crate::org: pub fn team_name_ok(s: &str) -> bool
-crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs
-crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub resume: Option<bool>
-crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub shortcuts: Option<bool>
-crate::pages: impl Pages
-crate::pages: impl Pages :: pub fn handle(&mut self, action: &Value) -> Result<Value, String>
-crate::pages: impl Pages :: pub fn new(device: DeviceKey) -> Pages
-crate::pages: impl Pages :: pub fn set_spaces(&mut self, spaces: Vec<(String, String)>)
-crate::pages: pub const KINDS: &[&str]
-crate::pages: pub const MARKS: &[&str]
-crate::pages: pub const MAX_IMPORT_BYTES: usize
-crate::pages: pub const MAX_IMPORT_FILES: usize
-crate::pages: pub const MAX_TEXT: usize
-crate::pages: pub const PRIVATE: &str
-crate::pages: pub const ROOT: &str
-crate::pages: pub fn clean_name(name: &str) -> String
-crate::pages: pub fn diff(old: &str, new: &str) -> (usize, usize, String)
-crate::pages: pub fn hex(id: &DocId) -> String
-crate::pages: pub fn sidebar_id(section: &str) -> DocId
-crate::pages: pub fn unhex(s: &str) -> Option<DocId>
-crate::pages: pub struct Pages
-crate::pages: pub struct Pages :: pub prefs: Prefs
-crate::pages: pub use sync_::
-crate::pages_boxes: impl Objects for Boxes<'_>
-crate::pages_boxes: impl Objects for Disk<'_>
-crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String>
-crate::pages_boxes: pub struct Boxes<'a>
-crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a mut Client
-crate::pages_boxes: pub struct Boxes<'a> :: pub dir: &'a Path
-crate::pages_boxes: pub struct Boxes<'a> :: pub seal: Key
-crate::pages_boxes: pub struct Disk<'a>
-crate::pages_boxes: pub struct Disk<'a> :: pub device: [u8; 32]
-crate::pages_boxes: pub struct Disk<'a> :: pub dir: &'a Path
-crate::pages_boxes: pub struct Disk<'a> :: pub seal: Key
-crate::pages_md: pub const MAX_LINE: usize
-crate::pages_md: pub const MAX_LINES: usize
-crate::pages_md: pub const MAX_NOTES: usize
-crate::pages_md: pub fn enml_blocks(enml: &str) -> Vec<Value>
-crate::pages_md: pub fn escape(t: &str) -> String
-crate::pages_md: pub fn export_html(title: &str, blocks: &[Value]) -> String
-crate::pages_md: pub fn export_markdown(title: &str, blocks: &[Value]) -> String
-crate::pages_md: pub fn import_enex(xml: &str) -> Result<Vec<(String, Vec<Value>)>, String>
-crate::pages_md: pub fn import_html(html: &str) -> (String, Vec<Value>)
-crate::pages_md: pub fn import_markdown(text: &str) -> Result<(String, Vec<Value>), String>
-crate::pages_pdf: pub const MAX_PAGES: usize
-crate::pages_pdf: pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8>
 crate::recovery_schedule: #[derive(Default, Serialize, Deserialize)] pub struct RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle
 crate::recovery_schedule: impl RecoveryCycle :: pub fn due(&self, now:u64) -> bool

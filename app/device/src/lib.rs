@@ -9,14 +9,15 @@ pub mod allowance;
 #[cfg(target_os = "android")]
 pub mod android;
 pub mod apps;
+pub mod ask_pace;
 pub mod boxes;
+pub mod buckets;
 pub mod control;
 pub mod crash;
 pub mod device;
 pub mod devkey;
 pub mod feed;
 pub mod guest_words;
-pub mod gitlocal;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
@@ -43,13 +44,28 @@ pub mod thread_cpu;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
+// the example of docs/design/layers.md, which names this crate as an app does
+#[cfg(test)]
+extern crate self as commonty_app_device;
+#[cfg(all(test, unix))]
+mod example_app;
+#[cfg(all(test, unix))]
+mod e2e_no_answer;
+#[cfg(all(test, unix))]
+mod careless;
+#[cfg(test)]
+mod e2e_no_lock;
 #[cfg(all(test, unix))]
 mod e2e_adding;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
+#[cfg(all(test, unix))]
+mod client_held;
 #[cfg(all(test, unix))]
 mod e2e_close;
 #[cfg(all(test, unix))]
 mod e2e_homes;
 #[cfg(all(test, unix))]
 mod e2e_unlock;
+#[cfg(all(test, unix))]
+mod e2e_upgrade;

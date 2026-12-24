@@ -1,7 +1,9 @@
 # commonty-accounts: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod access
+crate: pub mod budget
 crate: pub mod codes
 crate: pub mod content
+crate: pub mod ordered
 crate: pub mod ownership
 crate: pub mod strength
 crate: pub mod tokens
@@ -24,6 +26,10 @@ crate::access: impl Users :: pub fn access_seen(&self) -> Vec<(Key, u64, String)
 crate::access: impl Users :: pub fn access_state(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<(Access, u64), String>
 crate::access: impl Users :: pub fn found(&self, account: &Key, by: &dyn Speaker, name: &str) -> Result<Key, String>
 crate::access: impl Users :: pub fn remember_access(&self, kept: &[(Key, u64, String)])
+crate::budget: impl Drop for Before
+crate::budget: pub fn bounded() -> bool
+crate::budget: pub fn wait<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Option<T>
+crate::budget: pub fn within<T>(total: Duration, each: Duration, f: impl FnOnce() -> T) -> T
 crate::codes: pub const GUEST_PATH: &str
 crate::codes: pub fn base32(bytes: &[u8]) -> String
 crate::codes: pub fn grouped(s: &str) -> String
@@ -49,6 +55,9 @@ crate::content: impl Users :: pub fn content_seen(&self) -> Vec<Receipt>
 crate::content: impl Users :: pub fn content_ticket(&self, namespace: &Namespace, account: &Key, by: &dyn Speaker, delete: bool, key: &Key, to: &Key) -> Result<Ticket, String>
 crate::content: impl Users :: pub fn pinned_names_key(&self) -> Result<Key, String>
 crate::content: impl Users :: pub fn remember_content(&self, receipts: &[Receipt]) -> Result<(), String>
+crate::ordered: impl Users
+crate::ordered: impl Users :: pub fn order_list(&self, account: &Key, by: &dyn Speaker, id: &Key, next: &Order) -> Result<(), String>
+crate::ordered: impl Users :: pub fn read_list(&self, account: &Key, id: &Key) -> Result<(Option<Order>, u64), String>
 crate::ownership: pub fn open(copies: &[Sealed], secret: &SecretKey) -> Result<Record, String>
 crate::ownership: pub fn seal(record: &Record, admins: &[Key]) -> Result<Vec<Sealed>, String>
 crate::ownership: pub fn seal_targets(published: &[AdminKey], listed: &[String], state: &commonty_accounts_worker::service::State, fleet: &Key) -> Result<Vec<Key>, String>
@@ -134,7 +143,7 @@ crate::users: impl Users :: pub fn hold(&self, invite: &dyn Speaker, name: &str)
 crate::users: impl Users :: pub fn http(base: &str, owner: Key, admins: Vec<String>) -> Users
 crate::users: impl Users :: pub fn info(&self) -> Result<Value, String>
 crate::users: impl Users :: pub fn invite(&self, account: &Key, by: &dyn Speaker, invite: &Key, email: Option<&str>, code: Option<&str>) -> Result<(), String>
-crate::users: impl Users :: pub fn kept_at(mut self, path: PathBuf) -> Users
+crate::users: impl Users :: pub fn kept_at(mut self, path: PathBuf) -> Result<Users, String>
 crate::users: impl Users :: pub fn mail_key(&self, account: &Key) -> Result<Option<(u64, Key, u64)>, String>
 crate::users: impl Users :: pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64)>
 crate::users: impl Users :: pub fn mailbox_delete(&self, id: &str) -> Result<(), String>

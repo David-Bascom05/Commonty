@@ -15,20 +15,21 @@ use commonty_photos_store::library::{self as store, Opener, Upload};
 use commonty_photos_store::{Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::path::PathBuf;
 use crate::photos_fit::Fitted;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::path::PathBuf;
+use commonty_app_device::sitting::{OfSitting, Sitting};
+use std::sync::{Arc, Mutex, RwLock};
 
 // the hidden folder stays open this long after the device's own check, and
 // closes when the device locks
 const HIDDEN_OPEN: u64 = 300;
-fn hidden_until() -> &'static Mutex<HashMap<PathBuf, u64>> {
-    static H: OnceLock<Mutex<HashMap<PathBuf, u64>>> = OnceLock::new();
-    H.get_or_init(Default::default)
+#[derive(Default)]
+struct HiddenUntil(u64);
+impl OfSitting for HiddenUntil {
+    const APP: &'static str = "photos";
 }
 
-// the open library per device directory, dropped when the device locks
+// the open library, dropped when the device locks,
 // with the token picture addresses carry: new each time the library opens,
 // so a lock makes every address the window's cache holds useless; and the
 // pictures fitted to the viewer (photos_fit.rs), gone with it. Pictures and
@@ -41,25 +42,28 @@ struct Opened {
 }
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
-fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
-    static OPEN: OnceLock<Mutex<HashMap<PathBuf, Opened>>> = OnceLock::new();
-    OPEN.get_or_init(Default::default)
+#[derive(Default)]
+struct Open(Option<Opened>);
+impl OfSitting for Open {
+    const APP: &'static str = "photos";
 }
+impl Drop for Open {
+    // the threads fitting pictures are done with them first
+    fn drop(&mut self) {
+        if let Some(o) = &self.0 { o.fitted.close(); }
+    }
+}
+fn open(s: &Sitting) -> Option<Opened> { s.memory(|o: &mut Open| o.0.clone()).flatten() }
 
 // What opening Photos needs, made ready at an unlock so it never waits for
 // the client: this device's Photos cache key (unsealed off the unlock: a
 // TPM's unsealing is slow) and the account's fingerprint key, for that
-// sitting alone (its lock epoch). Wiped at every lock; never the device key
-struct Kept {
-    epoch: u64,
-    key: zeroize::Zeroizing<[u8; 32]>,
-    fp: zeroize::Zeroizing<[u8; 32]>,
-}
-// the kept keys by device directory, and a count each lock moves on, so an
-// unsealing that finishes after a lock keeps nothing
-fn kept() -> &'static Mutex<(HashMap<PathBuf, Kept>, u64)> {
-    static K: OnceLock<Mutex<(HashMap<PathBuf, Kept>, u64)>> = OnceLock::new();
-    K.get_or_init(Default::default)
+// sitting alone. Wiped at every lock; never the device key
+#[derive(Default)]
+struct Keys(Option<(Secret, Secret)>);
+type Secret = zeroize::Zeroizing<[u8; 32]>;
+impl OfSitting for Keys {
+    const APP: &'static str = "photos";
 }
 // one opening (or key made) at a time, so one key is made and one library opened
 static OPENING: Mutex<()> = Mutex::new(());
@@ -70,59 +74,35 @@ fn cache_key(dir: &std::path::Path, device_key: &dyn commonty_storage::keys::Dev
     commonty_storage::keys::key_in(dir, device_key).map_err(|e| e.to_string())
 }
 
-/// At an unlock, for the sitting `epoch`: Photos' keys made ready on a
-/// thread of their own, for a person who has used Photos here.
-pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64) {
-    let photos = dir.join("photos");
+/// At an unlock: Photos' keys made ready behind it, for a person who has
+/// used Photos here.
+pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client) {
+    let photos = sitting.device().dir.join("photos");
     if !photos.join("key.sealed").exists() { return; }
     let Ok(gen0) = c.ring().gen(0) else { return };
     let fp = zeroize::Zeroizing::new(commonty_photos_core::fingerprint::key(&gen0.data));
     let device_key = c.device_key();
-    let at = kept().lock().unwrap_or_else(|e| e.into_inner()).1;
-    let dir = dir.to_path_buf();
-    std::thread::spawn(move || {
+    sitting.device().behind("photos", move |s| {
         let key = {
             let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
             cache_key(&photos, device_key.as_ref())
         };
         drop(device_key);
-        let Ok(key) = key else { return };
-        let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
-        if k.1 == at { k.0.insert(dir, Kept { epoch, key, fp }); }
+        if let Ok(key) = key { s.memory(|k: &mut Keys| k.0 = Some((key, fp))); }
     });
-}
-
-/// The device locked, by any way: the kept keys of the sitting `ended` go.
-pub fn forget_keys(dir: &std::path::Path, ended: u64) {
-    let mut k = kept().lock().unwrap_or_else(|e| e.into_inner());
-    if k.0.get(dir).is_some_and(|k| k.epoch > ended) { return; }
-    k.0.remove(dir);
-    k.1 += 1;
 }
 
 // for the end-to-end tests (e2e.rs)
 #[cfg(all(test, unix))]
-pub fn keys_kept(dir: &std::path::Path) -> bool {
-    kept().lock().unwrap_or_else(|e| e.into_inner()).0.contains_key(dir)
+pub fn keys_kept(device: &Device) -> bool {
+    device.this_sitting().and_then(|s| s.memory(|k: &mut Keys| k.0.is_some())).unwrap_or(false)
 }
 
 /// The library closed as at a restart, its keys kept as an unlock keeps them.
 #[cfg(all(test, unix))]
 pub fn close_library(device: &Device) {
-    open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-}
-
-/// Forget the open library (the device locked).
-pub fn forget(device: &Device, ended: u64) {
-    forget_keys(&device.dir, ended);
-    crate::photos_albums::forget();
-    crate::photos_agent::forget();
-    crate::photos_import::forget(&device.dir);
-    crate::photos_backup::forget(&device.dir);
-    let open = open().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-    if let Some(o) = open { o.fitted.close(); }
-    hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&device.dir);
-    crate::map::forget(device);
+    let was = device.this_sitting().and_then(|s| s.memory(std::mem::take::<Open>));
+    drop(was);
 }
 
 // The recent cache's cap: the person's "Keep recently viewed", less what
@@ -133,13 +113,12 @@ fn recent_cap(device: &Device) -> u64 {
 
 /// What the recent cache holds now (the map's share of the budget).
 pub fn recent_held(device: &Device) -> u64 {
-    open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map_or(0, |o| o.lib.read().unwrap_or_else(|e| e.into_inner()).recent_bytes())
+    device.this_sitting().and_then(|s| open(&s)).map_or(0, |o| o.lib.read().unwrap_or_else(|e| e.into_inner()).recent_bytes())
 }
 
 /// "Keep recently viewed" changed: the open library's cache follows.
 pub fn recap(device: &Device) {
-    let lib = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir).map(|o| o.lib.clone());
-    if let Some(lib) = lib { lib.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }
+    if let Some(o) = device.this_sitting().and_then(|s| open(&s)) { o.lib.read().unwrap_or_else(|e| e.into_inner()).set_recent(recent_cap(device)); }
 }
 
 pub struct Store<'a>(pub &'a Device);
@@ -153,18 +132,18 @@ impl Blobs for Store<'_> {
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.0.save_file(name, bytes);
+            return self.0.by("photos").save_file(name, bytes);
         }
-        self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.by("photos").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+        self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
     }
     // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| merged::update(c, name, join, change))
+        self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
@@ -172,7 +151,7 @@ impl Blobs for Store<'_> {
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.by("photos").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
@@ -180,6 +159,15 @@ impl Blobs for Store<'_> {
         let synced = self.0.inner().synced;
         (synced > 0).then(|| commonty_app_device::device::now().saturating_sub(synced) as i64)
     }
+}
+
+// one bundle up through the upload steps, the client held only between them
+pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(), String> {
+    let p = up.prepare().map_err(|e| d.write_failed(e))?;
+    if !d.by("photos").with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| d.write_failed(e)))? { return Err("the upload was taken meanwhile".into()); }
+    p.send().map_err(|e| e.to_string())?;
+    for w in d.by("photos").with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| d.write_failed(e)))? { eprintln!("upload: {w}"); }
+    Ok(())
 }
 
 /// An import's writes: its files (originals, screen pictures) sealed from
@@ -199,19 +187,12 @@ pub struct Sending<'a> {
 impl<'a> Sending<'a> {
     pub fn new(d: &'a Device) -> Sending<'a> { Sending { d, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
 
-    // one bundle up through the upload steps, the client held only between them
-    fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> {
-        let p = up.prepare().map_err(|e| e.to_string())?;
-        if !self.d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
-        p.send().map_err(|e| e.to_string())?;
-        for w in self.d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
-        Ok(())
-    }
+    fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> { send(self.d, up) }
 
     fn abort(&self) {
         if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.aborts.aborted();
-            let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
+            let _ = self.d.by("photos").with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
         }
     }
 
@@ -240,9 +221,9 @@ impl Blobs for Sending<'_> {
         if !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
         commonty_app_device::plans::changed(&self.d.dir, name);
         let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| e.to_string())).map_err(|e| self.failed(e))?); }
+        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| self.d.write_failed(e))).map_err(|e| self.failed(e))?); }
         let Some(d) = g.as_mut() else { return Err("no save under way".into()) };
-        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| e.to_string()))?;
+        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| self.d.write_failed(e)))?;
         let mut buf = vec![0u8; 4 << 20];
         let out = (|| loop {
             // a killed program, or a lock, stops it here
@@ -256,7 +237,7 @@ impl Blobs for Sending<'_> {
             if n == 0 { return Ok(()); }
             let mut at=0;
             while at<n {
-                let (used,up) = self.d.with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| e.to_string()))?;
+                let (used,up) = self.d.by("photos").with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| self.d.write_failed(e)))?;
                 at+=used;
                 if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
             }
@@ -271,20 +252,20 @@ impl Blobs for Sending<'_> {
         // a session given up since the last: what was stored before it is
         // not on the boxes, and a later session is given up with it
         if !self.aborts.clean() {
-            if let Some(d) = session { let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) }); }
+            if let Some(d) = session { let _ = self.d.by("photos").with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) }); }
             self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
             return Err("a send to the boxes stopped part way".into());
         }
         let Some(mut d) = session else { return Ok(()) };
-        let last = self.d.with_client_mut_bg(|c| Ok(c.direct_last(&mut d)))?;
+        let last = self.d.by("photos").with_client_mut_bg(|c| Ok(c.direct_last(&mut d)))?;
         if let Some(up) = last {
             if let Err(e) = self.send(up) {
                 self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
-                let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
+                let _ = self.d.by("photos").with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
                 return Err(e);
             }
         }
-        self.d.with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| e.to_string()))
+        self.d.by("photos").with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| self.d.write_failed(e)))
     }
 }
 
@@ -295,9 +276,10 @@ static WRITERS: Mutex<()> = Mutex::new(());
 /// One writer of the library at a time (imports, the mending pass).
 pub fn writer() -> std::sync::MutexGuard<'static, ()> { WRITERS.lock().unwrap_or_else(|e| e.into_inner()) }
 
-/// What `photos_bring` did: each file's result with its original's hash,
-/// and whether a send to the boxes failed.
-pub type Brought = (Vec<(Added, Option<[u8; 32]>)>, bool);
+/// What `photos_bring` did: each file's result with its original's hash and
+/// whether this device lacked the room for it, and whether a send to the
+/// boxes failed.
+pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool);
 
 /// A file to bring into Photos: held whole, or too large to (read from its
 /// path in parts).
@@ -323,17 +305,16 @@ pub fn library_of(device: &Device) -> Result<Arc<RwLock<Photos>>, String> { phot
 pub fn used_here(device: &Device) -> bool { device.dir.join("photos").join("key.sealed").exists() }
 
 fn opened(device: &Device) -> Result<Opened, String> {
-    if let Some(p) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(p.clone()); }
+    let s = device.this_sitting().ok_or("locked")?;
+    if let Some(o) = open(&s) { return Ok(o); }
     let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(p) = open().lock().unwrap_or_else(|e| e.into_inner()).get(&device.dir) { return Ok(p.clone()); }
+    if let Some(o) = open(&s) { return Ok(o); }
     let dir = device.dir.join("photos");
     // the keys kept from this sitting's unlock: a sync holding the client
     // never holds Photos up. Else the client's, for the device key (the file
     // and the unsealing, a TPM's on some devices, wait outside the device's
     // state, which the status reads: 2026-12-10, 237 ms behind an unlock)
-    let epoch = device.sitting().ok_or("locked")?;
-    let ready = kept().lock().unwrap_or_else(|e| e.into_inner()).0.get(&device.dir)
-        .filter(|k| k.epoch == epoch).map(|k| (k.key.clone(), k.fp.clone()));
+    let ready = s.memory(|k: &mut Keys| k.0.clone()).ok_or("locked")?;
     let (key, fp_key) = match ready {
         Some(k) => k,
         None => {
@@ -357,14 +338,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         read.screen_local(&i, size)
     }));
     let o = Opened { lib: p, token, fitted };
-    // asked with the map held, which `forget` takes: a lock begun by now finds
-    // this one, and after a lock none is put in
-    let mut all = open().lock().unwrap_or_else(|e| e.into_inner());
-    if device.sitting() != Some(epoch) {
-        return Err("locked".into());
-    }
-    all.insert(device.dir.clone(), o.clone());
-    drop(all);
+    s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
 
@@ -422,6 +396,18 @@ pub trait PhotosExt {
     fn video_bytes(&self, path: &str, start: u64, len: u64) -> Result<Played, String>;
 }
 
+// What became of a file the person added, for the page (added.js)
+fn added_json(name: &str, a: &Added) -> Value {
+    match a {
+        Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),
+        Added::Failed(e) => not_added(name, e),
+    }
+}
+
+fn not_added(name: &str, why: &str) -> Value {
+    json!({ "name": name, "error": why.strip_prefix(name).and_then(|w| w.strip_prefix(": ")).unwrap_or(why) })
+}
+
 impl PhotosExt for Device {
     /// Every Photos call first: refused while the device is locked.
     /// Never waits on a client out on the network (a sync): Photos reads
@@ -429,21 +415,22 @@ impl PhotosExt for Device {
     fn photos_unlocked(&self) -> Result<(), String> { self.unlocked_here() }
 
     fn hidden_open(&self) -> bool {
-        hidden_until().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).is_some_and(|t| commonty_app_device::device::now() < *t)
+        self.this_sitting().and_then(|s| s.memory(|h: &mut HiddenUntil| h.0)).is_some_and(|t| commonty_app_device::device::now() < t)
     }
 
     /// The device's own check (its PIN, the phone's fingerprint or face),
     /// then the hidden folder is open for HIDDEN_OPEN.
     fn photos_open_hidden(&self, pin: &Option<zeroize::Zeroizing<String>>) -> Result<Value, String> {
         self.photos_unlocked()?;
+        let s = self.this_sitting().ok_or("locked")?;
         self.ask_again(pin)?;
-        hidden_until().lock().unwrap_or_else(|e| e.into_inner()).insert(self.dir.clone(), commonty_app_device::device::now() + HIDDEN_OPEN);
+        s.memory(|h: &mut HiddenUntil| h.0 = commonty_app_device::device::now() + HIDDEN_OPEN).ok_or("locked")?;
         Ok(json!({ "ok": true, "for": HIDDEN_OPEN }))
     }
 
     /// Hidden locked again (the person left it): its next opening asks again.
     fn photos_close_hidden(&self) -> Result<Value, String> {
-        hidden_until().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.dir);
+        if let Some(s) = self.this_sitting() { s.memory(|h: &mut HiddenUntil| h.0 = 0); }
         Ok(json!({ "ok": true }))
     }
 
@@ -473,25 +460,28 @@ impl PhotosExt for Device {
         let _one = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
         let b = Sending::new(self);
         let now = commonty_app_device::device::now() as i64;
-        let mut out: Vec<(Added, Option<[u8; 32]>)> = Vec::new();
+        let mut out: Vec<(Added, Option<[u8; 32]>, bool)> = Vec::new();
         let mut ready: Vec<(store::Ready, [u8; 32])> = Vec::new();
-        let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
+        let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
             let (rs, hashes): (Vec<store::Ready>, Vec<[u8; 32]>) = std::mem::take(ready).into_iter().unzip();
+            let before = self.refused_for_room();
             let added = p.write().unwrap_or_else(|e| e.into_inner()).finish(&b, rs, now)?;
-            out.extend(added.into_iter().zip(hashes).map(|(a, h)| (a, Some(h))));
+            let full = self.refused_for_room() != before;
+            out.extend(added.into_iter().zip(hashes).map(|(a, h)| { let room = full && matches!(a, Added::Failed(_)); (a, Some(h), room) }));
             Ok(())
         };
         for f in files {
             // a killed program, or a lock, stops between files
             if let Err(e) = self.photos_unlocked() { finish(&mut ready, &mut out)?; return Err(e); }
-            let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
+            let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
                 let hash = made.hash();
                 if ready.iter().any(|(r, _)| r.may_match(&made)) { finish(ready, out)?; }
                 let placed = p.read().unwrap_or_else(|e| e.into_inner()).place(&b, &mut made)?;
                 self.photos_unlocked()?;
+                let before = self.refused_for_room();
                 match store::store(&b, made, placed) {
                     Ok(r) => ready.push((r, hash)),
-                    Err(e) => { finish(ready, out)?; out.push((Added::Failed(e), Some(hash))); }
+                    Err(e) => { let room = self.refused_for_room() != before; finish(ready, out)?; out.push((Added::Failed(e), Some(hash), room)); }
                 }
                 Ok(())
             };
@@ -503,7 +493,7 @@ impl PhotosExt for Device {
                     let opener: Opener = &open;
                     match store::make_big(&fp_key, opener, up) {
                         Ok(made) => step(made, &mut ready, &mut out)?,
-                        Err(e) => { finish(&mut ready, &mut out)?; out.push((Added::Failed(format!("{name}: {e}")), None)); }
+                        Err(e) => { finish(&mut ready, &mut out)?; out.push((Added::Failed(format!("{name}: {e}")), None, false)); }
                     }
                 }
             }
@@ -541,20 +531,19 @@ impl PhotosExt for Device {
         use std::io::Read;
         let mut results=Vec::new();
         for path in paths {
+            let name=path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_default();
             let prepared=(||->Result<Bring,String>{
                 let file=std::fs::File::open(&path).map_err(|e|e.to_string())?;let metadata=file.metadata().map_err(|e|e.to_string())?;
                 let modified=metadata.modified().ok().and_then(|time|time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0,|time|time.as_secs() as i64);
-                let mut up=Upload{name:path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_default(),bytes:vec![],from:Some("added".into()),modified,given:Default::default()};
+                let mut up=Upload{name:name.clone(),bytes:vec![],from:Some("added".into()),modified,given:Default::default()};
                 if metadata.len()>=commonty_photos_store::library::BIG{return Ok(Bring::Big(path.clone(),up));}
                 file.take(commonty_photos_store::library::BIG+1).read_to_end(&mut up.bytes).map_err(|e|e.to_string())?;
                 if up.bytes.len() as u64>=commonty_photos_store::library::BIG{up.bytes.clear();up.bytes.shrink_to_fit();Ok(Bring::Big(path.clone(),up))}else{Ok(Bring::Whole(up))}
             })();
-            match prepared {
-                Err(error)=>results.push(json!({"error":error})),
-                Ok(file)=>{let (added,_)=self.photos_bring(vec![file])?;for (result,_) in added {results.push(match result {
-                    commonty_photos_store::Added::Entry{id,shared}=>json!({"id":hex::encode(id),"shared":shared}),
-                    commonty_photos_store::Added::Failed(error)=>json!({"error":error}),
-                });}},
+            // one that fails says so by its name, and the next is tried
+            match prepared.and_then(|file|self.photos_bring(vec![file])) {
+                Err(error)=>results.push(not_added(&name,&error)),
+                Ok((added,_))=>results.extend(added.iter().map(|(a,..)|added_json(&name,a))),
             }
         }
         Ok(json!(results))
@@ -564,12 +553,10 @@ impl PhotosExt for Device {
     /// live check and the end-to-end tests)
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String> {
         self.photos_unlocked()?;
+        let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
         let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();
         let (added, _) = self.photos_bring(ups)?;
-        Ok(json!(added.iter().map(|(a, _)| match a {
-            commonty_photos_store::Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),
-            commonty_photos_store::Added::Failed(e) => json!({ "error": e }),
-        }).collect::<Vec<_>>()))
+        Ok(json!(added.iter().zip(&names).map(|((a, ..), name)| added_json(name, a)).collect::<Vec<_>>()))
     }
 
     /// The tiles of the month the window opened or asked for, fetched
@@ -853,5 +840,24 @@ mod tests {
             // above every decoder's own rank (PRIMARY + 1); FFmpeg's MARGINAL
             assert!(nv > 257 && sw == 64, "{codec}: {r:?}");
         }
+    }
+
+    // one file is gone when it is read: the page hears its name and why, and
+    // the one after it is still added (added.test.mjs has the words)
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn a_picked_file_that_fails_is_named_and_the_next_is_added() {
+        use commonty_app_device::testing::{alone, PIN};
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(&tmp.path().join("app"));
+        d.unlock(Some(PIN)).unwrap();
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_pixel(64, 48, image::Rgb([90, 120, 30])).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        std::fs::write(tmp.path().join("here.jpg"), jpeg).unwrap();
+        let r = d.photos_add_paths(["gone.jpg", "here.jpg"].map(|n| tmp.path().join(n)).to_vec()).unwrap();
+        assert_eq!(r[0], json!({ "name": "gone.jpg", "error": "No such file or directory (os error 2)" }));
+        assert!(r[1]["id"].is_string(), "{r}");
+        // storage's own refusals begin with the name: said once
+        assert_eq!(not_added("a.jpg", "a.jpg: busy"), json!({ "name": "a.jpg", "error": "busy" }));
     }
 }

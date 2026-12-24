@@ -982,18 +982,6 @@ pub(crate) fn protection_namespace(root:&Path,namespace:&str)->io::Result<String
     Ok(format!("o/{}",hex::encode(owners.into_iter().next().unwrap())))
 }
 
-#[cfg(test)]
-mod authority_path_tests {
-    #[test]
-    fn daemon_journal_paths_cannot_escape_root_custody_reads() {
-        let root=tempfile::tempdir().unwrap();
-        for path in ["../other-store/commit","/etc/passwd","o/owner/../../commit",".retained-v1/./certificate", "bad\\name"] {
-            assert!(super::checked(root.path(),path).is_err(),"{path}");
-        }
-        assert!(super::checked(root.path(),".retained-v1/certificates/valid").is_ok());
-    }
-}
-
 /// Upgrade witnesses attest every locally admitted, unexpired commitment,
 /// not the caller's potentially incomplete List result. A staged protected
 /// certificate proves byte coverage but cannot itself acknowledge protection.
@@ -1153,5 +1141,17 @@ mod canonical_resource_tests {
         let object=base.join("objects").join(&digest);fs::write(&object,b"payload").unwrap();
         fs::write(base.join("names"),b"damaged directory").unwrap();
         assert!(collect_object(root.path(),&digest).is_err());assert_eq!(read_bounded(&object).unwrap(),b"payload");
+    }
+}
+
+#[cfg(test)]
+mod authority_path_tests {
+    #[test]
+    fn daemon_journal_paths_cannot_escape_root_custody_reads() {
+        let root=tempfile::tempdir().unwrap();
+        for path in ["../other-store/commit","/etc/passwd","o/owner/../../commit",".retained-v1/./certificate", "bad\\name"] {
+            assert!(super::checked(root.path(),path).is_err(),"{path}");
+        }
+        assert!(super::checked(root.path(),".retained-v1/certificates/valid").is_ok());
     }
 }

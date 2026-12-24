@@ -358,7 +358,7 @@ fn tested(
 fn push(c: &mut dyn Storage, local: &Local, repo: &str, update: Update) -> Result<(), String> {
     let (l, _) = local.fill(c, repo)?;
     let listed: BTreeMap<String, String> = l.listing().into_iter().collect();
-    let fresh = Fresh::sync(c, crate::device::Settings::seen(&local.dir, repo));
+    let fresh = Fresh::sync(c, crate::device::Settings::seen(&local.dir, repo)?);
     let git = Git::at(&local.bare(repo));
     let kept = local.kept(repo);
     commonty_agent::server::require_authorized()?;

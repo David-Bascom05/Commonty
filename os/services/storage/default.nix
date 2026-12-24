@@ -72,6 +72,7 @@ let
     public_every = cfg.publicEvery;
     public_rate = cfg.publicRate;
     time_scale = cfg.timeScale;
+    relay_counted = cfg.relayCounted;
     retention_poll_every = cfg.retentionPollEvery;
     users = cfg.usersUrl;
     users_owner = cfg.usersOwner;
@@ -171,6 +172,7 @@ let
 in
 {
   imports = [
+    ../../base/disks/back.nix
     ../../base/system/memory.nix
     ../../base/system/tpm.nix
   ];
@@ -470,6 +472,11 @@ in
       default = 30 * 24 * 60 * 60;
       description = "Legacy removal grace in seconds. Expiry does not authorize physical deletion: storage retention must independently permit reclamation, which is currently blocked.";
     };
+    relayCounted = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = "Tests only. A relay over plain http, the tests' stand-in for Cloudflare's, counts against the box's relay budget as the real one does.";
+    };
     # tests only: silence counts this many times faster
     timeScale = lib.mkOption {
       type = lib.types.ints.positive;
@@ -560,6 +567,12 @@ in
     environment.systemPackages = [ cfg.package ];
     environment.etc."commonty-storage/box.json".source = file;
     environment.etc."commonty-storage/retention.json".text = builtins.toJSON retentionMappings;
+    # a data disk that came back is opened anew (os/base/disks/back.sh)
+    commonty.disks.back.units = [
+      "commonty-retention.service"
+      "commonty-storage.service"
+    ];
+
     systemd.services.commonty-retention = {
       description = "Isolated committed-storage and retention authority";
       wantedBy = [ "multi-user.target" ];
