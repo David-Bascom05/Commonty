@@ -721,6 +721,7 @@ async fn wire_to(to: std::net::SocketAddr) -> Wire {
         let mut buf = vec![0; 65536];
         while let Ok((len, _)) = far.recv_from(&mut buf).await {
             let device = *from.lock().unwrap();
+            #[allow(deprecated)] // fetch_update, as the oldest Rust we build with has it
             let lost = l.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
             if let Some(device) = device.filter(|_| !lost && !c.load(Ordering::SeqCst)) {
                 let _ = near.send_to(&buf[..len], device).await;

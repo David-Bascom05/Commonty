@@ -5203,10 +5203,6 @@ rec {
             packageId = "getrandom 0.2.17";
           }
           {
-            name = "hex";
-            packageId = "hex";
-          }
-          {
             name = "serde";
             packageId = "serde";
             features = [ "derive" ];

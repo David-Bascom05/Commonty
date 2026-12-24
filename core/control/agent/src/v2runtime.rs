@@ -91,6 +91,13 @@ impl Driver for Installed {
         })
     }
 }
+/// What did not start or stop is tried again at the next turn: the agent
+/// goes on, and reports, meanwhile
+fn applied(r: Result<(), String>) {
+    if let Err(e) = r {
+        eprintln!("plan: {e}");
+    }
+}
 /// Takes a plan; returns its slow-mode end (0 if none)
 fn receive(config: &Config, journal: &mut Journal, path: &Path, text: &str) -> Result<u64, String> {
     if text.len() > MAX_WIRE {
@@ -129,7 +136,7 @@ fn receive(config: &Config, journal: &mut Journal, path: &Path, text: &str) -> R
     }
     v2::receive(config, journal, &reply, super::now()?)?;
     v2::save(path, journal)?;
-    v2::apply(config, journal, &mut Installed)?;
+    applied(v2::apply(config, journal, &mut Installed));
     v2::save(path, journal)?;
     Ok(plan.slow_until)
 }
@@ -318,7 +325,7 @@ fn connect(
             }
         }
         // Status/ensure is idempotent across controller outages and agent restarts.
-        v2::apply(config, journal, &mut Installed)?;
+        applied(v2::apply(config, journal, &mut Installed));
         v2::save(path, journal)?;
         let req = v2::report(config, journal, super::now()?, key)?;
         v2::save(path, journal)?;
@@ -490,7 +497,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             eprintln!("box registration refresh: {error}");
         }
         v2::save(path, &journal)?;
-        v2::apply(&config, &mut journal, &mut Installed)?;
+        applied(v2::apply(&config, &mut journal, &mut Installed));
         v2::save(path, &journal)?;
         if let Err(e) = connect(&config, &mut journal, path, &key) {
             eprintln!("control reconnect: {e}")
