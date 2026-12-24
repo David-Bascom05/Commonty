@@ -681,11 +681,12 @@ impl Folder {
         if let Some(t) = guard(&self.state).turns.get_mut(file) {
             t.failed = out.is_err().then_some((next.at, next.on));
         }
-        drop(busy);
         for tell in next.tell {
             // whoever asked may not listen
             let _ = tell.send(out.clone());
         }
+        // last: once `settle` is back, everyone has been told
+        drop(busy);
     }
 
     /// Every text waiting for the disk is written now. Back once all are on
