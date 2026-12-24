@@ -111,6 +111,8 @@ let
     ./tauri/icons
     ./web
     ./isolation
+    # every action of every app, compiled into the tests (device/src/testing.rs)
+    ./actions.tsv
     ../fleet/fleet.json
     # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
     ./photos/map

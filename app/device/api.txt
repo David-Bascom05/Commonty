@@ -727,11 +727,15 @@ crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Plain
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Retaining
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: V046
 crate::testing: impl Authenticator for Plugged
+crate::testing: impl Silent
 crate::testing: impl World
 crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
 crate::testing: impl World :: pub fn device_asking(&self, name: &str, transport: Arc<dyn Transport>, users_url: Option<String>) -> Device
 crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
 crate::testing: impl commonty_storage_net::disks::Handle for OldBox
+crate::testing: impl<'scope> Actions<'scope, '_>
+crate::testing: impl<'scope> Actions<'scope, '_> :: pub fn act(&mut self, command: &'static str, action: &str, run: impl FnOnce() -> Result<(), String> + Send + 'scope)
+crate::testing: impl<'scope> Actions<'scope, '_> :: pub fn act_with_the_pin(&mut self, command: &'static str, action: &str, run: impl FnOnce() -> Result<(), String> + Send + 'scope)
 crate::testing: pub const PIN: &str
 crate::testing: pub fn again(dir: &Path) -> Device
 crate::testing: pub fn alone(dir: &Path) -> Device
@@ -744,7 +748,9 @@ crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
 crate::testing: pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8])
 crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String>
+crate::testing: pub fn with_a_silent_box<'env>(laptop: &'env Device, commands: &[&str], region: impl for<'s> FnOnce(&mut Actions<'s, 'env>))
 crate::testing: pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration)
+crate::testing: pub struct Actions<'scope, 'env>
 crate::testing: pub struct Plugged(pub Arc<Fake>)
 crate::testing: pub struct World
 crate::testing: pub struct World :: pub admins: Vec<String>

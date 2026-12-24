@@ -274,3 +274,178 @@ pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, st
         (out, cpu, wall)
     })
 }
+
+/// A box that answers that it has nothing until it goes silent, and then
+/// answers no call until the test is over
+#[derive(Default)]
+struct Silent {
+    // (silent, a call is waiting, the test is over)
+    state: std::sync::Mutex<(bool, bool, bool)>,
+    changed: std::sync::Condvar,
+}
+
+impl Silent {
+    fn set(&self, f: impl FnOnce(&mut (bool, bool, bool))) {
+        f(&mut self.state.lock().unwrap_or_else(|e| e.into_inner()));
+        self.changed.notify_all();
+    }
+
+    fn until(&self, f: impl Fn(&(bool, bool, bool)) -> bool) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while !f(&s) {
+            s = self.changed.wait(s).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn call<T>(&self) -> std::io::Result<T> {
+        if self.state.lock().unwrap_or_else(|e| e.into_inner()).0 {
+            self.set(|s| s.1 = true);
+            self.until(|s| s.2);
+        }
+        Err(std::io::ErrorKind::NotFound.into())
+    }
+}
+
+macro_rules! silent {
+    ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ty;)*) => {
+        impl commonty_storage::boxes::PieceStore for Silent {
+            $(fn $name(&self, $($arg: $ty),*) -> std::io::Result<$out> {
+                $(let _ = $arg;)*
+                self.call()
+            })*
+        }
+    };
+}
+silent! {
+    put(name: &str, bytes: &[u8]) -> ();
+    get(name: &str) -> Vec<u8>;
+    get_range(name: &str, offset: u64, len: u64) -> Vec<u8>;
+    exists(name: &str) -> bool;
+    delete(name: &str) -> ();
+    list(prefix: &str) -> Vec<String>;
+    list_page(prefix: &str, after: &str, limit: usize) -> Vec<String>;
+    free() -> u64;
+    space() -> (u64, u64);
+    disks() -> Vec<(u64, u64, u64, bool)>;
+    takes_checkpoints() -> bool;
+    retention_capability() -> bool;
+    commit_recovery(name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> ();
+    commit_recovery_listed(name: &str, bytes: &[u8], list: &commonty_storage::recovery_list::ListRef) -> ();
+    retention_protected(namespace: &str) -> bool;
+    latch_protection(namespace: &str) -> ();
+    protection_receipt(namespace: &str) -> Vec<u8>;
+    authority_key() -> [u8; 32];
+    shared_challenge(namespace: &str) -> [u8; 32];
+    authorize_shared(namespace: &str, commit: [u8; 32], authorization: &[u8]) -> ();
+    retirement_proof(name: &str) -> Vec<u8>;
+    recovery_receipt(name: &str, epoch: u64) -> Vec<u8>;
+    admit_recovery_certificate(name: &str, bytes: &[u8]) -> ();
+    reserve_capacity(namespace: &str, desired_total_bytes: u64) -> u64;
+    capacity_grant(namespace: &str) -> u64;
+    charged_usage(namespace: &str) -> u64;
+}
+
+// How long an action may take to answer at all: one that waits for the box
+// never does, so this only has to be past what a loaded machine takes
+const ANSWERS: std::time::Duration = std::time::Duration::from_secs(3);
+// and how much work of its own thread
+const WORK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// What the person does, one action at a time, each on a thread of its own
+pub struct Actions<'scope, 'env> {
+    scope: &'scope std::thread::Scope<'scope, 'env>,
+    done: Vec<(&'static str, String, Result<(), String>)>,
+}
+
+impl<'scope> Actions<'scope, '_> {
+    /// Does `action`, listed in app/actions.tsv under `command`
+    pub fn act(&mut self, command: &'static str, action: &str, run: impl FnOnce() -> Result<(), String> + Send + 'scope) {
+        self.within(WORK, command, action, run)
+    }
+
+    /// The same for an action that checks the person's PIN, whose work is
+    /// meant to be slow: it must still not wait
+    pub fn act_with_the_pin(&mut self, command: &'static str, action: &str, run: impl FnOnce() -> Result<(), String> + Send + 'scope) {
+        self.within(ANSWERS, command, action, run)
+    }
+
+    fn within(&mut self, work: std::time::Duration, command: &'static str, action: &str, run: impl FnOnce() -> Result<(), String> + Send + 'scope) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.scope.spawn(move || {
+            crate::device::PROBE.with(|p| p.set(Some(false)));
+            let cpu = crate::thread_cpu::now();
+            let out = run();
+            let waited = crate::device::PROBE.with(|p| p.get()) == Some(true);
+            let _ = tx.send((out, waited, crate::thread_cpu::now() - cpu));
+        });
+        let said = match rx.recv_timeout(ANSWERS) {
+            Ok((_, true, _)) => Err("waits".into()),
+            Ok((Err(e), ..)) if e.contains("busy") => Err("waits".into()),
+            Ok((Err(e), ..)) => Err(format!("failed: {e}")),
+            Ok((Ok(()), _, cpu)) if cpu > work => Err(format!("failed: {cpu:?} of work")),
+            Ok((Ok(()), ..)) => Ok(()),
+            Err(_) => Err("waits".into()),
+        };
+        self.done.push((command, action.to_string(), said));
+    }
+}
+
+/// `region` while a sync holds the client and never returns, because a box
+/// takes its calls and answers none. Then what each action did is held to
+/// app/actions.tsv: of `commands`, every row that is not `unproven` was done,
+/// and did what its row says
+pub fn with_a_silent_box<'env>(laptop: &'env Device, commands: &[&str], region: impl for<'s> FnOnce(&mut Actions<'s, 'env>)) {
+    let silent = Arc::new(Silent::default());
+    laptop.with_client_mut(|c| {
+        c.attach(99, "r", "silent", "silent", silent.clone());
+        Ok(())
+    }).unwrap();
+    silent.set(|s| s.0 = true);
+    let done = std::thread::scope(|scope| {
+        scope.spawn(|| laptop.sync_steps());
+        silent.until(|s| s.1);
+        let mut actions = Actions { scope, done: vec![] };
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            region(&mut actions);
+        }));
+        // every thread still waiting goes on, and the scope can end
+        silent.set(|s| s.2 = true);
+        out.map(|()| actions.done)
+    });
+    let done = done.unwrap_or_else(|e| std::panic::resume_unwind(e));
+    held_to_the_table(commands, &done);
+}
+
+fn held_to_the_table(commands: &[&str], done: &[(&'static str, String, Result<(), String>)]) {
+    let table = include_str!("../../actions.tsv");
+    let rows: std::collections::BTreeMap<(&str, &str), &str> = table
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| {
+            let mut f = l.split('\t');
+            let (command, action, status) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+            ((command, action), status)
+        })
+        .collect();
+    let mut wrong = vec![];
+    for (command, action, said) in done {
+        let is = match said {
+            Ok(()) => "ok",
+            Err(e) if e == "waits" => "waits",
+            Err(e) => {
+                wrong.push(format!("{command} {action}: {e}"));
+                continue;
+            }
+        };
+        match rows.get(&(*command, action.as_str())) {
+            Some(was) if *was == is => {}
+            was => wrong.push(format!("{command} {action}: it is `{is}`, app/actions.tsv says {was:?}")),
+        }
+    }
+    for ((command, action), status) in &rows {
+        if commands.contains(command) && *status != "unproven" && !done.iter().any(|(c, a, _)| c == command && a == action) {
+            wrong.push(format!("{command} {action}: listed `{status}` and not done by this test"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

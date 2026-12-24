@@ -27,6 +27,13 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    /// Set on a thread that runs one action under test: whether it asked for
+    /// the client while the client was out
+    pub(crate) static PROBE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// A change asked while a sync has had the client longer than WRITE_WAIT
 pub const BUSY: &str = "storage is busy syncing; try again in a moment";
 
@@ -1431,6 +1438,12 @@ impl Device {
         }
         let mut inner = self.inner();
         inner.not_held_here()?;
+        // an action under test (testing.rs): said to wait, and not waited
+        #[cfg(any(test, feature = "testing"))]
+        if inner.away && PROBE.with(|p| p.get().is_some()) {
+            PROBE.with(|p| p.set(Some(true)));
+            return Err(BUSY.into());
+        }
         // the client out on the network: wait for it, not for a lock, and
         // on the window's path not past `wait`
         let began = std::time::Instant::now();

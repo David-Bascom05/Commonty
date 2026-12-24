@@ -91,6 +91,8 @@ let
     ./photos/tests/data
     ./web
     ./isolation
+    # every action of every app, compiled into the tests (device/src/testing.rs)
+    ./actions.tsv
     ../fleet/fleet.json
     # the export renderer's font, compiled in (photos-render text.rs)
     ../core/photos/render/fonts

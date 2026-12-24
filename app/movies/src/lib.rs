@@ -3,6 +3,9 @@
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
+// ffmpeg's video, on Linux where the checks have it
+#[cfg(all(test, target_os = "linux"))]
+mod e2e_nowait;
 pub mod movies;
 pub mod movies_airplay;
 pub mod movies_cast;
