@@ -13,6 +13,8 @@ struct World {
     chats: Vec<Value>,
     records: Vec<(String, Value)>,
     port: Option<u16>,
+    /// what a program's session asks, until the window answers
+    asks: Vec<Value>,
 }
 
 static WORLD: Mutex<Option<World>> = Mutex::new(None);
@@ -39,6 +41,7 @@ fn world() -> std::sync::MutexGuard<'static, Option<World>> {
                 (c1.clone(), json!({ "id": hex(4), "parent": hex(3), "role": "assistant", "parts": [{ "type": "text", "text": "Fill it halfway with equal parts water and white vinegar, boil, leave it an hour, then rinse twice." }], "provenance": prov, "at": 1_797_200_005 })),
             ],
             port: None,
+            asks: vec![json!({ "session": "s1-1", "ask": "ask-1-1", "summary": "Edit {\"path\":\"notes.txt\"}" })],
         });
     }
     w
@@ -60,6 +63,11 @@ pub fn ai(action: &Value) -> Result<Value, String> {
     let mut g = world();
     let w = g.as_mut().unwrap();
     match action["do"].as_str() {
+        Some("asks") => Ok(json!({ "asks": w.asks })),
+        Some("answerAsk") => {
+            w.asks.retain(|a| a["ask"] != action["ask"]);
+            Ok(json!({ "ok": true }))
+        }
         Some("state") => Ok(json!({
             "settings": w.settings, "keys": w.keys, "apps": w.apps,
             "providers": commonty_ai::provider::PROVIDERS.iter().map(|p| json!({ "id": p.id, "name": p.name, "custom": p.base.is_empty() })).collect::<Vec<_>>(),

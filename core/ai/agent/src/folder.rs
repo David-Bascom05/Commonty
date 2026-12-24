@@ -24,6 +24,11 @@ impl Folder {
         Ok(Folder { root: root.canonicalize()? })
     }
 
+    /// The folder, as the system names it
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// The real path of `p` (relative to the folder or absolute) if inside it.
     /// A file that does not exist yet is judged by its nearest existing parent.
     pub fn resolve(&self, p: &str) -> Result<PathBuf, Refused> {

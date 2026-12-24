@@ -17,6 +17,28 @@ pub trait Sandbox {
     fn exec(&mut self, command: &str) -> Result<Outcome, String>;
 }
 
+/// Why no command runs on this system, in words for a person, or none where a sandbox is built and
+/// tested: Linux. Seatbelt on macOS and a job object on Windows are not yet, and until they are a
+/// command does not run there at all, never without a sandbox
+pub fn no_commands_here() -> Option<&'static str> {
+    if cfg!(target_os = "linux") {
+        None
+    } else if cfg!(target_os = "macos") {
+        Some("Running commands is not available on macOS yet: the sandbox for them is not built, so the agent reads and edits files in its folder but runs nothing.")
+    } else {
+        Some("Running commands is not available on this system yet: the sandbox for them is not built, so the agent reads and edits files in its folder but runs nothing.")
+    }
+}
+
+/// The sandbox of a system that has none: every command is refused, and said so plainly
+pub struct NoSandbox;
+
+impl Sandbox for NoSandbox {
+    fn exec(&mut self, _: &str) -> Result<Outcome, String> {
+        Err(no_commands_here().unwrap_or("No sandbox was given, so the command did not run.").to_string())
+    }
+}
+
 pub struct Outcome {
     pub code: i32,
     pub output: String,
@@ -95,6 +117,17 @@ mod tests {
         let r = t.request(&call(r#"{"command":"git push --force"}"#)).unwrap();
         assert_eq!((r.change, r.risky), (true, true));
         assert_eq!(r.resources, vec![Resource::Command("git push --force".into())]);
+    }
+
+    // where no sandbox is built (macOS, Windows) the command is refused whatever it is, with words a person
+    // can read; Linux has one
+    #[test]
+    fn where_there_is_no_sandbox_no_command_runs_and_it_is_said() {
+        let mut t = RunTools { sandbox: NoSandbox };
+        let said = t.run(&call(r#"{"command":"echo hi > made.txt"}"#)).unwrap_err();
+        assert!(said.contains("not available") && said.contains("runs nothing") || said.contains("did not run"), "{said}");
+        assert!(!said.contains("hi"));
+        assert_eq!(no_commands_here().is_none(), cfg!(target_os = "linux"));
     }
 
     #[test]

@@ -1412,6 +1412,7 @@ name = "commonty-ai-agent"
 version = "0.1.0"
 dependencies = [
  "commonty-ai",
+ "libc",
  "serde_json",
 ]
 
@@ -1420,9 +1421,12 @@ name = "commonty-ai-box"
 version = "0.1.0"
 dependencies = [
  "commonty-ai",
+ "commonty-transport",
+ "futures-util",
  "proptest",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1454,6 +1458,7 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-agent",
  "commonty-ai",
+ "commonty-ai-agent",
  "commonty-app-authn",
  "commonty-app-computers",
  "commonty-app-core",
@@ -2600,6 +2605,13 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "x509-parser",
+]
+
+[[package]]
+name = "commonty-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

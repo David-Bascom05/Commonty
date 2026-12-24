@@ -9,3 +9,6 @@ rust-version.workspace = true
 [dependencies]
 commonty-ai = { path = "../core" }
 serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

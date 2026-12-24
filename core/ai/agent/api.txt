@@ -1,4 +1,6 @@
 # commonty-ai-agent: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "linux")] pub mod files
+crate: #[cfg(target_os = "linux")] pub mod sandbox
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer :: Later
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer :: No
@@ -13,8 +15,12 @@ crate: pub mod asks
 crate: pub mod command
 crate: pub mod filetools
 crate: pub mod folder
+crate: pub mod host
 crate: pub mod net
+crate: pub mod nettool
 crate: pub mod runtool
+crate: pub mod seatbelt
+crate: pub mod toolbox
 crate: pub struct Session<'a>
 crate: pub struct Session<'a> :: pub max_turns: usize
 crate: pub struct Session<'a> :: pub member: &'a Rules
@@ -51,6 +57,16 @@ crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged
 crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged :: pub change: bool
 crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged :: pub risky: bool
 crate::command: pub fn judge(cmd: &str) -> Judged
+crate::files: impl Confinement
+crate::files: impl Confinement :: pub fn apply(&self) -> std::io::Result<()>
+crate::files: impl Drop for Confinement
+crate::files: pub fn available() -> bool
+crate::files: pub fn confine(paths: &Paths) -> Result<Confinement, String>
+crate::files: pub struct Confinement
+crate::files: pub struct Paths<'a>
+crate::files: pub struct Paths<'a> :: pub devices: &'a[PathBuf]
+crate::files: pub struct Paths<'a> :: pub read: &'a[PathBuf]
+crate::files: pub struct Paths<'a> :: pub write: &'a[PathBuf]
 crate::filetools: impl Tools for FileTools
 crate::filetools: pub struct FileTools
 crate::filetools: pub struct FileTools :: pub folder: Folder
@@ -63,9 +79,33 @@ crate::folder: impl Folder
 crate::folder: impl Folder :: pub fn new(root: &Path) -> std::io::Result<Folder>
 crate::folder: impl Folder :: pub fn read(&self, p: &str) -> Result<String, Refused>
 crate::folder: impl Folder :: pub fn resolve(&self, p: &str) -> Result<PathBuf, Refused>
+crate::folder: impl Folder :: pub fn root(&self) -> &Path
 crate::folder: impl Folder :: pub fn write(&self, p: &str, text: &str) -> Result<(), Refused>
 crate::folder: pub const MAX_READ: usize
 crate::folder: pub struct Folder
+crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Locked
+crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NoSuchAsk
+crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NoSuchSession
+crate::host: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: TooMany
+crate::host: #[derive(Default)] pub struct Host
+crate::host: impl Host
+crate::host: impl Host :: pub fn answer(&self, id: &str, ask: &str, a: Answer) -> Result<(), Refused>
+crate::host: impl Host :: pub fn count(&self) -> usize
+crate::host: impl Host :: pub fn events(&self, id: &str, from: usize, ms: u64) -> Result<Vec<Value>, Refused>
+crate::host: impl Host :: pub fn send(&self, id: &str, message: &str) -> Result<(), Refused>
+crate::host: impl Host :: pub fn start(&self, made: Made, now: u64, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> bool) -> Result<String, Refused>
+crate::host: impl Host :: pub fn stop(&self, id: &str) -> Result<(), Refused>
+crate::host: impl Host :: pub fn waiting(&self) -> Vec<(String, String, String)>
+crate::host: impl Shared
+crate::host: pub const MOST_SESSIONS: usize
+crate::host: pub struct Made
+crate::host: pub struct Made :: pub max_turns: usize
+crate::host: pub struct Made :: pub member: Rules
+crate::host: pub struct Made :: pub mode: Mode
+crate::host: pub struct Made :: pub model: Box<dyn Model + Send>
+crate::host: pub struct Made :: pub program: Option<Rules>
+crate::host: pub struct Made :: pub tools: Box<dyn Tools + Send>
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Address
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: BadHost
@@ -74,10 +114,18 @@ crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotHttps
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Port
 crate::net: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Userinfo
 crate::net: pub fn domain(url: &str) -> Result<Resource, Refused>
+crate::nettool: impl<F: Fetch> Tools for NetTools<F>
+crate::nettool: pub struct NetTools<F: Fetch>
+crate::nettool: pub struct NetTools<F: Fetch> :: pub fetch: F
+crate::nettool: pub trait Fetch
+crate::nettool: pub trait Fetch :: fn get(&mut self, url: &str) -> Result<String, String>
+crate::runtool: impl Sandbox for NoSandbox
 crate::runtool: impl<S: Sandbox> Tools for RunTools<S>
 crate::runtool: pub const MAX_COMMAND: usize
 crate::runtool: pub const MAX_OUTPUT: usize
 crate::runtool: pub fn bound(mut s: String) -> String
+crate::runtool: pub fn no_commands_here() -> Option<&'static str>
+crate::runtool: pub struct NoSandbox
 crate::runtool: pub struct Outcome
 crate::runtool: pub struct Outcome :: pub code: i32
 crate::runtool: pub struct Outcome :: pub output: String
@@ -85,3 +133,27 @@ crate::runtool: pub struct RunTools<S: Sandbox>
 crate::runtool: pub struct RunTools<S: Sandbox> :: pub sandbox: S
 crate::runtool: pub trait Sandbox
 crate::runtool: pub trait Sandbox :: fn exec(&mut self, command: &str) -> Result<Outcome, String>
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Files
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Files :: Confined
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Files :: Open
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Network
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Network :: Cut
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Network :: Left
+crate::sandbox: impl Drop for PrivateTemp
+crate::sandbox: impl PrivateTemp
+crate::sandbox: impl ProcessSandbox
+crate::sandbox: impl Sandbox for ProcessSandbox
+crate::sandbox: pub fn can_cut_network() -> bool
+crate::sandbox: pub struct ProcessSandbox
+crate::sandbox: pub struct ProcessSandbox :: pub files: Files
+crate::sandbox: pub struct ProcessSandbox :: pub folder: PathBuf
+crate::sandbox: pub struct ProcessSandbox :: pub memory: u64
+crate::sandbox: pub struct ProcessSandbox :: pub network: Network
+crate::sandbox: pub struct ProcessSandbox :: pub path: String
+crate::sandbox: pub struct ProcessSandbox :: pub seconds: u64
+crate::seatbelt: pub fn profile(read: &[&Path], write: &[&Path]) -> Result<String, String>
+crate::seatbelt: pub fn quoted(p: &Path) -> Result<String, String>
+crate::toolbox: #[derive(Default)] pub struct Toolbox
+crate::toolbox: impl Toolbox
+crate::toolbox: impl Toolbox :: pub fn with(mut self, set: Box<dyn Tools + Send>) -> Toolbox
+crate::toolbox: impl Tools for Toolbox

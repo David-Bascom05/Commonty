@@ -20,6 +20,7 @@ pub mod attest;
 pub mod chat;
 pub mod connectors;
 pub mod context;
+pub mod dispatch;
 pub mod engine;
 pub mod fit;
 pub mod keep;
@@ -30,6 +31,8 @@ pub mod provenance;
 pub mod provider;
 pub mod route;
 pub mod rules;
+pub mod sdk;
 pub mod search;
+pub mod wallet;
 
 pub use commonty_ai_runtime as runtime;

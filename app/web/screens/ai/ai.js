@@ -20,6 +20,8 @@ let state = null;          // keys, settings, providers
 const opened = new Map();  // chat id -> { meta, records: Map, leaf }
 let live = null;           // { chat, id, text } of the answer streaming
 let draw = null;           // the page's redraw, while shown
+let waiting = [];          // asks of programs' agent sessions, answered here and nowhere else
+let askTimer = null;
 const models = new Map();  // key id -> model names
 let pending = { provider: null, model: null };
 
@@ -233,6 +235,31 @@ function suggest(words) {
   } });
 }
 
+// What a program's agent session asks the member (Allow or Deny); never shown when there is none
+function askCard() {
+  if (!waiting.length) return null;
+  const answer = async (a, allow) => {
+    try { await ask({ do: "answerAsk", session: a.session, ask: a.ask, allow }); } catch (e) { fail(e); }
+    waiting = (await ask({ do: "asks" }).catch(() => ({ asks: [] }))).asks;
+    draw?.();
+  };
+  return el("div", { className: "ai-asks", role: "region", ariaLabel: "A program is asking" },
+    ...waiting.map((a) => el("div", { className: "ai-askrow" },
+      el("span", { className: "ai-ask-summary", text: `A program wants to: ${a.summary}` }),
+      el("button", { type: "button", className: "c-btn primary", text: "Allow", onclick: () => answer(a, true) }),
+      el("button", { type: "button", className: "c-btn", text: "Deny", onclick: () => answer(a, false) }))));
+}
+
+function pollAsks() {
+  clearInterval(askTimer);
+  const look = async () => {
+    const got = (await ask({ do: "asks" }).catch(() => ({ asks: [] }))).asks;
+    if (JSON.stringify(got) !== JSON.stringify(waiting)) { waiting = got; draw?.(); }
+  };
+  look();
+  askTimer = setInterval(look, 2500);
+}
+
 export const ai = {
   frame: "app",
   service: "AI",
@@ -260,15 +287,18 @@ export const ai = {
           c ? el("button", { type: "button", className: "ai-delete", ariaLabel: "Delete this chat", onclick: () => removeChat(chatId) }, icon("trash", 16)) : null);
         requestAnimationFrame(() => { scroller.scrollTop = scroller.scrollHeight; });
       }
+      const card = askCard();
+      if (card) col.prepend(card);
       page.replaceChildren(sidebar("ai", chatId), col);
     };
     draw = redraw;
     redraw();
+    pollAsks();
     Promise.all([loadState(), loadChats(), chatId ? openChat(chatId).catch(fail) : null])
       .then(() => { if (draw === redraw) redraw(); }).catch(fail);
     return page;
   },
-  leave() { draw = null; },
+  leave() { draw = null; clearInterval(askTimer); askTimer = null; },
 };
 
 function removeChat(id) {

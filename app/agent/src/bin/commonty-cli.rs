@@ -49,6 +49,11 @@ commonty photos albums
 commonty photos album-add <album> <id>...
 commonty photos album-remove <album> <id>...
 commonty photos trash <id>...   (asked in the app first)
+commonty ai models   (the provider keys this device can use, as <key id>:<model> routes)
+commonty ai chat <key id>:<model> <message>...   (the answer as it comes; the message from standard input when none is given)
+commonty ai code <folder> <key id>:<model> [--mode ask|accept-edits|plan|auto] [--keep]   (an agent session in that folder: what you type is sent, what it does is printed; its asks are answered in the Commonty app; ask is the default; ctrl-d ends it, or with --keep leaves it running)
+commonty ai attach <session>   (a session left running: its events from the start, and what you type is sent)
+commonty ai stop <session>
 commonty computer list
 commonty computer ssh <name> [<command>...]   (your system's ssh, with this device's key in the app)
   dates are YYYY-MM-DD";
@@ -842,6 +847,210 @@ fn photos(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// The text of a streamed chat, printed as its lines arrive: a line is one JSON event
+struct Said {
+    pending: Vec<u8>,
+    errored: Option<String>,
+}
+
+impl Write for Said {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.pending.extend_from_slice(b);
+        while let Some(at) = self.pending.iter().position(|c| *c == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=at).collect();
+            let Ok(ev) = serde_json::from_slice::<Value>(&line) else { continue };
+            match ev["type"].as_str() {
+                Some("text") => {
+                    print!("{}", safe(ev["text"].as_str().unwrap_or("")));
+                    let _ = std::io::stdout().flush();
+                }
+                Some("error") => self.errored = Some(safe(ev["error"].as_str().unwrap_or("the model failed"))),
+                _ => {}
+            }
+        }
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What one event of an agent session looks like in a terminal, and whether the turn is over
+fn show(ev: &Value) -> (Option<String>, bool) {
+    let said = |k: &str| safe(ev[k].as_str().unwrap_or(""));
+    match ev["type"].as_str() {
+        Some("text") => (Some(said("text")), false),
+        Some("tool_call") => (Some(format!("  [{} {}]", said("name"), said("arguments"))), false),
+        Some("tool_result") => (Some(format!("  -> {}", said("result").lines().next().unwrap_or(""))), false),
+        Some("ask") => (Some(format!("  waiting for your answer in the Commonty app: {}", said("summary"))), false),
+        Some("waiting") => (None, false),
+        Some("done") => (None, true),
+        Some("error") => (Some(format!("error: {}", said("error"))), true),
+        Some("stopped") => (None, true),
+        _ => (None, false),
+    }
+}
+
+/// `--mode` of `commonty ai code`: what a session may do without asking (docs/design/ai.md, Permission
+/// modes). Full access is for cloud sessions, whose VM is the boundary: never here
+fn session_mode(name: &str) -> Result<&'static str, String> {
+    match name {
+        "ask" => Ok("ask"),
+        "accept-edits" => Ok("acceptEdits"),
+        "plan" => Ok("plan"),
+        "auto" => Ok("auto"),
+        "full" => Err("full access is for cloud sessions, not for one on this computer".into()),
+        _ => Err("--mode is ask, accept-edits, plan or auto".into()),
+    }
+}
+
+/// The folder, the route and the mode of `commonty ai code`'s arguments
+fn session_args(args: &[String]) -> Result<(&String, &String, &'static str, bool), String> {
+    const USAGE: &str = "commonty ai code <folder> <key id>:<model> [--mode ask|accept-edits|plan|auto] [--keep]";
+    let (mut mode, mut keep, mut rest) = ("ask", false, Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--mode" {
+            mode = session_mode(it.next().ok_or(USAGE)?)?;
+        } else if a == "--keep" {
+            keep = true;
+        } else if a.starts_with("--") {
+            return Err(USAGE.into());
+        } else {
+            rest.push(a);
+        }
+    }
+    match rest.as_slice() {
+        [f, r] => Ok((f, r, mode, keep)),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn ai_session(args: &[String]) -> Result<(), String> {
+    let (folder, route, mode, keep) = session_args(args)?;
+    let folder = std::fs::canonicalize(folder).map_err(|e| format!("that folder is not there: {e}"))?;
+    let mut c = Client::connect(Service::Ai)?;
+    let v = c.call(&Request::AiSessionStart { where_: "local".into(), folder: Some(folder.display().to_string()), repo: None, route: Some(route.clone()), mode: mode.into() })?;
+    let session = v["session"].as_str().ok_or("the app did not start a session")?.to_string();
+    // where no command can run (macOS, Windows until their sandboxes are built) it is said at once
+    if let Some(n) = v["note"].as_str() {
+        eprintln!("commonty: {}", safe(n));
+    }
+    eprintln!("commonty: a session in {} (ctrl-d {})", folder.display(), if keep { "leaves it running" } else { "ends it" });
+    converse(&mut c, &session, false, keep)
+}
+
+/// What is typed is sent to the session, and what it does is printed, from this client's own place in
+/// its events, so several clients read one session (`replay`: show what it did first). At the end the session is stopped, unless
+/// it is to be kept for another client (never when something went wrong with it)
+fn converse(c: &mut Client, session: &str, replay: bool, keep: bool) -> Result<(), String> {
+    let mut at = 0;
+    let mut line = String::new();
+    // a client that comes to a session at work first shows what it did
+    let mut first = replay;
+    let result = loop {
+        if !std::mem::take(&mut first) {
+            line.clear();
+            eprint!("> ");
+            match std::io::stdin().read_line(&mut line) {
+                Ok(0) => break Ok(()),
+                Ok(_) => {}
+                Err(e) => break Err(e.to_string()),
+            }
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Err(e) = c.call(&Request::AiSessionSend { session: session.to_string(), message: line.trim().to_string() }) {
+                break Err(e);
+            }
+        }
+        // events come in as the session works; an ask is answered in the app, and the turn goes on after it
+        loop {
+            let got = match c.call(&Request::AiSessionEvents { session: session.to_string(), from: Some(at) }) {
+                Ok(v) => v,
+                // a session this client began is ended whatever went wrong; one it only joined is left to
+                // the others
+                Err(e) => {
+                    if !keep {
+                        let _ = c.call(&Request::AiSessionStop { session: session.to_string() });
+                    }
+                    return Err(e);
+                }
+            };
+            let mut over = false;
+            for ev in got["events"].as_array().into_iter().flatten() {
+                let (out, end) = show(ev);
+                if let Some(o) = out {
+                    println!("{o}");
+                }
+                over |= end;
+            }
+            at = got["next"].as_u64().map_or(at, |n| n as usize);
+            if over {
+                break;
+            }
+        }
+    };
+    if keep && result.is_ok() {
+        eprintln!("commonty: session {session} is left running: commonty ai attach {session}; commonty ai stop {session}");
+    } else {
+        let _ = c.call(&Request::AiSessionStop { session: session.to_string() });
+    }
+    result
+}
+
+fn ai(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("models") => {
+            let v = Client::connect(Service::Ai)?.call(&Request::AiModels { task: None })?;
+            for m in v["models"].as_array().into_iter().flatten() {
+                println!("{:<40} {} ({})", safe(m["route"].as_str().unwrap_or("")), safe(m["name"].as_str().unwrap_or("")), safe(m["provider"].as_str().unwrap_or("")));
+            }
+            if let Some(n) = v["note"].as_str() {
+                eprintln!("{}", safe(n));
+            }
+            Ok(())
+        }
+        Some("code") => ai_session(&args[1..]),
+        // a session left running: this client reads it from its start and takes part; ending is by ctrl-d
+        // (which leaves it again) and `stop`
+        Some("attach") => {
+            let session = args.get(1).filter(|_| args.len() == 2).ok_or("commonty ai attach <session>")?;
+            let mut c = Client::connect(Service::Ai)?;
+            // events from the start; a session that is not there answers with an error
+            c.call(&Request::AiSessionEvents { session: session.clone(), from: Some(0) })?;
+            converse(&mut c, session, true, true)
+        }
+        Some("stop") => {
+            let session = args.get(1).filter(|_| args.len() == 2).ok_or("commonty ai stop <session>")?;
+            Client::connect(Service::Ai)?.call(&Request::AiSessionStop { session: session.clone() })?;
+            Ok(())
+        }
+        Some("chat") => {
+            let route = args.get(1).ok_or("commonty ai chat <key id>:<model> <message>...")?;
+            let mut message = args[2..].join(" ");
+            if args.len() == 2 {
+                std::io::stdin().take(1 << 20).read_to_string(&mut message).map_err(|e| e.to_string())?;
+            }
+            if message.trim().is_empty() {
+                return Err("say something: commonty ai chat <key id>:<model> <message>...".into());
+            }
+            let req = Request::AiChat { messages: vec![json!({ "role": "user", "parts": [{ "type": "text", "text": message }] })], task: None, route: Some(route.clone()), tools: vec![], stream: true };
+            let mut c = Client::connect(Service::Ai)?;
+            c.call(&req)?;
+            let mut said = Said { pending: vec![], errored: None };
+            c.take(&mut said, 64 << 20)?;
+            println!();
+            match said.errored {
+                Some(e) => Err(e),
+                None => Ok(()),
+            }
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
 fn computer(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("list") => {
@@ -1132,6 +1341,7 @@ fn main() -> ExitCode {
         Some("mail") => mail(&args[1..]),
         Some("photos") => photos(&args[1..]),
         Some("computer") => computer(&args[1..]),
+        Some("ai") => ai(&args[1..]),
         _ => Err(USAGE.into()),
     };
     match r {
@@ -1155,6 +1365,22 @@ mod tests {
 
     fn words(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_string).collect()
+    }
+
+    // the modes a person may name for a session on this computer: the app's own words for them, and no
+    // full access
+    #[test]
+    fn an_agent_session_names_its_mode_and_never_full_access() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let ok = |v: &[&str]| session_args(&a(v)).map(|(f, r, m, _)| (f.clone(), r.clone(), m));
+        assert!(session_args(&a(&["p", "k:m", "--keep"])).unwrap().3 && !session_args(&a(&["p", "k:m"])).unwrap().3);
+        assert_eq!(ok(&["p", "k:m"]), Ok(("p".into(), "k:m".into(), "ask")));
+        assert_eq!(ok(&["p", "k:m", "--mode", "accept-edits"]).unwrap().2, "acceptEdits");
+        assert_eq!(ok(&["--mode", "plan", "p", "k:m"]).unwrap().2, "plan");
+        assert_eq!(ok(&["p", "k:m", "--mode", "auto"]).unwrap().2, "auto");
+        assert!(ok(&["p", "k:m", "--mode", "full"]).unwrap_err().contains("cloud"));
+        assert!(ok(&["p", "k:m", "--mode", "yolo"]).is_err() && ok(&["p", "k:m", "--mode"]).is_err());
+        assert!(ok(&["p"]).is_err() && ok(&["p", "k:m", "x"]).is_err() && ok(&["p", "k:m", "--cloud"]).is_err());
     }
 
     // every command's actions are ones the protocol takes, and the dangerous
@@ -1233,6 +1459,32 @@ mod tests {
         assert_eq!(safe_name(""), "photo.jpg");
         assert_eq!(safe_name("x\u{202e}gpj.exe"), "xgpj.exe.jpg");
         assert!(!safe_name(&"a".repeat(500)).starts_with('.'));
+    }
+
+    // a chat's events arrive in pieces cut anywhere; an error line is kept, other lines are ignored
+    #[test]
+    fn a_streamed_chat_is_read_across_cuts_and_an_error_is_kept() {
+        let mut said = Said { pending: vec![], errored: None };
+        let lines = b"{\"type\":\"text\",\"text\":\"hi\"}\n{\"type\":\"error\",\"error\":\"the \\u001b[2Jmodel failed\"}\n{\"type\":\"done\"}\n";
+        for cut in lines.chunks(7) {
+            said.write_all(cut).unwrap();
+        }
+        assert!(said.pending.is_empty());
+        let e = said.errored.unwrap();
+        assert!(!e.contains('\u{1b}'), "{e:?}");
+        assert!(e.ends_with("model failed"));
+    }
+
+    // a session's events as a terminal shows them: control characters never reach it, a turn ends on done or error
+    #[test]
+    fn a_sessions_events_are_shown_safely_and_end_the_turn_on_done() {
+        let t = |v: Value| show(&v);
+        assert_eq!(t(json!({ "type": "text", "text": "hi\u{1b}[2J" })), (Some("hi\u{fffd}[2J".to_string()), false));
+        assert_eq!(t(json!({ "type": "tool_result", "id": "1", "result": "line one\nline two" })), (Some("  -> line one".to_string()), false));
+        assert!(t(json!({ "type": "ask", "ask": "a", "summary": "Edit x" })).0.unwrap().contains("Commonty app"));
+        assert_eq!(t(json!({ "type": "done" })), (None, true));
+        assert!(t(json!({ "type": "error", "error": "boom" })).1);
+        assert_eq!(t(json!({ "type": "waiting", "call": "c1" })), (None, false), "a pause is not the end: the app answers and it goes on");
     }
 
     #[test]

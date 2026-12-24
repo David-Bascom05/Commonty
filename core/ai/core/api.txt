@@ -4,6 +4,7 @@ crate: pub mod attest
 crate: pub mod chat
 crate: pub mod connectors
 crate: pub mod context
+crate: pub mod dispatch
 crate: pub mod engine
 crate: pub mod fit
 crate: pub mod keep
@@ -14,7 +15,9 @@ crate: pub mod provenance
 crate: pub mod provider
 crate: pub mod route
 crate: pub mod rules
+crate: pub mod sdk
 crate: pub mod search
+crate: pub mod wallet
 crate: pub use commonty_ai_runtime as runtime
 crate::allowance: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Class
 crate::allowance: #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)] pub enum Class :: Base = 0
@@ -151,6 +154,13 @@ crate::context: pub fn framed(passages: &[Passage]) -> String
 crate::context: pub fn pick(found: Vec<(f64, &Passage)>, budget: usize) -> Vec<Passage>
 crate::context: pub fn tokens(text: &str) -> usize
 crate::context: pub fn used(passages: &[Passage]) -> Vec<crate::provenance::Used>
+crate::dispatch: #[derive(Debug, PartialEq)] pub enum Reply
+crate::dispatch: #[derive(Debug, PartialEq)] pub enum Reply :: Ask { name: &'static str }
+crate::dispatch: #[derive(Debug, PartialEq)] pub enum Reply :: Done(Value)
+crate::dispatch: #[derive(Debug, PartialEq)] pub enum Reply :: Refused(String)
+crate::dispatch: pub fn handle(host: &mut dyn Host, member: &Rules, program: Option<&Rules>, bytes: &[u8]) -> Reply
+crate::dispatch: pub trait Host
+crate::dispatch: pub trait Host :: fn run(&mut self, r: &Request) -> Result<Value, String>
 crate::engine: #[derive(Debug)] pub struct Answered
 crate::engine: #[derive(Debug)] pub struct Answered :: pub done: Done
 crate::engine: #[derive(Debug)] pub struct Answered :: pub provenance: Provenance
@@ -248,6 +258,7 @@ crate::keep: impl<T> Loaded<T> :: pub fn for_view(self, default: T) -> T
 crate::keep: impl<T> Loaded<T> :: pub fn for_write(self, default: T) -> Result<T, String>
 crate::keep: pub fn load<T>(copies: &[Vec<u8>], parse: impl Fn(&[u8]) -> Option<T>, merge: impl Fn(T, T) -> T) -> Loaded<T>
 crate::keep: pub fn merge_provider_keys(a: Vec<Key>, b: Vec<Key>) -> Vec<Key>
+crate::llama: #[cfg(unix)] pub fn chat(socket: &Path, body: &Value, out: &mut dyn FnMut(Event) -> Flow) -> Result<Done, Error>
 crate::llama: #[derive(Debug, Clone)] pub struct Config
 crate::llama: #[derive(Debug, Clone)] pub struct Config :: pub binary: PathBuf
 crate::llama: #[derive(Debug, Clone)] pub struct Config :: pub embedding: bool
@@ -515,6 +526,30 @@ crate::rules: pub const SERVICES: &[&str]
 crate::rules: pub fn check(mode: Mode, member: &Rules, program: Option<&Rules>, r: &Request, in_folder: bool) -> Decision
 crate::rules: pub fn part_glob(p: &str, s: &str) -> bool
 crate::rules: pub fn path_glob(pattern: &str, path: &str) -> bool
+crate::sdk: #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)] pub enum Where
+crate::sdk: #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)] pub enum Where :: Cloud
+crate::sdk: #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)] pub enum Where :: Local
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Chat { messages: Vec<Message>, task: Option<String>, route: Option<String>, tools: Vec<Tool>, stream: bool}
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: ContextSearch { query: String, services: Vec<String>, limit: usize}
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Embed { texts: Vec<String> }
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Models { task: Option<String>}
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Provenance { answer: String }
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionEvents { session: String, from: Option<usize>}
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionSend { session: String, message: String }
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionStart { where_: Where, folder: Option<String>, repo: Option<String>, route: Option<String>, mode: Mode}
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionStop { session: String }
+crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused
+crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: AnswersAreTheAppsOwn
+crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: Bounds(&'static str)
+crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotAnAiRequest
+crate::sdk: #[derive(Debug, PartialEq, Eq)] pub enum Refused :: NotJson
+crate::sdk: pub const MOST_MESSAGES: usize
+crate::sdk: pub const MOST_SEARCH: usize
+crate::sdk: pub const MOST_TEXT: usize
+crate::sdk: pub const MOST_TEXTS: usize
+crate::sdk: pub const MOST_TOOLS: usize
+crate::sdk: pub fn parse(bytes: &[u8]) -> Result<Request, Refused>
 crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit
 crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit :: pub domain: String
 crate::search: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub struct Hit :: pub snippet: String
@@ -527,3 +562,17 @@ crate::search: pub const MOST_HITS: usize
 crate::search: pub fn check_source(page: &str, quote: &str) -> Checked
 crate::search: pub fn domain_of(url: &str) -> Option<String>
 crate::search: pub fn parse_results(bytes: &[u8]) -> Vec<Hit>
+crate::wallet: #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Wallet
+crate::wallet: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Token
+crate::wallet: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Token :: pub bytes: Vec<u8>
+crate::wallet: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Token :: pub earned: bool
+crate::wallet: #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub struct Token :: pub month: u32
+crate::wallet: #[derive(Debug, PartialEq, Eq)] pub enum Short
+crate::wallet: #[derive(Debug, PartialEq, Eq)] pub enum Short :: NotEnough { have: usize }
+crate::wallet: impl Wallet
+crate::wallet: impl Wallet :: pub fn add(&mut self, t: Token)
+crate::wallet: impl Wallet :: pub fn change(&mut self, tokens: Vec<Token>)
+crate::wallet: impl Wallet :: pub fn end_of_month(&mut self, now_month: u32)
+crate::wallet: impl Wallet :: pub fn have(&self, earned: bool, month: u32) -> usize
+crate::wallet: impl Wallet :: pub fn merge(a: &Wallet, b: &Wallet) -> Wallet
+crate::wallet: impl Wallet :: pub fn spend(&mut self, units: usize, earned: bool, month: u32) -> Result<Vec<Token>, Short>
