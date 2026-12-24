@@ -402,8 +402,10 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
     all.entry(dir.to_path_buf()).or_insert_with(|| Arc::new(Folder::new(dir))).clone()
 }
 
-// A name's file held for a change; free again when dropped
-struct Busy<'a>(&'a Folder, String);
+// A name's file held for a change; free again when dropped, and whoever asked
+// for the text told in that same step: `settle` is not back before they are
+// told, and what they do next finds the file free
+struct Busy<'a>(&'a Folder, String, Option<(Vec<Sender<Result<(), NotSaved>>>, Result<(), NotSaved>)>);
 
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
@@ -413,6 +415,10 @@ impl Drop for Busy<'_> {
             if t.next.is_none() && t.failed.is_none() {
                 s.turns.remove(&self.1);
             }
+        }
+        if let Some((tell, out)) = self.2.take() {
+            // whoever asked may not listen
+            tell.iter().for_each(|t| drop(t.send(out.clone())));
         }
         self.0.moved.notify_all();
     }
@@ -503,14 +509,14 @@ impl Folder {
             s = self.moved.wait(s).unwrap_or_else(|e| e.into_inner());
         }
         s.turns.entry(file.into()).or_default().busy = true;
-        Busy(self, file.into())
+        Busy(self, file.into(), None)
     }
 
     // the same, None while someone else changes it
     fn busy_now(&self, file: &str) -> Option<Busy<'_>> {
         let mut s = guard(&self.state);
         let t = s.turns.entry(file.into()).or_default();
-        (!std::mem::replace(&mut t.busy, true)).then(|| Busy(self, file.into()))
+        (!std::mem::replace(&mut t.busy, true)).then(|| Busy(self, file.into(), None))
     }
 
     fn write(&self, file: &str, k: &Kept) -> Result<(), NotSaved> {
@@ -669,7 +675,7 @@ impl Folder {
         if guard(&self.state).turns.get(file).is_none_or(|t| t.next.is_none()) {
             return;
         }
-        let busy = self.busy(file);
+        let mut busy = self.busy(file);
         let (next, failed) = {
             let mut s = guard(&self.state);
             let Some(t) = s.turns.get_mut(file) else { return };
@@ -681,12 +687,7 @@ impl Folder {
         if let Some(t) = guard(&self.state).turns.get_mut(file) {
             t.failed = out.is_err().then_some((next.at, next.on));
         }
-        for tell in next.tell {
-            // whoever asked may not listen
-            let _ = tell.send(out.clone());
-        }
-        // last: once `settle` is back, everyone has been told
-        drop(busy);
+        busy.2 = Some((next.tell, out));
     }
 
     /// Every text waiting for the disk is written now. Back once all are on
