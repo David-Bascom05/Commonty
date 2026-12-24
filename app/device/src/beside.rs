@@ -37,6 +37,9 @@ impl Pending {
     }
 }
 
+// a change worked out from the read copy and on what waits
+type Away<'a> = dyn FnMut(&Client, Option<&Pending>) -> Result<Made, String> + 'a;
+
 // what a change makes of a file
 enum Made {
     Nothing,
@@ -109,7 +112,7 @@ impl Device {
         by: Option<&'static str>,
         name: &str,
         home: &mut dyn FnMut(&mut Client) -> Result<(), String>,
-        away: &mut dyn FnMut(&Client, Option<&Pending>) -> Result<Made, String>,
+        away: &mut Away,
     ) -> Result<(), String> {
         loop {
             {
