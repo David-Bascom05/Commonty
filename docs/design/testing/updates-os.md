@@ -139,34 +139,8 @@ milliseconds.
 
 ## For David: going back from a version that does not start
 
-The box does this; the app does not. **Proposal:** keep the last version that
-started, and go back to it by itself after two failed starts.
-
-"Started" means the window is up and the account's data opened. A small file
-in the data folder names the running version and counts its starts; it is
-cleared on "started". At the third start of a version that never cleared it,
-the kept one is put back and the bad one is not installed again.
-
-| System | How it goes back | Cost |
-|---|---|---|
-| Linux AppImage | Keep a copy before the updater replaces it, rename it back | About 180 MB of disk; the least work |
-| macOS | Keep the old `.app` beside the new one, swap them | About 25 MB; a signed bundle must be moved whole |
-| Windows | Keep the old setup program, run it again | About 20 MB; an installer window shows |
-| Linux deb, rpm | Keep the old package, install it again | About 30 MB; asks for the password, so not by itself |
-| Android | Not possible: the system refuses an older package, and removing the app erases its data | The fix is a newer release |
-
-- **A version that dies before its own code runs** (a missing library) cannot
-  count itself. That needs a small starter beside the app that updates never
-  replace: one more program per system, to sign and to get right. Without it,
-  only a crash after the program has begun is caught.
-- **Data.** Going back is safe only if the old version reads what the new one
-  wrote before it failed. Every release would have to keep that, as boxes do
-  (promise 3), and be tested for it: item 6 run the other way round.
-- **A person can be held on an old version** by whatever makes the new one
-  fail for them alone, until the next release.
-
-Roughly: AppImage, macOS and Windows without the starter are a few days with
-their tests; the starter and deb/rpm are as much again.
+The box does this; the app does not. The design, to be decided:
+[app-way-back.md](../app-way-back.md).
 
 ## New libraries
 
