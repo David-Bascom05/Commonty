@@ -45,7 +45,7 @@ inductive Effect where
 | Unknown : Effect
 
 /-- [commonty_control_core::Resources]
-    Source: 'core/control/core/src/lib.rs', lines 172:0-176:1
+    Source: 'core/control/core/src/lib.rs', lines 141:0-145:1
     Visibility: public -/
 structure Resources where
   cpu_millis : Std.U64
