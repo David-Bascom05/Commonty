@@ -14,6 +14,8 @@ picture() {
     Files) echo apps/files/list ;;
     FileViewer) echo apps/files/open ;;
     FilesBuckets) echo apps/files/buckets ;;
+    PasswordsCode) echo apps/passwords/item ;;
+    PasswordsSettingsAgain) echo apps/passwords/settings ;;
     PagesOpen) echo apps/pages/page ;;
     PagesDatabase) echo apps/pages/database ;;
     PagesCommentAdd) echo apps/pages/comments ;;
