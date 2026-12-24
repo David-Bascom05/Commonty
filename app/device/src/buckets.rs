@@ -8,6 +8,7 @@ use crate::device::Device;
 use commonty_accounts_core::access::Kind;
 use commonty_accounts_keys::content::Content;
 use commonty_accounts_limited::rules::DEFAULT_LIFE;
+use commonty_accounts_limited::store::Store as KeyStore;
 use commonty_accounts_worker::content::Namespace;
 use commonty_accounts_worker::orgs::record_id;
 use commonty_buckets::local::{bucket_name_ok, Keep, Local, May, Running};
@@ -57,17 +58,18 @@ const LIMIT: u64 = 4 << 20;
 
 /// One sealed file an account: another account signed in here later starts
 /// with none of this one's buckets or keys.
-fn state_name(device: &Device) -> Result<String, String> {
-    Ok(format!("buckets-{}.sealed", hex::encode(device.own_record()?)))
+fn state_name(device: &Device, what: &str) -> Result<String, String> {
+    Ok(format!("{what}-{}.sealed", hex::encode(device.own_record()?)))
 }
 
-struct Kept<H>(H);
+/// A sealed file of this device's: `what` it holds.
+struct Kept<H>(H, &'static str);
 
 impl<H: Holds> Keep for Kept<H> {
     fn load(&self) -> Result<Option<Vec<u8>>, String> {
         use std::io::Read;
         let device = self.0.device();
-        let file = match std::fs::File::open(device.dir.join(state_name(device)?)) {
+        let file = match std::fs::File::open(device.dir.join(state_name(device, self.1)?)) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.to_string()),
@@ -85,7 +87,7 @@ impl<H: Holds> Keep for Kept<H> {
         if sealed.len() as u64 >= LIMIT {
             return Err("too many buckets and keys for this device".into());
         }
-        commonty_storage::boxes::atomic_write(&device.dir, &state_name(device)?, &sealed, None).map_err(|e| e.to_string())
+        commonty_storage::boxes::atomic_write(&device.dir, &state_name(device, self.1)?, &sealed, None).map_err(|e| e.to_string())
     }
 }
 
@@ -94,7 +96,7 @@ struct Own<H>(H);
 impl<H: Holds> Spaces for Own<H> {
     fn buckets(&self) -> Vec<Bucket> {
         let held: Result<Vec<Bucket>, String> = (|| {
-            let Some(bytes) = Kept(self.0.clone()).load()? else { return Ok(Vec::new()) };
+            let Some(bytes) = Kept(self.0.clone(), "buckets").load()? else { return Ok(Vec::new()) };
             let state: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             let buckets: std::collections::BTreeMap<String, Bucket> =
                 serde_json::from_value(state["buckets"].clone()).map_err(|e| e.to_string())?;
@@ -117,13 +119,30 @@ impl<H: Holds> Spaces for Own<H> {
     }
 }
 
+/// This computer's one key store, the same for every service it checks keys
+/// for, opened once a sitting. A lock drops it, and every secret with it.
+pub fn keys<H: Holds>(held: &H) -> Result<Arc<KeyStore>, String> {
+    let device = held.device();
+    let slot = || device.keys.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(up) = slot().as_ref() {
+        return Ok(up.clone());
+    }
+    let sitting = device.sitting().ok_or("Commonty is locked")?;
+    let opened = Arc::new(KeyStore::open(Box::new(Kept(held.clone(), "keys")))?);
+    let mut slot = slot();
+    if device.sitting() != Some(sitting) {
+        return Err("Commonty is locked".into());
+    }
+    Ok(slot.get_or_insert(opened).clone())
+}
+
 /// Starts the address if it is not up: the app calls this while unlocked, so
 /// a program's key works without any screen open. Nothing to do without a
 /// bucket. Also writes down when keys were last used.
 pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String> {
     let device = held.device();
     device.unlocked_here()?;
-    if !device.dir.join(state_name(device)?).exists() {
+    if !device.dir.join(state_name(device, "buckets")?).exists() {
         return Ok(());
     }
     address(held, port)?.0.keep_used()
@@ -165,7 +184,8 @@ fn address<H: Holds>(held: &H, port: u16) -> Result<(Arc<Local>, std::net::Socke
         return Ok((up.local.clone(), up.running.address));
     }
     let sitting = device.sitting().ok_or("Commonty is locked")?;
-    let local = Arc::new(Local::open(Arc::new(Files(Own(held.clone()))), Box::new(Kept(held.clone())))?);
+    let keys = keys(held)?;
+    let local = Arc::new(Local::open(Arc::new(Files(Own(held.clone()))), Box::new(Kept(held.clone(), "buckets")), keys)?);
     let mut slot = slot();
     // a lock since then: nothing is served past it
     if device.sitting() != Some(sitting) {

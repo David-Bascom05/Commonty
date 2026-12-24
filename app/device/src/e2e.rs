@@ -490,4 +490,5 @@ fn the_s3_address_answers_only_while_unlocked() {
     assert!(act(&device, 0, Action::List {}).is_err());
     assert!(start(&device, 0).is_err());
     assert!(device.s3.lock().unwrap().is_none());
+    assert!(device.keys.lock().unwrap().is_none());
 }

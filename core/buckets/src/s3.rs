@@ -7,7 +7,7 @@ use crate::sigv4::{self, decode, encode, Bad, Raw};
 use crate::store::{Bucket as Thing, Expect, Failed, Object, Store};
 use crate::xml::{blocks, element, text};
 use commonty_accounts_limited::check::{check, Answer, Ask, Checker, No, Permit};
-use commonty_accounts_limited::list::{Head, KeyList, Seen};
+use commonty_accounts_limited::list::Head;
 use commonty_accounts_limited::rules::{Maker, Now, Refused};
 use commonty_accounts_limited::services::{Bucket, Place};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -152,21 +152,15 @@ struct Uploads {
 }
 
 /// The keys a server honours, as its owner keeps them.
-#[derive(Default)]
-pub struct Keys {
-    pub list: KeyList,
-    pub seen: Seen,
-    /// Key id to the secret this checker was given.
-    pub secrets: HashMap<String, String>,
-}
+pub use commonty_accounts_limited::store::Live as Keys;
 
 pub struct Server {
     pub store: Arc<dyn Store>,
     /// Bucket names to things.
     pub buckets: RwLock<BTreeMap<String, Thing>>,
     /// When each key was last let do something: the time and nothing else.
-    pub used: Mutex<BTreeMap<String, u64>>,
-    pub keys: RwLock<Keys>,
+    pub used: Arc<Mutex<BTreeMap<String, u64>>>,
+    pub keys: Arc<RwLock<Keys>>,
     pub place: Place,
     /// Asks what the key list's head is now (the users Worker's signed word);
     /// None when it cannot be had, and then every key is refused.
@@ -274,8 +268,8 @@ impl Server {
         Server {
             store,
             buckets: RwLock::new(buckets),
-            used: Mutex::default(),
-            keys: RwLock::default(),
+            used: Arc::default(),
+            keys: Arc::default(),
             place,
             head: Box::new(head),
             uploads: Mutex::default(),
