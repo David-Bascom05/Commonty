@@ -3240,6 +3240,7 @@ impl Client {
             if !known.holders.iter().any(|h| h.place == place) {
                 continue;
             }
+            self.may_move()?;
             let mut st = self.freshest_stripe(&known);
             if !st.holders.iter().any(|h| h.place == place) {
                 continue;
@@ -3369,9 +3370,19 @@ impl Client {
             let _ = from.delete(&keep_name(&st.bundle, st.k, st.m));
         }
         if let Some(from) = from {
+            self.may_move()?;
             self.drop_strays(place, from);
         }
         self.save()?;
+        Ok(())
+    }
+
+    // The newer client moves the files off a box too: two at one stripe would
+    // each write a record of their own
+    fn may_move(&self) -> Result<(), Error> {
+        if self.replaced() {
+            return Err(Error::Refused("the folder was opened again since: a newer client moves the files".into()));
+        }
         Ok(())
     }
 
