@@ -2068,6 +2068,35 @@ pub(crate) mod tests {
         assert!(b.problems().is_empty(), "{:?}", b.problems());
     }
 
+    // Refused, written anew and refused again, this time by the engine: not read
+    // at every pull
+    #[test]
+    fn an_object_refused_twice_is_not_read_again_and_again() {
+        let (mut ma, mb, files) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, block) = first(&mut a);
+        types(&mut a, &mut ma, &page, &block, "one").unwrap();
+        let old = ma.disk.borrow().clone();
+        types(&mut a, &mut ma, &page, &block, "one two").unwrap();
+        b.pull(&mb).unwrap();
+        let last = files.borrow().keys().filter(|k| k.contains(&format!("{page}/u/"))).count() as u64;
+        let name = |n: u64| object_path(&unhex(&page).unwrap(), &public(1), n);
+        ma.w.clock.set(5);
+        ma.put(&name(last + 1), b"rubbish").unwrap();
+        b.pull(&mb).unwrap();
+        // another writing of the same place, under the next name
+        files.borrow_mut().remove(&name(last + 1));
+        *ma.disk.borrow_mut() = old;
+        ma.w.clock.set(9);
+        let mut a = Pages::new(ma.device());
+        a.restore(&ma).unwrap();
+        types(&mut a, &mut ma, &page, &block, "one other").unwrap();
+        assert!(files.borrow().contains_key(&name(last + 1)), "{:?}", files.borrow().keys());
+        b.pull(&mb).unwrap();
+        assert!(b.problems().iter().any(|p| p.contains("the engine took none")), "{:?}", b.problems());
+        assert!(b.unread(&mb).is_empty(), "asked for again: {:?}", b.unread(&mb));
+    }
+
     // Two devices delete it, neither knowing of the other, and it has come back
     // for one before the other's deletion is heard: that one had not seen the words either
     #[test]

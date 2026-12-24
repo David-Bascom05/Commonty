@@ -706,6 +706,8 @@ impl Pages {
                     self.sync.refused += 1;
                     let at = self.context(&chain);
                     self.sync.refused_at.insert(path.clone(), at);
+                    let of = stamps.get_or_insert_with(|| o.stamps(ROOT)).get(&path).copied();
+                    self.sync.refused_as.insert(path.clone(), of);
                     self.problem(format!("{} ({}) the engine took none of it ({e})", short(&path), what_is(what)));
                     continue;
                 }
