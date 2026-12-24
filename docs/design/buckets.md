@@ -167,6 +167,27 @@ MD5 for ETags needs David's word or our own.
 | Publishing to a wrong address | the list opens every file and names them all: the screen says so and asks first; HTTPS only, no redirect followed |
 | A removed public bucket still served | removing it withdraws it first, and fails if it cannot |
 
+## S3 on your own box: what it needs (not built)
+
+A box cannot write a private bucket with today's rules, and sealing it the
+file keys would not be enough: the Worker gives a writing ticket only to a
+member who has Write at the thing (`core/accounts/worker/src/content.rs`), and
+the ticket stops being good when the list of writers changes. So it takes a
+new kind of holder, which is a change to who may write and is the accounts
+rules' to decide before any code here:
+
+- The owner's device grants one box's key Write, never Delete, at one bucket,
+  signed into the access record like any grant, and sealed the bucket's keys.
+- The box asks for tickets with its own key; the Worker counts it among the
+  bucket's writers, so granting and ending it both change the writers digest
+  and every older ticket stops.
+- Ending it moves the bucket to a new epoch. A box that was switched off keeps
+  what it already had and can write nothing.
+- Its commits name the box, so readers can tell them from a member's.
+- Tests before it ships: a box writes its bucket and no other; it cannot
+  delete, grant or make keys; after the switch is off its next write is
+  refused and its old tickets too.
+
 ## Build
 
 1. Limited keys (limited-keys.md).
