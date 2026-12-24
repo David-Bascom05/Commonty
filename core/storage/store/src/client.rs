@@ -5743,13 +5743,14 @@ impl Client {
                 let Some(c) = self.open_catalog(name, &sealed) else { continue };
                 // moving a chunk or marking a bundle is a save of the catalog
                 // that numbers no version
-                if theirs.get(&c.device).is_none_or(|old| (old.seq, old.snapshot) < (c.seq, c.snapshot)) {
-                    // a mark counts only for the catalog it names, and only
-                    // while that is the one taken in
-                    match mark.filter(|m| *m == change_key_of(&c)) {
-                        Some(m) => self.taken.insert(c.device, m.to_string()),
-                        None => self.taken.remove(&c.device),
-                    };
+                let old = theirs.get(&c.device);
+                let newer = old.is_none_or(|old| (old.seq, old.snapshot) < (c.seq, c.snapshot));
+                // a mark counts only for the catalog it names, and only when
+                // that is the one taken in, from this box or another
+                if let Some(m) = mark.filter(|m| *m == change_key_of(&c) && (newer || old.is_some_and(|old| *m == change_key_of(old)))) {
+                    self.taken.insert(c.device, m.to_string());
+                }
+                if newer {
                     theirs.insert(c.device, c);
                 }
             }

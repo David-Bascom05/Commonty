@@ -1541,3 +1541,30 @@ fn of_two_catalogs_with_the_same_last_save_the_newer_counts() {
         assert_eq!(r.get("f").unwrap(), data(200_000, 1), "device {i}, a sync later");
     }
 }
+
+// Two boxes with one catalog, its mark on one of them: a sync with nothing new
+// reads it from the box that names no mark, never from the other
+#[test]
+fn a_catalog_known_by_its_mark_is_not_read_again_for_a_box_without_one() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(2);
+    let mut a = laptop(&dir, &bs);
+    a.put("f", &data(1_000, 1)).unwrap();
+    a.sync().unwrap();
+    for n in bs[0].list("index/").unwrap().iter().filter(|n| n.contains('.')) {
+        bs[0].delete(n).unwrap();
+    }
+    let counted: Vec<Arc<Counted>> = bs.iter().map(|b| Arc::new(Counted { inner: b.clone(), ..Default::default() })).collect();
+    let mut phone = Client::create(&dir.path().join("phone"), "phone", root(&a)).unwrap();
+    for (i, b) in counted.iter().enumerate() {
+        let r = rec(i);
+        phone.attach(r.place, &r.region, &r.home, &r.name, b.clone());
+    }
+    phone.sync().unwrap();
+    assert_eq!(phone.get("f").unwrap(), data(1_000, 1));
+    let before = counted[1].index_gets.load(Ordering::SeqCst);
+    for _ in 0..4 {
+        phone.sync().unwrap();
+    }
+    assert_eq!(counted[1].index_gets.load(Ordering::SeqCst), before);
+}
