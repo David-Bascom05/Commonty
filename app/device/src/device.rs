@@ -88,6 +88,8 @@ pub struct Parts {
     inner: Mutex<Inner>,
     pub cfg: Config,
     pub users: Mutex<Option<Arc<Users>>>,
+    // the S3 address on this computer (buckets.rs): gone with the lock
+    pub(crate) s3: Mutex<Option<crate::buckets::Address>>,
     pub pending: Mutex<Pending>,
     // a recovery key being replaced: the current one and the new one, in
     // memory only, between showing the new key and the person saying it is saved
@@ -327,6 +329,7 @@ impl Device {
             }),
             cfg,
             users: Mutex::new(None),
+            s3: Mutex::new(None),
             pending: Mutex::new(Pending::None),
             replacing: Mutex::new(None),
             offering: Mutex::new(None),
@@ -1205,6 +1208,8 @@ impl Device {
     fn stop_sitting(&self, epoch: u64) {
         self.feed.stop();
         self.privnet.stop();
+        // the S3 address answers no one while locked (buckets.rs)
+        self.s3.lock().unwrap_or_else(|p| p.into_inner()).take();
         self.net.stop_transport(epoch);
     }
 

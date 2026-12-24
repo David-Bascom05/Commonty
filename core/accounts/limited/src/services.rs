@@ -120,8 +120,9 @@ service! {
     /// Objects in a bucket, which is a Files folder. A part is a name, or a
     /// start of names followed by `*`.
     Bucket = "bucket", thing "bucket", access Some(Service::Files),
-    places [Device, OwnBox], served false,
+    places [Device, OwnBox], served true,
     {
+        Find = "find", "Find the bucket", Read, Thing, writes false, stores false, risky false;
         List = "list", "List names", Read, Under, writes false, stores false, risky false;
         Read = "read", "Read", Read, Part, writes false, stores false, risky false;
         Add = "add", "Add new objects", Write, Part, writes true, stores true, risky false;

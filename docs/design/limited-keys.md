@@ -198,11 +198,15 @@ Built (`core/accounts/limited`): the record and its checks, the levels and
 asking limits (the agent uses them), the queue for asks, secrets and ids,
 proofs, the space's switch, the conformance kit, the Lean model.
 
-Not yet, each needed before any service is served: the users Worker's signed
-list head and queued asks; sealing secrets to checkers; making and cancelling
+The users Worker orders each list's head and signs its answers to a fresh
+nonce (`/v1/ordered`, `accounts/worker/src/ordered.rs`); the client reads and
+verifies them. Public buckets are ordered the same way.
+
+Not yet, each needed before any service is served: queued asks; sealing secrets to checkers; making and cancelling
 in Settings and the CLI; the Programs list; last use; moving the agent's
-Allow and Deny state itself into the shared crate. No service has `served`
-true in this build, so no key opens anything yet.
+Allow and Deny state itself into the shared crate. Only `Bucket` has
+`served` true, for the S3 handler in `core/buckets`, which nothing runs
+outside its tests: no key opens anything yet.
 
 Open for David: compute.md allows a secret "on other hardware" for attested
 boxes. A granted Files folder there would put its key set on a box the member

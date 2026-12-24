@@ -283,6 +283,26 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-buckets" = rec {
+      packageId = "commonty-buckets";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-buckets";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-buckets-files" = rec {
+      packageId = "commonty-buckets-files";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-buckets-files";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-ci-client" = rec {
       packageId = "commonty-ci-client";
       build = internal.buildRustCrateWithFeatures {
@@ -4824,6 +4844,10 @@ rec {
             packageId = "commonty-accounts-core";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
           }
@@ -5179,6 +5203,10 @@ rec {
           {
             name = "commonty-accounts-guests";
             packageId = "commonty-accounts-guests";
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
           }
           {
             name = "commonty-git-core";
@@ -5995,6 +6023,10 @@ rec {
             packageId = "commonty-accounts-keys";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
           }
@@ -6013,6 +6045,14 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
+            name = "commonty-buckets-files";
+            packageId = "commonty-buckets-files";
           }
           {
             name = "commonty-ci-client";
@@ -7162,6 +7202,135 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-buckets" = rec {
+        crateName = "commonty-buckets";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/buckets; };
+        libName = "commonty_buckets";
+        dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+            usesDefaultFeatures = false;
+            features = [ "http1" "tokio" ];
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.12.1";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "net" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-buckets-files" = rec {
+        crateName = "commonty-buckets-files";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/buckets/files; };
+        libName = "commonty_buckets_files";
+        dependencies = [
+          {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
+          }
+          {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
           }
         ];
 

@@ -61,8 +61,8 @@ you see it before it is coded.
   may stay after it is private again. The users Worker orders the change as
   it does a repository's (git.md, Writing in the clear), so a device that
   missed "private" publishes nothing.
-- **The public list** is pages of `name, size, type, hash, chunk keys`,
-  signed by the member's device and numbered. It never holds a key set, so
+- **The public list** is pages of `name, size, type, and each chunk's hash
+  and key`, signed by the member's device and numbered. It never holds a key set, so
   the epoch chain, and with it history, stays closed.
 - **Private again:** the order first, then boxes drop the list; new and
   changed files get new keys.
@@ -104,8 +104,9 @@ you see it before it is coded.
   multipart (create, upload, copy part, complete, abort, list), ListBuckets,
   Head/GetBucketLocation, ranges, `If-Match`, `If-None-Match`.
 - Not supported, answered `501 NotImplemented`: versioning, ACLs, bucket
-  policies, lifecycle, tagging, object lock, SSE headers, website, select,
-  ListObjects v1 beyond what rclone needs.
+  policies, lifecycle, setting tags, object lock, SSE headers, website,
+  select. Reading an object's tags answers that there are none, as the AWS
+  CLI asks before it copies. ListObjects v1 is answered too.
 - **Correct first:** an object appears only when its whole entry is committed
   by one compare-and-swap of the head; a crash leaves unreferenced pieces,
   never a partial object. Two writers: the loser retries on the new head, and
@@ -133,9 +134,12 @@ at each sync.
   same paged form, and a sync fetches the pages whose hashes changed.
 - Old apps: a space states its format. A release that reads pages ships
   before any that writes them; an older one says "update the app".
-- Records (branch records) is building paged, signed data for apps. Use its
-  pages if they fit; do not build a second record store. The storage
-  simulator takes the bucket operations.
+- Page ends come from a hash of the name, between a smallest and a largest
+  page, so equal lists make equal pages (as records' checkpoints do).
+- Records' pages (records.md) do not fit: flat, keyed by random id, with no
+  range read by name, and history dropped at clean-up. The Files tree is its
+  own, and is not a second record store. The storage simulator takes the
+  bucket operations.
 
 ## Speed, as budgets to test
 
@@ -169,3 +173,36 @@ MD5 for ETags needs David's word or our own.
 
 Needs the laptop: serving through real boxes and tunnels, real link speed,
 s3fs (FUSE), and the sites domain's DNS records.
+
+## Built and not yet
+
+Built:
+
+- The S3 interface above, signature version 4, every request checked against
+  a limited key (`core/buckets`). Tested with the AWS CLI, rclone and restic
+  over loopback.
+- The store over Files (`core/buckets/files`): a bucket is a shared space,
+  each change one commit; a write that raced another is done again on the new
+  head. Tested over the real keys and commits, with the Worker and boxes in
+  memory.
+- The S3 address on this computer (`local.rs`, and `app/device/src/buckets.rs`
+  for the device): buckets under the account's own record, keys made, replaced
+  and stopped, the state sealed to the device, last use as a time. Served on
+  127.0.0.1:41731 while unlocked; a lock stops it.
+- Screens: Files, Buckets (make, remove, keys) and Settings, Programs. A
+  bucket is not yet one of the folders Files lists, and no folder becomes one.
+- Public serving (`public.rs`): the signed list, the order, chunks checked
+  against their hashes, ranges, conditions, caching, the page sandbox, listing,
+  limits, admin takedown. Nix reads a public bucket as a binary cache.
+- The users Worker orders key lists and public lists (`/v1/ordered`).
+
+Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
+the device making the public list; a box running any
+of it; the report path and automatic checks; s3fs; the link-speed budget, on
+real boxes; buckets in the simulator. A write over Files opens the space
+afresh up to three times, so many small files are far slower than the budget,
+which holds for the store in memory only. The public list is one list, not
+pages. The monthly cap is counted in memory. Behind a tunnel every reader has
+the tunnel's address until the box's wiring passes the real one in memory.
+Open multipart uploads are held in memory. An S3 request's body is held whole,
+at most 128 MiB a part.

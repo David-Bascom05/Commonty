@@ -36,6 +36,8 @@ members = [
     "core/monty/w9",
     "core/accounts/core",
     "core/accounts/limited",
+    "core/buckets",
+    "core/buckets/files",
     "core/accounts/guests",
     "core/accounts/worker",
     "core/accounts/client",

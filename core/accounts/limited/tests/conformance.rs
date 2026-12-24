@@ -4,7 +4,7 @@
 use commonty_accounts_limited::check::{check, Answer, Ask, Checker, No};
 use commonty_accounts_limited::rules::Now;
 use commonty_accounts_limited::service;
-use commonty_accounts_limited::services::{Actions, Bucket};
+use commonty_accounts_limited::services::{Actions, Repository};
 use commonty_accounts_limited::testing::{conformance, Trial, THING};
 
 service! {
@@ -43,8 +43,8 @@ fn an_unserved_service_is_refused_whatever_the_key() {
     let list = Default::default();
     let seen = Default::default();
     let checker = Checker { place: commonty_accounts_limited::services::Place::Device, list: &list, seen: &seen, space: None };
-    let ask = Ask { key: "x", action: Bucket::Read, thing: THING, part: "a", adds: 0, frees: 0 };
+    let ask = Ask { key: "x", action: Repository::Fetch, thing: THING, part: "", adds: 0, frees: 0 };
     let now = Now { time: 1, addr: None, maker: commonty_accounts_limited::rules::Maker::Own, stored: 0 };
-    assert!(!Bucket::SERVICE.served);
+    assert!(!Repository::SERVICE.served);
     assert_eq!(check(&checker, &ask, &now).unwrap_err(), No::NotServed);
 }
