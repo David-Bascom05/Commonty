@@ -45,6 +45,8 @@ pub mod thread_cpu;
 mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_no_answer;
+#[cfg(all(test, unix))]
+mod careless;
 #[cfg(test)]
 mod e2e_no_lock;
 #[cfg(all(test, unix))]
@@ -57,5 +59,3 @@ mod e2e_close;
 mod e2e_homes;
 #[cfg(all(test, unix))]
 mod e2e_unlock;
-#[cfg(all(test, unix))]
-mod careless;
