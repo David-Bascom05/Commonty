@@ -31,9 +31,10 @@ fn a_box_does_not_count_its_own_absence_against_the_others() {
     let mut w = shared(6, BOX, &[(6, 2, 2)], &|_, x, j| (x + j) % 6);
     w.midnight();
     w.rounds(1);
-    // box 5 is away three hours, then box 0 too, for two days
+    // box 5 is away eight hours, then box 0 too, for two days. Over the relay
+    // one that answered is asked again only after five
     w.boxes[5].up.store(false, Ordering::SeqCst);
-    w.rounds(12);
+    w.rounds(32);
     let before = w.boxes[0].repair.silence(w.place(5), now());
     w.boxes[0].up.store(false, Ordering::SeqCst);
     w.rounds(192);
