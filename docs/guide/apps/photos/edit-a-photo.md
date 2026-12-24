@@ -1,0 +1,24 @@
+---
+title: Edit a photo
+description: Rotate, straighten, adjust the light and colour, and draw on a photo.
+---
+
+Your original is never changed, so you can always go back to it.
+
+![The editor: the photo with rotate, adjust and markup controls](edit.png)
+
+## Steps
+
+1. Open the photo and click **Edit**.
+2. Use **Rotate**, **Flip** and **Straighten**.
+3. Under **Adjust**, move **Brightness**, **Contrast**, **Warmth** and **Saturation**.
+4. Under **Markup**, pick the pen, highlighter, arrow, rectangle, ellipse or text, pick a colour and draw on the picture. For text, type it first, then click where it goes. **Undo** takes back the last mark.
+5. Click **Save**.
+
+To go back, open the editor and click **Revert to original**.
+
+Saving replaces an edit you made before.
+
+## Related
+
+- [Look through photos and videos](view.md)
