@@ -405,6 +405,7 @@ impl Client {
                 }
             }
         }
+        self.untold.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
         self.save()?;
         let mut warnings = p.warnings;
         // A partially uploaded catalog cannot be acknowledged. Batch its

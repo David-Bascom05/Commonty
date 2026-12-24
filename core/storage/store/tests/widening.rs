@@ -1,0 +1,305 @@
+//! A box is added and two devices widen the same bundle. One stops part way:
+//! what it wrote has the names of the other's pieces, and stays
+use commonty_storage::boxes::{MemStore, PieceStore};
+use commonty_storage::catalog::BoxRec;
+use commonty_storage::client::{finish_join, request_join, Client};
+use commonty_storage::keys::Keys;
+use std::io::{Error, ErrorKind, Result};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+use tempfile::TempDir;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stop {
+    // the new box answers no more
+    Away,
+    // the new box has no room for a piece
+    Full,
+    // the device is killed; at its next start the new box is away, or back
+    Killed { back: bool },
+    // the new box takes pieces again, and the next try picks other boxes
+    Again,
+}
+
+#[derive(Default)]
+struct World {
+    // the laptop's calls to the boxes, and what happens before this one
+    calls: AtomicUsize,
+    at: AtomicUsize,
+    then: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    // the new box takes no piece from now on; it answers nothing; it is full
+    stops: AtomicBool,
+    away: AtomicBool,
+    full: AtomicBool,
+    // the first box has less room than the others
+    other: AtomicBool,
+    copy: Mutex<Option<(PathBuf, PathBuf)>>,
+}
+
+struct Laptops(Arc<MemStore>, usize, Arc<World>);
+
+impl Laptops {
+    fn call(&self) -> Result<&MemStore> {
+        let w = &self.2;
+        if w.calls.fetch_add(1, SeqCst) + 1 == w.at.load(SeqCst) {
+            let then = w.then.lock().unwrap().take();
+            if let Some(f) = then {
+                f();
+            }
+        }
+        if self.1 == 2 && w.away.load(SeqCst) {
+            return Err(Error::new(ErrorKind::TimedOut, "away"));
+        }
+        Ok(&self.0)
+    }
+}
+
+impl PieceStore for Laptops {
+    fn put(&self, n: &str, b: &[u8]) -> Result<()> {
+        if self.1 == 2 && n.starts_with("pieces/") && self.2.stops.load(SeqCst) {
+            // the other pieces go up beside this one
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            if let Some((from, to)) = self.2.copy.lock().unwrap().take() {
+                copy(&from, &to);
+            }
+            return Err(Error::new(ErrorKind::StorageFull, "stopped"));
+        }
+        self.call()?.put(n, b)
+    }
+    fn get(&self, n: &str) -> Result<Vec<u8>> { self.call()?.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> Result<Vec<u8>> { self.call()?.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> Result<bool> { self.call()?.exists(n) }
+    fn delete(&self, n: &str) -> Result<()> { self.call()?.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<String>> { self.call()?.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> Result<Vec<String>> { self.call()?.list_page(p, a, l) }
+    fn free(&self) -> Result<u64> { Ok(self.space()?.0) }
+    fn space(&self) -> Result<(u64, u64)> {
+        let (free, of) = self.call()?.space()?;
+        let (full, less) = (self.1 == 2 && self.2.full.load(SeqCst), self.1 == 0 && self.2.other.load(SeqCst));
+        Ok((if full { 0 } else if less { free / 2 } else { free }, of))
+    }
+    fn disks(&self) -> Result<Vec<(u64, u64, u64, bool)>> { self.call()?.disks() }
+    fn takes_checkpoints(&self) -> Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let at = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() { copy(&e.path(), &at) } else { std::fs::copy(e.path(), at).map(drop).unwrap() }
+    }
+}
+
+fn rec(i: usize) -> BoxRec {
+    BoxRec { place: i as u64 + 1, path: format!("mem:{i}"), region: format!("r{i}"), home: format!("h{i}"), name: format!("b{i}") }
+}
+
+fn attach(c: &mut Client, bs: &[Arc<MemStore>]) {
+    for (i, b) in bs.iter().enumerate() {
+        let r = rec(i);
+        c.attach(r.place, &r.region, &r.home, &r.name, b.clone());
+    }
+}
+
+fn attach_through(c: &mut Client, bs: &[Arc<MemStore>], w: &Arc<World>) {
+    for (i, b) in bs.iter().enumerate() {
+        let r = rec(i);
+        c.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Laptops(b.clone(), i, w.clone())));
+    }
+}
+
+fn bytes() -> Vec<u8> {
+    (0..50_000u32).flat_map(|i| i.wrapping_mul(2_654_435_761).to_le_bytes()).collect()
+}
+
+// The phone finishes the wider set before the laptop's call of this number,
+// in the sync after the one that stopped. False: there were fewer calls
+fn widened_at(stop: Stop, at: usize) -> bool {
+    let dir = TempDir::new().unwrap();
+    let bs: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 32))).collect();
+    let home = dir.path().join("laptop");
+    let (mut a, recovery) = Client::init(&home, "laptop").unwrap();
+    a.clock = Some(1_000_000);
+    attach(&mut a, &bs[..2]);
+    a.put("f", &bytes()).unwrap();
+    a.sync().unwrap();
+    let p = dir.path().join("phone");
+    let code = request_join(&p, "phone", bs[0].clone(), &rec(0)).unwrap();
+    a.approve(&code).unwrap();
+    let (mut b, _) = finish_join(&p, bs[0].clone()).unwrap();
+    b.clock = a.clock;
+    attach(&mut b, &bs[..2]);
+    b.sync().unwrap();
+    a.sync().unwrap();
+    let cut = |c: &Client| c.cat.bundles.values().map(|b| b.stripe.as_ref().map(|s| (s.k, s.m)).unwrap()).collect::<Vec<_>>();
+    assert_eq!((cut(&a), cut(&b)), (vec![(1, 1)], vec![(1, 1)]));
+
+    // the third box; the laptop stops part way
+    let w = Arc::new(World::default());
+    w.stops.store(true, SeqCst);
+    let copied = dir.path().join("killed");
+    if let Stop::Killed { .. } = stop {
+        *w.copy.lock().unwrap() = Some((home.clone(), copied.clone()));
+    }
+    attach_through(&mut a, &bs, &w);
+    let _ = a.sync();
+    let noted: Vec<_> = a.cat.strays.iter().map(|x| (x.piece as u64, x.place)).collect();
+    let wide = |b: &MemStore| b.list("pieces/").unwrap().iter().filter(|n| n.contains(".2-1.")).count();
+    assert_eq!(bs.iter().map(|b| wide(b)).sum::<usize>(), 2, "two of the three pieces were written");
+    match stop {
+        Stop::Away => w.away.store(true, SeqCst),
+        Stop::Full => w.full.store(true, SeqCst),
+        Stop::Again => {
+            w.stops.store(false, SeqCst);
+            w.other.store(true, SeqCst);
+        }
+        Stop::Killed { back } => {
+            drop(a);
+            a = Client::open(&copied).unwrap();
+            a.clock = b.clock;
+            attach_through(&mut a, &bs, &w);
+            w.stops.store(false, SeqCst);
+            w.away.store(!back, SeqCst);
+        }
+    }
+
+    let b = Arc::new(Mutex::new(b));
+    let (phone, three) = (b.clone(), bs.clone());
+    *w.then.lock().unwrap() = Some(Box::new(move || {
+        let mut b = phone.lock().unwrap();
+        attach(&mut b, &three);
+        b.sync().unwrap();
+        b.sync().unwrap();
+    }));
+    w.calls.store(0, SeqCst);
+    w.at.store(at, SeqCst);
+    let _ = a.sync();
+    if w.then.lock().unwrap().is_some() {
+        return false;
+    }
+
+    // before anything is put right again, and with any one box gone
+    let new = |name: String, places: &[usize]| {
+        let mut c = Client::create(&dir.path().join(name), "new", Keys::from_recovery(&recovery).unwrap()).unwrap();
+        for i in places {
+            let r = rec(*i);
+            c.attach(r.place, &r.region, &r.home, &r.name, bs[*i].clone());
+        }
+        c.sync().map(|_| c)
+    };
+    let ok = |c: &Client| match c.get("f") {
+        Ok(d) if d == bytes() => String::new(),
+        Ok(_) => "other bytes".into(),
+        Err(e) => format!("{e}"),
+    };
+    let mut wrong = Vec::new();
+    for (i, places) in [&[0, 1, 2][..], &[1, 2], &[0, 2], &[0, 1]].iter().enumerate() {
+        let said = new(format!("new{i}"), places).map_or_else(|e| format!("{e}"), |c| ok(&c));
+        if !said.is_empty() {
+            wrong.push(format!("a new device with boxes {places:?}: {said}"));
+        }
+    }
+    // the phone's own record names the places the laptop noted
+    let same = b.lock().unwrap().cat.bundles.values().next().unwrap().stripe.as_ref().is_some_and(|s| {
+        (s.k, s.m) == (2, 1) && s.holders.iter().filter(|h| noted.contains(&(h.piece, h.place))).count() >= 2
+    });
+    if same {
+        SAME.lock().unwrap().push(stop);
+    }
+    attach(&mut a, &bs);
+    for _ in 0..2 {
+        b.lock().unwrap().sync().unwrap();
+        a.sync().unwrap();
+    }
+    for (who, said) in [("the laptop", ok(&a)), ("the phone", ok(&b.lock().unwrap()))] {
+        if !said.is_empty() {
+            wrong.push(format!("{who}: {said}"));
+        }
+    }
+    let held: usize = bs.iter().map(|b| wide(b)).sum();
+    assert!(wrong.is_empty() && held >= 3, "{stop:?}, call {at}: {held} pieces; {wrong:#?}");
+    true
+}
+
+static SAME: Mutex<Vec<Stop>> = Mutex::new(Vec::new());
+
+fn at_every_call(stop: Stop) {
+    let mut failed = Vec::new();
+    let mut at = 0;
+    loop {
+        at += 1;
+        match std::panic::catch_unwind(|| widened_at(stop, at)) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(_) => failed.push(at),
+        }
+    }
+    let same = SAME.lock().unwrap().iter().filter(|s| **s == stop).count();
+    println!("{stop:?}: {} calls, the same places in {same}", at - 1);
+    assert!(same > 0, "the two never picked the same places");
+    assert!(at > 10 && failed.is_empty(), "{stop:?}: {} of {} calls: {failed:?}", failed.len(), at - 1);
+}
+
+#[test]
+fn a_box_that_stops_answering() {
+    at_every_call(Stop::Away);
+}
+
+#[test]
+fn a_box_with_no_room() {
+    at_every_call(Stop::Full);
+}
+
+#[test]
+fn a_device_killed_and_the_box_away_at_its_next_start() {
+    at_every_call(Stop::Killed { back: false });
+}
+
+#[test]
+fn a_device_killed_and_the_box_there_at_its_next_start() {
+    at_every_call(Stop::Killed { back: true });
+}
+
+// The laptop's next try is whole on other boxes, while the phone cuts the same
+// set onto the boxes of the first try
+#[test]
+fn a_second_try_on_other_boxes() {
+    at_every_call(Stop::Again);
+}
+
+// What the first try of a new file wrote goes once the file is stored another
+// way: no other device can know its bundle yet
+#[test]
+fn a_new_file_leaves_nothing_of_a_failed_try() {
+    for killed in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let bs: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 32))).collect();
+        let w = Arc::new(World::default());
+        let home = dir.path().join("laptop");
+        let (mut a, recovery) = Client::init(&home, "laptop").unwrap();
+        attach_through(&mut a, &bs, &w);
+        a.sync().unwrap();
+        w.stops.store(true, SeqCst);
+        a.put("f", &bytes()).unwrap();
+        let _ = a.sync();
+        let held = || bs.iter().flat_map(|b| b.list("pieces/").unwrap()).collect::<Vec<_>>();
+        assert_eq!(held().iter().filter(|n| n.contains(".2-1.")).count(), 2);
+        w.full.store(true, SeqCst);
+        if killed {
+            drop(a);
+            a = Client::open(&home).unwrap();
+            attach_through(&mut a, &bs, &w);
+        }
+        a.sync().unwrap();
+        let held = held();
+        assert!(held.len() == 2 && held.iter().all(|n| n.contains(".1-1.")), "killed {killed}: {held:?}");
+        assert!(a.cat.strays.is_empty());
+        let mut new = Client::create(&dir.path().join("new"), "new", Keys::from_recovery(&recovery).unwrap()).unwrap();
+        attach(&mut new, &bs);
+        new.sync().unwrap();
+        assert_eq!(new.get("f").unwrap(), bytes());
+    }
+}
