@@ -333,8 +333,6 @@ const PRIVATE_SECTION = "private";
 const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared with me"]];
 
 let tree = [];
-// kept files this build could not read, set aside by the app: said under the tree
-let unreadable = [];
 // the pages deleted and not yet deleted for good (each with what is under it): they can come back
 let trash = [];
 // what the app could not take from another device's objects, said under the tree
@@ -423,14 +421,10 @@ function sidebar(page, spaces) {
       el("button", { type: "button", className: "plain-btn", onclick: () => confirmPopup({
         title: "Empty the trash", text: "Delete everything in the trash for good? This cannot be undone.", yes: "Empty the trash",
         onyes: async () => { try { await ask({ do: "empty_trash" }); } catch (e) { fail(e); throw e; } go("pages", { page }); } }) }, "Empty the trash"))] : [];
-    const lost = unreadable.length ? [el("div", { className: "plost", role: "alert" },
-      el("b", { text: "Something kept on this device could not be read" }),
-      el("p", { text: "Pages started without it. It is kept aside, not deleted, and nothing was written over it." }),
-      ...unreadable.map((t) => el("p", { className: "plostwhat", text: t })))] : [];
     const said = problems.length ? [el("details", { className: "psaid" },
       el("summary", { text: `${problems.length} change${problems.length === 1 ? "" : "s"} from another device could not be taken` }),
       ...problems.map((t) => el("p", { text: t })))] : [];
-    nav.replaceChildren(...parts, ...(inSpace ? [] : [importer(PRIVATE_SECTION)]), ...bin, ...lost, ...said);
+    nav.replaceChildren(...parts, ...(inSpace ? [] : [importer(PRIVATE_SECTION)]), ...bin, ...said);
   };
   draw();
   return nav;
@@ -1156,7 +1150,7 @@ export const pages = {
       // a shared space shows only its own pages; the person's own are not in it
       tree = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
       problems = o.problems ?? [];
-      unreadable = o.unreadable ?? [];
+      if (o.said) fail(o.said);
       trash = (o.trash ?? []).filter((t) => !inSpace || t.section === currentSpace().id);
       shortcuts = o.prefs?.shortcuts !== false;
       const spaces = o.spaces ?? [];

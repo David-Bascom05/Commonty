@@ -682,6 +682,27 @@ impl Device {
         self.client_away(false, f)
     }
 
+    /// The same, never waited for: None too while a call or a sync has the
+    /// client, or a change waits for it
+    pub fn with_client_if_home<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
+        let (epoch, client) = {
+            let mut inner = self.inner();
+            if inner.away || inner.writers > 0 || !inner.lock.is_unlocked() {
+                return None;
+            }
+            (inner.lock.epoch(), self.take_out(&mut inner)?)
+        };
+        Some(Lent::to(self, epoch, client, f))
+    }
+
+    // reads go on from this copy meanwhile (reads.rs)
+    fn take_out(&self, inner: &mut Inner) -> Option<Client> {
+        let c = inner.client.take()?;
+        self.views.changed(&c, inner.lock.epoch());
+        inner.away = true;
+        Some(c)
+    }
+
     // `wait`: another sync that has the client is waited for too, for a
     // caller whose news that sync may have read the boxes too early to see
     fn client_away<T>(&self, wait: bool, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
@@ -698,12 +719,7 @@ impl Device {
             if inner.away || !inner.lock.is_unlocked() {
                 return None;
             }
-            let c = inner.client.take()?;
-            let epoch = inner.lock.epoch();
-            // reads go on from this copy meanwhile (reads.rs)
-            self.views.changed(&c, epoch);
-            inner.away = true;
-            (epoch, c)
+            (inner.lock.epoch(), self.take_out(&mut inner)?)
         };
         Some(Lent::to(self, epoch, client, f))
     }
@@ -3638,7 +3654,8 @@ pub(crate) mod tests {
         d.after_unlock();
         fs::rename(&away, &is).unwrap();
         let writes = d.with_client_mut(|c| Ok(c.writes())).unwrap();
-        assert!(d.send_round(&writes, &mut None).is_err());
+        let why = d.send_round(&writes, &mut None).unwrap_err();
+        assert!(why.starts_with("saved here, waiting for a box (box: "), "no reason said: {why}");
         assert_eq!(d.with_client_mut(|c| Ok(c.unsent())), Ok(true));
         assert!(!d.send_before_close(std::time::Duration::from_secs(1)));
         arrives_once_sending(&d, &mut b);

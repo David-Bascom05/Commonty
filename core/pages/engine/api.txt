@@ -38,13 +38,16 @@ crate: impl Doc :: pub fn block_count(&self) -> usize
 crate: impl Doc :: pub fn block_reads(&self) -> u64
 crate: impl Doc :: pub fn blocks(&self) -> Vec<Block>
 crate: impl Doc :: pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error>
+crate: impl Doc :: pub fn counter_of(&self, device: &DeviceKey) -> i32
 crate: impl Doc :: pub fn delete_block(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_page(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_row(&mut self, row: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn entries(&self, map: &str) -> BTreeMap<String, serde_json::Value>
 crate: impl Doc :: pub fn history(&self) -> Result<Vec<Version>, Error>
+crate: impl Doc :: pub fn holds(&self, bytes: &[u8]) -> Result<bool, Error>
 crate: impl Doc :: pub fn id(&self) -> DocId
 crate: impl Doc :: pub fn import(&mut self, bytes: &[u8]) -> Result<(), Error>
+crate: impl Doc :: pub fn import_own(&mut self, bytes: &[u8]) -> Result<(), Error>
 crate: impl Doc :: pub fn json(&self) -> serde_json::Value
 crate: impl Doc :: pub fn load(id: DocId, device: &DeviceKey, snapshot: &[u8]) -> Result<Doc, Error>
 crate: impl Doc :: pub fn mark(&mut self, id: &str, start: usize, end: usize, key: &str, value: &serde_json::Value) -> Result<(), Error>
@@ -58,6 +61,7 @@ crate: impl Doc :: pub fn own_counter(&self) -> i32
 crate: impl Doc :: pub fn page_census(&self) -> (usize, usize)
 crate: impl Doc :: pub fn pages(&self) -> Vec<PageNode>
 crate: impl Doc :: pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
+crate: impl Doc :: pub fn peek_some(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
 crate: impl Doc :: pub fn peer(&self) -> u64
 crate: impl Doc :: pub fn position_of(&self, id: &str) -> Option<usize>
 crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error>
