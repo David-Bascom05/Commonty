@@ -214,7 +214,8 @@ records noted      first of the 160 left: the record of a piece already sent,
                    when the box it went to has not confirmed it, up to 3
                    frames each and none to a box that is silent
 rebuilds           next; one starts only when
-                   all its frames are there, waits out a full minute, and what
+                   all its frames are there, waits out a full minute or a
+                   short refusal by the Worker, and what
                    it read stays on the box's disk until it is done
 an emptied disk    next: what else a box is to hold that answered without a
                    piece, 2 frames asked for each and about 9 in all for one
