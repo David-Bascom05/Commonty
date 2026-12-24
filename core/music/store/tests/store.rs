@@ -405,6 +405,33 @@ fn merges_are_the_same_whatever_order_devices_meet() {
     assert!(!Queue { index: 2, ..q(1, "x", 0) }.valid());
 }
 
+// A person's change stands: twice in one second, and over a device whose
+// clock runs ahead. What nobody chose is off, also where an earlier default
+// said on, and stays off when something else is changed
+#[test]
+fn a_change_of_the_settings_stands_and_look_ups_are_off_until_chosen() {
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let store = |b: &Mem| serde_json::from_slice::<Settings>(&b.get("music/p/settings").unwrap()).unwrap();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = own(d1.path(), 1);
+    assert!(!one.settings().looks_up());
+    for on in [true, false, true, false] {
+        one.change_settings(&Mine(&mine), 100, &|s| s.lookups = on).unwrap();
+        assert_eq!((one.settings().looks_up(), store(&mine).looks_up()), (on, on));
+    }
+    mine.put("music/p/settings", &serde_json::to_vec(&Settings { lookups: true, changed: 9_000, ..Default::default() }).unwrap()).unwrap();
+    one.change_settings(&Mine(&mine), 101, &|s| s.lookups = false).unwrap();
+    assert_eq!((one.settings().looks_up(), store(&mine).looks_up(), store(&mine).changed), (false, false, 9_001));
+
+    let old = Mem::default();
+    old.put("music/p/settings", br#"{"lookups":true,"changed":0}"#).unwrap();
+    let mut two = own(d2.path(), 2);
+    two.refresh(&lib, &Mine(&old), &none, 1_000).unwrap();
+    assert!(!two.settings().looks_up());
+    two.change_settings(&Mine(&old), 100, &|s| s.history_paused = true).unwrap();
+    assert!(!two.settings().looks_up() && !store(&old).lookups && two.settings().history_paused);
+}
+
 #[test]
 fn trash_keeps_thirty_days_then_frees_what_nothing_refers_to() {
     let d = tempfile::tempdir().unwrap();

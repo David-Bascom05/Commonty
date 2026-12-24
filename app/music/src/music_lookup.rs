@@ -51,7 +51,7 @@ pub(crate) fn run(lib: &RwLock<Music>, b: &dyn Blobs, fetch: &dyn Fetch, tried: 
     let mut rep = Report::default();
     let read = || lib.read().unwrap_or_else(|e| e.into_inner());
     let write = || lib.write().unwrap_or_else(|e| e.into_inner());
-    if !read().settings().lookups { return rep; }
+    if !read().settings().looks_up() { return rep; }
     let mut pace = Pace::default();
     let mut ask = |rep: &mut Report| { sleep(pace.wait(now())); rep.asked += 1; };
     // lyrics

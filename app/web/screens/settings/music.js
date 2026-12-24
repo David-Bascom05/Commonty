@@ -14,22 +14,23 @@ function section(title, body) {
 
 function toggle(label, on, change) {
   const t = el("c-toggle", { label, checked: on });
-  t.addEventListener("change", (e) => change(e.detail));
+  // shown as the app has it, whatever became of the change
+  t.addEventListener("change", (e) => change(e.detail).then((now) => { t.checked = now; }));
   return t;
 }
 
 export function musicTab() {
   const body = el("div", { className: "tab music-tab" }, el("div", { className: "empty", text: "Loading…" }));
   ask({ do: "prefs" }).then((p) => {
-    const save = (change) => ask({ do: "prefs", ...change }).catch(fail);
+    const save = (key, on) => ask({ do: "prefs", [key]: on }).then((n) => (p = n)[key], (e) => { fail(e); return p[key]; });
     body.replaceChildren(
       el("button", { type: "button", className: "link-back", onclick: () => go("music"), text: "← Back to Music" }),
       section("Import", el("div", { className: "card rows" },
         el("c-row", { icon: "music", title: "Make a small copy of each song", meta: "A smaller Ogg Opus copy for phones and mobile data; the original is always kept",
-          end: toggle("Make a small copy of each song", p.smallCopies !== false, (on) => save({ smallCopies: on })) }))),
+          end: toggle("Make a small copy of each song", p.smallCopies !== false, (on) => save("smallCopies", on)) }))),
       section("Look-ups", el("div", { className: "card rows" },
         el("c-row", { icon: "globe", title: "Look up lyrics and covers", meta: "Asks LRCLIB, MusicBrainz and the Cover Art Archive with a song's or album's names; off, nothing is asked",
-          end: toggle("Look up lyrics and covers", p.lookups === true, (on) => save({ lookups: on })) }))),
+          end: toggle("Look up lyrics and covers", p.lookups === true, (on) => save("lookups", on)) }))),
       section("In your library", el("div", { className: "card rows" },
         el("c-row", { icon: "folder", title: "Songs", meta: `${p.songs} song${p.songs === 1 ? "" : "s"}${p.trash ? `, ${p.trash} in Trash for 30 days` : ""}` }))),
       serverSection());

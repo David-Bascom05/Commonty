@@ -330,8 +330,7 @@ function lookupChoice() {
   const label = "Look up covers and lyrics online";
   const t = el("c-toggle", { label, checked: lookups });
   t.addEventListener("change", (e) => {
-    lookups = e.detail;
-    ask({ do: "prefs", lookups }).catch((x) => { lookups = !lookups; drawMain(); fail(x); });
+    ask({ do: "prefs", lookups: e.detail }).then((p) => { t.checked = lookups = p.lookups; }, (x) => { t.checked = lookups; fail(x); });
   });
   return el("div", { className: "mu-ask" }, t, el("span", {}, el("b", { text: label }), el("small", { text: "MusicBrainz, Cover Art Archive, LRCLIB" })));
 }

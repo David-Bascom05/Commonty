@@ -198,6 +198,7 @@ crate::walk_games: impl Source for Stand
 crate::walk_games: pub fn cover(path: &str) -> Result<(Vec<u8>, &'static str, bool), String>
 crate::walk_games: pub fn games(action: &Value) -> Result<Value, String>
 crate::walk_games: pub fn guests(action: &Value) -> Result<Value, String>
+crate::walk_games: pub fn set(value: &Value)
 crate::walk_games: pub struct Stand
 crate::walk_movies: pub fn frame_psnr(action: &Value) -> Result<Value, String>
 crate::walk_movies: pub fn frame_psnr_of(path: &std::path::Path, action: &Value) -> Result<Value, String>
@@ -206,6 +207,7 @@ crate::walk_movies: pub fn piece(path: &str) -> Result<Vec<u8>, String>
 crate::walk_movies: pub fn ready()
 crate::walk_movies: pub fn set(v: &Value)
 crate::walk_music: pub fn music(action: &Value) -> Result<Value, String>
+crate::walk_music: pub fn set(value: &Value)
 crate::walk_org: impl Records for Mem
 crate::walk_pages: pub fn on() -> bool
 crate::walk_pages: pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, String>
@@ -213,5 +215,6 @@ crate::walk_pages: pub fn set(world: &Value)
 crate::walk_passwords: pub fn on() -> bool
 crate::walk_passwords: pub fn passwords(action: &Value) -> Result<Value, String>
 crate::walk_projects: pub fn projects(action: &Value) -> Result<Value, String>
+crate::walk_projects: pub fn set(value: &Value)
 crate::webdata: pub const CAP: u64
 crate::webdata: pub fn tidy(identifier: &str)

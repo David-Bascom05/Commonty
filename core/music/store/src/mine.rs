@@ -279,4 +279,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn merge(&self, other: &Settings) -> Settings { later(self, self.changed, other, other.changed) }
+    /// Whether the services are asked: what nobody ever chose (an earlier
+    /// default said on) is off
+    pub fn looks_up(&self) -> bool { self.lookups && self.changed > 0 }
 }

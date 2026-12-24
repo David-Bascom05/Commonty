@@ -1484,6 +1484,20 @@ impl Music {
         self.save()
     }
 
+    /// A person's own change of their settings, over what is stored: it
+    /// stands however soon it follows another, and whatever the clocks say
+    pub fn change_settings(&mut self, mine: &Mine, now: i64, change: &dyn Fn(&mut Settings)) -> Result<(), String> {
+        let here = self.local.own.settings.clone();
+        self.local.own.settings = Self::write_own(mine, Personal::settings().as_str(), &|there: Option<Settings>| {
+            let mut s = there.map_or_else(|| here.clone(), |t| here.merge(&t));
+            s.lookups = s.looks_up();
+            s.changed = now.max(s.changed.saturating_add(1));
+            change(&mut s);
+            s
+        })?;
+        self.save()
+    }
+
     pub fn set_settings(&mut self, mine: &Mine, s: Settings) -> Result<(), String> {
         let n = Personal::settings();
         let merged = Self::write_own(mine, n.as_str(), &|there: Option<Settings>| match there { Some(there) => s.merge(&there), None => s.clone() })?;
