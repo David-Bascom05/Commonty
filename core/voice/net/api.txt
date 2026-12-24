@@ -5,14 +5,18 @@ crate: #[derive(Debug)] pub enum Error :: Protocol(&'static str)
 crate: #[derive(Debug)] pub enum Error :: Refused(String)
 crate: impl From<NetError> for Error
 crate: impl Helper
+crate: impl Helper :: pub async fn handle(self: Arc<Self>, conn: Conn)
 crate: impl Helper :: pub async fn serve(self: Arc<Self>, t: Arc<dyn Transport>)
 crate: impl std::error::Error for Error
 crate: impl std::fmt::Display for Error
 crate: pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> Result<(String, Option<String>), Error>
+crate: pub async fn ask_over(conn: &Conn, r: Request<'_>) -> Result<(String, Option<String>), Error>
 crate: pub const STEP: Duration
+crate: pub fn wipe(job: &mut Job)
 crate: pub struct Helper
 crate: pub struct Helper :: pub backend: Arc<dyn Backend>
 crate: pub struct Helper :: pub devices: Arc<dyn Fn() -> Vec<String> + Send + Sync>
+crate: pub struct Helper :: pub enabled: Arc<dyn Fn() -> bool + Send + Sync>
 crate: pub struct Helper :: pub power: Arc<dyn Fn() -> Power + Send + Sync>
 crate: pub struct Power
 crate: pub struct Power :: pub battery: Option<u8>

@@ -4,7 +4,7 @@ use commonty_ai_runtime::backend::{Backend, Event, Scripted};
 use commonty_transport::mem::Hub;
 use commonty_transport::{Kind, NodeAddr, NodeKey, Peer, Roster, Transport};
 use commonty_voice::helper::ALPN;
-use commonty_voice_net::{ask, Error, Helper, Power, Request};
+use commonty_voice_net::{ask, ask_over, wipe, Error, Helper, Power, Request};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -22,6 +22,8 @@ struct Rig {
     backend: Arc<Scripted>,
     own: Arc<Mutex<Power>>,
     devices: Arc<Mutex<Vec<String>>>,
+    enabled: Arc<AtomicBool>,
+    bad: Arc<dyn Transport>,
 }
 
 fn power(b: Option<u8>, charging: bool, busy: bool) -> Power {
@@ -35,21 +37,27 @@ async fn rig(texts: Vec<Vec<Event>>) -> (Rig, Arc<dyn Transport>) {
     for (n, who, owner) in [(1u8, "computer", "me"), (2, "phone", "me"), (3, "stranger", "other")] {
         roster.set(key(n), peer(who, owner));
     }
+    // a box the records know, which a helper must never serve even if its key were on the account's list
+    roster.set(key(4), Peer { kind: Kind::Box, name: "box".into(), owner: String::new() });
     let helper_t: Arc<dyn Transport> = hub.node(key(1), roster.clone(), vec![ALPN.as_bytes().to_vec()]);
     let asker: Arc<dyn Transport> = hub.node(key(2), roster.clone(), vec![ALPN.as_bytes().to_vec()]);
-    let stranger: Arc<dyn Transport> = hub.node(key(3), roster, vec![ALPN.as_bytes().to_vec()]);
+    let stranger: Arc<dyn Transport> = hub.node(key(3), roster.clone(), vec![ALPN.as_bytes().to_vec()]);
+    let a_box: Arc<dyn Transport> = hub.node(key(4), roster, vec![ALPN.as_bytes().to_vec()]);
     let backend = Arc::new(Scripted::answering(texts));
     let own = Arc::new(Mutex::new(power(Some(90), false, false)));
-    let devices = Arc::new(Mutex::new(vec![key(1).hex(), key(2).hex()]));
+    let devices = Arc::new(Mutex::new(vec![key(1).hex(), key(2).hex(), key(4).hex()]));
+    let enabled = Arc::new(AtomicBool::new(true));
+    let en = enabled.clone();
     let (o, d) = (own.clone(), devices.clone());
     let h = Arc::new(Helper {
+        enabled: Arc::new(move || en.load(Ordering::SeqCst)),
         backend: backend.clone() as Arc<dyn Backend>,
         devices: Arc::new(move || d.lock().unwrap().clone()),
         power: Arc::new(move || { let p = o.lock().unwrap(); Power { battery: p.battery, charging: p.charging, own_dictation: p.own_dictation } }),
     });
     tokio::spawn(h.serve(helper_t.clone()));
     let addr = helper_t.addr();
-    (Rig { asker, helper_addr: addr, backend, own, devices }, stranger)
+    (Rig { asker, helper_addr: addr, backend, own, devices, enabled, bad: a_box }, stranger)
 }
 
 fn seg(t: &str) -> Vec<Event> {
@@ -126,4 +134,44 @@ async fn a_lost_helper_means_the_asker_finishes_alone() {
     };
     assert!(local_ran.load(Ordering::SeqCst));
     assert_eq!(text, "finished on this device");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_box_is_never_served_even_if_its_key_were_on_the_list() {
+    let (r, _) = rig(vec![seg("never")]).await;
+    assert!(ask(r.bad.as_ref(), &r.helper_addr, req(&[0.1; 1600])).await.is_err());
+    assert!(r.backend.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_taken_off_the_list_is_refused_at_once_on_a_connection_it_already_holds() {
+    let (r, _) = rig(vec![seg("first"), seg("second")]).await;
+    let conn = r.asker.dial(&r.helper_addr, ALPN.as_bytes()).await.unwrap();
+    let (text, _) = ask_over(&conn, req(&[0.1; 1600])).await.unwrap();
+    assert_eq!(text, "first");
+    // the account's list changes: the phone is removed
+    r.devices.lock().unwrap().retain(|d| *d != key(2).hex());
+    assert!(ask_over(&conn, req(&[0.1; 1600])).await.is_err(), "the next request is refused");
+    assert_eq!(r.backend.asked.lock().unwrap().len(), 1, "and the audio never reached a model");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_switch_in_settings_turns_helping_off_and_on_at_the_next_request() {
+    let (r, _) = rig(vec![seg("one"), seg("two")]).await;
+    r.enabled.store(false, Ordering::SeqCst);
+    let e = ask(r.asker.as_ref(), &r.helper_addr, req(&[0.1; 1600])).await.err().unwrap();
+    assert!(matches!(&e, Error::Refused(w) if w.contains("Off")), "{e}");
+    assert!(r.backend.asked.lock().unwrap().is_empty());
+    r.enabled.store(true, Ordering::SeqCst);
+    assert_eq!(ask(r.asker.as_ref(), &r.helper_addr, req(&[0.1; 1600])).await.unwrap().0, "one");
+}
+
+#[test]
+fn what_was_heard_is_zeroed_whether_or_not_the_job_ran() {
+    let mut job = commonty_ai_runtime::backend::Job::Transcribe { pcm: vec![0.5; 1000], languages: vec![], context: vec![] };
+    wipe(&mut job);
+    match job {
+        commonty_ai_runtime::backend::Job::Transcribe { pcm, .. } => assert!(pcm.iter().all(|s| *s == 0.0)),
+        _ => unreachable!(),
+    }
 }

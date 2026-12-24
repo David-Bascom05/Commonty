@@ -6,7 +6,7 @@
 //! zeroed; a frame is length-checked before it is parsed.
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
 use commonty_ai_runtime::backend::{Backend, Event, Flow, Job};
-use commonty_transport::{Conn, Error as NetError, NodeAddr, Stream, Transport};
+use commonty_transport::{Conn, Error as NetError, Kind, NodeAddr, Stream, Transport};
 use commonty_voice::helper::{self, Frame, Intake, Refusal};
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,6 +80,8 @@ pub struct Power {
 }
 
 pub struct Helper {
+    /// helping at all: the switch in Settings, and never on a phone (`helper::serves`); asked at each request
+    pub enabled: Arc<dyn Fn() -> bool + Send + Sync>,
     pub backend: Arc<dyn Backend>,
     /// the member's own devices' keys, hex, from the newest account link
     pub devices: Arc<dyn Fn() -> Vec<String> + Send + Sync>,
@@ -90,34 +92,65 @@ impl Helper {
     /// Serves requests until the transport closes.
     pub async fn serve(self: Arc<Self>, t: Arc<dyn Transport>) {
         while let Some(conn) = t.accept().await {
-            if conn.alpn() != helper::ALPN.as_bytes() {
-                conn.close("not this protocol");
-                continue;
-            }
             let me = self.clone();
-            tokio::spawn(async move { me.connection(conn).await });
+            tokio::spawn(async move { me.handle(conn).await });
         }
     }
 
-    async fn connection(&self, conn: Conn) {
-        // before one frame is read: a device of the member's own, or closed
+    /// Serves one connection a transport accepted (the device hands over those on this protocol).
+    pub async fn handle(self: Arc<Self>, conn: Conn) {
+        if conn.alpn() != helper::ALPN.as_bytes() {
+            conn.close("not this protocol");
+            return;
+        }
+        self.connection(conn).await;
+    }
+
+    /// Whether this peer may be helped right now: asked again at every request, so a device the
+    /// account's list no longer names is refused at once, on a connection it already held.
+    fn gate(&self, conn: &Conn) -> Result<(), Refusal> {
+        // only a device of the member's own: a box, or anything else the records know, is not
+        if conn.peer().kind != Kind::Device {
+            return Err(Refusal::NotMine);
+        }
         let power = (self.power)();
-        let peer = conn.key().hex();
-        if let Err(r) = helper::admit(&peer, &(self.devices)(), power.battery, power.charging, power.own_dictation) {
-            // a stranger learns nothing, not even why; the member's own device is told
-            if r != Refusal::NotMine {
-                if let Ok(Ok(mut s)) = tokio::time::timeout(STEP, conn.accept()).await {
-                    if write_frame(&mut s, &Frame::Refused { why: format!("{r:?}") }).await.is_ok() {
-                        let _ = s.send.shutdown().await;
-                        // the answer is read before the connection goes
-                        let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
-                    }
+        helper::admit(&conn.key().hex(), &(self.devices)(), power.battery, power.charging, power.own_dictation)?;
+        if !(self.enabled)() {
+            return Err(Refusal::Off);
+        }
+        Ok(())
+    }
+
+    /// A refusal: a stranger learns nothing, not even why; the member's own device is told.
+    async fn refuse(conn: &Conn, r: Refusal, on: Option<Stream>) {
+        if r != Refusal::NotMine {
+            let stream = match on {
+                Some(s) => Some(s),
+                None => tokio::time::timeout(STEP, conn.accept()).await.ok().and_then(Result::ok),
+            };
+            if let Some(mut s) = stream {
+                if write_frame(&mut s, &Frame::Refused { why: format!("{r:?}") }).await.is_ok() {
+                    let _ = s.send.shutdown().await;
+                    // the answer is read before the connection goes
+                    let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
                 }
             }
-            conn.close("refused");
+        }
+        conn.close("refused");
+    }
+
+    async fn connection(&self, conn: Conn) {
+        // before one frame is read: a device of the member's own, helping on, or closed
+        if let Err(r) = self.gate(&conn) {
+            Self::refuse(&conn, r, None).await;
             return;
         }
         while let Ok(mut s) = conn.accept().await {
+            // and again for each request
+            if let Err(r) = self.gate(&conn) {
+                Self::refuse(&conn, r, Some(s)).await;
+                return;
+            }
             if self.request(&mut s).await.is_err() {
                 conn.close("a request broke the protocol");
                 return;
@@ -144,22 +177,33 @@ impl Helper {
         let pcm = intake.take();
         let backend = self.backend.clone();
         let (text, lang) = tokio::task::spawn_blocking(move || {
-            let job = Job::Transcribe { pcm, languages, context: vocabulary };
+            let mut job = Job::Transcribe { pcm, languages, context: vocabulary };
             let mut text = Vec::new();
             let mut lang = None;
-            backend.run(&job, &mut |e| {
+            let run = backend.run(&job, &mut |e| {
                 if let Event::Segment { text: t, lang: l, .. } = e {
                     text.push(t.trim().to_string());
                     lang = lang.take().or(l);
                 }
                 Flow::Go
-            })?;
+            });
+            // nothing of what was said stays here after the answer: the audio is zeroed, ran or not
+            wipe(&mut job);
+            run?;
             Ok::<_, commonty_ai_runtime::backend::Error>((text.join(" "), lang))
         })
         .await
         .map_err(|_| Error::Protocol("the job was lost"))?
         .map_err(|e| Error::Net(e.to_string()))?;
         write_frame(s, &Frame::Final { text, lang }).await
+    }
+}
+
+/// Zeroes the audio of a job.
+pub fn wipe(job: &mut Job) {
+    if let Job::Transcribe { pcm, .. } = job {
+        use zeroize::Zeroize;
+        pcm.zeroize();
     }
 }
 
@@ -174,7 +218,14 @@ pub struct Request<'a> {
 /// Asks a helper to recognise `pcm`: the recognised text and its language.
 pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> Result<(String, Option<String>), Error> {
     let conn = tokio::time::timeout(STEP, t.dial(helper_addr, helper::ALPN.as_bytes())).await.map_err(|_| Error::Net("timed out".into()))??;
-    let out = async {
+    let out = ask_over(&conn, r).await;
+    conn.close("done");
+    out
+}
+
+/// The same over a connection already made (a few dictations in a row use one).
+pub async fn ask_over(conn: &Conn, r: Request<'_>) -> Result<(String, Option<String>), Error> {
+    async {
         let mut s = conn.open().await?;
         let mut bytes = helper::encode_pcm(r.pcm);
         // a helper that refuses answers at once and may stop listening: what it said is
@@ -201,7 +252,5 @@ pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> R
             _ => Err(Error::Protocol("an answer, or a refusal")),
         }
     }
-    .await;
-    conn.close("done");
-    out
+    .await
 }

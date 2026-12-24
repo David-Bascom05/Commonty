@@ -142,6 +142,7 @@ crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal
 crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Battery
 crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Busy
 crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: NotMine
+crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: Off
 crate::helper: #[derive(Debug, PartialEq, Eq)] pub enum Refusal :: TooMuch
 crate::helper: #[derive(Default)] pub struct Intake
 crate::helper: impl Drop for Intake
@@ -162,6 +163,7 @@ crate::helper: pub fn encode_pcm(samples: &[f32]) -> Vec<u8>
 crate::helper: pub fn helped<T, E>(helper: impl FnOnce() -> Result<T, E>, local: impl FnOnce() -> Result<T, E>) -> (Result<T, E>, bool)
 crate::helper: pub fn pick<'a>(helpers: &'a[Helper], me: &str, model: &str, now: u64) -> Option<&'a Helper>
 crate::helper: pub fn read_frame(bytes: &[u8]) -> Option<Frame>
+crate::helper: pub fn serves(phone: bool, switch: bool) -> bool
 crate::helper: pub fn should_ask(have_model: bool, local_speed: Option<f32>, member_chose: bool) -> bool
 crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention
 crate::history: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub enum Retention :: Day

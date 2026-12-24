@@ -58,6 +58,14 @@ pub enum Refusal {
     /// the helper's own member is dictating: theirs goes first
     Busy,
     TooMuch,
+    /// the member turned helping off here (Settings), or this is a phone
+    Off,
+}
+
+/// Whether this device helps at all: the one switch in Settings (`Device::helper`), and never
+/// on a phone, whatever the switch says.
+pub fn serves(phone: bool, switch: bool) -> bool {
+    !phone && switch
 }
 
 /// What a helper checks before it reads one frame of audio. `account_devices`
@@ -183,6 +191,14 @@ mod tests {
         assert_eq!(admit("a1", &mine, Some(90), false, true), Err(Refusal::Busy));
         // not mine wins over every other reason: nothing is learned by a stranger
         assert_eq!(admit("zz", &mine, Some(5), false, true), Err(Refusal::NotMine));
+    }
+
+    #[test]
+    fn a_phone_never_helps_and_a_computer_helps_only_while_the_switch_is_on() {
+        assert!(!serves(true, true));
+        assert!(!serves(true, false));
+        assert!(!serves(false, false));
+        assert!(serves(false, true));
     }
 
     #[test]
