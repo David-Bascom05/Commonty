@@ -31,3 +31,32 @@ fn an_album_is_made_while_a_sync_waits_for_a_box() {
     d.unlock(Some(PIN)).unwrap();
     assert!(shown(&d), "gone with the app");
 }
+
+// However little this device knows of how new its view is, what a person
+// makes, marks or adds is taken
+#[test]
+fn a_change_is_taken_however_old_the_view_is() {
+    use commonty_app_device::testing::{that_knows, KNOWN};
+    let img = image::RgbImage::from_fn(320, 240, |x, y| image::Rgb([x as u8, y as u8, 60]));
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut jpeg).encode_image(&img).unwrap();
+    let mut refused = Vec::new();
+    for how in KNOWN {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = that_knows(tmp.path(), how);
+        let album = "0123456789abcdef0123456789abcdef";
+        let mut said = |what: &str, r: Result<(), String>| {
+            if let Err(e) = r {
+                refused.push(format!("{how:?}, {what}: {e}"));
+            }
+        };
+        said("album", d.photos(&json!({ "do": "albumNew", "album": album, "name": "Summer" })).map(|_| ()));
+        let added = d.photos_add(vec![("beach.jpg".into(), jpeg.clone(), 1_700_000_000)]);
+        let id = added.as_ref().ok().and_then(|a| a[0]["id"].as_str().map(str::to_string));
+        said("import", id.clone().map(|_| ()).ok_or(format!("{added:?}")));
+        let Some(id) = id else { continue };
+        said("favourite", d.photos(&json!({ "do": "favourite", "id": id, "on": true })).map(|_| ()));
+        said("into the album", d.photos(&json!({ "do": "albumAdd", "album": album, "ids": [id] })).map(|_| ()));
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
