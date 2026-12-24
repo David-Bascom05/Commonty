@@ -56,7 +56,7 @@ export let status = null;
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
-  locked: signin.locked,
+  locked: signin.locked, screenLock: signin.screenLock,
   home: home.home, search: home.search,
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
   files: files.files, file: files.file,
@@ -156,6 +156,11 @@ onApps(() => {
 function settle() {
   const s = status;
   const at = current?.screen.frame;
+  // no key can be made or opened without one
+  if (s.needsLock) {
+    if (current?.name !== "screenLock") go("screenLock");
+    return;
+  }
   if (!s.setUp) {
     if (at === "gate") return;
     if (s.joining) go("approve");
