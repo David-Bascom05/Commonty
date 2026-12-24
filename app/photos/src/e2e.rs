@@ -79,6 +79,12 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!((piece.width(), piece.height()) == (320, 240) && !keep, "never kept by the window's cache");
     for bad in ["d/9/0-0", "d/0/1-0", "d/0/0", "d/x/0-0", "d/0/0-0-0", "d/-1/0-0"] { assert!(pic(bad, &id).is_err(), "{bad}"); }
     assert!(pic("d/0/0-0", &secret).is_err(), "another photo's");
+    // the eyedropper's colours, never of a place outside the photo
+    let px = ask(serde_json::json!({ "do": "pixels", "id": id, "x": 4, "y": 3 })).unwrap();
+    assert!(px["w"] == 64 && px["h"] == 48 && px["width"] == 320 && px["rgb"].as_str().unwrap().len() == 64 * 48 * 4, "{px}");
+    for (x, y) in [(serde_json::json!(5), 0), (serde_json::json!(-1), 0), (serde_json::json!("a"), 0)] {
+        assert!(ask(serde_json::json!({ "do": "pixels", "id": id, "x": x, "y": y })).is_err());
+    }
     // another photo's leaving does not let this one go; its own does
     ask(serde_json::json!({ "do": "deepDone", "id": secret })).unwrap();
     assert!(pic("d/0/0-0", &id).is_ok());
@@ -128,7 +134,7 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     assert!(ask(serde_json::json!({ "do": "summary", "view": "hidden" })).unwrap().as_array().unwrap().is_empty());
     let albums = ask(serde_json::json!({ "do": "albums" })).unwrap();
     assert!(!leaks(&albums) && albums[0]["count"] == 1);
-    for action in ["deep", "details", "favourite", "hide", "trash", "restore", "caption"] {
+    for action in ["deep", "pixels", "details", "favourite", "hide", "trash", "restore", "caption"] {
         assert!(ask(serde_json::json!({ "do": action, "id": secret, "on": false, "text": "x" })).is_err(), "{action}");
     }
     assert!(ask(serde_json::json!({ "do": "edit", "id": secret, "recipe": null })).is_err());

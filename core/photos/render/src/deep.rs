@@ -9,6 +9,9 @@ pub const PIECE: u32 = 512;
 /// How many times the original is halved at most.
 pub const LEVELS: usize = 5;
 
+/// A square's side the eyedropper reads (`Deep::pixels`).
+pub const SQUARE: u32 = 64;
+
 pub struct Deep {
     // the original, then each half the one before
     levels: Vec<RgbImage>,
@@ -36,6 +39,16 @@ impl Deep {
         let (x, y) = (at(column, img.width())?, at(row, img.height())?);
         let (w, h) = ((PIECE + 1).min(img.width() - x), (PIECE + 1).min(img.height() - y));
         crate::jpeg(&imageops::crop_imm(img, x, y, w, h).to_image(), 95)
+    }
+
+    /// The colours of one square of the original as they are, no JPEG
+    /// between: its width, height, and three bytes a pixel.
+    pub fn pixels(&self, column: u32, row: u32) -> Result<(u32, u32, Vec<u8>), String> {
+        let img = &self.levels[0];
+        let at = |n: u32, side: u32| n.checked_mul(SQUARE).filter(|p| *p < side).ok_or("no such pixels");
+        let (x, y) = (at(column, img.width())?, at(row, img.height())?);
+        let (w, h) = (SQUARE.min(img.width() - x), SQUARE.min(img.height() - y));
+        Ok((w, h, imageops::crop_imm(img, x, y, w, h).to_image().into_raw()))
     }
 }
 
@@ -83,6 +96,20 @@ mod tests {
             }
         }
         for (l, c, r) in [(0, 3, 0), (0, 0, 2), (LEVELS, 0, 0), (0, u32::MAX, 0)] { assert!(d.piece(l, c, r).is_err()); }
+    }
+
+    #[test]
+    fn the_eyedropper_reads_exactly_the_files_pixels() {
+        // every pixel a colour of its own
+        let src = RgbImage::from_fn(150, 100, |x, y| Rgb([x as u8, y as u8, (x * 7 + y * 13) as u8]));
+        let d = Deep::open(&png(&src)).unwrap();
+        for (x, y) in [(0, 0), (63, 63), (64, 0), (149, 99), (128, 64), (77, 31)] {
+            let (w, h, rgb) = d.pixels(x / SQUARE, y / SQUARE).unwrap();
+            assert_eq!(rgb.len(), (w * h * 3) as usize);
+            let i = 3 * ((y % SQUARE) * w + x % SQUARE) as usize;
+            assert_eq!(rgb[i..i + 3], src.get_pixel(x, y).0, "{x},{y}");
+        }
+        for (c, r) in [(3, 0), (0, 2), (u32::MAX, 0)] { assert!(d.pixels(c, r).is_err()); }
     }
 
     #[test]

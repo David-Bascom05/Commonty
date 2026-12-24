@@ -612,7 +612,7 @@ impl PhotosExt for Device {
             opened(self)?.fitted.ahead(&ids, size);
             return Ok(json!({ "ok": true }));
         }
-        if what == "deep" {
+        if what == "deep" || what == "pixels" {
             // the person zoomed in: the original, from this device or read
             // from the boxes, decoded for its pieces ("/<token>/d/...")
             let i = id(action)?;
@@ -636,6 +636,13 @@ impl PhotosExt for Device {
                 }
             };
             let (width, height) = deep.size();
+            if what == "pixels" {
+                // the eyedropper's: a square of the file's own colours
+                use base64::Engine;
+                let n = |k: &str| action[k].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("say which pixels");
+                let (w, h, rgb) = deep.pixels(n("x")?, n("y")?)?;
+                return Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }));
+            }
             return Ok(json!({ "width": width, "height": height }));
         }
         if what == "deepDone" {
