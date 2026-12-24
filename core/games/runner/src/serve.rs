@@ -193,7 +193,15 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert_eq!(r.answer(r#"{"do":"status"}"#)["ok"]["spec"], true);
+        let stopping = std::time::Instant::now();
         r.answer(r#"{"do":"stop"}"#);
+        // 2 s here, 62 s on CI's runners (a full minute's wait for the save
+        // or the exit): the game's console says which, written past the
+        // harness's capture so a passing run shows it
+        if stopping.elapsed() > Duration::from_secs(10) {
+            let lines = r.control().unwrap().server.console.since(0).0;
+            let _ = writeln!(std::io::stderr(), "slow stop, {:?}: {lines:#?}", stopping.elapsed());
+        }
         // a runner started again in the same boot takes the kept spec
         let again = Runner::new(layout(tmp.path()), Some(tmp.path().join("spec.json")));
         again.begin().unwrap();

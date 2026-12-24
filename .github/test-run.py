@@ -25,6 +25,25 @@ JOBS = int(os.environ.get("TEST_RUN_JOBS", "4"))
 FIRST = ["commonty-storage-net/net", "crash", "powercut_commits", "powercut", "scheduling", "lfs", "handover"]
 
 
+# binaries whose own tests take turns (net: its scenarios share this process's
+# admission limits, so they hold one lock), run as that many processes, each
+# with its part of the tests
+SPLIT = {"commonty-storage-net/net": 4}
+
+
+def split(run):
+    """The run as SPLIT says, every one of its tests in exactly one part. Kept
+    whole when it is given more than --skip's: a part names its tests exactly"""
+    parts, args = SPLIT.get(name(run), 1), run["argv"][1:]
+    if parts < 2 or args[::2] != ["--skip"] * (len(args) // 2) or len(args) % 2:
+        return [run]
+    listed = subprocess.check_output([*run["argv"], "--list", "--format", "terse"], cwd=run["cwd"], env=run["env"], text=True)
+    tests = [line[: -len(": test")] for line in listed.splitlines() if line.endswith(": test")]
+    # no names would run them all: no empty part
+    return [dict(run, argv=[run["argv"][0], "--exact", *tests[i::parts]], part=f" {i + 1}/{parts}")
+            for i in range(min(parts, len(tests)))] or [run]
+
+
 def name(run):
     """package/binary, without cargo's hash"""
     stem = os.path.basename(run["argv"][0]).rsplit("-", 1)[0]
@@ -55,10 +74,10 @@ def one(run):
 
 def show(done):
     run, code, out, secs = done
-    print(f"     Running {name(run)} ({secs:.1f} s)", flush=True)
+    print(f"     Running {name(run)}{run.get('part', '')} ({secs:.1f} s)", flush=True)
     sys.stdout.buffer.write(out)
     sys.stdout.buffer.flush()
-    return None if code == 0 else f"{name(run)} (exit {code})"
+    return None if code == 0 else f"{name(run)}{run.get('part', '')} (exit {code})"
 
 
 def run_all(runs, jobs=JOBS):
@@ -83,7 +102,7 @@ def main(args):
     for r in runs:
         r["env"].pop(runner, None)
     start = time.monotonic()
-    failed = run_all(runs)
+    failed = run_all([part for r in runs for part in split(r)])
     print(f"test-run: {len(runs)} test binaries, {JOBS} at a time, {time.monotonic() - start:.0f} s")
     for f in failed:
         print(f"test-run: FAILED {f}")

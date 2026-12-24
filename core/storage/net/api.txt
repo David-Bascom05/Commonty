@@ -598,6 +598,7 @@ crate::relay_budget: impl RelayBudget :: pub fn heard(&self, header: Option<&str
 crate::relay_budget: impl RelayBudget :: pub fn new(caps: Caps) -> RelayBudget
 crate::relay_budget: impl RelayBudget :: pub fn quiet(&self, now: u64) -> bool
 crate::relay_budget: impl RelayBudget :: pub fn refused(&self, now: u64, retry_after: Option<u64>) -> u64
+crate::relay_budget: impl RelayBudget :: pub fn skip_to_next_minute(&self, now: u64)
 crate::relay_budget: impl RelayBudget :: pub fn take(&self, urgency: Urgency, now: u64) -> Result<(), u64>
 crate::relay_budget: pub const BOX: Caps
 crate::relay_budget: pub const DEVICE: Caps

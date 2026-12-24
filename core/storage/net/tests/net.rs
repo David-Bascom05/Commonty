@@ -3910,11 +3910,9 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     let caps = Caps { minute: 4, day: 6 };
     let budget = Arc::new(RelayBudget::new(caps));
     let r = repairer(&blind, budget.clone());
-    // the start of a minute, so one round falls within it
-    let into = now() % 60;
-    if into > 40 {
-        std::thread::sleep(std::time::Duration::from_secs(61 - into));
-    }
+    // the start of a minute, so one round falls within it (the budget's
+    // clock moved on: no waiting for the real one)
+    budget.skip_to_next_minute(now());
     let rep = r.round();
     let sent = frames.load(Ordering::SeqCst);
     assert!(sent > 0 && sent <= caps.minute as usize, "{sent} relay frames in one round, the cap {}", caps.minute);
@@ -3937,7 +3935,7 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     // and the day: however many rounds, never more than the day's cap
     let (day0, _) = budget.counts();
     if day0 < u64::from(caps.day) {
-        std::thread::sleep(std::time::Duration::from_secs(61 - now() % 60));
+        budget.skip_to_next_minute(now());
         r.round();
         r.round();
     }
@@ -4022,10 +4020,7 @@ fn a_rollout_of_old_and_new_boxes_keeps_the_relay_within_its_budget() {
     let old_budget = Arc::new(RelayBudget::new(caps));
     let mut old = Repairer::new(&cfg, &o.key, o.disk.clone()).unwrap().with_listed(old_view).with_relay_budget(old_budget.clone());
     old.arbiter = Arc::new(LocalArbiter::from_seed([42; 32]));
-    let into = now() % 60;
-    if into > 40 {
-        std::thread::sleep(std::time::Duration::from_secs(61 - into));
-    }
+    old_budget.skip_to_next_minute(now());
     let before = frames.load(Ordering::SeqCst);
     for _ in 0..3 {
         let x = old.round();

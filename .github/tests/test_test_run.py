@@ -36,6 +36,23 @@ class TestRun(unittest.TestCase):
             self.assertIn(f"{stem} in tests", text)
         self.assertEqual(failed, ["p/b (exit 3)"])
 
+    def test_a_split_binary_s_tests_each_run_in_exactly_one_part(self):
+        tests = [f"t{i}" for i in range(10)]
+        run_ = {"argv": ["/t/net-0123", "--skip", "e2e"], "cwd": ".", "env": {"CARGO_PKG_NAME": "commonty-storage-net"}}
+        listing = "".join(f"{t}: test\n" for t in tests) + "a_bench: benchmark\n"
+        with mock.patch.object(test_run.subprocess, "check_output", return_value=listing) as listed:
+            parts = test_run.split(run_)
+        self.assertEqual(listed.call_args.args[0], [*run_["argv"], "--list", "--format", "terse"])
+        self.assertEqual(len(parts), 4)
+        self.assertTrue(all(p["argv"][1] == "--exact" for p in parts))
+        self.assertEqual(sorted(t for p in parts for t in p["argv"][2:]), tests)
+        # fewer tests than parts: no part with no name, which would run them all
+        with mock.patch.object(test_run.subprocess, "check_output", return_value="one: test\n"):
+            self.assertEqual([p["argv"][1:] for p in test_run.split(run_)], [["--exact", "one"]])
+        # a filter of its own, or another binary: whole, as cargo asked for it
+        for other in (dict(run_, argv=["/t/net-0123", "reads"]), dict(run_, env={"CARGO_PKG_NAME": "x"})):
+            self.assertEqual(test_run.split(other), [other])
+
     def test_the_longest_go_first(self):
         runs = [run("x", stem, "") for stem in ("quick", "powercut", "net")]
         for r in runs:

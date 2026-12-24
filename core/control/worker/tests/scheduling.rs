@@ -2656,8 +2656,12 @@ fn controller_rows_written_a_day() {
         d.count("collection", d.rows.written - before);
         (d.rows.written - written, d.by)
     };
-    let (old, old_by) = run(true);
-    let (new, by) = run(false);
+    // two days that share nothing: each on a thread of its own
+    let ((old, old_by), (new, by)) = std::thread::scope(|s| {
+        let old = s.spawn(|| run(true));
+        let new = run(false);
+        (old.join().unwrap(), new)
+    });
     eprintln!("rows written an hour at 100 members, 40 boxes: legacy {old} {old_by:?}; now {new} {by:?}");
     // the old code alone took the whole account's day (2026-12-09)
     assert!(old * 24 > 100_000, "legacy {old} an hour");

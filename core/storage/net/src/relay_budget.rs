@@ -23,6 +23,7 @@
 
 use crate::backoff::Backoff;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,20 +72,31 @@ pub struct RelayBudget {
     caps: Caps,
     st: Mutex<State>,
     backoff: Backoff,
+    // seconds `take` counts ahead of the time it is told (skip_to_next_minute)
+    ahead: AtomicU64,
 }
 
 impl RelayBudget {
     pub fn new(caps: Caps) -> RelayBudget {
-        RelayBudget { caps, st: Mutex::new(State::default()), backoff: Backoff::new() }
+        RelayBudget { caps, st: Mutex::new(State::default()), backoff: Backoff::new(), ahead: AtomicU64::new(0) }
     }
 
     pub fn caps(&self) -> Caps {
         self.caps
     }
 
+    // For tests: this budget's time moved on from `now` to just past the
+    // start of the next minute, instead of waiting for it
+    #[doc(hidden)]
+    pub fn skip_to_next_minute(&self, now: u64) {
+        let at = now + self.ahead.load(Ordering::SeqCst);
+        self.ahead.fetch_add(61 - at % 60, Ordering::SeqCst);
+    }
+
     // One request's place in the budget at `now`, taken when there is one;
     // else the seconds until there may be
     pub fn take(&self, urgency: Urgency, now: u64) -> Result<(), u64> {
+        let now = now + self.ahead.load(Ordering::SeqCst);
         let mut st = self.st.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(wait) = self.backoff.waiting(now) {
             st.refused += 1;

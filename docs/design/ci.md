@@ -1359,6 +1359,11 @@ and hands each binary over, and four run at a time, the longest first. On four
 cores, 350 binaries took 19 min one after another and 6 to 7 min this way.
 A test must therefore keep to folders and ports of its own.
 
+A binary whose own tests take turns gains nothing from that: storage-net's
+`tests/net.rs` holds one lock for most of its scenarios, because a box's
+admission limits are the process's. `test-run.py` runs it as four processes,
+each with its part of the tests (`SPLIT`): 162 s one after another, 44 s so.
+
 ### Debug information and optimisation
 
 `Cargo.toml`'s dev profile, which tests inherit, so CI's test builds, `cargo
