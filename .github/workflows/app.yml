@@ -60,7 +60,58 @@ env:
     gstreamer1.0-libav gstreamer1.0-vaapi
 
 jobs:
+  # what an earlier queue run passed on the same input, not tested again
+  # (.github/passed.py; docs/design/ci.md). A job of its own: it holds a
+  # token, checks nothing out and runs main's copy of the script alone. It
+  # always succeeds, and says nothing outside a queue run
+  passed:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      linux: ${{ steps.read.outputs.linux }}
+      linux_key: ${{ steps.read.outputs.linux_key }}
+      walk: ${{ steps.read.outputs.walk }}
+      walk_key: ${{ steps.read.outputs.walk_key }}
+      platforms: ${{ steps.read.outputs.platforms }}
+      platforms_key: ${{ steps.read.outputs.platforms_key }}
+      android: ${{ steps.read.outputs.android }}
+      android_key: ${{ steps.read.outputs.android_key }}
+    steps:
+      - id: read
+        if: startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base }}
+        run: |
+          read_passed() {
+            git init -q "$RUNNER_TEMP/tree" && cd "$RUNNER_TEMP/tree" &&
+              git fetch -q --depth=1 --filter=blob:none "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+                "$GITHUB_SHA" +refs/heads/main:refs/remotes/origin/main &&
+              git update-ref HEAD "$GITHUB_SHA" &&
+              git show origin/main:.github/passed.py > ../passed.py &&
+              python3 -I ../passed.py app >> "$GITHUB_OUTPUT"
+          }
+          read_passed || echo "::warning::earlier passes not read: every test runs"
+      # a job left out for an earlier pass, and the run that made it: the
+      # release gates follow it there (.github/release/gate.py, reused)
+      - name: "reused ${{ steps.read.outputs.linux_from }} linux: ${{ steps.read.outputs.linux_key }}"
+        if: steps.read.outputs.linux == 'true'
+        run: "true"
+      - name: "reused ${{ steps.read.outputs.walk_from }} walk: ${{ steps.read.outputs.walk_key }}"
+        if: steps.read.outputs.walk == 'true'
+        run: "true"
+      - name: "reused ${{ steps.read.outputs.platforms_from }} platforms: ${{ steps.read.outputs.platforms_key }}"
+        if: steps.read.outputs.platforms == 'true'
+        run: "true"
+      - name: "reused ${{ steps.read.outputs.android_from }} android: ${{ steps.read.outputs.android_key }}"
+        if: steps.read.outputs.android == 'true'
+        run: "true"
+
   changes:
+    needs: passed
     runs-on: ubuntu-24.04
     outputs:
       app: ${{ steps.changes.outputs.app }}
@@ -89,6 +140,10 @@ jobs:
       run_android: ${{ steps.plan.outputs.run_android }}
       run_bundle: ${{ steps.plan.outputs.run_bundle }}
       run_lint: ${{ steps.plan.outputs.run_lint }}
+      linux_key: ${{ needs.passed.outputs.linux_key }}
+      walk_key: ${{ needs.passed.outputs.walk_key }}
+      platforms_key: ${{ needs.passed.outputs.platforms_key }}
+      android_key: ${{ needs.passed.outputs.android_key }}
       # the walk's sections over the machines that walk them side by side
       walk_shards: ${{ steps.walk-shards.outputs.shards }}
     permissions:
@@ -190,10 +245,10 @@ jobs:
           # one part's change that touches no app crate has nothing to lint there
           NO_LINT: ${{ steps.changes.outputs.part != '' && steps.changes.outputs.app_units == '' }}
           WALK: ${{ steps.changes.outputs.walk }}
-          LINUX_PROVEN: ${{ steps.proven.outputs.linux_proven }}
-          WALK_PROVEN: ${{ steps.proven.outputs.walk_proven }}
-          PLATFORMS_PROVEN: ${{ steps.proven.outputs.platforms_proven }}
-          ANDROID_PROVEN: ${{ steps.proven.outputs.android_proven }}
+          LINUX_PROVEN: ${{ steps.proven.outputs.linux_proven == 'true' || needs.passed.outputs.linux == 'true' }}
+          WALK_PROVEN: ${{ steps.proven.outputs.walk_proven == 'true' || needs.passed.outputs.walk == 'true' }}
+          PLATFORMS_PROVEN: ${{ steps.proven.outputs.platforms_proven == 'true' || needs.passed.outputs.platforms == 'true' }}
+          ANDROID_PROVEN: ${{ steps.proven.outputs.android_proven == 'true' || needs.passed.outputs.android == 'true' }}
           OFF_MAIN: ${{ github.ref != 'refs/heads/main' }}
           # main's builds of the caches run no test; a full run by hand (a
           # dispatch on main with no base) runs every one
@@ -405,6 +460,11 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
+      - name: key ${{ needs.changes.outputs.linux_key }} of ${{ strategy.job-total }}
+        if: needs.changes.outputs.linux_key != ''
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: echo "what this job tests, for a later queue run (.github/passed.py)"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -552,6 +612,11 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
+      - name: key ${{ needs.changes.outputs.walk_key }} of ${{ strategy.job-total }}
+        if: needs.changes.outputs.walk_key != ''
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: echo "what this job tests, for a later queue run (.github/passed.py)"
       - if: env.MODE == 'test'
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
@@ -678,6 +743,11 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
+      - name: key ${{ needs.changes.outputs.platforms_key }} of ${{ strategy.job-total }}
+        if: needs.changes.outputs.platforms_key != ''
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: echo "what this job tests, for a later queue run (.github/passed.py)"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -768,6 +838,11 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
+      - name: key ${{ needs.changes.outputs.platforms_key }} of ${{ strategy.job-total }}
+        if: needs.changes.outputs.platforms_key != ''
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: echo "what this job tests, for a later queue run (.github/passed.py)"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -819,6 +894,11 @@ jobs:
         shell: bash
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
+      - name: key ${{ needs.changes.outputs.android_key }} of ${{ strategy.job-total }}
+        if: needs.changes.outputs.android_key != ''
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: echo "what this job tests, for a later queue run (.github/passed.py)"
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable

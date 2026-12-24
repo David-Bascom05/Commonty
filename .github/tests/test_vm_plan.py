@@ -150,7 +150,7 @@ class Steps(unittest.TestCase):
             listed = run(step("workflows/vm.yml", "list"), QUEUE=queue)
             self.assertIn("ci-vm", json.loads(listed["checks"]))
             base = listed["base"]
-            test = step("actions/vm-test/action.yml", "kind")
+            test = step("actions/vm-kind/action.yml", "kind")
             return base, env["STUB_MAIN"], {c: run(test, CHECK=c, BASE=base) for c in checks}
 
     def same(self, out):
@@ -181,7 +181,7 @@ class Steps(unittest.TestCase):
         after = action[action.index("    - name: The host of a box container"):]
         for block in re.split(r"(?m)^    - ", after):
             if "nix build" in block or "nixos-test-driver" in block or "modprobe" in block:
-                self.assertIn("steps.kind.outputs.same != 'true'", block)
+                self.assertIn("inputs.same != 'true'", block)
 
 
 # a test whose derivation branches on what differs between two clones

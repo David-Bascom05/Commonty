@@ -44,11 +44,12 @@ class Workflows(unittest.TestCase):
         self.assertIn("max-parallel: 1\n", js["vm-windows"])
         self.assertIn("check: ${{ fromJSON(needs.changes.outputs.checks) }}", job)
         # nothing is planned first: the tests wait for seconds of work, no nix
-        self.assertEqual(sorted(js), ["changes", "part-only", "times", "vm", "vm-required", "vm-windows"])
+        self.assertEqual(sorted(js), ["changes", "part-only", "passed", "times", "vm", "vm-required", "vm-windows"])
         self.assertIn("needs: changes\n", job)
         self.assertNotIn("nix", js["changes"].replace("tests/default.nix", ""))
         # KVM opened to the Nix build users, and Nix told it is there
-        action = (GITHUB / "actions/vm-test/action.yml").read_text()
+        # (Nix is set up by vm-kind, the machine by vm-test)
+        action = "".join((GITHUB / f"actions/{a}/action.yml").read_text() for a in ("vm-kind", "vm-test"))
         self.assertIn('KERNEL=="kvm"', action)
         self.assertRegex(action, r"system-features = .*\bkvm\b")
         self.assertRegex(action, r"system-features = .*\bnixos-test\b")
@@ -77,6 +78,8 @@ class Workflows(unittest.TestCase):
             self.assertEqual(js[name].count("uses: ./.github/actions/vm-test"), 1, name)
             # but the one that shuts the live hosts out (test_no_live.py)
             steps = js[name].split("steps:")[1].replace("run: python3 .github/no_live.py", "")
+            # and the empty step whose name records what was tested (test_passed.py)
+            steps = steps.replace('run: "true"', "")
             self.assertNotIn("run:", steps, name)
 
     # A merge queue means one pull request gets runs (David, 2026-12-22):
@@ -218,7 +221,8 @@ class CiWindows(unittest.TestCase):
         self.assertIn("cargo check --locked --target x86_64-pc-windows-gnu", job)
         # the gate counts it; a skip passes as for the other jobs
         self.assertIn("needs: [changes, boxes, cargo-nix, checks, rust-checks, ci-windows]", js["os-required"])
-        self.assertIn("ci_windows: ${{ steps.changes.outputs.ci_windows }}", js["changes"])
+        self.assertIn("ci_windows: ${{ steps.changes.outputs.ci_windows == 'true' && "
+                      "needs.passed.outputs.ci_windows != 'true' }}", js["changes"])
 
 
 class MainRunsNoCI(unittest.TestCase):
