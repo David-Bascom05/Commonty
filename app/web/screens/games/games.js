@@ -298,7 +298,8 @@ function playersSection(s, again) {
   });
   const members = s.invited.filter((p) => !p.guest);
   const row = (p, remove) => el("li", {},
-    el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : "member" }),
+    el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : p.manager ? "manager" : "member" }),
+    can.invite && !p.guest && p.manager !== undefined ? el("button", { type: "button", className: "quiet", text: p.manager ? "Make member" : "Make manager", onclick: () => ask({ do: "manager", id: s.id, who: p.id, on: !p.manager }).then(again, fail) }) : null,
     can.invite ? el("button", { type: "button", className: "quiet", text: "Remove", onclick: remove }) : null);
   const invited = el("ul", { className: "plist" }, ...members.map((p) => row(p, () => ask({ do: "revoke", id: s.id, who: p.id }).then(again, fail))));
   const empty = el("p", { className: "spec", text: "Only you, so far.", hidden: members.length > 0 });
@@ -315,13 +316,38 @@ function playersSection(s, again) {
   if (guestLists.has(s.id)) drawGuests(guestLists.get(s.id));
   if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }).catch(() => {});
   const link = el("div", { className: "invite-link" });
+  const who = can.invite && s.members?.length ? el("select", { ariaLabel: "Member" }, ...s.members.map((m) => el("option", { value: m.id, text: m.name }))) : null;
   return el("div", {},
     el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("label", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
+    who ? el("div", { className: "addmember" }, who,
+      el("button", { type: "button", text: "Invite", onclick: () => ask({ do: "invite", id: s.id, who: who.value }).then(again, fail) })) : null,
     can.invite ? el("button", { type: "button", text: "Invite a guest", onclick: async () => {
       try { const r = await guests({ do: "invite", ...thingOf(s) }); link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(r.link)); } catch (e) { fail(e); }
     } }) : null, link);
+}
+
+// cores, memory and disk, the owner's to change; the disk only grows
+function sizeForm(s, g, again) {
+  const now = s.size;
+  const pick = (label, all, value, word) => el("select", { ariaLabel: label },
+    ...[...new Set([...all, value])].sort((a, b) => a - b).map((n) => el("option", { value: n, text: word(n), selected: n === value })));
+  const cores = pick("Cores", [1, 2, 4, 6, 8].filter((n) => n >= g.cores), now.cores, (n) => (n === 1 ? "1 core" : `${n} cores`));
+  const mem = pick("Memory", [2048, 4096, 6144, 8192, 12288, 16384].filter((n) => n >= g.memory_mib), now.memory_mib, gb);
+  const disk = el("input", { type: "number", min: now.disk_gib, max: 16384, value: now.disk_gib, className: "mins", ariaLabel: "Disk in GB" });
+  const running = s.state.state === "running";
+  return el("form", { className: "panel-form size-form", onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      await ask({ do: "resize", id: s.id, cores: Number(cores.value), memoryMib: Number(mem.value), diskGib: Number(disk.value) });
+      toast(running ? "Resized: the server restarts, world kept" : "Resized: it starts at this size");
+      again();
+    } catch (err) { fail(err); }
+  } }, el("h3", { text: "Size" }),
+  el("div", { className: "row" }, cores, mem, el("label", { className: "check" }, el("span", { text: "Disk" }), disk, el("span", { text: "GB" }))),
+  el("p", { className: "spec", text: "The disk can grow, never shrink." }),
+  el("button", { type: "submit", text: running ? "Resize and restart" : "Resize" }));
 }
 
 function settingsSection(s, again) {
@@ -334,7 +360,7 @@ function settingsSection(s, again) {
   const update = el("input", { type: "checkbox", checked: s.updateOnStart });
   const running = s.state.state === "running";
   const secrets = (s.secrets ?? []).map((x) => el("label", { className: "gfield" }, el("span", { className: "lab", text: x.label }), copyable(x.value, true)));
-  return el("form", { className: "panel-form", onsubmit: async (e) => {
+  const form = el("form", { className: "panel-form", onsubmit: async (e) => {
     e.preventDefault();
     try {
       const r = await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: auto.checked, autoStopMins: Number(after.value),
@@ -348,6 +374,7 @@ function settingsSection(s, again) {
   el("label", { className: "check" }, update, el("span", { text: "Update the game on each start" })),
   secrets.length ? el("div", { className: "secrets" }, el("h3", { text: "Passwords" }), ...secrets) : null,
   el("button", { type: "submit", text: running ? "Save and restart" : "Save" }));
+  return s.size ? el("div", {}, form, sizeForm(s, g, again)) : form;
 }
 
 function chipSection(s, again) {

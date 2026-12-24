@@ -70,6 +70,8 @@ pub trait Source: Send + Sync {
     fn players_of(&self, thing: &str) -> Vec<(String, String, bool)>;
     /// accounts' names, by hex
     fn names(&self) -> BTreeMap<String, String>;
+    /// those of them who are members, not guests: who a server may invite
+    fn members(&self) -> BTreeMap<String, String>;
     /// a server's invite list as its owner's device signed it, for a chip-in
     fn invites(&self, thing: &str) -> Option<Value>;
     /// the owner's invite list for server `name`, signed on this device
@@ -334,6 +336,22 @@ pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value {
     let tone = serde_json::to_value(w.tone()).ok().and_then(|t| t.as_str().map(String::from)).unwrap_or_default();
     let name = serde_json::to_value(w).ok().and_then(|t| t.as_str().map(String::from)).unwrap_or_default();
     out(&name, w.label(), &tone, why)
+}
+
+/// A refusal in its words, without the controller's code for it
+fn said(e: String) -> String {
+    e.split_once("not-changed: ").map_or_else(|| e.clone(), |(_, words)| words.to_string())
+}
+
+/// The page's new size as the controller takes it
+pub fn resize_ask(id: &str, a: &Value) -> Result<Value, String> {
+    let (Some(cores), Some(memory), Some(disk)) = (a["cores"].as_u64(), a["memoryMib"].as_u64(), a["diskGib"].as_u64()) else {
+        return Err("how many cores, and how much memory and disk".into());
+    };
+    if !(1..=64).contains(&cores) || !(512..=524_288).contains(&memory) || !(9..=16_384).contains(&disk) {
+        return Err("1 to 64 cores, memory from 512 MB, a disk from 9 GB".into());
+    }
+    Ok(json!({ "id": id, "do": "resize", "cpuMillis": cores * 1000, "memory": memory << 20, "disk": disk << 30 }))
 }
 
 /// What the member gave a server, and what was given in all, in MiB and cores
@@ -656,6 +674,17 @@ impl Games {
         p["rolling"] = json!(rolling.as_ref().is_some_and(Option::is_none));
         p["rollFailed"] = json!(rolling.flatten());
         p["backupFailed"] = json!(took);
+        // the members the owner can add: not themselves, not one who can join
+        if k.entry.is_some() {
+            let (_, account) = src.me()?;
+            let out = |id: &str| id == hex::encode(account) || p["invited"].as_array().is_some_and(|all| all.iter().any(|x| x["id"] == id));
+            let more: Vec<Value> = src.members().iter().filter(|(id, _)| !out(id)).map(|(id, name)| json!({ "id": id, "name": name })).collect();
+            p["members"] = json!(more);
+            let managers = src.invites(&k.thing).and_then(|r| serde_json::from_str::<commonty_network::kept::Invites>(r["body"].as_str()?).ok()).map(|l| l.managers).unwrap_or_default();
+            for x in p["invited"].as_array_mut().into_iter().flatten() {
+                x["manager"] = json!(managers.iter().any(|m| x["id"] == m.as_str()));
+            }
+        }
         Ok(p)
     }
 }
@@ -713,6 +742,12 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "backups": h.backups["backups"].as_array().cloned().unwrap_or_default(),
         "worlds": if h.worlds.is_object() { h.worlds.clone() } else { json!({ "kept": [], "others": [] }) },
         "needs": { "memory_mib": memory },
+        // what the owner may change; its disk only grows
+        "size": c.filter(|_| p == Place::Owner).map(|c| json!({
+            "cores": c["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
+            "memory_mib": memory,
+            "disk_gib": (c["rootBytes"].as_u64().unwrap_or(0) + c["homeBytes"].as_u64().unwrap_or(0)) >> 30,
+        })),
         "fits": fits,
         "chips": chips,
         "box": c.map(|c| c["box"].clone()),
@@ -772,6 +807,11 @@ impl Games {
                 k.entry.as_ref().ok_or("only the server's owner may")?;
                 self.change(&*src, id, json!({ "id": id, "do": what }))
             }
+            "resize" => {
+                let k = self.known(&*src, id)?;
+                k.entry.as_ref().ok_or("only the server's owner may")?;
+                self.change(&*src, id, resize_ask(id, a)?)
+            }
             "configure" => self.configure(&*src, id, a),
             "console" => {
                 let k = self.known(&*src, id)?;
@@ -802,6 +842,8 @@ impl Games {
                 self.at(&*src, |st| st.look_again(id))?;
                 Ok(json!({ "restart": true }))
             }
+            "invite" => self.invite(&*src, id, a["who"].as_str().unwrap_or_default()),
+            "manager" => self.manager(&*src, id, a["who"].as_str().unwrap_or_default(), a["on"] == true),
             "revoke" => self.revoke(&*src, id, a["who"].as_str().unwrap_or_default()),
             "chipIn" => self.chip_in(&*src, id, a),
             "takeBack" => self.chip_in(&*src, id, &json!({ "memoryMib": 0, "cores": 0 })),
@@ -810,6 +852,51 @@ impl Games {
             "rollBack" => self.roll_back(&src, id, a),
             other => Err(format!("{other:?}: not a games action")),
         }
+    }
+
+    /// A member added to the owner's invite list, which is then signed again
+    fn invite(&self, src: &dyn Source, id: &str, who: &str) -> Result<Value, String> {
+        let k = self.known(src, id)?;
+        k.entry.as_ref().ok_or("only the server's owner may")?;
+        let who = key32(who).filter(|w| src.members().contains_key(&hex::encode(w))).ok_or("which member? Guests are invited by link")?;
+        if who == src.me()?.1 {
+            return Err("your own server is yours to join already".into());
+        }
+        let list: Option<commonty_network::kept::Invites> = src.invites(&k.thing).and_then(|r| serde_json::from_str(r["body"].as_str()?).ok());
+        // a first list; never one made over a list this device does not hold
+        if list.is_none() && src.players_of(&k.thing).iter().any(|(_, _, guest)| !guest) {
+            return Err("this server's invite list has not reached this device yet".into());
+        }
+        let keys = |v: &[String]| v.iter().filter_map(|h| key32(h)).collect::<Vec<_>>();
+        let (mut invited, managers) = list.map(|l| (keys(&l.invited), keys(&l.managers))).unwrap_or_default();
+        if !invited.contains(&who) {
+            invited.push(who);
+        }
+        src.sign_invites(&k.name, &invited, &managers)?;
+        self.at(src, |st| st.look_again(id))?;
+        Ok(json!({}))
+    }
+
+    /// A member on the owner's list made a manager (they start, stop and set
+    /// the server), or an invited member again
+    fn manager(&self, src: &dyn Source, id: &str, who: &str, on: bool) -> Result<Value, String> {
+        let k = self.known(src, id)?;
+        k.entry.as_ref().ok_or("only the server's owner may")?;
+        let who = key32(who).filter(|w| src.members().contains_key(&hex::encode(w))).ok_or("which member?")?;
+        let list: commonty_network::kept::Invites = src
+            .invites(&k.thing)
+            .and_then(|r| serde_json::from_str(r["body"].as_str()?).ok())
+            .ok_or("no invite list for this server yet")?;
+        let keys = |v: &[String]| v.iter().filter_map(|h| key32(h)).filter(|x| *x != who).collect::<Vec<_>>();
+        let (mut invited, mut managers) = (keys(&list.invited), keys(&list.managers));
+        let had = list.invited.iter().chain(&list.managers).any(|h| key32(h) == Some(who));
+        if !had {
+            return Err("invite them first".into());
+        }
+        if on { &mut managers } else { &mut invited }.push(who);
+        src.sign_invites(&k.name, &invited, &managers)?;
+        self.at(src, |st| st.look_again(id))?;
+        Ok(json!({}))
     }
 
     /// A member taken off the owner's invite list: the list signed again
@@ -829,7 +916,25 @@ impl Games {
     }
 
     fn change(&self, src: &dyn Source, id: &str, ask: Value) -> Result<Value, String> {
-        let c = src.controller("game-change", &ask)?;
+        // the box powering a server off does not ask its game to save: the
+        // game is stopped its own way first, with its world backed up. A box
+        // that does not answer holds nothing up
+        // (a resize of a running server restarts it)
+        let ends = matches!(ask["do"].as_str(), Some("stop" | "restart" | "delete" | "resize"));
+        let starts = ask["do"] == "start";
+        let server = if ends || starts { self.known(src, id).ok() } else { None };
+        let told = server.as_ref().filter(|k| ends && k.entry.as_ref().is_some_and(|c| c["running"] == true)).filter(|k| self.ask(src, k, node_ask(&k.node, json!({ "do": "stop" })), CHANGE_WAIT).is_ok());
+        let c = src.controller("game-change", &ask).map_err(said).inspect_err(|_| {
+            // the server stays as it was, and so does its game
+            if let Some(k) = &told {
+                let _ = self.ask(src, k, node_ask(&k.node, json!({ "do": "start" })), CHANGE_WAIT);
+            }
+        })?;
+        // a VM still up with its game stopped (a manager's stop) is left so by
+        // the box; one that was off brings its game up with it
+        if let Some(k) = server.as_ref().filter(|_| starts) {
+            let _ = self.ask(src, k, node_ask(&k.node, json!({ "do": "start" })), LOOK_WAIT);
+        }
         self.at(src, |st| {
             st.changed(src.now(), &c);
             st.heard.remove(id);
@@ -1291,6 +1396,11 @@ impl Source for Live {
         k.facts(commonty_app_device::device::now()).people.iter().map(|p| (hex::encode(p.account), p.name.clone())).collect()
     }
 
+    fn members(&self) -> BTreeMap<String, String> {
+        let Some(k) = self.on().ok().and_then(|d| d.privnet.held()) else { return BTreeMap::new() };
+        k.facts(commonty_app_device::device::now()).people.iter().filter(|p| !p.guest).map(|p| (hex::encode(p.account), p.name.clone())).collect()
+    }
+
     fn invites(&self, thing: &str) -> Option<Value> {
         use commonty_network::kept::{Invites, Rec};
         let k = self.on().ok()?.privnet.held()?;
@@ -1459,6 +1569,13 @@ mod tests {
         pieces: Mutex<Vec<Piece>>,
         // locks in the middle of a call to the controller, or of the box's
         lock_at: Mutex<Option<(&'static str, &'static Games)>>,
+        // what was asked of the box's game and of the controller, in order
+        did: Mutex<Vec<String>>,
+        refuses: std::sync::atomic::AtomicBool,
+        // the invite list last signed, and whether this device holds it
+        signed: Mutex<Vec<[u8; 32]>>,
+        managing: Mutex<Vec<[u8; 32]>>,
+        unheld: std::sync::atomic::AtomicBool,
     }
 
     impl Fake {
@@ -1481,10 +1598,18 @@ mod tests {
         fn me(&self) -> Result<(String, [u8; 32]), String> { Ok(("ann".into(), [1; 32])) }
         fn controller(&self, _: &str, _: &Value) -> Result<Value, String> {
             self.at("controller");
+            self.did.lock().unwrap().push("controller".into());
+            if self.refuses.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("the controller refused".into());
+            }
             Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "craft", "game": "minecraft", "boxKey": hex::encode([2u8; 32]) }] }))
         }
         fn ask(&self, _: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
             self.at("ask");
+            if let Some(what) = ask["req"]["do"].as_str() {
+                self.did.lock().unwrap().push(format!("game {what}"));
+                return Ok(json!({}));
+            }
             if ask["box"]["do"] == "configure" {
                 self.given.lock().unwrap().push((ask["box"]["number"].as_u64().unwrap(), ask["box"]["settings"].clone()));
                 return self.says.lock().unwrap().clone().unwrap();
@@ -1492,10 +1617,22 @@ mod tests {
             Err("its box did not answer".into())
         }
         fn invited(&self) -> Vec<Invited> { vec![] }
-        fn players_of(&self, _: &str) -> Vec<(String, String, bool)> { vec![] }
-        fn names(&self) -> BTreeMap<String, String> { BTreeMap::new() }
-        fn invites(&self, _: &str) -> Option<Value> { None }
-        fn sign_invites(&self, _: &str, _: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> { Ok(()) }
+        fn names(&self) -> BTreeMap<String, String> { self.members() }
+        fn members(&self) -> BTreeMap<String, String> { [1u8, 3, 4].iter().map(|n| (hex::encode([*n; 32]), format!("m{n}"))).collect() }
+        fn players_of(&self, _: &str) -> Vec<(String, String, bool)> { self.signed.lock().unwrap().iter().map(|k| (hex::encode(k), "m".into(), false)).collect() }
+        fn invites(&self, thing: &str) -> Option<Value> {
+            let signed = self.signed.lock().unwrap();
+            if signed.is_empty() || self.unheld.load(std::sync::atomic::Ordering::SeqCst) {
+                return None;
+            }
+            let managers = self.managing.lock().unwrap().iter().map(hex::encode).collect::<Vec<_>>();
+            Some(json!({ "body": json!({ "thing": thing, "version": 1, "managers": managers, "invited": signed.iter().map(hex::encode).collect::<Vec<_>>() }).to_string() }))
+        }
+        fn sign_invites(&self, _: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
+            *self.signed.lock().unwrap() = invited.to_vec();
+            *self.managing.lock().unwrap() = managers.to_vec();
+            Ok(())
+        }
         fn poke(&self, _: &str, _: u16) -> Result<(), String> { Ok(()) }
         fn ssh_key(&self) -> Result<String, String> { Ok("ssh-ed25519 AAAA".into()) }
         fn mods_get(&self, _: &str) -> Result<Vec<u8>, String> { Err("none".into()) }
@@ -1545,6 +1682,60 @@ mod tests {
 
     fn empty(g: &Games) -> bool {
         g.state.with(|| Some(1), |st| !st.loaded && !st.taking && st.list.is_none() && st.heard.is_empty() && st.took.is_empty() && st.configuring.is_empty()).unwrap()
+    }
+
+    // A running server's game saves and stops before its VM is told to go
+    // off; a refused change starts it again; one already off is not asked;
+    // Start starts the game too, its VM up or not
+    #[test]
+    fn the_game_stops_before_its_server_does() {
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        g.load(&src, "ann");
+        let running = |on: bool| g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": on, "boxKey": hex::encode([2u8; 32]) }] }))).unwrap();
+        let did = |what: &str| {
+            f.did.lock().unwrap().clear();
+            let _ = g.change(&*src, id, json!({ "id": id, "do": what }));
+            f.did.lock().unwrap().clone()
+        };
+        for what in ["stop", "restart", "delete", "resize"] {
+            running(true);
+            assert_eq!(did(what), ["game stop", "controller"], "{what}");
+        }
+        running(false);
+        assert_eq!(did("delete"), ["controller"]);
+        running(true);
+        assert_eq!(did("start"), ["controller", "game start"]);
+        f.refuses.store(true, std::sync::atomic::Ordering::SeqCst);
+        running(true);
+        assert_eq!(did("stop"), ["game stop", "controller", "game start"]);
+    }
+
+    // The owner's list takes members only, keeps those already on it, and is
+    // never signed afresh over one this device does not hold
+    #[test]
+    fn a_member_is_added_to_the_owners_invite_list() {
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        let add = |who: [u8; 32]| g.invite(&*src, id, &hex::encode(who));
+        g.load(&src, "ann");
+        g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft" }] }))).unwrap();
+        add([3; 32]).unwrap();
+        add([4; 32]).unwrap();
+        add([4; 32]).unwrap();
+        assert_eq!(*f.signed.lock().unwrap(), [[3; 32], [4; 32]]);
+        assert!(add([9; 32]).is_err(), "not a member");
+        assert!(add([1; 32]).is_err(), "the owner");
+        assert!(g.invite(&*src, "craft.bo", &hex::encode([3u8; 32])).is_err(), "not the owner's");
+        let set = |who: [u8; 32], on| g.manager(&*src, id, &hex::encode(who), on);
+        set([3; 32], true).unwrap();
+        assert_eq!((f.signed.lock().unwrap().clone(), f.managing.lock().unwrap().clone()), (vec![[4; 32]], vec![[3; 32]]));
+        set([3; 32], false).unwrap();
+        assert!(f.managing.lock().unwrap().is_empty() && f.signed.lock().unwrap().contains(&[3; 32]));
+        assert!(set([1; 32], true).is_err(), "not on the list");
+        f.unheld.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(add([3; 32]).is_err());
+        assert_eq!(f.signed.lock().unwrap().len(), 2);
     }
 
     // The pass that takes backups, locked in the middle of what it asks the
@@ -1631,6 +1822,21 @@ mod tests {
 
     // what the app sends is what the box and its transport take: every ask
     // passed on (game::needs), the settings as the box reads them
+    #[test]
+    fn a_refusal_is_said_without_its_code() {
+        assert_eq!(said("403: not-changed: a disk only grows".into()), "a disk only grows");
+        assert_eq!(said("not signed in".into()), "not signed in");
+    }
+
+    #[test]
+    fn a_resize_is_asked_in_the_controllers_units() {
+        let a = json!({ "cores": 2, "memoryMib": 6144, "diskGib": 40 });
+        assert_eq!(resize_ask("x", &a).unwrap(), json!({ "id": "x", "do": "resize", "cpuMillis": 2000, "memory": 6144u64 << 20, "disk": 40u64 << 30 }));
+        for bad in [json!({}), json!({ "cores": 0, "memoryMib": 6144, "diskGib": 40 }), json!({ "cores": 2, "memoryMib": u64::MAX, "diskGib": 40 }), json!({ "cores": 2, "memoryMib": 6144, "diskGib": u64::MAX })] {
+            assert!(resize_ask("x", &bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn asks_are_what_the_box_takes() {
         use commonty_accounts_guests::access::Action as A;

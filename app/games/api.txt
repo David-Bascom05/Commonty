@@ -52,6 +52,7 @@ crate::games: pub fn live() -> &'static Games
 crate::games: pub fn new_name(g: &Game, taken: &BTreeSet<String>) -> String
 crate::games: pub fn players_from(f: &commonty_network::records::Facts, thing: &str) -> Vec<(String, String, bool)>
 crate::games: pub fn port(g: &Game, settings: &Value) -> u16
+crate::games: pub fn resize_ask(id: &str, a: &Value) -> Result<Value, String>
 crate::games: pub fn seal_before(dir: &std::path::Path, key: &Sealer) -> Result<(), String>
 crate::games: pub fn settings_ask(game: &str, a: &Value) -> Result<Value, String>
 crate::games: pub fn state(c: Option<&Value>, heard: Option<&Heard>, joining: bool) -> Value
@@ -76,6 +77,7 @@ crate::games: pub trait Source: Send + Sync :: fn keep(&self, bytes: &[u8])
 crate::games: pub trait Source: Send + Sync :: fn kept(&self) -> Result<Option<Vec<u8>>, String>
 crate::games: pub trait Source: Send + Sync :: fn later(&self, f: Box<dyn FnOnce() + Send>)
 crate::games: pub trait Source: Send + Sync :: fn me(&self) -> Result<(String, [u8; 32]), String>
+crate::games: pub trait Source: Send + Sync :: fn members(&self) -> BTreeMap<String, String>
 crate::games: pub trait Source: Send + Sync :: fn mods_get(&self, url: &str) -> Result<Vec<u8>, String>
 crate::games: pub trait Source: Send + Sync :: fn names(&self) -> BTreeMap<String, String>
 crate::games: pub trait Source: Send + Sync :: fn now(&self) -> u64
