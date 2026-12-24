@@ -468,12 +468,18 @@ fn opened(device: &Device) -> Result<Opened, String> {
 /// The history: what the player plays now is seen, and a listen that ended is a line of it
 fn note_listening(device: &Device, o: &Opened, s: &commonty_music_play::Status) {
     let playing = s.track.as_ref().filter(|t| t.space == ME).map(|t| t.id.as_str());
-    let ended = o.heard.lock().unwrap_or_else(|e| e.into_inner()).see(playing, s.position_ms);
-    let Some((track, secs)) = ended else { return };
+    let (ended, counted) = {
+        let mut h = o.heard.lock().unwrap_or_else(|e| e.into_inner());
+        let ended = h.see(playing, s.position_ms);
+        let len_s = (s.length_ms.unwrap_or(0) / 1000) as u32;
+        (ended, h.counted(|secs| commonty_music_core::history::counts(len_s, secs)))
+    };
     let store = Store(device);
     let id = hex::encode(&blake3::hash(device.dir.to_string_lossy().as_bytes()).as_bytes()[..8]);
     // a play too short, a track no longer here or history paused is no line: nothing to say
-    let _ = o.lib.write().unwrap_or_else(|e| e.into_inner()).played(&Mine(&store), &id, &track, now() as i64, secs);
+    for (track, secs) in ended.into_iter().chain(counted) {
+        let _ = o.lib.write().unwrap_or_else(|e| e.into_inner()).played(&Mine(&store), &id, &track, now() as i64, secs);
+    }
 }
 
 /// The downloads' size when the person has set none: what a phone can spare
