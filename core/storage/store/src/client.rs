@@ -2354,7 +2354,7 @@ impl Client {
             for st in [&b.stripe, &b.old].into_iter().flatten() {
                 let mut st = self.freshest_stripe(st);
                 st.sign(self.device.as_ref());
-                if self.put_stripe_records(&st).is_ok() {
+                if upload::put_stripe_records_each(&self.stores, &st) {
                     n += 1;
                 }
                 fresh.push(st);

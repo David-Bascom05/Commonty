@@ -143,6 +143,13 @@ pub(super) fn put_stripe_records(stores: &HashMap<u64, Arc<dyn PieceStore>>, st:
     Ok(())
 }
 
+// The same past a box that does not take it; whether all did
+pub(super) fn put_stripe_records_each(stores: &HashMap<u64, Arc<dyn PieceStore>>, st: &Stripe) -> bool {
+    let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
+    let (name, bytes) = (stripe_name(&st.bundle, st.k, st.m), st.encode());
+    places.iter().filter_map(|p| stores.get(p)).fold(true, |all, s| s.put(&name, &bytes).is_ok() && all)
+}
+
 // The owner's record of where each piece is kept, signed, on every listed
 // box that does not have this list already; whether any took it
 pub(super) fn put_keep(stores: &HashMap<u64, Arc<dyn PieceStore>>, device: &dyn DeviceKey, signers: &Signers,
