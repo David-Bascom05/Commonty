@@ -76,6 +76,8 @@ FILES = {
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
     "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
     "app/web/kit/strength.test.mjs": ("tests/default.nix", "${../app/web/kit/strength.test.mjs}"),
+    "app/web/kit/sidenav.test.mjs": ("tests/default.nix", "${../app/web/kit/sidenav.test.mjs}"),
+    "app/web/screens/passwords/views.test.mjs": ("tests/default.nix", "${../app/web/screens/passwords/views.test.mjs}"),
     "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
     "app/web/monty/place.test.mjs": ("tests/default.nix", "${../app/web/monty/place.test.mjs}"),
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
