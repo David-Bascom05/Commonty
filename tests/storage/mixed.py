@@ -372,6 +372,10 @@ for name, m in named.items():
     m.wait_for_unit("test-tpm-key.service")
     m.wait_for_unit("test-pool.service")
     tpm[name] = m.succeed("cat /var/lib/commonty/box-key.spki").strip()
+# one time for all: fast clocks make seconds between their starts half a minute,
+# which the Worker refuses a box for
+for m in [*named.values(), laptop]:
+    m.succeed(f"date -s @{machines_time()}")
 worker_boxes = json.dumps({n: {"tpm": t} for n, t in tpm.items()})
 cloud.succeed(f"echo BOXES='{worker_boxes}' > /run/storage-worker.env")
 run_worker("old")
