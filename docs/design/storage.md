@@ -193,6 +193,11 @@ independent expiry evidence.
   replaced). The device then puts what it holds under a new bundle name, keeps
   its copy until that is on the boxes, and deletes nothing. It does the same
   when another device's record of an unsent bundle does not hold all of its own.
+- A closed bundle gets a new name before it is sent, its file a second one: a
+  copy where the file system has no links. With no links and no room for one
+  copy it is sent under the name it has. A folder put back from an older copy
+  may then send other content under a name its boxes know: they refuse it, but
+  a box that did not have that name takes it, and the file may not read.
 - The same for a stripe record: one of other content is refused, unless it
   counts, the box's account chain names the held one's signer as removed, and
   the box holds no piece only the held one names. A signer the chain never named may be a device the box has not heard of yet, so
