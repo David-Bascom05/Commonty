@@ -173,20 +173,19 @@ fn sync_steps(held: Documents, client: &mut Client) -> Result<(), String> {
         done
     };
     step(&mut |o| o.pages.push(&mut Boxes { client: &mut *client, dir: &o.dir, seal: o.seal }).map(|_| ()))?;
-    // what could not be read is asked for at the next sync, not again in this one
-    let mut failed = std::collections::BTreeSet::new();
+    // each object is asked for once in a sync, so it ends whatever became of
+    // them: one not read, or refused for want of another, is the next sync's
+    let mut asked = std::collections::BTreeSet::new();
     loop {
         let mut names = Vec::new();
         step(&mut |o| { names = o.pages.unread(&Boxes { client: &mut *client, dir: &o.dir, seal: o.seal }); Ok(()) })?;
-        names.retain(|n| !failed.contains(n));
+        names.retain(|n| !asked.contains(n));
         let (mut got, mut bytes, more) = (std::collections::BTreeMap::new(), 0, !names.is_empty());
         for name in names {
             if bytes > READ_MOST { break; }
             let read = client.get(&name).map_err(|e| e.to_string());
-            match &read {
-                Ok(b) => bytes += b.len(),
-                Err(_) => { failed.insert(name.clone()); }
-            }
+            bytes += read.as_ref().map_or(0, Vec::len);
+            asked.insert(name.clone());
             got.insert(name, read);
         }
         step(&mut |o| {
@@ -398,5 +397,42 @@ mod tests {
             assert_eq!(r["blocks"][0]["text"], "x".repeat(typed.get()), "{r}");
             assert!(r.to_string().contains("From the phone"), "{r}");
         }
+    }
+
+    // an object that is never taken, asked about anew by every change of the
+    // page list, and one is changed before every step: the sync still ends,
+    // with the page beside it taken in
+    #[test]
+    fn an_object_that_stays_unread_ends_no_sync_late() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        let (app_a, app_b) = (tmp.path().join("laptop-app"), tmp.path().join("phone-app"));
+        let mut oa = Some(open_with(app_a.join("pages"), &mut a));
+        let add = |o: &mut Open, title: &str| {
+            let page = id(&o.pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
+            o.pages.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": title }] })).unwrap();
+            o.pages.after_edit(&mut Disk { dir: &o.dir, seal: o.seal, device: o.device }, 1_000).unwrap();
+            page
+        };
+        let here = add(oa.as_mut().unwrap(), "Here");
+        let mut ob = Some(open_with(app_b.join("pages"), &mut b));
+        let there = add(ob.as_mut().unwrap(), "From the phone");
+        sync_open(&mut ob, &app_b, &mut b);
+        b.put(&format!(".commonty/pages/{there}/u/{}/{:016}", "ab".repeat(32), 1), b"not a page").unwrap();
+        b.sync().unwrap();
+        a.sync().unwrap();
+        let (state, steps) = (std::cell::RefCell::new(&mut oa), std::cell::Cell::new(0));
+        super::sync_open(&|f| {
+            let mut s = state.borrow_mut();
+            steps.set(steps.get() + 1);
+            assert!(steps.get() < 30, "the sync goes on and on");
+            let o = s.as_mut().unwrap();
+            o.pages.handle(&json!({ "do": "edit", "page": here, "edits": [{ "do": "set_title", "title": format!("Here {}", steps.get()) }] })).unwrap();
+            f(&mut s);
+        }, &app_a, &mut a);
+        let o = oa.as_mut().unwrap();
+        assert!(o.pages.refused() > 0);
+        let tree = o.pages.handle(&json!({ "do": "open" })).unwrap()["tree"].to_string();
+        assert!(tree.contains("From the phone"), "{tree}");
     }
 }
