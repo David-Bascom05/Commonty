@@ -265,6 +265,7 @@ crate::device: impl Device :: pub fn storage_dir(&self) -> PathBuf
 crate::device: impl Device :: pub fn sync_if_due(&self, network: Option<String>) -> bool
 crate::device: impl Device :: pub fn sync_now(&self) -> Option<Result<(), String>>
 crate::device: impl Device :: pub fn sync_on_signal(&self, p: &crate::feed::Pending, taken: &dyn Fn()) -> bool
+crate::device: impl Device :: pub fn tell_page(&self, app: &'static str)
 crate::device: impl Device :: pub fn things(&self) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn tick(&self) -> bool
 crate::device: impl Device :: pub fn try_now(&self) -> (bool, bool)
@@ -313,6 +314,7 @@ crate::device: pub struct Parts :: pub locking: std::sync::atomic::AtomicUsize
 crate::device: pub struct Parts :: pub net: Net
 crate::device: pub struct Parts :: pub offering: Mutex<Option<crate::account::Offering>>
 crate::device: pub struct Parts :: pub online: crate::online::Online
+crate::device: pub struct Parts :: pub page: std::sync::OnceLock<Page>
 crate::device: pub struct Parts :: pub passkey: Option<Box<dyn Authenticator>>
 crate::device: pub struct Parts :: pub passkey_ok: std::sync::OnceLock<bool>
 crate::device: pub struct Parts :: pub pending: Mutex<Pending>
@@ -325,6 +327,7 @@ crate::device: pub struct Parts :: pub set_up_seen: std::sync::atomic::AtomicBoo
 crate::device: pub struct Parts :: pub store: Box<dyn KeyStore>
 crate::device: pub struct Parts :: pub users: Mutex<Option<Arc<Users>>>
 crate::device: pub struct Parts :: pub views: crate::reads::Views
+crate::device: pub type Page = Box<dyn Fn(&[&'static str]) + Send + Sync>
 crate::device: pub type Replacing = (Keys, Keys, u64, Vec<u8>)
 crate::devkey: impl DeviceKey for HeldKey
 crate::devkey: impl HeldKey
@@ -573,6 +576,7 @@ crate::reads: pub const SAVE_FILE_MAX: usize
 crate::reads: pub const WRITE_WAIT: Duration
 crate::reads: pub fn apps_of(name: &str) -> impl Iterator<Item = &'static str> + use<>
 crate::reads: pub fn deferrable(name: &str) -> bool
+crate::reads: pub fn screens_of(name: &str) -> impl Iterator<Item = &'static str> + use<>
 crate::reads: pub fn services_of(name: &str) -> Vec<&'static str>
 crate::reads: pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String>
 crate::saves: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Stamp
@@ -701,10 +705,16 @@ crate::sitting: impl Device :: pub fn this_sitting(&self) -> Option<Sitting>
 crate::sitting: impl Memory
 crate::sitting: impl Sitting
 crate::sitting: impl Sitting :: pub fn device(&self) -> &Device
+crate::sitting: impl Sitting :: pub fn kept<T: OfSitting, V: Clone>(&self, slot: impl Fn(&mut T) -> &mut Kept<V>, read: impl FnOnce() -> Result<V, String>) -> Result<V, String>
 crate::sitting: impl Sitting :: pub fn memory<T: OfSitting, R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R>
 crate::sitting: impl Sitting :: pub fn now(&self) -> bool
 crate::sitting: impl Sitting :: pub fn stands(&self) -> Option<u64>
 crate::sitting: impl<T: OfSitting> Kind for Held<T>
+crate::sitting: impl<V> Default for Kept<V>
+crate::sitting: impl<V> Kept<V>
+crate::sitting: impl<V> Kept<V> :: pub fn clear(&mut self)
+crate::sitting: impl<V> Kept<V> :: pub fn get(&self) -> Option<&V>
+crate::sitting: pub struct Kept<V>
 crate::sitting: pub trait OfSitting: Default + Send + 'static
 crate::sitting: pub trait OfSitting: Default + Send + 'static :: const APP: &'static str
 crate::sitting: pub use commonty_held::Held
@@ -729,6 +739,7 @@ crate::testing: pub fn first_invite(u: &commonty_accounts::Users, admin: &Path, 
 crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
+crate::testing: pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8])
 crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String>
 crate::testing: pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration)
 crate::testing: pub struct Plugged(pub Arc<Fake>)

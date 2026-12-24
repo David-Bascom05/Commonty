@@ -467,6 +467,8 @@ pub fn run() {
             // the live change feed: a signal syncs what changed at once and
             // tells the window (feed.rs); nothing runs while nothing changes
             let handle = app.handle().clone();
+            let page = handle.clone();
+            let _ = handle.state::<Device>().page.set(Box::new(move |apps| tell::changed(&page, apps)));
             std::thread::spawn(move || loop {
                 let device = handle.state::<Device>();
                 let p = device.feed.wait(Duration::from_secs(3600));
