@@ -140,3 +140,49 @@ fn a_decoded_file_becomes_a_transcript_without_the_microphone() {
     assert_eq!(t.language.as_deref(), Some("en"));
     assert!(r.recording().is_none(), "nothing was opened");
 }
+
+/// A helper that answers from a script, as another of the member's devices would.
+struct Helped(std::sync::Mutex<usize>);
+
+impl commonty_ai_runtime::backend::Backend for Helped {
+    fn describe(&self) -> commonty_ai_runtime::backend::Described {
+        commonty_ai_runtime::backend::Described { engine: "h".into(), version: String::new(), model: None, slots: 1, context: 0 }
+    }
+    fn load(&self, _: &commonty_ai_runtime::backend::LoadSpec, _: &std::path::Path, _: Option<&std::path::Path>) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+    fn unload(&self) {}
+    fn run(&self, job: &commonty_ai_runtime::backend::Job, out: &mut dyn FnMut(commonty_ai_runtime::backend::Event) -> commonty_ai_runtime::backend::Flow) -> Result<commonty_ai_runtime::backend::Done, commonty_ai_runtime::backend::Error> {
+        use commonty_ai_runtime::backend::*;
+        let Job::Transcribe { pcm, .. } = job else { return Err(Error::Unsupported("chat")) };
+        assert!(!pcm.is_empty());
+        *self.0.lock().unwrap() += 1;
+        out(Event::Segment { start: 0.0, end: 1.0, text: "said on the helper".into(), lang: Some("en".into()) });
+        Ok(Done { usage: Default::default(), finish: Finish::Stop })
+    }
+    fn clear(&self, _: u32) -> Result<(), commonty_ai_runtime::backend::Error> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_device_with_no_speech_model_has_its_dictation_recognised_by_a_helper_and_a_meeting_is_not() {
+    let closed = Arc::new(AtomicBool::new(false));
+    // no engines here and no model in the folder: this device cannot recognise
+    let dir = std::env::temp_dir().join(format!("helped-{}", std::process::id()));
+    let r = Recorder::new(Arc::new(Script { pcm: jfk(), closed: closed.clone() }));
+    let (a, d, v) = (Account { clean_up: false, ..Account::default() }, Device { languages: vec!["en".into()], ..Device::default() }, Vocabulary::default());
+    r.start(Kind::Dictation, None).unwrap();
+    assert!(r.stop(&dir, &ctx(&a, &d, &v)).is_err(), "with no helper there is nothing to recognise it");
+    let helper = Arc::new(Helped(Default::default()));
+    r.use_helper(helper.clone());
+    r.start(Kind::Dictation, None).unwrap();
+    let Finished::Dictation(done) = r.stop(&dir, &ctx(&a, &d, &v)).unwrap() else { panic!("not a dictation") };
+    assert_eq!(done.outcome.text.trim(), "said on the helper");
+    assert_eq!(*helper.0.lock().unwrap(), 1);
+    assert!(closed.load(Ordering::SeqCst), "the microphone was closed before the audio left");
+    // a meeting stays on this device: it is long, and it is the person's notes beside it
+    r.start(Kind::Meeting, None).unwrap();
+    assert!(r.stop(&dir, &ctx(&a, &d, &v)).is_err());
+    assert_eq!(*helper.0.lock().unwrap(), 1, "the helper was not asked for a meeting");
+}

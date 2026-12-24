@@ -915,8 +915,26 @@ Built (first pull request, in progress; the speech and clean-up models are the b
   X11 sessions, Transcribe in the Files viewer, automatic transcription
   after an unlock, and Make subtitles in the Movies player.
 
-Not yet: the hotkey and typing on Windows, macOS and Wayland (the portals),
-the clipboard fallback, the little floating window (a second window: the
-app's audit allows one; David to decide), Android, the app serving and
-asking helpers (the app's transport trusts boxes only), a plugged-in check
-for automatic transcription, GPU runs.
+Second pull request (stacked on the first):
+
+- Wayland: the hotkey from the GlobalShortcuts portal and typing through the
+  RemoteDesktop portal (`core/voice/portal`), tested against a stand-in
+  desktop; a plugged-in check for automatic transcription (`core/voice/power`).
+- Windows and macOS: the hotkey and typing (`core/voice/typewin`,
+  `core/voice/typemac`), the clipboard fallback for text an app drops
+  (concealed, restored afterwards), and every character on X11 typed by a key
+  lent for a moment. Windows is checked to compile for `x86_64-pc-windows-gnu`
+  and macOS by a stub build for `aarch64-apple-darwin`; neither is run here.
+- Helpers: the app's transport trusts the account's own other devices, and
+  only on `commonty/ai/1` (`app/device/src/own.rs`). The list is the account's
+  checked log, replaced whole at each check and dropped at a lock; the
+  helper asks it again at every request, so a removed device is refused on a
+  connection it already holds; a box, another member's device or a stranger is
+  closed before a frame is read; the one switch in Settings and "never on a
+  phone" are asked at each request too; the audio is zeroed after the answer
+  and nothing is written. A dictation on a device with no speech model is
+  recognised by one of the member's own devices, and typed as heard.
+
+Not yet: the little floating window (a second window: the app's audit allows
+one; David to decide), Android, the helper record that lets a device ask the
+right computer first (today it asks its own devices in turn), GPU runs.

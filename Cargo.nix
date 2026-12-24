@@ -6372,12 +6372,20 @@ rec {
             packageId = "commonty-app-device";
           }
           {
+            name = "commonty-transport";
+            packageId = "commonty-transport";
+          }
+          {
             name = "commonty-voice";
             packageId = "commonty-voice";
           }
           {
             name = "commonty-voice-mic";
             packageId = "commonty-voice-mic";
+          }
+          {
+            name = "commonty-voice-net";
+            packageId = "commonty-voice-net";
           }
           {
             name = "commonty-voice-portal";
@@ -6410,6 +6418,11 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt" ];
           }
         ];
 

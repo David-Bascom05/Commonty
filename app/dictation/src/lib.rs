@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod helper;
 mod host;
 mod mic;
 #[cfg(target_os = "macos")]
@@ -158,7 +159,17 @@ fn sitting(device: &Device) -> Result<Sitting, String> {
 fn recorder(device: &Device) -> Result<Arc<Recorder>, String> {
     let s = sitting(device)?;
     let d = device.clone();
-    s.memory(|l: &mut Live| l.recorder.get_or_insert_with(|| Arc::new(Recorder::new(Arc::new(mic::Microphone::new(d))))).clone()).ok_or_else(|| "locked".to_string())
+    s.memory(|l: &mut Live| {
+        l.recorder
+            .get_or_insert_with(|| {
+                let r = Recorder::new(Arc::new(mic::Microphone::new(d.clone())));
+                // another of the member's devices recognises a dictation this one cannot (no speech model here)
+                r.use_helper(Arc::new(helper::Remote { device: d }));
+                Arc::new(r)
+            })
+            .clone()
+    })
+    .ok_or_else(|| "locked".to_string())
 }
 
 fn model_state(device: &Device) -> Result<Value, String> {
@@ -316,6 +327,7 @@ impl hooks::Service for Dictation {
     fn forget(&self, _: &Device, _ended: u64) {}
 
     fn after_unlock(&self, device: &Device) {
+        helper::unlocked(device);
         let decode = self.decode;
         device.behind(APP, move |sitting| auto_pass(sitting, decode));
         #[cfg(all(target_os = "linux", not(target_os = "android")))]
@@ -333,6 +345,7 @@ impl hooks::Service for Dictation {
 /// Dictation, told what the device does (commonty_app_device::hooks). `decode` is
 /// Movies' sound decoder, which the window hands over.
 pub fn register(decode: Decode) {
+    helper::register_protocol();
     hooks::register(APP, Box::leak(Box::new(Dictation { decode })));
 }
 

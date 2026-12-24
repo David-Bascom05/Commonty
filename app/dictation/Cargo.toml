@@ -12,6 +12,9 @@ commonty-ai-runtime = { path = "../../core/ai/runtime" }
 commonty-voice = { path = "../../core/voice" }
 commonty-voice-mic = { path = "../../core/voice/mic" }
 commonty-voice-run = { path = "../../core/voice/run" }
+commonty-voice-net = { path = "../../core/voice/net" }
+commonty-transport = { path = "../../core/transport" }
+tokio = { version = "1", features = ["rt"] }
 hex = "0.4"
 serde_json = "1"
 

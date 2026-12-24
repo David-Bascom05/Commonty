@@ -12,6 +12,7 @@ crate: impl Recorder :: pub fn recording(&self) -> Option<(Kind, f32)>
 crate: impl Recorder :: pub fn start(&self, kind: Kind, microphone: Option<&str>) -> Result<(), String>
 crate: impl Recorder :: pub fn stop(&self, dir: &Path, ctx: &Context) -> Result<Finished, String>
 crate: impl Recorder :: pub fn transcribe(&self, dir: &Path, pcm: &[f32], device: &Device, vocab: &Vocabulary, still: &dyn Fn() -> bool) -> Result<commonty_voice::recording::Transcribed, String>
+crate: impl Recorder :: pub fn use_helper(&self, helper: Arc<dyn Backend>)
 crate: impl Recorder :: pub fn with_engines(source: Arc<dyn Source>, engines: Engines) -> Recorder
 crate: pub const MEETING_SECONDS: usize
 crate: pub enum Finished

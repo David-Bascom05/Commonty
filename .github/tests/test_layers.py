@@ -134,6 +134,8 @@ THREADS = {
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     "core/movies/convert/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
     # the lock itself ends them
+    "app/dictation/src/helper.rs": (1, "the transport's runtime ends it: a request of an own device is served on it, and the lock closes the transport (`stop_transport`)"),
+    "core/voice/net/src/lib.rs": (2, "the transport's runtime ends them: a connection and its recognition run on the transport, and a lock closes it; what was heard is zeroed after each answer"),
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
     # told to stop, and a moment more: to be moved to `behind`

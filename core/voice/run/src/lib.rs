@@ -119,16 +119,24 @@ pub struct Recorder {
     source: Arc<dyn Source>,
     engines: Mutex<Option<Arc<Engines>>>,
     active: Mutex<Option<Active>>,
+    // recognition on another of the member's devices, for a dictation when this one has no speech model
+    helper: Mutex<Option<Arc<dyn Backend>>>,
 }
 
 impl Recorder {
     pub fn new(source: Arc<dyn Source>) -> Recorder {
-        Recorder { source, engines: Mutex::new(None), active: Mutex::new(None) }
+        Recorder { source, engines: Mutex::new(None), active: Mutex::new(None), helper: Mutex::new(None) }
     }
 
     /// Engines already loaded (the tests', or kept from a first run).
     pub fn with_engines(source: Arc<dyn Source>, engines: Engines) -> Recorder {
-        Recorder { source, engines: Mutex::new(Some(Arc::new(engines))), active: Mutex::new(None) }
+        Recorder { source, engines: Mutex::new(Some(Arc::new(engines))), active: Mutex::new(None), helper: Mutex::new(None) }
+    }
+
+    /// A helper that recognises a dictation when this device cannot (its speech model is not here).
+    /// Its text is typed as heard: the clean-up model is on this device or not at all.
+    pub fn use_helper(&self, helper: Arc<dyn Backend>) {
+        *self.helper.lock().unwrap_or_else(|e| e.into_inner()) = Some(helper);
     }
 
     pub fn recording(&self) -> Option<(Kind, f32)> {
@@ -197,7 +205,18 @@ impl Recorder {
     }
 
     fn finish(&self, kind: Kind, pcm: &[f32], dir: &Path, ctx: &Context) -> Result<Finished, String> {
-        let engines = self.engines(dir, kind)?;
+        let engines = match self.engines(dir, kind) {
+            Ok(e) => e,
+            Err(e) => {
+                let helper = self.helper.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                return match (kind, helper) {
+                    (Kind::Dictation, Some(h)) => dictate::dictate(h.as_ref(), None, pcm, ctx.app, ctx.account, ctx.device, ctx.vocab, ctx.device_name, ctx.id, ctx.now)
+                        .map(Finished::Dictation)
+                        .map_err(|e| e.to_string()),
+                    _ => Err(e),
+                };
+            }
+        };
         match kind {
             Kind::Dictation => dictate::dictate(
                 &engines.ears,

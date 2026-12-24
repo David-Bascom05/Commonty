@@ -1641,8 +1641,10 @@ version = "0.1.0"
 dependencies = [
  "commonty-ai-runtime",
  "commonty-app-device",
+ "commonty-transport",
  "commonty-voice",
  "commonty-voice-mic",
+ "commonty-voice-net",
  "commonty-voice-portal",
  "commonty-voice-run",
  "commonty-voice-typemac",
@@ -1650,6 +1652,7 @@ dependencies = [
  "commonty-voice-typex",
  "hex",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

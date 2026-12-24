@@ -14,6 +14,7 @@ use commonty_storage_net::config::place_id;
 use commonty_storage_net::remote::{parse_spec, spec, Nearest, RemoteStore, Route};
 use commonty_storage_net::link::Link;
 use commonty_transport::iroh::{Config as TransportConfig, IrohTransport};
+use crate::own::Own;
 use commonty_transport::{Kind, NodeKey, Peer, Roster};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -218,6 +219,11 @@ pub struct Net {
     pinned: Mutex<Vec<commonty_transport::RelaySpec>>,
     // each box's place and transport address, for the live change feed
     feed_boxes: Mutex<BTreeMap<u64, commonty_transport::NodeAddr>>,
+    // the member's own devices, as the account's checked list names them now: what lets one of them
+    // reach a protocol an app serves for them (own.rs); empty while locked or while no list is known
+    own: Arc<Own>,
+    // the handlers apps set at an unlock for the member's own devices, by ALPN: dropped at the lock (own.rs)
+    protocols: Arc<crate::own::Protocols>,
 }
 
 #[derive(Default)]
@@ -413,12 +419,14 @@ impl Net {
             Err(e) => return eprintln!("transport: no runtime: {e}"),
         };
         let boxes = Roster::new();
-        // the boxes, and the nodes of this device's private networks, which
-        // reach it only on the networks' protocol
+        // the boxes, the member's own devices (on the protocols apps serve for them, never on a box's),
+        // and the nodes of this device's private networks, which reach it only on the networks' protocol
         let net_trust = commonty_network::NetTrust::new();
-        let trust = Arc::new(commonty_network::Either { first: boxes.clone(), net: net_trust.clone() });
+        let known: Arc<dyn commonty_transport::Trust> = Arc::new(crate::own::Both { first: boxes.clone(), second: self.own.clone() });
+        let trust = Arc::new(commonty_network::Either { first: known, net: net_trust.clone() });
         let mut c = TransportConfig::new(*secret, trust);
         c.alpns = vec![commonty_network::ALPN.to_vec()];
+        c.alpns.extend(crate::own::announced());
         c.relays = via.to_vec();
         c.pinned = self.pinned.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let endpoint = match off_runtime(|| rt.block_on(IrohTransport::bind(c))) {
@@ -429,7 +437,7 @@ impl Net {
         link.set(endpoint.clone());
         let router = commonty_network::Router::new(endpoint.clone());
         net_trust.set(&router);
-        rt.spawn(router.clone().serve());
+        rt.spawn(crate::own::serve(endpoint.clone(), router.clone(), self.protocols.clone()));
         let new = Transport { link, boxes, endpoint, rt, shown: Mutex::new(None), via: via.to_vec(), router };
         // held across the whole replace: the old endpoint is always closed,
         // and a lock that came meanwhile closes the new one
@@ -447,10 +455,33 @@ impl Net {
         *self.reached() = (None, BTreeMap::new());
     }
 
+    /// The member's own devices, as the account's checked list names them (own.rs)
+    pub fn own(&self) -> &Arc<Own> {
+        &self.own
+    }
+
+    /// The handlers apps serve with for the member's own devices (own.rs)
+    pub fn protocols(&self) -> &Arc<crate::own::Protocols> {
+        &self.protocols
+    }
+
+    /// An own device as the transport dials it, with the running transport and its runtime
+    pub fn own_dial(&self, key: &Key) -> Option<(commonty_transport::NodeAddr, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)> {
+        if !self.own.has(key) {
+            return None;
+        }
+        let mut a = commonty_transport::NodeAddr::new(NodeKey(*key));
+        a.relays = self.via().unwrap_or_default();
+        let (t, rt) = self.feed_transport()?;
+        Some((a, t, rt))
+    }
+
     /// On lock (`epoch` the lock's after it): the endpoint closed and every
     /// handle to the key let go, and no unlock from before it starts one
     pub fn stop_transport(&self, epoch: u64) {
         self.feed_boxes.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.own.clear();
+        self.protocols.clear();
         let mut state = self.transport.lock().unwrap_or_else(|e| e.into_inner());
         state.epoch = state.epoch.max(epoch);
         if let Some(t) = state.now.take() {

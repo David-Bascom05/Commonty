@@ -19,6 +19,7 @@ crate: pub mod hooks
 crate: pub mod net
 crate: pub mod notify
 crate: pub mod online
+crate: pub mod own
 crate: pub mod ownership
 crate: pub mod plans
 crate: pub mod played
@@ -410,8 +411,11 @@ crate::net: impl Net :: pub fn feed_boxes(&self) -> Vec<commonty_transport::Node
 crate::net: impl Net :: pub fn feed_transport(&self) -> Option<(Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn learn(&self, c: &mut Client, url: Option<&str>, key: Option<&Key>) -> usize
 crate::net: impl Net :: pub fn locate(&self, c: &mut Client)
+crate::net: impl Net :: pub fn own(&self) -> &Arc<Own>
+crate::net: impl Net :: pub fn own_dial(&self, key: &Key) -> Option<(commonty_transport::NodeAddr, Arc<dyn commonty_transport::Transport>, tokio::runtime::Handle)>
 crate::net: impl Net :: pub fn place_service(&self, c: &Client, ask: &commonty_storage_net::copies::Ask, gen: u64, held: &[Key], tokens: &mut dyn FnMut(u32, Option<[u8; 32]>) -> Vec<String>) -> Result<(commonty_storage_net::copies::Placement, usize), String>
 crate::net: impl Net :: pub fn probe(&self) -> usize
+crate::net: impl Net :: pub fn protocols(&self) -> &Arc<crate::own::Protocols>
 crate::net: impl Net :: pub fn reset(&self)
 crate::net: impl Net :: pub fn router(&self) -> Option<(Arc<commonty_network::Router>, tokio::runtime::Handle, usize)>
 crate::net: impl Net :: pub fn start_transport(&self, secret: &[u8; 32], via: &[String], epoch: u64)
@@ -450,6 +454,26 @@ crate::online: pub const MAIL: &str
 crate::online: pub const STORAGE: &str
 crate::online: pub const USERS: &str
 crate::online: pub fn answers(base: &str) -> bool
+crate::own: #[derive(Default)] pub struct Own
+crate::own: #[derive(Default)] pub struct Protocols
+crate::own: impl Own
+crate::own: impl Own :: pub fn clear(&self)
+crate::own: impl Own :: pub fn has(&self, key: &Key) -> bool
+crate::own: impl Own :: pub fn hex(&self) -> Vec<String>
+crate::own: impl Own :: pub fn list(&self) -> Vec<Key>
+crate::own: impl Own :: pub fn set(&self, owner: &Key, keys: Vec<Key>)
+crate::own: impl Protocols
+crate::own: impl Protocols :: pub fn clear(&self)
+crate::own: impl Protocols :: pub fn serve(&self, alpn: &[u8], handler: Handler)
+crate::own: impl Trust for Both
+crate::own: impl Trust for Own
+crate::own: pub async fn serve(t: Arc<dyn Transport>, router: Arc<commonty_network::Router>, protocols: Arc<Protocols>)
+crate::own: pub fn announce(alpn: &[u8])
+crate::own: pub fn announced() -> Vec<Vec<u8>>
+crate::own: pub struct Both
+crate::own: pub struct Both :: pub first: Arc<dyn Trust>
+crate::own: pub struct Both :: pub second: Arc<dyn Trust>
+crate::own: pub type Handler = Arc<dyn Fn(Conn) + Send + Sync>
 crate::ownership: impl Device
 crate::ownership: impl Device :: pub fn ban_account(&self, target: &[u8; 32]) -> Result<(), String>
 crate::ownership: impl Device :: pub fn ownership_open(&self, key: &dyn DeviceKey, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, String>
