@@ -344,6 +344,12 @@ type View = (Option<Head>, bool);
 
 pub const EVERY_BOX: &str = "a public repository with no ordered record is pushed only with every box answering: try again when they do";
 
+/// Whether a change was refused for what this device had not heard yet: a
+/// sync, and the change made again, may do it
+pub fn wants_newer(e: &str) -> bool {
+    [Refused::Unordered, Refused::NotCurrent].into_iter().any(|r| refused(r) == e)
+}
+
 fn refused(r: Refused) -> String {
     match r {
         Refused::Private => "the repository is private now: nothing was published".into(),
@@ -514,9 +520,9 @@ impl Fresh {
     }
 }
 
-// every box in the catalog attached and answering
+// a view just synced, every box in the catalog attached and answering
 pub fn reached_all(c: &dyn Storage) -> bool {
-    !c.boxes().is_empty()
+    c.current() && !c.boxes().is_empty()
         && c.boxes()
             .iter()
             .all(|b| c.store(b.place).is_some_and(|s| s.free().is_ok()))
