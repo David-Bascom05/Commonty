@@ -255,13 +255,22 @@ impl Boxes {
             rt.spawn(commonty_storage_net::noise::serve_with(listener, key.clone(), Arc::new(handle), commonty_storage_net::resource::per_server()));
             boxes.push(Served { key, url, server, disk });
         }
-        Boxes { rt, dir, keys, boxes, net }
+        let mut w = Boxes { rt, dir, keys, boxes, net };
+        // what a process sets up once it sets up on the first walk, and takes
+        // from that walk's chance: one walk is thrown away first
+        walk(&mut w, 0, &steps(0), &holding(0, None));
+        w
     }
 
     // every box empty and just started
     fn fresh(&mut self, seed: u64, holds: &Holds) {
         let _ = std::fs::remove_dir_all(self.dir.path().join(format!("walk{seed}")));
         std::fs::write(self.dir.path().join("walk"), seed.to_string()).unwrap();
+        // an account of this walk's own: nothing kept by content or by account
+        // joins one walk to another
+        let mut master = [7; 32];
+        master[..8].copy_from_slice(&seed.to_le_bytes());
+        self.keys = Keys::from_master(master);
         for (b, x) in self.boxes.iter_mut().enumerate() {
             x.disk = Arc::new(DirStore::create_local(&self.dir.path().join(format!("walk{seed}/box{b}"))).unwrap());
             let server = PieceServer::new(x.disk.clone(), x.key.clone(), &[self.keys.owner()], &[], &[], 1 << 30);
@@ -490,6 +499,8 @@ fn walk_here(w: &mut Boxes, seed: u64, steps: &[(usize, Do)], holds: &Holds) -> 
     };
     let new_at = w.dir.path().join(format!("walk{seed}/new"));
     let mut new = Client::create(&new_at, "new", Keys::from_master(*w.keys.master())).unwrap();
+    // never the wall clock: what a sync does depends on the second it is
+    new.clock = Some(NOW + 1000);
     w.attach(&mut new);
     let synced = new.sync();
     let shown = listed(&new);
