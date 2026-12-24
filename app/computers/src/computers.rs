@@ -397,7 +397,7 @@ impl Connects {
 
 fn connects(d: &Device) -> Result<Connects, String> {
     let now = d.saves("computers").record::<Connects>(&Connects::name(d)?)?;
-    Ok(Connects::of(d, now.as_ref()))
+    Ok(Connects::of(d, now.as_deref()))
 }
 
 fn connected(d: &Device, who: &str, name: &str, at: u64) -> Result<(), String> {
