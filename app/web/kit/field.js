@@ -1,25 +1,41 @@
 import { Kit, el, prop } from "./dom.js";
 
 // a labelled text field; `value` reads and writes its input, so take() can
-// empty a secret one as it reads it
+// empty a secret one as it reads it. `lines`: that many lines to write in;
+// `error`: what is wrong with it, said under it; `disabled`
 class Field extends Kit {
   build() {
     this.classList.toggle("mono-input", Boolean(this.opt("mono", false)));
-    this.input = el("input", {
-      type: this.opt("type", "text"),
+    const lines = Number(this.opt("lines", 0));
+    this.input = el(lines ? "textarea" : "input", {
+      ...(lines ? { rows: lines } : { type: this.opt("type", "text") }),
       placeholder: this.opt("placeholder", ""),
       autocomplete: this.opt("autocomplete", "off"),
       spellcheck: false,
       required: Boolean(this.opt("required", false)),
       readOnly: Boolean(this.opt("readonly", false)),
+      disabled: Boolean(this._disabled),
     });
     if (this.opt("inputmode")) this.input.inputMode = this.opt("inputmode");
     if (this._initial !== undefined) this.input.value = this._initial;
-    this.append(el("label", {}, el("span", { className: "label", text: this.opt("label", "") }), this.input));
+    this.append(el("label", {}, el("span", { className: "label", text: this.opt("label", "") }), this.input, this.wrong = el("span", { className: "wrong", role: "alert", hidden: true })));
+    this.shows();
   }
+  // said without the field being made again: what is typed stays
+  shows() {
+    if (!this.input) return;
+    this.input.disabled = Boolean(this._disabled);
+    this.input.ariaInvalid = this._error ? "true" : null;
+    this.wrong.textContent = this._error ?? "";
+    this.wrong.hidden = !this._error;
+  }
+  get error() { return this._error ?? null; }
+  set error(v) { this._error = v; this.shows(); }
+  get disabled() { return Boolean(this._disabled); }
+  set disabled(v) { this._disabled = v; this.shows(); }
   get value() { return this.input ? this.input.value : (this._initial ?? ""); }
   set value(v) { if (this.input) this.input.value = v; else this._initial = v; }
   focus() { this.input?.focus(); }
 }
-prop(Field, "label", "type", "placeholder", "autocomplete", "mono", "inputmode", "required", "readonly");
+prop(Field, "label", "type", "placeholder", "autocomplete", "mono", "inputmode", "required", "readonly", "lines");
 customElements.define("c-field", Field);
