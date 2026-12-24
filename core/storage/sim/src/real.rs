@@ -1,7 +1,8 @@
 //! The slower mode: a device's own files kept by the real storage client,
 //! with real bytes, chunking and sealing, so the fast mode's mirror of its
-//! commit rules is itself tested. One device: several would need accounts
-//! and boxes, which the storage client keeps on real files.
+//! commit rules is itself tested. Several devices are one account on the same
+//! three boxes in memory: the first made it, the others joined with its
+//! recovery key, and they learn of each other's files only by their own sync.
 //!
 //! A file is its sixteen bytes of identity here, unless whole files are asked
 //! for: ciphers, hashes and chunking over every byte are most of what a run
@@ -30,6 +31,7 @@ pub struct Real {
     saved: BTreeSet<Content>,
     // every byte of each file, not its identity alone
     whole: bool,
+    lone: bool,
     _dir: tempfile::TempDir,
 }
 
@@ -40,15 +42,45 @@ impl Real {
 
     /// With every byte of each file, so chunking and pieces of real sizes run
     pub fn of(whole: bool) -> Real {
+        let mut lone = Account::new(whole).device(1);
+        lone.lone = true;
+        lone
+    }
+}
+
+/// One account and its boxes, which its devices share
+pub struct Account {
+    pub boxes: Vec<Arc<MemStore>>,
+    // the first device's, for the next ones
+    recovery: Option<String>,
+    whole: bool,
+}
+
+impl Account {
+    pub fn new(whole: bool) -> Account {
+        Account { boxes: (0..3).map(|_| Arc::new(MemStore::retaining(1 << 32))).collect(), recovery: None, whole }
+    }
+
+    pub fn device(&mut self, n: u64) -> Real {
         one_thread();
         // the client's files in memory where the system has it: its flushes to
         // a disk were half the run
         let dir = if std::path::Path::new("/dev/shm").is_dir() { tempfile::tempdir_in("/dev/shm") } else { tempfile::tempdir() }.expect("a temporary folder");
-        let (mut client, _) = Client::init(dir.path(), "d1").expect("a new account");
-        for i in 0..3 {
-            client.attach(100 + i, "r", &format!("h{i}"), &format!("b{i}"), Arc::new(MemStore::retaining(1 << 32)));
+        let name = format!("d{n}");
+        let mut client = match &self.recovery {
+            Some(recovery) => Client::recover(dir.path(), &name, recovery).expect("the account's next device"),
+            None => {
+                let (client, recovery) = Client::init(dir.path(), &name).expect("a new account");
+                self.recovery = Some(recovery);
+                client
+            }
+        };
+        for (i, b) in self.boxes.iter().enumerate() {
+            client.attach(100 + i as u64, "r", &format!("h{i}"), &format!("b{i}"), b.clone());
         }
-        Real { client, gen: 0, seen: RefCell::default(), saved: BTreeSet::new(), whole, _dir: dir }
+        // the account and what is in it so far, which a joining device reads
+        client.sync().expect("three boxes in memory answer");
+        Real { client, gen: 0, seen: RefCell::default(), saved: BTreeSet::new(), whole: self.whole, lone: false, _dir: dir }
     }
 }
 
@@ -119,9 +151,11 @@ impl Files for Real {
         self.gen += 1;
         // now and then, everything saved sealed, erasure coded and put on the
         // boxes: an upload costs many times a save and grows with history
-        // (tests/years.rs), and nothing held here waits on one
-        if self.gen % UPLOAD_EVERY == 0 {
-            self.client.flush().expect("three boxes in memory take every upload");
+        // (tests/years.rs), and nothing held here waits on one. With others on
+        // the account, only when the world says: they see what is uploaded
+        if self.lone && self.gen % UPLOAD_EVERY == 0 {
+            // a box off or two is why it may not go now
+            let _ = self.client.flush();
         }
     }
     fn holds(&self, content: Content) -> bool {
@@ -174,5 +208,11 @@ impl Files for Real {
     }
     fn replica(&mut self) -> Option<&mut Replica> {
         None
+    }
+    fn sync(&mut self) {
+        // a box off or two: what could not be sent goes at a later sync
+        let _ = self.client.flush();
+        let _ = self.client.sync();
+        self.gen += 1;
     }
 }

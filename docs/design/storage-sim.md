@@ -314,6 +314,14 @@ allocation. The gate compares 1,000 seeds with the mirror, neither side
 thinning history (`keep_all`: the client here never does), and the seeds on
 which they once parted.
 
+Several devices are one account on the same three boxes in memory: the first
+makes it, the others join with its recovery key, and each learns of the
+others' files by its own sync. Held to the mirror with `together` set, where a
+device tells the boxes of its files only as it syncs, as the client does.
+Three devices for 60 steps agree on 1,500 seeds for each of: refused calls,
+lost answers, crashes, wrong clocks and syncs midway. With boxes harmed they
+differ, because the mirror wipes a box and the real boxes are only off.
+
 ## Harmed boxes
 
 `src/boxes.rs` runs the real client against three directory boxes (two data
@@ -380,8 +388,8 @@ Not done:
 - The speed target of 40 simulated years a second: 7 to 15 on 4 cores. See A
   year of traffic.
 - The fast mode still mirrors the client's commit rules; the real-client mode
-  compares them. See The real client's speed. The client keeps one device
-  here: several, and then dropping the mirror, is what is left of it.
+  compares them. See The real client's speed. Left before the mirror can go:
+  wiped boxes under the real client, and the speed.
 - Slow disks, and who may read what beyond the drive's side.
 - The drive's and Trash's bugs belong to the drive rewrite. The gate asserts
   only what holds with them standing: as each is fixed, its test in `found.rs`

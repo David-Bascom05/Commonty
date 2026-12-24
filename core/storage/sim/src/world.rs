@@ -7,7 +7,10 @@
 use crate::content::Content;
 use commonty_sim::{Fail, Model, Run};
 use crate::remote::{Faulty, Files, Replica, Trouble};
-use crate::real::Real;
+use crate::real::{Account, Real};
+use commonty_storage::boxes::MemStore;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use crate::script::{self, Config, Step, Trouble as T};
 use crate::shared::{Call, SpaceFiles, RECORD, THING};
 use commonty_accounts_core::access::Rung;
@@ -76,6 +79,9 @@ pub struct Storage {
     /// history never thinned: the real client here never thins it, so a
     /// comparison with it must not
     pub keep_all: bool,
+    /// devices tell the boxes of their files only as they sync, when they
+    /// take in the others' too: the client does no other
+    pub together: bool,
 }
 
 impl Model for Storage {
@@ -91,10 +97,20 @@ impl Model for Storage {
             let s = script::generate(seed, &Config { steps: 0, ..self.cfg });
             Shape { devices: s.devices, names: s.names, dirs: s.dirs }
         });
-        let (real, whole, keep_all) = (self.real, self.whole, self.keep_all);
-        let make = |d| -> Box<dyn Files> { if real { Box::new(Real::of(whole)) } else { Box::new(Replica::new(d)) } };
+        let (real, whole, keep_all, together) = (self.real, self.whole, self.keep_all, self.together);
+        let mut account = real.then(|| Account::new(whole));
+        let stores = account.as_ref().map(|a| a.boxes.clone()).unwrap_or_default();
+        let make = |d| -> Box<dyn Files> {
+            match &mut account {
+                Some(a) if shape.devices > 1 => Box::new(a.device(d)),
+                Some(_) => Box::new(Real::of(whole)),
+                None => Box::new(Replica::new(d)),
+            }
+        };
         let mut w = World::new(shape, make, run);
+        w.stores = stores;
         w.keep_all = keep_all;
+        w.together = together;
         let result = w.all(steps);
         let spanned = (w.now - T0) * 1000;
         w.run.spanned(spanned);
@@ -180,6 +196,9 @@ impl Boxed {
 
 struct World<'r> {
     keep_all: bool,
+    together: bool,
+    // the real client's boxes; none where devices merge indexes
+    stores: Vec<Arc<MemStore>>,
     run: &'r mut Run,
     now: u64,
     devices: Vec<Device>,
@@ -235,7 +254,7 @@ impl<'r> World<'r> {
         let devices = (0..shape.devices)
             .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), gone: BTreeMap::new(), gone_dirs: BTreeMap::new(), binned: BTreeMap::new(), delete_them: true, rung: Some(Rung::Write), known_rung: Some(Rung::Write), refused: BTreeSet::new(), coming: BTreeMap::new(), tree_of: None, looked: None, sent: [None; BOXES], taken: [None; BOXES] })
             .collect();
-        let mut w = World { keep_all: false,
+        let mut w = World { keep_all: false, together: false, stores: Vec::new(),
             now: T0,
             devices,
             space: SpaceFiles::default(),
@@ -351,7 +370,14 @@ impl<'r> World<'r> {
     fn publish(&mut self, d: usize, fault: u64) {
         let dev = &mut self.devices[d];
         let gen = dev.own.generation();
-        let Some(replica) = dev.own.replica() else { return };
+        let Some(replica) = dev.own.replica() else {
+            // a box that stopped listening hears again after a while
+            for (b, store) in self.boxes.iter_mut().zip(&self.stores) {
+                b.deaf = b.deaf.saturating_sub(1);
+                store.offline.store(b.deaf > 0, Ordering::SeqCst);
+            }
+            return;
+        };
         let mut last = None;
         for (i, b) in self.boxes.iter_mut().enumerate() {
             if b.deaf > 0 {
@@ -370,13 +396,23 @@ impl<'r> World<'r> {
         }
     }
 
+    // the boxes told away from a sync, which the client never does
+    fn tell_unasked(&mut self, d: usize, fault: u64) {
+        if !self.together && self.stores.is_empty() {
+            self.publish(d, fault);
+        }
+    }
+
     fn sync(&mut self, d: usize) {
         self.run.count("syncs");
         let midway = !self.devices[d].stage.is_empty();
         let from = (self.run.at() + d) % BOXES;
         let dev = &mut self.devices[d];
         let held = (self.boxes[from].gen, self.boxes[from].wipes);
-        if dev.taken[from] != Some(held) {
+        // what the real client's boxes hold is not counted here: it asks
+        if dev.own.replica().is_none() {
+            dev.own.sync();
+        } else if dev.taken[from] != Some(held) {
             dev.taken[from] = Some(held);
             if let Some(replica) = dev.own.replica() {
                 replica.take_in(&self.boxes[from].index);
@@ -792,7 +828,10 @@ impl<'r> World<'r> {
             }
             Step::Box { which, what } => {
                 let b = &mut self.boxes[which as usize % BOXES];
-                if what == 0 {
+                if let Some(store) = self.stores.get(which as usize % BOXES) {
+                    b.deaf = what as u32 * 2 + 2;
+                    store.offline.store(true, Ordering::SeqCst);
+                } else if what == 0 {
                     b.index = Rc::default();
                     b.wipes += 1;
                     self.run.count("box_wipes");
@@ -950,7 +989,7 @@ impl<'r> World<'r> {
         }
         // the boxes are told now and then, as a device's flushes go
         if self.run.at() % 4 == 0 {
-            self.publish(d, self.run.at() as u64);
+            self.tell_unasked(d, self.run.at() as u64);
         }
         let allowed = self.devices[d].rung == Some(Rung::Write) && self.devices[d].known_rung == Some(Rung::Write);
         if !allowed {
@@ -1088,7 +1127,7 @@ impl<'r> World<'r> {
                 }
             }
         }
-        self.publish(d, self.run.at() as u64);
+        self.tell_unasked(d, self.run.at() as u64);
         self.read(d);
         Ok(())
     }
@@ -1138,6 +1177,9 @@ impl<'r> World<'r> {
         for b in &mut self.boxes {
             b.deaf = 0;
         }
+        for store in &self.stores {
+            store.offline.store(false, Ordering::SeqCst);
+        }
         self.run.say(|| "the faults stop".into());
         for d in 0..self.devices.len() {
             self.devices[d].trouble = Trouble::None;
@@ -1161,7 +1203,7 @@ impl<'r> World<'r> {
         }
         for _ in 0..2 {
             for d in 0..self.devices.len() {
-                self.publish(d, 1);
+                self.tell_unasked(d, 1);
             }
             for d in 0..self.devices.len() {
                 self.sync(d);

@@ -78,6 +78,28 @@ fn the_real_client_does_as_the_index_does() {
     }
 }
 
+#[test]
+fn several_real_clients_do_as_their_indexes_do() {
+    // one account on three boxes against indexes merged as they would be.
+    // Boxes are never harmed: the mirror wipes them, the real ones are not
+    let faults = Faults { boxes: false, ..Faults::ALL };
+    let cfg = Config { devices: 3, steps: 60, faults, ..Default::default() };
+    let fast = Storage { keep_all: true, together: true, ..of(cfg) };
+    let real = Storage { real: true, ..fast };
+    let end = |m: &Storage, seed| {
+        let o = run_seed(m, seed, true);
+        let files = o.story.iter().find_map(|l| l.strip_prefix("at the end: ")).map(|l| l.split(", ").count());
+        (o.kind(), files)
+    };
+    // seeds on which the two once ended differently
+    const PARTED: [u64; 6] = [29, 57, 206, 288, 538, 1312];
+    for range in gate_seeds(100).into_iter().chain(PARTED.map(|seed| seed..seed + 1)) {
+        for seed in range {
+            assert_eq!(end(&fast, seed), end(&real, seed), "SIM_SEED={seed}");
+        }
+    }
+}
+
 // Trash and restore, and folders of hundreds of files
 #[test]
 fn trash_restores_what_it_offers_and_holds_what_was_deleted() {

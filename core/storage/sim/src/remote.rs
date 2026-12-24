@@ -272,6 +272,9 @@ pub trait Files {
     fn generation(&self) -> u64;
     /// The index, where devices can sync through the boxes
     fn replica(&mut self) -> Option<&mut Replica>;
+    /// Where there is no index to merge: what this device holds to the
+    /// boxes, and theirs from them, as it does it itself
+    fn sync(&mut self) {}
 }
 
 impl Files for Replica {
