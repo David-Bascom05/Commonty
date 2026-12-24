@@ -46,6 +46,11 @@ def told():
         print(n, "pieces unheard of:", m.execute("find / -xdev -name repair-quiet.json -exec cat {} +")[1])
     asks = json.loads(cloud.execute("curl -sf http://127.0.0.1:8787/test/asks")[1] or "[]")
     now = float(cloud.succeed("date +%s.%N"))
+    # a box refused a lease is refused for one of these
+    for lease, e in leases().items():
+        if e.get("until", 0) > now:
+            holder = by_key.get(e["holder"], e["holder"][:12])
+            print(f"lease {lease[-16:]} held by {holder} for {e['until'] - now:.0f} s more, claimed for place {e.get('claimed')}")
     for n, b in boxes.items():
         for other, o in boxes.items():
             its = [a for a in asks if a["by"] == b["ip"] and a["to"] == o["key"]]

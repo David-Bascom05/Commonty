@@ -201,6 +201,19 @@ test('one lease per piece, a receipt only for the holder, signed as the Rust arb
   assert.equal([...env.STORAGE.get('fleet').kept.keys()].filter((k) => !k.startsWith('hw:') && !k.startsWith('bind:')).length, 1, 'one lease kept, nothing else written');
 });
 
+test('a holder gives its claim back, and no one else does', async () => {
+  const { call, env } = await service();
+  serving(env);
+  const lease = leaseN(3);
+  assert.deepEqual(await call(boxA, 'claim', { lease, target: placeB, seen_gen: 0 }), [200, { granted: true }]);
+  assert.deepEqual(await call(boxB, 'release', { lease }), [200, { released: false }]);
+  assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: false }]);
+  assert.deepEqual(await call(boxA, 'release', { lease }), [200, { released: true }]);
+  assert.deepEqual(await call(boxA, 'commit', { lease }), [200, { committed: false }]);
+  assert.deepEqual(await call(boxB, 'claim', { lease, target: placeA, seen_gen: 0 }), [200, { granted: true }]);
+  assert.equal((await call(boxB, 'release', { lease: 'nope' }))[0], 400);
+});
+
 test('a lease never names the claimant itself, and runs out', async () => {
   const { call, env } = await service();
   serving(env);
