@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static ON: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
+// whether a login was saved: a device's first use holds nothing
+static HAS: AtomicBool = AtomicBool::new(false);
 
 /// Whether Passwords is turned on in the walk's world (the setting Home's tile follows)
 pub fn on() -> bool {
@@ -27,6 +29,7 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             ON.store(on, Ordering::SeqCst);
             if !on {
                 OPEN.store(false, Ordering::SeqCst);
+                HAS.store(false, Ordering::SeqCst);
             }
             Ok(view())
         }
@@ -47,6 +50,14 @@ pub fn passwords(action: &Value) -> Result<Value, String> {
             OPEN.store(true, Ordering::SeqCst);
             Ok(view())
         }
+        // a login saved: Bank, with a one-time code key, as the walk's one item
+        "save" if OPEN.load(Ordering::SeqCst) => {
+            HAS.store(true, Ordering::SeqCst);
+            Ok(json!({ "id": "11111111-1111-4111-8111-111111111111" }))
+        }
+        "emergency" => Ok(json!({ "available": false })),
+        "sends" => Ok(json!({ "available": false, "sends": [] })),
+        "items" if OPEN.load(Ordering::SeqCst) && !HAS.load(Ordering::SeqCst) => Ok(json!({ "items": [], "folders": [], "shared": [], "revision": 1 })),
         "items" if OPEN.load(Ordering::SeqCst) => Ok(json!({
             "items": [{ "id": "11111111-1111-4111-8111-111111111111", "type": 1, "name": "Bank", "editable": true, "favorite": false, "folderId": null,
                 "notes": null, "revisionDate": "2026-12-22T10:00:00.000Z", "deletedDate": null,
