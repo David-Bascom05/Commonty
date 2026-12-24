@@ -173,10 +173,13 @@ impl Device {
                     }
                     // nothing stored yet: a box that refused this account
                     // takes it from a sync, which the clock's sync loop may
-                    // not run for minutes (never behind the window)
-                    if unstored.is_some_and(|at| at.elapsed() < NEW_FOR) {
+                    // not run for minutes (never behind the window). So too
+                    // while the unlock's sync, before which nothing goes up,
+                    // has not reached a box
+                    let held = self.with_client_mut_bg(|c| Ok(c.take_in_first)).unwrap_or(false);
+                    if held || unstored.is_some_and(|at| at.elapsed() < NEW_FOR) {
                         if let Some(Err(e)) = commonty_storage_net::relay_budget::background(|| self.sync_steps()) {
-                            eprintln!("sync for a new account: {e}");
+                            eprintln!("sync before a send: {e}");
                         }
                     }
                 }

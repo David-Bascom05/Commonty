@@ -249,6 +249,25 @@ fn a_new_name_for_a_bundle_is_the_new_clients_to_give() {
     assert_eq!(Client::open(&dir).unwrap().get("sent").unwrap(), b"sent");
 }
 
+// A box in a folder that does not open while the device's files are opened is
+// tried again at the next sync, not at the next opening
+#[test]
+fn a_box_folder_that_did_not_open_is_tried_again_at_a_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (dir, is, away) = (tmp.path().join("device"), tmp.path().join("box/commonty-box"), tmp.path().join("away"));
+    let mut c = Client::init(&dir, "laptop").unwrap().0;
+    c.add_box(&tmp.path().join("box"), "r", "h", "box").unwrap();
+    c.put("sent", b"sent").unwrap();
+    c.save().unwrap();
+    drop(c);
+    std::fs::rename(&is, &away).unwrap();
+    let mut c = Client::open(&dir).unwrap();
+    assert!(!c.sync().is_ok_and(|r| r.published > 0));
+    std::fs::rename(&away, &is).unwrap();
+    c.sync().unwrap();
+    assert_eq!(c.waiting_uploads(), 0);
+}
+
 // Only an opening takes the turn: a copy to read from, and a save beside a
 // locked client, leave it with the client
 #[test]
