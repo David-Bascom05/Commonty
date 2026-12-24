@@ -27,11 +27,20 @@ fn display_number() -> u32 {
 /// A server and an xev window at 0,0; returns the display name and the xev's lines.
 fn rig() -> (String, Kill, Kill, mpsc::Receiver<String>) {
     let name = format!(":{}", display_number());
-    let server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
-    for _ in 0..100 {
+    let mut server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    // `-noreset`: by default the server resets itself when its last client goes (the probe below is one),
+    // and a client that comes in that moment is refused: a test that opened its display at once failed 1 in 60
+    // a server takes seconds to start when other tests start theirs, and more on a busy builder:
+    // wait for it as long as it is alive, and say so when it died
+    let end = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
         if Typer::open(Some(&name)).is_ok() {
             break;
         }
+        if let Ok(Some(status)) = server.0.try_wait() {
+            panic!("Xvfb {name} ended at once: {status}");
+        }
+        assert!(std::time::Instant::now() < end, "Xvfb {name} did not open in two minutes");
         std::thread::sleep(Duration::from_millis(50));
     }
     let mut xev = Command::new("stdbuf").args(["-oL", "xev", "-display", &name, "-geometry", "300x300+0+0", "-event", "keyboard", "-event", "mouse"]).env("LC_ALL", "C.UTF-8").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("xev on the path");
@@ -104,7 +113,7 @@ fn ascii_text_and_a_return_arrive_in_the_window_under_the_pointer() {
 fn the_app_with_the_keyboard_is_named_by_its_class_and_never_by_its_title() {
     // xeyes sets a class (xev sets none): "XEyes", under a pointer that is not focused anywhere
     let name = format!(":{}", display_number());
-    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
     let mut t = None;
     for _ in 0..100 {
         if let Ok(x) = Typer::open(Some(&name)) {
@@ -172,7 +181,7 @@ fn no_display_is_told_so() {
 fn the_chord_is_grabbed_press_and_release_come_and_other_keys_do_not() {
     use commonty_voice_typex::hotkey::{Edge, Error as HkError, Hotkey};
     let name = format!(":{}", display_number());
-    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
     let mut typer = None;
     for _ in 0..100 {
         if let Ok(t) = Typer::open(Some(&name)) {
