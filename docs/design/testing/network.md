@@ -129,17 +129,23 @@ queue; the whole network must stay under two minutes there.
    when it closes, as QUIC does (`transport/tests/contract.rs`). About 8 s
    every run. Still to add: followers reconnecting, each with every change or
    a `gap`.
-4. **Old beside new, in bytes**: frames and records as each release wrote
-   them, kept as files and decoded by this tree, and ours by the released
-   decoder. `network-mixed-feed` does one pair in VMs; this is every message
-   in milliseconds. Small.
-5. **The relay's stand-in held to the Worker**: one set of cases run against
-   `worker.js` and against `workers/storage/local.mjs`, a socket closing
-   mid-request among them. Small.
-6. **Junk at the decoders** (`wire.rs`, `Rec`, DNS, packets), with proptest,
-   which we have. Cheap; finds panics, none of which we have seen.
-7. **Count a quiet fleet**: boxes and a follower left alone for a simulated
-   day, frames counted, a budget on the number. After (3).
+4. **Old beside new, in bytes** (built: `feed/tests/releases.rs`,
+   `network/tests/releases.rs`): frames and records as v0.46 wrote them, kept
+   in `releases/`, read by this tree and written back byte for byte, and the
+   records taken by a keeper. `network-mixed-feed` does one pair in VMs; this
+   is every message kind in milliseconds. Add a file at each release. Not yet:
+   the other direction for kinds newer than the release.
+5. **The relay's stand-in held to the Worker**: dropped. `local.mjs` runs
+   `worker.js` itself and fakes only the platform, and `socket.test.mjs`
+   already closes a box's socket under it. Checking the fake platform against
+   Cloudflare's needs `workerd`.
+6. **Junk at the decoders** (built: `network/tests/junk.rs`): feed frames,
+   records and a keeper given them, DNS questions, packets, written addresses;
+   2,000 cases each, random and near-valid bytes, 0.1 s. No panic found.
+7. **A quiet fleet** (built: `converge.rs`, `a_quiet_fleet_sends_nothing`):
+   two boxes that hold the same records send each other 0 bytes in a
+   simulated day. Not counted: QUIC's own keepalives, followers, what goes to
+   Cloudflare.
 
 Not worth it: Jepsen or Maelstrom (nothing here claims consensus); Antithesis
 or Shadow (cost, and (1) and (3) reach our code directly); a QUIC interop

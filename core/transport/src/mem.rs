@@ -10,6 +10,7 @@ use bytes::Bytes;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -22,6 +23,7 @@ const MOST_DATAGRAM: usize = 1200;
 #[derive(Default)]
 pub struct Hub {
     nodes: StdMutex<HashMap<NodeKey, Arc<Inbox>>>,
+    sent: Arc<AtomicU64>,
 }
 
 struct Inbox {
@@ -33,6 +35,11 @@ struct Inbox {
 impl Hub {
     pub fn new() -> Arc<Hub> {
         Arc::new(Hub::default())
+    }
+
+    /// Bytes written to streams and datagrams by every node so far
+    pub fn sent(&self) -> u64 {
+        self.sent.load(Ordering::SeqCst)
     }
 
     pub fn node(
@@ -94,7 +101,7 @@ impl Transport for MemTransport {
             let Some(us) = inbox.trust.check(&self.key).await else {
                 return Err(Error::Refused("the peer's records do not name us".into()));
             };
-            let (ours, theirs) = pair(self.key, them, to.key, us, alpn);
+            let (ours, theirs) = pair(self.key, them, to.key, us, alpn, &self.hub.sent);
             inbox
                 .tx
                 .send(theirs)
@@ -130,9 +137,11 @@ struct Side {
     grams_in: Mutex<mpsc::Receiver<Bytes>>,
     grams_out: mpsc::Sender<Bytes>,
     closed: watch::Sender<bool>,
+    // the switchboard's count of bytes written
+    sent: Arc<AtomicU64>,
 }
 
-fn pair(a: NodeKey, a_sees: Peer, b: NodeKey, b_sees: Peer, alpn: &[u8]) -> (Conn, Conn) {
+fn pair(a: NodeKey, a_sees: Peer, b: NodeKey, b_sees: Peer, alpn: &[u8], sent: &Arc<AtomicU64>) -> (Conn, Conn) {
     let (s_ab, s_ab_rx) = mpsc::channel(64);
     let (s_ba, s_ba_rx) = mpsc::channel(64);
     let (g_ab, g_ab_rx) = mpsc::channel(256);
@@ -147,6 +156,7 @@ fn pair(a: NodeKey, a_sees: Peer, b: NodeKey, b_sees: Peer, alpn: &[u8]) -> (Con
         grams_in: Mutex::new(g_ba_rx),
         grams_out: g_ab,
         closed: closed.clone(),
+        sent: sent.clone(),
     };
     let theirs = Side {
         key: a,
@@ -157,6 +167,7 @@ fn pair(a: NodeKey, a_sees: Peer, b: NodeKey, b_sees: Peer, alpn: &[u8]) -> (Con
         grams_in: Mutex::new(g_ab_rx),
         grams_out: g_ba,
         closed,
+        sent: sent.clone(),
     };
     (Arc::new(ours), Arc::new(theirs))
 }
@@ -166,6 +177,7 @@ struct Tied<T> {
     half: T,
     // resolves when either side closes; None once it has
     closing: Option<BoxFuture<'static, ()>>,
+    sent: Option<Arc<AtomicU64>>,
 }
 
 impl<T> Tied<T> {
@@ -177,7 +189,11 @@ impl<T> Tied<T> {
                 std::future::pending::<()>().await;
             }
         });
-        Tied { half, closing: Some(closing) }
+        Tied { half, closing: Some(closing), sent: None }
+    }
+
+    fn counted(half: T, closed: &watch::Sender<bool>, sent: &Arc<AtomicU64>) -> Tied<T> {
+        Tied { sent: Some(sent.clone()), ..Tied::new(half, closed) }
     }
 
     // wakes the caller when the connection closes
@@ -200,7 +216,11 @@ impl<T: AsyncRead + Unpin> AsyncRead for Tied<T> {
 impl<T: AsyncWrite + Unpin> AsyncWrite for Tied<T> {
     fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<std::io::Result<usize>> {
         self.check(cx)?;
-        Pin::new(&mut self.half).poll_write(cx, data)
+        let wrote = Pin::new(&mut self.half).poll_write(cx, data);
+        if let (Poll::Ready(Ok(n)), Some(sent)) = (&wrote, &self.sent) {
+            sent.fetch_add(*n as u64, Ordering::SeqCst);
+        }
+        wrote
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
@@ -240,7 +260,7 @@ impl Connection for Side {
             let (ar, aw) = tokio::io::split(a);
             let (br, bw) = tokio::io::split(b);
             let (ar, br) = (Tied::new(ar, &self.closed), Tied::new(br, &self.closed));
-            let (aw, bw) = (Tied::new(aw, &self.closed), Tied::new(bw, &self.closed));
+            let (aw, bw) = (Tied::counted(aw, &self.closed, &self.sent), Tied::counted(bw, &self.closed, &self.sent));
             self.streams_out
                 .send(Stream {
                     send: Box::new(bw) as SendHalf,
@@ -277,6 +297,7 @@ impl Connection for Side {
             )));
         }
         // a full queue drops it, as a network would
+        self.sent.fetch_add(data.len() as u64, Ordering::SeqCst);
         let _ = self.grams_out.try_send(data);
         Ok(())
     }

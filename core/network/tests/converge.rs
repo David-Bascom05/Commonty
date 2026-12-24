@@ -271,7 +271,7 @@ enum Fault {
 }
 
 // what each of the two boxes holds after the telling
-async fn told(h: &History, order: &[(&'static str, &Step, bool, bool)], faults: &[Fault]) -> Vec<BTreeSet<Vec<u8>>> {
+async fn told(h: &History, order: &[(&'static str, &Step, bool, bool)], faults: &[Fault], quiet: &mut Option<(Duration, u64)>) -> Vec<BTreeSet<Vec<u8>>> {
     let (switch, roster) = (Switch::new(), Roster::new());
     let ids = [NodeKey(public(&key(50))), NodeKey(public(&key(51)))];
     for id in ids {
@@ -335,6 +335,13 @@ async fn told(h: &History, order: &[(&'static str, &Step, bool, bool)], faults: 
     cut.store(false, Ordering::SeqCst);
     // long enough for a link to be made again
     tokio::time::sleep(Duration::from_secs(300)).await;
+    // then left alone, if asked: what is sent meanwhile is counted
+    if let Some((long, sent)) = quiet {
+        let before = switch.sent();
+        assert!(before > 0, "the records crossed uncounted");
+        tokio::time::sleep(*long).await;
+        *sent = switch.sent() - before;
+    }
     let held = boxes.iter().map(|b| b.keeper.all().into_iter().collect()).collect();
     boxes.iter().for_each(Running::stop);
     held
@@ -363,7 +370,7 @@ fn check(h: &History, truth: &BTreeSet<Vec<u8>>, order: &[(&'static str, &Step, 
 }
 
 fn check_with(h: &History, truth: &BTreeSet<Vec<u8>>, order: &[(&'static str, &Step, bool, bool)], faults: &[Fault]) -> Result<(), String> {
-    for (n, held) in run(told(h, order, faults)).iter().enumerate() {
+    for (n, held) in run(told(h, order, faults, &mut None)).iter().enumerate() {
         if held != truth {
             let story: Vec<String> = order
                 .iter()
@@ -419,6 +426,20 @@ fn boxes_end_up_with_every_record_across_cuts_and_restarts() {
     if let Err(e) = result {
         panic!("{e}");
     }
+}
+
+// Boxes that hold the same and hear nothing new send each other nothing
+// (docs/design/testing/network.md): an echo, or records sent over and over,
+// would show here
+#[test]
+fn a_quiet_fleet_sends_nothing() {
+    let h = History::new();
+    let order: Vec<_> = MADE.iter().map(|&(s, i)| (h.sources[s].0, &h.sources[s].1[i], s % 2 == 1, true)).collect();
+    let mut day = Some((Duration::from_secs(86_400), 0));
+    run(told(&h, &order, &[], &mut day));
+    let sent = day.unwrap().1;
+    println!("two quiet boxes sent {sent} bytes in a day");
+    assert_eq!(sent, 0);
 }
 
 // One telling written out: (source, its box, finished with before the next)
