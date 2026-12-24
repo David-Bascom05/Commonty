@@ -1061,6 +1061,7 @@ pub(crate) mod tests {
             self.w.files.borrow().keys().filter(|k| k.starts_with(prefix)).cloned().collect()
         }
         fn age_secs(&self, path: &str) -> Option<u64> { self.w.times.borrow().get(path).map(|t| self.w.clock.get().saturating_sub(*t)) }
+        fn stamps(&self, _: &str) -> HashMap<String, (u64, u64)> { self.w.times.borrow().iter().map(|(p, t)| (p.clone(), (*t, 0))).collect() }
         fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.w.files.borrow().get(path).cloned().ok_or("none".into()) }
         fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
             if self.fail_puts { return Err("the box is not reachable".into()); }
@@ -2003,6 +2004,70 @@ pub(crate) mod tests {
         for p in [&mut a, &mut b] { assert_eq!(shown(p), ["tea green"]); }
     }
 
+    // Names nobody can read, far past this device's numbers or just past them:
+    // the numbers go on, and what is typed reaches the others
+    #[test]
+    fn a_name_far_past_the_last_number_takes_none() {
+        for far in [vec![LAST_BUT_ONE], vec![LAST_BUT_ONE, LAST_BUT_ONE + 1], vec![900, 1_800, 2_700, LAST_BUT_ONE], vec![3], vec![5_000, 5_001]] {
+            let (mut ma, mb, mut files) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, block) = first(&mut a);
+            types(&mut a, &mut ma, &page, &block, "one").unwrap();
+            for n in &far { files.borrow_mut().insert(object_path(&unhex(&page).unwrap(), &public(1), *n), vec![]); }
+            for text in ["one two", "one two three", "one two three four"] {
+                let mut h = NoRead(&mut ma);
+                // the app starts again: the names there are looked at
+                a = Pages::new(h.device());
+                a.restore(&h).unwrap();
+                a.pull(&h).unwrap();
+                types(&mut a, &mut h, &page, &block, text).unwrap();
+                assert!(!a.problems().iter().any(|p| p.contains("is not sent")), "{far:?}: {:?}", a.problems());
+            }
+            b.pull(&NoRead(&mut mem(&mb.w, 2, mb.links.clone()))).unwrap();
+            assert_eq!(texts(&mut b, &page), "one two three four", "{far:?}: {:?}", b.problems());
+            let _ = &mut files;
+        }
+    }
+    const LAST_BUT_ONE: u64 = 9_999_999_999_999_998;
+    // an empty object cannot be read
+    struct NoRead<'a>(&'a mut Mem);
+    impl Objects for NoRead<'_> {
+        fn list(&self, p: &str) -> Vec<String> { self.0.list(p) }
+        fn stamps(&self, p: &str) -> HashMap<String, (u64, u64)> { self.0.stamps(p) }
+        fn get(&self, p: &str) -> Result<Vec<u8>, String> { self.0.get(p).and_then(|b| if b.is_empty() { Err("not now".into()) } else { Ok(b) }) }
+        fn put(&mut self, p: &str, b: &[u8]) -> Result<(), String> { self.0.put(p, b) }
+        fn sign(&self, m: &[u8]) -> [u8; 64] { self.0.sign(m) }
+        fn device(&self) -> DeviceKey { self.0.device() }
+        fn chain(&self) -> Chain { self.0.chain() }
+        fn keep(&mut self, n: &str, b: &[u8]) -> Result<(), String> { self.0.keep(n, b) }
+        fn kept(&self, n: &str) -> Result<Option<Vec<u8>>, String> { self.0.kept(n) }
+    }
+
+    // Refused under a name, then written anew under it by the device it names:
+    // the new one is read, the old one not asked for again before
+    #[test]
+    fn a_refused_object_written_anew_is_read() {
+        let (mut ma, mb, files) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, block) = first(&mut a);
+        types(&mut a, &mut ma, &page, &block, "one").unwrap();
+        b.pull(&mb).unwrap();
+        let last = files.borrow().keys().filter(|k| k.contains(&format!("{page}/u/"))).count() as u64;
+        let name = object_path(&unhex(&page).unwrap(), &public(1), last + 1);
+        ma.w.clock.set(5);
+        ma.put(&name, b"rubbish").unwrap();
+        b.pull(&mb).unwrap();
+        assert!(!b.problems().is_empty() && b.unread(&mb).is_empty());
+        // (the other has not seen it)
+        files.borrow_mut().remove(&name);
+        ma.w.clock.set(9);
+        types(&mut a, &mut ma, &page, &block, "one two").unwrap();
+        assert!(files.borrow().contains_key(&name));
+        b.pull(&mb).unwrap();
+        assert_eq!(texts(&mut b, &page), "one two");
+        assert!(b.problems().is_empty(), "{:?}", b.problems());
+    }
+
     // Two devices delete it, neither knowing of the other, and it has come back
     // for one before the other's deletion is heard: that one had not seen the words either
     #[test]
@@ -2531,17 +2596,16 @@ pub(crate) mod tests {
                 types(&mut a, &mut h, &page, &block, "four").unwrap();
                 types(&mut a, &mut h, &page, &block, "five").unwrap();
                 assert!(files.borrow().keys().all(|k| k.rsplit('/').next().unwrap().len() == 16), "{top} {start} {hidden}");
+                assert!(!a.problems().iter().any(|p| p.contains("is not sent")), "{top} {start} {hidden}: {:?}", a.problems());
+                assert!(files.borrow().contains_key(&name(5)), "{top} {start} {hidden}");
+                read("five");
                 if hidden {
-                    assert!(a.problems().iter().any(|p| p.contains("is not sent")), "{:?}", a.problems());
-                    if top == 9_999_999_999_999_999 {
-                        h.hidden = None;
-                        a.pull(&h).unwrap();
-                        a.push(&mut h).unwrap();
-                        read("five");
-                    }
-                } else {
-                    assert!(files.borrow().contains_key(&name(5)));
-                    read("five");
+                    // it can be read after all: the numbers go on from the last one sent
+                    h.hidden = None;
+                    a.pull(&h).unwrap();
+                    types(&mut a, &mut h, &page, &block, "six").unwrap();
+                    assert!(files.borrow().contains_key(&name(6)), "{top} {start}");
+                    read("six");
                 }
             }
         }
