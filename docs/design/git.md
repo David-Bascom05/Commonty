@@ -514,6 +514,14 @@ the codes are `locked`, `denied`, `not_found`, `refused` (a rule) and
 A comment may be on a line of the change, or a reply in such a conversation.
 Lists narrow by title, label and author. A diff is of one's own repository.
 
+`concurrency` groups, of a workflow or of a job, work as on GitHub: one of a
+group runs, one more waits and takes the place of any that waited before, and
+`cancel-in-progress` stops the running one, the new one starting once its boxes
+have stopped. A replaced run that had not started leaves no record. Groups are
+kept by the device that queues the runs, so runs raised on two devices are not
+grouped together. A job that is never sent (one with an environment, today)
+keeps its group.
+
 Not yet: waiting for a change without polling (the change feed), logs and
 re-runs of a job by these commands, and use without the app unlocked (Limited
 keys). Line conversations have no screen.
