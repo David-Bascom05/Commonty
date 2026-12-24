@@ -96,6 +96,8 @@ fn an_edit_kept_under_a_hold_is_stored_by_the_next_sync() {
     let id = d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].clone();
     let block = page(&d)["blocks"][0]["id"].clone();
     let synced = |nth: u64| {
+        // the app's uploader does this part
+        d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
         d.sync_now();
         let began = std::time::Instant::now();
         while !stored(&d, &id, nth) {

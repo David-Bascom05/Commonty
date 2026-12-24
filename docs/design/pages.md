@@ -363,9 +363,13 @@ Risks, and what meets them:
   device: document, device, sequence number, the version range the update
   covers (read from the engine's blob header) and the access position it
   was written at.
-- A device flushes after 2 seconds without typing, at most every 10
-  seconds while typing, and when the page closes or the app goes to the
-  background. Each flush is a storage write and a feed signal (feed.md).
+- An edit is in the device's saves (layers-saving.md, `grow`) before the
+  window's call returns, whatever a sync is doing. The device sends the
+  object, the flush, after 2 seconds without typing, at most 10 seconds
+  after its first edit; the next edit begins the next object. Each flush is
+  a storage write and a feed signal (feed.md). The journal and the documents
+  kept in the app's folder are a second copy, to open from with no box to be
+  had; they say of an object storage lacks only that it is still to be sent.
 - Live co-editing goes faster than storage. A new feed frame, `live`,
   carries a sealed update or a cursor (at most 16 KB) from a device to its
   box, which passes it to the followers of that space it already lets read

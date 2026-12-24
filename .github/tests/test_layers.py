@@ -179,8 +179,7 @@ class Threads(unittest.TestCase):
 # the window still holds. This list may only get shorter
 WRITES = {
     # can be the only copy: to be moved, these first
-    "app/pages/src/pages_boxes.rs": (3, 0, "yes: the edits no box has yet (its journal and its documents), and what of them does not read, set aside"),
-    "app/pages/src/lib.rs": (0, 1, "no: a sync's step; what it does not send stays in the journal"),
+    "app/pages/src/pages_boxes.rs": (3, 0, "no: a second copy of the documents and of the edits since, to open from: an edit is in core's saves before the call returns"),
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
     "app/git/src/ci.rs": (4, 12, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
