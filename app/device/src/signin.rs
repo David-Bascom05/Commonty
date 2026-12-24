@@ -66,7 +66,16 @@ impl Config {
     }
 
     pub fn from_fleet() -> Config {
-        let fleet: serde_json::Value = serde_json::from_str(FLEET).unwrap_or_default();
+        // the emulator test's made-up fleet, a debuggable build alone
+        #[cfg(target_os = "android")]
+        if let Some(test) = crate::android::test_fleet() {
+            return Config::from_json(&test);
+        }
+        Config::from_json(FLEET)
+    }
+
+    fn from_json(fleet: &str) -> Config {
+        let fleet: serde_json::Value = serde_json::from_str(fleet).unwrap_or_default();
         let url = fleet["usersUrl"].as_str().unwrap_or(DEFAULT_URL);
         let owner = fleet["usersOwner"]
             .as_str()

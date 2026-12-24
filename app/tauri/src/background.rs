@@ -49,9 +49,18 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings) {
     let _ = (app, settings);
 }
 
+/// What waits to be sent goes first, within BEFORE_CLOSE
+#[cfg(desktop)]
+pub fn quit(app: &AppHandle) {
+    let d = app.state::<Device>();
+    d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
+    d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    app.exit(0)
+}
+
 /// The tray icon: open, lock, quit
 #[cfg(desktop)]
-pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
+pub fn tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
     let open = MenuItem::with_id(app, "open", "Open Commonty", true, None::<&str>)?;
@@ -67,16 +76,18 @@ pub fn tray<R: Runtime>(app: &tauri::App<R>) -> tauri::Result<()> {
             // the state, and the window never waits on it
             "lock" => {
                 let app = app.clone();
-                std::thread::spawn(move || app.state::<Device>().lock(Why::Asked));
+                std::thread::spawn(move || {
+                    if !crate::leaving::asks(&app, "lock") {
+                        app.state::<Device>().lock(Why::Asked)
+                    }
+                });
             }
-            // what waits to be sent goes first, within BEFORE_CLOSE
             "quit" => {
                 let app = app.clone();
                 std::thread::spawn(move || {
-                    let d = app.state::<Device>();
-                    d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
-                    d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    app.exit(0)
+                    if !crate::leaving::asks(&app, "quit") {
+                        crate::background::quit(&app)
+                    }
                 });
             }
             _ => {}

@@ -1141,6 +1141,15 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   (docs/internal/cloudflare-budget.md): what is lost comes before looking
   after what is not, and the box says how many pieces it is behind and which
   box only the relay reaches.
+  A box that answers without a piece it was to hold may have lost them all, as
+  one with a new disk has. The box that finds this asks at once for what else it
+  is to hold, of the stripes whose rebuild falls to the asker, and rebuilds what
+  is gone; the record of a rebuild tells the stripe's other holder, which does
+  the same. Four pieces found in a row end it, and another box's word does not
+  begin it again for a day. Behind the relay alone, 12 pieces are back within an
+  hour or so, and 36 mostly so, the rest when the next day's frames begin.
+  Only a box's own answer makes a piece lost: the word of another box costs a
+  few questions and nothing more (`service.rs`, `search`).
   A round in which this box may not ask, its relay budget spent, adds nothing
   to a box's silence. A box off the list, or a disk its box names no more, is
   silent from its last answer like any other.
@@ -1152,6 +1161,9 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
 - That can leave a box with two pieces, one of them also elsewhere. No copy is
   let go for a box that holds another piece of the stripe, and two pieces that
   are on one box alone are spread again once a box has room.
+- For 20 minutes after a box sent a rebuilt piece, no other piece of that
+  stripe is taken from another box, which picks again in its next round
+  (`server.rs`, `arrives`). That memory is gone when the box starts again.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
 - A round ends whatever the other boxes do. One that stops answering while it

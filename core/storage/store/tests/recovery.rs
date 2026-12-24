@@ -331,9 +331,9 @@ fn stale_original_creator_cannot_bootstrap_again_through_new_holders() {
     anchor.offline.store(true,Ordering::SeqCst);
     let mut stale=Client::open(stale_dir.path()).unwrap();
     stale.attach(200,"region","new-home","new-holder",fresh.clone());
-    for bundle in stale.cat.bundles.values_mut() {
+    stale.cat.bundles.change(|_| true, |bundle| {
         if let Some(stripe)=&mut bundle.stripe {for holder in &mut stripe.holders{holder.place=200;}}
-    }
+    });
     assert!(!stale.protection_established(),"the stale creator cannot discover hidden remote latches");
     let error=stale.commit_recovery().unwrap_err().to_string();
     assert!(error.contains("pinned bootstrap authority"),"{error}");
