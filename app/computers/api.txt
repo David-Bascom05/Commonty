@@ -11,6 +11,8 @@ crate::computers: #[cfg(target_os = "linux")] pub fn open_terminal_linux(cmd: &s
 crate::computers: #[cfg(target_os = "linux")] pub fn terminals(chosen: Option<String>) -> Vec<(String, Vec<&'static str>)>
 crate::computers: #[derive(Default)] pub struct Paced
 crate::computers: impl ComputersExt for Device
+crate::computers: impl Connects
+crate::computers: impl Mergeable for Connects
 crate::computers: impl OfSitting for KeptKey
 crate::computers: impl Paced
 crate::computers: impl Paced :: pub const fn new() -> Paced

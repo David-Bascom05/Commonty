@@ -196,7 +196,7 @@ WRITES = {
     "app/movies/src/movies_cast.rs": (1, 0, "yes: the TVs paired here; paired again if lost"),
     "app/tauri/src/agent_kept.rs": (1, 0, "yes: the Allows remembered; asked again if lost"),
     "app/tauri/src/agent.rs": (1, 4, "no: the caller, a program on this computer, has the file and is told; the key is made again"),
-    "app/computers/src/computers.rs": (3, 0, "yes: when this device last connected to each; the list and the terminal's script: no"),
+    "app/computers/src/computers.rs": (2, 0, "no: the controller's list, and the terminal's script"),
     # storage or a box has it, and it is asked for again
     "app/pages/src/pages_boxes.rs": (1, 0, "no: this device's copy of the documents, to open from; every edit is in core's saves"),
     "app/games/src/games.rs": (1, 2, "no: the controller's list, and backups the game's box has"),
