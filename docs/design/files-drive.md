@@ -170,11 +170,167 @@ out). The drive adds no lock of its own on the window's path.
   runs on the drive's worker: it takes the client between the sync's steps
   (at most one step's wait, which no callback sees). A file being committed
   reads from its staging until the new version is in the catalog.
+- Durable writes. When close has returned, the file's bytes survive the
+  app killed, at any moment after; when fsync has returned (or a rename
+  over another file, as editors save), they survive a power cut too. A
+  power cut takes at most what was closed in the last second before it,
+  as on an ordinary disk with a journalling file system, and a file is
+  then as it was before, never a mix. Whoever holds the file open.
+  - How: a file being written is a sealed scratch in the storage folder.
+    Its key is derived from one key the app makes when it starts, sealed
+    to the account's inbox key in each scratch's header, so it opens only
+    after an unlock (nothing readable while locked). At close a small
+    sealed record goes beside the blocks: the size, the file it is, the
+    version it was based on, the highest write count and a hash of which
+    block holds what. Close writes it to the system and returns; the
+    flush follows for every file closed meanwhile together, at most a
+    second later or after 64 MiB. fsync writes the record and flushes
+    before it returns. A block is never written over while the last
+    flushed record needs it, and a record goes to the place the last
+    flushed one is not in: after a power cut a record whose blocks did not
+    all arrive does not match its hash, and the one before it is taken.
+  - Back after a restart: at the unlock the scratches kept from before
+    come back into the folder; what of one's own stored version they did
+    not write is read again from the boxes, and until it is the file
+    waits on the disk, listed as waiting, never shown or sent with holes.
+    A scratch staged since gives way to its staged save; the scratch is
+    deleted before its staged save, never after, so one whose save went
+    up never comes back over what came after it. A device taken off the
+    account tells the person of each change not sent, then deletes them.
+  - Cost on a laptop (measured, `measure_durable_costs`): fsync a little
+    slower than before (2,943 a second then, 2,832 now, a plain disk
+    5,600 to 6,900); 10,000 files of 2 KB written and closed take 6.2 s,
+    against 1.8 s before and 0.3 s on a plain disk. The phone's numbers
+    are not measured yet.
 - Photos changes (rename, Trash, import) run on the same worker through the
   Photos library's own writer (`photos::writer`), never inside a callback.
 - Every platform callback runs off the window's thread. A test holds the
   client and the Photos writer for a minute while the walk lists, opens and
   saves through the drive (Tests).
+
+### The journal (durable writes, one record of what changed here)
+
+What was changed in the drive and not sent yet lives in one sealed journal
+on this device, beside the scratches that hold written bytes. It replaces
+the scratches' own records, the folder log and the drive's staged saves.
+The client's own staging (saves while the client is out, with no drive)
+stays as it is. The crate is `core/drive/journal`: `record` (the files),
+`replay` (what they mean), and a model that stops it everywhere. It knows
+neither storage nor the platform.
+
+Entries. Appended, never changed in place, numbered without a gap:
+- Made(folder), Wrote(file, scratch, base, block hashes), Moved(from, to),
+  Deleted(place). Each names what it met there: a stored version, a
+  scratch, a folder, or nothing.
+- Held(numbers), Answered(numbers, put back or go ahead): the guard against
+  mass changes, its question and the person's answer.
+- Sending(change, version, content): on the disk before the call that sends
+  it, with the version it will be in one's own files, and which bytes. Then Retired(change, where it
+  landed, as what), or Unsent when the call changed nothing.
+- Cleared(change): the place a move left is empty too. Between two storages
+  a move is a copy, then Retired with the old place still named, then a
+  Sending of its own for the deletion, then Cleared.
+- Settled(places, dropped): what a replay changed of what was recorded, so
+  the next one gives the same.
+- Lost: a number whose entry was lost, and said to be.
+
+Segments. A file each: a header (the segment's random key, sealed to the
+account) and records. A record is the hash of the one before it, a length,
+and the sealed entry with that hash and the segment's number bound in; so
+each proves itself, and nothing in the clear is believed. A segment's Start
+names the lowest segment still needed, the last entry that counts of those
+before it, and the last one written along with the Start. A flush appends a
+Mark naming the last entry the flush before it made durable. The End comes
+once the next segment is on the disk. Beside them the tip, in two places in
+turn, not flushed: the segment and entry the last flush reached.
+
+Writing. After any error in a write or a flush the segment is used no more:
+everything since the last good flush goes into a new one, and none of it is
+told as kept before that one is on the disk. Every start begins a new
+segment, with what the last one may not have had on the disk.
+
+Reading. Every record that opens is taken, up to the entry the next
+segment's Start names. The numbers must be whole up to the last Mark, End
+and tip: a gap below them is damage and is said; a gap above them is a torn
+end, and reading stops there. A segment below the lowest one needed is a
+deleted file come back, and is not read. A segment without everything its
+Start names never came about, unless a Mark in it or the tip says that a
+flush of it went through.
+When something is missing, what is left is applied, but every move and
+delete not answered for waits for the person, now and after the next start.
+
+Replay. The entries are folded first: each file and folder is followed by
+its place and what was met there, through moves of its folders too, to
+where it ends, with which bytes, on which version. What was sent is left
+out. That net effect is applied once: what leaves its place is taken off,
+the deepest first, then everything is put where it ends. One rule for
+conflicts: a place that holds something else than was met keeps it, and
+ours goes beside it under a conflict name, in the space it was going to. A
+replay writes down where it put what, and touches a conflict copy only from
+that record, never by the look of a name. In detail:
+- A move or a delete of something no longer there as it was met is dropped,
+  and said when it matters. What the move was to go over stays.
+- A file is looked for where it was met, or where this journal put it,
+  never elsewhere in the tree.
+- Bytes written here are never dropped. When their last place may not be
+  written now, they go to the last one that may be, since they were
+  written. Bytes of one space never land in another because a folder's
+  move was dropped.
+- A folder moved onto a folder joins it. A deleted folder that gets
+  something back is there again.
+
+Sent, and the answer not heard. Sending without an answer: the store is
+asked. In one's own files the call was done when that version exists with
+our bytes; the number alone proves nothing, as a refused call's number goes
+to the next commit. In a space it was done when the place holds our bytes.
+When nobody can tell:
+- a new file's first upload into a space goes up again unasked, once;
+- otherwise, with the place empty, the person is asked;
+- in a space both are kept: a copy left at the place a file was moved out
+  of may be another member's by then, and is not deleted.
+
+Moving a folder between two storages goes file by file, and is written down
+as one change; stopped half way, it is done again with what is in it then.
+
+Nothing is deleted because the journal does not name it. A scratch that
+no entry names, or whose entries are damaged, comes back in a folder of
+its own, "Recovered", with a notice. It goes only after its Retired. At the
+first start of this version, the scratches and staged saves of the earlier
+form are read in too; test machines have them, and no release does.
+
+Power cut. Entries reach the system before the call returns (create,
+close, rename, mkdir, rmdir, unlink). They are flushed at fsync, at a
+folder's fsync and at a rename over another file, and otherwise together
+with the closes, at most a second later or after 64 MiB. So a power cut
+takes at most the last second of what was not fsynced. A Wrote whose
+blocks did not all arrive fails its hash; the Wrote of that file before
+it is taken, and its scratch is kept until the newer one is flushed. The
+file is as it was, never a mix.
+
+Keys. Each segment's key is sealed to the account's inbox key, so it opens
+only after an unlock. When the keys move on (a device removed), a new
+segment starts under a key sealed to the new generation, the live entries
+are written again into it, and the older ones are deleted. At a lock the
+key is dropped from memory, and a new segment starts with a new random key
+sealed to the inbox key, which needs no secret. What was written while
+locked is read at the next unlock like any other.
+
+revoked(). The person is told of each change not sent (one notice each).
+Then the journal, the scratches and their folder are deleted, and what
+could not be removed is said.
+
+The model. `tests/model.rs` holds a small tree as the truth and takes
+random actions from a seed: make, write, move (over files, onto folders,
+between spaces), delete, delete many (held back), answer, send in every
+order that is allowed with each way a call can end (heard, not heard, half
+done, refused with its number taken by another commit, a list of versions
+cut short), another device's changes, a space going view only, writes and
+flushes that fail, power cuts and damage of every kind. After every step it
+stops, replays and compares: a kill gives the state before or after, a
+power cut one that was there since the last flush, damage gives all of it
+or is said. Each failure is shrunk and grouped by its cause. Every build
+runs 3,000 short sequences; `JOURNAL_MODEL_RUNS` asks for that many long
+ones.
 
 ### What storage needs for it
 

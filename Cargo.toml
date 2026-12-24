@@ -20,6 +20,7 @@ members = [
     "core/transport/testing",
     "core/feed",
     "core/drive",
+    "core/drive/journal",
     "core/monty/api",
     "core/monty/all",
 
@@ -249,6 +250,10 @@ opt-level = 3
 # Photos' pictures are made on the device as it shows them: built fast in
 # every profile, so the walk's timing targets hold in a debug build too
 [profile.dev.package.commonty-photos-render]
+opt-level = 3
+
+# its model test runs thousands of sequences
+[profile.dev.package.commonty-drive-journal]
 opt-level = 3
 
 # the app as it ships to other people, a public release (app-v* tags):

@@ -1,0 +1,10 @@
+[package]
+name = "commonty-drive-journal"
+description = "The Files drive's journal: what was changed here and not sent, sealed and chained, read back after a kill or a power cut and replayed only where it still holds (docs/design/files-drive.md, The journal)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+blake3 = "1"

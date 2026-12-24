@@ -918,7 +918,7 @@ fn threat_revoked_device_keeps_nothing() {
 #[test]
 fn scratch_is_sealed_and_reads_what_was_written() {
     let dir = TempDir::new().unwrap();
-    let s = Scratch::new(dir.path(), StageId(7), None).unwrap();
+    let s = Scratch::new(dir.path(), StageId(7), None, None).unwrap();
     let marker = b"scratch-plaintext-marker";
     s.write(70_000, marker).unwrap();
     assert_eq!(s.size(), 70_000 + marker.len() as u64);
@@ -930,7 +930,7 @@ fn scratch_is_sealed_and_reads_what_was_written() {
     s.truncate(70_004).unwrap();
     s.truncate(80_000).unwrap();
     assert_eq!(s.read(70_000, 30).unwrap(), [&marker[..4], &[0; 26][..]].concat(), "cut, then grown: zeros, never the old bytes");
-    let over = Scratch::new(dir.path(), StageId(8), Some(s.clone())).unwrap();
+    let over = Scratch::new(dir.path(), StageId(8), Some(s.clone()), None).unwrap();
     over.write(0, b"abc").unwrap();
     assert_eq!(over.read(70_000, 4).unwrap(), &marker[..4], "unwritten blocks read from below");
     over.settle().unwrap();
@@ -1825,4 +1825,698 @@ fn a_day_of_saves_leaves_nothing_behind() {
     assert_eq!(w.stored("note 7.txt").unwrap(), b"save 287");
     assert_eq!(files(&dev.join("drive").join("scratch")), 0, "no scratch left");
     assert!(commonty_storage::staging::items(&dev).unwrap().is_empty(), "no staged copy left");
+}
+
+// Durable writes (files-drive.md, Reading and writing without blocking):
+// once close or fsync has returned, the bytes survive the app killed,
+// whoever holds the file open. A kill runs nothing more of the app (no
+// worker turn, no clean-up, no drop); what it wrote stays on the disk, as
+// the page cache keeps it. Started again and unlocked, every file reads as
+// promised: per byte what its last fsync or close held, or what was written
+// after (that may or may not survive, as on any disk)
+
+// the app killed, then started again and unlocked, as the app does
+fn killed_and_started_again(w: &mut World) {
+    let storage = w.dir.path().join("dev");
+    let mut fs = Fs::new(&storage.join("drive"), w.fake.clone());
+    fs.locked_wait = Duration::from_millis(300);
+    // nothing of the killed process runs again, its drops neither
+    std::mem::forget(std::mem::replace(&mut w.fs, Arc::new(fs)));
+    let staged = commonty_storage::staging::items(&storage).unwrap();
+    super::linux::take_leftovers(&std::sync::Mutex::new(Some(staged)), &w.fs, &mut w.c);
+    w.refresh();
+    w.fs.record_restored(w.fake.now());
+}
+
+// each byte as last synced, or as written since; the length one of the two
+fn as_promised(got: &[u8], synced: &[u8], now: &[u8]) -> bool {
+    (got.len() == synced.len() || got.len() == now.len())
+        && got.iter().enumerate().all(|(i, b)| synced.get(i).is_some_and(|s| s == b) || now.get(i).is_some_and(|n| n == b) || (*b == 0 && i >= synced.len().min(now.len())))
+}
+
+// a program's open file, with what it holds and what it last synced
+struct Open {
+    fh: u64,
+    now: Vec<u8>,
+    synced: Vec<u8>,
+}
+
+impl Open {
+    fn write(&mut self, w: &World, at: usize, b: &[u8]) {
+        w.fs.write(self.fh, at as u64, b).unwrap();
+        if self.now.len() < at + b.len() {
+            self.now.resize(at + b.len(), 0);
+        }
+        self.now[at..at + b.len()].copy_from_slice(b);
+    }
+    fn fsync(&mut self, w: &World) {
+        w.fs.fsync(self.fh).unwrap();
+        self.synced = self.now.clone();
+    }
+    // close as the program sees it: the kernel's flush has answered (the
+    // release comes later, on its own)
+    fn close(&mut self, w: &World) {
+        w.fs.flush(self.fh).unwrap();
+        self.synced = self.now.clone();
+    }
+}
+
+fn open_new(w: &World, dir: &[&str], name: &str) -> Open {
+    let (_, fh) = w.fs.create(w.ino(dir), OsStr::new(name), 0).unwrap();
+    Open { fh, now: vec![], synced: vec![] }
+}
+
+fn open_old(w: &World, path: &[&str], was: &[u8]) -> Open {
+    let (fh, _) = w.fs.open(w.ino(path), WRITE, 0).unwrap();
+    Open { fh, now: was.to_vec(), synced: was.to_vec() }
+}
+
+#[test]
+fn a_file_fsynced_and_still_open_survives_a_kill() {
+    let mut w = world();
+    let old = data(300_000, 61);
+    w.put_up(&[("big.db", &old)]);
+    let mut new = open_new(&w, &["Files"], "notes.db");
+    new.write(&w, 0, b"the first page");
+    new.fsync(&w);
+    new.write(&w, 14, b" and more, not synced");
+    let mut big = open_old(&w, &["Files", "big.db"], &old);
+    big.write(&w, 70_000, &data(5_000, 62));
+    big.fsync(&w);
+    killed_and_started_again(&mut w);
+    let got = w.read_all(&["Files", "notes.db"]).expect("the new file is there");
+    assert!(as_promised(&got, &new.synced, &new.now), "notes.db: {:?}", String::from_utf8_lossy(&got));
+    let got = w.read_all(&["Files", "big.db"]).unwrap();
+    assert!(as_promised(&got, &big.synced, &big.now), "big.db as synced");
+    w.commit(SETTLE + 1);
+    assert!(as_promised(&w.stored("notes.db").expect("sent once the boxes answer"), &new.synced, &new.now));
+    assert_eq!(w.stored("big.db").unwrap(), big.synced);
+}
+
+#[test]
+fn a_file_closed_a_moment_ago_survives_a_kill() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mut f = open_new(&w, &["Files"], "letter.txt");
+    f.write(&w, 0, b"Dear Lingyun,");
+    f.close(&w);
+    // no worker turn, not even the release: the kill comes first
+    killed_and_started_again(&mut w);
+    assert_eq!(w.read_all(&["Files", "letter.txt"]).expect("there after the kill"), b"Dear Lingyun,");
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("letter.txt").unwrap(), b"Dear Lingyun,");
+}
+
+// an editor's save: the new text to a file beside it, synced and closed,
+// then renamed over the old one; the kill after each step
+#[test]
+fn a_file_renamed_over_another_survives_a_kill() {
+    for kill_after in 0..2 {
+        let mut w = world();
+        w.put_up(&[("report.txt", b"the old report")]);
+        let mut tmp = open_new(&w, &["Files"], ".report.txt.swp");
+        tmp.write(&w, 0, b"the new report");
+        tmp.fsync(&w);
+        tmp.close(&w);
+        if kill_after == 1 {
+            let files = w.ino(&["Files"]);
+            w.fs.rename(files, OsStr::new(".report.txt.swp"), files, OsStr::new("report.txt"), false, false, 0).unwrap();
+        }
+        killed_and_started_again(&mut w);
+        let report = w.read_all(&["Files", "report.txt"]).unwrap();
+        let beside = w.fs.lookup(w.ino(&["Files"]), OsStr::new(".report.txt.swp")).ok().and_then(|_| w.read_all(&["Files", ".report.txt.swp"]).ok());
+        // the new text is never lost: in place, or still beside it
+        assert!(report == b"the new report" || beside.as_deref() == Some(&b"the new report"[..]), "kill after step {kill_after}: {:?}", String::from_utf8_lossy(&report));
+    }
+}
+
+// A database written all the time, as SQLite writes one: with a rollback
+// journal (pages saved to the journal, synced, the database changed in
+// place, synced, the journal emptied), and with a write-ahead log (frames
+// appended and synced, then copied into the database at a checkpoint, the
+// log cut). The kill after every step; each file as promised after it
+fn database_run(wal: bool, kill_after: usize) -> bool {
+    let mut w = world();
+    let page = |n: u8| vec![n; 4096];
+    let old: Vec<u8> = [page(1), page(2), page(3)].concat();
+    w.put_up(&[("app.sqlite", &old)]);
+    let mut db = open_old(&w, &["Files", "app.sqlite"], &old);
+    let side = if wal { "app.sqlite-wal" } else { "app.sqlite-journal" };
+    let mut log = open_new(&w, &["Files"], side);
+    let mut more = true;
+    for step in 0..kill_after {
+        match (wal, step) {
+            (false, 0) => log.write(&w, 0, &[page(2), page(3)].concat()),
+            (false, 1) => log.fsync(&w),
+            (false, 2) => db.write(&w, 4096, &[page(7), page(8)].concat()),
+            (false, 3) => db.fsync(&w),
+            (false, 4) => log.write(&w, 0, &[0u8; 512]),
+            (false, 5) => log.fsync(&w),
+            (true, 0) => log.write(&w, 0, &[page(7), page(8)].concat()),
+            (true, 1) => log.fsync(&w),
+            (true, 2) => log.write(&w, 8192, &page(9)),
+            (true, 3) => log.fsync(&w),
+            (true, 4) => db.write(&w, 4096, &[page(7), page(9)].concat()),
+            (true, 5) => db.fsync(&w),
+            (true, 6) => {
+                w.fs.set_size(w.ino(&["Files", side]), 0, Some(log.fh), 0).unwrap();
+                log.now.clear();
+                log.fsync(&w);
+            }
+            _ => more = false,
+        }
+    }
+    killed_and_started_again(&mut w);
+    let kind = if wal { "with a write-ahead log" } else { "with a journal" };
+    let got = w.read_all(&["Files", "app.sqlite"]).unwrap();
+    assert!(as_promised(&got, &db.synced, &db.now), "{kind}, killed after step {kill_after}: the database");
+    if !log.synced.is_empty() {
+        let got = w.read_all(&["Files", side]).unwrap_or_else(|e| panic!("{kind}, killed after step {kill_after}: {side} gone: {e:?}"));
+        assert!(as_promised(&got, &log.synced, &log.now), "{kind}, killed after step {kill_after}: {side}");
+    }
+    more
+}
+
+#[test]
+fn a_database_with_a_journal_survives_a_kill_at_every_step() {
+    let mut k = 0;
+    while database_run(false, k) {
+        k += 1;
+    }
+}
+
+#[test]
+fn a_database_with_a_write_ahead_log_survives_a_kill_at_every_step() {
+    let mut k = 0;
+    while database_run(true, k) {
+        k += 1;
+    }
+}
+
+// A save closed and on its way to the boxes when the app is killed: the
+// boxes refuse part way; after the restart the file is there, whole, and
+// sent once they answer
+#[test]
+fn a_file_whose_upload_was_cut_half_way_survives_a_kill() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let body = data(3_000_000, 63);
+    let mut f = open_new(&w, &["Files"], "video.mp4");
+    f.write(&w, 0, &body);
+    f.close(&w);
+    w.fs.release(f.fh).unwrap();
+    for b in &w.boxes[..2] {
+        b.inner.fail_puts.store(true, Ordering::SeqCst);
+    }
+    let now = w.later(SETTLE + 1);
+    commit_with(&w.fs, &mut w.c, &mut Through { mem: &mut w.space, fs: &w.fs }, now);
+    killed_and_started_again(&mut w);
+    assert_eq!(w.read_all(&["Files", "video.mp4"]).expect("there after the kill"), body);
+    for b in &w.boxes {
+        b.inner.fail_puts.store(false, Ordering::SeqCst);
+    }
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("video.mp4").unwrap(), body);
+}
+
+// What durable writes cost (files-drive.md, Durable writes): fsyncs a second
+// of a small write each, and 10,000 small files written and closed, through
+// the drive and on the plain disk beside it. Run by hand:
+// cargo test -p commonty-app --lib -- --ignored measure_durable_costs --nocapture
+#[test]
+#[ignore]
+fn measure_durable_costs() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let plain = w.dir.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let rounds = 500;
+    // a small write then fsync, again and again (a database's commits)
+    let t = Instant::now();
+    let f = std::fs::File::create(plain.join("db")).unwrap();
+    for i in 0..rounds {
+        std::os::unix::fs::FileExt::write_all_at(&f, &[i as u8; 4096], (i % 16) * 4096).unwrap();
+        f.sync_data().unwrap();
+    }
+    let disk_fsync = rounds as f64 / t.elapsed().as_secs_f64();
+    let (_, fh) = w.fs.create(w.ino(&["Files"]), OsStr::new("db"), 0).unwrap();
+    let t = Instant::now();
+    for i in 0..rounds {
+        w.fs.write(fh, (i % 16) * 4096, &[i as u8; 4096]).unwrap();
+        w.fs.fsync(fh).unwrap();
+    }
+    let drive_fsync = rounds as f64 / t.elapsed().as_secs_f64();
+    w.fs.release(fh).unwrap();
+    let files = 10_000;
+    let t = Instant::now();
+    drop(f);
+    for i in 0..files {
+        let mut g = std::fs::File::create(plain.join(format!("f{i}"))).unwrap();
+        std::io::Write::write_all(&mut g, &[7u8; 2000]).unwrap();
+    }
+    let disk_copy = t.elapsed().as_secs_f64();
+    let dir = w.ino(&["Files"]);
+    let t = Instant::now();
+    for i in 0..files {
+        let (_, fh) = w.fs.create(dir, OsStr::new(&format!("f{i}")), 0).unwrap();
+        w.fs.write(fh, 0, &[7u8; 2000]).unwrap();
+        w.fs.flush(fh).unwrap();
+        w.fs.release(fh).unwrap();
+    }
+    let drive_copy = t.elapsed().as_secs_f64();
+    println!("durable costs: fsyncs a second, disk {disk_fsync:.0}, drive {drive_fsync:.0}; 10,000 files of 2 KB written and closed, disk {disk_copy:.2} s, drive {drive_copy:.2} s");
+}
+
+// A power cut after a close and before the flush that follows it: the
+// blocks of the last write did not reach the disk, its record did. The
+// record does not match the blocks there, the one before it is taken: the
+// file as last flushed, whole, never a mix
+#[test]
+fn a_power_cut_before_the_flush_after_a_close_gives_the_file_before() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mut f = open_new(&w, &["Files"], "plan.txt");
+    let first = [vec![1u8; 70_000], vec![2u8; 10]].concat();
+    f.write(&w, 0, &first);
+    f.fsync(&w);
+    f.write(&w, 0, &[9u8; 100]);
+    f.close(&w);
+    // the cut: the last block written never reached the disk
+    let dir = w.dir.path().join("dev").join("drive").join("scratch");
+    let scratch = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).max_by_key(|p| std::fs::metadata(p).map_or(0, |m| m.len())).unwrap();
+    let len = std::fs::metadata(&scratch).unwrap().len();
+    let place = 16 + (64 << 10) + commonty_storage::crypto::OVERHEAD as u64;
+    std::fs::OpenOptions::new().write(true).open(&scratch).unwrap().set_len(len - place).unwrap();
+    killed_and_started_again(&mut w);
+    assert_eq!(w.read_all(&["Files", "plan.txt"]).unwrap(), first, "as flushed, never a mix");
+}
+
+// One's own file read back after a kill while its stored version cannot be
+// read (the boxes' answers fail their checks): never shown or sent with
+// holes; meanwhile other files are read, written and sent; once the boxes
+// answer it is whole and goes up as it was written
+#[test]
+fn a_file_read_back_with_its_stored_version_away_waits_and_is_never_sent_with_holes() {
+    let mut w = world();
+    let old = data(300_000, 71);
+    w.put_up(&[("big.db", &old), ("other.txt", b"other")]);
+    let mut big = open_old(&w, &["Files", "big.db"], &old);
+    big.write(&w, 70_000, &data(5_000, 72));
+    big.close(&w);
+    for b in &w.boxes {
+        b.bad.store(true, Ordering::SeqCst);
+    }
+    killed_and_started_again(&mut w);
+    // meanwhile: a new file written and sent, nothing of big.db
+    let mut n = open_new(&w, &["Files"], "new.txt");
+    n.write(&w, 0, b"made meanwhile");
+    n.close(&w);
+    w.fs.release(n.fh).unwrap();
+    w.commit(SETTLE + 1);
+    // the boxes answer: nothing of big.db was sent meanwhile
+    for b in &w.boxes {
+        b.bad.store(false, Ordering::SeqCst);
+    }
+    assert_eq!(w.stored("new.txt").unwrap(), b"made meanwhile");
+    assert_eq!(w.stored("big.db").unwrap(), old, "never sent with holes");
+    // then whole, back, and sent as written
+    super::linux::make_whole(&w.fs, &w.c);
+    w.fs.record_restored(w.fake.now());
+    assert_eq!(w.read_all(&["Files", "big.db"]).unwrap(), big.now);
+    w.commit(SETTLE + 1);
+    assert_eq!(w.stored("big.db").unwrap(), big.now);
+}
+
+// A save staged and gone up, then a newer version from another device: a
+// kill after each step never brings the old save back over the newer one
+#[test]
+fn a_save_that_went_up_never_comes_back_over_a_newer_one_after_a_kill() {
+    for kill_after in 0..4 {
+        let mut w = world();
+        w.put_up(&[("plan.txt", b"the plan")]);
+        let mut f = open_old(&w, &["Files", "plan.txt"], b"the plan");
+        f.write(&w, 0, b"our plan");
+        f.close(&w);
+        w.fs.release(f.fh).unwrap();
+        let dev = w.dir.path().join("dev");
+        for step in 0..kill_after {
+            match step {
+                0 => keep_staged(&w.fs, &dev, w.fake.now()),
+                1 => w.commit(SETTLE + 1),
+                _ => {
+                    w.c.put("plan.txt", b"their newer plan").unwrap();
+                    w.c.sync().unwrap();
+                    w.refresh();
+                }
+            }
+        }
+        killed_and_started_again(&mut w);
+        w.commit(SETTLE_DELETE + 1);
+        if kill_after < 3 {
+            w.c.put("plan.txt", b"their newer plan").unwrap();
+            w.c.sync().unwrap();
+            w.refresh();
+            w.commit(SETTLE_DELETE + 1);
+        }
+        assert_eq!(w.stored("plan.txt").unwrap(), b"their newer plan", "killed after step {kill_after}: the newer one stands");
+    }
+}
+
+// The flush after a close is due at most a second after it (asked of the
+// flusher, not timed) and happens when due, in this build as in the
+// release's (the bounds are asserted where they are set)
+#[test]
+fn a_closed_file_is_flushed_within_a_second() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mut f = open_new(&w, &["Files"], "note.txt");
+    f.write(&w, 0, b"kept");
+    f.close(&w);
+    let closed = Instant::now();
+    let due = w.fs.flusher.due();
+    let id = w.fs.scratches.lock().unwrap().keys().copied().max().unwrap();
+    let s = w.fs.scratch(id).unwrap();
+    // already flushed (the flusher was quick), or due within the second
+    assert!(s.flushed() || due.is_some_and(|d| d <= closed + Duration::from_secs(1)), "due {:?} after the close", due.map(|d| d.saturating_duration_since(closed)));
+    let end = Instant::now() + Duration::from_secs(30);
+    while !s.flushed() {
+        assert!(Instant::now() < end, "never flushed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+// The app killed while programs write through the mounted drive, again and
+// again (files-drive.md, Durable writes): SQLite with a journal and with a
+// write-ahead log, git committing and packing, an editor saving by rename.
+// After each kill the app starts again, mounts, and what each program was
+// told is done is there and whole (PRAGMA integrity_check, git fsck). No
+// boxes: everything lives on this device, as on a laptop offline. Run by
+// hand where FUSE is (heavy; a hundred kills each):
+// cargo test -p commonty-app --lib -- --ignored killed_while_writing --test-threads=1
+
+// The app in a child process: the drive over the device folder in
+// DRIVE_CHILD_DIR, mounted at its mnt/, until it is killed
+#[test]
+fn drive_child() {
+    let Ok(dir) = std::env::var("DRIVE_CHILD_DIR") else { return };
+    let dir = std::path::PathBuf::from(dir);
+    let dev = dir.join("dev");
+    let c = if dev.join("drive").exists() {
+        Client::open(&dev).unwrap()
+    } else {
+        Client::init(&dev, "laptop").unwrap().0
+    };
+    let fake = Arc::new(Fake::default());
+    fake.now.store(T0, Ordering::SeqCst);
+    let fs = Arc::new(Fs::new(&dev.join("drive"), fake.clone()));
+    // the unlock: what was kept from before back, then the folder known
+    let open = |sealed: &[u8]| c.open_small(sealed).map_err(|e| e.to_string());
+    fs.read_back_folders(&open);
+    let back = fs.reopen_kept(&open);
+    eprintln!("the app started: {} files read back from before", back.len());
+    for (at, base, s) in back {
+        fs.wait_whole(at, base, s);
+    }
+    super::linux::make_whole(&fs, &c);
+    fs.swap(snapshot(&c, true));
+    fs.record_restored(T0);
+    let mnt = dir.join("mnt");
+    let _ = std::fs::create_dir(&mnt);
+    let _session = super::fuse::mount(fs, &mnt).unwrap();
+    std::fs::write(dir.join("ready"), b"").unwrap();
+    loop {
+        std::thread::sleep(Duration::from_secs(60));
+    }
+}
+
+fn killed_while_writing(mode: &str) {
+    let fusermount = ["/run/wrappers/bin/fusermount3", "/usr/bin/fusermount3", "/bin/fusermount3"].into_iter().find(|p| std::path::Path::new(p).exists());
+    let Some(fusermount) = fusermount.filter(|_| std::path::Path::new("/dev/fuse").exists()) else {
+        eprintln!("no /dev/fuse or fusermount3 here: nothing to mount");
+        return;
+    };
+    let rounds: u32 = std::env::var("DRIVE_KILLS").ok().and_then(|n| n.parse().ok()).unwrap_or(100);
+    let work = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/drive/killwork.py");
+    let dir = TempDir::new().unwrap();
+    let log = dir.path().join("acked");
+    let mnt = dir.path().join("mnt");
+    let files = mnt.join("Files");
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15 ^ mode.len() as u64;
+    let mut wait = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        Duration::from_millis(30 + seed % 900)
+    };
+    let applog = dir.path().join("app.log");
+    let start = || {
+        let _ = std::fs::remove_file(dir.path().join("ready"));
+        let out = std::fs::OpenOptions::new().create(true).append(true).open(&applog).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "drive::fs_tests::drive_child", "--nocapture", "--test-threads=1"])
+            .env("DRIVE_CHILD_DIR", dir.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(out)
+            .spawn()
+            .unwrap();
+        let t = Instant::now();
+        while !dir.path().join("ready").exists() {
+            assert!(t.elapsed() < Duration::from_secs(60), "the app did not start again");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child
+    };
+    let unmount = || {
+        let _ = std::process::Command::new(fusermount).args(["-u", "-z"]).arg(&mnt).status();
+    };
+    for round in 0..rounds {
+        let mut app = start();
+        let check = std::process::Command::new("python3").arg(&work).args(["check", mode]).arg(&files).arg(&log).output().unwrap();
+        if !check.status.success() {
+            let _ = app.kill();
+            let _ = app.wait();
+            unmount();
+            panic!("{mode}, after kill {round}: {}\nthe app said: {}", String::from_utf8_lossy(&check.stderr), std::fs::read_to_string(&applog).unwrap_or_default());
+        }
+        let mut writer = std::process::Command::new("python3").arg(&work).args(["write", mode]).arg(&files).arg(&log).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        std::thread::sleep(wait());
+        // the app killed at once, mid-write; the program loses its folder
+        app.kill().unwrap();
+        app.wait().unwrap();
+        let _ = writer.kill();
+        let _ = writer.wait();
+        unmount();
+    }
+    let mut app = start();
+    let check = std::process::Command::new("python3").arg(&work).args(["check", mode]).arg(&files).arg(&log).output().unwrap();
+    let done = std::fs::read_to_string(&log).map_or(0, |l| l.split_whitespace().count());
+    let _ = app.kill();
+    let _ = app.wait();
+    unmount();
+    assert!(check.status.success(), "{mode}, at the end: {}", String::from_utf8_lossy(&check.stderr));
+    assert!(done > rounds as usize / 2, "{mode}: only {done} steps acknowledged in {rounds} rounds");
+    eprintln!("{mode}: {rounds} kills, {done} steps acknowledged, all there and whole");
+}
+
+#[test]
+#[ignore]
+fn killed_while_writing_sqlite_with_a_journal() {
+    killed_while_writing("sqlite-delete");
+}
+
+#[test]
+#[ignore]
+fn killed_while_writing_sqlite_with_a_write_ahead_log() {
+    killed_while_writing("sqlite-wal");
+}
+
+#[test]
+#[ignore]
+fn killed_while_writing_git_commits_and_gc() {
+    killed_while_writing("git");
+}
+
+#[test]
+#[ignore]
+fn killed_while_writing_an_editor_saving_by_rename() {
+    killed_while_writing("editor");
+}
+
+// A file opened and written five times (a new scratch over the last each
+// time), the app killed: read back as last written, never an older one
+#[test]
+fn a_file_written_five_times_then_killed_reads_as_last_written() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mut f = open_new(&w, &["Files"], "log.txt");
+    f.write(&w, 0, b"version 1");
+    f.close(&w);
+    w.fs.release(f.fh).unwrap();
+    for k in 2..=5 {
+        let (fh, _) = w.fs.open(w.ino(&["Files", "log.txt"]), WRITE | TRUNC, 0).unwrap();
+        w.fs.write(fh, 0, format!("version {k}").as_bytes()).unwrap();
+        if k % 2 == 0 {
+            w.fs.fsync(fh).unwrap();
+        }
+        w.fs.flush(fh).unwrap();
+        w.fs.release(fh).unwrap();
+    }
+    killed_and_started_again(&mut w);
+    assert_eq!(w.read_all(&["Files", "log.txt"]).unwrap(), b"version 5");
+}
+
+// A written file moved out of a shared space into one's own files, the app
+// killed before and after the move (staged and not): after the restart it
+// is in one's own files, never back in the space, and never lost
+#[test]
+fn a_file_moved_out_of_a_space_never_goes_back_after_a_kill() {
+    for (staged, kill_after_move) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut w = world();
+        w.put_up(&[("mine.txt", b"mine")]);
+        w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+        w.with_space(Some(Rung::Write));
+        let mut f = open_new(&w, &["Files", "Acme"], "private.txt");
+        f.write(&w, 0, b"for me only");
+        f.close(&w);
+        w.fs.release(f.fh).unwrap();
+        if staged {
+            keep_staged(&w.fs, &w.dir.path().join("dev"), w.fake.now());
+        }
+        if kill_after_move {
+            w.fs.rename(w.ino(&["Files", "Acme"]), OsStr::new("private.txt"), w.ino(&["Files"]), OsStr::new("private.txt"), false, false, 0).unwrap();
+        }
+        killed_and_started_again(&mut w);
+        w.with_space(Some(Rung::Write));
+        w.fs.record_restored(w.fake.now());
+        let in_space = w.names(w.ino(&["Files", "Acme"])).contains(&"private.txt".to_string());
+        let in_own = w.names(w.ino(&["Files"])).contains(&"private.txt".to_string());
+        if kill_after_move {
+            assert!(!in_space && in_own, "staged {staged}: moved out, killed: in one's own files only (space {in_space}, own {in_own})");
+            assert_eq!(w.read_all(&["Files", "private.txt"]).unwrap(), b"for me only");
+        } else {
+            assert!(in_space, "staged {staged}: not moved yet: still in the space");
+        }
+    }
+}
+
+// A folder with several unsent files moved into a space, the app killed
+// right after: every file there, under the space, none left behind
+#[test]
+fn a_folder_of_unsent_files_moved_into_a_space_survives_a_kill() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    w.space.seed(&Spot::space(ACME, "plan.txt"), b"the plan");
+    w.with_space(Some(Rung::Write));
+    w.fs.mkdir(w.ino(&["Files"]), OsStr::new("trip"), 0).unwrap();
+    for n in ["a.jpg", "b.jpg", "c.jpg"] {
+        let mut f = open_new(&w, &["Files", "trip"], n);
+        f.write(&w, 0, n.as_bytes());
+        f.close(&w);
+        w.fs.release(f.fh).unwrap();
+    }
+    w.fs.rename(w.ino(&["Files"]), OsStr::new("trip"), w.ino(&["Files", "Acme"]), OsStr::new("trip"), false, false, 0).unwrap();
+    killed_and_started_again(&mut w);
+    w.with_space(Some(Rung::Write));
+    w.fs.record_restored(w.fake.now());
+    for n in ["a.jpg", "b.jpg", "c.jpg"] {
+        assert_eq!(w.read_all(&["Files", "Acme", "trip", n]).unwrap(), n.as_bytes(), "{n} in the space");
+    }
+}
+
+// The account's keys move on between two closes (a device removed): the
+// second scratch is kept under a new key sealed to the new generation, which
+// the old generation's keys never open
+#[test]
+fn a_scratch_after_the_keys_move_on_never_opens_with_the_old_ones() {
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mut f = open_new(&w, &["Files"], "one.txt");
+    f.write(&w, 0, b"one");
+    f.close(&w);
+    let dev = w.dir.path().join("dev");
+    let (gen, _) = commonty_storage::inbox::locked_key(&dev).unwrap();
+    let fresh: [u8; 32] = commonty_storage::crypto::random_bytes().unwrap();
+    std::fs::write(dev.join(commonty_storage::inbox::INBOX_KEY), commonty_storage::inbox::encode_key(gen + 1, &fresh)).unwrap();
+    let mut g = open_new(&w, &["Files"], "two.txt");
+    g.write(&w, 0, b"two");
+    g.close(&w);
+    let sealed = |name_bytes: &[u8]| {
+        let ids: Vec<StageId> = w.fs.scratches.lock().unwrap().keys().copied().collect();
+        ids.into_iter().filter_map(|id| w.fs.scratch(id)).find(|s| s.read(0, 3).ok().as_deref() == Some(name_bytes)).map(|s| {
+            let head = std::fs::read(s.file()).unwrap();
+            let n = u32::from_le_bytes(head[16..20].try_into().unwrap()) as usize;
+            head[20..20 + n].to_vec()
+        })
+    };
+    let (one, two) = (sealed(b"one").unwrap(), sealed(b"two").unwrap());
+    assert_ne!(one, two, "a new key once the keys moved on");
+    assert!(w.c.open_small(&one).is_ok(), "the first opens with the keys it was sealed to");
+    assert!(w.c.open_small(&two).is_err(), "the second never opens with the old generation's keys");
+}
+
+// Names changed here and not sent, the app killed at once (files-drive.md,
+// Durable writes): a folder made, an empty one too, is there again; a
+// folder renamed is under its new name with what was in it; a folder
+// deleted never comes back
+#[test]
+fn folder_changes_survive_a_kill() {
+    let mut w = world();
+    w.put_up(&[("old/kept.txt", b"kept")]);
+    let files = w.ino(&["Files"]);
+    w.fs.mkdir(files, OsStr::new("empty"), 0).unwrap();
+    w.fs.mkdir(files, OsStr::new("repo"), 0).unwrap();
+    let repo = w.ino(&["Files", "repo"]);
+    w.fs.mkdir(repo, OsStr::new(".git"), 0).unwrap();
+    let git = w.ino(&["Files", "repo", ".git"]);
+    for d in ["objects", "refs"] {
+        w.fs.mkdir(git, OsStr::new(d), 0).unwrap();
+    }
+    let mut head = open_new(&w, &["Files", "repo", ".git"], "HEAD");
+    head.write(&w, 0, b"ref: refs/heads/main\n");
+    head.close(&w);
+    w.fs.mkdir(files, OsStr::new("gone"), 0).unwrap();
+    w.fs.rmdir(files, OsStr::new("gone"), 0).unwrap();
+    w.fs.rename(files, OsStr::new("old"), files, OsStr::new("new"), false, false, 0).unwrap();
+    killed_and_started_again(&mut w);
+    let names = w.names(w.ino(&["Files"]));
+    assert!(names.contains(&"empty".to_string()), "an empty folder made here: {names:?}");
+    assert!(!names.contains(&"gone".to_string()), "a folder deleted never comes back");
+    assert!(names.contains(&"new".to_string()) && !names.contains(&"old".to_string()), "renamed: {names:?}");
+    assert_eq!(w.read_all(&["Files", "new", "kept.txt"]).unwrap(), b"kept");
+    assert_eq!(w.names(w.ino(&["Files", "repo", ".git"])), ["HEAD", "objects", "refs"], "git init, then a kill: still a repository");
+    // sent: the folders are kept, and the log empties once nothing waits
+    w.commit(SETTLE_DELETE + 1);
+    w.fs.folders_settled();
+    assert!(w.c.folders().iter().any(|f| f == "empty"));
+}
+
+// How fast each program's writes go through the mounted drive and on the
+// plain disk beside it: steps acknowledged in ten seconds. Run by hand:
+// cargo test -p commonty-app --lib -- --ignored measure_programs_through_the_drive --nocapture
+#[test]
+#[ignore]
+fn measure_programs_through_the_drive() {
+    let fusermount = ["/run/wrappers/bin/fusermount3", "/usr/bin/fusermount3", "/bin/fusermount3"].into_iter().find(|p| std::path::Path::new(p).exists());
+    let Some(fusermount) = fusermount.filter(|_| std::path::Path::new("/dev/fuse").exists()) else { return };
+    let work = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/drive/killwork.py");
+    let mut w = world();
+    w.put_up(&[("mine.txt", b"mine")]);
+    let mnt = w.dir.path().join("mnt");
+    std::fs::create_dir(&mnt).unwrap();
+    let session = super::fuse::mount(w.fs.clone(), &mnt).unwrap();
+    let plain = w.dir.path().join("plain");
+    for mode in ["sqlite-delete", "sqlite-wal", "git", "editor"] {
+        for (place, root) in [("drive", mnt.join("Files").join(mode)), ("disk", plain.join(mode))] {
+            std::fs::create_dir_all(&root).unwrap();
+            let log = w.dir.path().join(format!("{mode}-{place}.log"));
+            let mut p = std::process::Command::new("python3").arg(&work).args(["write", mode]).arg(&root).arg(&log).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            std::thread::sleep(Duration::from_secs(10));
+            let _ = p.kill();
+            let _ = p.wait();
+            let n = std::fs::read_to_string(&log).map_or(0, |l| l.split_whitespace().count());
+            println!("{mode} on the {place}: {n} in 10 s");
+        }
+    }
+    drop(session);
+    let _ = std::process::Command::new(fusermount).args(["-u", "-z"]).arg(&mnt).status();
 }

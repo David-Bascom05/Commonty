@@ -141,6 +141,37 @@ impl Drop for Stager {
     }
 }
 
+const SMALL: &[u8; 8] = b"CTYSML01";
+
+/// A small secret (a drive scratch's key) sealed to the account's inbox key,
+/// as a staged save's header is: written with no secret, so while locked
+/// too, and opened only after an unlock (`open_small`)
+pub fn seal_small(dir: &Path, plain: &[u8]) -> Result<Vec<u8>, Error> {
+    let (gen, public) = inbox::locked_key(dir)?;
+    let mut head = Writer::default();
+    head.raw(SMALL);
+    head.u64(gen);
+    head.bytes(&seal_to(&public, plain)?);
+    Ok(head.buf)
+}
+
+/// What `seal_small` sealed, with the account's keys
+pub fn open_small(ring: &Ring, b: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut r = Reader::new(b);
+    if r.raw(8)? != SMALL {
+        return Err(Error::Corrupt("a sealed secret"));
+    }
+    let gen = r.u64()?;
+    if !takes(ring.current().0, gen) {
+        return Err(Error::Refused(format!("a sealed secret of generation {gen}, newer than this device's keys")));
+    }
+    let sealed = r.bytes()?;
+    if !r.done() {
+        return Err(Error::Corrupt("a sealed secret"));
+    }
+    ring.gen(gen)?.inbox_open(sealed)
+}
+
 // the path a space's staged save carries: never a name of one's own files,
 // so the client passes it over and the drive takes it to the space
 const SPACE: &str = "\u{0}space:";
