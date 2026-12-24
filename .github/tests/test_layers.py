@@ -180,7 +180,7 @@ class Threads(unittest.TestCase):
 WRITES = {
     # can be the only copy: to be moved, these first
     "app/pages/src/pages_boxes.rs": (3, 0, "yes: the edits no box has yet (its journal and its documents), and what of them does not read, set aside"),
-    "app/pages/src/lib.rs": (0, 2, "no: opening, and a sync's step; what it does not send stays in the journal"),
+    "app/pages/src/lib.rs": (0, 3, "no: opening, and what a sync or a notice brings in; what it does not send stays in the journal"),
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
     "app/git/src/ci.rs": (4, 12, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
@@ -236,7 +236,7 @@ class Writes(unittest.TestCase):
     def test_every_way_to_write_is_seen(self):
         for line in ("std::fs::write(p, b)", "fs::rename(a, b)", "tokio::fs::copy(a, b)", "use std::fs::write;", "use std::fs::{read, write};",
                      "File::create(p)", "std::fs::File::options().append(true)", "std::fs::OpenOptions::new()", "tempfile::NamedTempFile::new()",
-                     "commonty_storage::boxes::atomic_write(dir, name, b, None)", "kept::write_twice(p, b)", "kept::write(p, b)"):
+                     "commonty_storage::boxes::atomic_write(dir, name, b, None)", "kept::write_twice(p, b)", "kept::write(p, b)", "commonty_app_core::files::replace_file(to, f)"):
             self.assertEqual(len(layers.FILES.findall(line)), 1, line)
         for line in ("d.with_client_mut(|c| x)", "d.with_client_mut_bg(f)", "d.with_client_lent(f)", "d.with_client_away(f)", "d.with_shared(ns, true, f)",
                      "d.with_shared_device(ns, true, f)", "d.with_shared_client(ns, true, f)", "d.save_file(n, b)", "inbox::save_locked(d, n, b, t)"):
