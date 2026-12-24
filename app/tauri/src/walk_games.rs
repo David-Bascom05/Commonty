@@ -33,6 +33,8 @@ struct World {
     seeded: bool,
     invites: u32,
     chips: Vec<Value>,
+    // members invited from a server's page
+    added: Vec<[u8; 32]>,
     // the account's storage: each path's versions, oldest first
     store: BTreeMap<String, Vec<(String, Vec<u8>)>>,
     seq: u64,
@@ -61,7 +63,7 @@ fn entry(id: &str, name: &str, game: &str, memory_mib: u64) -> Value {
 }
 
 fn world() -> std::sync::MutexGuard<'static, World> {
-    static W: Mutex<World> = Mutex::new(World { games: vec![], boxes: BTreeMap::new(), seeded: false, invites: 0, chips: vec![], store: BTreeMap::new(), seq: 0 });
+    static W: Mutex<World> = Mutex::new(World { games: vec![], boxes: BTreeMap::new(), seeded: false, invites: 0, chips: vec![], added: vec![], store: BTreeMap::new(), seq: 0 });
     let mut w = W.lock().unwrap_or_else(|e| e.into_inner());
     if !w.seeded {
         w.seeded = true;
@@ -230,7 +232,9 @@ impl Source for Stand {
 
     fn players_of(&self, thing: &str) -> Vec<(String, String, bool)> {
         if thing.ends_with(":midgard") {
-            vec![("g-sam".into(), "Sam".into(), true), (hex::encode(ANA), "ana".into(), false)]
+            let names = self.members();
+            let added = world().added.iter().map(|k| (hex::encode(k), names.get(&hex::encode(k)).cloned().unwrap_or_default(), false)).collect::<Vec<_>>();
+            [vec![("g-sam".into(), "Sam".into(), true), (hex::encode(ANA), "ana".into(), false)], added].concat()
         } else {
             vec![(hex::encode(ME), "david".into(), false)]
         }
@@ -240,11 +244,19 @@ impl Source for Stand {
         [(hex::encode(ANA), "ana".to_string()), (hex::encode(SAM), "sam".to_string())].into()
     }
 
-    fn invites(&self, _: &str) -> Option<Value> {
-        Some(json!({ "body": "{}", "by": hex::encode(SAM), "sig": "00" }))
+    fn members(&self) -> BTreeMap<String, String> {
+        let mut m = self.names();
+        m.insert(hex::encode([9u8; 32]), "kim".into());
+        m
     }
 
-    fn sign_invites(&self, _: &str, _: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
+    fn invites(&self, _: &str) -> Option<Value> {
+        let body = json!({ "thing": "walk", "version": 1, "managers": [], "invited": [hex::encode(ANA)] }).to_string();
+        Some(json!({ "body": body, "by": hex::encode(SAM), "sig": "00" }))
+    }
+
+    fn sign_invites(&self, _: &str, invited: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
+        world().added = invited.iter().filter(|k| **k != ANA).copied().collect();
         Ok(())
     }
 
