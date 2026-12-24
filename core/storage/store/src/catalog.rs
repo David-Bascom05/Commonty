@@ -74,6 +74,22 @@ pub struct Stray {
     pub place: u64,
 }
 
+fn put_strays(w: &mut Writer, strays: &[Stray]) {
+    w.u64(strays.len() as u64);
+    for x in strays {
+        w.raw(&x.bundle);
+        w.u32(x.k);
+        w.u32(x.m);
+        w.u32(x.piece);
+        w.u64(x.place);
+    }
+}
+
+fn get_strays(r: &mut Reader) -> Result<Vec<Stray>, Error> {
+    let n = r.count(52)?;
+    (0..n).map(|_| Ok(Stray { bundle: r.hash()?, k: r.u32()?, m: r.u32()?, piece: r.u32()?, place: r.u64()? })).collect()
+}
+
 // a folder setting and when it was made: the latest wins when devices merge
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setting<T> {
@@ -172,6 +188,30 @@ impl Catalog {
                 m: s.value.1,
             })
             .collect()
+    }
+
+    /// The notes of where uploads write, as the file beside the catalog has
+    /// them (client.rs, UPLOADS): of this catalog as it was last written whole
+    pub fn encode_notes(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.u64(self.snapshot);
+        put_strays(&mut w, &self.strays);
+        w.buf
+    }
+
+    /// Those notes taken in at opening, unless they are of another catalog than
+    /// this. A piece the catalog itself lists is no stray: its upload was done
+    pub fn take_notes(&mut self, bytes: &[u8]) {
+        let mut r = Reader::new(bytes);
+        let (Ok(of), Ok(mut strays)) = (r.u64(), get_strays(&mut r)) else { return };
+        if of != self.snapshot || !r.done() {
+            return;
+        }
+        strays.retain(|x| {
+            let stripes = self.bundles.get(&x.bundle).map(|b| [&b.stripe, &b.old]);
+            !stripes.into_iter().flatten().flatten().any(|st| (st.k, st.m) == (x.k, x.m) && st.holders.iter().any(|h| (h.piece, h.place) == (x.piece as u64, x.place)))
+        });
+        self.strays = strays;
     }
 
     /// The open bundles with anything in them take nothing more: what is
@@ -298,15 +338,7 @@ impl Catalog {
         for d in &self.retired {
             w.u64(*d);
         }
-        let strays: &[Stray] = if shared { &[] } else { &self.strays };
-        w.u64(strays.len() as u64);
-        for x in strays {
-            w.raw(&x.bundle);
-            w.u32(x.k);
-            w.u32(x.m);
-            w.u32(x.piece);
-            w.u64(x.place);
-        }
+        put_strays(&mut w, if shared { &[] } else { &self.strays });
         w.u64(self.repair_rate);
         w
     }
@@ -435,16 +467,7 @@ impl Catalog {
         for _ in 0..n {
             c.retired.insert(r.u64()?);
         }
-        let n = r.count(52)?;
-        for _ in 0..n {
-            c.strays.push(Stray {
-                bundle: r.hash()?,
-                k: r.u32()?,
-                m: r.u32()?,
-                piece: r.u32()?,
-                place: r.u64()?,
-            });
-        }
+        c.strays = get_strays(&mut r)?;
         c.repair_rate = r.u64()?;
         if !r.done() {
             return Err(Error::Corrupt("trailing bytes"));
