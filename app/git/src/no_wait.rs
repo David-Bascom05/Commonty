@@ -4,25 +4,18 @@
 use crate::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::signin::{write_bound, Bound};
-use commonty_app_device::testing::{alone, Slow, PIN};
+use commonty_app_device::testing::{again, second, until_whole, with_slow_box, Slow, PIN};
 use serde_json::{json, Value};
 use std::sync::mpsc::{channel, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-fn device(dir: &std::path::Path) -> Device {
+fn device(dir: &std::path::Path) -> (Device, Arc<Slow>) {
     write_bound(dir, &Bound { username: "maria".into(), account: hex::encode([7; 32]), joining: false, guest: false }).unwrap();
-    let d = alone(dir);
-    d.unlock(Some(PIN)).unwrap();
-    // the account is made with the first box
-    d.with_client_mut(|c| {
-        c.attach(9, "r", "h", "box", std::sync::Arc::new(Slow::default()));
-        Ok(())
-    })
-    .unwrap();
-    d.sync_whole().unwrap();
+    let (d, slow) = with_slow_box(dir);
     let owner = d.with_client(|c| Ok(c.owner())).unwrap();
     commonty_git::order::set(&owner, Some(std::sync::Arc::new(crate::gitworld::MemoryOrder::default())));
-    d
+    (d, slow)
 }
 
 fn ask(d: &Device, v: Value) -> Result<Value, String> {
@@ -76,7 +69,7 @@ fn reads() -> Vec<Value> {
 #[test]
 fn every_page_answers_while_a_sync_has_the_client() {
     let tmp = tempfile::tempdir().unwrap();
-    let d = device(tmp.path());
+    let (d, _) = device(tmp.path());
     ask(&d, json!({ "do": "create", "repo": "garden", "description": "Beans" })).unwrap();
     let before: Vec<_> = reads().into_iter().map(|r| ask(&d, r)).collect();
     let (go, t) = held(&d);
@@ -93,7 +86,7 @@ fn every_page_answers_while_a_sync_has_the_client() {
 #[test]
 fn a_fresh_look_asks_for_a_sync_and_waits_for_none() {
     let tmp = tempfile::tempdir().unwrap();
-    let d = device(tmp.path());
+    let (d, _) = device(tmp.path());
     ask(&d, json!({ "do": "create", "repo": "garden" })).unwrap();
     let now = commonty_app_device::device::now();
     // one that ended just now covers it
@@ -107,4 +100,92 @@ fn a_fresh_look_asks_for_a_sync_and_waits_for_none() {
     assert_eq!(d.inner().synced, 0);
     drop(go);
     t.join().unwrap();
+}
+
+/// A box that took the connection and says nothing, and a sync asking it
+#[test]
+fn a_repository_is_made_while_a_sync_waits_for_a_box() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = device(tmp.path());
+    slow.hold();
+    let syncing = d.clone();
+    let sync = std::thread::spawn(move || syncing.sync_now());
+    while slow.waiting() == 0 {
+        std::thread::yield_now();
+    }
+    let began = Instant::now();
+    ask(&d, json!({ "do": "create", "repo": "garden", "description": "Beans" })).unwrap();
+    assert!(began.elapsed() < Duration::from_secs(4), "waited {:?}", began.elapsed());
+    assert!(slow.waiting() > 0, "the box had not answered yet");
+    let named = |d: &Device| ask(d, json!({ "do": "repos" })).unwrap().to_string().contains("\"garden\"");
+    assert!(named(&d), "not on the screen at once");
+    slow.release();
+    sync.join().unwrap();
+    // the app stopped before any box heard of it
+    drop(d);
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    assert!(named(&d), "gone with the app");
+}
+
+/// Queued while public, made private on another device just before it goes
+#[test]
+fn a_job_goes_out_only_by_what_the_boxes_hold_now() {
+    use commonty_git::repo::{move_to, Fresh};
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = device(&tmp.path().join("phone"));
+    let mut laptop = second(&d, &tmp.path().join("laptop"), &slow);
+    ask(&d, json!({ "do": "create", "repo": "tool", "public": true })).unwrap();
+    let src = tmp.path().join("src");
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&src).args(["-c", "user.name=Maria", "-c", "user.email=maria@example.org"]).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap().trim().to_string()
+    };
+    std::fs::create_dir(&src).unwrap();
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let commit = git(&["rev-parse", "HEAD"]);
+    let (pack, _) = commonty_git::gitcli::Git::at(&src.join(".git")).pack(std::slice::from_ref(&commit), &[]).unwrap();
+    let file = tmp.path().join("pack");
+    std::fs::write(&file, &pack).unwrap();
+    let local = crate::git::local(&d, &d.dir.join("git"), "maria");
+    let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
+        d.with_client_mut(|c| {
+            f(c);
+            Ok(())
+        })
+    };
+    let push = serde_json::from_value(json!({
+        "do": "git.push", "repo": "tool", "size": pack.len(), "listed": {},
+        "updates": [{ "src": commit, "dst": "refs/heads/main", "force": false }],
+    }))
+    .unwrap();
+    commonty_git::serve::handle(&with, &local, push, Some(&file), &mut |_| Ok(true)).unwrap();
+    until_whole(&d);
+    let may = || d.may_send(&local, "tool", &commit, None);
+    assert_eq!(may(), Ok(true));
+
+    laptop.sync().unwrap();
+    let fresh = Fresh::sync(&mut laptop, 0);
+    move_to(&mut laptop, "tool", false, &fresh).unwrap();
+    laptop.sync().unwrap();
+    // a box not heard: nothing is known, and nothing goes
+    slow.refuse(Some("index/"));
+    assert!(may().is_err());
+    slow.refuse(None);
+    assert_eq!(may(), Ok(false));
+}
+
+/// A sync that ended a moment ago says nothing of now
+#[test]
+fn only_a_sync_of_its_own_is_a_whole_view() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = device(tmp.path());
+    until_whole(&d);
+    assert_eq!(d.git_change(|c| Ok(c.current())), Ok(false));
+    assert_eq!(d.git_beside(|c| Ok(c.current())), Ok(false));
+    assert_eq!(d.git_now(|c| Ok(c.current())), Ok(true));
+    slow.refuse(Some("index/"));
+    assert!(d.git_now(|_| Ok(())).is_err());
 }

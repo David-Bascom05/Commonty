@@ -1667,6 +1667,12 @@ impl Local {
         Ok(())
     }
 
+    /// Whether something is still done only on a whole view of the boxes:
+    /// repositories whose records no users service orders, or not all yet
+    pub fn wants_whole(&self, owner: &[u8; 32]) -> bool {
+        crate::order::get(owner).is_none() || !Settings::read(&self.dir).is_ok_and(|s| s.migrated)
+    }
+
     // Once, from a view just synced with every box answering: every
     // repository's record ordered (repo::migrate)
     pub fn order_all(&self, c: &mut dyn Storage) -> Result<(), String> {

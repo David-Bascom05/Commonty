@@ -487,6 +487,7 @@ crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub flu
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub more: bool
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub published: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub resynced: bool
+crate::client: #[derive(Clone, Debug, Default)] pub struct SyncReport :: pub whole: bool
 crate::client: #[derive(Clone, Debug, Default)] pub struct TakeBack
 crate::client: #[derive(Clone, Debug, Default)] pub struct TakeBack :: pub forks: usize
 crate::client: #[derive(Clone, Debug, Default)] pub struct TakeBack :: pub pending: Vec<u64>

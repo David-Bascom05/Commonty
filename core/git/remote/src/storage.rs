@@ -19,8 +19,9 @@ pub trait Storage {
     fn sync(&mut self) -> Result<(), String>;
     fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String>;
     fn reader(&self, name: &str) -> Result<Box<dyn Read + '_>, String>;
-    // whether this is what the boxes held when it was last synced, just now:
-    // not so for a copy read beside a sync, which stands for no whole view
+    // whether this is what every box held at a sync made for this very work:
+    // not so for a copy read beside a sync, or for what the device has, which
+    // stand for no whole view
     fn current(&self) -> bool { true }
     // whether this reads a copy of the client beside its sync, and the newest
     // copy taken: asked as a mirror begins
