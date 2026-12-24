@@ -975,6 +975,13 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(on) = value["photosOpenFails"].as_bool() {
             PHOTOS_OPEN_FAILS.store(on, Ordering::SeqCst);
         }
+        if let Some(on) = value["photosMonthsLate"].as_bool() {
+            MONTHS_LATE.0.lock().unwrap_or_else(|e| e.into_inner()).0 = on;
+        }
+        if value["photosMonthsCome"].as_bool() == Some(true) {
+            MONTHS_LATE.0.lock().unwrap_or_else(|e| e.into_inner()).1 += 1;
+            MONTHS_LATE.1.notify_all();
+        }
         if let Some(on) = value["photosCold"].as_bool() {
             let mut c = PHOTOS_COLD.lock().unwrap_or_else(|e| e.into_inner());
             c.0 = on;
@@ -1219,6 +1226,19 @@ const SCROLL_LOAD_OK: &str = "=(() => { const x = window.__sl; if (!x) return fa
   window.__note = `${r.n} frames to ${Math.round(r.end)} px: ${r.decodes} tiles decoded, ${r.imgs} <img> tiles, ${r.draws} draws, ${r.read} layout reads, ${r.inFlightMost} decodes at most at once, ${r.videosAhead} videos read ahead; as <img>: ${back.imgs} <img>; main thread ${r.cpu === null ? 'not read' : r.cpu.toFixed(2) + ' ms'} CPU a frame, gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
   return r.end > 20000 && r.decodes > 0 && r.imgs === 0 && r.draws <= r.n + 2 && r.read <= 3 * r.draws + 6 && r.inFlightMost <= 6 && r.videosAhead === 0 && back.imgs > 0; })()";
 
+// Two syncs in a row build the grid twice, and the month the first one asked
+// for is answered last: the rows it was for are gone, and the tiles on
+// screen keep their pictures. Then the grid as the steps after it expect
+const LATE_MONTH: &str = "(async () => { window.__late = null; const wait = (ms) => new Promise((r) => setTimeout(r, ms));\
+  const until = async (f) => { for (let i = 0; i < 1500 && !f(); i++) await wait(10); };\
+  const { photos } = await import('./screens/photos/photos.js'); const sc = document.querySelector('.ph-scroll'); const s = sc.getBoundingClientRect();\
+  const seen = () => [...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.bottom > s.top && r.top < s.bottom; });\
+  const bare = () => seen().filter((t) => !t.firstElementChild).length;\
+  sc.scrollTop = window.__photos.months[2] + 100; await until(() => seen().length && !bare());\
+  await __w.world({ photosMonthsLate: true }); photos.changed(['photos']); await until(() => !seen().length); await wait(300);\
+  await __w.world({ photosMonthsLate: false }); photos.changed(['photos']); await until(() => seen().length && !bare()); const before = bare();\
+  await __w.world({ photosMonthsCome: true }); await wait(500); window.__late = { tiles: seen().length, before, after: bare() }; sc.scrollTop = 0; })()";
+
 // Git opened from Home, timed until its list of repositories shows
 const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
 
@@ -1273,6 +1293,13 @@ fn desktop() -> Vec<Step> {
         // a long scroll through thousands of photos, judged on what the
         // grid did, the same on every machine (SCROLL_LOAD_OK)
         s("PhotosScrollLoad", SCROLL_LOAD, SCROLL_LOAD_OK),
+        // each tile's canvas in memory, never on the GPU: those draw nothing
+        // once the grid is shown again after the viewer (photos.js, cropOf).
+        // This step sees the canvas's kind alone, not what is painted: on
+        // Xvfb's software GL both kinds paint. That every tile is painted
+        // after the viewer shows only on a GPU, looked at by hand (2026-12-24)
+        s("PhotosTilesInMemory", "", "=(() => { const all = [...document.querySelectorAll('.ph-tile canvas')]; const gpu = all.filter((c) => c.getContext('2d')?.getContextAttributes?.().willReadFrequently !== true).length; window.__note = `${all.length} tiles, ${gpu} drawn on the GPU`; return all.length > 8 && gpu === 0; })()"),
+        s("PhotosLateMonth", LATE_MONTH, "=(() => { const x = window.__late; if (!x) return false; window.__note = `${x.tiles} tiles on screen, ${x.before} without a picture before the late answer, ${x.after} after`; return x.tiles > 8 && x.before === 0 && x.after === 0; })()"),
         // a plain click on the photo on screen farthest from its middle, the
         // last the grid gets ready: no hover, as on a phone. Its picture was
         // decoded before the tap (`had`), and the tap comes once the grid has
@@ -2297,6 +2324,8 @@ fn walk_month(m: u32) -> Value {
         "offset": 0, "w": 4000, "h": 3000, "media": if i % 37 == 5 || (no_tile(m, i) && i % 2 == 0) { 1 } else if walk_raw_at(i) { 2 } else { 0 }, "flags": u8::from(i % 11 == 0), "duration": 42_000,
         "tile": !no_tile(m, i) })).collect::<Vec<_>>())
 }
+// months asked while `.0` are answered only when `.1` moves on
+static MONTHS_LATE: (Mutex<(bool, u64)>, std::sync::Condvar) = (Mutex::new((false, 0)), std::sync::Condvar::new());
 fn photos(action: &Value) -> Result<Value, String> {
     let month_of = |k: u32| 202512 - (k / 12) * 100 - (k % 12);
     match action["do"].as_str().unwrap_or("") {
@@ -2322,7 +2351,15 @@ fn photos(action: &Value) -> Result<Value, String> {
         "walkCpu" => Ok(web_cpu()),
         "textLayer" => crate::commands::text_layer(action),
         "summary" => Ok(walk_summary(month_of)),
-        "month" => Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32)),
+        "month" => {
+            let mut late = MONTHS_LATE.0.lock().unwrap_or_else(|e| e.into_inner());
+            if late.0 {
+                let came = late.1;
+                while late.1 == came { late = MONTHS_LATE.1.wait(late).unwrap_or_else(|e| e.into_inner()); }
+            }
+            drop(late);
+            Ok(walk_month(action["month"].as_u64().unwrap_or(0) as u32))
+        }
         "open" => Ok(json!({ "token": walk_token(), "summary": walk_summary(month_of), "first": { "month": month_of(0), "entries": walk_month(month_of(0)) } })),
         "details" => Ok(json!({ "id": action["id"], "taken": 1_764_000_000, "camera": "NIKON Z 50", "name": "DSC_6052.NEF",
             "width": 6048, "height": 4024, "place": { "lat": 42.36, "lon": -71.06 }, "from": "Imported from Ente", "caption": null })),

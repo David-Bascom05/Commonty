@@ -186,6 +186,11 @@ at the size it is shown. It is met by making loading and drawing fast:
   canvas that keeps its pixels, with a prefetch window that grows with scroll
   speed. A tile not decoded by the time it is on screen is a bug to fix,
   never something to mask.
+  - Each canvas is kept in memory (`willReadFrequently`), not on the GPU:
+    WebKitGTK paints nothing of a GPU canvas taken out of the page and put
+    back, which is every tile after the viewer. Only a real GPU shows it.
+  - A picture is one canvas, so a row already taken out of the grid fills
+    nothing when its month comes late: it would take it from the tile shown.
   - Not in a worker: the page decodes the tiles itself, as it must keep doing
     in WebKitGTK's composited window. An `<img>` is not it either: WebKit
     decodes it again on the page's thread as it paints (2.6 ms a frame,
