@@ -490,9 +490,7 @@ impl Engine {
                                     _ => return Err(refuse(400, "bad-request", "a resize names cores, memory and disk")),
                                 };
                                 let policy = engine.compute_policy.clone();
-                                if matches!(c.what.as_str(), "start" | "restart") {
-                                    engine.compute.may_start(&c.id, &boxes).map_err(|e| refuse(409, "not-changed", &e))?;
-                                }
+                                engine.compute.may_change(&hex::encode(account), &c.id, &c.what, &boxes, &policy).map_err(|e| refuse(409, "not-changed", &e))?;
                                 let k = engine.compute.change_game(&account, &member, &c.id, &c.what, size, &boxes, &policy, now).map_err(|e| refuse(409, "not-changed", &e))?;
                                 // in Trash it is off the networks; back, on them again
                                 match c.what.as_str() {
@@ -568,9 +566,7 @@ impl Engine {
                             }
                             "computer-change" => {
                                 let c = change.ok_or("a change")?;
-                                if matches!(c.what.as_str(), "start" | "restart") {
-                                    engine.compute.may_start(&c.id, &boxes).map_err(|e| refuse(409, "not-changed", &e))?;
-                                }
+                                engine.compute.may_change(&hex::encode(account), &c.id, &c.what, &boxes, &engine.compute_policy).map_err(|e| refuse(409, "not-changed", &e))?;
                                 let k = engine.compute.change(&account, &c.id, &c.what, now).map_err(|e| refuse(409, "not-changed", &e))?;
                                 // in Trash it is off the network; back, on it again
                                 match c.what.as_str() {

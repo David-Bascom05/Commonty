@@ -396,6 +396,9 @@ pub const NO_ROOM: &str = "no room right now";
 /// and when My hardware only would reserve more than its share of a box
 pub const MOST_RESERVED: &str = "My hardware only reserves at most half of what your boxes have, all together: choose less, or Any box";
 
+/// and when a restore from Trash would
+pub const RESTORE_PAST_HALF: &str = "My hardware only reserves at most half of what your boxes have, all together: delete another computer or game server of yours first, then restore this one";
+
 /// Asked more than any box that may run it could ever take: what the largest
 /// can, its room empty (the QEMU's own memory off it)
 pub fn past_any_box(b: &Candidate, cap: Res) -> String {
@@ -475,6 +478,18 @@ impl Ask {
     }
 }
 
+impl BoxOrders {
+    /// Whether an order of computer `id` with one of these verbs waits
+    fn waits(&self, id: &str, verbs: &[&str]) -> bool {
+        self.waiting.iter().any(|w| {
+            serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
+                let of = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id")));
+                of.is_some_and(|of| of == id) && v["do"].as_str().is_some_and(|d| verbs.contains(&d))
+            })
+        })
+    }
+}
+
 impl Computers {
     /// The member's computers
     pub fn of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)> {
@@ -484,12 +499,25 @@ impl Computers {
     /// Whether a stopped computer (or game server) has room to run again on
     /// its box, beside what runs there now. One that runs already, or a box
     /// that names no room, is left to the box
-    pub(crate) fn may_start(&self, id: &str, boxes: &[Candidate]) -> Result<(), String> {
+    fn may_start(&self, id: &str, boxes: &[Candidate]) -> Result<(), String> {
         let Some(k) = self.kept.get(id).filter(|k| !k.running && k.trashed == 0) else { return Ok(()) };
         let Some((cap, jobs)) = boxes.iter().find(|b| b.id == k.box_id && shares_room(&b.capabilities)).and_then(|b| Some((b.capacity()?, b.jobs))) else { return Ok(()) };
         let need = Res { cpu_millis: k.held().cpu_millis, memory: k.held().memory + OVERHEAD };
         if !self.running_on(k.box_id).add(jobs).add(need).within(cap) {
             return Err(NO_ROOM.into());
+        }
+        Ok(())
+    }
+
+    /// What is checked before a member's `change` of one of their things
+    pub fn may_change(&self, owner: &str, id: &str, what: &str, boxes: &[Candidate], policy: &Policy) -> Result<(), String> {
+        if matches!(what, "start" | "restart") {
+            self.may_start(id, boxes)?;
+        }
+        // a thing in Trash reserves nothing: back out of it, it reserves again
+        let back = self.kept.get(id).filter(|k| what == "restore" && k.owner == owner && k.trashed != 0 && k.mine_only && k.ours);
+        if back.is_some_and(|k| !k.held().within(self.reservable(owner, Some(id), policy))) {
+            return Err(RESTORE_PAST_HALF.into());
         }
         Ok(())
     }
@@ -776,8 +804,10 @@ impl Computers {
                             k.unmade = true;
                             k.running = false;
                         }
-                        // whether it runs is not known: never said to
-                        "create" | "start" => k.running = false,
+                        // whether it runs is not known: never said to, unless
+                        // another start of it waits, which may yet run it:
+                        // its room stays held till that one answers
+                        "create" | "start" => k.running &= orders.waits(id, &["start"]),
                         "purge" => {
                             k.purging = false;
                             // a closed purge the box cannot do as things are
@@ -1204,6 +1234,44 @@ pub(crate) mod tests {
         has(&mut c, &[]);
         assert!(put(&mut c, &p, &reserve(2, 250, GIB / 2), &[]).is_err());
         assert!(c.kept[&half.id].running);
+    }
+
+    // Trash reserves nothing, so a restore reserves again, and is refused
+    // where it no longer fits: it waits in Trash until it does
+    #[test]
+    fn a_restore_never_takes_the_reservations_past_the_half() {
+        let (mut c, p, me) = (Computers::default(), Policy::default(), hex::encode([1; 32]));
+        let one = [own(1)];
+        has(&mut c, &one);
+        let (first, second) = (reserve(1, 4000, 16 * GIB), reserve(2, 4000, 16 * GIB));
+        put(&mut c, &p, &first, &one).unwrap();
+        c.change(&[1; 32], &first.id, "delete", 101).unwrap();
+        put(&mut c, &p, &second, &one).unwrap();
+        assert_eq!(c.may_change(&me, &first.id, "restore", &one, &p).unwrap_err(), RESTORE_PAST_HALF);
+        // another member's ask says nothing of it
+        assert!(c.may_change("someone else", &first.id, "restore", &one, &p).is_ok());
+        c.change(&[1; 32], &second.id, "delete", 102).unwrap();
+        c.may_change(&me, &first.id, "restore", &one, &p).unwrap();
+    }
+
+    // the first of two starts ends unknown while the second still waits:
+    // the box may run it yet, so its room is not another's
+    #[test]
+    fn a_start_still_on_its_way_holds_its_room() {
+        let (mut c, p) = (Computers::default(), Policy::default());
+        let one = [own(1)];
+        has(&mut c, &one);
+        let first = reserve(1, 4000, 4 * GIB);
+        put(&mut c, &p, &first, &one).unwrap();
+        c.change(&[1; 32], &first.id, "start", 101).unwrap();
+        let seq: Vec<u64> = c.boxes["1"].waiting.iter().filter(|w| w.order.contains("\"start\"")).map(|w| w.seq).collect();
+        assert_eq!(seq.len(), 2);
+        let lost = |seq| Done { seq, error: Some("its service restarted".into()), unknown: true };
+        c.outcomes(1, &[lost(seq[0])]).unwrap();
+        assert!(c.kept[&first.id].running);
+        assert_eq!(put(&mut c, &p, &Ask { place: "any".into(), ..reserve(2, 4000, GIB) }, &one).unwrap_err(), NO_ROOM);
+        c.outcomes(1, &[lost(seq[1])]).unwrap();
+        assert!(!c.kept[&first.id].running);
     }
 
     /// A box as its release signs it: the whole machine, and what of it
