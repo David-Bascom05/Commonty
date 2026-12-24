@@ -4444,7 +4444,8 @@ impl Client {
     // when it was saved) and dropped the pieces known here: its record in
     // another ratio, asked of the boxes once the known one cannot be read.
     // Only the ratios the bundle can have are asked for, each of each box,
-    // and only a record whose pieces read counts. Nothing found is
+    // then those the boxes list for it (a folder's ratio this device was
+    // never told of); only a record whose pieces read counts. Nothing found is
     // remembered: scrolling an album with a box off asks once a bundle, not
     // once a picture. It reads pieces only (fetch_bundle), so it never looks
     // again from within
@@ -4464,23 +4465,34 @@ impl Client {
                 }
             }
         }
-        let signers = self.signers();
-        for (k, m) in ratios {
-            let name = stripe_name(&known.bundle, k as u32, m as u32);
-            let record = self.places_nearest_first().into_iter().find_map(|place| {
-                let st = Stripe::decode(&self.stores[&place].get(&name).ok()?).ok()?;
-                let same = (st.bundle, st.k as u64, st.m as u64, st.len) == (known.bundle, k, m, known.len);
-                (same && st.valid(&signers)).then_some(st)
-            });
-            if let Some(st) = record {
-                let st = self.freshest_stripe(&st);
-                if let Ok(bytes) = self.fetch_bundle(&st) {
-                    return Some((st, bytes));
-                }
-            }
+        if let Some(found) = ratios.iter().find_map(|r| self.cut_in(known, *r)) {
+            return Some(found);
+        }
+        let from = format!("stripes/{}.", hex(&known.bundle));
+        let mut listed: BTreeSet<(u64, u64)> = BTreeSet::new();
+        for s in self.stores.values() {
+            let names = s.list_page("stripes/", &from, 16).unwrap_or_default();
+            listed.extend(names.iter().filter_map(|n| parse_stripe_name(n)).filter(|(b, ..)| *b == known.bundle).map(|(_, k, m)| (k as u64, m as u64)));
+        }
+        listed.retain(|r| *r != (known.k as u64, known.m as u64) && !ratios.contains(r) && valid_ratio(r.0, r.1));
+        if let Some(found) = listed.iter().find_map(|r| self.cut_in(known, *r)) {
+            return Some(found);
         }
         self.in_vain.lock().unwrap_or_else(|e| e.into_inner()).insert(known.bundle);
         None
+    }
+
+    // a bundle by its signed record in this ratio, when its pieces read
+    fn cut_in(&self, known: &Stripe, (k, m): (u64, u64)) -> Option<(Stripe, Vec<u8>)> {
+        let signers = self.signers();
+        let name = stripe_name(&known.bundle, k as u32, m as u32);
+        let st = self.places_nearest_first().into_iter().find_map(|place| {
+            let st = Stripe::decode(&self.stores[&place].get(&name).ok()?).ok()?;
+            let same = (st.bundle, st.k as u64, st.m as u64, st.len) == (known.bundle, k, m, known.len);
+            (same && st.valid(&signers)).then_some(st)
+        })?;
+        let st = self.freshest_stripe(&st);
+        self.fetch_bundle(&st).ok().map(|bytes| (st, bytes))
     }
 
     /// The places reachable now, nearest first by the ranker (the reach

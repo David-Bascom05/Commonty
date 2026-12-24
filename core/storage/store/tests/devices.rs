@@ -1868,3 +1868,25 @@ fn old_pieces_go_after_a_stop_on_either_side_of_the_telling() {
         old_pieces_go_after_a_restart("stopped", &dir, &bs);
     }
 }
+
+// The pieces in a ratio no catalog on the boxes names, nor any rule a new
+// device knows: the boxes' own lists say it
+#[test]
+fn a_ratio_only_the_boxes_know_is_found_in_their_lists() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(6);
+    let mut a = laptop(&dir, &bs);
+    a.put("x/f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    let mine = format!("index/{:016x}", a.cat.device);
+    let before = bs[0].get(&mine).unwrap();
+    a.set_ratio("x", 4, 2).unwrap();
+    a.sync().unwrap();
+    a.sync().unwrap();
+    assert_eq!(pieces(&bs), 6, "only the new ones are left");
+    for b in &bs {
+        b.put(&mine, &before).unwrap();
+    }
+    let r = reader(&dir, &root(&a), &bs, "new");
+    assert_eq!(r.get("x/f").unwrap(), data(200_000, 1));
+}
