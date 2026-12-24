@@ -8,6 +8,7 @@ mod e2e_git;
 mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
+pub mod beside;
 pub mod ci;
 #[cfg(all(test, unix))]
 mod no_wait;
@@ -22,6 +23,7 @@ use prelude::*;
 
 /// What this crate adds to the device
 pub mod prelude {
+    pub use crate::beside::GitStorage;
     pub use crate::ci::CiExt;
     pub use crate::git::GitExt;
     pub use crate::shared::SharedGitExt;

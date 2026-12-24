@@ -1,6 +1,7 @@
 //! CI on boxes, sent and collected by this device (docs/design/ci.md,
 //! Carrying a private job, Carrying a public job): the jobs it queued, each
 //! sealed to a box, and their results stored as runs of the repository.
+use crate::beside::GitStorage;
 use commonty_app_device::control::{Added, Control, PENDING_LOCK};
 use commonty_app_device::device::{now, Device};
 use commonty_ci_workflow::images::{Capacity, Load, Size};
@@ -967,12 +968,6 @@ impl Ci<'_> {
             }
         }
         self.save_public_pending(&still)
-    }
-
-    /// Whether a job may go to another's box, by what every box holds now; an
-    /// error, and nothing sent, while one was not heard
-    pub fn may_send(&self, local: &commonty_git::app::Local, repo: &str, commit: &str, fork: Option<u64>) -> Result<bool, String> {
-        self.git_now(|c| commonty_git::dispatch::sendable_from(c, local, repo, commit, fork))
     }
 
     /// One public job moved on; true once it is done with

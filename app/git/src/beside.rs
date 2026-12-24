@@ -2,7 +2,8 @@
 //! CI read comes from the device's read copy, beside whatever has the client
 //! (`Beside`); a change has the client from its first file to its last, so
 //! two never mix, and leaves the sync it asks for to the sync loop (`Held`).
-use crate::{device::Device, net::promptly};
+//! Here, not in the device: the device knows no app (docs/design/layers.md)
+use commonty_app_device::{device::Device, net::promptly};
 use commonty_git::storage::Storage;
 use commonty_storage::{
     boxes::PieceStore,
@@ -87,9 +88,25 @@ impl Storage for Held<'_> {
     fn on_boxes(&self, prefix: &str) -> bool { self.c.on_boxes(prefix) }
 }
 
-impl Device {
+/// Git's storage on the device, as Git reads and changes it
+pub trait GitStorage {
+    fn git_beside<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String>;
+    fn git_now<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String>;
+    fn git_ahead(&self, repo: &str, records: bool);
+    /// Whether a job may go to another's box, by what every box holds now; an
+    /// error, and nothing sent, while one was not heard
+    fn may_send(&self, local: &commonty_git::app::Local, repo: &str, commit: &str, fork: Option<u64>) -> Result<bool, String> {
+        self.git_now(|c| commonty_git::dispatch::sendable_from(c, local, repo, commit, fork))
+    }
+    fn git_change<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Result<T, String>;
+    fn git_held<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String>;
+    fn git_behind<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Option<Result<T, String>>;
+    fn git_away<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Option<Result<T, String>>;
+}
+
+impl GitStorage for Device {
     /// `f` reads Git's storage beside whatever has the client
-    pub fn git_beside<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
+    fn git_beside<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
         let view = self.read_copy()?;
         promptly(|| f(&mut Beside { device: self, view, whole: false }))
     }
@@ -97,7 +114,7 @@ impl Device {
     /// The same on what the boxes hold now, for what goes to others: after a
     /// sync, the client held by nobody meanwhile. An error when a box was not
     /// heard: nothing is said of what it may hold
-    pub fn git_now<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
+    fn git_now<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
         if !self.sync_whole()? {
             return Err("not every box was heard just now".into());
         }
@@ -107,7 +124,7 @@ impl Device {
     /// Before a change of `repo` takes the client: what it asks the users
     /// service first. `records`: it writes a record of the repository, else
     /// it asks only where it writes in the clear
-    pub fn git_ahead(&self, repo: &str, records: bool) {
+    fn git_ahead(&self, repo: &str, records: bool) {
         let Ok(public) = self.git_beside(|c| Ok(commonty_git::repo::locate(c, repo).1)) else { return };
         let Ok(owner) = self.with_client(|c| Ok(c.owner())) else { return };
         if records || public {
@@ -119,13 +136,13 @@ impl Device {
     /// of what the boxes hold, it is made again after a sync, the client held
     /// by nobody meanwhile
     #[track_caller]
-    pub fn git_change<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
+    fn git_change<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
         match self.git_held(false, &f) {
             Err(e) if commonty_git::repo::wants_newer(&e) => {
                 let whole = self.sync_whole()?;
                 if whole {
                     // every box answered just now
-                    crate::net::heard_all();
+                    commonty_app_device::net::heard_all();
                 }
                 self.git_held(whole, &f)
             }
@@ -136,7 +153,7 @@ impl Device {
     /// One turn with the client. `whole`: a whole sync ended as a part of
     /// this very work (`sync_whole`)
     #[track_caller]
-    pub fn git_held<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
+    fn git_held<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
         promptly(|| self.with_client_mut(|c| f(&mut Held { device: self, c, whole })))
     }
 
@@ -144,7 +161,7 @@ impl Device {
     /// a sync does, and is gone on with at the next look. None when a sync
     /// has the client, or locked
     #[track_caller]
-    pub fn git_behind<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Option<Result<T, String>> {
+    fn git_behind<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Option<Result<T, String>> {
         match self.git_away(false, &f)? {
             Err(e) if commonty_git::repo::wants_newer(&e) => self.git_away(self.sync_whole().ok()?, &f),
             done => Some(done),
@@ -153,7 +170,7 @@ impl Device {
 
     /// One turn of it, `whole` as for `git_held`
     #[track_caller]
-    pub fn git_away<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Option<Result<T, String>> {
+    fn git_away<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Option<Result<T, String>> {
         self.with_client_away(|c| f(&mut Held { device: self, c, whole }))
     }
 }
