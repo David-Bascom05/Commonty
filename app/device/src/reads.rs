@@ -48,7 +48,9 @@ pub fn deferrable(name: &str) -> bool {
 /// The window's names for the services a changed file belongs to (app.js,
 /// `commonty-changed`)
 pub fn services_of(name: &str) -> Vec<&'static str> {
-    if name.starts_with("photos/") {
+    if commonty_app_core::names::keeper(name).is_none() {
+        vec!["files", "home"]
+    } else if name.starts_with("photos/") {
         vec!["photos", "home"]
     } else if name.starts_with("movies/") {
         vec!["movies", "home"]
@@ -206,6 +208,8 @@ mod tests {
             (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),
             ("mail/in/1", &["mail"]),
             ("notes.txt", &["files", "home"]),
+            ("~photos/cat.jpg", &["files", "home"]),
+            ("photos/2026/cat.jpg", &["files", "home"]),
         ] {
             assert_eq!(services_of(name), screens, "{name}");
         }

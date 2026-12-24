@@ -295,6 +295,9 @@ crate::device: pub const STORAGE: &str
 crate::device: pub fn leftover_keys(storage: &Path) -> Vec<String>
 crate::device: pub fn move_storage(dir: &Path)
 crate::device: pub fn now() -> u64
+crate::device: pub fn persons_file(c: &Client, name: &str) -> Result<String, String>
+crate::device: pub fn persons_files(c: &Client) -> Vec<commonty_storage::client::Listed>
+crate::device: pub fn persons_place(c: &Client, name: &str) -> String
 crate::device: pub struct By<'a>
 crate::device: pub struct Inner
 crate::device: pub struct Inner :: pub client: Option<Client>

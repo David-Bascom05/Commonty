@@ -393,13 +393,15 @@ fn steps(t: &T) {
 
     // Files, a delete asked about
     let f = t.sh(
-        "set -e; echo hello > f.txt; commonty files put f.txt notes/f.txt; commonty files list;\
-         commonty files get notes/f.txt back.txt; cat back.txt; commonty files delete notes/f.txt",
+        "set -e; echo hello > f.txt; commonty files put f.txt notes/f.txt; commonty files put f.txt photos/f.txt; commonty files list;\
+         commonty files get notes/f.txt back.txt; cat back.txt; commonty files get photos/f.txt - > back.txt; cmp f.txt back.txt;\
+         if commonty files get .commonty/apps - 2>/dev/null; then exit 1; fi; commonty files delete notes/f.txt",
     );
     t.answer(&format!("{} wants to use Files", t.term()), true);
     t.answer(&format!("{} wants to delete notes/f.txt", t.term()), true);
     let out = t.finish("files put, list, get and delete", f, true);
-    if !out.contains("notes/f.txt") || !out.contains("hello") {
+    // a folder called like an app's is the person's (docs/design/files.md, Names)
+    if !out.contains("notes/f.txt") || !out.contains(" photos/f.txt") || !out.contains("hello") {
         fail(format!("files: {out}"));
     }
 

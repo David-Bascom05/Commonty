@@ -3,6 +3,7 @@
 //! is wiped, and never crosses to the window
 use commonty_app_core::commands::{self, Status, Thing, View};
 use commonty_app_core::lock::{Lock, Why};
+use commonty_app_core::names;
 use commonty_app_core::settings::Settings;
 use commonty_app_keystore::{self as keystore, KeyStore};
 use commonty_storage::client::Client;
@@ -327,6 +328,33 @@ fn keep_settings(dir: &Path, next: &Settings) -> Result<(), String> {
     }
     let bytes = serde_json::to_vec_pretty(next).map_err(|e| e.to_string())?;
     kept::write_keeping_last(&path, &bytes).map_err(|e| e.to_string())
+}
+
+/// The person's own files, each under the name it is shown as, none of the
+/// apps' (docs/design/files.md, Names)
+pub fn persons_files(c: &Client) -> Vec<commonty_storage::client::Listed> {
+    let listed = c.list();
+    let shown: Vec<_> = names::persons(listed.iter().map(|l| (l.name.as_str(), l.path.as_str()))).collect();
+    listed.into_iter().zip(shown).filter_map(|(l, name)| name.map(|name| commonty_storage::client::Listed { name, ..l })).collect()
+}
+
+/// The stored name of the person's file shown as `name`: never an app's
+pub fn persons_file(c: &Client, name: &str) -> Result<String, String> {
+    let path = |n: &str| c.resolve(n).ok().map(|v| String::from_utf8_lossy(&v.path).into_owned());
+    match names::find(name, path) {
+        Some(at) => Ok(at),
+        // one another device is still sending says so
+        None => match c.resolve(&names::place(name)) {
+            Err(e @ commonty_storage::Error::OnItsWay(_)) => Err(e.to_string()),
+            _ => Err(format!("{name}: no such file")),
+        },
+    }
+}
+
+/// Where a save under the shown `name` goes: the file shown so, wherever it
+/// lies, else a new one in the person's own place
+pub fn persons_place(c: &Client, name: &str) -> String {
+    persons_file(c, name).unwrap_or_else(|_| names::place(name))
 }
 
 impl Device {
@@ -1655,20 +1683,10 @@ impl Device {
     }
 
     pub fn personal_things(&self) -> Result<Vec<Thing>, String> {
-        self.with_client(|c| {
-            Ok(c.list()
-                .into_iter()
-                // the inbox's own files show in the inbox, the app's own
-                // settings nowhere
-                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
-                .map(|l| Thing {
-                    namespace: None,
-                    name: l.name,
-                    size: l.size,
-                    time: l.time,
-                })
-                .collect())
-        })
+        Ok(persons_files(&*self.read_copy()?)
+            .into_iter()
+            .map(|l| Thing { namespace: None, name: l.name, size: l.size, time: l.time })
+            .collect())
     }
 
     /// Everything in the account, downloaded into a new folder in `dir`
@@ -1712,8 +1730,8 @@ impl Device {
         if self.settings().space.is_some() {
             return self.shared_view(name, None);
         }
-        let bytes = self.get_file(name)?;
-        Ok(commands::view(name, &bytes))
+        let at = persons_file(&*self.read_copy()?, name)?;
+        Ok(commands::view(name, &self.get_file(&at)?))
     }
 
     /// Saving while locked (docs/design/app.md, Using it): a new file is
@@ -3817,6 +3835,80 @@ pub(crate) mod tests {
         assert!(b.get("note.txt").is_err(), "not sent before the quit");
         let _d = sending(tmp.path());
         arrives(&mut b, "note.txt", b"just before");
+    }
+
+    // a device that keeps every name as it is called, as earlier versions do,
+    // beside this one: a person's folder called like an app's never meets the
+    // app's files, and the two devices share one file, whichever wrote it
+    #[test]
+    fn a_folder_called_like_an_app_is_the_persons_on_every_device() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = device(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let mut b = second(tmp.path(), keys, &box_dir);
+        let (entry, original) = (format!("photos/e/{}", "a".repeat(64)), format!("movies/o/{}", "b".repeat(32)));
+        let apps = ["photos/state", &entry, &original, "mail/index.json", "git/notes/tips/x", ".commonty/apps"];
+        let folders = ["photos", "movies", "git", "mail", ".commonty", "games"];
+        let save = |name: &str, body: &[u8]| {
+            d.with_client_mut(|c| {
+                let at = persons_place(c, name);
+                c.put(&at, body).map_err(|e| e.to_string())?;
+                c.sync().map(|_| ()).map_err(|e| e.to_string())
+            })
+            .unwrap()
+        };
+        let shown = || -> Vec<String> { d.personal_things().unwrap().into_iter().map(|t| t.name).filter(|n| n != "notes.txt").collect() };
+        let text = |name: &str| d.view(name).map(|v| v.text.unwrap());
+        d.with_client_mut(|c| {
+            for n in apps {
+                c.put(n, b"the app's").map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(shown(), [""; 0], "an app's files are not the person's");
+
+        // the very names the apps have, and one of the person's own
+        for n in apps {
+            assert!(d.view(n).is_err(), "{n}");
+            save(n, b"mine");
+        }
+        for f in folders {
+            save(&format!("{f}/cat.txt"), b"cat");
+        }
+        let mut want: Vec<String> = apps.iter().map(|n| n.to_string()).chain(folders.map(|f| format!("{f}/cat.txt"))).collect();
+        want.sort();
+        let mut all = shown();
+        all.sort();
+        assert_eq!(all, want);
+        for n in apps {
+            assert_eq!(text(n).unwrap(), "mine", "{n}");
+            assert_eq!(d.get_file(n).unwrap(), b"the app's", "{n}");
+        }
+
+        // the other device has them beside the apps' folders, not in them
+        arrives(&mut b, "~games/cat.txt", b"cat");
+        for f in folders {
+            assert_eq!(b.get(&format!("~{f}/cat.txt")).unwrap(), b"cat", "{f}");
+            assert!(b.get(&format!("{f}/cat.txt")).is_err(), "{f}");
+        }
+
+        // it saves under the plain name: shown here, and one file for both
+        b.put("photos/2026/dog.txt", b"dog").unwrap();
+        b.put("photos/cat.txt", b"another cat").unwrap();
+        b.sync().unwrap();
+        d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        assert_eq!(text("photos/2026/dog.txt").unwrap(), "dog");
+        assert_eq!(text("photos/cat.txt").unwrap(), "cat");
+        assert_eq!(text("photos/cat (2).txt").unwrap(), "another cat");
+        save("photos/2026/dog.txt", b"old dog");
+        save("photos/cat (2).txt", b"older cat");
+        arrives(&mut b, "photos/cat.txt", b"older cat");
+        assert_eq!(b.get("photos/2026/dog.txt").unwrap(), b"old dog");
+        assert_eq!(b.get("photos/state").unwrap(), b"the app's");
+        assert_eq!(shown().len(), want.len() + 2);
     }
 
     // told before the contents are up (as a sync, and older releases, do):

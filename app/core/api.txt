@@ -8,6 +8,7 @@ crate: pub mod files
 crate: pub mod git
 crate: pub mod lock
 crate: pub mod message
+crate: pub mod names
 crate: pub mod org
 crate: pub mod recovery_schedule
 crate: pub mod release
@@ -522,6 +523,12 @@ crate::message: pub fn spoofed(name: &str, address: &str) -> bool
 crate::message: pub fn text_links(text: &str) -> Vec<String>
 crate::message: pub fn text_of(raw: &[u8]) -> String
 crate::message: pub fn text_parts(text: &str) -> (Vec<TextPart>, Vec<String>)
+crate::names: pub const KEEPS: &[(&str, &[&str])]
+crate::names: pub fn find(name: &str, path: impl Fn(&str) -> Option<String>) -> Option<String>
+crate::names: pub fn keeper(path: &str) -> Option<&'static str>
+crate::names: pub fn persons<'a, T: Iterator<Item = (&'a str, &'a str)> + Clone>(files: T) -> impl Iterator<Item = Option<String>> + use<'a, T>
+crate::names: pub fn place(shown: &str) -> String
+crate::names: pub fn shown(stored: &str, there: impl Fn(&str) -> bool) -> String
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Everything
 crate::org: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum At :: Service(String)

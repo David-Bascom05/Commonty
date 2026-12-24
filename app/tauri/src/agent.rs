@@ -6,7 +6,7 @@
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use crate::agent_kept;
-use commonty_app_device::device::Device;
+use commonty_app_device::device::{persons_file, persons_files, persons_place, Device};
 use commonty_agent::proto::{Grant, Request, Risk, Service};
 use commonty_agent::peer::Program;
 use commonty_agent::server::{Backend, Question, Reply, Server};
@@ -453,25 +453,20 @@ impl agent_kept::Keep for AppKeep<'_> {
     }
 }
 
-// what Files may name: never the inbox's or the repositories' own files
-fn listable(name: &str) -> bool {
-    !(name.starts_with("mail/") || name.starts_with("git/") || name.starts_with(commonty_app_core::apps::FOLDER))
-}
-
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {
     match req {
         Request::FilesList { prefix } => {
             let list = device.with_client(|c| {
-                Ok(c.list()
+                Ok(persons_files(c)
                     .into_iter()
-                    .filter(|l| listable(&l.name) && prefix.as_deref().is_none_or(|p| l.name.starts_with(p)))
+                    .filter(|l| prefix.as_deref().is_none_or(|p| l.name.starts_with(p)))
                     .map(|l| json!({ "name": l.name, "size": l.size, "time": l.time }))
                     .collect::<Vec<_>>())
             })?;
             Ok(Reply::Json(Value::Array(list)))
         }
         Request::FilesGet { name } => {
-            let bytes = device.with_client(|c| c.get(&name).map_err(|e| e.to_string()))?;
+            let bytes = device.with_client(|c| c.get(&persons_file(c, &name)?).map_err(|e| e.to_string()))?;
             let size = bytes.len();
             Ok(Reply::Then(json!({ "size": size }), vec![Box::new(std::io::Cursor::new(bytes)) as Box<dyn Read + Send>]))
         }
@@ -479,15 +474,15 @@ fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, S
             let file = input.ok_or("no bytes came")?;
             device.with_client_mut(|c| {
                 let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-                c.put_reader(&name, f).map_err(|e| e.to_string())?;
+                c.put_reader(&persons_place(c, &name), f).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })?;
             Ok(Reply::Json(Value::Null))
         }
         Request::FilesDelete { name } => {
             device.with_client_mut(|c| {
-                c.resolve(&name).map_err(|_| format!("{name}: no such file"))?;
-                c.delete(&name).map_err(|e| e.to_string())?;
+                let at = persons_file(c, &name)?;
+                c.delete(&at).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })?;
             Ok(Reply::Json(Value::Null))
