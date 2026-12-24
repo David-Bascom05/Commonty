@@ -130,6 +130,14 @@ them. A removal names the log, the last batch that counts and its hash.
   saw is only waited for up to each log's cut-off, so nothing waits for a batch
   that will never count.
 - A writer who comes back gets a new log. A log has one cut-off, ever.
+- A change by a device that has since left counts for a reader only once a
+  change by a listed device follows it, so every listed device must always be
+  able to make one: removing the departed one's log is that change. Limits on
+  what a member writes (not built) must keep this. A first try let a limited
+  device change nothing, and a store where one listed device was limited by
+  another, and that other by one since departed, could never agree again. Who
+  limits whom comes from the space's membership, not from whichever device
+  writes a link first.
 - Removing a member rotates the store's key (storage.md, Keys).
 - Two admins removing each other apart: the chain is linear, so the second to
   reach it is refused, and by then its author may be removed. Access changes
