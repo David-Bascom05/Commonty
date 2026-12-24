@@ -17,9 +17,12 @@ crate::git: pub fn changes(a: &Action) -> bool
 crate::git: pub fn held(device: &Device) -> u64
 crate::git: pub fn trim(device: &Device)
 crate::git: pub fn wants_sync(a: &Action) -> bool
+crate::git: pub fn whole_for(d: &Device, local: &Local) -> Result<bool, String>
+crate::git: pub fn writes(a: &Action) -> bool
 crate::git: pub trait GitExt
 crate::git: pub trait GitExt :: fn git(&self, action: Action) -> Result<Value, String>
 crate::git: pub trait GitExt :: fn git_in(&self, space: Option<&str>, action: Action) -> Result<Value, String>
+crate::git: pub trait GitExt :: fn git_tidy(&self, me: &str, repo: Option<String>)
 crate::git: pub trait GitExt :: fn order_git(&self)
 crate::git: pub trait GitExt :: fn order_ready(&self)
 crate::git: pub use commonty_app_device::gitlocal::

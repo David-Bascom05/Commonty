@@ -57,6 +57,10 @@ pub struct Inner {
     holder: Option<Held>,
 }
 
+// how long the device's own background work waits for a sync before the sync
+// gives way to it as well
+const BEHIND: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Said in the log: a hold on the client this long, or a wait for it
 const LONG_HOLD: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -196,6 +200,8 @@ pub struct Parts {
     pub sender: crate::send::Sender,
     // Status::homes_short as the last sync found it; 0 for nothing to say
     homes_short: std::sync::atomic::AtomicUsize,
+    // keep records are being signed beside the client
+    keeping: std::sync::atomic::AtomicBool,
     // Status's files not on the boxes and saves not read, refreshed where
     // they change (note_lost, note_unread): status() answers from memory,
     // never from the disk. None for a file that could not be read: unknown,
@@ -403,6 +409,7 @@ impl Device {
             feed: Default::default(),
             sender: Default::default(),
             homes_short: Default::default(),
+            keeping: Default::default(),
             status_files: Mutex::new(StatusFiles { unread: Some(None) }),
             lost: Default::default(),
             views: Default::default(),
@@ -1001,6 +1008,7 @@ impl Device {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
             }
+            client.keeps_elsewhere = true;
             client.sync_take()
         })?;
         steps.done("taken in");
@@ -1036,7 +1044,45 @@ impl Device {
             Err(_) => crate::hooks::revoked(self),
         }
         steps.done("services");
+        if after.is_ok() {
+            self.sign_keeps_behind();
+        }
         Some(after.map(|_| whole))
+    }
+
+    // the keep records due since, on the read copy and threads of their own:
+    // one pass at a time, and what it does not end the next sync's goes on with
+    fn sign_keeps_behind(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        const AT_ONCE: usize = 8;
+        let Ok(view) = self.read_copy() else { return };
+        if self.keeping.swap(true, SeqCst) {
+            return;
+        }
+        let d = self.clone();
+        std::thread::spawn(move || {
+            struct Ends(Device);
+            impl Drop for Ends {
+                fn drop(&mut self) {
+                    self.0.keeping.store(false, SeqCst);
+                }
+            }
+            let _ends = Ends(d);
+            use commonty_storage_net::relay_budget::background;
+            let began = std::time::Instant::now();
+            let due = background(|| view.keeps_due());
+            drop(view);
+            if due.due() == 0 {
+                return;
+            }
+            std::thread::scope(|sc| {
+                for _ in 0..AT_ONCE.min(due.due()) {
+                    sc.spawn(|| background(|| while !crate::hooks::stopping() && due.step() {}));
+                }
+            });
+            due.save();
+            eprintln!("keep records: {} of {} due done, {} signed, {} ms", due.done(), due.due(), due.signed(), began.elapsed().as_millis());
+        });
     }
 
     /// A sync now, outside the timer: what a service that just saved asks so
@@ -1447,7 +1493,7 @@ impl Device {
                 }
             }
         }
-        let asks = Asks((counted && first).then_some(self.giving.as_ref()));
+        let mut asks = Asks((counted && first).then_some(self.giving.as_ref()));
         if let Some(g) = asks.0 {
             g.wait_begins();
         }
@@ -1457,7 +1503,16 @@ impl Device {
             self.client_waits.fetch_add(1, Ordering::SeqCst);
         }
         while inner.away && self.locking.load(Ordering::SeqCst) == 0 {
-            inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
+            // background work that waited its turn this long goes first too
+            let left = BEHIND.saturating_sub(began.elapsed());
+            if asks.0.is_none() && counted && left.is_zero() {
+                asks.0 = Some(self.giving.as_ref());
+                self.giving.wait_begins();
+            }
+            inner = match asks.0 {
+                Some(_) => self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
+                None => self.back.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0,
+            };
         }
         if counted {
             inner.writers -= 1;
