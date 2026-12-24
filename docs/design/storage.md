@@ -180,6 +180,10 @@ independent expiry evidence.
   takes at most 1024 chunks, and 192 once that many wait to be sent, which
   keeps that short), and a locked save that could not be
   taken in waits outside the inbox (`inbox-held/`).
+- A change this device's disk refuses is not made: nothing later brings it
+  back, except a restart right after a new catalog was put in place and its
+  last flush failed twice, which may still show it. Several changes made as
+  one are all made or none.
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
 - After an unlock a device takes in what the others' catalogs hold before it

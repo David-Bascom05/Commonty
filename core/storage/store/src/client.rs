@@ -1851,8 +1851,7 @@ impl Client {
         if d == self.cat.device {
             return Err(Error::Refused("a device cannot retire itself".into()));
         }
-        self.cat.retired.insert(d);
-        self.save()?;
+        self.change(|cat| { cat.retired.insert(d); })?;
         Ok(d)
     }
 
@@ -2709,6 +2708,51 @@ impl Client {
         if self.copy {
             return Err(Error::Refused("a read copy writes nothing".into()));
         }
+        let was = (self.cat.snapshot, self.log_len);
+        let all_saved = !self.unsaved && self.pending.is_empty();
+        let done = self.write_catalog();
+        if done.is_ok() || self.faults.as_ref().is_some_and(|f| f.crashed()) {
+            return done;
+        }
+        // what the disk has decides: a failed save never shows later, and one
+        // with nothing new in it does not make the changes before it failed (the
+        // chunks in use alone are no change)
+        let Some(mut cat) = self.on_disk() else { return done };
+        if cat.snapshot > was.0 {
+            // in its place, and only the flush of its name failed: once more
+            return self.write_catalog();
+        }
+        cat.pins.clone_from(&self.cat.pins);
+        if all_saved && quiet_hash(&cat) == quiet_hash(&self.cat) {
+            (self.cat.snapshot, self.log_len) = was;
+            self.unsaved = false;
+            return Ok(());
+        }
+        done
+    }
+
+    // The catalog as opening the folder would find it, log and all
+    fn on_disk(&self) -> Option<Catalog> {
+        let raw = fs::read(self.dir.join("catalog")).ok()?;
+        let mut cat = match &self.local {
+            Some(k) => Catalog::decode(&crypto::open(k, CATALOG_AAD, raw.strip_prefix(&LOCAL_MAGIC[..])?).ok()?),
+            None => Catalog::decode(&raw),
+        }
+        .ok()?;
+        let log = kept::read(&self.dir.join("log")).ok()?.unwrap_or_default();
+        let (local, snapshot) = (self.local, cat.snapshot);
+        let open = move |p: &[u8]| -> Option<Vec<u8>> { crypto::open(&local?, &log_aad(snapshot), p).ok() };
+        let read = read_log_with(&log, snapshot, local.is_some().then_some(&open as &crate::catalog::OpenRecord)).ok()?;
+        if read.damaged {
+            return None;
+        }
+        for e in read.records.into_iter().flatten() {
+            cat.apply(e);
+        }
+        Some(cat)
+    }
+
+    fn write_catalog(&mut self) -> Result<(), Error> {
         self.pending.clear();
         // until all of it is on the disk
         self.unsaved = true;
@@ -2721,8 +2765,20 @@ impl Client {
         // a log begun part way is not appended to: the next commit saves again
         self.log_len = 0;
         atomic_write(&self.dir, "catalog", &bytes, self.faults.as_deref())?;
-        let head = log_header(self.cat.snapshot);
+        // saved from here on: with no log begun the next commit saves whole again
+        self.saved = Some(quiet_hash(&self.cat));
+        self.unsaved = false;
         let _turn = self.dir.writing()?;
+        match self.begin_log() {
+            Ok(len) => self.log_len = len,
+            Err(e) if self.faults.as_ref().is_some_and(|f| f.crashed()) => return Err(e.into()),
+            Err(e) => eprintln!("storage: no log begun, the next save writes the catalog whole: {e}"),
+        }
+        Ok(())
+    }
+
+    fn begin_log(&self) -> std::io::Result<u64> {
+        let head = log_header(self.cat.snapshot);
         let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
         let path = self.dir.join("log");
         let new = !path.exists();
@@ -2742,10 +2798,7 @@ impl Client {
         }
         #[cfg(not(unix))]
         let _ = new;
-        self.log_len = head.len() as u64;
-        self.saved = Some(quiet_hash(&self.cat));
-        self.unsaved = false;
-        Ok(())
+        Ok(head.len() as u64)
     }
 
     /// When the log of saves here was last found damaged (seconds): some of
@@ -2768,6 +2821,8 @@ impl Client {
 
     // One save's changes as one log record: written, flushed to disk, done.
     // A crash part way leaves a record that fails its checksum on reopening.
+    // On an error the record is cut off again, so opening does not find it; a
+    // disk that refuses that too may still show it until the next save
     fn commit_log(&mut self) -> Result<(), Error> {
         // noted before it is on the disk: a change kept is never forgotten
         self.note_write()?;
@@ -2791,14 +2846,59 @@ impl Client {
         step(self.faults.as_deref())?;
         let mut f = OpenOptions::new().append(true).open(self.dir.join("log"))?;
         let half = rec.len() / 2;
-        f.write_all(&rec[..half])?;
-        step(self.faults.as_deref())?;
-        f.write_all(&rec[half..])?;
-        step(self.faults.as_deref())?;
-        f.sync_all()?;
+        let done = (|| {
+            f.write_all(&rec[..half])?;
+            step(self.faults.as_deref())?;
+            f.write_all(&rec[half..])?;
+            step(self.faults.as_deref())?;
+            f.sync_all()
+        })();
+        if done.is_err() && !self.faults.as_ref().is_some_and(|f| f.crashed()) {
+            let _ = f.set_len(self.log_len).and_then(|()| f.sync_all());
+        }
+        done?;
         self.log_len += rec.len() as u64;
         self.unsaved = false;
         Ok(())
+    }
+
+    // New versions, in memory already, on the disk: or, on an error, out of
+    // memory again, so no later save or sync brings back what was told as not
+    // saved. Their numbers are not given again
+    fn commit_new(&mut self, new: &[VersionId]) -> Result<(), Error> {
+        let done = self.commit_log();
+        if done.is_err() {
+            self.drop_new(new);
+        }
+        done
+    }
+
+    // new versions out of memory again, none of them on the disk
+    fn drop_new(&mut self, new: &[VersionId]) {
+        let contents: Vec<Hash> = self.cat.index.versions.iter().filter(|v| new.contains(&v.id)).map(|v| v.content).collect();
+        self.cat.index.versions.retain(|v| !new.contains(&v.id));
+        for c in contents {
+            if !self.cat.index.versions.iter().any(|v| v.content == c) {
+                self.cat.manifests.remove(&c);
+            }
+        }
+        self.pending.clear();
+        self.unsaved = true;
+        self.rebuild_parents();
+        self.find_coming();
+    }
+
+    // A change of the catalog, saved whole: or, on an error, not made
+    fn change(&mut self, with: impl FnOnce(&mut Catalog)) -> Result<(), Error> {
+        let before = self.cat.clone();
+        with(&mut self.cat);
+        let done = self.save();
+        if done.is_err() {
+            let snapshot = self.cat.snapshot;
+            self.cat = before;
+            self.cat.snapshot = snapshot;
+        }
+        done
     }
 
     // What is in memory on the disk too, before it is answered from
@@ -3721,6 +3821,56 @@ impl Client {
         v
     }
 
+    /// Several files saved (`Some`) or deleted (`None`) in one: all of them
+    /// or, on an error or after a crash, none
+    pub fn put_all(&mut self, changes: &[(&str, Option<&[u8]>)]) -> Result<(), Error> {
+        let mut pinned = Vec::new();
+        let done = self.put_all_pinned(changes, &mut pinned);
+        self.unpin(&pinned);
+        done
+    }
+
+    fn put_all_pinned(&mut self, changes: &[(&str, Option<&[u8]>)], pinned: &mut Vec<Hash>) -> Result<(), Error> {
+        self.settle()?;
+        // the contents first: closing a bundle saves the catalog
+        let mut ready = Vec::new();
+        for (path, data) in changes {
+            let refs = match data {
+                Some(data) => {
+                    let cuts = pipeline::cut(data);
+                    let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
+                    self.pin(&ids);
+                    pinned.extend_from_slice(&ids);
+                    let prepared = {
+                        let known = |id: &Hash| self.has_chunk(id);
+                        pipeline::prepare(data, &cuts, &ids, &known)?
+                    };
+                    Some((clean_path(path)?, self.append_chunks(prepared)?, data.len() as u64))
+                }
+                None => None,
+            };
+            ready.push((*path, refs));
+        }
+        let mut new = Vec::new();
+        for (path, refs) in ready {
+            let id = match refs {
+                Some((path, refs, size)) => self.add_version(&path, refs, size, false, Base::Head).0,
+                None => match self.resolve(path).cloned() {
+                    Ok(v) => self.add_version(&String::from_utf8_lossy(&v.path), vec![], 0, true, Base::On(Some(v.id))).0,
+                    Err(e) => {
+                        self.drop_new(&new);
+                        return Err(e);
+                    }
+                },
+            };
+            new.push(id);
+        }
+        if new.is_empty() {
+            return Ok(());
+        }
+        self.commit_new(&new)
+    }
+
     // a reader is taken in segments, so a file larger than memory can be saved
     pub fn put_reader(&mut self, path: &str, reader: impl Read) -> Result<VersionId, Error> {
         self.put_reader_at(clean_path(path)?, reader, Base::Head)
@@ -4038,13 +4188,27 @@ impl Client {
         deleted: bool,
         base: Base,
     ) -> Result<VersionId, Error> {
+        match self.add_version(path, refs, size, deleted, base) {
+            (id, true) => self.commit_new(&[id]).map(|()| id),
+            (id, false) => self.settle().map(|()| id),
+        }
+    }
+
+    // a version in memory, for `commit_new`; false: it was there already
+    fn add_version(
+        &mut self,
+        path: &str,
+        refs: Vec<ChunkRef>,
+        size: u64,
+        deleted: bool,
+        base: Base,
+    ) -> (VersionId, bool) {
         let content = self.manifest_hash(&refs);
         let parent = self.parent_for(path, base);
         // the same bytes on the same base again (a save given again after a
         // crash): the version already there
         if let Some(v) = self.same_save(path, content, parent, base) {
-            self.settle()?;
-            return Ok(v);
+            return (v, false);
         }
         self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs);
@@ -4061,8 +4225,7 @@ impl Client {
         self.pending.push(Entry::Version(v.clone()));
         self.pending.push(Entry::Seq(self.cat.seq));
         self.insert_version(v);
-        self.commit_log()?;
-        Ok(id)
+        (id, true)
     }
 
     // the core's insert, done in place: the same canonical order without a copy
@@ -4131,12 +4294,13 @@ impl Client {
                 deleted: true,
             });
         }
+        let ids_new: Vec<VersionId> = new.iter().map(|v| v.id).collect();
         for v in new {
             self.pending.push(Entry::Version(v.clone()));
             self.insert_version(v);
         }
         self.pending.push(Entry::Seq(self.cat.seq));
-        let done = self.commit_log();
+        let done = self.commit_new(&ids_new);
         self.unpin(&ids);
         done.map(|()| id)
     }
@@ -4218,7 +4382,7 @@ impl Client {
         self.pending.push(Entry::Version(gone.clone()));
         self.pending.push(Entry::Seq(self.cat.seq));
         self.insert_version(gone);
-        self.commit_log()
+        self.commit_new(&[id])
     }
 
     pub fn restore(&mut self, path: &str, version: VersionId) -> Result<VersionId, Error> {
@@ -5013,8 +5177,7 @@ impl Client {
             clean_path(folder)?
         };
         let (now, device) = (self.now(), self.cat.device);
-        put_setting(&mut self.cat.keep, folder, policy, now, device);
-        self.save()
+        self.change(|cat| put_setting(&mut cat.keep, folder, policy, now, device))
     }
 
     // a folder's setting, or the default by the file's size and how often it changes
@@ -5062,8 +5225,7 @@ impl Client {
         }
         let n = gone.len();
         if n > 0 {
-            self.cat.index = forget(&self.cat.index, &gone);
-            self.save()?;
+            self.change(|cat| cat.index = forget(&cat.index, &gone))?;
         }
         Ok(n)
     }
@@ -5085,8 +5247,7 @@ impl Client {
         if ids.is_empty() {
             return Err(Error::NotFound(name.to_string()));
         }
-        self.cat.index = forget(&self.cat.index, &ids);
-        self.save()?;
+        self.change(|cat| cat.index = forget(&cat.index, &ids))?;
         Ok(ids.len())
     }
 
@@ -5110,9 +5271,9 @@ impl Client {
     }
 
     pub fn set_repair_rate(&mut self, rate: u64) -> Result<(), Error> {
-        self.cat.repair_rate = rate;
+        self.change(|cat| cat.repair_rate = rate)?;
         self.throttle = Arc::new(repair::Throttle::new(rate));
-        self.save()
+        Ok(())
     }
 
     pub fn set_ratio(&mut self, folder: &str, k: u64, m: u64) -> Result<(), Error> {
@@ -5126,8 +5287,7 @@ impl Client {
             clean_path(folder)?
         };
         let (now, device) = (self.now(), self.cat.device);
-        put_setting(&mut self.cat.ratios, folder, (k, m), now, device);
-        self.save()
+        self.change(|cat| put_setting(&mut cat.ratios, folder, (k, m), now, device))
     }
 
     // each bundle's ratio: the strongest any kept version using it asks for

@@ -263,17 +263,8 @@ impl Store for DeviceStore {
         }
         self.with(|d| {
             d.with_client_lent(|c| {
-                for (path, bytes) in &todo {
-                    match bytes {
-                        Some(b) => {
-                            c.put(path, b).map_err(|e| e.to_string())?;
-                        }
-                        None => {
-                            c.delete(path).map_err(|e| e.to_string())?;
-                        }
-                    }
-                }
-                c.save().map_err(|e| e.to_string())
+                let all: Vec<_> = todo.iter().map(|(path, bytes)| (path.as_str(), *bytes)).collect();
+                c.put_all(&all).map_err(|e| e.to_string())
             })
         })
     }

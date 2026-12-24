@@ -264,6 +264,9 @@ pub struct Faults {
     countdown: AtomicU64,
     armed: AtomicBool,
     crashed: AtomicBool,
+    // how many steps fail, and how many did
+    fails: AtomicU64,
+    failed: AtomicU64,
     pub steps: AtomicU64,
     /// the file system gives a file no second name (Android)
     pub no_links: AtomicBool,
@@ -277,7 +280,23 @@ impl Faults {
         self.armed.store(true, Ordering::SeqCst);
         self.crashed.store(false, Ordering::SeqCst);
     }
+    /// One step fails and those after it do not: a full disk with room again
+    pub fn fail_after(&self, steps: u64) {
+        self.crash_after(steps);
+        self.fails.store(1, Ordering::SeqCst);
+    }
+    /// Every step after these fails until `disarm`: a disk that stays full
+    pub fn full_after(&self, steps: u64) {
+        self.crash_after(steps);
+        self.fails.store(u64::MAX, Ordering::SeqCst);
+    }
+    /// Whether what was set is still to come
+    pub fn armed(&self) -> bool {
+        self.armed.load(Ordering::SeqCst) && self.failed.load(Ordering::SeqCst) == 0
+    }
     pub fn disarm(&self) {
+        self.fails.store(0, Ordering::SeqCst);
+        self.failed.store(0, Ordering::SeqCst);
         self.armed.store(false, Ordering::SeqCst);
         self.crashed.store(false, Ordering::SeqCst);
     }
@@ -294,6 +313,14 @@ impl Faults {
         if self.armed.load(Ordering::SeqCst) {
             let mut c = self.countdown.load(Ordering::SeqCst);
             loop {
+                let failed = self.failed.load(Ordering::SeqCst);
+                if c == 0 && failed < self.fails.load(Ordering::SeqCst) {
+                    self.failed.store(failed + 1, Ordering::SeqCst);
+                    if self.fails.load(Ordering::SeqCst) == 1 {
+                        self.armed.store(false, Ordering::SeqCst);
+                    }
+                    return Err(io::Error::other("no room"));
+                }
                 if c == 0 {
                     self.crashed.store(true, Ordering::SeqCst);
                     return Err(io::Error::other("crashed"));
