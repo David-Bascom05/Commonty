@@ -10,7 +10,7 @@ use ed25519_dalek::SigningKey;
 use std::sync::Arc;
 
 pub use commonty_storage::mine::{
-    add_box, contributed, list_boxes, my_boxes, remove_box, rename_box, settle, MyBox,
+    add_box, contributed, leaving, list_boxes, my_boxes, remove_box, rename_box, settle, MyBox,
 };
 
 /// The storage Worker at `base`, as the place records are kept

@@ -123,6 +123,7 @@ crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, 
 crate::apps: impl Device :: pub fn sync_apps(&self, client: &mut Client)
 crate::boxes: impl Device
 crate::boxes: impl Device :: pub fn add_box(&self, id: &str) -> Result<BoxView, String>
+crate::boxes: impl Device :: pub fn leaving_boxes(&self) -> Result<Vec<BoxView>, String>
 crate::boxes: impl Device :: pub fn my_boxes(&self) -> Result<Vec<BoxView>, String>
 crate::boxes: impl Device :: pub fn remove_box(&self, id: &str) -> Result<(), String>
 crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String>
