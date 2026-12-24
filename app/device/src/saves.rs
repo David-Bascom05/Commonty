@@ -1138,6 +1138,7 @@ impl Folder {
         Ok(names)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update<C: Deref<Target = Client>, T: Clone>(&self, copy: impl FnOnce() -> Result<C, String>, app: &str, name: &str, rules: &Rules<T>, read: &mut Read<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>, home: impl FnOnce(&Put) -> bool) -> Result<Option<Arc<T>>, String> {
         if !under(app, name) {
             return Err(format!("not a name of {app}'s"));
