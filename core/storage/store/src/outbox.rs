@@ -27,10 +27,7 @@ fn next_from(db:&crate::paged_set::PagedSet,prefix:&str,position:&str)->Result<O
 fn lock(base:&Path,wait:bool)->Result<Option<fs::File>,Error>{
     fs::create_dir_all(base)?;let file=fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(base.join("staging.lock"))?;
     if wait{return crate::boxes::exclusive_file_lock(file).map(Some).map_err(Error::from);}
-    #[cfg(unix)] {match rustix::fs::flock(&file,rustix::fs::FlockOperation::NonBlockingLockExclusive){Ok(())=>Ok(Some(file)),Err(error) if error==rustix::io::Errno::WOULDBLOCK=>Ok(None),Err(error)=>Err(std::io::Error::from(error).into())}}
-    // Win32 LockFile fails immediately on an existing lock; unlike a
-    // waiting LockFileEx request, it never waits for that byte range.
-    #[cfg(windows)] {match crate::boxes::exclusive_file_lock(file){Ok(file)=>Ok(Some(file)),Err(error) if error.raw_os_error()==Some(33)=>Ok(None),Err(error)=>Err(error.into())}}
+    Ok(crate::folder::try_lock(&file)?.then_some(file))
 }
 /// Reclaim one indexed orphan, at most 32 chunk files. No age or wall-clock
 /// claim is used. The publication lock excludes active staging and root writes.

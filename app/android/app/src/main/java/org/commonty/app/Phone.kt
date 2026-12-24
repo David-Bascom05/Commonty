@@ -100,6 +100,20 @@ object Phone {
         )
     }
 
+    // Android's own screen for setting a screen lock, without which the
+    // device key cannot be made
+    @JvmStatic
+    fun lockSettings(context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String {
+        val activity = MainActivity.activity() ?: return failure("no window to ask in")
+        return try {
+            activity.startActivity(Intent(android.app.admin.DevicePolicyManager.ACTION_SET_NEW_PASSWORD))
+            ok()
+        } catch (e: Exception) {
+            Log.w(TAG, "screen lock: no settings screen: ${e.message}")
+            failure("Open Android's settings and set a screen lock under Security.")
+        }
+    }
+
     // What the phone calls itself, to tell the person who is asking to join
     @JvmStatic
     fun model(@Suppress("UNUSED_PARAMETER") context: Context, @Suppress("UNUSED_PARAMETER") unused: String): String =
