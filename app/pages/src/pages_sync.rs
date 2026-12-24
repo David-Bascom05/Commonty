@@ -389,6 +389,7 @@ impl Pages {
     pub fn push(&mut self, o: &mut dyn Objects) -> Result<usize, String> {
         // its own objects are read first (`read_own_first`)
         if !self.caught_up(o) { return Ok(0); }
+        self.give_all_back()?;
         // a name listed is taken, also by a put that said no and by one the app
         // ended after: what follows goes under the next
         if !self.sync.numbered { self.number_on(o); }
@@ -445,18 +446,27 @@ impl Pages {
         let at = o.chain().position();
         for id in self.all_ids() {
             let (count, bytes) = self.sync.since.get(&id).copied().unwrap_or((0, 0));
-            if !(self.sync.snapshot_due.contains(&id) || layout::should_compact(count, bytes)) { continue; }
+            let removed = self.sync.snapshot_due.contains(&id);
+            if !(removed || layout::should_compact(count, bytes)) { continue; }
             let Some(d) = self.doc_ref(&id) else { continue };
             let mut body = d.snapshot().map_err(err)?;
-            if body.len() > MAX_UPDATE { body = d.shallow().map_err(err)?; }
-            if body.len() > MAX_UPDATE { continue; }
+            // a copy without its history cannot be put on what another device holds:
+            // written only for the words of a removed device, and it covers nothing
+            let whole = body.len() <= MAX_UPDATE && !d.shortened();
+            if !whole && removed { body = d.shallow().map_err(err)?; }
+            if !whole && (!removed || body.len() > MAX_UPDATE) {
+                // the updates stay; looked at again once as much has been written
+                self.sync.since.insert(id, (0, 0));
+                self.sync.snapshot_due.remove(&id);
+                continue;
+            }
             let Some(n) = self.next(&id, &me, Put::Snapshot) else { continue };
             let signed = update::seal_with(id, self.kind_of(&id), n, at, &body, me, &|m| o.sign(m));
             let path = snapshot_path(&id, &me, n);
             o.put(&path, &update::pack(&signed, &body))?;
             self.sync.seen.insert(path);
             self.sync.snap_seq.insert(id, n);
-            self.sync.snaps.entry(id).or_default().push((n, self.sync.own_seq.get(&id).copied().unwrap_or(0)));
+            if whole { self.sync.snaps.entry(id).or_default().push((n, self.sync.own_seq.get(&id).copied().unwrap_or(0))); }
             self.sync.since.insert(id, (0, 0));
             self.sync.snapshot_due.remove(&id);
             let chain = o.chain();
@@ -641,9 +651,11 @@ impl Pages {
                         continue;
                     }
                 };
+                self.part(&id)?;
                 let created = !self.pages.contains_key(&id) && kind != DocKind::Sidebar;
                 let doc = if kind == DocKind::Sidebar { self.sidebar(PRIVATE).ok() } else {
                     if created { self.pages.insert(id, Doc::new(id, &self.device).map_err(err)?); fresh.push(id); }
+                    self.looked.insert(id, false);
                     self.pages.get_mut(&id)
                 };
                 let Some(doc) = doc else { continue };
