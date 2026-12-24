@@ -1083,6 +1083,7 @@ impl Device {
         self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
+        inner.synced_well = false;
         let epoch = inner.lock.epoch();
         self.begin_sitting(epoch);
         drop(inner);
@@ -1672,31 +1673,32 @@ impl Device {
         Ok(())
     }
 
-    /// A change to the client: waited for at most WRITE_WAIT while a sync
-    /// has it (a sync hands it back between its steps), then BUSY. Reads
+    /// A change to the client: a sync that has it gives way to it. Reads
     /// after it see it (reads.rs: a new copy)
+    #[track_caller]
     pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        self.client_change(Some(crate::reads::WRITE_WAIT), f)
+        self.client_change(true, f)
     }
 
     /// The same for the device's own background work (the uploader, an
     /// import), which waits as long as a sync takes
+    #[track_caller]
     pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        self.client_change(None, f)
+        self.client_change(false, f)
     }
 
-    fn client_change<T>(&self, wait: Option<std::time::Duration>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        let mut inner = self.client_inner(wait)?;
-        let unlocked = inner.lock.is_unlocked();
-        let epoch = inner.lock.epoch();
-        let out = match inner.client.as_mut() {
-            Some(c) if unlocked => f(c),
-            _ => return Err("locked".into()),
+    #[track_caller]
+    fn client_change<T>(&self, first: bool, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        let out = {
+            let mut inner = self.client_inner(first)?;
+            if !inner.lock.is_unlocked() {
+                return Err("locked".into());
+            }
+            self.lend(&mut inner).ok_or("locked")?
         };
-        if let Some(c) = inner.client.as_ref() {
-            self.views.changed(c, epoch);
-        }
-        out
+        // the device's state not held while `f` runs: what it reads may be
+        // at a box, and every screen asks the state
+        crate::device::Lent::to(self, out, f)
     }
 
     pub fn manage(&self, m: &Manage) -> Result<Step, String> {

@@ -27,8 +27,6 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
-/// A change asked while a sync has had the client longer than WRITE_WAIT
-pub const BUSY: &str = "storage is busy syncing; try again in a moment";
 
 /// The most a sync spends uploading before it lets the client go
 pub const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
@@ -41,6 +39,8 @@ pub struct Inner {
     settings: Settings,
     // when the client last synced, and the network it was on then
     pub synced: u64,
+    // whether that one ended well
+    pub(crate) synced_well: bool,
     network: Option<String>,
     // files attached to the message being written, as the person picked them
     pub draft: Vec<commonty_app_core::message::Attached>,
@@ -54,6 +54,67 @@ pub struct Inner {
     // changes waiting for the client to come back from a sync: its next
     // step waits until they have had it, so they wait one step at most
     writers: usize,
+    // who has the client while it is out, and since when: said by the log
+    holder: Option<Held>,
+}
+
+/// Said in the log: a hold on the client this long, or a wait for it
+const LONG_HOLD: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Who took the client, by the place in the code: never what they did with it
+#[derive(Clone, Copy)]
+pub(crate) struct Held {
+    by: &'static std::panic::Location<'static>,
+    since: std::time::Instant,
+}
+
+impl Held {
+    #[track_caller]
+    pub(crate) fn now() -> Held {
+        Held { by: std::panic::Location::caller(), since: std::time::Instant::now() }
+    }
+}
+
+impl std::fmt::Display for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.by.file(), self.by.line())
+    }
+}
+
+// a hold that ended, said when it was long
+impl Held {
+    pub(crate) fn ended(&self) {
+        let ms = self.since.elapsed();
+        if ms >= LONG_HOLD {
+            eprintln!("the client was held for {} ms by {self}", ms.as_millis());
+        }
+    }
+}
+
+/// The parts of a sync and how long each took, in one line of the log when
+/// the whole was long: no names of files or people
+struct Steps {
+    began: std::time::Instant,
+    last: std::time::Instant,
+    took: Vec<(&'static str, u128)>,
+}
+
+impl Steps {
+    fn begin() -> Steps {
+        let now = std::time::Instant::now();
+        Steps { began: now, last: now, took: Vec::new() }
+    }
+    fn done(&mut self, what: &'static str) {
+        let now = std::time::Instant::now();
+        self.took.push((what, (now - self.last).as_millis()));
+        self.last = now;
+    }
+    fn say(&self, of: &str) {
+        if self.began.elapsed() >= LONG_HOLD {
+            let parts: Vec<String> = self.took.iter().map(|(w, ms)| format!("{w} {ms}")).collect();
+            eprintln!("{of}: {} ms: {}", self.began.elapsed().as_millis(), parts.join(", "));
+        }
+    }
 }
 
 /// a recovery key being replaced: the current one, the new one, when it was
@@ -172,24 +233,28 @@ pub struct Parts {
     /// (`client_inner`): what the end-to-end tests hold Photos and Movies to
     #[cfg(any(test, feature = "testing"))]
     pub client_waits: std::sync::atomic::AtomicUsize,
+    // the background work that has the client gives way at its next call to
+    // a box, or in the middle of one, to whoever waits for it (net.rs)
+    giving: Arc<crate::net::Giving>,
 }
 
 // The client out of the device's state: back on every way out, a panic
 // included, unless its sitting ended meanwhile (then it is dropped, with its
 // keys, and what it did not save is the next sync's: an unlock since opened
 // the folder again, and only that client writes there: storage's folder.rs)
-struct Lent<'a> {
+pub(crate) struct Lent<'a> {
     device: &'a Device,
     // the sitting it was taken in
     epoch: u64,
     // there until `drop`
     client: Option<Client>,
+    held: Held,
     _out: crate::hooks::ClientOut,
 }
 
 impl Lent<'_> {
-    fn to<T>(device: &Device, epoch: u64, client: Client, f: impl FnOnce(&mut Client) -> T) -> T {
-        let mut lent = Lent { device, epoch, client: Some(client), _out: crate::hooks::ClientOut::begin() };
+    pub(crate) fn to<T>(device: &Device, (epoch, client, held): (u64, Client, Held), f: impl FnOnce(&mut Client) -> T) -> T {
+        let mut lent = Lent { device, epoch, client: Some(client), held, _out: crate::hooks::ClientOut::begin(Arc::as_ptr(&device.0) as usize) };
         match lent.client.as_mut() {
             Some(c) => f(c),
             None => unreachable!("lent just now"),
@@ -204,6 +269,7 @@ impl Drop for Lent<'_> {
         if inner.lock.epoch() == self.epoch {
             inner.away = false;
             inner.lent = false;
+            inner.holder = None;
             if let Some(mut c) = self.client.take().filter(|_| inner.lock.is_unlocked()) {
                 self.device.came_back(&mut c, self.epoch);
                 inner.client = Some(c);
@@ -211,6 +277,7 @@ impl Drop for Lent<'_> {
         }
         drop(inner);
         self.device.back.notify_all();
+        self.held.ended();
     }
 }
 
@@ -225,6 +292,7 @@ impl Inner {
             // back, and the next sitting does not wait for it
             self.away = false;
             self.lent = false;
+            self.holder = None;
             self.draft.clear();
         }
     }
@@ -302,12 +370,14 @@ impl Device {
                 client: None,
                 settings,
                 synced: 0,
+                synced_well: false,
                 network: None,
                 draft: Vec::new(),
                 seen: seen.clone(),
                 away: false,
                 lent: false,
                 writers: 0,
+                holder: None,
             }),
             cfg,
             users: Mutex::new(None),
@@ -352,6 +422,7 @@ impl Device {
             lock_wait: Default::default(),
             #[cfg(any(test, feature = "testing"))]
             client_waits: Default::default(),
+            giving: Default::default(),
         }));
         // saves kept from before this start, for status() to say from memory
         d.note_unread();
@@ -597,11 +668,16 @@ impl Device {
         // never wait at all: reads.rs)
         let limit = self.declared().map(|d| d.storage);
         // waited for: a send under way does none of this
+        let mut steps = Steps::begin();
         let reached = self.client_away(true, |client| {
+            steps.done("waited");
             client.limit = limit;
             self.learn_boxes(client);
+            steps.done("fleet's boxes");
             self.net.connect(client);
+            steps.done("connected");
             self.net.locate(client);
+            steps.done("where they are");
             // the boxes reached: Photos and Movies read with no client from here
             crate::plans::renew(self, client);
             if content {
@@ -610,7 +686,9 @@ impl Device {
                 }
             }
             self.note_lost(client);
+            steps.done("inbox");
         });
+        steps.say("before an unlock's sync");
         self.note_unread();
         if reached.is_none() {
             return;
@@ -636,7 +714,10 @@ impl Device {
         }
         {
             let mut inner = self.inner();
-            inner.synced = now();
+            // one that gave way to a change goes on at the loop's next look
+            let whole = !self.giving.gave_way();
+            inner.synced = if whole { now() } else { 0 };
+            inner.synced_well = whole;
             inner.network = network;
         }
         eprintln!("unlock, behind Home: boxes tried {probed} ms, synced {} ms", began.elapsed().as_millis());
@@ -678,35 +759,50 @@ impl Device {
     /// it goes on: the client is taken out, the window's calls that need it
     /// wait for it, and it goes back unless the app locked meanwhile (then
     /// it is dropped, with its keys). None when there was no client to take
+    #[track_caller]
     pub fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
         self.client_away(false, f)
     }
 
     /// The same, never waited for: None too while a call or a sync has the
     /// client, or a change waits for it
+    #[track_caller]
     pub fn with_client_if_home<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
-        let (epoch, client) = {
+        let out = {
             let mut inner = self.inner();
             if inner.away || inner.writers > 0 || !inner.lock.is_unlocked() {
                 return None;
             }
-            (inner.lock.epoch(), self.take_out(&mut inner)?)
+            self.take_out(&mut inner)?
         };
-        Some(Lent::to(self, epoch, client, f))
+        Some(Lent::to(self, out, f))
     }
 
     // reads go on from this copy meanwhile (reads.rs)
-    fn take_out(&self, inner: &mut Inner) -> Option<Client> {
+    #[track_caller]
+    fn take_out(&self, inner: &mut Inner) -> Option<(u64, Client, Held)> {
         let c = inner.client.take()?;
-        self.views.changed(&c, inner.lock.epoch());
+        let epoch = inner.lock.epoch();
+        self.views.changed(&c, epoch);
         inner.away = true;
-        Some(c)
+        let held = Held::now();
+        inner.holder = Some(held);
+        Some((epoch, c, held))
+    }
+
+    // out for a call that gives it back soon
+    #[track_caller]
+    pub(crate) fn lend(&self, inner: &mut Inner) -> Option<(u64, Client, Held)> {
+        let out = self.take_out(inner)?;
+        inner.lent = true;
+        Some(out)
     }
 
     // `wait`: another sync that has the client is waited for too, for a
     // caller whose news that sync may have read the boxes too early to see
+    #[track_caller]
     fn client_away<T>(&self, wait: bool, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
-        let (epoch, client) = {
+        let out = {
             let mut inner = self.inner();
             // a call that borrowed it gives it back soon, and changes waiting
             // since the last step go first; a sync under way is this sync
@@ -719,9 +815,10 @@ impl Device {
             if inner.away || !inner.lock.is_unlocked() {
                 return None;
             }
-            (inner.lock.epoch(), self.take_out(&mut inner)?)
+            self.take_out(&mut inner)?
         };
-        Some(Lent::to(self, epoch, client, f))
+        let giving = self.giving.clone();
+        Some(Lent::to(self, out, |c| giving.within(|| f(c))))
     }
 
     // The client back from the network, the state held: what was saved into
@@ -756,25 +853,22 @@ impl Device {
     /// The client lent out for `f`, waited for if it is out already, and the
     /// device's state not held while `f` runs (it may wait on the boxes); a
     /// lock meanwhile keeps it from coming back
+    #[track_caller]
     pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         let began = std::time::Instant::now();
-        let (epoch, client) = {
-            let mut inner = self.client_inner(Some(crate::reads::WRITE_WAIT))?;
+        let out = {
+            let mut inner = self.client_inner(true)?;
             if !inner.lock.is_unlocked() {
                 return Err("locked".into());
             }
-            let c = inner.client.take().ok_or("locked")?;
-            let epoch = inner.lock.epoch();
-            self.views.changed(&c, epoch);
-            inner.away = true;
-            inner.lent = true;
-            (epoch, c)
+            self.lend(&mut inner).ok_or("locked")?
         };
+        let epoch = out.0;
         let waited = began.elapsed().as_millis();
         if waited >= 50 {
             eprintln!("the client waited for {waited} ms");
         }
-        let done = Lent::to(self, epoch, client, f);
+        let done = Lent::to(self, out, f);
         // what the call could not do since is no fault of the boxes' or the disk's
         if done.is_err() && self.sitting() != Some(epoch) { Err("locked".into()) } else { done }
     }
@@ -835,6 +929,26 @@ impl Device {
         self.steps(false)
     }
 
+    /// A sync now, one under way waited for first; whether it was whole and
+    /// ended well
+    pub fn sync_whole(&self) -> Result<bool, String> {
+        match self.steps(true) {
+            None => Err("locked".into()),
+            Some(Ok(())) => {
+                let whole = !self.giving.gave_way();
+                let mut inner = self.inner();
+                inner.synced = if whole { now() } else { 0 };
+                inner.synced_well = whole;
+                Ok(whole)
+            }
+            Some(Err(e)) => {
+                eprintln!("{e}");
+                self.lock(Why::Asked);
+                Err("locked".into())
+            }
+        }
+    }
+
     fn steps(&self, wait: bool) -> Option<Result<(), String>> {
         let before = self.read_copy().ok();
         let out = self.sync_steps_inner(wait);
@@ -873,7 +987,16 @@ impl Device {
     }
 
     fn sync_steps_inner(&self, wait: bool) -> Option<Result<(), String>> {
+        let mut steps = Steps::begin();
+        let out = self.sync_steps_timed(wait, &mut steps);
+        steps.say("sync");
+        self.net.say_spent(steps.began.elapsed() >= LONG_HOLD);
+        out
+    }
+
+    fn sync_steps_timed(&self, wait: bool, steps: &mut Steps) -> Option<Result<(), String>> {
         self.net.probe();
+        steps.done("boxes tried");
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
         self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
         let took = self.client_away(wait, |client| {
@@ -882,6 +1005,7 @@ impl Device {
             }
             client.sync_take()
         })?;
+        steps.done("taken in");
         match took {
             Ok(t) => {
                 if let Some(Err(e)) = self.client_away(wait, |client| client.sync_finish(t)) {
@@ -890,7 +1014,9 @@ impl Device {
             }
             Err(e) => eprintln!("sync: {e}"),
         }
+        steps.done("finished");
         let after = self.client_away(wait, |client| self.after_sync(client))?;
+        steps.done("after it");
         // the services', with the client back: what they keep in storage goes
         // out, and the boxes and files as they are now (hooks.rs)
         match &after {
@@ -901,6 +1027,7 @@ impl Device {
             }
             Err(_) => crate::hooks::revoked(self),
         }
+        steps.done("services");
         Some(after.map(|_| ()))
     }
 
@@ -911,14 +1038,27 @@ impl Device {
         if !self.is_unlocked_now() {
             return None;
         }
-        self.sync_steps()
+        let done = self.sync_steps();
+        // one that gave way to a change goes on at the loop's next look
+        if done.is_some() && self.giving.gave_way() {
+            self.inner().synced = 0;
+        }
+        done
     }
 
     // what a sync does once the catalogs are in, with the client: the
     // account's boxes, or that this device is no longer of the account
     fn after_sync(&self, client: &mut Client) -> Result<Vec<crate::hooks::BoxSeen>, String> {
+        let mut steps = Steps::begin();
+        let out = self.after_sync_timed(client, &mut steps);
+        steps.say("after a sync");
+        out
+    }
+
+    fn after_sync_timed(&self, client: &mut Client, steps: &mut Steps) -> Result<Vec<crate::hooks::BoxSeen>, String> {
         // apps turned on or off on another device, and this one's to keep
         self.sync_apps(client);
+        steps.done("apps");
         // the account the boxes hold dropped this device: it was revoked
         let me = client.device_key().public();
         let by_recovery = client.access().signer.public() == client.account().root();
@@ -931,9 +1071,13 @@ impl Device {
         // boxes another device added, the fleet's new ones, and this
         // device's own key once listed
         self.learn_boxes(client);
+        steps.done("fleet's boxes");
         self.net.connect(client);
+        steps.done("connected");
         self.homes_short.store(client.homes_short().unwrap_or(0), std::sync::atomic::Ordering::SeqCst);
+        steps.done("homes");
         crate::plans::renew(self, client);
+        steps.done("plans");
         // following the boxes as connected now: signals from here on
         // the fallback socket goes only to the configured storage Worker,
         // never to an address the catalog names
@@ -949,10 +1093,14 @@ impl Device {
             }
         }
         self.feed.follow(self.net.feed_transport(), self.net.feed_boxes(), storage, client);
+        steps.done("feed");
         self.privnet_turn(client);
+        steps.done("private networks");
         // boxes taken off the account: this owner's pieces move off them
         crate::boxes::settle(client);
+        steps.done("boxes taken off");
         let boxes = crate::boxes::seen(client);
+        steps.done("boxes looked at");
         if client.account().member(&me).is_some() {
             let left = leftover_keys(&self.storage_dir());
             if !left.is_empty() {
@@ -1030,7 +1178,9 @@ impl Device {
         };
         {
             let mut inner = self.inner();
-            inner.synced = now();
+            let whole = !self.giving.gave_way();
+            inner.synced = if whole { now() } else { 0 };
+            inner.synced_well = whole && result.is_ok();
             inner.network = network;
         }
         if let Err(e) = result {
@@ -1116,9 +1266,25 @@ impl Device {
         self.inner().synced = 0;
     }
 
+    /// A sync asked for by a page, never waited for: the next look of the
+    /// sync loop runs it, unless one runs now or ended within the minute. The
+    /// window hears of what it changed as after any sync
+    pub fn sync_behind(&self) {
+        let mut inner = self.inner();
+        if now().saturating_sub(inner.synced) >= 60 {
+            inner.synced = 0;
+        }
+    }
+
+    /// Whether a whole sync that ended well ended within the minute
+    pub fn just_synced(&self) -> bool {
+        let inner = self.inner();
+        inner.synced_well && now().saturating_sub(inner.synced) < 60
+    }
+
     fn is_unlocked_now(&self) -> bool {
         let inner = self.inner();
-        inner.client.is_some() && inner.lock.is_unlocked()
+        (inner.client.is_some() || inner.away) && inner.lock.is_unlocked()
     }
 
     /// Settings, This device: the device key kept under a new PIN, while
@@ -1239,9 +1405,11 @@ impl Device {
     /// Both read and write requests recheck after waiting for the state. A
     /// lock request must take precedence over work queued behind another call;
     /// crossing the idle deadline while queued also drops the client first.
-    /// `wait`: the most to wait for the client while it is out on a sync
-    /// (None: as long as it takes, for the device's own background work)
-    pub fn client_inner(&self, wait: Option<std::time::Duration>) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
+    /// The client out on a sync is waited for, never refused for. `first`:
+    /// for something a person waits for, and the sync gives way at its next
+    /// call to a box; the device's own background work waits its turn
+    #[track_caller]
+    pub fn client_inner(&self, first: bool) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
         use std::sync::atomic::Ordering;
         if self.locking.load(Ordering::SeqCst) > 0 {
             return Err("locked".into());
@@ -1254,38 +1422,47 @@ impl Device {
                 pause.wait();
             }
         }
+        // this thread has it: it would wait for itself
+        if crate::hooks::has_client(Arc::as_ptr(&self.0) as usize) {
+            return Err("asked for the client while it has it".into());
+        }
         let mut inner = self.inner();
-        // the client out on the network: wait for it, not for a lock, and
-        // on the window's path not past `wait`
+        // the client out on the network: wait for it, not for a lock
         let began = std::time::Instant::now();
         if inner.away {
             inner.writers += 1;
         }
         let counted = inner.away;
+        // what a person waits for goes first; background work waits its turn
+        struct Asks<'a>(Option<&'a crate::net::Giving>);
+        impl Drop for Asks<'_> {
+            fn drop(&mut self) {
+                if let Some(g) = self.0 {
+                    g.wait_ends();
+                }
+            }
+        }
+        let asks = Asks((counted && first).then_some(self.giving.as_ref()));
+        if let Some(g) = asks.0 {
+            g.wait_begins();
+        }
+        let holder = inner.holder;
         #[cfg(any(test, feature = "testing"))]
         if counted {
             self.client_waits.fetch_add(1, Ordering::SeqCst);
         }
         while inner.away && self.locking.load(Ordering::SeqCst) == 0 {
-            match wait {
-                None => inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
-                Some(most) => {
-                    let left = most.saturating_sub(began.elapsed());
-                    if left.is_zero() {
-                        inner.writers -= 1;
-                        drop(inner);
-                        self.back.notify_all();
-                        return Err(BUSY.into());
-                    }
-                    inner = self.back.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0;
-                }
-            }
+            inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
         }
         if counted {
             inner.writers -= 1;
+            if let Some(h) = holder.filter(|_| began.elapsed() >= LONG_HOLD) {
+                eprintln!("{} waited {} ms for the client, held by {h} when it asked", Held::now(), began.elapsed().as_millis());
+            }
             // the sync's next step may be waiting on the last of us
             self.back.notify_all();
         }
+        drop(asks);
         if self.locking.load(Ordering::SeqCst) > 0 {
             return Err("locked".into());
         }
@@ -1439,14 +1616,18 @@ impl Device {
     }
 
     /// The client itself, for what writes beside the catalog through `&Client`
-    /// (boxes' records, the cache): waited for at most WRITE_WAIT while a
-    /// sync has it
+    /// (boxes' records, the cache): a sync that has it gives way
+    #[track_caller]
     pub fn with_client_home<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String> {
-        let inner = self.client_inner(Some(crate::reads::WRITE_WAIT))?;
-        match &inner.client {
+        let inner = self.client_inner(true)?;
+        let held = Held::now();
+        let done = match &inner.client {
             Some(c) if inner.lock.is_unlocked() => f(c),
             _ => Err("locked".into()),
-        }
+        };
+        drop(inner);
+        held.ended();
+        done
     }
 
     pub fn things(&self) -> Result<Vec<Thing>, String> {
@@ -3211,7 +3392,7 @@ pub(crate) mod tests {
     }
 
     // A change asked during a sync waits for the sync's step, not the whole
-    // sync (the sync's next step waits for it), and never past WRITE_WAIT
+    // sync (the sync's next step waits for it), and is never refused for one
     #[test]
     fn a_change_waits_one_sync_step_at_most() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3230,16 +3411,91 @@ pub(crate) mod tests {
         });
         let began = std::time::Instant::now();
         d.with_client_mut(|c| c.put("between.txt", b"x").map(|_| ()).map_err(|e| e.to_string())).unwrap();
-        assert!(began.elapsed() < crate::reads::WRITE_WAIT, "waited {:?}", began.elapsed());
-        // now out for 2 s: a change gives up with a clear error, reads go on
+        assert!(began.elapsed() < std::time::Duration::from_secs(5), "waited {:?}", began.elapsed());
+        // now out for 2 s of work that asks no box: a change is done after
+        // it, reads go on meanwhile
         let out = std::time::Instant::now();
         while d.inner().client.is_some() {
             assert!(out.elapsed() < std::time::Duration::from_secs(10), "the next step never took the client");
             std::thread::yield_now();
         }
-        assert_eq!(d.client_inner(Some(std::time::Duration::from_millis(100))).map(|_| ()), Err(BUSY.into()));
+        let changing = d.clone();
+        let change = std::thread::spawn(move || changing.with_client_mut(|c| c.put("after.txt", b"y").map(|_| ()).map_err(|e| e.to_string())));
         assert_eq!(d.get_file("between.txt").unwrap(), b"x");
+        change.join().unwrap().unwrap();
+        assert_eq!(d.get_file("after.txt").unwrap(), b"y");
         next_step.join().unwrap();
+    }
+
+    // a device whose one box is `Slow`, reached as a box on the network is
+    fn with_slow_box(dir: &Path) -> (Arc<Device>, Arc<crate::testing::Slow>) {
+        old_device(dir);
+        let d = Arc::new(device(dir));
+        d.unlock(Some("654321")).unwrap();
+        let slow = Arc::new(crate::testing::Slow::default());
+        let reach = Arc::new(crate::net::Reach::new(slow.clone()));
+        d.with_client_mut(|c| {
+            c.attach(9, "r", "h", "slow", reach);
+            Ok(())
+        })
+        .unwrap();
+        (d, slow)
+    }
+
+    // A box that took the connection and says nothing: whatever call the
+    // sync is in, a change is made at once, and the sync goes on later
+    #[test]
+    fn a_change_never_waits_for_a_box_a_sync_waits_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        slow.hold();
+        let syncing = d.clone();
+        let sync = std::thread::spawn(move || syncing.sync_now());
+        while slow.waiting() == 0 {
+            std::thread::yield_now();
+        }
+        for name in ["album", "repository", "note"] {
+            d.with_client_mut(|c| c.put(name, name.as_bytes()).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+            assert_eq!(d.get_file(name).unwrap(), name.as_bytes());
+        }
+        assert!(slow.waiting() > 0, "the box had not answered yet");
+        assert_eq!(sync.join().unwrap(), Some(Ok(())), "offline is no reason to lock");
+        assert!(d.unlocked_now().is_ok());
+        assert_eq!(d.inner().synced, 0, "to go on at the loop's next look");
+        slow.release();
+        // the write left behind ends first
+        while !d.sync_whole().unwrap() {
+            std::thread::yield_now();
+        }
+        assert!(!commonty_storage::boxes::PieceStore::list(slow.as_ref(), "index/").unwrap().is_empty(), "the box was told");
+    }
+
+    // Someone changes something all the time: the sync still ends, and what
+    // was changed goes out
+    #[test]
+    fn a_sync_ends_however_often_something_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = with_slow_box(tmp.path());
+        slow.each(5);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (busy, stops) = (d.clone(), stop.clone());
+        let person = std::thread::spawn(move || {
+            let mut n = 0u32;
+            while !stops.load(std::sync::atomic::Ordering::SeqCst) {
+                busy.with_client_mut(|c| c.put(&format!("n{}", n % 7), &n.to_le_bytes()).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+                n += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            n
+        });
+        let mut passes = 0;
+        while !d.sync_whole().unwrap() {
+            passes += 1;
+            assert!(passes < 60, "gave way {passes} times and never ended");
+        }
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(person.join().unwrap() > 0);
+        assert!(!commonty_storage::boxes::PieceStore::list(slow.as_ref(), "index/").unwrap().is_empty());
     }
 
     // Locked: the read copy goes with the client, and with it every read
@@ -3285,8 +3541,8 @@ pub(crate) mod tests {
     // Security review 2026-12-20: a security counter (the kept Allows'
     // generation, agent.rs `raise`), a key or a grant never waits in the
     // inbox during a sync, where a crash could roll it back: it goes into
-    // the catalog on the disk, or the save is refused and nothing after it
-    // (the key's rotation) happens
+    // the catalog on the disk before the save returns, and nothing after it
+    // (the key's rotation) happens before
     #[test]
     fn a_security_counter_never_waits_in_the_inbox() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3296,18 +3552,17 @@ pub(crate) mod tests {
         let counter = ".commonty/agent/0123456789abcdef0123456789abcdef";
         assert!(!crate::reads::deferrable(counter));
         let (sync, back) = away_until(&d);
-        let began = std::time::Instant::now();
-        assert_eq!(d.save_file(counter, b"2"), Err(BUSY.into()), "refused, not deferred");
-        assert!(began.elapsed() >= crate::reads::WRITE_WAIT);
+        let (saving, asked) = (d.clone(), d.client_waits.load(std::sync::atomic::Ordering::SeqCst));
+        let save = std::thread::spawn(move || saving.save_file(counter, b"2"));
+        while d.client_waits.load(std::sync::atomic::Ordering::SeqCst) == asked {
+            std::thread::yield_now();
+        }
+        assert!(!save.is_finished(), "saved while it is in no catalog");
         assert!(inbox::items(&d.storage_dir()).unwrap().is_empty(), "nothing in the inbox");
         assert!(d.views.written(counter).is_none());
         // once the sync's step is over it goes straight into the catalog, saved
-        let syncing = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            back.wait();
-        });
-        d.save_file(counter, b"2").unwrap();
-        syncing.join().unwrap();
+        back.wait();
+        save.join().unwrap().unwrap();
         sync.join().unwrap();
         assert!(inbox::items(&d.storage_dir()).unwrap().is_empty());
         let reopened = Client::open_with(&d.storage_dir(), d.with_client(|c| Ok(c.device_key())).unwrap(), commonty_storage::FleetConfig::app(None)).unwrap();
