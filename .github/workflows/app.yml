@@ -60,6 +60,51 @@ env:
     gstreamer1.0-libav gstreamer1.0-vaapi
 
 jobs:
+  platforms-lint:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: No live service
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: python3 .github/no_live.py
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: ./.github/actions/cargo-unify
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: platforms
+      - name: The app's units
+        id: app-units
+        shell: bash
+        env:
+          APP_UNITS: ${{ needs.changes.outputs.app_units }}
+        run: |
+          all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-pages commonty-app-mail commonty-app-git commonty-app-computers commonty-app-passwords commonty-app-games commonty-app-updater commonty-app commonty-loopback commonty-passwords"
+          echo "units=${APP_UNITS:-$all}" >> "$GITHUB_OUTPUT"
+      - name: Clippy, the app's units
+        timeout-minutes: 60
+        shell: bash
+        env:
+          UNITS: ${{ steps.app-units.outputs.units }}
+        run: |
+          p=(); for u in $UNITS; do p+=(-p "$u"); done
+          cargo clippy "${p[@]}" --all-targets -- -D warnings
+      - uses: ./.github/actions/cargo-cache
+        with:
+          job: platforms
+          save: true
+          keep: false
+
+
   platforms:
     env:
       MODE: ${{ (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && 'cache' || 'test' }}
