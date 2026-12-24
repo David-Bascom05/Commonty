@@ -3976,7 +3976,7 @@ fn a_password_login_finishes_only_with_what_its_own_password_made() {
     let (third, fin, after) = login(&mut w);
     assert_eq!(after, left - 2, "a refused finish leaves the guesses spent");
     finish(&mut w, &third, &fin).unwrap();
-    assert_eq!(login(&mut w).2, u64::from(FREE_GUESSES) - 1, "a right one starts the count again");
+    assert_eq!(login(&mut w).2, FREE_GUESSES - 1, "a right one starts the count again");
 }
 
 // Fleet orders and members' signatures, judged against the replayed log
