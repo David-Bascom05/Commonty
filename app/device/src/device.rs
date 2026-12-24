@@ -3054,6 +3054,32 @@ pub(crate) mod tests {
         assert_eq!(now.now().done, now.now().count);
     }
 
+    // A lock does not wait for a sync under way, so an unlock can come before
+    // that sync is over: it does not wait either, and what was saved while
+    // locked is taken in all the same
+    #[test]
+    fn what_was_saved_while_locked_is_taken_in_when_an_old_sync_still_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        d.content_ok.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (sync, back) = away_until(&d);
+        d.lock(Why::Asked);
+        d.save_locked("shared/note.txt", b"while locked").unwrap();
+        let again = d.clone();
+        let unlock = std::thread::spawn(move || again.unlock(Some("654321")));
+        // until it waits for the client, or has ended without it
+        while d.queued.load(std::sync::atomic::Ordering::SeqCst) == 0 && !unlock.is_finished() {
+            std::thread::yield_now();
+        }
+        assert!(unlock.is_finished(), "the unlock waited for the old sync");
+        back.wait();
+        sync.join().unwrap();
+        unlock.join().unwrap().unwrap();
+        assert_eq!(d.get_file("shared/note.txt").unwrap(), b"while locked");
+    }
+
     // A sync under way may have read the boxes before what the signal tells of
     #[test]
     fn a_signal_during_a_sync_is_taken_once_it_is_over() {
