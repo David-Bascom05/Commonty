@@ -31,13 +31,14 @@ def monitor(path, command):
     return out.decode(errors="replace")
 
 
-def boot(name, cpu="", extra=(), smp="2", wait=90):
+def boot(name, cpu="", extra=(), smp="2", wait=90, chip="tpm-crb"):
     d = tempfile.mkdtemp()
     shutil.copy(VARS, f"{d}/vars.fd")
     os.chmod(f"{d}/vars.fd", 0o600)
     os.mkdir(f"{d}/tpm")
     tpm = subprocess.Popen([SWTPM, "socket", "--tpm2", "--tpmstate", f"dir={d}/tpm", "--ctrl",
-                            f"type=unixio,path={d}/sock", "--flags", "startup-clear"])
+                            f"type=unixio,path={d}/sock", "--flags", "startup-clear",
+                            "--log", f"file={d}/tpm.log,level=20"])
     while not os.path.exists(f"{d}/sock"):
         time.sleep(0.05)
     disks = []
@@ -52,8 +53,10 @@ def boot(name, cpu="", extra=(), smp="2", wait=90):
             "-global", "driver=cfi.pflash01,property=secure,value=on", "-smp", smp, "-m", "3328M",
             "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={CODE}",
             "-drive", f"if=pflash,format=raw,unit=1,file={d}/vars.fd",
-            "-chardev", f"socket,id=tpm,path={d}/sock", "-tpmdev", "emulator,id=tpm0,chardev=tpm",
-            "-device", "tpm-crb,tpmdev=tpm0", "-nic", "none", *disks, *extra]
+            "-nic", "none", *disks, *extra]
+    if chip:
+        args += ["-chardev", f"socket,id=tpm,path={d}/sock", "-tpmdev", "emulator,id=tpm0,chardev=tpm",
+                 "-device", f"{chip},tpmdev=tpm0"]
     start = time.monotonic()
     vm = subprocess.Popen(args)
 
@@ -64,18 +67,34 @@ def boot(name, cpu="", extra=(), smp="2", wait=90):
         except FileNotFoundError:
             return ""
 
+    # what the TPM was asked so far: whether a slow boot goes on or goes round
+    def commands():
+        try:
+            with open(f"{d}/tpm.log", "rb") as f:
+                return f.read().count(b"SWTPM_IO_Read")
+        except FileNotFoundError:
+            return 0
+
+    halfway = None
     while vm.poll() is None and time.monotonic() - start < wait and "BdsDxe" not in said():
         time.sleep(0.5)
+        if halfway is None and time.monotonic() - start > wait / 3:
+            halfway = commands()
     took = time.monotonic() - start
     ok = "BdsDxe" in said()
     cpu_time = sum(os.times()[2:4])
     state = "BOOT MANAGER" if ok else "HUNG" if vm.poll() is None else f"EXITED {vm.returncode}"
-    print(f"RESULT {name}: {state} after {took:.0f} s", flush=True)
+    print(f"RESULT {name}: {state} after {took:.0f} s, TPM commands {halfway} at a third, {commands()} in all", flush=True)
     if not ok:
         print("serial:", repr(said()[-1500:]))
         if vm.poll() is None:
             for c in ("info status", "info registers", "info pci"):
                 print(monitor(f"{d}/mon", c)[:3000])
+            # where it is, more than once
+            for _ in range(5):
+                time.sleep(2)
+                now = monitor(f"{d}/mon", "info registers")
+                print("sample:", *[w for w in now.split() if w.startswith(("RIP=", "RCX=", "RDX="))])
             monitor(f"{d}/mon", f"screendump {d}/screen.ppm")
             if os.path.exists(f"{d}/screen.ppm"):
                 with open(f"{d}/screen.ppm", "rb") as f:
@@ -97,13 +116,8 @@ with open("/proc/cpuinfo") as f:
             break
 for name, kwargs in [
     ("as the job", {}),
-    ("with a screen", dict(extra=("-device", "VGA"))),
-    ("40 physical bits", dict(cpu=",host-phys-bits-limit=40")),
-    ("46 physical bits", dict(cpu=",host-phys-bits-limit=46")),
-    ("no 64-bit PCI window", dict(extra=("-fw_cfg", "name=opt/ovmf/X-PciMmio64Mb,string=0"))),
-    ("one processor", dict(smp="1")),
+    ("no TPM", dict(chip=None)),
+    ("TPM by TIS", dict(chip="tpm-tis")),
 ]:
-    if ACCEL != "kvm" and "cpu" in kwargs:
-        continue
-    for i in range(3):
+    for i in range(6):
         boot(f"{name} #{i + 1}", **kwargs)
