@@ -1,7 +1,7 @@
 //! The notes of records a box has not confirmed (repair::deliver)
 use commonty_storage::boxes::{unasked, MemStore, PieceStore};
 use commonty_storage::keys::{Keys, Signers};
-use commonty_storage::repair::{deliver, Again, Fleet, Report, Unmetered};
+use commonty_storage::repair::{deliver, run_box, Again, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle, Unmetered};
 use commonty_storage::stripe::{stripe_name, Stripe};
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::place::Place;
@@ -397,6 +397,51 @@ fn a_days_frames_do_not_all_go_to_the_first_member() {
     }
     let left: Vec<usize> = worlds.iter().map(World::notes).collect();
     assert_eq!(left, [74, 0, 0, 0, 0]);
+}
+
+// one member's record a box says no to again and again is that member's, not
+// the box's fault: what another member then has for it goes in the next round
+#[test]
+fn a_record_refused_again_and_again_holds_up_no_other_member() {
+    for other in [0, 1] {
+        let mut late = Vec::new();
+        for tries in 1..40 {
+            let mut worlds: Vec<World> = members(2).into_iter().enumerate().map(|(i, k)| world_of(k, if i == other { 0 } else { 1 })).collect();
+            worlds[1 - other].other.mood.store(4, SeqCst);
+            let mut again = Again::default();
+            for r in 0..tries {
+                round(&mut worlds, &mut again, T0 + r * 900);
+            }
+            let w = &worlds[other];
+            let st = record(&w.keys, 0, 5, &[1, 2, 3]);
+            w.mine.put(&stripe_name(&st.bundle, 2, 1), &st.encode()).unwrap();
+            w.mine.put(&stripe_name(&st.bundle, 2, 1).replace("stripes/", "unsent/2/"), b"1").unwrap();
+            round(&mut worlds, &mut again, T0 + tries * 900);
+            if left(&worlds) > 0 {
+                late.push(tries);
+            }
+        }
+        assert!(late.is_empty(), "member {other} waits after so many rounds: {late:?}");
+    }
+}
+
+// This box rebuilt a piece at another one, which did not get the record, and
+// then lost its own: the record stays until the other has it
+#[test]
+fn a_box_that_lost_its_own_pieces_still_hands_on_the_record_it_owes() {
+    let mut w = world(1);
+    let (arbiter, throttle, quiet) = (LocalArbiter::new().unwrap(), Throttle::new(0), Quiet::default());
+    let round = |w: &World| {
+        let h = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: T0, full: FullCheck::ALWAYS, quiet: &quiet, frames: &Unmetered };
+        run_box(&w.fleet, 0, &Signers::root(w.keys.owner()), &|_| 0, &h)
+    };
+    assert_eq!(w.mine.list("pieces/").unwrap().len(), 0);
+    assert_eq!(round(&w).stripes, 0);
+    w.deliver(T0, 0);
+    assert_eq!((w.there(0), w.notes()), (Some(5), 0));
+    // then it has nothing to keep it for
+    round(&w);
+    assert!(w.mine.list("stripes/").unwrap().is_empty());
 }
 
 #[test]
