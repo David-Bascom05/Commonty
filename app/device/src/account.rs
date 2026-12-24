@@ -1083,7 +1083,6 @@ impl Device {
         self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
         inner.synced = now();
-        inner.synced_well = false;
         let epoch = inner.lock.epoch();
         self.begin_sitting(epoch);
         drop(inner);

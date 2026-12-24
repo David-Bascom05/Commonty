@@ -239,6 +239,51 @@ pub struct Slow {
     let_go: std::sync::Condvar,
     each: std::sync::atomic::AtomicU64,
     files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    refuses: std::sync::Mutex<Option<String>>,
+    // done as something of the first name's kind is read next
+    then: std::sync::Mutex<Option<(String, Box<dyn FnOnce() + Send>)>>,
+}
+
+/// `alone`, its account made on one box in memory, reached as a box on the
+/// network is, and synced
+pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>) {
+    let d = alone(dir);
+    d.unlock(Some(PIN)).unwrap();
+    let slow = std::sync::Arc::new(Slow::default());
+    let reach = std::sync::Arc::new(crate::net::Reach::new(slow.clone()));
+    d.with_client_mut(|c| {
+        c.attach(PLACE, "r", "h", "box", reach);
+        Ok(())
+    })
+    .unwrap();
+    until_whole(&d);
+    (d, slow)
+}
+
+/// The place `with_slow_box` puts its box at
+pub const PLACE: u64 = 9;
+
+/// Synced until a sync was whole: what gave way before goes on
+pub fn until_whole(d: &Device) {
+    for _ in 0..100 {
+        if d.sync_whole().unwrap() {
+            return;
+        }
+    }
+    panic!("no sync was whole");
+}
+
+/// Another device of the same account, on the same box
+pub fn second(d: &Device, dir: &Path, slow: &std::sync::Arc<Slow>) -> commonty_storage::client::Client {
+    use commonty_storage::client::{finish_join, request_join};
+    let place = commonty_storage::catalog::BoxRec { place: PLACE, path: "mem:9".into(), region: "r".into(), home: "h".into(), name: "box".into() };
+    let code = request_join(dir, "laptop", slow.clone(), &place).unwrap();
+    d.with_client_mut(|c| c.approve(&code).map(|_| ()).map_err(|e| e.to_string())).unwrap();
+    let (mut c, _) = finish_join(dir, slow.clone()).unwrap();
+    c.attach(PLACE, "r", "h", "box", slow.clone());
+    c.sync().unwrap();
+    until_whole(d);
+    c
 }
 
 impl Slow {
@@ -257,6 +302,14 @@ impl Slow {
     pub fn each(&self, ms: u64) {
         self.each.store(ms, std::sync::atomic::Ordering::SeqCst);
     }
+    /// No list of names that begin so from now on; none: every list again
+    pub fn refuse(&self, prefix: Option<&str>) {
+        *self.refuses.lock().unwrap() = prefix.map(str::to_string);
+    }
+    /// `f` as the next file whose name begins so is read
+    pub fn on_read(&self, prefix: &str, f: impl FnOnce() + Send + 'static) {
+        *self.then.lock().unwrap() = Some((prefix.into(), Box::new(f)));
+    }
     fn files(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, Vec<u8>>> {
         std::thread::sleep(std::time::Duration::from_millis(self.each.load(std::sync::atomic::Ordering::SeqCst)));
         let mut h = self.held.lock().unwrap();
@@ -274,6 +327,11 @@ impl commonty_storage::boxes::PieceStore for Slow {
         Ok(())
     }
     fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        let mut then = self.then.lock().unwrap();
+        if then.as_ref().is_some_and(|(p, _)| name.starts_with(p.as_str())) {
+            (then.take().unwrap().1)();
+        }
+        drop(then);
         self.files().get(name).cloned().ok_or_else(|| commonty_storage::boxes::absent(name))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
@@ -289,6 +347,9 @@ impl commonty_storage::boxes::PieceStore for Slow {
         Ok(())
     }
     fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        if self.refuses.lock().unwrap().as_ref().is_some_and(|r| prefix.starts_with(r.as_str())) {
+            return Err(std::io::Error::other("not now"));
+        }
         Ok(self.files().keys().filter(|n| n.starts_with(prefix)).cloned().collect())
     }
     fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
