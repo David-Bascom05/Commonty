@@ -730,6 +730,8 @@ fn page(k: &Known, h: &Heard, joining: bool, list: &Value, names: &BTreeMap<Stri
         "chips": chips,
         "box": c.map(|c| c["box"].clone()),
         "heard": h.at,
+        // its box did not answer: who plays, the mods and the worlds are not known
+        "unheard": h.error.is_some(),
         "can": {
             "startStop": may(p, Action::StartStop), "settings": may(p, Action::Settings), "console": may(p, Action::Console),
             "kick": may(p, Action::KickBan) && g.is_some_and(|g| g.commands.kick.is_some()),
