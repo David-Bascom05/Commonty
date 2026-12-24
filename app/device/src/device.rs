@@ -132,6 +132,8 @@ pub struct Parts {
     // A pending lock denies new client work and closes IPC immediately.
     // Backend work already in flight may finish before releasing the state.
     pub locking: std::sync::atomic::AtomicUsize,
+    // writes this device had no room for (`refused_for_room`)
+    no_room: std::sync::atomic::AtomicU64,
     /// the window in front (desktop: focused); behind others, nothing reads
     /// storage on a timer
     pub in_front: std::sync::atomic::AtomicBool,
@@ -392,6 +394,7 @@ impl Device {
             set_up_seen: std::sync::atomic::AtomicBool::new(false),
             online: Default::default(),
             locking: Default::default(),
+            no_room: Default::default(),
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
             sitting: Default::default(),
@@ -1569,6 +1572,22 @@ impl Device {
         }
     }
 
+    /// A write's failure, as it is told on. One for lack of room is counted,
+    /// so that what waits for room is kept apart from what was refused
+    pub fn write_failed(&self, e: commonty_storage::Error) -> String {
+        use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+        if matches!(&e, commonty_storage::Error::Io(io) if matches!(io.kind(), StorageFull | QuotaExceeded)) {
+            self.no_room.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        e.to_string()
+    }
+
+    /// How many writes found no room, so far: more after a step than before
+    /// it says that the step lacked room
+    pub fn refused_for_room(&self) -> u64 {
+        self.no_room.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// A small file saved for a screen, never waiting on a sync: with the
     /// client home, at once; with it out, into the inbox, sealed to the
     /// account (it survives the app quitting, and the next unlock takes it
@@ -1591,7 +1610,7 @@ impl Device {
         let epoch = inner.lock.epoch();
         if let Some(c) = inner.client.as_mut() {
             // on the disk with it, in the log: the whole catalog is not written
-            c.put(name, bytes).map_err(|e| e.to_string())?;
+            c.put(name, bytes).map_err(|e| self.write_failed(e))?;
             c.changed_in.clear();
             self.views.changed(c, epoch);
             drop(inner);
@@ -1606,9 +1625,9 @@ impl Device {
         // the client, waited for one step at most
         if !crate::reads::deferrable(name) {
             drop(inner);
-            return self.client_change(Some(crate::reads::WRITE_WAIT), by, |c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()));
+            return self.client_change(Some(crate::reads::WRITE_WAIT), by, |c| c.put(name, bytes).map(|_| ()).map_err(|e| self.write_failed(e)));
         }
-        let saved = inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string());
+        let saved = inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| self.write_failed(e));
         self.note_unread();
         saved?;
         self.views.wrote(name, bytes.to_vec());

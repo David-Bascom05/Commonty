@@ -72,7 +72,7 @@ crate::photos: pub trait PhotosExt :: fn photos_unlocked(&self) -> Result<(), St
 crate::photos: pub trait PhotosExt :: fn photos_warm_videos(&self, action: &Value)
 crate::photos: pub trait PhotosExt :: fn photos_weekly(&self)
 crate::photos: pub trait PhotosExt :: fn video_bytes(&self, path: &str, start: u64, len: u64) -> Result<Played, String>
-crate::photos: pub type Brought = (Vec<(Added, Option<[u8; 32]>)>, bool)
+crate::photos: pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool)
 crate::photos: pub use commonty_app_device::played::Played
 crate::photos_agent: #[derive(Default)] pub struct Originals
 crate::photos_agent: impl Drop for Counts

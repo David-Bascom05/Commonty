@@ -250,6 +250,7 @@ crate::device: impl Device :: pub fn open(dir: &Path) -> Device
 crate::device: impl Device :: pub fn personal_things(&self) -> Result<Vec<Thing>, String>
 crate::device: impl Device :: pub fn privnet_keeper(&self) -> Option<Arc<commonty_network::kept::Keeper>>
 crate::device: impl Device :: pub fn read_copy(&self) -> Result<Arc<Client>, String>
+crate::device: impl Device :: pub fn refused_for_room(&self) -> u64
 crate::device: impl Device :: pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::device: impl Device :: pub fn save_locked(&self, path: &str, bytes: &[u8]) -> Result<(), String>
 crate::device: impl Device :: pub fn session(&self) -> Option<u64>
@@ -281,6 +282,7 @@ crate::device: impl Device :: pub fn with_client_if_home<T>(&self, f: impl FnOnc
 crate::device: impl Device :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_parts(dir: &Path, store: Box<dyn KeyStore>, cfg: Config, security: Option<Box<dyn Authenticator>>, passkey: Option<Box<dyn Authenticator>>) -> Device
 crate::device: impl Device :: pub fn with_store(dir: &Path, store: Box<dyn KeyStore>) -> Device
+crate::device: impl Device :: pub fn write_failed(&self, e: commonty_storage::Error) -> String
 crate::device: impl Drop for Lent<'_>
 crate::device: impl Inner
 crate::device: impl Lent<'_>

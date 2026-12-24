@@ -499,3 +499,55 @@ fn photos_a_photo_added_elsewhere_shows_on_the_next_signal() {
         phone.sync_on_signal(&signal, &|| {});
     }
 }
+
+// This device's disk is full while an import runs: what was refused for lack
+// of room waits and comes in once there is, the list kept in memory where
+// even it could not be written; a file that is gone is told and dropped
+#[test]
+fn photos_import_goes_on_once_the_disk_has_room() {
+    crate::register();
+    commonty_app_movies::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+    laptop.photos(&serde_json::json!({ "do": "session" })).unwrap();
+    let src = tempfile::tempdir().unwrap();
+    let t = src.path().join("Takeout");
+    std::fs::create_dir_all(t.join("Trip")).unwrap();
+    std::fs::write(t.join("Trip/IMG_9.PNG"), b"nine").unwrap();
+    std::fs::write(t.join("Trip/IMG_8.PNG"), b"eight").unwrap();
+    laptop.photos_import_picked("takeout", vec![t.clone()]);
+    let found = laptop.photos_import_plan("takeout", None).unwrap();
+    // nothing more can be written: not the files, not the list of them
+    let photos = w.tmp.path().join("laptop/photos");
+    let _ = std::fs::remove_dir_all(photos.join("tmp"));
+    std::fs::write(photos.join("tmp"), b"").unwrap();
+    let full = Arc::new(commonty_storage::boxes::Faults::default());
+    laptop.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+    full.full_after(0);
+    laptop.photos_import_run(found);
+    let st = laptop.photos_import_state();
+    assert_eq!(st["waiting"].as_u64(), Some(2), "what was not written waits: {st}");
+    assert!(st["failures"].to_string().contains("disk is full"), "said: {st}");
+    // one of them is gone by the time there is room
+    std::fs::remove_file(t.join("Trip/IMG_8.PNG")).unwrap();
+    full.disarm();
+    laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+    std::fs::remove_file(photos.join("tmp")).unwrap();
+    laptop.photos_resume();
+    let st = laptop.photos_import_state();
+    assert_eq!((st["waiting"].as_u64(), st["failed"].as_u64()), (Some(0), Some(1)), "{st}");
+    assert!(st["failures"].to_string().contains("IMG_8"), "a file that is gone is told: {st}");
+    assert_eq!(laptop.photos(&serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 1);
+}
