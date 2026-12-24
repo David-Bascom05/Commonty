@@ -80,12 +80,13 @@
 .ph-lens { position: absolute; z-index: 4; padding: 4px; border-radius: var(--r); background: var(--paper); color: var(--ink); box-shadow: var(--shadow-pop); pointer-events: none; text-align: center; font: 600 var(--t-sm) var(--mono); }
 .ph-lens canvas { display: block; border-radius: 7px; }
 .ph-lens span { display: block; height: 26px; line-height: 28px; }
-.ph-mk { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
-.ph-mk .ph-btn { background: transparent; color: var(--ink); border-color: var(--edge); }
-.ph-mk .ph-btn[aria-pressed="true"] { background: var(--ink); color: var(--navy); }
-.ph-mk .ph-input { width: 150px; background: var(--panel); color: var(--ink); }
-.ph-mk > button[aria-label^="Colour"] { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--edge); cursor: pointer; }
-.ph-mk > button[aria-label^="Colour"][aria-pressed="true"] { border-color: var(--ink); }
+.ph-mk, .ph-mk-tools { display: flex; align-items: center; gap: 2px; }
+.ph-mk .ph-slider input { width: 96px; }
+.ph-chip { width: 32px; height: 32px; margin: 0 6px; flex: none; border: 2px solid #fff; border-radius: 50%; cursor: pointer; }
+.ph-menu { position: absolute; z-index: 3; }
+.ph-words { position: absolute; padding: 0; border: 0; outline: 1.5px dashed rgba(255, 255, 255, .9); outline-offset: 3px; background: transparent; font-family: var(--sans); font-weight: 700; line-height: 1.3; }
+.ph-ed-stage.marking[data-tool="select"] { cursor: default; }
+.ph-ed-stage.marking[data-tool="text"] { cursor: text; }
 .ph-tools { display: flex; gap: 8px; flex-wrap: wrap; }
 .ph-albums { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
 .ph-album { display: flex; flex-direction: column; gap: 8px; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; font: inherit; color: var(--ink); }

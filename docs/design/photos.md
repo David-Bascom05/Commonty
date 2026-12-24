@@ -390,6 +390,16 @@ Everything is searched on the device; boxes only hold encrypted indexes.
   answers with squares of the photo's pixels at its full size
   (photos-render, `Deep::pixels`), under the same rules as a zoomed photo's
   pieces. A glass shows the pixels around it and the HEX.
+- Markup's tools are icons in one slim strip over the photo, each with a key:
+  select, pen, highlighter, arrow, rectangle, ellipse and text. A mark is
+  picked, moved, resized and deleted after it is drawn, and its width (a
+  text's size), colour and opacity changed. Text is typed where it will
+  stand. A mark without an opacity is solid, a highlighter 45 %.
+- A colour is picked in a menu of the kit's (kit/colour.js): a field of
+  saturation and brightness, hue, opacity, and the numbers as HEX, RGB or
+  HSL. The twelve used last and the ones the person saved and named are one
+  sealed record of the account's, `photos/colours`, so they are on every
+  device; two devices' changes are joined (photos-store, colours.rs).
 - Exporting gives the edited photo, or the original if asked.
 - Later: filters, retouching, editing a motion photo's movement.
 
