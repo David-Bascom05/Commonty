@@ -253,7 +253,7 @@ pub(crate) struct Lent<'a> {
 
 impl Lent<'_> {
     pub(crate) fn to<T>(device: &Device, (epoch, client, held): (u64, Client, Held), f: impl FnOnce(&mut Client) -> T) -> T {
-        let mut lent = Lent { device, epoch, client: Some(client), held, _out: crate::hooks::ClientOut::begin(Arc::as_ptr(&device.0) as usize) };
+        let mut lent = Lent { device, epoch, client: Some(client), held, _out: crate::hooks::ClientOut::begin(Arc::as_ptr(&device.0) as usize, epoch) };
         match lent.client.as_mut() {
             Some(c) => f(c),
             None => unreachable!("lent just now"),
@@ -1015,6 +1015,9 @@ impl Device {
             Err(e) => eprintln!("sync: {e}"),
         }
         steps.done("finished");
+        // asked before the feed follows with it, nobody kept from the client
+        #[cfg(target_os = "android")]
+        self.push_handle();
         let after = self.client_away(wait, |client| self.after_sync(client))?;
         steps.done("after it");
         // asks the users service: the client is back
@@ -1087,16 +1090,6 @@ impl Device {
         // the fallback socket goes only to the configured storage Worker,
         // never to an address the catalog names
         let storage = self.cfg.storage_url.clone();
-        #[cfg(target_os = "android")]
-        {
-            // the notify-only key for this device key, its previews' keys as
-            // followed now, and the handle the storage Worker seals both in
-            let settings = self.settings();
-            let notify = crate::notify::refresh(&me, &|s| settings.preview_on(s), &self.feed.readers());
-            if let Some(handle) = crate::feed::push_handle(&self.dir, storage.as_deref(), client.device_key(), notify.as_deref()) {
-                self.feed.set_push(handle);
-            }
-        }
         self.feed.follow(self.net.feed_transport(), self.net.feed_boxes(), storage, client);
         steps.done("feed");
         // boxes taken off the account: this owner's pieces move off them
@@ -1122,6 +1115,23 @@ impl Device {
         let fleet = crate::privnet::control_key();
         let signers = crate::privnet::signers(self.cfg.owner, &self.cfg.admins, self.cfg.names_key, fleet.as_deref());
         self.privnet.keeper(&self.dir, signers)
+    }
+
+    // the notify-only key for this device key, its previews' keys as followed
+    // now, and the handle the storage Worker seals both in
+    #[cfg(target_os = "android")]
+    fn push_handle(&self) {
+        let Ok(view) = self.read_copy() else { return };
+        let device = view.device_key();
+        let me = device.public();
+        if view.account().member(&me).is_none() {
+            return;
+        }
+        let settings = self.settings();
+        let notify = crate::notify::refresh(&me, &|s| settings.preview_on(s), &self.feed.readers());
+        if let Some(handle) = crate::feed::push_handle(&self.dir, self.cfg.storage_url.as_deref(), device, notify.as_deref()) {
+            self.feed.set_push(handle);
+        }
     }
 
     /// The private networks after each sync: the keeper made with the
@@ -1417,11 +1427,11 @@ impl Device {
                 pause.wait();
             }
         }
+        let mut inner = self.inner();
         // this thread has it: it would wait for itself
-        if crate::hooks::has_client(Arc::as_ptr(&self.0) as usize) {
+        if inner.away && crate::hooks::has_client(Arc::as_ptr(&self.0) as usize, inner.lock.epoch()) {
             return Err("asked for the client while it has it".into());
         }
-        let mut inner = self.inner();
         // the client out on the network: wait for it, not for a lock
         let began = std::time::Instant::now();
         if inner.away {
