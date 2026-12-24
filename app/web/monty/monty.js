@@ -5,41 +5,52 @@
 // only its own code and asks the shell for words and button ids (docs/design/
 // monty.md). Text from Monty is drawn with textContent only.
 
-import { el } from "../kit/dom.js";
+import { el, icon } from "../kit/dom.js";
 import { empty, member, applyAll, chip } from "./model.js";
+import { lift, hides, gutter, SIZE, STRIP, EDGE } from "./place.js";
 
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 const touch = () => window.matchMedia?.("(pointer: coarse)").matches === true;
 
-// the chat mark is the mouth; eyes are drawn over it by face events. Drawn
-// with CSS shapes: properties only, no attributes set from script
-function face() {
-  const eyes = el("span", { className: "m-eyes", hidden: true }, el("span", { className: "m-eye" }), el("span", { className: "m-eye" }));
-  const z = el("span", { className: "m-z", hidden: true, text: "z" });
-  const hat = el("span", { className: "m-hat", hidden: true });
-  const root = el("span", { className: "m-face", ariaHidden: "true" }, el("span", { className: "m-mark" }), eyes, z, hat);
-  return { root, eyes, z, hat };
-}
+// Tucked away or not: this device's, kept over a restart in the window's own
+// storage (webdata.rs), and for this run where that is refused
+const KEY = "monty-tucked";
+let tuckedNow = false;
+const kept = {
+  get() { try { return localStorage.getItem(KEY) === "1"; } catch { return tuckedNow; } },
+  set(t) {
+    tuckedNow = t;
+    try { if (t) localStorage.setItem(KEY, "1"); else localStorage.removeItem(KEY); } catch { /* this run only */ }
+  },
+};
+
+const part = (className, ...children) => el("span", { className, ariaHidden: "true" }, ...children);
+const eye = () => part("m-eye", part("m-pupil"), part("m-lid"));
+
+// what a press is meant for (a video's row of controls is one, its time too)
+const CONTROL = ".ph-controls, button, a[href], input, select, textarea, summary, label, [role=button], [role=menuitem], [role=slider], [role=tab]";
+const scrolls = (e) => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight + 1;
 
 export function mount(invoke, where = () => ({ app: "", place: "", title: "", summary: "" }), off = () => []) {
   if (document.getElementById("monty")) return null;
   let st = empty();
   let open = false;
   let tucked = false;
-  const f = face();
-  const btn = el("button", { className: "m-btn", type: "button", ariaLabel: "Ask Monty", onclick: () => toggle() }, f.root);
-  const arrow = el("button", { className: "m-arrow", type: "button", ariaLabel: "Hide Monty", onclick: () => tuck(!tucked) }, el("span", { className: "m-arrow-i", text: "›" }));
-  arrow.style.opacity = touch() ? "0.7" : "";
+  const btn = el("button", { className: "m-btn", type: "button", ariaLabel: "Ask Monty", onclick: () => pressed() },
+    part("m-mark"), part("m-eyes", eye(), eye()), part("m-o"), part("m-hat"), part("m-z", "z"));
+  const arrow = el("button", { className: "m-arrow", type: "button", ariaLabel: "Hide Monty", onclick: (e) => tuck(!tucked, e.detail === 0) }, part("m-arrow-i"));
   const log = el("div", { className: "m-log", role: "log", ariaLive: "polite" });
-  const input = el("input", { className: "m-in", type: "text", ariaLabel: "Message to Monty", autocomplete: "off", maxLength: 1000 });
+  const input = el("input", { className: "m-in", type: "text", ariaLabel: "Message to Monty", placeholder: "Ask, or say where to go", autocomplete: "off", maxLength: 1000 });
   const chipEl = el("button", { className: "m-chip", type: "button", onclick: () => { chipEl.title = JSON.stringify(where()); } });
-  const stop = el("button", { className: "m-x", type: "button", ariaLabel: "Close", text: "×", onclick: () => toggle(false) });
-  const expand = el("button", { className: "m-x", type: "button", ariaLabel: "Open in the AI app", text: "⤢", onclick: () => document.dispatchEvent(new CustomEvent("monty-expand", { detail: { chat: "monty" } })) });
+  const stop = el("button", { className: "m-x", type: "button", ariaLabel: "Close", onclick: () => toggle(false) }, icon("x"));
+  const expand = el("button", { className: "m-x", type: "button", ariaLabel: "Open in the AI app", onclick: () => document.dispatchEvent(new CustomEvent("monty-expand", { detail: { chat: "monty" } })) }, icon("full"));
   const panel = el("div", { className: "m-panel", role: "dialog", ariaLabel: "Monty", hidden: true },
-    el("div", { className: "m-head" }, chipEl, expand, stop), log,
-    el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); send(input.value); input.value = ""; } }, input));
+    el("div", { className: "m-head" }, el("h2", { text: "Monty" }), expand, stop), chipEl, log,
+    el("form", { className: "m-form", onsubmit: (e) => { e.preventDefault(); send(input.value); input.value = ""; } }, input, el("button", { className: "m-send", type: "submit", text: "Send" })));
   const root = el("div", { id: "monty" }, panel, arrow, btn);
-  document.body.append(root);
+  // the listeners on the window go with him at a lock
+  const gone = new AbortController();
+  const on = (target, kind, fn, more) => target.addEventListener(kind, fn, { passive: true, signal: gone.signal, ...more });
 
   function draw() {
     log.replaceChildren(...st.lines.map((l) => el("p", { className: `m-line m-${l.who}`, text: l.text })));
@@ -80,54 +91,154 @@ export function mount(invoke, where = () => ({ app: "", place: "", title: "", su
   function toggle(want = !open) {
     open = want;
     panel.hidden = !open;
-    if (open) { input.focus(); draw(); } else { btn.focus(); call({ do: "close" }); }
+    if (open) { still(); input.focus(); draw(); } else { btn.focus(); call({ do: "close" }); }
   }
   root.addEventListener("keydown", (e) => { if (e.key === "Escape" && open) toggle(false); });
 
-  async function tuck(t) {
+  // Tucked he is off the window; the strip at the edge, where he was, is the
+  // way back. Neither it nor a press on him as he peeks opens the panel
+  function pressed() { if (tucked) tuck(false); else toggle(); }
+  let fresh = 0;
+  function put(t, ms = 6000) {
     tucked = t;
+    still();
+    undress();
+    root.classList.remove("m-peek");
     root.classList.toggle("m-tucked", t);
     arrow.ariaLabel = t ? "Show Monty" : "Hide Monty";
-    try { await invoke("monty", { action: { do: t ? "tuck" : "untuck" } }); } catch { /* the face still moves */ }
+    btn.tabIndex = t ? -1 : 0;
+    btn.ariaHidden = t ? "true" : null;
+    // the arrow shows faintly at first, so the way back can be found
+    clearTimeout(fresh);
+    root.classList.toggle("m-fresh", t);
+    if (t) fresh = setTimeout(() => root.classList.remove("m-fresh"), ms);
+    place();
+  }
+  const told = (t) => invoke("monty", { action: { do: t ? "tuck" : "untuck" } }).catch(() => { /* he still moves */ });
+  function tuck(t, keys = false) {
+    if (open) toggle(false);
+    // the keyboard stays with what brings him back; a pointer leaves no ring there
+    if (keys) arrow.focus({ preventScroll: true });
+    put(t);
+    kept.set(t);
+    return told(t);
   }
 
-  // the face: one decision a minute from the shell, shown as classes, no words
+  // and after that whenever the pointer comes near the edge, at any height
+  const near = (yes) => root.classList.toggle("m-near", yes);
+  on(window, "pointermove", (e) => near(e.pointerType !== "touch" && innerWidth - e.clientX < 64));
+  on(document.documentElement, "pointerleave", () => near(false));
+
+  // Where he is: over nothing that is there to be pressed and cannot be
+  // scrolled out from under him, and beside a scroll bar, not on it
+  const under = (x, y) => document.elementsFromPoint(x, y).find((e) => !root.contains(e));
+  function stays(e) {
+    for (let up = e; up && up !== document.body; up = up.parentElement) {
+      if (/fixed|sticky/.test(getComputedStyle(up).position)) return true;
+      if (up !== e && scrolls(up) && up.scrollTop + up.clientHeight < up.scrollHeight - 2) return false;
+    }
+    return true;
+  }
+  function edgeBar(y) {
+    for (let e = under(innerWidth - 1, y); e && e !== document.body; e = e.parentElement) {
+      if (e.getBoundingClientRect().right < innerWidth - 2) return 0;
+      if (scrolls(e)) return gutter(e.offsetWidth - e.clientWidth - parseFloat(getComputedStyle(e).borderLeftWidth) - parseFloat(getComputedStyle(e).borderRightWidth), !touch());
+    }
+    return 0;
+  }
+  function place() {
+    if (!root.isConnected) return;
+    const bar = edgeBar(innerHeight - EDGE - SIZE / 2);
+    const right = innerWidth - bar;
+    const left = right - (tucked ? STRIP : EDGE + SIZE);
+    const up = lift(innerHeight, (top) => {
+      const his = { left, right, top, bottom: top + SIZE };
+      const found = new Set();
+      for (let x = left + 1; x < right; x += 10) {
+        for (let y = top + 1; y < top + SIZE; y += 10) {
+          const c = under(x, y)?.closest(CONTROL);
+          if (c) found.add(c);
+        }
+      }
+      return [...found].filter((c) => hides(c.getBoundingClientRect(), his) && stays(c)).map((c) => c.getBoundingClientRect().top);
+    });
+    root.style.setProperty("--m-gutter", `${bar}px`);
+    root.style.setProperty("--m-lift", `${up}px`);
+  }
+  // looked at again once the page has settled, never while it moves
+  let settle = 0;
+  const later = () => { clearTimeout(settle); settle = setTimeout(place, 150); };
+  let changed = 0;
+  on(window, "resize", later);
+  on(document, "scroll", later, { capture: true });
+  const changes = new MutationObserver((list) => { if (!changed && list.some((m) => !root.contains(m.target))) changed = setTimeout(() => { changed = 0; place(); }, 150); });
+  changes.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "open"] });
+
+  // The face: one decision a minute from the shell, no words. Now and then he
+  // looks up a few seconds and his pupils follow the pointer; tucked, he peeks
   let lastInput = Date.now();
-  for (const ev of ["pointerdown", "keydown", "pointermove"]) window.addEventListener(ev, () => { lastInput = Date.now(); }, { passive: true });
-  function show(e) {
-    if (!e) return;
+  for (const kind of ["pointerdown", "keydown", "pointermove", "wheel"]) on(window, kind, () => { lastInput = Date.now(); });
+  let looking = 0;
+  function dress(look, hat) {
+    btn.dataset.face = look;
+    if (hat) btn.dataset.hat = hat; else delete btn.dataset.hat;
+  }
+  function undress() { delete btn.dataset.face; delete btn.dataset.hat; }
+  // the plain button again: the eyes first, then the hat
+  function still() {
+    if (!looking) return;
+    clearTimeout(looking);
+    looking = 0;
+    root.classList.remove("m-look");
+    btn.style.removeProperty("--px");
+    btn.style.removeProperty("--py");
+    setTimeout(() => { if (!looking && !root.classList.contains("m-peek")) undress(); }, 400);
+  }
+  function show(e, hat) {
+    if (!e || reduced()) return;
     if (e.t === "peek") {
+      if (!tucked) return;
+      dress(e.look || "look", hat);
       root.classList.add("m-peek");
-      setTimeout(() => root.classList.remove("m-peek"), e.ms);
       return;
     }
-    f.eyes.hidden = e.t !== "eyes" && e.t !== "sleepy";
-    f.z.hidden = !(e.t === "sleepy" && e.z);
-    f.eyes.dataset.look = e.look || "sleepy";
-    f.eyes.dataset.follow = e.follow ? "1" : "";
-    btn.classList.toggle("m-sleepy", e.t === "sleepy");
-    if (e.t === "eyes") setTimeout(() => { f.eyes.hidden = true; }, e.ms);
+    if (tucked || open) return;
+    still();
+    dress(e.t === "sleepy" ? "sleepy" : e.look || "look", hat);
+    root.classList.add("m-look");
+    looking = setTimeout(still, e.ms || 5000);
   }
-  const follow = (ev) => {
-    if (f.eyes.dataset.follow !== "1") return;
+  btn.addEventListener("animationend", (e) => {
+    if (e.animationName !== "m-peek") return;
+    root.classList.remove("m-peek");
+    undress();
+  });
+  on(window, "pointermove", (e) => {
+    if (!looking) return;
     const r = btn.getBoundingClientRect();
-    const dx = Math.max(-1, Math.min(1, (ev.clientX - (r.left + r.width / 2)) / 200));
-    const dy = Math.max(-1, Math.min(1, (ev.clientY - (r.top + r.height / 2)) / 200));
-    f.eyes.style.transform = `translate(${dx * 2}px, ${dy * 2}px)`;
-  };
-  window.addEventListener("pointermove", follow, { passive: true });
+    const dx = e.clientX - (r.left + r.width / 2);
+    const dy = e.clientY - (r.top + r.height / 2 - 14);
+    const d = Math.hypot(dx, dy) || 1;
+    const k = 3 * Math.min(1, d / 120);
+    btn.style.setProperty("--px", `${((dx / d) * k).toFixed(2)}px`);
+    btn.style.setProperty("--py", `${((dy / d) * k).toFixed(2)}px`);
+  });
   async function tickFace() {
     const d = new Date();
     try {
       const r = await invoke("monty", { action: { do: "face", visible: !document.hidden, idle_s: Math.floor((Date.now() - lastInput) / 1000),
-        panel_open: open, modal: Boolean(document.querySelector("dialog[open]")), form_focus: ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) && document.activeElement !== input,
+        panel_open: open, modal: Boolean(document.querySelector("dialog[open]")), other_app_front: !document.hasFocus(), form_focus: ["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName) && document.activeElement !== input,
         reduced_motion: reduced(), minute: d.getHours() * 60 + d.getMinutes(), month: d.getMonth() + 1, dom: d.getDate(), day: Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000) } });
-      f.hat.hidden = !r.hat;
-      if (r.hat) f.hat.dataset.hat = r.hat;
-      show(r.face);
+      // tucked in an earlier run: the shell counts to his peeks from now
+      if (tucked && r.tucked === false) told(true);
+      show(r.face, r.hat);
     } catch { /* locked */ }
   }
+  // at every start with him tucked, two seconds
+  put(kept.get(), 2000);
+  document.body.append(root);
+  place();
   const timer = setInterval(tickFace, 60000);
   tickFace();
-  return { unmount() { clearInterval(timer); root.remove(); }, toggle, tuck };
+  return { unmount() { clearInterval(timer); for (const t of [settle, changed, fresh, looking]) clearTimeout(t); changes.disconnect(); gone.abort(); root.remove(); }, toggle, tuck };
 }
