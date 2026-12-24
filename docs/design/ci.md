@@ -1062,8 +1062,14 @@ no longer gives, an answer it does not give, a changed `changes.py`.
 What a job reads is in `changes.py`: for a crate its folder, the crates it is
 built from, the files it names outside its folder (`units.py`, `ALSO_READ`),
 the lock, the toolchain and its workflow. A VM test's inputs are its
-derivation: a test that passed before is evaluated at both commits, and the
-same derivation ends its job without a build.
+machines: vm.yml's build job evaluates a test that passed before at both
+commits, and starts no job for one whose machines are the same.
+
+A run started by hand for one VM test (`check`), or with fast clocks
+(`clock`), is titled `vm by hand ...` and counts for nothing: not for the
+release gate, not as an earlier pass. Fast clocks are a different test, so
+their jobs are named `vm-fast (<name>)`: a pass there never leaves out the
+same test with the real clocks, which every release needs.
 
 What only a complete run tests, and the queue does not:
 
@@ -1098,7 +1104,8 @@ os   checks            the flake's quick checks, the workflows' own tests
 storage tests          storage, transport and network, in both builds
 proofs current, models, code
 deps cargo-deny
-vm   vm (<test>)       one job a VM test
+vm   build             every VM test the run needs, built once
+     vm (<test>)       one job a VM test, which builds nothing
 package                the app's packages (not a gate; see Packages)
 ```
 
@@ -1239,8 +1246,12 @@ queue-label.yml   actions: write, no secret
 
 ## VM tests of this repository
 
-One job a test (`vm (<name>)`), sixteen at a time, the longest first, on
-GitHub's own runners. What they need of a runner, and the builds they use, is
+One job (`build`) evaluates and builds every test the run needs, and hands on
+what nixpkgs' cache does not have as the run's own artifact, each path once.
+Then one job a test (`vm (<name>)`), sixteen at a time, the longest first,
+takes its share and runs it, away from the network: it evaluates and builds nothing
+(`.github/vm-plan.py`). The artifact needs no secret, no other run reads it,
+and it is gone after a day. All on GitHub's own runners. What they need of a runner, and the builds they use, is
 in [repository-ci.md](repository-ci.md), VM tests.
 
 ## Units and their promises

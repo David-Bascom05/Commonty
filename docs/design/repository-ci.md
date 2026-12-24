@@ -334,7 +334,7 @@ repository and named by their hashes in the tree:
   (`tests/prebuilt.json`, [tests/prebuilt.sh](../../tests/prebuilt.sh)).
   Nix takes a path from it only for that very derivation, so it needs no
   renewing to stay correct: what changed since it was made is built as
-  before. `vm-test` passes it to the builds as one more substituter.
+  before. vm.yml's build job passes it to the builds as one more substituter.
 
 Neither changes what a test builds or runs. Both are made on a machine with
 KVM (`stored.sh make`, `prebuilt.sh make`) and published by hand; until then
@@ -364,7 +364,7 @@ their other machines (`compute-boot`'s home network, router, internet and
 laptop) stay VMs. vm.yml runs such a test's driver itself, as root, in a
 systemd scope that delegates its cgroup (`Delegate=yes`): the test's
 derivation does nothing but run that driver, which the job checks
-(`vm-plan.py named`), so the same derivation is the same run, `nspawn`
+(`vm-plan.py only_runs_its_driver`), so the same derivation is the same run, `nspawn`
 included (the driver's own, from Nix). It does so after loading the
 runner's ZFS module and installing machined (`systemd-container`); nspawn
 registers the container with machined, which delegates the container's
