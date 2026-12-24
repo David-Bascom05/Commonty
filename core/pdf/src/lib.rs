@@ -27,6 +27,7 @@ pub mod fonts;
 pub mod lexer;
 pub mod limits;
 pub mod object;
+pub mod parse;
 pub mod xref;
 
 pub use cancel::Cancel;
@@ -36,4 +37,5 @@ pub use limits::Limits;
 pub use object::{Dict, Name, ObjId, Object, PdfString, Span, Stream, StreamData};
 pub use xref::{Entry, Revision, RevisionKind};
 pub use lexer::{Lexer, Token, TokenKind};
+pub use parse::{Indirect, Parser};
 pub use error::Result;

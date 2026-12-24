@@ -6,6 +6,7 @@ crate: pub mod fonts
 crate: pub mod lexer
 crate: pub mod limits
 crate: pub mod object
+crate: pub mod parse
 crate: pub mod xref
 crate: pub use cancel::Cancel
 crate: pub use document::
@@ -14,6 +15,7 @@ crate: pub use error::Result
 crate: pub use lexer::
 crate: pub use limits::Limits
 crate: pub use object::
+crate: pub use parse::
 crate: pub use xref::
 crate::cancel: #[derive(Clone, Debug, Default)] pub struct Cancel(Arc<AtomicBool>)
 crate::cancel: impl Cancel
@@ -83,6 +85,11 @@ crate::lexer: #[derive(Clone, Debug, PartialEq)] pub struct Token :: pub kind: T
 crate::lexer: #[derive(Clone, Debug, PartialEq)] pub struct Token :: pub span: Span
 crate::lexer: impl<'a> Lexer<'a>
 crate::lexer: impl<'a> Lexer<'a> :: pub fn new(data: &'a[u8], pos: usize) -> Lexer<'a>
+crate::lexer: impl<'a> Lexer<'a> :: pub fn next_raw(&mut self) -> Option<Token>
+crate::lexer: impl<'a> Lexer<'a> :: pub fn next_token(&mut self) -> Option<Token>
+crate::lexer: impl<'a> Lexer<'a> :: pub fn skip_space(&mut self)
+crate::lexer: pub fn is_delim(b: u8) -> bool
+crate::lexer: pub fn is_space(b: u8) -> bool
 crate::lexer: pub struct Lexer<'a>
 crate::lexer: pub struct Lexer<'a> :: pub data: &'a[u8]
 crate::lexer: pub struct Lexer<'a> :: pub pos: usize
@@ -148,6 +155,19 @@ crate::object: impl Span :: pub fn new(start: usize, end: usize) -> Span
 crate::object: impl Span :: pub fn of<'a>(&self, data: &'a[u8]) -> Option<&'a[u8]>
 crate::object: impl Span :: pub fn range(&self) -> Range<usize>
 crate::object: pub type Dict = BTreeMap<Name, Object>
+crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect
+crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect :: pub id: ObjId
+crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect :: pub object: Object
+crate::parse: #[derive(Clone, Debug, PartialEq)] pub struct Indirect :: pub span: Span
+crate::parse: impl<'a> Parser<'a>
+crate::parse: impl<'a> Parser<'a> :: pub fn indirect(&mut self, length_of: &mut dyn FnMut(ObjId) -> Option<i64>) -> Result<Indirect>
+crate::parse: impl<'a> Parser<'a> :: pub fn new(data: &'a[u8], pos: usize, max_nesting: usize) -> Parser<'a>
+crate::parse: impl<'a> Parser<'a> :: pub fn object(&mut self) -> Result<Object>
+crate::parse: pub fn find(data: &[u8], from: usize, needle: &[u8]) -> Option<usize>
+crate::parse: pub fn rfind(data: &[u8], to: usize, needle: &[u8]) -> Option<usize>
+crate::parse: pub struct Parser<'a>
+crate::parse: pub struct Parser<'a> :: pub lex: Lexer<'a>
+crate::parse: pub struct Parser<'a> :: pub warnings: Vec<(usize, &'static str)>
 crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Entry
 crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Entry :: Free { next: u32, gen: u16 }
 crate::xref: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Entry :: InStream { stream: u32, index: u32 }
