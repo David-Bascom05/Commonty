@@ -1656,7 +1656,12 @@ impl Device {
         let unlocked = inner.lock.is_unlocked();
         let epoch = inner.lock.epoch();
         let out = match inner.client.as_mut() {
-            Some(c) if unlocked => f(c),
+            Some(c) if unlocked => {
+                if wait.is_some() {
+                    crate::saves::folder(&self.storage_dir()).give_first(c, |c| self.views.changed(c, epoch));
+                }
+                f(c)
+            }
             _ => return Err("locked".into()),
         };
         if let Some(c) = inner.client.as_ref() {

@@ -82,6 +82,19 @@ pub struct Stamp {
     base: Option<VersionId>,
 }
 
+impl Stamp {
+    /// Of a version in storage, for an app that lists its files there itself
+    pub fn stored(v: VersionId) -> Stamp {
+        Stamp { at: 0, base: Some(v) }
+    }
+
+    /// The version it is, for a text in storage; for one that waits here, the
+    /// version it was typed on
+    pub fn version(&self) -> Option<VersionId> {
+        self.base
+    }
+}
+
 impl std::fmt::Display for Stamp {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.base {
@@ -903,7 +916,7 @@ impl Folder {
     pub fn give(&self, c: &mut Client, all: bool) -> usize {
         let mut given = 0;
         loop {
-            let round = self.give_round(c, all);
+            let round = self.give_round(c, |k| all || k.kind != Kind::Text || due(k));
             let n = round.0.len();
             given += n;
             if !self.given(round) {
@@ -912,16 +925,30 @@ impl Folder {
         }
     }
 
+    // Before a person's change in storage itself, a delete above all: what
+    // was saved earlier and waits is there first, so it never lands on top.
+    // `seen` is told once it is, before it is marked so
+    pub(crate) fn give_first(&self, c: &mut Client, seen: impl Fn(&Client)) {
+        let first = |k: &Kept| k.kind != Kind::Sent && k.how != How::Grows;
+        while self.held(&mut guard(&self.state)).values().any(first) {
+            let round = self.give_round(c, first);
+            seen(c);
+            if !self.given(round) {
+                return;
+            }
+        }
+    }
+
     // One round, no longer than `ROUND`. A name someone is changing is left
     // for the next
-    fn give_round(&self, c: &mut Client, all: bool) -> Given<'_> {
+    fn give_round(&self, c: &mut Client, which: impl Fn(&Kept) -> bool) -> Given<'_> {
         let began = Instant::now();
         let mut out = Vec::new();
         // the apps with a text on its way, and whether the boxes have all
         let mut there: HashMap<String, bool> = HashMap::new();
         // what is due first, then what is on its way to the boxes
         let mut heads = self.heads();
-        heads.retain(|(_, k)| k.kind != Kind::Text || all || due(k));
+        heads.retain(|(_, k)| which(k));
         heads.sort_by_key(|(_, k)| k.kind == Kind::Sent);
         for (file, seen) in heads {
             if began.elapsed() > ROUND {
@@ -1135,7 +1162,7 @@ impl Device {
     pub(crate) fn give_saves(&self) -> bool {
         let f = folder(&self.storage_dir());
         while !f.held(&mut guard(&f.state)).is_empty() {
-            let Ok(round) = self.with_client_mut_bg(|c| Ok(f.give_round(c, false))) else { break };
+            let Ok(round) = self.with_client_mut_bg(|c| Ok(f.give_round(c, |k| k.kind != Kind::Text || due(k)))) else { break };
             // the copy screens read has them by now (`with_client_mut_bg`)
             if !f.given(round) {
                 break;
@@ -1745,7 +1772,7 @@ mod tests {
         for i in 0..1000 {
             f.save("mail", &format!("mail/n/{i}"), b"x", None).unwrap();
         }
-        let round = f.give_round(&mut a, true);
+        let round = f.give_round(&mut a, |_| true);
         assert!(!round.0.is_empty());
         // a name in a round is not taken for stored before it is marked so
         assert!(f.heads().iter().all(|(_, k)| k.kind == Kind::Text));
@@ -1809,6 +1836,14 @@ mod tests {
         assert_eq!(mine.waiting().len(), 1);
         d.with_client(|c| Ok(assert_eq!((c.get("mail/labels").unwrap(), c.get("mail/marks").is_err()), (b"shops".to_vec(), true)))).unwrap();
         assert_eq!(mine.update_joined("mail/marks", join, &mut |_| Ok(None)).unwrap().unwrap(), b"read spam");
+        // a delete in storage itself wins over what was saved before it and waits
+        let on = mine.save(N, b"Dear", None).unwrap();
+        d.with_client_mut(|c| c.delete(N).map_err(|e| e.to_string())).unwrap();
+        d.with_client_mut(|c| Ok(mine.folder().give(c, true))).unwrap();
+        assert_eq!(mine.read(N).unwrap(), None);
+        // but not over one typed after it
+        mine.save(N, b"Dear Ann", Some(on)).unwrap();
+        assert_eq!(mine.read(N).unwrap().unwrap().bytes, b"Dear Ann");
         d.lock(commonty_app_core::lock::Why::Asked);
     }
 
