@@ -158,6 +158,8 @@ pub struct RemoteStore {
     // how long this box is left alone through the relay after the relay
     // refused or failed for it alone (its mailbox spent, not connected)
     box_backoff: crate::backoff::Backoff,
+    // when its holds were last cleared on a guess (ask_again_hourly)
+    guessed: AtomicU64,
 }
 
 // a relay preferred since the last answer: the routes before it are tried
@@ -202,6 +204,7 @@ impl RemoteStore {
             probed: AtomicU64::new(0),
             unreached: AtomicU64::new(0),
             box_backoff: crate::backoff::Backoff::new(),
+            guessed: AtomicU64::new(0),
         }
     }
 
@@ -554,6 +557,18 @@ fn answered(name: &str, ans: Answer) -> io::Error {
 }
 
 impl PieceStore for RemoteStore {
+    fn ask_again(&self) {
+        self.unreached.store(0, Ordering::Relaxed);
+        self.box_backoff.ok();
+    }
+
+    fn ask_again_hourly(&self) {
+        let (t, last) = (now(), self.guessed.load(Ordering::Relaxed));
+        if t.saturating_sub(last) >= 3600 && self.guessed.compare_exchange(last, t, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            self.ask_again();
+        }
+    }
+
     fn protection_receipt(&self,namespace:&str)->io::Result<Vec<u8>>{self.ok(Op::ProtectionReceipt,&format!("{namespace}recovery/policy"),0,0,vec![])}
     fn shared_challenge(&self, namespace: &str) -> io::Result<[u8;32]> {
         self.ok(Op::SharedChallenge, &format!("{namespace}recovery/challenge"), 0, 0, vec![])?.try_into().map_err(|_|hostile("invalid shared retention challenge"))
@@ -1014,5 +1029,35 @@ mod tests {
             }
             assert_eq!(dialed.load(Ordering::SeqCst), dials, "{urgency:?}");
         }
+    }
+
+    // the other routes are not left out for their five minutes once something
+    // says the box may be back
+    #[test]
+    fn a_box_to_be_asked_again_is_dialled_on_every_route() {
+        use crate::relay_budget::{Caps, RelayBudget};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let direct = Route::Direct(format!("http://{}", l.local_addr().unwrap()));
+        let dialed = Arc::new(AtomicUsize::new(0));
+        let count = dialed.clone();
+        std::thread::spawn(move || l.incoming().flatten().for_each(|_| { count.fetch_add(1, Ordering::SeqCst); }));
+        let signer: Arc<dyn KeySigner> = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
+        let spent = Arc::new(RelayBudget::new(Caps { minute: 0, day: 0 }));
+        let s = RemoteStore::new([0xaa; 32], signer, vec![direct, Route::Relay("http://127.0.0.1:1".into())])
+            .with_budget(spent).urgency(Urgency::Background);
+        assert!(s.free().is_err() && s.free().is_err());
+        assert_eq!(dialed.load(Ordering::SeqCst), 1);
+        s.ask_again_hourly();
+        assert!(s.free().is_err());
+        assert_eq!(dialed.load(Ordering::SeqCst), 2);
+        // and on a guess not again within the hour
+        for _ in 0..3 {
+            s.ask_again_hourly();
+            assert!(s.free().is_err());
+        }
+        assert_eq!(dialed.load(Ordering::SeqCst), 2);
+        s.ask_again();
+        assert!(s.free().is_err());
+        assert_eq!(dialed.load(Ordering::SeqCst), 3);
     }
 }
