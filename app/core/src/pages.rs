@@ -558,9 +558,15 @@ impl Pages {
         let edits = a["edits"].as_array().ok_or("no edits")?;
         if edits.len() > MAX_EDITS { return Err("too many edits".into()); }
         let id = unhex(&page).ok_or("not a page")?;
-        for e in edits { self.one(&page, id, e)?; }
+        for (done, e) in edits.iter().enumerate() {
+            let Err(why) = self.one(&page, id, e) else { continue };
+            if a["each"] != true { return Err(why); }
+            // `each`: the window hears which one was refused; those before it are in
+            self.touched.push(id);
+            return Ok(json!({ "done": done, "why": why }));
+        }
         self.touched.push(id);
-        Ok(json!({ "ok": true }))
+        Ok(json!({ "ok": true, "done": edits.len() }))
     }
 
     fn one(&mut self, page: &str, id: DocId, e: &Value) -> Result<(), String> {

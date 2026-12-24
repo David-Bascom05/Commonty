@@ -11,6 +11,7 @@ import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
+import { sender, unsaved } from "./edits.js";
 
 const ask = (action) => invoke("pages", { action });
 
@@ -41,41 +42,40 @@ export function shortcut(text) {
   return null;
 }
 
-// edits waiting to go: one command per animation frame, each batch for the
-// page it was made on
-let queue = [];
-let flushing = false;
+// edits go one command per animation frame, for the page they were made on
 let shown = null;
-async function flush() {
-  const batch = queue;
-  queue = [];
-  flushing = false;
-  // consecutive edits on one page go together, in the order made
-  const runs = [];
-  for (const { page, edit } of batch) {
-    if (runs.at(-1)?.page === page) runs.at(-1).edits.push(edit);
-    else runs.push({ page, edits: [edit] });
-  }
-  try { for (const r of runs) await ask({ do: "edit", page: r.page, edits: r.edits }); } catch (e) {
-    // no edit is taken for now: said on the page for as long as that is so
-    const now = await ask({ do: "behind" }).catch(() => null);
-    if (!now?.behind) { fail(e); return; }
-    lost = true;
-    held = now.behind;
-    drawHeld();
-  }
-}
-
-// why this device can change no page now, and whether something typed on this
-// page was refused for it
+let framed = false;
+// pages as the window has them, kept while the app has not got their edits
+const mirrors = new Map();
+// why this device can change no page now, and what of the window's is not saved
 let held = null;
-let lost = false;
+let standing = { waiting: 0, unwritten: false, why: "", aside: [] };
 let holding = 0;
 let drawn = {};
+const edits = sender(ask, (now) => {
+  if (standing.waiting && !now.waiting) held = null;
+  standing = now;
+  drawHeld();
+});
+const flush = () => edits.flush();
+window.addEventListener("commonty-locked", () => { edits.empty(); mirrors.clear(); });
+
+function send(edit) {
+  edits.push(shown, edit);
+  if (framed) return;
+  framed = true;
+  requestAnimationFrame(() => { framed = false; flush(); });
+}
+
 function heldLine() {
-  const text = held ? `${lost ? "Not saved: this" : "This"} device cannot change pages now. ${held.replace(/[.\s]*$/, ".")}`
-    : lost ? "This device can change pages again. What you typed on this page before that is not saved: copy it and put it in again." : "";
-  return el("p", { className: "pheld", role: "status", text, hidden: !text });
+  const text = unsaved(standing, held);
+  const { aside } = standing;
+  return el("div", { className: "pheld", role: "status", hidden: !text && !aside.length },
+    ...(text ? [el("p", { text })] : []),
+    ...aside.map((a) => el("p", {}, `This could not be saved (${a.why})`, ...(a.text ? [": ", el("q", { text: a.text })] : []))),
+    ...(aside.length ? [el("button", { type: "button", className: "plain-btn", onclick: async () => {
+      try { await navigator.clipboard.writeText(aside.map((a) => a.text).filter(Boolean).join("\n")); edits.drop(); } catch { fail("Could not copy"); }
+    } }, icon("copy", 14), "Copy and close")] : []));
 }
 function drawHeld() {
   document.querySelector(".pages-screen .pheld")?.replaceWith(heldLine());
@@ -86,16 +86,9 @@ async function lookHeld() {
   if (!document.querySelector(".pages-screen")) return;
   const now = await ask({ do: "behind" }).catch(() => null);
   if (now) held = now.behind;
-  // the pages as they were read, unless that would take typed text away
-  if (!held && !lost && here() === "pages") go("pages", drawn);
+  // the pages as they were read, never under the person's hands
+  if (!held && !edits.pending() && here() === "pages" && !document.activeElement?.matches("input, textarea, [contenteditable]")) go("pages", drawn);
   else drawHeld();
-}
-
-function send(edit) {
-  queue.push({ page: shown, edit });
-  if (flushing) return;
-  flushing = true;
-  requestAnimationFrame(flush);
 }
 
 // ---- databases: the table view ----
@@ -429,6 +422,7 @@ function iconPicker(page, current) {
       const v = field.value.trim();
       const n = tree.find((x) => x.id === page);
       if (n) n.icon = v;
+      if (mirrors.has(page)) mirrors.get(page).icon = v;
       send({ do: "set_icon", icon: v });
       const row = document.querySelector(".pt.on .ptname");
       if (row) row.firstChild.replaceWith(v ? el("span", { className: "emoji", text: v, ariaHidden: "true" }) : icon("file", 16));
@@ -438,7 +432,7 @@ function iconPicker(page, current) {
 
 // the page's past: when it changed, how it looked then, and putting it back
 async function historyPopup(page) {
-  try { await flush(); } catch { /* shown by flush */ }
+  await flush();
   let h;
   try { h = await ask({ do: "history", page }); } catch (e) { fail(e); return; }
   const preview = el("div", { className: "hpreview" }, el("div", { className: "empty", text: "Pick a time to see the page then" }));
@@ -636,6 +630,8 @@ async function toggleMark(e, b, text, mirror) {
   if (!sel || sel.start === sel.end) return true;
   const refresh = async () => {
     await flush();
+    // what the app has not got yet is newer than what it would say
+    if (edits.waits(shown)) return;
     try {
       const data = await ask({ do: "read", page: shown });
       for (const nb of data.blocks) { const mine = mirror.blocks.find((x) => x.id === nb.id); if (mine) { mine.spans = nb.spans; mine.text = nb.text; } }
@@ -828,7 +824,9 @@ let drawBlocks = () => {};
 function redrawBlocks(mirror, focus, at) { drawBlocks(mirror, focus, at); }
 
 function pageView(page, data, spaces) {
-  const mirror = { id: page, title: data.title ?? "", blocks: data.blocks.map((b) => ({ ...b })) };
+  const mirror = { id: page, title: data.title ?? "", icon: data.icon, blocks: data.blocks.map((b) => ({ ...b })) };
+  for (const id of mirrors.keys()) if (!edits.waits(id)) mirrors.delete(id);
+  mirrors.set(page, mirror);
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title",
     dataset: { placeholder: "Untitled" }, textContent: mirror.title,
     oninput: () => { mirror.title = plain(title); send({ do: "set_title", page, title: mirror.title });
@@ -897,7 +895,7 @@ export const pages = {
   placeholder: "Search pages",
   render(p) {
     const wrap = el("div", { className: "pages-screen" }, el("nav", { className: "side pages-side" }),
-      el("div", { className: "pcol" }, el("p", { className: "pheld", hidden: true }), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
+      el("div", { className: "pcol" }, heldLine(), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
     ask({ do: "open" }).then(async (o) => {
       const inSpace = Boolean(currentSpace()?.id);
       // a shared space shows only its own pages; the person's own are not in it
@@ -906,7 +904,6 @@ export const pages = {
       if (o.said) fail(o.said);
       drawn = p;
       held = o.behind ?? null;
-      lost = false;
       drawHeld();
       shortcuts = o.prefs?.shortcuts !== false;
       const spaces = o.spaces ?? [];
@@ -939,7 +936,7 @@ export const pages = {
         main.replaceChildren(await databaseView(page, spaces));
         return;
       }
-      const data = await ask({ do: "read", page });
+      const data = edits.waits(page) && mirrors.get(page) || await ask({ do: "read", page });
       main.replaceChildren(pageView(page, data, spaces));
       if (p.focus) main.querySelector(".ptitle").focus();
     }).catch((e) => {
@@ -948,7 +945,11 @@ export const pages = {
     });
     return wrap;
   },
-  leave() { closeSlash(); },
+  leave() {
+    closeSlash();
+    // on another screen too the person hears that something is not saved yet
+    flush().then(() => { if (edits.pending() && here() !== "pages") fail("Pages: something you typed is not saved yet, and is gone if you lock or close the app. Open Pages to see why."); });
+  },
   // the header's search: the pages that hold the words
   onSearch(text) { go("pages", { query: text }); },
 };

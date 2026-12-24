@@ -1,0 +1,147 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { sender, unsaved } from "./edits.js";
+
+// an app with one page's edits: `mode` says what it does with the next command
+function app() {
+  const a = { mode: "ok", took: [], asked: [], shown: null, timers: [], never: new Set() };
+  a.ask = async ({ page, edits, each }) => {
+    assert.equal(each, true);
+    a.asked.push(edits.length);
+    if (a.mode === "locked") throw "locked";
+    if (a.mode === "behind") return { wait: "Pages reads your pages from your boxes first" };
+    if (a.mode === "breaks") throw "Pages could not be opened";
+    let done = 0;
+    for (const e of edits) {
+      if (a.never.has(e.block)) return { done, why: "no such block" };
+      a.took.push(`${page} ${e.do} ${e.block ?? e.new} ${e.text ?? ""}`.trim());
+      done++;
+    }
+    return a.mode === "full" ? { done, unwritten: "No space left on device" } : { done };
+  };
+  a.s = sender(a.ask, (s) => { a.shown = s; }, (f) => { a.timers.push(f); return a.timers.length; });
+  a.tick = async () => { for (const f of a.timers.splice(0)) f(); await a.s.flush(); };
+  return a;
+}
+const text = (block, t) => ({ do: "set_text", block, text: t });
+
+test("typing goes out at once, a frame's edits in one command", async () => {
+  const a = app();
+  for (const b of ["1", "2", "3"]) a.s.push("p", text(b, "x"));
+  await a.s.flush();
+  assert.deepEqual([a.asked, a.took.length, a.timers.length, a.shown], [[3], 3, 0, null]);
+});
+
+for (const mode of ["behind", "breaks"]) test(`${mode}: all stay in order, over leaving the page, and go once`, async () => {
+  const a = app();
+  a.mode = mode;
+  a.s.push("p", { do: "split", block: "1", new: "n" });
+  await a.s.flush();
+  a.s.push("p", text("n", "a"));
+  a.s.push("p", text("n", "ab"));
+  a.s.push("q", text("9", "z"));
+  await a.s.flush();
+  assert.ok(a.s.waits("p") && a.s.waits("q") && a.s.pending());
+  assert.match(unsaved(a.shown), /kept in this window/);
+  assert.deepEqual(a.took, []);
+  assert.equal(a.timers.length, 1, "one timer, however often it was tried");
+  a.mode = "ok";
+  await a.tick();
+  assert.deepEqual(a.took, ["p split 1", "p set_text n ab", "q set_text 9 z"]);
+  assert.equal(unsaved(a.shown), "");
+  await a.tick();
+  assert.equal(a.took.length, 3);
+});
+
+test("a full disk: the app has the edits, only writing is asked for again", async () => {
+  const a = app();
+  a.mode = "full";
+  a.s.push("p", { do: "split", block: "1", new: "n" });
+  a.s.push("q", text("2", "x"));
+  a.s.push("p", text("n", "y"));
+  await a.s.flush();
+  assert.equal(a.took.length, 3);
+  assert.match(unsaved(a.shown), /Free some space/);
+  await a.tick();
+  a.mode = "ok";
+  await a.tick();
+  assert.equal(a.took.length, 3);
+  assert.deepEqual(a.asked, [1, 1, 1, 0, 0]);
+  assert.deepEqual([a.s.pending(), unsaved(a.shown), a.timers.length], [false, "", 0]);
+});
+
+test("one that can never be taken is set aside with its text, the others go", async () => {
+  const a = app();
+  a.never.add("2");
+  for (const b of ["1", "2", "3"]) a.s.push("p", text(b, `t${b}`));
+  await a.s.flush();
+  assert.deepEqual(a.took, ["p set_text 1 t1", "p set_text 3 t3"]);
+  assert.deepEqual(a.shown.aside, [{ block: "2", text: "t2", why: "no such block" }]);
+  a.s.push("p", text("2", "t2 and more"));
+  await a.s.flush();
+  assert.deepEqual(a.shown.aside.map((x) => x.text), ["t2 and more"]);
+  a.s.drop();
+  assert.deepEqual([a.shown.aside, a.s.pending()], [[], false]);
+});
+
+test("what is typed while a command is under way is not changed in it", async () => {
+  const a = app();
+  a.s.push("p", text("1", "a"));
+  const under = a.s.flush();
+  a.s.push("p", text("1", "ab"));
+  await under;
+  assert.deepEqual(a.took, ["p set_text 1 a", "p set_text 1 ab"]);
+});
+
+test("a lock empties it", async () => {
+  const a = app();
+  a.mode = "behind";
+  a.s.push("p", text("1", "a"));
+  await a.s.flush();
+  a.mode = "locked";
+  await a.tick();
+  a.mode = "ok";
+  await a.tick();
+  assert.deepEqual([a.took, a.s.pending(), a.timers.length], [[], false, 0]);
+});
+
+test("the newest text goes with the text the first was made on", async () => {
+  const sent = [];
+  let taken = false;
+  const s = sender(async (c) => { if (!taken) return { wait: "x" }; sent.push(...c.edits); return { done: c.edits.length }; }, () => {}, () => 1);
+  s.push("p", { do: "set_text", block: "1", was: "", text: "a" });
+  await s.flush();
+  s.push("p", { do: "set_text", block: "1", was: "a", text: "ab" });
+  taken = true;
+  await s.flush();
+  assert.deepEqual(sent, [{ do: "set_text", block: "1", was: "", text: "ab" }]);
+});
+
+test("the line names what is so", () => {
+  const none = { waiting: 0, unwritten: false, why: "" };
+  assert.equal(unsaved(none, null), "");
+  assert.equal(unsaved(none, "Because"), "This device cannot change pages now. Because.");
+  assert.match(unsaved({ ...none, waiting: 1, why: "Busy" }, null), /^Not saved: this device cannot change pages now\. Busy\. What you type is kept/);
+});
+
+test("a refusal without text does not take a set-aside text away", async () => {
+  const a = app();
+  a.never.add("2");
+  a.s.push("p", text("2", "mine"));
+  a.s.push("p", { do: "split", block: "2", new: "n" });
+  await a.s.flush();
+  assert.deepEqual(a.shown.aside.map((x) => x.text), ["mine", ""]);
+});
+
+test("a lock while a command is under way: its answer brings nothing back", async () => {
+  let answer;
+  const shown = [];
+  const s = sender(() => new Promise((ok) => { answer = ok; }), (x) => shown.push(x), () => 1);
+  s.push("p", text("1", "secret"));
+  const under = s.flush();
+  s.empty();
+  answer({ done: 0, why: "no such block" });
+  await under;
+  assert.equal(s.pending(), false);
+  assert.ok(!JSON.stringify(shown).includes("secret"));
+});

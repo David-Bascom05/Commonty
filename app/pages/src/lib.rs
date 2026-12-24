@@ -109,16 +109,25 @@ impl PagesExt for Device {
         }
         let (out, prefs) = s.memory(|d: &mut Docs| {
             let Some(o) = d.0.as_mut() else { return Err("locked".to_string()) };
-            if writes(action) && o.pages.behind() { return Err(o.pages.why_behind()); }
-            let out = o.pages.handle(action)?;
+            // `each`: the window keeps what is not taken now and sends it again (edits.js)
+            let each = action["each"] == true;
+            if writes(action) && o.pages.behind() {
+                let why = o.pages.why_behind();
+                return if each { Ok((json!({ "wait": why }), String::new())) } else { Err(why) };
+            }
+            let mut out = o.pages.handle(action)?;
             if writes(action) {
                 // kept on this device before the window hears back: a failed save, a lock or a crash after this loses nothing
                 let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
-                o.pages.after_edit(&mut disk, now_ms()).map_err(|e| format!("could not keep the change on this device: {e}"))?;
+                match o.pages.after_edit(&mut disk, now_ms()) {
+                    // the documents have it, the disk has not
+                    Err(e) if each => out["unwritten"] = json!(e),
+                    kept => kept.map_err(|e| format!("could not keep the change on this device: {e}"))?,
+                }
             }
             Ok((out, json!({ "resume": o.pages.prefs.resume, "shortcuts": o.pages.prefs.shortcuts }).to_string()))
         }).ok_or("locked")??;
-        if writes(action) {
+        if writes(action) && out["wait"].is_null() && out["unwritten"].is_null() {
             let flush = |c: &mut Client| {
                 s.memory(|d: &mut Docs| {
                     let Some(o) = d.0.as_mut() else { return Err("locked".to_string()) };

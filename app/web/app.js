@@ -171,6 +171,7 @@ function settle() {
     // a lock ends Photos' session: its picture addresses show nothing now
     photosScreens.forgetSession();
     moviesScreens.forgetSession();
+    window.dispatchEvent(new CustomEvent("commonty-locked"));
     if (current?.name !== "locked") go("locked");
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else
