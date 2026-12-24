@@ -1046,8 +1046,10 @@ in
         cp ${../app/web/screens/photos/pixels.js} screens/pixels.js
         cp ${../app/web/screens/photos/frame.test.mjs} screens/frame.test.mjs
         cp ${../app/web/screens/photos/edit.test.mjs} screens/edit.test.mjs
+        cp ${../app/web/kit/strength.js} screens/strength.js
+        cp ${../app/web/kit/strength.test.mjs} screens/strength.test.mjs
         HOME=$TMPDIR node --test screens/frame.test.mjs screens/edit.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/files.test.mjs screens/links.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs screens/strength.test.mjs
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
