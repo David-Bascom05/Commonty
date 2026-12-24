@@ -693,6 +693,12 @@ pub trait Frames {
     fn notes(&self) -> bool {
         false
     }
+    // what another box said of a piece it is to hold, asked just now
+    fn said(&self, _place: u64, _holds: bool) {}
+    // whether the owner's account has still to go to a box in this round
+    fn owes_account(&self, _owner: &[u8; 32], _place: u64) -> bool {
+        true
+    }
 }
 
 // every box is asked, always
@@ -1064,10 +1070,10 @@ pub fn run_box_batch(
     if selected.is_empty() && !page.is_empty() {
         return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "scrub stripe exceeds remaining read budget"));
     }
-    let (mut report, looked) = run_box_names(fleet, me, owner, silence, h, &selected);
-    // the round was over before the rest: they wait for the next, which goes
-    // on there
-    report.waiting += selected.len() - looked;
+    let (report, looked) = run_box_names(fleet, me, owner, silence, h, &selected);
+    // the round was over before the rest: the next goes on there. No piece
+    // waits for that and the pass is no worse, it is only not done, which
+    // `complete` says
     let complete = done && looked == page.len();
     let next = looked.checked_sub(1).and_then(|i| selected.get(i)).cloned().unwrap_or_else(|| after.to_owned());
     Ok((report, next, complete, estimated, looked))
@@ -1092,7 +1098,7 @@ pub fn run_box_names(
     let given = std::cell::RefCell::new(BTreeSet::new());
     let give = |place: u64, s: &Arc<dyn PieceStore>| {
         if let Some(a) = &account {
-            if place != my_place && given.borrow_mut().insert(place) {
+            if place != my_place && given.borrow_mut().insert(place) && h.frames.owes_account(&owner.owner, place) {
                 let _ = s.put(ACCOUNT, a);
             }
         }
@@ -1200,7 +1206,7 @@ pub fn run_box_names(
         let mut heard: Vec<Holder> = Vec::new();
         let mut not_asked = false;
         let mut over = false;
-        let spots = h.spots;
+        let (spots, frames) = (h.spots, h.frames);
         for h in &st.holders {
             let report_for = match fleet.store(h.place) {
                 Some(s) => {
@@ -1229,6 +1235,9 @@ pub fn run_box_names(
                         }
                         Word::Over => { over = true; 0 }
                     };
+                    if h.place != my_place && matches!(present, Word::Holds | Word::Lost) {
+                        frames.said(h.place, present == Word::Holds);
+                    }
                     not_asked |= present == Word::NotAsked;
                     Seen {
                         holder: *h,
@@ -1371,6 +1380,25 @@ pub fn run_box_names(
                             continue;
                         }
                     }
+                    // rebuilt before and let go since: not again on what was
+                    // last heard of a holder, which may be why it was let go.
+                    // That box is asked first
+                    let gone = seen.iter().filter(|r| r.holder.piece == t.piece && !r.alive && r.silent_for < LOST);
+                    let back = receipt.is_some() && gone.map(|r| r.holder).any(|h| {
+                        // down or not: it was found silent, which is the point
+                        let store = fleet.places.iter().position(|p| p.id == h.place).and_then(|i| fleet.stores[i].as_ref());
+                        store.is_some_and(|s| {
+                            s.ask_again_hourly();
+                            let holds = header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds;
+                            if holds {
+                                quiet.answered(&Quiet::key(&owner.owner, h.place, &st, t.piece as u32));
+                            }
+                            holds
+                        })
+                    });
+                    if back {
+                        continue;
+                    }
                     let seen_gen = receipt.map_or(listed, |r| r.gen.max(listed));
                     if !arbiter.claim(&lease, my_place, t.target, seen_gen, now) {
                         report.lease_refused += 1;
@@ -1403,6 +1431,8 @@ pub fn run_box_names(
                             // a claim that names less than it counted
                             gen: receipt.gen.max(seen_gen.saturating_add(1)),
                         });
+                        // it has it: an older clock of this piece there is over
+                        quiet.answered(&Quiet::key(&owner.owner, t.target, &st, t.piece as u32));
                         report.rebuilt += 1;
                         changed = true;
                     }
@@ -1541,6 +1571,25 @@ fn note_name(place: u64, stripe: &str) -> String {
     format!("{NOTES}{place}/{}", stripe.trim_start_matches("stripes/"))
 }
 
+// "box `place` answered without a piece it was to hold, and another box rebuilt
+// it": kept on this box's own disk in the owner's space until its next round,
+// which then asks for the rest that box is to hold
+pub const EMPTIED: &str = "emptied/";
+pub fn emptied_name(place: u64) -> String {
+    format!("{EMPTIED}{place}")
+}
+
+/// The places that `new` says lost their piece since `old`: a holder gone from
+/// it, with a later copy of the piece made since, there or at another place. A
+/// box away keeps its line, and one that let a double go had the other listed
+pub fn emptied(old: &Stripe, new: &Stripe) -> BTreeSet<u64> {
+    let made = |h: &Holder| new.holders.iter().any(|n| {
+        n.piece == h.piece && n.gen > h.gen
+            && (n.place == h.place || !old.holders.iter().any(|o| (o.piece, o.place) == (n.piece, n.place)))
+    });
+    old.holders.iter().filter(|h| !new.holders.contains(h) && made(h)).map(|h| h.place).collect()
+}
+
 // this record given to a box, which has it or a newer one when this is Ok
 fn hand(s: &dyn PieceStore, name: &str, st: &Stripe) -> std::io::Result<()> {
     s.put(name, &st.encode()).or_else(|e| {
@@ -1577,7 +1626,7 @@ pub struct Again {
     // boxes that did not answer, or failed for several members in a row
     boxes: BTreeMap<u64, Wait>,
     in_a_row: BTreeMap<u64, u32>,
-    // the last of those members: the next round begins with the one after
+    // the last of those members: rounds begin with the one after
     tried: Option<Hash>,
     // boxes that took no record of this owner: the others' are given to
     // them, and the next try begins after the one refused
@@ -1587,8 +1636,9 @@ pub struct Again {
 }
 impl Again {
     // which of the owners, in order, a round begins with
-    pub fn first(&mut self, owners: &[Hash]) -> usize {
-        let tried = self.tried.take().map(|t| owners.partition_point(|o| *o <= t));
+    pub fn first(&self, owners: &[Hash]) -> usize {
+        // kept: a round in which the box is left alone goes by without a try
+        let tried = self.tried.as_ref().map(|t| owners.partition_point(|o| o <= t));
         let at = self.at.as_ref().map(|(at, _)| owners.partition_point(|o| o < at));
         at.or(tried).filter(|i| *i < owners.len()).unwrap_or(0)
     }

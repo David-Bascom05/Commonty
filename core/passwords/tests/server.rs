@@ -797,15 +797,88 @@ fn big_attachment() {
     let (ct, form) = multipart("blob", &key.encrypt(&plain).to_buffer().unwrap());
     assert_eq!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att}"), Some(&token), Some((&ct, form))).0, 200);
     assert_eq!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).map(Vec::len), Some(plain.len()));
-    // a body past the limit is refused before it is read
+    // a body past the limit is refused at its head, before a byte of it is read: only the head is sent
     let (_, a) = post_json(&d, &format!("/api/ciphers/{id}/attachment/v2"), Some(&token), &json!({ "fileName": item.encrypt_text("huge"), "key": item.encrypt_key(&key), "fileSize": 1 }));
     let att = a["attachmentId"].as_str().unwrap();
-    let huge = vec![0u8; commonty_passwords::vault::MOST_ATTACHMENT as usize + 200 * 1024];
-    let (ct, form) = multipart("blob", &huge);
-    // (the refusal may be cut off by the close that follows it, so what is
-    // certain is that nothing was taken)
-    assert_ne!(call(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att}"), Some(&token), Some((&ct, form))).0, 200);
+    let over = commonty_passwords::vault::MOST_ATTACHMENT + 200 * 1024;
+    let mut s = connect(&d);
+    let head = format!("POST {}/api/ciphers/{id}/attachment/{att} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Type: multipart/form-data; boundary=XyZ\r\nContent-Length: {over}\r\n\r\n", d.base, d.port);
+    s.write_all(head.as_bytes()).unwrap();
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    assert!(String::from_utf8_lossy(&out).starts_with("HTTP/1.1 413"), "{}", String::from_utf8_lossy(&out));
     assert!(!d.host.store.0.lock().unwrap().contains_key(&format!("files/{id}/{att}")));
+}
+
+// A file over what was once the limit (50 MB) goes up and comes down a piece at a time: its body
+// is kept in a file of its own and gone when the answer is, the member's storage takes it opened
+// piece by piece, and what comes back is sealed as it is read. Nothing in between holds it whole
+#[test]
+fn a_big_attachment_is_streamed_both_ways() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let made = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&json!({ "type": 2, "name": "Note", "secureNote": { "type": 0 } }), &user).unwrap()).1;
+    let id = made["id"].as_str().unwrap().to_string();
+    let item = user.decrypt_key(made["key"].as_str().unwrap()).unwrap();
+    let key = SymKey::new();
+    let plain: Vec<u8> = (0..120 * 1024 * 1024 + 5u64).map(|i| (i % 253) as u8).collect();
+    let (_, a) = post_json(&d, &format!("/api/ciphers/{id}/attachment/v2"), Some(&token), &json!({ "fileName": item.encrypt_text("film.mkv"), "key": item.encrypt_key(&key), "fileSize": plain.len() }));
+    let att = a["attachmentId"].as_str().unwrap().to_string();
+    let (ct, form) = multipart("blob", &key.encrypt(&plain).to_buffer().unwrap());
+    let (s, _) = raw(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att}"), Some(&token), Some((&ct, form)));
+    assert_eq!(s, 200);
+    assert_eq!(d.host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).map(|b| b == &plain), Some(true));
+    // the record says what was written, and the body's own file is gone
+    let (_, meta) = get(&d, &format!("/api/ciphers/{id}/attachment/{att}"), Some(&token));
+    assert_eq!(meta["size"], plain.len().to_string());
+    if let Some(dir) = d.host.icons.dir.lock().unwrap().clone() {
+        assert!(std::fs::read_dir(dir.join("spool")).map(|mut r| r.next().is_none()).unwrap_or(true), "a spool file was left behind");
+    }
+    // and back, sealed on the way
+    let url = meta["url"].as_str().unwrap();
+    let tail = url.strip_prefix(&format!("https://127.0.0.1:{}{}", d.port, d.base)).unwrap().to_string();
+    let (s, bytes) = raw(&d, "GET", &tail, None, None);
+    assert_eq!(s, 200);
+    // sealed under the key listed with the item
+    let (_, got) = get(&d, &format!("/api/ciphers/{id}"), Some(&token));
+    let key = item.decrypt_key(got["attachments"][0]["key"].as_str().unwrap()).unwrap();
+    assert_eq!(bytes.len() as u64, commonty_passwords::crypto::sealed_len(plain.len() as u64));
+    let opened = key.decrypt(&commonty_passwords::crypto::EncString::from_buffer(&bytes).unwrap()).unwrap();
+    assert!(opened.as_slice() == plain.as_slice());
+}
+
+// An upload that is not what it says is refused before a byte of it is kept: a flipped byte, a cut,
+// and a file that is sealed under another key
+#[test]
+fn a_bad_upload_keeps_nothing() {
+    let d = device();
+    let (_, answer) = sign_in(&d, approve);
+    let token = answer["access_token"].as_str().unwrap().to_string();
+    let user = user_key(&d, &answer);
+    let made = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&json!({ "type": 2, "name": "Note", "secureNote": { "type": 0 } }), &user).unwrap()).1;
+    let id = made["id"].as_str().unwrap().to_string();
+    let item = user.decrypt_key(made["key"].as_str().unwrap()).unwrap();
+    let key = SymKey::new();
+    let sealed = key.encrypt(&vec![9u8; 100_000]).to_buffer().unwrap();
+    let mut flipped = sealed.clone();
+    flipped[60_000] ^= 1;
+    let others = SymKey::new().encrypt(&vec![9u8; 100_000]).to_buffer().unwrap();
+    for (what, bytes) in [("a flipped byte", flipped), ("a cut", sealed[..sealed.len() - 16].to_vec()), ("another key", others)] {
+        let (_, a) = post_json(&d, &format!("/api/ciphers/{id}/attachment/v2"), Some(&token), &json!({ "fileName": item.encrypt_text("x.bin"), "key": item.encrypt_key(&key), "fileSize": 100_000 }));
+        let att = a["attachmentId"].as_str().unwrap().to_string();
+        let (ct, form) = multipart("blob", &bytes);
+        let (s, _) = raw(&d, "POST", &format!("/api/ciphers/{id}/attachment/{att}"), Some(&token), Some((&ct, form)));
+        assert_eq!(s, 400, "{what}");
+        assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")), "{what}: a file was kept");
+        let (_, item_now) = get(&d, &format!("/api/ciphers/{id}"), Some(&token));
+        assert!(item_now["attachments"].is_null(), "{what}: listed");
+    }
+    // nobody signed in: the body is not even taken to a file
+    let (ct, form) = multipart("blob", &sealed);
+    let (s, _) = raw(&d, "POST", &format!("/api/ciphers/{id}/attachment/00000000000000000000000000000000"), None, Some((&ct, form)));
+    assert_ne!(s, 200);
 }
 
 // Passkeys (passwords.md, Passkeys): the apps make them as fields of a login,
@@ -1306,7 +1379,7 @@ fn attachments_from_the_screen() {
     assert!(api.screen(&json!({ "do": "attachmentAdd", "id": "nope", "name": "a", "data": "" })).is_err());
     assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "..", "data": "" })).is_err());
     assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "a", "data": "!!!" })).is_err());
-    let big = b64.encode(vec![0u8; commonty_passwords::vault::MOST_ATTACHMENT as usize + 1]);
+    let big = b64.encode(vec![0u8; commonty_passwords::vault::MOST_HELD as usize + 1]);
     assert!(api.screen(&json!({ "do": "attachmentAdd", "id": id, "name": "big", "data": big })).is_err());
     assert!(api.screen(&json!({ "do": "attachmentGet", "id": id, "attachment": "ffffffffffffffffffffffffffffffff" })).is_err());
     // taken off: the file goes

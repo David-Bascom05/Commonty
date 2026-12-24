@@ -868,6 +868,7 @@ export const pages = {
       // a shared space shows only its own pages; the person's own are not in it
       tree = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
       problems = o.problems ?? [];
+      if (o.said) fail(o.said);
       shortcuts = o.prefs?.shortcuts !== false;
       const spaces = o.spaces ?? [];
       if (p.query) {

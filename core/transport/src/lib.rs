@@ -333,6 +333,12 @@ pub trait Connection: Send + Sync {
     fn recv_datagram(&self) -> BoxFuture<'_, Result<Bytes, Error>>;
     fn max_datagram(&self) -> Option<usize>;
     fn path(&self) -> Path;
+    /// datagrams that have come from the peer so far, its keep-alives among
+    /// them: a number that stands still is a peer not heard. None where
+    /// there is no network to go silent
+    fn heard(&self) -> Option<u64> {
+        None
+    }
     fn close(&self, reason: &str);
     /// resolves once the connection has ended, from either side
     fn closed(&self) -> BoxFuture<'_, ()>;

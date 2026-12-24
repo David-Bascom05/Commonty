@@ -3,6 +3,7 @@ crate: #[derive(Debug)] pub enum Error
 crate: #[derive(Debug)] pub enum Error :: BadRatio
 crate: #[derive(Debug)] pub enum Error :: BadRecoveryKey
 crate: #[derive(Debug)] pub enum Error :: BoxesAway { asked: usize }
+crate: #[derive(Debug)] pub enum Error :: BoxesRefused { asked: usize }
 crate: #[derive(Debug)] pub enum Error :: Corrupt(&'static str)
 crate: #[derive(Debug)] pub enum Error :: Crypto
 crate: #[derive(Debug)] pub enum Error :: Io(std::io::Error)
@@ -271,6 +272,8 @@ crate::boxes: pub struct DirStore :: pub offline: AtomicBool
 crate::boxes: pub struct Scoped
 crate::boxes: pub trait PieceStore: Send + Sync
 crate::boxes: pub trait PieceStore: Send + Sync :: fn admit_recovery_certificate(&self, _name: &str, _bytes: &[u8]) -> io::Result<()>
+crate::boxes: pub trait PieceStore: Send + Sync :: fn ask_again(&self)
+crate::boxes: pub trait PieceStore: Send + Sync :: fn ask_again_hourly(&self)
 crate::boxes: pub trait PieceStore: Send + Sync :: fn authority_key(&self) -> io::Result<[u8; 32]>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn authorize_shared(&self, _namespace: &str, _commit: [u8; 32], _authorization: &[u8]) -> io::Result<()>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn capacity_grant(&self, _namespace: &str) -> io::Result<u64>
@@ -562,6 +565,7 @@ crate::client: impl Client :: pub fn kept_missing(&self) -> Vec<String>
 crate::client: impl Client :: pub fn keyed_file(&self, name: &str) -> Result<crate::shared::SharedFile, Error>
 crate::client: impl Client :: pub fn know_box(&mut self, place: u64, spec: &str, name: &str) -> Result<bool, Error>
 crate::client: impl Client :: pub fn knows_boxes(&self) -> bool
+crate::client: impl Client :: pub fn left_out(&self) -> Option<String>
 crate::client: impl Client :: pub fn list(&self) -> Vec<Listed>
 crate::client: impl Client :: pub fn located(&self) -> HashMap<u64, (String, String)>
 crate::client: impl Client :: pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error>
@@ -1757,7 +1761,7 @@ crate::repair: #[derive(Default)] pub struct Missing :: pub mine: Vec<String>
 crate::repair: #[derive(Default)] pub struct Missing :: pub next: Option<String>
 crate::repair: #[derive(Default)] pub struct Missing :: pub pieces: usize
 crate::repair: impl Again
-crate::repair: impl Again :: pub fn first(&mut self, owners: &[Hash]) -> usize
+crate::repair: impl Again :: pub fn first(&self, owners: &[Hash]) -> usize
 crate::repair: impl Arbiter for LocalArbiter
 crate::repair: impl Arbiter for NoArbiter
 crate::repair: impl Default for Quiet
@@ -1797,6 +1801,7 @@ crate::repair: impl Throttle :: pub fn forget_unasked(&self, now: u64)
 crate::repair: impl Throttle :: pub fn new(rate: u64) -> Throttle
 crate::repair: impl Throttle :: pub fn take(&self, rebuild: &Lease, bytes: u64, now: u64) -> bool
 crate::repair: impl Throttle :: pub fn waiting(&self) -> usize
+crate::repair: pub const EMPTIED: &str
 crate::repair: pub const LEASE_FOR: u64
 crate::repair: pub const NOTES: &str
 crate::repair: pub const READ: &str
@@ -1804,6 +1809,8 @@ crate::repair: pub const SPOT_EVERY: u32
 crate::repair: pub const STALE_AFTER: u64
 crate::repair: pub const WEEK: u64
 crate::repair: pub fn deliver(fleet: &Fleet, owner: &Signers, silence: &dyn Fn(u64) -> u64, gone: &dyn Fn(u64) -> bool, frames: &dyn Frames, again: &mut Again, now: u64, over: &dyn Fn() -> bool) -> Report
+crate::repair: pub fn emptied(old: &Stripe, new: &Stripe) -> BTreeSet<u64>
+crate::repair: pub fn emptied_name(place: u64) -> String
 crate::repair: pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec<u8>>
 crate::repair: pub fn missing(mine: &dyn PieceStore, me: u64, owner: &Signers, silence: &dyn Fn(u64) -> u64, after: &str, limit: usize) -> std::io::Result<Missing>
 crate::repair: pub fn parse_receipt_name(name: &str) -> Option<(Hash, u32, u32, u64)>
@@ -1840,7 +1847,9 @@ crate::repair: pub trait Frames
 crate::repair: pub trait Frames :: fn look(&self)
 crate::repair: pub trait Frames :: fn looked(&self) -> bool
 crate::repair: pub trait Frames :: fn notes(&self) -> bool
+crate::repair: pub trait Frames :: fn owes_account(&self, _owner: &[u8; 32], _place: u64) -> bool
 crate::repair: pub trait Frames :: fn rebuild(&self, frames: u32) -> bool
+crate::repair: pub trait Frames :: fn said(&self, _place: u64, _holds: bool)
 crate::retention: #[cfg(all(target_os="linux", target_pointer_width="64"))] impl PinCursor
 crate::retention: #[cfg(not(all(target_os="linux", target_pointer_width="64")))] impl PinCursor
 crate::retention: #[derive(Clone)] pub struct PinEvidence
@@ -2022,6 +2031,7 @@ crate::round: impl std::fmt::Display for Away
 crate::round: impl std::fmt::Display for Over
 crate::round: pub fn is_away(e: &io::Error) -> bool
 crate::round: pub fn is_over(e: &io::Error) -> bool
+crate::round: pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub chunks: Vec<SharedChunk>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub signers: Signers
