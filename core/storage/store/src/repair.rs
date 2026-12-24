@@ -1633,9 +1633,10 @@ fn hand(s: &dyn PieceStore, name: &str, st: &Stripe) -> std::io::Result<()> {
 // wait, doubled up to a day
 type Wait = (u64, u64);
 const AGAIN: Wait = (900, 86_400);
-// so many members' records failing in a row at one box: likely the box's own
-// fault, as a broken disk. It is left alone too, but not for as long
-const IN_A_ROW: u32 = 3;
+// the records of so many members failing at one box, and none taken between:
+// likely the box's own fault, as a broken disk. It is left alone too, but not
+// for as long
+const IN_A_ROW: usize = 3;
 const FAULTY_MOST: u64 = 3 * 3600;
 fn longer(was: Option<Wait>, now: u64, most: u64) -> Wait {
     let wait = was.map_or(AGAIN.0, |(_, w)| (w * 2).min(most));
@@ -1654,7 +1655,7 @@ fn said_no(e: &std::io::Error) -> bool {
 pub struct Again {
     // boxes that did not answer, or failed for several members in a row
     boxes: BTreeMap<u64, Wait>,
-    in_a_row: BTreeMap<u64, u32>,
+    in_a_row: BTreeMap<u64, BTreeSet<Hash>>,
     // the last member it was so with, for each such box: it is asked for
     // the ones after, and from the first on once the round has passed the last
     tried: BTreeMap<u64, Hash>,
@@ -1793,9 +1794,9 @@ pub fn deliver(
                             again.refused.insert(of, (wait, note));
                             // no answer is asked after once, but it may be this
                             // record the box hangs on: the next try is another's
-                            let n = again.in_a_row.entry(place).or_default();
-                            *n += if said_no(&e) { 1 } else { IN_A_ROW };
-                            if *n >= IN_A_ROW {
+                            let failed = again.in_a_row.entry(place).or_default();
+                            failed.insert(owner.owner);
+                            if !said_no(&e) || failed.len() >= IN_A_ROW {
                                 again.boxes.insert(place, longer(was, now, FAULTY_MOST));
                                 again.in_a_row.remove(&place);
                                 again.tried.insert(place, owner.owner);
