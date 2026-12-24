@@ -28,14 +28,14 @@ def sh(*args, **more):
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, text=True, **more).stdout
 
 
-def flake(sha=None):
+def flake(root=None, sha=None):
     """The commit alone, not the checkout: the same source in a shallow clone and a whole one"""
-    root = sh("git", "rev-parse", "--show-toplevel").strip()
+    root = root or sh("git", "rev-parse", "--show-toplevel").strip()
     return f"git+file://{root}?shallow=1&rev={sha or sh('git', '-C', root, 'rev-parse', 'HEAD').strip()}"
 
 
 def evaluated(ref, check):
-    ask = "c: { drv = c.driver.drvPath; driver = c.driver.outPath; container = c.config.containers != { }; }"
+    ask = "c: { test = c.drvPath; drv = c.driver.drvPath; driver = c.driver.outPath; container = c.config.containers != { }; }"
     args = ["nix", "eval", "--json", "--no-write-lock-file", f"{ref}#checks.x86_64-linux.{check}", "--apply", ask]
     if check.startswith(("releases-", "rollout")):
         with HEAVY:
@@ -47,9 +47,18 @@ def passed(check, base):
     """The test's driver at the commit where it passed, None when that does not evaluate"""
     try:
         subprocess.run(["git", "fetch", "-q", "--depth=1", "origin", base], check=True)
-        return evaluated(flake(base), check)["driver"]
+        return evaluated(flake(sha=base), check)["driver"]
     except subprocess.CalledProcessError:
         return None
+
+
+def only_runs_its_driver(test, driver):
+    """Whether the test's derivation does nothing but what `run` does"""
+    shown = json.loads(sh("nix", "derivation", "show", test))
+    (drv,) = shown.get("derivations", shown).values()
+    lines = [line.strip() for line in drv["env"]["buildCommand"].replace("\\\n", " ").splitlines()]
+    return [" ".join(line.split()) for line in lines if line and not line.startswith("#")] == [
+        "mkdir -p $out", "export LOGFILE=/dev/null", f"{driver}/bin/nixos-test-driver -o $out"]
 
 
 def closure(path):
@@ -69,15 +78,24 @@ def groups(ours):
     return sorted(by.items(), key=lambda g: (-len(g[0]), g[0]))
 
 
-def build(where, asked):
+def chosen(asked):
+    """{check: what evaluated() says} of the tests that are not the same where they passed"""
     ref = flake()
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         now = pool.map(lambda t: evaluated(ref, t["check"]), asked)
         then = pool.map(lambda t: t["base"] and passed(t["check"], t["base"]), asked)
         found = {t["check"]: n for t, n, old in zip(asked, now, then, strict=True) if n["driver"] != old}
+    more = [c for c, t in found.items() if not only_runs_its_driver(t["test"], t["driver"])]
+    if more:
+        raise SystemExit(f"::error::{', '.join(more)}: the derivation does more than run its driver")
     print(f"{len(asked)} tests evaluated, {len(found)} to run: {' '.join(found)}", flush=True)
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
         f.write(f"vm={json.dumps(list(found))}\n")
+    return found
+
+
+def build(where, asked):
+    found = chosen(asked)
     if not found:
         return
     more = os.environ.get("FROM", "")

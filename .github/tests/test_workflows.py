@@ -49,7 +49,13 @@ class Workflows(unittest.TestCase):
     def test_the_gated_workflows_name_their_base_and_gate_on_every_job(self):
         for name in ("app", "os", "proofs", "deps", "storage", "vm"):
             text = (WORKFLOWS / f"{name}.yml").read_text()
-            self.assertIn("run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}", text, name)
+            titles = "inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}"
+            if name == "vm":
+                titles = ("(inputs.check || inputs.clock != 'real') && "
+                          "format('{0} by hand {1} {2}', github.workflow, inputs.check, inputs.clock) || ") + titles
+                self.assertIn("name: vm${{ inputs.clock != 'real' && '-fast' || '' }} (${{ matrix.check }})\n", text)
+                self.assertIn("type: choice\n        options: [real, fast]\n        default: real\n", text)
+            self.assertIn("run-name: ${{ " + titles, text, name)
             js = jobs(text)
             if name == "deps":
                 self.assertEqual(sorted(js), ["cargo-deny"])

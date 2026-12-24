@@ -1,4 +1,4 @@
-"""Which VM tests a queue run leaves out (actions/vm-test, .github/vm-plan.py):
+"""Which VM tests a queue run leaves out (.github/vm-plan.py):
 only those whose derivation is the very same at a commit where they passed.
 
 python3 -m unittest discover -s .github/tests -p 'test_*.py'
@@ -28,151 +28,54 @@ def load():
     return m
 
 
+DRIVER = "/nix/store/d-driver"
+RAN = f"mkdir -p $out\n\n# mute\nexport LOGFILE=/dev/null\n\n{DRIVER}/bin/nixos-test-driver \\\n  -o $out \\\n  \n"
+
+
 class Plan(unittest.TestCase):
-    def test_only_a_derivation_that_just_runs_its_driver_is_named(self):
+    def test_a_test_that_does_more_than_run_its_driver_is_refused(self):
         m = load()
-        ran = "mkdir -p $out\n\n# mute\nexport LOGFILE=/dev/null\n\n/nix/store/d/bin/nixos-test-driver \\\n  -o $out \\\n  \n"
-        for cmd, ok in ((ran, True), (ran + "touch $out/more\n", False), ("export X=1\n" + ran, False),
-                        (ran.replace("-o $out", "-o $out --global-timeout 5"), False),
-                        (ran.replace("/nix/store/d/", "/nix/store/e/"), False)):
+        for cmd, ok in ((RAN, True), (RAN + "touch $out/more\n", False), ("export X=1\n" + RAN, False),
+                        (RAN.replace("-o $out", "-o $out --global-timeout 5"), False), (RAN.replace("d-driver", "e-driver"), False)):
             for shown in ({"derivations": {"x": {"env": {"buildCommand": cmd}}}, "version": 4},
                           {"/nix/store/x.drv": {"env": {"buildCommand": cmd}}}):
-                with mock.patch.object(m, "run", lambda *a, env=None: json.dumps(shown)):
-                    self.assertIs(m.named("/nix/store/x.drv", "/nix/store/d"), ok, cmd)
+                with mock.patch.object(m, "sh", lambda *a: json.dumps(shown)):
+                    self.assertIs(m.only_runs_its_driver("/nix/store/x.drv", DRIVER), ok, cmd)
 
-    def test_the_evaluation_of_mains_head_gets_no_token(self):
+    def test_only_the_same_machines_are_left_out(self):
         m = load()
-        seen = []
 
-        def run(*args, env=None):
-            seen.append((args, env))
-            return "/nix/store/x.drv\n"
+        def evaluated(ref, check):
+            if ref == "broken":
+                raise subprocess.CalledProcessError(1, "nix")
+            return {"test": "", "driver": f"{check} at {ref}" if check == "changed" else check}
 
-        with mock.patch.object(m, "run", run), mock.patch.object(m, "flake", lambda sha=None: f"git+file:///r?rev={sha}"), \
-                mock.patch.dict(os.environ, GH_TOKEN="x", GITHUB_TOKEN="y"):
-            self.assertEqual(m.drv('a"b', "SHA"), "/nix/store/x.drv")
-        (args, env), = seen
-        self.assertIn("git+file:///r?rev=SHA#checks.x86_64-linux", args)
-        self.assertIn('cs ? ${"a\\"b"}', args[-1])
-        self.assertNotIn("GH_TOKEN", env)
-        self.assertNotIn("GITHUB_TOKEN", env)
+        asked = [{"check": "kept", "base": "old"}, {"check": "changed", "base": "old"}, {"check": "first", "base": ""},
+                 {"check": "unread", "base": "broken"}]
+        with tempfile.NamedTemporaryFile("r") as out, mock.patch.dict(os.environ, GITHUB_OUTPUT=out.name), \
+                mock.patch.object(m, "flake", lambda root=None, sha="new": sha), mock.patch.object(m, "evaluated", evaluated), \
+                mock.patch.object(m.subprocess, "run"), mock.patch.object(m, "only_runs_its_driver", lambda *a: True):
+            self.assertEqual(list(m.chosen(asked)), ["changed", "first", "unread"])
+            self.assertEqual(out.read(), 'vm=["changed", "first", "unread"]\n')
+            with mock.patch.object(m, "only_runs_its_driver", lambda *a: False), self.assertRaises(SystemExit):
+                m.chosen(asked)
 
+    def test_every_path_is_handed_on_once_after_what_it_refers_to(self):
+        m = load()
+        # b and a's own paths refer to shared ones: those stand first
+        got = m.groups({"a": ["shared", "a1", "a2"], "b": ["shared", "b1"], "c": ["shared"]})
+        self.assertEqual(got, [(("a", "b", "c"), ["shared"]), (("a",), ["a1", "a2"]), (("b",), ["b1"])])
 
-# stand-ins for the runner's nix, over two commits: main's head and a change
-NIX = """import json, os, re, sys
-ref = next(a for a in sys.argv if a.startswith("git+file://") or a.endswith(".drv^*"))
-if sys.argv[1:3] == ["derivation", "show"]:
-    extra = "touch $out/more\\n" if os.environ.get("STUB_MORE") else ""
-    print(json.dumps({"derivations": {"x": {"env": {"buildCommand": "mkdir -p $out\\nexport LOGFILE=/dev/null\\n"
-                                                   "/nix/store/driver/bin/nixos-test-driver -o $out\\n" + extra}}}}))
-    sys.exit()
-assert "GH_TOKEN" not in os.environ
-at_main = ref.split("#")[0].endswith("rev=" + os.environ["STUB_MAIN"])
-if "--raw" in sys.argv:
-    assert at_main, ref
-    check = re.search(r'cs \\? \\$\\{"([^"]+)"\\}', sys.argv[-1]).group(1)
-else:
-    check = ref.rsplit(".", 1)[1]
-if at_main and os.environ.get("STUB_MAIN_BROKEN"):
-    sys.exit("error: main's head does not evaluate")
-drv = f"/nix/store/{check}-now.drv" if check == "changed" and not at_main else f"/nix/store/{check}.drv"
-if "--raw" in sys.argv:
-    print("" if at_main and check == "new" else drv, end="")
-else:
-    box = check.startswith("boxed")
-    print(json.dumps({"drv": drv, "container": box, "driver": "/nix/store/driver" if box else ""}))
-"""
+    def test_a_path_nixpkgs_cache_has_is_not_handed_on(self):
+        m = load()
+        shown = {"/nix/store/x": {"signatures": ["cache.nixos.org-1:abc"]}, "/nix/store/y": {"signatures": []},
+                 "/nix/store/z": {"signatures": ["other-1:cache.nixos.org-1:"]}}
+        with mock.patch.object(m, "sh", lambda *a: json.dumps(shown)):
+            self.assertEqual(m.closure("x"), {"/nix/store/x": True, "/nix/store/y": False, "/nix/store/z": False})
 
-
-def step(path, ident):
-    """the shell of the step with that id, of a workflow or an action"""
-    text = (GITHUB / path).read_text()
-    text = text[text.index(f"- id: {ident}\n"):]
-    head, text = text.split("run: |\n", 1)
-    indent = len(head.rsplit("\n", 1)[1]) + 2
-    lines = []
-    for line in text.splitlines():
-        if line.strip() and not line.startswith(" " * indent):
-            break
-        lines.append(line[indent:])
-    return "\n".join(lines)
-
-
-class Steps(unittest.TestCase):
-    """each test's own step of actions/vm-test, as the runner runs it"""
-
-    def steps(self, checks, broken=False, more=False):
-        """(base, main's head, {check: the step's outputs, or None when it failed})"""
-        with tempfile.TemporaryDirectory() as d:
-            repo, origin = os.path.join(d, "repo"), os.path.join(d, "origin.git")
-            env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GITHUB_", "GH_"))}
-            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@invalid",
-                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@invalid", PYTHONDONTWRITEBYTECODE="1",
-                       PATH=f"{d}/bin{os.pathsep}{env['PATH']}")
-
-            def sh(*a):
-                return subprocess.run(a, cwd=repo, env=env, check=True, capture_output=True, text=True).stdout.strip()
-
-            os.mkdir(os.path.join(d, "bin"))
-            p = pathlib.Path(d, "bin", "nix")
-            p.write_text(f"#!{sys.executable}\n{NIX}")
-            p.chmod(0o755)
-            shutil.copytree(GITHUB, os.path.join(repo, ".github"), ignore=shutil.ignore_patterns("__pycache__"))
-            os.mkdir(os.path.join(repo, "tests"))
-            shutil.copy(GITHUB.parent / "tests/default.nix", os.path.join(repo, "tests"))
-            sh("git", "init", "-q", "-b", "main")
-            sh("git", "add", "-A")
-            sh("git", "commit", "-qm", "main")
-            sh("git", "init", "-q", "--bare", origin)
-            sh("git", "remote", "add", "origin", origin)
-            sh("git", "push", "-q", "origin", "main")
-            env["STUB_MAIN"] = sh("git", "rev-parse", "HEAD")
-            if broken:
-                env["STUB_MAIN_BROKEN"] = "1"
-            if more:
-                env["STUB_MORE"] = "1"
-            pathlib.Path(repo, "source").write_text("x")
-            sh("git", "add", "-A")
-            sh("git", "commit", "-qm", "change")
-
-            def run(script, **vars):
-                temp = tempfile.mkdtemp(dir=d)
-                out = os.path.join(temp, "out")
-                pathlib.Path(out).touch()
-                r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script], cwd=repo,
-                                   capture_output=True, text=True,
-                                   env={**env, **vars, "RUNNER_TEMP": temp, "GITHUB_OUTPUT": out})
-                if r.returncode:
-                    return None
-                return dict(line.split("=", 1) for line in pathlib.Path(out).read_text().splitlines())
-
-            base = env["STUB_MAIN"]
-            test = step("actions/vm-test/action.yml", "kind")
-            return base, env["STUB_MAIN"], {c: run(test, CHECK=c, BASE=base) for c in checks}
-
-    def same(self, out):
-        return {c: o and o["same"] for c, o in out.items()}
-
-    def test_only_the_very_same_drv_is_left_out(self):
-        base, main, out = self.steps(["kept", "boxed", "changed", "new"])
-        self.assertEqual(base, main)
-        self.assertEqual(self.same(out), {"kept": "true", "boxed": "true", "changed": "false", "new": "false"})
-        self.assertEqual(out["boxed"]["container"], "true")
-
-    def test_mains_head_that_does_not_evaluate_runs_the_test(self):
-        _, _, out = self.steps(["kept"], broken=True)
-        self.assertEqual(self.same(out), {"kept": "false"})
-
-    def test_a_box_container_that_does_more_than_run_its_driver_is_never_left_out(self):
-        _, _, out = self.steps(["boxed"], more=True)
-        self.assertEqual(out, {"boxed": None})
-
-    def test_only_what_is_the_same_as_main_is_not_built(self):
-        action = (GITHUB / "actions/vm-test/action.yml").read_text()
-        after = action[action.index("    - name: The host of a box container"):]
-        for block in re.split(r"(?m)^    - ", after):
-            if "nix build" in block or "nixos-test-driver" in block or "modprobe" in block:
-                self.assertIn("steps.kind.outputs.same != 'true'", block)
+    def test_its_folder_hides_no_module_of_pythons(self):
+        # .github/queue.py beside it
+        self.assertEqual((GITHUB / "workflows/vm.yml").read_text().count("python3 -P .github/vm-plan.py"), 2)
 
 
 # a test whose derivation branches on what differs between two clones

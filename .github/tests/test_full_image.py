@@ -25,7 +25,7 @@ def tree(images):
 
 
 def api(run=None, job="success", name=full.JOB):
-    r = {"id": 1, "head_sha": REV, "path": ".github/workflows/vm.yml", "head_branch": "main", "event": "push",
+    r = {"id": 1, "head_sha": REV, "path": ".github/workflows/vm.yml", "head_branch": "main", "event": "push", "display_title": "vm",
          "head_repository": {"full_name": full.REPO}, **(run or {})}
 
     def get(path):
@@ -48,11 +48,13 @@ class FullImage(unittest.TestCase):
         self.assertIsNone(self.judge(["ubuntu-full"], api()))
 
     def test_failed_skipped_or_another_job_refuses(self):
-        for get in [api(job="failure"), api(job="skipped"), api(name="vm (ci-vm-ubuntu)")]:
+        for get in [api(job="failure"), api(job="skipped"), api(name="vm (ci-vm-ubuntu)"),
+                    api(name="vm-fast (ci-vm-ubuntu-full)")]:
             self.assertIn("has not passed", self.judge(["ubuntu-full"], get))
 
     def test_only_mains_own_runs_of_that_commit_count(self):
         for over in [{"head_branch": "queue/1"}, {"event": "pull_request"}, {"head_sha": "e" * 40},
+                     {"display_title": "vm by hand ci-vm-ubuntu-full real"}, {"display_title": "vm by hand  fast"},
                      {"path": ".github/workflows/other.yml"}, {"head_repository": {"full_name": "x/y"}}]:
             self.assertIsNotNone(self.judge(["ubuntu-full"], api(over)), over)
 

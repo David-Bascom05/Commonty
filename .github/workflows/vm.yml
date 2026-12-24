@@ -2,8 +2,9 @@
 # with KVM (docs/design/ci.md)
 name: vm
 # the merge queue checks the base in a run's name (.github/queue.py); a run
-# without one is a complete run, which a release needs
-run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
+# without one is a complete run, which a release needs. A run of one test or
+# with fast clocks has a name of its own, and passes nothing but itself
+run-name: ${{ (inputs.check || inputs.clock != 'real') && format('{0} by hand {1} {2}', github.workflow, inputs.check, inputs.clock) || inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
 
 on:
   workflow_dispatch:
@@ -16,7 +17,9 @@ on:
         default: ""
       clock:
         description: fast runs the machines' clocks about ten times faster
-        default: ""
+        type: choice
+        options: [real, fast]
+        default: real
 
 permissions:
   contents: read
@@ -83,7 +86,7 @@ jobs:
         run: |
           FROM=$(bash tests/prebuilt.sh take tests/prebuilt.json "$RUNNER_TEMP/prebuilt")
           export FROM
-          time python3 .github/vm-plan.py build "$RUNNER_TEMP/vm"
+          time python3 -P .github/vm-plan.py build "$RUNNER_TEMP/vm"
           du -sh "$RUNNER_TEMP/vm" || true; df -h /
       - if: steps.build.outputs.vm != '[]'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -95,7 +98,9 @@ jobs:
 
   # one job a test, the longest first: it runs what `build` made
   vm:
-    name: vm (${{ matrix.check }})
+    # never the same name for fast clocks: what passed with them has not
+    # passed with the real ones, which a release needs
+    name: vm${{ inputs.clock != 'real' && '-fast' || '' }} (${{ matrix.check }})
     needs: build
     if: needs.build.outputs.vm != '[]'
     runs-on: ubuntu-24.04
@@ -120,4 +125,4 @@ jobs:
       - env:
           CHECK: ${{ matrix.check }}
           CLOCK: ${{ inputs.clock }}
-        run: python3 .github/vm-plan.py run "$RUNNER_TEMP/vm" "$CHECK"
+        run: python3 -P .github/vm-plan.py run "$RUNNER_TEMP/vm" "$CHECK"
