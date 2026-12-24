@@ -809,6 +809,30 @@ impl Local {
         }
     }
 
+    // What this device kept of a repository deleted since, on any device: its
+    // records and its copy, so one made again under the name starts empty.
+    // `since` says which delete the copy is from after
+    fn drop_deleted(&self, c: &dyn Storage, repo: &str) -> Result<(), String> {
+        let gone = repo::deleted_at(c, repo);
+        if gone == 0 {
+            return Ok(());
+        }
+        let kept = self.kept(repo);
+        let at = kept.join("since");
+        let since = commonty_storage::kept::read(&at).map_err(|e| e.to_string())?;
+        if since != Some(gone.to_string().into_bytes()) {
+            self.forget(repo);
+            for dir in [&kept, &self.bare(repo)] {
+                if let Err(e) = std::fs::remove_dir_all(dir).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }) {
+                    return Err(format!("{}: {e}", dir.display()));
+                }
+            }
+            std::fs::create_dir_all(&kept).map_err(|e| e.to_string())?;
+            commonty_storage::boxes::atomic_write(&kept, "since", gone.to_string().as_bytes(), None).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     pub fn forget(&self, repo: &str) {
         self.cards(|m| m.remove(&self.bare(repo)));
         let _ = std::fs::remove_file(self.kept(repo).join("card.json"));
@@ -828,6 +852,7 @@ impl Local {
         let owner = c.owner();
         let signers = c.signers();
         let kept = self.kept(repo);
+        self.drop_deleted(c, repo)?;
         let (_, public) = repo::locate_seen(c, repo, Some(&kept));
         std::fs::create_dir_all(&kept).map_err(|e| e.to_string())?;
         let dir = self.bare(repo);
@@ -1109,9 +1134,9 @@ impl Local {
             }
             Action::Delete { repo } => {
                 self.forget(&repo);
-                repo::delete(c, &repo)?;
+                let deleted = repo::delete(c, &repo)?;
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
-                Ok(Value::Null)
+                Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
             }
             Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),
