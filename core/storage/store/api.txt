@@ -237,6 +237,7 @@ crate::boxes: impl Faults
 crate::boxes: impl Faults :: pub fn crash_after(&self, steps: u64)
 crate::boxes: impl Faults :: pub fn crashed(&self) -> bool
 crate::boxes: impl Faults :: pub fn disarm(&self)
+crate::boxes: impl Faults :: pub fn full_after(&self, steps: u64)
 crate::boxes: impl Faults :: pub fn step(&self) -> io::Result<()>
 crate::boxes: impl MemStore
 crate::boxes: impl MemStore :: pub fn new(capacity: u64) -> MemStore
@@ -381,9 +382,11 @@ crate::catalog: impl Catalog :: pub fn close_open(&mut self) -> bool
 crate::catalog: impl Catalog :: pub fn decode(bytes: &[u8]) -> Result<Catalog, Error>
 crate::catalog: impl Catalog :: pub fn encode(&self, shared: bool) -> Vec<u8>
 crate::catalog: impl Catalog :: pub fn encode_bounded(&self, shared:bool, limit:usize) -> Result<Vec<u8>, Error>
+crate::catalog: impl Catalog :: pub fn encode_notes(&self) -> Vec<u8>
 crate::catalog: impl Catalog :: pub fn next_id(&mut self) -> VersionId
 crate::catalog: impl Catalog :: pub fn quiet_digest(&self, shared:bool) -> [u8;32]
 crate::catalog: impl Catalog :: pub fn rules(&self) -> Vec<Rule>
+crate::catalog: impl Catalog :: pub fn take_notes(&mut self, bytes: &[u8])
 crate::catalog: impl From<Catalog> for Shared
 crate::catalog: impl Shared
 crate::catalog: impl Shared :: pub fn is_shared(&self) -> bool

@@ -18,7 +18,7 @@ fn files_app() -> Files {
 
 #[test]
 fn it_passes_the_kit() {
-    assert_clean(check_app(&files_app(), &RequestSet::agent(), &Limits::default()));
+    assert_clean(check_app(&files_app() as &dyn MontyApp, &RequestSet::agent(), &Limits::default()));
 }
 
 #[test]

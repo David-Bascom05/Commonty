@@ -836,7 +836,7 @@ impl MailExt for Device {
     #[cfg(not(target_os = "android"))]
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String> {
         let (_, bytes) = self.attachment(id, index)?;
-        std::fs::write(to, bytes).map_err(|e| format!("{}: {e}", to.display()))
+        commonty_app_core::files::replace_file(to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| format!("{}: {e}", to.display())))
     }
 
     /// One attachment's name and bytes, for a save dialog that takes them

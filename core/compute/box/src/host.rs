@@ -607,8 +607,13 @@ impl Job {
                         return Err("signed time is not 90 days past the close yet".into());
                     }
                 }
+                self.halt();
+                self.still()?;
+                // both places: a restore cut short before the record was
+                // written left the disks back among the computers
                 gone(fs::remove_dir_all(self.config.state.join("trash").join(self.id())))?;
-                let _ = fs::remove_file(self.key());
+                gone(fs::remove_dir_all(self.dirs().disks))?;
+                gone(fs::remove_file(self.key()))?;
                 Ok((Change::Remove, json!({"purged": self.id()})))
             }
         }
@@ -640,6 +645,19 @@ impl Job {
         }
         // std's remove_dir_all never follows a link it finds inside
         let _ = fs::remove_dir_all(self.dirs().run);
+    }
+
+    /// An error while a unit of the computer runs, or when that cannot be
+    /// asked: nothing of it may be removed
+    fn still(&self) -> Result<(), String> {
+        let u = unit(self.id());
+        for name in [format!("{u}.service"), format!("{u}-img.service")] {
+            let active = Command::new(&self.config.systemctl).args(["is-active", "--quiet", &name]).status().map_err(|e| format!("asking whether {name} runs: {e}"))?;
+            if active.success() {
+                return Err(format!("{name} still runs: nothing removed"));
+            }
+        }
+        Ok(())
     }
 
     /// The run directory made afresh, every unit of the computer stopped
@@ -1003,7 +1021,7 @@ mod tests {
         let mut cfg: Config = serde_json::from_value(json!({
             "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
             "state": d.join("state"), "run": d.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
-            "attach": "/a", "systemd_run": "/s", "systemctl": "/bin/false", "mkfs_fat": "/m", "mcopy": "/mc", "cpu_millis": 1000, "memory": 1u64 << 30,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "false", "mkfs_fat": "/m", "mcopy": "/mc", "cpu_millis": 1000, "memory": 1u64 << 30,
         })).unwrap();
         cfg.time_policy = Some(fake::policy(90));
         let signed = Arc::new(AtomicU64::new(0));

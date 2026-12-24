@@ -1252,9 +1252,11 @@ impl Saves {
     }
 
     // the other apps told of it, behind it
-    fn told<T, E>(&self, name: &str, done: Result<T, E>) -> Result<T, E> {
-        if done.is_ok() {
-            self.device.changed_here(Some(self.app), [name].iter());
+    fn told<T, E: std::fmt::Display>(&self, name: &str, done: Result<T, E>) -> Result<T, E> {
+        match &done {
+            Ok(_) => self.device.changed_here(Some(self.app), [name].iter()),
+            Err(e) if e.to_string() == NotSaved::DiskFull.to_string() => self.device.no_room(),
+            Err(_) => {}
         }
         done
     }
