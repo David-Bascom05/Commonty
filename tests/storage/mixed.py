@@ -23,12 +23,17 @@ tpm: dict[str, str] = {}
 MINUTE = 10
 
 
+# The machines' time: their clocks may run faster than this one's (vm-plan.py)
+def machines_time():
+    return float(cloud.succeed("date +%s.%N"))
+
+
 def until(what, check, timeout=300):
     end = time.time() + timeout
     while time.time() < end:
         if check():
             return
-        time.sleep(3)
+        time.sleep(0.5)
     told()
     for n, m in named.items():
         print(n, m.execute("journalctl -u commonty-storage --no-pager | tail -25")[1])
@@ -103,7 +108,7 @@ def watch():
             f"echo 'while :; do echo $(date +%s.%N) $(cd /data/storage/o/{owner} && find pieces -type f) .; sleep 1; done > {SEEN} 2>/dev/null' > {SEEN}.sh",
             f"systemd-run --unit=pieces-seen --setenv=PATH=$PATH bash {SEEN}.sh",
         )
-        clock[n] = time.time() - float(m.succeed("date +%s.%N"))
+        clock[n] = machines_time() - float(m.succeed("date +%s.%N"))
 
 
 def look():
@@ -331,7 +336,7 @@ def turn_of(kind):
 
 
 def lost_in_turn(worker, kinds, which=None):
-    start, at = relayed(), time.time()
+    start, at = relayed(), machines_time()
     did: set[str] = set()
     for name in which or named:
         did |= lose(name, worker)
@@ -353,7 +358,7 @@ def lost_in_turn(worker, kinds, which=None):
     assert did >= kinds, (worker, did)
     kept_whole(f"under the {worker} Worker")
     all_read()
-    minutes = (time.time() - at) / 60 + 1
+    minutes = (machines_time() - at) / 60 + 1
     for n, b in boxes.items():
         sent = relayed().get(b["ip"], 0) - start.get(b["ip"], 0)
         print(f"{worker} Worker, {n} ({'0.46' if n in older else 'new'}): {sent} relay frames in {minutes:.0f} minutes")
