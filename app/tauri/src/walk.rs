@@ -481,7 +481,11 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
         "explain" => Ok(crate::explain::answer(args["text"].as_str().unwrap_or_default())),
-        "buckets" if args["action"]["do"] == "names" => Ok(json!(["my-backups"])),
+        // none where the walk shows an empty account or a shared space
+        "buckets" if args["action"]["do"] == "names" => {
+            let some = world().space.is_none() && things().as_array().is_some_and(|t| !t.is_empty());
+            Ok(if some { json!(["my-backups"]) } else { json!([]) })
+        }
         "buckets" if args["action"]["do"] == "files" => Ok(json!([{ "name": "2025/notes.txt", "size": 120, "time": 1_766_000_000u64 }])),
         "buckets" if args["action"]["do"] == "open" => Ok(json!({ "name": "2025/notes.txt", "size": 120, "text": "notes" })),
         "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
