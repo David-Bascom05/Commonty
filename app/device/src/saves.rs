@@ -383,9 +383,57 @@ struct State {
     turns: HashMap<String, Turn>,
     // each file the boxes do not have, without its text. None before the
     // folder was looked through
-    held: Option<HashMap<String, Kept>>,
+    held: Option<Held>,
     // whether the thread that writes behind `later` runs
     writer: bool,
+}
+
+// What the boxes do not have, by app: an app's save, and whether something of
+// it waits, look at no other's and count nothing anew
+#[derive(Default)]
+struct Held(HashMap<String, Of>);
+
+#[derive(Default)]
+struct Of {
+    // by file, without the text
+    files: HashMap<Arc<str>, Arc<Kept>>,
+    bytes: u64,
+    // those storage does not have
+    here: usize,
+}
+
+impl Of {
+    fn count(&mut self, k: &Kept) {
+        self.bytes += k.size;
+        self.here += usize::from(k.kind != Kind::Sent);
+    }
+
+    fn uncount(&mut self, k: &Kept) {
+        self.bytes -= k.size;
+        self.here -= usize::from(k.kind != Kind::Sent);
+    }
+}
+
+impl Held {
+    fn insert(&mut self, file: &str, k: &Kept) {
+        let of = self.0.entry(k.app.clone()).or_default();
+        if let Some(was) = of.files.insert(file.into(), Arc::new(k.head())) {
+            of.uncount(&was);
+        }
+        of.count(k);
+    }
+
+    fn remove(&mut self, file: &str) {
+        for of in self.0.values_mut() {
+            if let Some(was) = of.files.remove(file) {
+                of.uncount(&was);
+            }
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.values().all(|of| of.files.is_empty())
+    }
 }
 
 /// The saves of one storage folder: one for the process, whoever asks
@@ -396,6 +444,8 @@ pub struct Folder {
     moved: Condvar,
     // what one app may have waiting
     most: (u64, usize),
+    // how long the client is kept for one round (`give_round`)
+    round: Duration,
 }
 
 /// The saves under `dir`, a device's storage folder
@@ -439,7 +489,7 @@ struct Given<'a>(Vec<(Busy<'a>, String, Kept)>);
 
 impl Folder {
     fn new(dir: &Path) -> Folder {
-        Folder { dir: dir.into(), state: Default::default(), moved: Condvar::new(), most: (MOST_WAITING_BYTES, MOST_WAITING_NAMES) }
+        Folder { dir: dir.into(), state: Default::default(), moved: Condvar::new(), most: (MOST_WAITING_BYTES, MOST_WAITING_NAMES), round: ROUND }
     }
 
     fn kept(&self, file: &str) -> Result<Option<Kept>, Error> {
@@ -452,9 +502,9 @@ impl Folder {
 
     // The folder looked through, once: what the boxes do not have. A file
     // that cannot be read is said and left; one long done with goes
-    fn held<'a>(&self, s: &'a mut State) -> &'a mut HashMap<String, Kept> {
+    fn held<'a>(&self, s: &'a mut State) -> &'a mut Held {
         s.held.get_or_insert_with(|| {
-            let mut held = HashMap::new();
+            let mut held = Held::default();
             let rd = match std::fs::read_dir(self.dir.join(FOLDER)) {
                 Ok(rd) => rd,
                 Err(e) => {
@@ -469,7 +519,7 @@ impl Folder {
                 let Some(file) = e.file_name().to_str().map(|f| format!("{FOLDER}/{f}")) else { continue };
                 match self.kept(&file) {
                     Ok(Some(k)) if k.kind != Kind::Done => {
-                        held.insert(file, k.head());
+                        held.insert(&file, &k);
                     }
                     Ok(Some(k)) if k.at.saturating_add(REMEMBERED_MS) < now_ms() => {
                         let _ = std::fs::remove_file(e.path());
@@ -487,9 +537,12 @@ impl Folder {
         guard(&self.state).held = None;
     }
 
-    // each file the boxes do not have, oldest first
-    fn heads(&self) -> Vec<(String, Kept)> {
-        let mut out: Vec<(String, Kept)> = self.held(&mut guard(&self.state)).iter().map(|(f, k)| (f.clone(), k.head())).collect();
+    // each file the boxes do not have, of one app or of all, oldest first
+    fn heads(&self, app: Option<&str>) -> Vec<(Arc<str>, Arc<Kept>)> {
+        let mut out: Vec<_> = match app {
+            Some(app) => self.held(&mut guard(&self.state)).0.get(app).into_iter().flat_map(|of| of.files.clone()).collect(),
+            None => self.held(&mut guard(&self.state)).0.values().flat_map(|of| of.files.clone()).collect(),
+        };
         out.sort_by_key(|(_, k)| k.at);
         out
     }
@@ -530,7 +583,7 @@ impl Folder {
         let mut s = guard(&self.state);
         match k.kind {
             Kind::Done => self.held(&mut s).remove(file),
-            _ => self.held(&mut s).insert(file.into(), k.head()),
+            _ => self.held(&mut s).insert(file, k),
         };
         Ok(())
     }
@@ -737,9 +790,11 @@ impl Folder {
     // in other files
     fn room(&self, app: &str, file: &str, bytes: u64) -> Result<(), NotSaved> {
         let mut s = guard(&self.state);
-        let others = self.held(&mut s).iter().filter(|(f, k)| k.app == app && *f != file);
-        let (held, names) = others.fold((bytes, 1), |(b, n), (_, k)| (b + k.size, n + 1));
-        if held > self.most.0 || names > self.most.1 {
+        let (others, names) = self.held(&mut s).0.get(app).map_or((0, 0), |of| {
+            let own = of.files.get(file);
+            (of.bytes - own.map_or(0, |k| k.size), of.files.len() - usize::from(own.is_some()))
+        });
+        if others + bytes > self.most.0 || names + 1 > self.most.1 {
             return Err(NotSaved::TooMuchWaiting);
         }
         Ok(())
@@ -814,10 +869,10 @@ impl Folder {
 
     /// What the boxes do not have, oldest first; the names with a ring only
     pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting> {
-        self.heads()
+        self.heads(None)
             .into_iter()
             .filter(|(_, k)| matches!(k.kind, Kind::Text | Kind::Sent))
-            .map(|(file, k)| Waiting { name: ring.and_then(|r| self.name_in(r, &file)), at: k.at / 1000, bytes: k.size, app: k.app })
+            .map(|(file, k)| Waiting { name: ring.and_then(|r| self.name_in(r, &file)), at: k.at / 1000, bytes: k.size, app: k.app.clone() })
             .collect()
     }
 
@@ -907,7 +962,7 @@ impl Folder {
 
     // whether anything waits for storage, of one app or of any
     fn waits(&self, app: Option<&str>) -> bool {
-        self.held(&mut guard(&self.state)).values().any(|k| k.kind != Kind::Sent && app.is_none_or(|a| k.app == a))
+        self.held(&mut guard(&self.state)).0.iter().any(|(of, k)| k.here > 0 && app.is_none_or(|a| of == a))
     }
 
     /// Gives storage what is due (all of it with `all`), and forgets what the
@@ -931,7 +986,7 @@ impl Folder {
     // `seen` is told once it is, before it is marked so
     pub(crate) fn give_first(&self, c: &mut Client, seen: impl Fn(&Client)) {
         let first = |k: &Kept| k.kind != Kind::Sent && k.how != How::Grows;
-        while self.held(&mut guard(&self.state)).values().any(first) {
+        while self.held(&mut guard(&self.state)).0.values().any(|of| of.here > 0 && of.files.values().any(|k| first(k))) {
             let round = self.give_round(c, first);
             seen(c);
             if !self.given(round) {
@@ -940,21 +995,23 @@ impl Folder {
         }
     }
 
-    // One round, no longer than `ROUND`. A name someone is changing is left
+    // One round, no longer than `round`, but one text at least: however many
+    // wait, they go. A name someone is changing is left
     // for the next
     fn give_round(&self, c: &mut Client, which: impl Fn(&Kept) -> bool) -> Given<'_> {
-        let began = Instant::now();
         let mut out = Vec::new();
         // the other apps were told when each was saved (`Saves::told`)
         let changed = c.changed_in.clone();
         // the apps with a text on its way, and whether the boxes have all
         let mut there: HashMap<String, bool> = HashMap::new();
         // what is due first, then what is on its way to the boxes
-        let mut heads = self.heads();
+        let mut heads = self.heads(None);
         heads.retain(|(_, k)| which(k));
         heads.sort_by_key(|(_, k)| k.kind == Kind::Sent);
+        // the list of many takes a while itself
+        let began = Instant::now();
         for (file, seen) in heads {
-            if began.elapsed() > ROUND {
+            if began.elapsed() > self.round && (!out.is_empty() || seen.kind == Kind::Sent) {
                 break;
             }
             let Some(busy) = self.busy_now(&file) else { continue };
@@ -970,7 +1027,7 @@ impl Folder {
             let done = match k.kind {
                 Kind::Done => Ok(()),
                 Kind::Sent => {
-                    let all = *there.entry(seen.app).or_insert_with_key(|app| c.on_boxes(&format!("{app}/")) && c.on_boxes(&format!("{}{app}/", commonty_app_core::apps::FOLDER)));
+                    let all = *there.entry(seen.app.clone()).or_insert_with_key(|app| c.on_boxes(&format!("{app}/")) && c.on_boxes(&format!("{}{app}/", commonty_app_core::apps::FOLDER)));
                     self.sent(c, &file, k, all)
                 }
                 _ => self.give_one(c, &file, k).map(|(name, k)| out.push((busy, name, k))),
@@ -1062,10 +1119,10 @@ impl Folder {
         }
         self.write_all_next();
         // what is here first: a text given to storage meanwhile is in the copy
-        let here = self.heads();
+        let here = self.heads(Some(app));
         let c = &*copy()?;
         let mut names: BTreeSet<String> = c.list().into_iter().map(|l| l.path).filter(|n| n.starts_with(prefix)).collect();
-        for (file, k) in here.iter().filter(|(_, k)| k.app == app && k.kind != Kind::Sent) {
+        for (file, k) in here.iter().filter(|(_, k)| k.kind != Kind::Sent) {
             let Some(name) = self.name_in(c.ring(), file).filter(|n| n.starts_with(prefix)) else { continue };
             match (k.kind == Kind::Text && !k.removed_since(c, &name)) || c.heads_of(&name).iter().any(|v| !k.gone.contains(&v.id)) {
                 true => names.insert(name),
@@ -1262,7 +1319,7 @@ impl Saves {
         let f = self.folder();
         f.write_all_next();
         let c = self.device.read_copy()?;
-        let of = f.heads().into_iter().filter(|(_, k)| k.app == self.app && k.kind != Kind::Sent);
+        let of = f.heads(Some(self.app)).into_iter().filter(|(_, k)| k.kind != Kind::Sent);
         Ok(of.filter_map(|(file, _)| f.name_in(c.ring(), &file)).filter(|n| n.starts_with(prefix)).collect())
     }
 
@@ -1375,8 +1432,8 @@ mod tests {
         assert_eq!((w.len(), w[0].app.as_str(), w[0].name.clone(), w[0].bytes), (1, "mail", None, 8));
         assert_eq!(at(&a).waiting(Some(a.ring()))[0].name.as_deref(), Some(N));
         // nothing of it is on the disk in the clear
-        for (file, _) in at(&a).heads() {
-            let raw = std::fs::read(a.dir().join(file)).unwrap();
+        for (file, _) in at(&a).heads(None) {
+            let raw = std::fs::read(a.dir().join(&*file)).unwrap();
             assert!(!raw.windows(8).any(|w| w == b"Dear Ann" || w == b"/drafts/"));
         }
         sent(&mut a);
@@ -1556,6 +1613,20 @@ mod tests {
         assert_eq!(f.waiting(None).len(), 64, "nothing dropped for it");
         assert!(f.save("pages", "pages/1", b"x", None).is_ok(), "another app's bound is its own");
         assert!(f.save("pages", ".commonty/pages/1", b"x", None).is_ok(), "the app's hidden folder is its own too");
+    }
+
+    // a round that has no time left when its list is made
+    #[test]
+    fn however_much_waits_it_goes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let f = Folder { round: Duration::ZERO, ..Folder::new(a.dir()) };
+        for i in 0..3 {
+            f.save("mail", &format!("mail/drafts/{i}"), b"typed", None).unwrap();
+        }
+        assert_eq!(f.give(&mut a, true), 3);
+        assert_eq!(a.get("mail/drafts/2").unwrap(), b"typed");
+        assert!(!f.waits(None));
     }
 
     // the name's file held as a write under way holds it
@@ -1798,7 +1869,7 @@ mod tests {
         let round = f.give_round(&mut a, |_| true);
         assert!(!round.0.is_empty());
         // a name in a round is not taken for stored before it is marked so
-        assert!(f.heads().iter().all(|(_, k)| k.kind == Kind::Text));
+        assert!(f.heads(None).iter().all(|(_, k)| k.kind == Kind::Text));
         f.given(round);
         f.give(&mut a, true);
         assert_eq!(a.list().iter().filter(|l| l.path.starts_with("mail/n/")).count(), 1000);

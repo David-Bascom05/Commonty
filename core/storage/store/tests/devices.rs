@@ -2073,8 +2073,8 @@ fn a_wider_set_waits_only_for_a_device_that_is_dropping_it() {
         let (mut a, mut b, _) = two_with_a_file(&dir, &bs);
         let before = pieces(&bs);
         let mut say = |old: bool| {
-            let id = *b.cat.bundles.keys().next().unwrap();
-            let r = b.cat.bundles.get_mut(&id).unwrap();
+            let first = *b.cat.bundles.keys().next().unwrap();
+            let r = b.cat.bundles.get_mut(&first).unwrap();
             r.old = old.then(|| commonty_storage::stripe::Stripe { k: 4, m: 2, ..r.stripe.clone().unwrap() });
             b.cat.snapshot += 1;
             let n = b.writes().now().count;
