@@ -17,4 +17,4 @@ description: Send mail to another member.
 
 - It says the name is an alias: check the member it names, then click the button to send to them.
 - **Reply** is greyed out: the message says why, for example mail from outside cannot be answered.
-- **Sent. The copy in Sent was not kept**: the mail went; only your copy is missing.
+- It says the copy in Sent was not kept: the mail went; only your copy is missing.
