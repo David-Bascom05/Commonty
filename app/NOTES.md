@@ -432,7 +432,8 @@ wrong name is a box this device never reaches, and is removed like any.
 
 Plain HTML, CSS and JavaScript modules, no build step: `index.html` (the
 shell and the one mail frame), `app.js` (screens and calls), `kit/` (the
-palette as CSS variables and one custom element per component),
+palette as CSS variables and one custom element per component;
+[ui-kit.md](../docs/design/ui-kit.md)),
 `screens/`, and `fonts/` (Public Sans and IBM Plex Mono, OFL). `--walk`
 (`tauri/src/walk.rs`, run by the app check under Xvfb) clicks through the
 main screens at desktop and phone size with the commands answered from a
