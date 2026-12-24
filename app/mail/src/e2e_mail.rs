@@ -306,6 +306,15 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(e["canReply"], false);
     assert!(l["addresses"].as_array().unwrap().contains(&json!("ann")));
     let id = e["id"].as_str().unwrap().to_string();
+    // nothing can be written (a full disk): the message still opens, from this
+    // device, and stays unread until it can be marked
+    let full = std::sync::Arc::new(commonty_storage::boxes::Faults::default());
+    ann.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+    full.crash_after(0);
+    let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
+    assert!(m["text"].as_str().unwrap().contains("welcome ann"));
+    full.disarm();
+    ann.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
     let m = ann.mail(&Mail::Open { id: id.clone() }).unwrap();
     assert_eq!(m["noReply"], "Commonty does not currently support replying to this address");
     assert!(m["text"].as_str().unwrap().contains("welcome ann"));

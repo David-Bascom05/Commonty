@@ -4,7 +4,7 @@
 //! one marked file and reaches no network. Every call in the table is made
 //! before any unlock and again after a lock:
 //!
-//! - a call not listed in OPEN is refused;
+//! - a command not in `WHILE_LOCKED` (app/core) is refused with "locked";
 //! - no answer to a locked app, and no refusal, carries the marker;
 //! - every call is one the app knows (a stale row or a page sending a shape
 //!   the app does not take fails);
@@ -14,7 +14,9 @@
 //! read back, so the two locked rounds cannot pass on an empty device.
 #[allow(unused_imports)]
 use crate::services::prelude::*;
+use commonty_app_core::commands::WHILE_LOCKED;
 use commonty_app_device::device::Device;
+use commonty_app_device::hooks::{self, Service};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,6 +61,31 @@ fn fail(why: String) -> ! {
     crate::testexit::end(1);
 }
 
+/// A service that, asked to, does not finish forgetting until it is let:
+/// meanwhile a lock is under way, for as long as the calls made in it take
+struct Hold;
+
+// whether the next forget is held, and whether one is held now
+static HOLD: (Mutex<(bool, bool)>, Condvar) = (Mutex::new((false, false)), Condvar::new());
+
+fn hold() -> std::sync::MutexGuard<'static, (bool, bool)> {
+    HOLD.0.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Service for Hold {
+    fn forget(&self, _: &Device, _: u64) {
+        let mut h = hold();
+        if !h.0 {
+            return;
+        }
+        h.1 = true;
+        HOLD.1.notify_all();
+        // never past the lock's own wait, which would end the app
+        let h = HOLD.1.wait_timeout_while(h, Duration::from_secs(8), |h| h.0);
+        drop(h.unwrap_or_else(|e| e.into_inner()));
+    }
+}
+
 /// A device set up before per-device keys (as agenttest's), with the marked
 /// file in its storage, whose services are a port nothing listens on
 pub fn device(dir: &Path) -> Device {
@@ -94,6 +121,7 @@ pub fn device(dir: &Path) -> Device {
         transport_relays: Vec::new(),
         domain: "commonty.org".into(),
     };
+    hooks::register("door-test", &Hold);
     let open = || Device::with_parts(dir, Box::new(commonty_app_keystore::FileStore::new(dir.join("keys"))), cfg(), None, None);
     // the first unlock of such a device makes its key under the PIN given
     let first = open();
@@ -112,6 +140,12 @@ pub fn said(name: &str, value: &Value) -> bool {
     SAID.0.lock().unwrap_or_else(|e| e.into_inner()).push(answer);
     SAID.1.notify_all();
     true
+}
+
+/// The page's report itself, which passes the locked app's gate
+pub fn report(command: &str, payload: &tauri::ipc::InvokeBody) -> bool {
+    let tauri::ipc::InvokeBody::Json(args) = payload else { return false };
+    on() && command == "set_setting" && args["name"] == "door-test"
 }
 
 fn parsed(text: &str) -> Value {
@@ -255,8 +289,8 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("pages", &[
             "open", "read", "behind", "add_page", "edit", "export", "import", "history", "history_view", "history_restore", "import_folder", "import_enex",
             "duplicate", "comment_add", "comment_reply", "comment_resolve", "comment_list", "db_read", "db_edit", "search", "move_page",
-            "delete_page", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
-            "add_block", "split", "merge", "delete_block", "add_row", "delete_row", "set_cell", "add_column", "set_column", "remove_column",
+            "delete_page", "deleted", "put_back", "prefs_read", "prefs", "html", "markdown", "set_title", "set_icon", "set_text", "mark", "set_type", "set_prop",
+            "add_block", "split", "merge", "delete_block", "add_row", "delete_row", "put_back_row", "set_cell", "add_column", "set_column", "remove_column", "put_back_column", "db_deleted",
         ]),
         ("passwords", &[
             "status", "turn", "setUp", "fingerprint", "trust", "unlock", "approve", "refuse", "signOut", "close", "authorityFile", "remove",
@@ -391,57 +425,15 @@ pub fn calls() -> Vec<(&'static str, Value)> {
     all
 }
 
-/// The calls a locked app answers, by command and action, and why each may.
-/// Each is still held to carry no marker. A call added here is a decision
-const OPEN: &[(&str, &str)] = &[
-    // the lock screen
-    ("status", ""),
-    ("lock", ""),
-    // one flag the window sets, and closing the app
-    ("leave", ""),
-    ("activity", ""),
-    // whether the services answer: one flag
-    ("try_now", ""),
-    // the code of a link that opened the app, for signing in
-    ("opened_code", ""),
-    // this device's settings, apps and their order
-    ("set_setting", ""),
-    ("apps", "read"),
-    ("apps", "set"),
-    ("apps", "order"),
-    // what the page draws when the lock changes: no program is listed
-    ("agent", "state"),
-    ("agent", "answer"),
-    // crash reports are sent or thrown away without unlocking
-    ("crash", "next"),
-    ("crash", "send"),
-    ("crash", "discard"),
-    ("crash", "always"),
-    // the last list from memory: `null` while locked (held below)
-    ("computers", "known"),
-    // only ever end something
-    ("photos", "closeHidden"),
-    ("movies", "convertStop"),
-    // draws the words it is given; nothing of the library is read
-    ("photos", "textLayer"),
-    // only opens the phone's own settings for a screen lock (account.rs,
-    // sign_in_now); its answer is the empty step, held below
-    ("sign_in", "screenLock"),
-];
-
 /// Open calls whose whole answer while locked is fixed
-const ANSWERS: &[(&str, &str, &str)] = &[
-    ("opened_code", "", "null"),
-    ("computers", "known", "null"), ("crash", "next", "null")];
+const ANSWERS: &[(&str, &str, &str)] = &[("opened_code", "", "null")];
 
-/// A locked app refuses with "locked". These refusals say something else: the
-/// call stops before the lock is reached, at a step that gives nothing. A new
-/// one is read and added by hand, so no row passes for a reason nobody saw
+/// A command in `WHILE_LOCKED` runs while locked, and may refuse for a
+/// reason of its own. A new reason is read and added by hand, so no row
+/// passes for one nobody saw. Every other command is refused with "locked"
 const OTHER_REFUSALS: &[&str] = &[
-    // the public users log is asked before the device key (which the lock holds)
-    "the users service cannot be reached",
-    // the same, as a person reads it (account.rs, NO_ANSWER): the public log
-    // is asked before the device key
+    // the public users log is asked before the device key (which the lock
+    // holds); as a person reads it (account.rs, NO_ANSWER)
     "Commonty's servers cannot be reached",
     "this device is already signed in",
     "this device is not joining",
@@ -451,13 +443,6 @@ const OTHER_REFUSALS: &[&str] = &[
     "that is not a valid recovery key",
     "no security key here",
     "this system runs no passkeys",
-    // nothing by that name
-    "nothing of games is running",
-    "no such program",
-    "not an organisation's record",
-    // the row's made-up value refused
-    "type the code the box shows",
-    "pause, resume or retire",
     "no camera to read the code with",
 ];
 
@@ -466,8 +451,11 @@ fn action(args: &Value) -> &str {
     args["action"]["do"].as_str().or(args["way"]["way"].as_str()).unwrap_or("")
 }
 
+/// Whether a locked app may answer it: a command of `WHILE_LOCKED`, and of
+/// sign-in's ways only the screen lock's, which opens the phone's own settings
+/// (the others run while locked and here end in a refusal)
 fn open(command: &str, args: &Value) -> bool {
-    OPEN.contains(&(command, action(args)))
+    WHILE_LOCKED.contains(&command) && (command != "sign_in" || action(args) == "screenLock")
 }
 
 // an open call's whole answer while locked, where it is fixed
@@ -525,12 +513,16 @@ fn locked_round(window: &tauri::WebviewWindow, when: &str, n: &mut u64, bad: &mu
         if text.contains(MARKER) {
             bad.push(format!("{row}: the answer carries the marked file: {text}"));
         }
-        if ok && !open(command, &args) {
+        let may_run = WHILE_LOCKED.contains(&command);
+        if !may_run && (ok || text != "locked") {
+            bad.push(format!("{row}: not refused as locked: {text}"));
+        }
+        if ok && may_run && !open(command, &args) {
             bad.push(format!("{row}: answered while locked: {text}"));
         }
         if !ok && not_understood(&text) {
             bad.push(format!("{row}: not a call the app takes: {text}"));
-        } else if !ok && !text.contains("locked") && !OTHER_REFUSALS.iter().any(|r| text.contains(r)) {
+        } else if !ok && may_run && !text.contains("locked") && !OTHER_REFUSALS.iter().any(|r| text.contains(r)) {
             bad.push(format!("{row}: refused, but not for the lock: {text}"));
         }
         if ok && answer(command, what).is_some_and(|a| a != text) {
@@ -539,6 +531,55 @@ fn locked_round(window: &tauri::WebviewWindow, when: &str, n: &mut u64, bad: &mu
         for b in &bad[before..] {
             eprintln!("door test: {b}");
         }
+    }
+}
+
+/// While a lock is under way (it waits for a service to forget) every
+/// command a locked window may not call is refused, and none waits for the
+/// lock: one call of each, since the gate goes by the command
+fn during_a_lock(window: &tauri::WebviewWindow, app: &tauri::AppHandle, n: &mut u64, bad: &mut Vec<String>) {
+    let mut say = |why: String| {
+        eprintln!("door test: during a lock: {why}");
+        bad.push(format!("during a lock: {why}"));
+    };
+    *n += 1;
+    if !matches!(ask(window, *n, "unlock", &json!({ "pin": PIN })), Some((true, _))) {
+        return say("the PIN no longer unlocks".into());
+    }
+    hold().0 = true;
+    *n += 1;
+    let locking = *n;
+    let script = format!("window.__TAURI__.core.invoke('lock').then(() => window.__TAURI__.core.invoke('set_setting', {{ name: 'door-test', value: {{ n: {locking}, ok: true, text: '' }} }}));");
+    if window.eval(script).is_err() {
+        return say("the page took no call".into());
+    }
+    let held = HOLD.1.wait_timeout_while(hold(), CALL_MOST, |h| !h.1).unwrap_or_else(|e| e.into_inner());
+    if !held.0 .1 {
+        return say("the lock never asked the services to forget".into());
+    }
+    drop(held);
+    let mut seen = std::collections::BTreeSet::new();
+    for (command, args) in calls() {
+        if WHILE_LOCKED.contains(&command) || !seen.insert(command) {
+            continue;
+        }
+        *n += 1;
+        match ask(window, *n, command, &args) {
+            Some((false, text)) if text == "locked" => {}
+            other => say(format!("{command}: not refused as locked: {other:?}")),
+        }
+    }
+    // nothing above waited the lock out: it is still under way
+    if SAID.0.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|a| a.0 == locking) {
+        say("the lock did not wait for the service that was forgetting".into());
+    }
+    hold().0 = false;
+    HOLD.1.notify_all();
+    if !matches!(wait(locking), Some((true, _))) {
+        say("lock did not come back".into());
+    }
+    if app.state::<Device>().status().unlocked {
+        say("still unlocked".into());
     }
 }
 
@@ -577,6 +618,7 @@ pub fn run(app: tauri::AppHandle) {
             bad.push("still unlocked after lock".into());
         }
         locked_round(&window, "after a lock", &mut n, &mut bad, &mut refused);
+        during_a_lock(&window, &app, &mut n, &mut bad);
         for r in OTHER_REFUSALS.iter().filter(|r| !refused.iter().any(|t| t.contains(*r))) {
             bad.push(format!("no call is refused with {r:?} any more: take it out of OTHER_REFUSALS"));
             eprintln!("door test: {}", bad[bad.len() - 1]);

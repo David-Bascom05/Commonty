@@ -23,7 +23,7 @@ fn now_ms() -> u64 {
 impl Pages {
     /// The page a comments document belongs to, from this device's own sidebar
     pub(super) fn comments_of(&self, doc: &DocId) -> Option<String> {
-        self.all_nodes().into_iter().map(|(_, n, _)| n.page).find(|p| unhex(p).is_some_and(|id| comments_id(&id) == *doc))
+        self.every_page().into_iter().map(|(p, _)| p).find(|p| unhex(p).is_some_and(|id| comments_id(&id) == *doc))
     }
 
     fn comments_doc(&mut self, page: &str) -> Result<&mut Doc, String> {

@@ -97,8 +97,7 @@ in `reports/` beside the folders, the app's own output in
 ```
 commonty account declare --key <release key> --name test-account \
   --storage 10000000000 --code-file ~/.config/commonty-os/test-account/invite-code
-# commit fleet/accounts.json and its .sig; once the app and boxes that read
-# `declare` records are out and the users Worker takes them:
+# commit fleet/accounts.json and its .sig, then, only as below:
 commonty account publish-declared
 ```
 
@@ -108,6 +107,11 @@ one, and its name stays held. An admin can remove it at any time from the
 app (Settings, Admin: Remove on its row). A declared key or name never
 comes back, so a new test account takes a new name.
 
-The order things go out in: the app and the boxes first (readers built
-before `declare` refuse a log holding one), then the users Worker, then
-`publish-declared`, then `live.sh signup`, then `live.sh reset`.
+The order things go out in: the users Worker, then every device of every
+member and every box, then `publish-declared`, then `live.sh signup`, then
+`live.sh reset`. Before `publish-declared`, check that **every device of
+every member and all boxes** run a release that reads `declare` (app 0.14
+and box OS 0.47, or newer). One built before it refuses a users log holding
+one: sign-ins, mail and shared saves stop on it until it is updated. The
+record cannot be taken out of the log again, so a device that is off or
+away counts too.
