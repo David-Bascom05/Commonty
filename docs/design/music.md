@@ -631,7 +631,8 @@ As Movies' TMDB, from the device only:
   preferred. Kept with the track in the library by whoever looks them up
   with the edit right; others keep theirs on the device.
 - Each look-up service learns, from the device's address, what it was
-  asked. Settings, Music turns each off; off, nothing is asked.
+  asked. Off until the person turns it on, where the first songs are added
+  or in Settings, Music; off, nothing is asked.
 
 ## History
 

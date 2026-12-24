@@ -263,8 +263,9 @@ pub struct Settings {
     pub download_cap: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_cap: Option<u64>,
-    /// MusicBrainz, the Cover Art Archive and LRCLIB are asked
-    #[serde(default = "on")]
+    /// MusicBrainz, the Cover Art Archive and LRCLIB are asked: once the
+    /// person says so
+    #[serde(default)]
     pub lookups: bool,
     #[serde(default)]
     pub history_paused: bool,
@@ -272,10 +273,8 @@ pub struct Settings {
     pub changed: i64,
 }
 
-fn on() -> bool { true }
-
 impl Default for Settings {
-    fn default() -> Settings { Settings { original_on_data: false, download_cap: None, cache_cap: None, lookups: true, history_paused: false, changed: 0 } }
+    fn default() -> Settings { Settings { original_on_data: false, download_cap: None, cache_cap: None, lookups: false, history_paused: false, changed: 0 } }
 }
 
 impl Settings {

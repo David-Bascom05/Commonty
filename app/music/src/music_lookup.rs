@@ -204,6 +204,9 @@ mod tests {
         let audio = vec![7u8; 5000];
         let open = || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(audio.clone()))) };
         m.add_file(mem, &open, &read, Tags::default(), None, 100).unwrap();
+        assert!(!m.settings().lookups, "off until the person turns them on");
+        let s = commonty_music_store::Settings { lookups: true, changed: 1, ..m.settings().clone() };
+        m.set_settings(&commonty_music_store::Mine(mem), s).unwrap();
         RwLock::new(m)
     }
 

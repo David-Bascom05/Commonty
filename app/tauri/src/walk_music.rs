@@ -18,6 +18,7 @@ static PLAYER: Mutex<Option<(Vec<String>, usize, bool)>> = Mutex::new(None);
 
 // a library with nothing in it, until songs are added (`musicEmpty`)
 static EMPTY: AtomicBool = AtomicBool::new(false);
+static LOOKUPS: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
     if let Some(on) = value["musicEmpty"].as_bool() { EMPTY.store(on, Ordering::SeqCst); }
@@ -94,7 +95,10 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "subsonic" => Ok(json!({ "supported": true, "on": false, "trust": [], "hasCertificate": false })),
         "lookup" | "lookupState" => Ok(json!({ "running": false, "lyrics": 0, "covers": 0, "asked": 0 })),
         "podcasts" => Ok(json!({ "feeds": [] })),
-        "prefs" => Ok(json!({ "smallCopies": true, "songs": SONGS.len(), "trash": 0 })),
+        "prefs" => {
+            if let Some(on) = action["lookups"].as_bool() { LOOKUPS.store(on, Ordering::SeqCst); }
+            Ok(json!({ "smallCopies": true, "lookups": LOOKUPS.load(Ordering::SeqCst), "songs": SONGS.len(), "trash": 0 }))
+        }
         _ => Err("no such action".into()),
     }
 }
