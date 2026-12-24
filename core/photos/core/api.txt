@@ -225,11 +225,13 @@ crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub turns: u8
 crate::recipe: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Recipe :: pub warmth: f32
 crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark
-crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Arrow { from: Point, to: Point, color: String, width: f32 }
-crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Ellipse { rect: Rect, color: String, width: f32 }
-crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Pen { points: Vec<Point>, color: String, width: f32, highlighter: bool }
-crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Rect { rect: Rect, color: String, width: f32 }
-crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Text { at: Point, text: String, color: String, size: f32 }
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Arrow { from: Point, to: Point, color: String, width: f32, opacity: Option<f32> }
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Ellipse { rect: Rect, color: String, width: f32, opacity: Option<f32> }
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Pen { points: Vec<Point>, color: String, width: f32, highlighter: bool, opacity: Option<f32> }
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Rect { rect: Rect, color: String, width: f32, opacity: Option<f32> }
+crate::recipe: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum Mark :: Text { at: Point, text: String, color: String, size: f32, opacity: Option<f32> }
+crate::recipe: impl Mark
+crate::recipe: impl Mark :: pub fn alpha(&self) -> f32
 crate::recipe: impl Recipe
 crate::recipe: impl Recipe :: pub fn adjust(&self, rgba: &mut[u8])
 crate::recipe: impl Recipe :: pub fn check(&self) -> Result<(), String>
