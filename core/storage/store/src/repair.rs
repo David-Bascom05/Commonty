@@ -1577,7 +1577,7 @@ pub struct Again {
     // boxes that did not answer, or failed for several members in a row
     boxes: BTreeMap<u64, Wait>,
     in_a_row: BTreeMap<u64, u32>,
-    // the last of those members: the next round begins with the one after
+    // the last of those members: rounds begin with the one after
     tried: Option<Hash>,
     // boxes that took no record of this owner: the others' are given to
     // them, and the next try begins after the one refused
@@ -1587,8 +1587,9 @@ pub struct Again {
 }
 impl Again {
     // which of the owners, in order, a round begins with
-    pub fn first(&mut self, owners: &[Hash]) -> usize {
-        let tried = self.tried.take().map(|t| owners.partition_point(|o| *o <= t));
+    pub fn first(&self, owners: &[Hash]) -> usize {
+        // kept: a round in which the box is left alone goes by without a try
+        let tried = self.tried.as_ref().map(|t| owners.partition_point(|o| o <= t));
         let at = self.at.as_ref().map(|(at, _)| owners.partition_point(|o| o < at));
         at.or(tried).filter(|i| *i < owners.len()).unwrap_or(0)
     }
