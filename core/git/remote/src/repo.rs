@@ -8,6 +8,7 @@ use commonty_git_core::name::{is_branch, ref_ok, repo_ok};
 use commonty_git_core::tips::{self, Id, Mark, Tip};
 use commonty_git_core::visibility::{self, Head, Newest, Refused};
 use crate::storage::Storage;
+use commonty_storage::boxes::PieceStore;
 use commonty_storage::kept;
 use commonty_storage::keys::Signers;
 use std::collections::{BTreeMap, BTreeSet};
@@ -302,7 +303,10 @@ pub fn locate_seen(c: &mut dyn Storage, repo: &str, seen: Option<&Path>) -> (Opt
     let signers = c.signers();
     let private = Loaded::load_some(&mut Private::new(c, repo), &owner, repo, &signers, seen, false).meta;
     let public = Loaded::load_some(&mut Public::of(c, repo), &owner, repo, &signers, seen, false).meta;
-    let newest = newest_meta(private.into_iter().chain(public).collect());
+    // a record from before the repository was deleted, on a box that has
+    // not removed it yet, is not the repository
+    let gone = deleted_at(c, repo);
+    let newest = newest_meta(private.into_iter().chain(public).collect()).filter(|(_, m)| m.seq > gone);
     let public = newest.as_ref().is_some_and(|(_, m)| m.public);
     (newest, public)
 }
@@ -1457,6 +1461,7 @@ fn send(c: &mut dyn Storage, mut p: Pending, purge: &[u8]) {
 /// `seen` gives the newest record number this device has seen of a
 /// repository (device::Settings::seen)
 pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>) {
+    finish_deletes(c);
     let held: Vec<Pending> = [purges_dir(c), purges_dir(c).join("history")]
         .iter()
         .filter_map(|d| std::fs::read_dir(d).ok())
@@ -1731,7 +1736,8 @@ fn create_from(
         m.fork_of = Some(from);
         m.default_branch = branch;
     }
-    m.seq = 1;
+    // numbered past a deleted repository of the same name
+    m.seq = deleted_at(c, repo) + 1;
     m.time = now();
     if !m.clone().sign(signer.as_ref()).valid(&owner, repo, &c.signers()) {
         return Err("a description is at most 350 characters".into());
@@ -1744,22 +1750,161 @@ fn create_from(
     Ok(m)
 }
 
-// every file of a repository where it lives, gone (storage keeps its
-// history as for any file; boxes stop serving it)
-pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
-    if let Some(result) = c.delete_repository(repo) { return result; }
-    locate(c, repo).0.ok_or("no such repository")?;
-    // both places: a repository once public left its record on the boxes
-    for public in [true, false] {
-        let mut a = area(c, repo, public);
-        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions", "packages", "ci-secrets", "ci-settings"] {
-            for n in a.names(d) {
-                a.delete(&format!("{d}/{n}"))?;
+// A deleted repository's order, in storage so every device of the owner
+// has it: `git/.deleted/<repo key>/order` holds the number past its last
+// record, `done-<place>` names a box that removed it, and `gone` says every
+// box has. The order stays, so a copy a device or a box kept from before is
+// known as old. Not a repository's name.
+const DELETED: &str = "git/.deleted/";
+
+// 0 for a repository never deleted
+pub(crate) fn deleted_at(c: &dyn Storage, repo: &str) -> u64 {
+    let at = format!("{DELETED}{}/order", commonty_git_core::name::repo_key(repo));
+    c.get(&at).ok().and_then(|b| String::from_utf8(b).ok()?.parse().ok()).unwrap_or(0)
+}
+
+/// Every deleted repository not yet gone from every box, removed from the
+/// boxes that answer now; how many boxes still have not, by repository
+pub fn finish_deletes(c: &mut dyn Storage) -> BTreeMap<String, usize> {
+    let keys: BTreeSet<String> = c
+        .list()
+        .into_iter()
+        .filter_map(|l| l.path.strip_prefix(DELETED)?.strip_suffix("/order").map(str::to_string))
+        .collect();
+    let gone: BTreeSet<String> = c.list().into_iter().filter_map(|l| l.path.strip_prefix(DELETED)?.strip_suffix("/gone").map(str::to_string)).collect();
+    let mut waiting = BTreeMap::new();
+    for key in keys.difference(&gone).cloned() {
+        match finish_delete(c, &key) {
+            Ok(0) => {}
+            Ok(n) => {
+                waiting.insert(key, n);
+            }
+            Err(e) => eprintln!("git {key}: not removed from every box yet: {e}"),
+        }
+    }
+    waiting
+}
+
+fn finish_delete(c: &mut dyn Storage, key: &str) -> Result<usize, String> {
+    let seq = deleted_at(c, key);
+    let under = format!("{DELETED}{key}/");
+    let prefix = format!("git/pub/{key}/");
+    let mark = |place: u64| format!("{under}done-{place:016x}");
+    let boxes: Vec<(u64, String)> = c.boxes().iter().map(|b| (b.place, b.name.clone())).collect();
+    let done: BTreeSet<u64> = {
+        let listed: BTreeSet<String> = c.list().into_iter().map(|l| l.path).collect();
+        boxes.iter().map(|b| b.0).filter(|p| listed.contains(&mark(*p))).collect()
+    };
+    // made again under the same name since: what the boxes that removed the
+    // old one hold is the new one's, and stays
+    let again = locate(c, key).0.is_some();
+    let kept: BTreeSet<String> = done
+        .iter()
+        .filter(|_| again)
+        .filter_map(|p| c.store(*p)?.list(&prefix).ok())
+        .flatten()
+        .collect();
+    let mut left = 0;
+    for (place, name) in &boxes {
+        if done.contains(place) {
+            continue;
+        }
+        let Some(store) = c.store(*place).cloned() else {
+            left += 1;
+            continue;
+        };
+        match remove_from(c, store.as_ref(), &prefix, seq, again, &kept) {
+            Ok(()) => c.put(&mark(*place), b"")?,
+            Err(e) => {
+                eprintln!("git {key}: {name} has not removed it yet ({e}): it does when it is back");
+                left += 1;
             }
         }
-        a.done()?;
+    }
+    if left == 0 {
+        forget_marks(c, key)?;
+        c.put(&format!("{under}gone"), b"")?;
+    }
+    if let Err(e) = c.sync() {
+        eprintln!("git {key}: not synced: {e}");
+    }
+    Ok(left)
+}
+
+// One box: its public files of the repository deleted, then the versions it
+// keeps of them purged, as going private purges them
+fn remove_from(c: &dyn Storage, store: &dyn PieceStore, prefix: &str, seq: u64, again: bool, kept: &BTreeSet<String>) -> Result<(), String> {
+    let e = |e: std::io::Error| e.to_string();
+    store.free().map_err(e)?;
+    let mut drops = Vec::new();
+    for name in store.list(prefix).map_err(e)? {
+        if kept.contains(&name) {
+            continue;
+        }
+        // made again: only the old one's versions are named to the purge
+        if again {
+            if let Some(rel) = name.strip_prefix(prefix).filter(|r| !r.starts_with("meta/")) {
+                drops.push((rel.to_string(), blake3::hash(&store.get(&name).map_err(e)?).to_hex().to_string()));
+            }
+        }
+        store.delete(&name).map_err(e)?;
+    }
+    let (owner, signer) = (c.owner(), c.device_key());
+    let purges: Vec<_> = if again {
+        drops.chunks(commonty_storage::purge::MOST_DROPS).map(|d| commonty_storage::purge::Purge::sign_history(owner, prefix, d.to_vec(), signer.as_ref())).collect()
+    } else {
+        vec![commonty_storage::purge::Purge::sign(owner, prefix, seq, signer.as_ref())]
+    };
+    for p in purges {
+        store.put(commonty_storage::purge::NAME, &p.encode()).map_err(e)?;
     }
     Ok(())
+}
+
+// which boxes removed it, and that all did: the order itself stays
+fn forget_marks(c: &mut dyn Storage, key: &str) -> Result<(), String> {
+    let under = format!("{DELETED}{key}/");
+    let marks: Vec<String> = c
+        .list()
+        .into_iter()
+        .map(|l| l.path)
+        .filter(|p| p.strip_prefix(&under).is_some_and(|n| n == "gone" || n.starts_with("done-")))
+        .collect();
+    marks.iter().try_for_each(|p| c.delete(p))
+}
+
+// every file of a repository where it lives, gone (storage keeps its
+// history as for any file; boxes stop serving it). The order is written
+// before anything is removed, and stays until every box has removed its
+// public copy; how many boxes have not yet
+pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<usize, String> {
+    if let Some(result) = c.delete_repository(repo) { return result.map(|()| 0); }
+    let (meta, public) = locate(c, repo);
+    let (_, mut m) = meta.ok_or("no such repository")?;
+    let key = commonty_git_core::name::repo_key(repo);
+    // a public one is ordered private first, as going private is, so no
+    // device copies it anywhere from here on
+    m.seq += 1;
+    if public {
+        m.public = false;
+        m.time = now();
+        m = Fresh::sync(c, m.seq - 1).record(c, m)?;
+    }
+    // what an earlier delete of this name noted
+    forget_marks(c, &key)?;
+    c.put(&format!("{DELETED}{key}/order"), m.seq.to_string().as_bytes())?;
+    // the encrypted files, then the public copy from every box
+    let mut a = area(c, repo, false);
+    for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions", "packages", "ci-secrets", "ci-settings"] {
+        for n in a.names(d) {
+            a.delete(&format!("{d}/{n}"))?;
+        }
+    }
+    a.done()?;
+    drop(a);
+    // a purge of its public copy still written down is this one now
+    let _ = std::fs::remove_file(purges_dir(c).join(&key));
+    finish_delete(c, &key)
 }
 
 // A repository under a new name: its records are signed again for that
@@ -1843,7 +1988,7 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         out.push((format!("tips/{}", hex(&id)), b));
     }
     m.repo = to.to_string();
-    m.seq += 1;
+    m.seq = m.seq.max(deleted_at(c, to)) + 1;
     m.time = now();
     // the new name's record ordered before anything is written under it
     let m = fresh.record(c, m)?;

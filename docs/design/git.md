@@ -106,6 +106,24 @@ leave the boxes once the encrypted copy is safe.
   every box took it; dropped only once the repository is confirmed private
   (its whole copy is purged then), never for want of a record.
 
+### Deleting
+
+- The order is written in storage, so every device of the owner has it,
+  before anything is removed: `git/.deleted/<repo>/order`, a number past the
+  repository's last record. A public repository's record is first ordered
+  private with the users service, as going private orders it, so no device
+  writes it in the clear from then on.
+- Each box's public files of it are deleted and the versions it keeps purged.
+  `done-<box>` notes a box that did. Until every box has, each git request and
+  each look at a repository tries the rest, from any of the owner's devices,
+  and the app says how many have not answered.
+- The order stays. A record numbered below it, on a box or in a device's own
+  copy, is not the repository, and a device drops such a copy. A repository
+  made again under the name is numbered past it; a box that answers late then
+  loses only what the boxes already done do not hold.
+- A private repository leaves the list and can no longer be opened; its
+  earlier versions stay on the boxes, encrypted.
+
 ### Writing in the clear
 
 Redesigned 2026-12-08 (David): a public push needed every box the device
