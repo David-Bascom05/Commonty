@@ -1088,12 +1088,16 @@ impl Client {
         Ok(n)
     }
 
-    // boxes another device added, reachable as directories here
+    // boxes reachable as directories here, one another device added too. One
+    // that does not open is tried again at every sync
     fn attach_known_boxes(&mut self) {
         for b in self.cat.boxes.clone() {
+            let at = Path::new(&b.path);
             if !self.stores.contains_key(&b.place) && !b.path.starts_with("mem:") {
-                if let Ok(s) = DirStore::open(Path::new(&b.path)) {
-                    self.stores.insert(b.place, Arc::new(s));
+                match DirStore::open(at) {
+                    Ok(s) => drop(self.stores.insert(b.place, Arc::new(s))),
+                    Err(e) if at.is_absolute() => eprintln!("storage: the box in {} does not open, tried again at the next sync: {e}", b.path),
+                    Err(_) => {}
                 }
             }
         }
@@ -1298,11 +1302,7 @@ impl Client {
             c.log_len = read.whole as u64;
             c.saved = Some(quiet_hash(&c.cat));
         }
-        for b in c.cat.boxes.clone() {
-            if let Ok(s) = DirStore::open(Path::new(&b.path)) {
-                c.stores.insert(b.place, Arc::new(s));
-            }
-        }
+        c.attach_known_boxes();
         // a bundle whose file is longer than its record is closed at the
         // length on record, and the file left as it is
         for b in c.cat.bundles.values_mut().filter(|b| b.state == BundleState::Open) {
@@ -2778,9 +2778,10 @@ impl Client {
     /// which signals the other devices (during a long upload too: what is not
     /// up yet reads as on its way there, arrival.rs). `count`:
     /// `Writes::now` when the send began. True when a place has it and what
-    /// was written by then is sent; false to try again
+    /// was written by then is sent; false to try again, and while a sync has
+    /// to take in the boxes' state first
     pub fn send_catalog(&mut self, count: u64) -> Result<bool, Error> {
-        if self.copy || self.reading_only {
+        if self.copy || self.reading_only || self.take_in_first {
             return Ok(false);
         }
         if self.unsaved {
@@ -5639,6 +5640,7 @@ impl Client {
         if self.unsaved {
             self.save()?;
         }
+        self.attach_known_boxes();
         self.refresh_account()?;
         // the owner's home pins, from another of their devices
         self.adopt_home_pins();
