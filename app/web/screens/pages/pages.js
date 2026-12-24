@@ -13,36 +13,10 @@ import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
+import { KINDS, found, shortcut } from "./kinds.js";
 import { moved, turns } from "./take.js";
 
 const ask = (action) => invoke("pages", { action });
-
-// the block kinds the slash menu offers, and the Markdown shortcut typed for each
-export const KINDS = [
-  { type: "text", label: "Text", hint: "" },
-  { type: "h1", label: "Heading 1", hint: "# " },
-  { type: "h2", label: "Heading 2", hint: "## " },
-  { type: "h3", label: "Heading 3", hint: "### " },
-  { type: "bullet", label: "Bulleted list", hint: "- " },
-  { type: "number", label: "Numbered list", hint: "1. " },
-  { type: "todo", label: "To-do", hint: "[] " },
-  { type: "quote", label: "Quote", hint: "> " },
-  { type: "code", label: "Code", hint: "```" },
-  { type: "divider", label: "Divider", hint: "---" },
-  { type: "file", label: "File from Files", hint: "" },
-  { type: "photo", label: "Photo from Photos", hint: "" },
-];
-
-// "## title" typed at the start of a block: its kind and what is left
-export function shortcut(text) {
-  for (const k of KINDS) {
-    if (!k.hint || k.type === "divider") continue;
-    if (text.startsWith(k.hint) && (k.type !== "code" || text === k.hint)) return { type: k.type, rest: text.slice(k.hint.length) };
-  }
-  if (/^\d+\. /.test(text)) return { type: "number", rest: text.replace(/^\d+\. /, "") };
-  if (text === "---") return { type: "divider", rest: "" };
-  return null;
-}
 
 // edits go one command per animation frame, for the page they were made on
 let shown = null;
@@ -986,7 +960,7 @@ let menuAt = 0;
 let menuState = null;
 function closeSlash() { menu?.remove(); menu = null; menuState = null; }
 function slash(text, b, mirror, query) {
-  const hits = KINDS.filter((k) => k.label.toLowerCase().includes(query.toLowerCase()));
+  const hits = found(query);
   if (!hits.length) { closeSlash(); return; }
   menuAt = Math.min(menuAt, hits.length - 1);
   menuState = { hits, b, mirror };
