@@ -196,6 +196,9 @@ fn run(cli: Cli) -> Result<(), Error> {
             if commonty_storage_net::resource::network().frames.available_permits() == 0 {
                 eprintln!("ALERT: {}", commonty_storage::retention_rpc::MEMORY_FLOOR_MESSAGE);
             }
+            if cfg.relay_counted {
+                commonty_storage_net::relay_budget::count_stand_ins();
+            }
             let (store, key) = open(&cfg)?;
             let owners = cfg.owner_keys()?;
             let peers: Vec<[u8; 32]> = cfg
@@ -235,7 +238,7 @@ fn run(cli: Cli) -> Result<(), Error> {
             });
             listed.set_peers(peers.clone());
             // one daemon: its disks share peer observations and one repair allowance
-            let peer_cache = Arc::new(commonty_storage_net::resource::PeerCache::default());
+            let peer_cache = Arc::new(commonty_storage_net::resource::PeerCache::kept_in(cfg.state()));
             let throttle = Arc::new(commonty_storage::repair::Throttle::new(cfg.repair_rate));
             for (d, store) in stores {
                 let Some(store) = store else {

@@ -3,6 +3,7 @@ crate: #[derive(Debug)] pub enum Error
 crate: #[derive(Debug)] pub enum Error :: BadRatio
 crate: #[derive(Debug)] pub enum Error :: BadRecoveryKey
 crate: #[derive(Debug)] pub enum Error :: BoxesAway { asked: usize }
+crate: #[derive(Debug)] pub enum Error :: BoxesRefused { asked: usize }
 crate: #[derive(Debug)] pub enum Error :: Corrupt(&'static str)
 crate: #[derive(Debug)] pub enum Error :: Crypto
 crate: #[derive(Debug)] pub enum Error :: Io(std::io::Error)
@@ -41,6 +42,7 @@ crate: pub mod outbox
 crate: pub mod paged
 crate: pub mod paged_set
 crate: pub mod piece
+crate: pub mod pieces
 crate: pub mod pin_ledger
 crate: pub mod pipeline
 crate: pub mod protection
@@ -235,6 +237,7 @@ crate::boxes: impl Faults
 crate::boxes: impl Faults :: pub fn crash_after(&self, steps: u64)
 crate::boxes: impl Faults :: pub fn crashed(&self) -> bool
 crate::boxes: impl Faults :: pub fn disarm(&self)
+crate::boxes: impl Faults :: pub fn full_after(&self, steps: u64)
 crate::boxes: impl Faults :: pub fn step(&self) -> io::Result<()>
 crate::boxes: impl MemStore
 crate::boxes: impl MemStore :: pub fn new(capacity: u64) -> MemStore
@@ -271,6 +274,8 @@ crate::boxes: pub struct DirStore :: pub offline: AtomicBool
 crate::boxes: pub struct Scoped
 crate::boxes: pub trait PieceStore: Send + Sync
 crate::boxes: pub trait PieceStore: Send + Sync :: fn admit_recovery_certificate(&self, _name: &str, _bytes: &[u8]) -> io::Result<()>
+crate::boxes: pub trait PieceStore: Send + Sync :: fn ask_again(&self)
+crate::boxes: pub trait PieceStore: Send + Sync :: fn ask_again_hourly(&self)
 crate::boxes: pub trait PieceStore: Send + Sync :: fn authority_key(&self) -> io::Result<[u8; 32]>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn authorize_shared(&self, _namespace: &str, _commit: [u8; 32], _authorization: &[u8]) -> io::Result<()>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn capacity_grant(&self, _namespace: &str) -> io::Result<u64>
@@ -317,17 +322,17 @@ crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pu
 crate::catalog: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum BundleState :: Stored
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub boxes: Vec<BoxRec>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub bundles: BTreeMap<Hash, BundleRec>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub chunks: HashMap<Hash, ChunkLoc>
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub bundles: Map<Hash, BundleRec, Arc<BundleRec>>
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub chunks: Map<Hash, ChunkLoc>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub condemned: BTreeMap<Hash, BTreeSet<u64>>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub device: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub device_keys: BTreeMap<u64, DeviceKey>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub device_name: String
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub devices: BTreeMap<u64, String>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub gone: BTreeSet<Hash>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub index: Index
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub gone: Map<Hash, ()>
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub index: Files
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub keep: Vec<Setting<Policy>>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub manifests: HashMap<Hash, Vec<ChunkRef>>
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub manifests: Map<Hash, Arc<[ChunkRef]>>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub pins: BTreeMap<Hash, u64>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub ratios: Vec<Setting<(u64, u64)>>
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub repair_rate: u64
@@ -336,7 +341,7 @@ crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub seen:
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub seq: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub snapshot: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub strays: Vec<Stray>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Shared(std::sync::Arc<Catalog>)
+crate::catalog: #[derive(Clone, Debug, Default)] pub struct Shared(Arc<Catalog>)
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry :: Bundle(Box<BundleRec>)
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry :: Chunk(Hash, ChunkLoc)
@@ -373,12 +378,15 @@ crate::catalog: impl Catalog
 crate::catalog: impl Catalog :: pub fn absorb(&mut self, other: &Catalog)
 crate::catalog: impl Catalog :: pub fn apply(&mut self, e: Entry)
 crate::catalog: impl Catalog :: pub fn check_encoded_budget(&self, limit:usize) -> Result<(), Error>
+crate::catalog: impl Catalog :: pub fn close_open(&mut self) -> bool
 crate::catalog: impl Catalog :: pub fn decode(bytes: &[u8]) -> Result<Catalog, Error>
 crate::catalog: impl Catalog :: pub fn encode(&self, shared: bool) -> Vec<u8>
 crate::catalog: impl Catalog :: pub fn encode_bounded(&self, shared:bool, limit:usize) -> Result<Vec<u8>, Error>
+crate::catalog: impl Catalog :: pub fn encode_notes(&self) -> Vec<u8>
 crate::catalog: impl Catalog :: pub fn next_id(&mut self) -> VersionId
 crate::catalog: impl Catalog :: pub fn quiet_digest(&self, shared:bool) -> [u8;32]
 crate::catalog: impl Catalog :: pub fn rules(&self) -> Vec<Rule>
+crate::catalog: impl Catalog :: pub fn take_notes(&mut self, bytes: &[u8])
 crate::catalog: impl From<Catalog> for Shared
 crate::catalog: impl Shared
 crate::catalog: impl Shared :: pub fn is_shared(&self) -> bool
@@ -562,6 +570,7 @@ crate::client: impl Client :: pub fn kept_missing(&self) -> Vec<String>
 crate::client: impl Client :: pub fn keyed_file(&self, name: &str) -> Result<crate::shared::SharedFile, Error>
 crate::client: impl Client :: pub fn know_box(&mut self, place: u64, spec: &str, name: &str) -> Result<bool, Error>
 crate::client: impl Client :: pub fn knows_boxes(&self) -> bool
+crate::client: impl Client :: pub fn left_out(&self) -> Option<String>
 crate::client: impl Client :: pub fn list(&self) -> Vec<Listed>
 crate::client: impl Client :: pub fn located(&self) -> HashMap<u64, (String, String)>
 crate::client: impl Client :: pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error>
@@ -597,6 +606,7 @@ crate::client: impl Client :: pub fn refresh_account(&mut self) -> Result<(), Er
 crate::client: impl Client :: pub fn refresh_stripes(&mut self)
 crate::client: impl Client :: pub fn renew_with_root(&mut self, root: &Keys) -> Result<(), Error>
 crate::client: impl Client :: pub fn repair(&mut self, assume_lost: bool) -> Result<repair::Report, Error>
+crate::client: impl Client :: pub fn replaced(&self) -> bool
 crate::client: impl Client :: pub fn resign_records(&mut self) -> usize
 crate::client: impl Client :: pub fn resolve(&self, name: &str) -> Result<&Version, Error>
 crate::client: impl Client :: pub fn restore(&mut self, path: &str, version: VersionId) -> Result<VersionId, Error>
@@ -632,8 +642,10 @@ crate::client: impl Client :: pub fn take_back(&mut self, root: &Keys, plan: &Ta
 crate::client: impl Client :: pub fn take_inbox(&mut self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn take_where(&mut self, seen: Vec<locate::Seen>, named: Vec<locate::Named>) -> Result<(), Error>
 crate::client: impl Client :: pub fn thin_history(&mut self) -> Result<usize, Error>
+crate::client: impl Client :: pub fn turn(&self) -> Turn
 crate::client: impl Client :: pub fn unpin(&mut self, ids: &[Hash])
 crate::client: impl Client :: pub fn unsent(&self) -> bool
+crate::client: impl Client :: pub fn upload_failed(&mut self, p: &upload::Prepared, why: &Error) -> Result<(), Error>
 crate::client: impl Client :: pub fn versions_of(&self, path: &str) -> Vec<Version>
 crate::client: impl Client :: pub fn wanted_ratios(&self) -> HashMap<Hash, (u64, u64)>
 crate::client: impl Client :: pub fn writes(&self) -> Arc<crate::writes::Writes>
@@ -673,6 +685,7 @@ crate::client: pub struct Client
 crate::client: pub struct Client :: pub account_service: Option<Arc<dyn AccountService>>
 crate::client: pub struct Client :: pub arbiter: Arc<dyn repair::Arbiter>
 crate::client: pub struct Client :: pub cat: crate::catalog::Shared
+crate::client: pub struct Client :: pub changed_in: BTreeSet<String>
 crate::client: pub struct Client :: pub clock: Option<u64>
 crate::client: pub struct Client :: pub drained: BTreeMap<u64, u64>
 crate::client: pub struct Client :: pub faults: Option<Arc<Faults>>
@@ -684,6 +697,7 @@ crate::client: pub struct Client :: pub ranker: Arc<dyn Ranker>
 crate::client: pub struct Client :: pub revoked: Option<Arc<std::sync::atomic::AtomicBool>>
 crate::client: pub struct Client :: pub root_anchor: Option<Key>
 crate::client: pub struct Client :: pub stripped: bool
+crate::client: pub struct Client :: pub take_in_first: bool
 crate::client: pub struct Client :: pub throttle: Arc<repair::Throttle>
 crate::client: pub struct Client :: pub upload_elsewhere: bool
 crate::client: pub struct Client :: pub worker_key: Option<[u8; 32]>
@@ -837,6 +851,13 @@ crate::client::upload: impl Upload :: pub fn bundle(&self) -> Hash
 crate::client::upload: impl Upload :: pub fn prepare(self) -> Result<Prepared, Error>
 crate::client::upload: pub struct Prepared
 crate::client::upload: pub struct Upload
+crate::client::whole: impl Client
+crate::client::whole: impl Client :: pub fn opens(&self, rec: &BundleRec) -> Opens
+crate::client::whole: impl Client :: pub fn reads_here(&self, bundle: &Hash) -> bool
+crate::client::whole: impl Client :: pub fn set_apart(&mut self, bundle: &Hash) -> Result<bool, Error>
+crate::client::whole: impl Opens
+crate::client::whole: impl Opens :: pub fn all(&self, bytes: &[u8]) -> bool
+crate::client::whole: pub struct Opens
 crate::codec: #[derive(Default)] pub struct Writer
 crate::codec: #[derive(Default)] pub struct Writer :: pub buf: Vec<u8>
 crate::codec: impl Writer
@@ -912,10 +933,15 @@ crate::erasure: pub fn join(data: &[Vec<u8>], k: usize, bundle_len: usize) -> Ve
 crate::erasure: pub fn restore(pieces: &[Option<Vec<u8>>], k: usize, m: usize, len: usize) -> Result<Vec<Vec<u8>>, Error>
 crate::erasure: pub fn restore_data(pieces: &[Option<Vec<u8>>], k: usize, m: usize, len: usize) -> Result<Vec<Vec<u8>>, Error>
 crate::erasure: pub fn split(bundle: &[u8], k: usize, m: usize) -> Result<(usize, Vec<Vec<u8>>), Error>
+crate::folder: #[derive(Clone, Default)] pub struct Turn
+crate::folder: impl Deref for Dir
+crate::folder: impl Dir
 crate::folder: impl Drop for Folder
+crate::folder: impl Turn
+crate::folder: impl Turn :: pub fn take(&self) -> io::Result<MutexGuard<'_, u64>>
 crate::folder: pub fn hold(dir: &Path) -> Result<Folder, Error>
 crate::folder: pub fn holder(dir: &Path) -> Option<u32>
-crate::folder: pub struct Folder(PathBuf)
+crate::folder: pub struct Folder(PathBuf, Turn)
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health :: pub at: u64
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health :: pub current_bytes: u64
@@ -1002,6 +1028,8 @@ crate::keys: impl GenKeys :: pub fn from_bytes(b: &[u8]) -> Result<GenKeys, Erro
 crate::keys: impl GenKeys :: pub fn from_secret(naming: Key, secret: &Key) -> GenKeys
 crate::keys: impl GenKeys :: pub fn inbox_open(&self, sealed: &[u8]) -> Result<Vec<u8>, Error>
 crate::keys: impl GenKeys :: pub fn inbox_public(&self) -> Key
+crate::keys: impl GenKeys :: pub fn mail_public(&self) -> Key
+crate::keys: impl GenKeys :: pub fn mail_secret(&self) -> Key
 crate::keys: impl GenKeys :: pub fn to_bytes(&self) -> Vec<u8>
 crate::keys: impl GenKeys :: pub fn wrap(&self) -> Key
 crate::keys: impl KeySigner for FileDeviceKey
@@ -1120,6 +1148,7 @@ crate::mine: pub fn check_box(name: &str) -> Result<(), Error>
 crate::mine: pub fn check_name(name: &str) -> Result<(), Error>
 crate::mine: pub fn contributed(c: &Client, boxes: &[MyBox]) -> u64
 crate::mine: pub fn known_hash(sealed: &[u8]) -> Key
+crate::mine: pub fn leaving(c: &Client, slots: &dyn Slots) -> Result<Vec<MyBox>, String>
 crate::mine: pub fn list_boxes(c: &Client, slots: &dyn Slots) -> Result<Vec<MyBox>, String>
 crate::mine: pub fn my_boxes(c: &mut Client, slots: &dyn Slots) -> Result<(Vec<MyBox>, Drain), String>
 crate::mine: pub fn newest(all: Vec<Opened>) -> (Vec<Opened>, Vec<Opened>)
@@ -1263,6 +1292,64 @@ crate::piece: pub fn merkle_root(leaves: &[Hash]) -> Hash
 crate::piece: pub fn parse_header(bytes: &[u8], fingerprint: &Hash) -> Result<Header, Error>
 crate::piece: pub fn root_of(data: &[u8]) -> Hash
 crate::piece: pub fn verify<'a>(file: &'a[u8], fingerprint: &Hash) -> Result<(Header, &'a[u8]), Error>
+crate::pieces: #[derive(Clone, Debug)] pub struct Plain<V>(V)
+crate::pieces: #[derive(Clone, Debug, Default)] pub struct Versions
+crate::pieces: #[derive(Clone, Debug, Default, PartialEq)] pub struct Files
+crate::pieces: #[derive(Clone, Debug, Default, PartialEq)] pub struct Files :: pub forgotten: Arc<Vec<VersionId>>
+crate::pieces: #[derive(Clone, Debug, Default, PartialEq)] pub struct Files :: pub versions: Versions
+crate::pieces: impl Files
+crate::pieces: impl Files :: pub fn forget(&mut self, ids: &[VersionId])
+crate::pieces: impl Files :: pub fn listing(&self, without: &BTreeSet<VersionId>) -> Vec<(&Version, bool)>
+crate::pieces: impl Files :: pub fn merge(&mut self, other: &Files)
+crate::pieces: impl FromIterator<Version> for Versions
+crate::pieces: impl Key for Hash
+crate::pieces: impl Key for VersionId
+crate::pieces: impl PartialEq for Versions
+crate::pieces: impl Versions
+crate::pieces: impl Versions :: pub fn insert(&mut self, v: Version) -> bool
+crate::pieces: impl Versions :: pub fn is_empty(&self) -> bool
+crate::pieces: impl Versions :: pub fn is_replaced(&self, id: &VersionId) -> bool
+crate::pieces: impl Versions :: pub fn iter(&self) -> AllVersions<'_>
+crate::pieces: impl Versions :: pub fn len(&self) -> usize
+crate::pieces: impl Versions :: pub fn of_path(&self, path: &[u8]) -> Vec<&Version>
+crate::pieces: impl Versions :: pub fn retain(&mut self, mut keep: impl FnMut(&Version) -> bool)
+crate::pieces: impl<'a, K, V: 'a, H: Hold<V>> Iterator for Iter<'a, K, V, H>
+crate::pieces: impl<'a, K: Key, V, H: Hold<V>> IntoIterator for &'a Map<K, V, H>
+crate::pieces: impl<'a> IntoIterator for &'a Versions
+crate::pieces: impl<K, H> Clone for Node<K, H>
+crate::pieces: impl<K, V, H> Clone for Map<K, V, H>
+crate::pieces: impl<K, V, H> Default for Map<K, V, H>
+crate::pieces: impl<K: Key + std::fmt::Debug, V: std::fmt::Debug, H: Hold<V>> std::fmt::Debug for Map<K, V, H>
+crate::pieces: impl<K: Key, H: Clone> Node<K, H>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Extend<(K, V)> for Map<K, V, H>
+crate::pieces: impl<K: Key, V, H: Hold<V>> FromIterator<(K, V)> for Map<K, V, H>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn change(&mut self, which: impl Fn(&V) -> bool, mut change: impl FnMut(&mut V)) -> usize
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn clear(&mut self)
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn contains_key(&self, k: &K) -> bool
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn get(&self, k: &K) -> Option<&V>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn get_mut(&mut self, k: &K) -> Option<&mut V>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn insert(&mut self, k: K, v: V) -> Option<V>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn is_empty(&self) -> bool
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn iter(&self) -> Iter<'_, K, V, H>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn keys(&self) -> impl Iterator<Item = &K>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn len(&self) -> usize
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn remove(&mut self, k: &K) -> Option<V>
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn retain(&mut self, mut keep: impl FnMut(&K, &V) -> bool)
+crate::pieces: impl<K: Key, V, H: Hold<V>> Map<K, V, H> :: pub fn values(&self) -> impl Iterator<Item = &V>
+crate::pieces: impl<K: Key, V, H: Hold<V>> std::ops::Index<&K> for Map<K, V, H>
+crate::pieces: impl<K: Key, V: PartialEq, H: Hold<V>> PartialEq for Map<K, V, H>
+crate::pieces: impl<V: Clone> Hold<V> for Arc<V>
+crate::pieces: impl<V: Clone> Hold<V> for Plain<V>
+crate::pieces: pub struct Iter<'a, K, V, H>
+crate::pieces: pub struct Map<K, V, H = Plain<V>>
+crate::pieces: pub trait Hold<V>: Clone
+crate::pieces: pub trait Hold<V>: Clone :: fn held(&self) -> &V
+crate::pieces: pub trait Hold<V>: Clone :: fn held_mut(&mut self) -> &mut V
+crate::pieces: pub trait Hold<V>: Clone :: fn hold(v: V) -> Self
+crate::pieces: pub trait Hold<V>: Clone :: fn unheld(self) -> V
+crate::pieces: pub trait Key: Copy + Ord
+crate::pieces: pub trait Key: Copy + Ord :: fn digit(&self, at: usize) -> usize
 crate::pin_ledger: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)] pub struct Dep(pub String, pub[u8; 32])
 crate::pin_ledger: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ledger
 crate::pin_ledger: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ledger :: pub dependencies: Tree<Dep>
@@ -1716,12 +1803,15 @@ crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Lease :: pub root: Hash
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub bad_pieces: usize
+crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub behind: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub lease_refused: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub missing_pieces: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub no_room: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub not_asked: usize
+crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub put_off: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub rebuilt: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub records_sent: usize
+crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub relay_only: Vec<String>
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub removed: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub retained: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub scrub_pending: bool
@@ -1730,10 +1820,21 @@ crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub stuck: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub throttled: usize
 crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report :: pub waiting: usize
+crate::repair: #[derive(Default)] pub struct Again
+crate::repair: #[derive(Default)] pub struct Again :: pub at: Option<(Hash, String)>
+crate::repair: #[derive(Default)] pub struct Missing
+crate::repair: #[derive(Default)] pub struct Missing :: pub mine: Vec<Due>
+crate::repair: #[derive(Default)] pub struct Missing :: pub next: Option<String>
+crate::repair: #[derive(Default)] pub struct Missing :: pub pieces: usize
+crate::repair: #[derive(Default, serde::Serialize, serde::Deserialize)] pub struct Kept
+crate::repair: #[derive(Default, serde::Serialize, serde::Deserialize)] pub struct Kept :: pub at: u64
+crate::repair: impl Again
+crate::repair: impl Again :: pub fn round(&mut self, owners: &[Hash], now: u64, mut each: impl FnMut(&Hash, &mut Again) -> bool)
 crate::repair: impl Arbiter for LocalArbiter
 crate::repair: impl Arbiter for NoArbiter
 crate::repair: impl Default for Quiet
 crate::repair: impl Fleet
+crate::repair: impl Frames for Unmetered
 crate::repair: impl FullCheck
 crate::repair: impl FullCheck :: pub const ALWAYS: FullCheck
 crate::repair: impl FullCheck :: pub fn due(&self, bundle: &Hash, piece: u32, now: u64) -> bool
@@ -1746,6 +1847,7 @@ crate::repair: impl LocalArbiter :: pub fn new() -> Result<LocalArbiter, Error>
 crate::repair: impl Quiet
 crate::repair: impl Quiet :: pub fn open(dir: &std::path::Path, name: &str, scale: u64) -> Quiet
 crate::repair: impl Quiet :: pub fn save(&self, now: u64) -> std::io::Result<()>
+crate::repair: impl Quiet :: pub fn was_off(&self, secs: u64)
 crate::repair: impl Receipt
 crate::repair: impl Receipt :: pub fn decode(bytes: &[u8]) -> Result<Receipt, Error>
 crate::repair: impl Receipt :: pub fn encode(&self) -> Vec<u8>
@@ -1758,31 +1860,47 @@ crate::repair: impl Report :: pub fn add(&mut self, o: &Report)
 crate::repair: impl Report :: pub fn changed(&self) -> bool
 crate::repair: impl Silences
 crate::repair: impl Silences :: pub fn begin(&mut self)
+crate::repair: impl Silences :: pub fn keep(&self, now: u64) -> Kept
+crate::repair: impl Silences :: pub fn kept(k: &Kept, now: u64) -> Silences
 crate::repair: impl Silences :: pub fn new(started: u64) -> Silences
 crate::repair: impl Silences :: pub fn note(&mut self, place: u64, asked: Asked, now: u64)
 crate::repair: impl Silences :: pub fn of(&self, place: u64, now: u64) -> u64
+crate::repair: impl Silences :: pub fn places(&self) -> impl Iterator<Item = u64> + '_
 crate::repair: impl Throttle
 crate::repair: impl Throttle :: pub fn abandon(&self, rebuild: &Lease)
 crate::repair: impl Throttle :: pub fn forget_unasked(&self, now: u64)
 crate::repair: impl Throttle :: pub fn new(rate: u64) -> Throttle
 crate::repair: impl Throttle :: pub fn take(&self, rebuild: &Lease, bytes: u64, now: u64) -> bool
 crate::repair: impl Throttle :: pub fn waiting(&self) -> usize
+crate::repair: pub const EMPTIED: &str
 crate::repair: pub const LEASE_FOR: u64
+crate::repair: pub const NOTES: &str
+crate::repair: pub const READ: &str
 crate::repair: pub const SPOT_EVERY: u32
 crate::repair: pub const STALE_AFTER: u64
 crate::repair: pub const WEEK: u64
+crate::repair: pub fn deliver(fleet: &Fleet, owner: &Signers, silence: &dyn Fn(u64) -> u64, gone: &dyn Fn(u64) -> bool, frames: &dyn Frames, again: &mut Again, now: u64, over: &dyn Fn() -> bool) -> Report
+crate::repair: pub fn emptied(old: &Stripe, new: &Stripe) -> BTreeSet<u64>
+crate::repair: pub fn emptied_name(place: u64) -> String
 crate::repair: pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec<u8>>
+crate::repair: pub fn missing(mine: &dyn PieceStore, me: u64, owner: &Signers, silence: &dyn Fn(u64) -> u64, after: &str, limit: usize) -> std::io::Result<Missing>
 crate::repair: pub fn parse_receipt_name(name: &str) -> Option<(Hash, u32, u32, u64)>
 crate::repair: pub fn piece_id(fingerprint: &Hash) -> Hash
 crate::repair: pub fn receipt_name(bundle: &Hash, k: u32, m: u32, piece: u64) -> String
 crate::repair: pub fn run_box(fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64, h: &Helpers) -> Report
 crate::repair: pub fn run_box_batch(fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64, h: &Helpers, after: &str, limit: usize, read_budget: u64) -> std::io::Result<(Report, String, bool, u64, usize)>
+crate::repair: pub fn run_box_names(fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64, h: &Helpers, names: &[String]) -> (Report, usize)
 crate::repair: pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool
+crate::repair: pub struct Due
+crate::repair: pub struct Due :: pub frames: u32
+crate::repair: pub struct Due :: pub name: String
+crate::repair: pub struct Due :: pub spare: u64
 crate::repair: pub struct Fleet
 crate::repair: pub struct Fleet :: pub places: Vec<Place>
 crate::repair: pub struct Fleet :: pub stores: Vec<Option<Arc<dyn PieceStore>>>
 crate::repair: pub struct Helpers<'a>
 crate::repair: pub struct Helpers<'a> :: pub arbiter: &'a dyn Arbiter
+crate::repair: pub struct Helpers<'a> :: pub frames: &'a dyn Frames
 crate::repair: pub struct Helpers<'a> :: pub full: FullCheck
 crate::repair: pub struct Helpers<'a> :: pub now: u64
 crate::repair: pub struct Helpers<'a> :: pub quiet: &'a Quiet
@@ -1795,10 +1913,18 @@ crate::repair: pub struct Silences
 crate::repair: pub struct Throttle
 crate::repair: pub struct Throttle :: pub burst: u64
 crate::repair: pub struct Throttle :: pub rate: u64
+crate::repair: pub struct Unmetered
 crate::repair: pub trait Arbiter: Send + Sync
 crate::repair: pub trait Arbiter: Send + Sync :: fn claim(&self, lease: &Lease, by: u64, target: u64, seen_gen: u64, now: u64) -> bool
 crate::repair: pub trait Arbiter: Send + Sync :: fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt>
 crate::repair: pub trait Arbiter: Send + Sync :: fn trusts(&self, r: &Receipt) -> bool
+crate::repair: pub trait Frames
+crate::repair: pub trait Frames :: fn look(&self)
+crate::repair: pub trait Frames :: fn looked(&self) -> bool
+crate::repair: pub trait Frames :: fn notes(&self) -> bool
+crate::repair: pub trait Frames :: fn owes_account(&self, _owner: &[u8; 32], _place: u64) -> bool
+crate::repair: pub trait Frames :: fn rebuild(&self, frames: u32) -> bool
+crate::repair: pub trait Frames :: fn said(&self, _place: u64, _holds: bool)
 crate::retention: #[cfg(all(target_os="linux", target_pointer_width="64"))] impl PinCursor
 crate::retention: #[cfg(not(all(target_os="linux", target_pointer_width="64")))] impl PinCursor
 crate::retention: #[derive(Clone)] pub struct PinEvidence
@@ -1980,6 +2106,7 @@ crate::round: impl std::fmt::Display for Away
 crate::round: impl std::fmt::Display for Over
 crate::round: pub fn is_away(e: &io::Error) -> bool
 crate::round: pub fn is_over(e: &io::Error) -> bool
+crate::round: pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub chunks: Vec<SharedChunk>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub signers: Signers
@@ -2139,6 +2266,7 @@ crate::stripe: impl Stripe :: pub fn encode(&self) -> Vec<u8>
 crate::stripe: impl Stripe :: pub fn n(&self) -> u32
 crate::stripe: impl Stripe :: pub fn sign(&mut self, by: &dyn KeySigner)
 crate::stripe: impl Stripe :: pub fn valid(&self, signers: &Signers) -> bool
+crate::stripe: pub const OTHER_PIECE: &str
 crate::stripe: pub fn hex(h: &[u8]) -> String
 crate::stripe: pub fn keep_name(bundle: &Hash, k: u32, m: u32) -> String
 crate::stripe: pub fn parse_stripe_name(name: &str) -> Option<(Hash, u32, u32)>
@@ -2198,7 +2326,7 @@ crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub 
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub done: u64
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub first: Option<Instant>
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub last: Option<Instant>
-crate::writes: #[derive(Default)] pub struct Writes
+crate::writes: #[derive(Debug, Default)] pub struct Writes
 crate::writes: impl Writes
 crate::writes: impl Writes :: pub fn now(&self) -> Written
 crate::writes: impl Writes :: pub fn wait(&self, count: u64, most: Duration) -> Written

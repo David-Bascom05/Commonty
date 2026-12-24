@@ -45,6 +45,8 @@ pub fn at_unlock(dir: &Path, c: &Client, epoch: u64) {
 pub fn renew(device: &Device, c: &Client) {
     if !used_here(&device.dir) { return; }
     let Some(epoch) = device.session() else { return };
+    // a client whose sitting ended plans nothing for this one
+    if c.replaced() { return; }
     let fresh = c.plans(PREFIXES);
     keep(device, epoch, fresh);
 }
@@ -88,7 +90,7 @@ pub fn changed(dir: &Path, name: &str) {
 /// Whether this device's copy of `name` may go: a storage file whose plan
 /// says it is Stored on the boxes, or a copy made from one (a video's
 /// opening bytes, a shared album's picture) that storage still holds.
-pub fn safe(dir: PathBuf) -> commonty_photos_store::cache::Safe {
+pub fn safe(dir: PathBuf) -> Arc<dyn Fn(&str) -> bool + Send + Sync> {
     Arc::new(move |name: &str| {
         if !STORED_FIRST.iter().any(|p| name.starts_with(p)) { return true; }
         get(&dir, name).is_some_and(|p| p.stored())

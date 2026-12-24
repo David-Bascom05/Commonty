@@ -182,6 +182,13 @@ independent expiry evidence.
   taken in waits outside the inbox (`inbox-held/`).
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
+- After an unlock a device takes in what the others' catalogs hold before it
+  uploads anything of its own: its folder may be older than they are.
+- A box keeps a sound piece it holds: other content under its name is refused,
+  whoever sends it (a piece that no longer matches its own header can be
+  replaced). The device then puts what it holds under a new bundle name, keeps
+  its copy until that is on the boxes, and deletes nothing. It does the same
+  when another device's record of an unsent bundle does not hold all of its own.
 - One program at a time works on a device's folder: whoever opens it to write
   holds the system's file lock in it, which goes with the process, and a
   command that finds it held says which program has it (`folder.rs`).
@@ -963,7 +970,12 @@ Existing history behavior (subject to the retention requirement above):
   copy that does not check out, or no room elsewhere (three boxes at 2+1,
   say) leaves the piece where it is; repair throws away a bad copy and
   rebuilds it as before, and the next sync tries again. What the member
-  uses does not change: the same pieces, elsewhere.
+  uses does not change: the same pieces, elsewhere. Nor is a copy deleted
+  whose going would leave two pieces of a stripe on one box alone: it moves
+  too. A box that does not answer is asked once in a pass and left out of it; it
+  hears of the new record from the others when it is back. The copy goes only
+  once boxes with enough pieces for the file hold that record. While a removed
+  box keeps pieces, the Hardware tab says to leave it on.
 - It stops storing that member's pieces only. Other members' pieces stay:
   only their owners decide where their copies go, and their devices are not
   told the box was removed, which would say whose it was. If the box then
@@ -1125,11 +1137,33 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   there twice. The older copy's box stays the kept one while its copy is
   whole; a rebuilt copy on a box with a lower number goes after the owner's
   next sync, one with a higher number stays as a double.
+  A box that only the Cloudflare relay reaches carries few pieces a day
+  (docs/internal/cloudflare-budget.md): what is lost comes before looking
+  after what is not, and the box says how many pieces it is behind and which
+  box only the relay reaches.
+  A box that answers without a piece it was to hold may have lost them all, as
+  one with a new disk has. The box that finds this asks at once for what else it
+  is to hold, of the stripes whose rebuild falls to the asker, and rebuilds what
+  is gone; the record of a rebuild tells the stripe's other holder, which does
+  the same. Four pieces found in a row end it, and another box's word does not
+  begin it again for a day. Behind the relay alone, 12 pieces are back within an
+  hour or so, and 36 mostly so, the rest when the next day's frames begin.
+  Only a box's own answer makes a piece lost: the word of another box costs a
+  few questions and nothing more (`service.rs`, `search`).
   A round in which this box may not ask, its relay budget spent, adds nothing
   to a box's silence. A box off the list, or a disk its box names no more, is
   silent from its last answer like any other.
 - A box that holds only doubles of a stripe counts as one that holds nothing:
   when no other has room, it takes the next lost piece, and its doubles stay.
+  After twice the wait any holder does the rebuild. If the room is on that
+  holder itself (no box gets a lease for its own disk), it counts its own
+  double as the piece and puts the lost one where the other copy is.
+- That can leave a box with two pieces, one of them also elsewhere. No copy is
+  let go for a box that holds another piece of the stripe, and two pieces that
+  are on one box alone are spread again once a box has room.
+- For 20 minutes after a box sent a rebuilt piece, no other piece of that
+  stripe is taken from another box, which picks again in its next round
+  (`server.rs`, `arrives`). That memory is gone when the box starts again.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
 - A round ends whatever the other boxes do. One that stops answering while it

@@ -93,12 +93,15 @@ alone() {
 }
 
 # The piece server's last repair round: stripes that cannot be rebuilt until
-# boxes return, and missing pieces with nowhere to go
+# boxes return, missing pieces with nowhere to go, and repair that is behind
+# because only the relay reaches a box
 storage() {
-  local line stuck room
+  local line stuck room behind
   line=$(journalctl -u commonty-storage.service -o cat --since -1h | grep '^repair: ' | tail -n1) || true
   stuck=$(sed -n 's/.* stuck \([0-9]*\).*/\1/p' <<<"$line")
   room=$(sed -n 's/.* no room \([0-9]*\).*/\1/p' <<<"$line")
+  # not while boxes that reach each other rebuild: that is soon done
+  behind=$(sed -n 's/.*, behind: \(.*only the relay.*\)/\1/p' <<<"$line")
   local wrong=
   # never well while it is the only copy: the open check is mailed again each day
   if alone; then
@@ -106,6 +109,7 @@ storage() {
   fi
   [ "${stuck:-0}" = 0 ] || wrong+="$stuck stripe(s) cannot be rebuilt until boxes return; "
   [ "${room:-0}" = 0 ] || wrong+="$room missing piece(s) have nowhere to go: too few boxes, homes or room; "
+  [ -z "$behind" ] || wrong+="$behind; "
   if [ -z "$wrong" ]; then check storage true; else check storage false "$wrong"; fi
 }
 
@@ -139,6 +143,35 @@ restart() {
     check restart false "restarted at $(date -u -d "@$at" '+%F %T') UTC without shutting down: a power cut, crash or hang"
   else
     check restart true
+  fi
+}
+
+# Whether a box with a battery runs on it: no mains or USB-C supply online. A
+# mouse's or a phone's battery (scope Device) is not the box's. Where the
+# kernel lists no supply at all, the battery says which way it goes. A box
+# without a battery is always well. POWER_SUPPLIES is for the test
+power() {
+  local at type battery='' percent='' discharging='' supplies='' online=''
+  for at in "${POWER_SUPPLIES:-/sys/class/power_supply}"/*; do
+    type=$(cat "$at/type" 2>/dev/null) || continue
+    [ "$(cat "$at/scope" 2>/dev/null)" != Device ] || continue
+    case $type in
+    Battery)
+      [ "$(cat "$at/present" 2>/dev/null)" != 0 ] || continue
+      battery=1
+      percent=$(cat "$at/capacity" 2>/dev/null) || percent=
+      [ "$(cat "$at/status" 2>/dev/null)" != Discharging ] || discharging=1
+      ;;
+    Mains | USB*)
+      supplies=1
+      [ "$(cat "$at/online" 2>/dev/null)" = 0 ] || online=1
+      ;;
+    esac
+  done
+  if [ -n "$battery" ] && [ -z "$online" ] && { [ -n "$supplies" ] || [ -n "$discharging" ]; }; then
+    check power false "running on battery${percent:+, $percent%}"
+  else
+    check power true
   fi
 }
 
@@ -187,6 +220,7 @@ checks() {
   if [ -z "$down" ]; then check shed true; else check shed false "$(shed "$down")"; fi
 
   restart
+  power
 
   local state=/var/lib/commonty/update/state.json rolled=
   if [ -s "$state" ]; then

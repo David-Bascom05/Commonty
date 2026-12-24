@@ -114,36 +114,11 @@ crate::cache: pub fn read_scopes(event: &Event, default_branch: &str) -> Vec<Str
 crate::cache: pub fn restore<'a>(entries: &'a[Entry], scopes: &[String], key: &str, restore_keys: &[String], version: &str) -> Option<&'a Entry>
 crate::cache: pub fn save(entries: &mut Vec<Entry>, entry: Entry) -> Result<(), String>
 crate::cache: pub fn write_scope(event: &Event) -> String
-crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Conclusion
-crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Conclusion :: Cancelled
-crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Conclusion :: Failure
-crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Conclusion :: Neutral
-crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Conclusion :: Skipped
-crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Conclusion :: Success
-crate::checks: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)] pub enum Conclusion :: TimedOut
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub authors_machine: bool
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub name: String
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub passed: bool
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Counted :: pub workflow: String
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment :: pub assigner: String
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment :: pub attempt: u64
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment :: pub commit: String
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment :: pub issued: u64
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment :: pub name: String
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment :: pub repository: String
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment :: pub run_id: u64
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment :: pub runner: String
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment :: pub sig: String
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Assignment :: pub workflow: String
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Check
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Check :: pub assignment: Assignment
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Check :: pub conclusion: Conclusion
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Check :: pub event: String
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Check :: pub finished: u64
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Check :: pub sig: String
-crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Check :: pub started: u64
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ownership
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ownership :: pub at: u64
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ownership :: pub author: String
@@ -151,19 +126,12 @@ crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ownership :: pub owned: bool
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ownership :: pub runner: String
 crate::checks: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Ownership :: pub signature: String
-crate::checks: impl Assignment
-crate::checks: impl Assignment :: pub fn sign(self, assigner: &SigningKey) -> Result<Assignment, String>
-crate::checks: impl Assignment :: pub fn sign_with(mut self, public: [u8; 32], sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Result<Assignment, String>
-crate::checks: impl Assignment :: pub fn valid(&self) -> bool
-crate::checks: impl Check
-crate::checks: impl Check :: pub fn sign(self, runner: &SigningKey) -> Result<Check, String>
-crate::checks: impl Check :: pub fn sign_with(mut self, public: [u8; 32], sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Result<Check, String>
-crate::checks: impl Check :: pub fn signatures_hold(&self) -> bool
 crate::checks: impl Ownership
 crate::checks: impl Ownership :: pub fn bytes(&self) -> Vec<u8>
 crate::checks: impl Ownership :: pub fn verify(&self, controller: &str, fleet: &str) -> bool
 crate::checks: pub fn for_commit(checks: &[Check], repository: &str, commit: &str, author: &str, assigners: &BTreeSet<String>, owners: &BTreeMap<String, (bool, u64)>, elsewhere: bool) -> Vec<Counted>
 crate::checks: pub fn owners(statements: &[Ownership], controller: &str, fleet: &str, author: &str) -> BTreeMap<String, (bool, u64)>
+crate::checks: pub use commonty_control_jobs::checks::
 crate::context: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Context
 crate::context: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Context :: pub activity: Option<String>
 crate::context: #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)] pub struct Context :: pub actor: String

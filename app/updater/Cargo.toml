@@ -27,3 +27,7 @@ tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-ic
 minisign = "0.7"
 base64 = "0.22"
 tempfile = "3"
+# the self-update test opens an older release's account
+commonty-accounts = { path = "../../core/accounts/client" }
+commonty-app-keystore = { path = "../keystore" }
+commonty-app-device = { path = "../device", features = ["testing"] }
