@@ -184,6 +184,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Accoun
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub added: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub id: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub leaving: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub up: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct ClosedView

@@ -425,19 +425,28 @@ fn mutation_lock(root: &Path) -> io::Result<File> {
     exclusive_file_lock(file)
 }
 
+// how long a lock is waited for where the system does not wait itself
+#[cfg(any(windows, test))]
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[cfg(any(windows, test))]
+fn wait_for_lock(file: &File, most: std::time::Duration) -> io::Result<()> {
+    let began = std::time::Instant::now();
+    while !crate::folder::try_lock(file)? {
+        if began.elapsed() >= most {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "another program has the lock"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(())
+}
+
 /// Lock a stable authority-owned inode until the returned file is dropped.
 pub fn exclusive_file_lock(file: File) -> io::Result<File> {
     #[cfg(unix)]
     rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).map_err(io::Error::from)?;
     #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        // SAFETY: the file owns this valid handle; locking one marker byte
-        // changes no file content. Closing the handle releases the lock.
-        if unsafe { windows_sys::Win32::Storage::FileSystem::LockFile(file.as_raw_handle(), 0, 0, 1, 0) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
+    wait_for_lock(&file, LOCK_WAIT)?;
     Ok(file)
 }
 
@@ -1680,5 +1689,20 @@ mod listed_names_tests {
         }
         assert!(store.list("pieces/").unwrap().is_empty());
         assert_eq!(blob_name(&Path::new("a").join("b").join("c")), "a/b/c");
+    }
+
+    #[test]
+    fn a_lock_is_waited_for_and_not_without_end() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(MARKER), b"x").unwrap();
+        let open = || OpenOptions::new().read(true).write(true).open(dir.path().join(MARKER)).unwrap();
+        let has = exclusive_file_lock(open()).unwrap();
+        assert_eq!(wait_for_lock(&open(), Duration::from_millis(50)).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let other = open();
+        let waits = std::thread::spawn(move || wait_for_lock(&other, LOCK_WAIT));
+        std::thread::sleep(Duration::from_millis(50));
+        drop(has);
+        waits.join().unwrap().unwrap();
     }
 }

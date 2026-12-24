@@ -599,6 +599,7 @@ crate::client: impl Client :: pub fn refresh_account(&mut self) -> Result<(), Er
 crate::client: impl Client :: pub fn refresh_stripes(&mut self)
 crate::client: impl Client :: pub fn renew_with_root(&mut self, root: &Keys) -> Result<(), Error>
 crate::client: impl Client :: pub fn repair(&mut self, assume_lost: bool) -> Result<repair::Report, Error>
+crate::client: impl Client :: pub fn replaced(&self) -> bool
 crate::client: impl Client :: pub fn resign_records(&mut self) -> usize
 crate::client: impl Client :: pub fn resolve(&self, name: &str) -> Result<&Version, Error>
 crate::client: impl Client :: pub fn restore(&mut self, path: &str, version: VersionId) -> Result<VersionId, Error>
@@ -634,6 +635,7 @@ crate::client: impl Client :: pub fn take_back(&mut self, root: &Keys, plan: &Ta
 crate::client: impl Client :: pub fn take_inbox(&mut self) -> Result<usize, Error>
 crate::client: impl Client :: pub fn take_where(&mut self, seen: Vec<locate::Seen>, named: Vec<locate::Named>) -> Result<(), Error>
 crate::client: impl Client :: pub fn thin_history(&mut self) -> Result<usize, Error>
+crate::client: impl Client :: pub fn turn(&self) -> Turn
 crate::client: impl Client :: pub fn unpin(&mut self, ids: &[Hash])
 crate::client: impl Client :: pub fn unsent(&self) -> bool
 crate::client: impl Client :: pub fn upload_failed(&mut self, p: &upload::Prepared, why: &Error) -> Result<(), Error>
@@ -924,10 +926,15 @@ crate::erasure: pub fn join(data: &[Vec<u8>], k: usize, bundle_len: usize) -> Ve
 crate::erasure: pub fn restore(pieces: &[Option<Vec<u8>>], k: usize, m: usize, len: usize) -> Result<Vec<Vec<u8>>, Error>
 crate::erasure: pub fn restore_data(pieces: &[Option<Vec<u8>>], k: usize, m: usize, len: usize) -> Result<Vec<Vec<u8>>, Error>
 crate::erasure: pub fn split(bundle: &[u8], k: usize, m: usize) -> Result<(usize, Vec<Vec<u8>>), Error>
+crate::folder: #[derive(Clone, Default)] pub struct Turn
+crate::folder: impl Deref for Dir
+crate::folder: impl Dir
 crate::folder: impl Drop for Folder
+crate::folder: impl Turn
+crate::folder: impl Turn :: pub fn take(&self) -> io::Result<MutexGuard<'_, u64>>
 crate::folder: pub fn hold(dir: &Path) -> Result<Folder, Error>
 crate::folder: pub fn holder(dir: &Path) -> Option<u32>
-crate::folder: pub struct Folder(PathBuf)
+crate::folder: pub struct Folder(PathBuf, Turn)
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health :: pub at: u64
 crate::health: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Health :: pub current_bytes: u64
@@ -1134,6 +1141,7 @@ crate::mine: pub fn check_box(name: &str) -> Result<(), Error>
 crate::mine: pub fn check_name(name: &str) -> Result<(), Error>
 crate::mine: pub fn contributed(c: &Client, boxes: &[MyBox]) -> u64
 crate::mine: pub fn known_hash(sealed: &[u8]) -> Key
+crate::mine: pub fn leaving(c: &Client, slots: &dyn Slots) -> Result<Vec<MyBox>, String>
 crate::mine: pub fn list_boxes(c: &Client, slots: &dyn Slots) -> Result<Vec<MyBox>, String>
 crate::mine: pub fn my_boxes(c: &mut Client, slots: &dyn Slots) -> Result<(Vec<MyBox>, Drain), String>
 crate::mine: pub fn newest(all: Vec<Opened>) -> (Vec<Opened>, Vec<Opened>)
@@ -2296,7 +2304,7 @@ crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub 
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub done: u64
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub first: Option<Instant>
 crate::writes: #[derive(Clone, Copy, Debug, Default)] pub struct Written :: pub last: Option<Instant>
-crate::writes: #[derive(Default)] pub struct Writes
+crate::writes: #[derive(Debug, Default)] pub struct Writes
 crate::writes: impl Writes
 crate::writes: impl Writes :: pub fn now(&self) -> Written
 crate::writes: impl Writes :: pub fn wait(&self, count: u64, most: Duration) -> Written

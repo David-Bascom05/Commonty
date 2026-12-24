@@ -1010,6 +1010,8 @@ impl Device {
         let live = self.dir.join(crate::device::STORAGE);
         let staged = self.dir.join(crate::device::AGAIN);
         let old = staged.join("old");
+        // a sync still at work on the old storage writes nothing into the new
+        drop(commonty_storage::folder::hold(&live).map_err(|e| e.to_string())?);
         std::fs::rename(&live, &old).map_err(|e| e.to_string())?;
         std::fs::rename(staged.join(crate::device::STORAGE), &live).map_err(|e| e.to_string())?;
         // saved while locked, and the apps' saves still waiting (saves.rs):

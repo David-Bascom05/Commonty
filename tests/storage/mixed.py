@@ -28,10 +28,36 @@ def until(what, check, timeout=300):
         if check():
             return
         time.sleep(3)
+    told()
     for n, m in named.items():
         print(n, m.execute("journalctl -u commonty-storage --no-pager | tail -25")[1])
     print(cloud.execute("journalctl -u storage-worker --no-pager | tail -40")[1])
     raise Exception(f"timed out: {what}")
+
+
+# what each box holds and last said, and its asks of each other box by the
+# relay: the last answer, and every ask in vain since with the time it is held
+# back for after it (core/storage/net/src/backoff.rs), in seconds from now
+def told():
+    for n, m in named.items():
+        held = m.execute(f"cd /data/storage/o/{owner} && find pieces -type f | sort")[1].split()
+        print(f"{n} ({'0.46' if n in older else 'new'}) holds {len(held)} pieces: {' '.join(held)}")
+        print(n, "last round:", m.execute("cat /var/lib/storage-key/last-round.json")[1])
+        print(n, "pieces unheard of:", m.execute("find / -xdev -name repair-quiet.json -exec cat {} +")[1])
+    asks = json.loads(cloud.execute("curl -sf http://127.0.0.1:8787/test/asks")[1] or "[]")
+    now = float(cloud.succeed("date +%s.%N"))
+    for n, b in boxes.items():
+        for other, o in boxes.items():
+            its = [a for a in asks if a["by"] == b["ip"] and a["to"] == o["key"]]
+            good = [a["at"] for a in its if a["status"] == 200]
+            vain = [a for a in its if not good or a["at"] > good[-1]]
+            if not vain:
+                continue
+            holds = [min(30 * 2**i, 1800) for i in range(len(vain))]
+            print(
+                f"{n} asked {other} by the relay: last answer {f'{good[-1] - now:.0f} s' if good else 'never'}; in vain since "
+                + ", ".join(f"{a['at'] - now:.0f} s ({a['status']}, held {h} to {min(h * 3 // 2, 1800)} s)" for a, h in zip(vain, holds, strict=True))
+            )
 
 
 def spec(name):
@@ -99,7 +125,15 @@ def lose(name, worker):
     lost = pieces(name)
     named[name].succeed("systemctl stop commonty-storage")
     rest = [n for n in named if n != name]
-    until(f"the pieces of {name} rebuilt", lambda: lost <= set().union(*(pieces(n) for n in rest)))
+    # A box the relay alone reaches is asked again 3 hours after its last answer,
+    # 180 s here (resource.rs, ROOM_EVERY); that ask in vain is the silence a
+    # rebuild waits for. But an ask in vain holds back the next one, in real
+    # seconds (backoff.rs), and other asks can come first. So at the longest:
+    #   315 s  three holds before that ask: 45 + 90 + 180
+    #   360 s  the hold after it, before the ask that finds the box silent
+    #   120 s  two rounds, up to 60 s each with direct routes that time out
+    # is 795 s
+    until(f"the pieces of {name} rebuilt", lambda: lost <= set().union(*(pieces(n) for n in rest)), timeout=800)
     did: set[str] = set()
     for lease, e in leases().items():
         if len(e["grants"]) > before.get(lease, 0):
