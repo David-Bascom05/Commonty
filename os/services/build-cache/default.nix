@@ -50,7 +50,7 @@ in
 
   config = lib.mkIf cfg.enable {
     # a user of its own that lasts, so the key can be made as it:
-    #   sudo -u commonty-cache commonty-s3-box key /var/lib/commonty-cache ci-cache ci 365 4294967296
+    #   sudo -u commonty-cache commonty-s3-box key /var/lib/commonty-cache ci-cache ci 365 10737418240
     users.users.${user} = {
       isSystemUser = true;
       group = user;

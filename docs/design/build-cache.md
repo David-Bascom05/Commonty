@@ -28,8 +28,9 @@ behind S3 and limited keys. It is not in Commonty's storage.
 
 - Cargo caches have no hash in the repository: each is built from that day's
   sources. They fail the rule below, so they stay in GitHub's cache.
-- Files are named `sha256/<hex>`, parts of 256 MiB.
-- Cap 4 GB, about two sets of crates. After writing, main's job deletes what
+- The box takes files of 256 MiB at most, so a part is kept as pieces,
+  `sha256/<hex of the part>.000` and on; the job joins them and checks the hash.
+- 4 GB is kept, almost two sets of crates. After writing, main's job deletes what
   is older than 14 days, then the oldest until under the cap.
 
 ## Reading
@@ -40,14 +41,17 @@ files are public: they are built from a public repository.
 **The home's upload line is the limit.** 20 jobs taking the crates at once
 pull 44 GB. These are sums, not measurements:
 
-| Home upload | Each job gets | All 20 done in |
+| Home upload | Each of 20 jobs gets | What happens |
 | --- | --- | --- |
-| 40 Mbit/s | 0.25 MB/s | 2 h 30 min |
-| 300 Mbit/s | 1.9 MB/s | 20 min |
-| 1 Gbit/s | 6 MB/s | 6 min |
+| 40 Mbit/s | 0.25 MB/s | gives up after 10 s, takes GitHub's |
+| 300 Mbit/s | 1.9 MB/s | gives up after 10 s, takes GitHub's |
+| 1 Gbit/s | 6 MB/s | gives up after 10 s, takes GitHub's |
+| 2 Gbit/s | 12 MB/s | served, in 3 min |
 
-GitHub's own download is likely under a minute. **So without a cache in front,
-ours will mostly lose and jobs will take GitHub's.**
+A job gives up under 10 MB/s. GitHub's own download is likely under a minute.
+**So without a cache in front, ours holds the files but jobs mostly take
+GitHub's.** Each run that gives up still costs 10 s of the line, 0.4 GB at
+300 Mbit/s.
 
 With Cloudflare caching these addresses, the home sends each file once to each
 of its data centres that asks. With three, that is 7 GB after a change (22 min
@@ -56,8 +60,9 @@ Cloudflare change, and its terms limit caching big files: David checks both.
 
 ## Writing
 
-- Only main writes, once a week and by hand after the crates change. A limited key for `ci-cache` alone (read, list, add,
-  replace, delete; at most 4 GB; ends in a year). David makes it on the box
+- Only main writes, once a week and by hand after the crates change. A limited
+  key for `ci-cache` alone (read, list, add, replace, delete; at most 10 GB,
+  room for the new set beside the old; ends in a year). David makes it on the box
   (`commonty-s3-box key`), sees the secret once, and saves it as a GitHub
   secret in an environment only `main` may use.
 - Uploads are in parts of 64 MiB, under the tunnel's limit on one request.
@@ -80,6 +85,19 @@ Cloudflare change, and its terms limit caching big files: David checks both.
 | A pull request writes | it never gets the secret |
 | A box away, slow or lying about size | the time limits; the expected size is checked |
 | Strangers download to use up the home's line | a monthly cap on bytes, and 32 downloads at once |
+| Strangers send bodies to fill the box's memory | the signature is checked from the headers before a body is read |
+
+## What a stranger can do
+
+1. **Read** any file of `ci-cache` whose name they know (names are hashes in the
+   public repository); no listing, no other bucket. Put only public files there.
+2. **Write or fill the disk:** not without the key; a body is not even read.
+3. **Poison:** CI checks each part's SHA-256 against the one committed in the
+   repository (no signature); a wrong file means GitHub's copy.
+4. **Spend the home's upload:** up to the cap, 500 GB a month (about 225 jobs'
+   worth of crates); then, or with all 32 downloads held, CI takes GitHub's.
+5. **Not guarded:** no limit by address, and a month's cap can be used up by
+   requests that are dropped at once. The cost is the cache, never a run.
 
 ## To decide
 
@@ -91,8 +109,8 @@ Cloudflare change, and its terms limit caching big files: David checks both.
 
 Built, tried on this computer only: `commonty-s3`; the box's program and
 service (`commonty.buildCache`, off); CI asking the cache first once the
-variable `COMMONTY_CACHE` is set; the weekly filling job. Parts made from now
-are 256 MiB: the ones pinned today are larger and are left out.
+variable `COMMONTY_CACHE` is set; the weekly filling job, which puts the parts
+pinned today.
 
 To switch on: a tunnel and its token for the box, `buildCache` in its
 settings, the key made there and saved as the secrets
