@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "pages", "git", "games", "computers", "sites", "passwords"];
 
 /// Those this build has: the others are listed once they are built
-pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "pages", "git", "computers", "passwords"];
+pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "pages", "git", "games", "computers", "passwords"];
 
 
 /// Where the choice is kept in the account's storage (Files hides the folder)

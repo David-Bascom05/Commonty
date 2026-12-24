@@ -829,7 +829,18 @@ impl Games {
     }
 
     fn change(&self, src: &dyn Source, id: &str, ask: Value) -> Result<Value, String> {
-        let c = src.controller("game-change", &ask)?;
+        // the box powering a server off does not ask its game to save: the
+        // game is stopped its own way first, with its world backed up. A box
+        // that does not answer holds nothing up
+        let ends = matches!(ask["do"].as_str(), Some("stop" | "restart" | "delete"));
+        let k = if ends { self.known(src, id).ok().filter(|k| k.entry.as_ref().is_some_and(|c| c["running"] == true)) } else { None };
+        let told = k.filter(|k| self.ask(src, k, node_ask(&k.node, json!({ "do": "stop" })), CHANGE_WAIT).is_ok());
+        let c = src.controller("game-change", &ask).inspect_err(|_| {
+            // the server stays as it was, and so does its game
+            if let Some(k) = &told {
+                let _ = self.ask(src, k, node_ask(&k.node, json!({ "do": "start" })), CHANGE_WAIT);
+            }
+        })?;
         self.at(src, |st| {
             st.changed(src.now(), &c);
             st.heard.remove(id);
@@ -1459,6 +1470,9 @@ mod tests {
         pieces: Mutex<Vec<Piece>>,
         // locks in the middle of a call to the controller, or of the box's
         lock_at: Mutex<Option<(&'static str, &'static Games)>>,
+        // what was asked of the box's game and of the controller, in order
+        did: Mutex<Vec<String>>,
+        refuses: std::sync::atomic::AtomicBool,
     }
 
     impl Fake {
@@ -1481,10 +1495,18 @@ mod tests {
         fn me(&self) -> Result<(String, [u8; 32]), String> { Ok(("ann".into(), [1; 32])) }
         fn controller(&self, _: &str, _: &Value) -> Result<Value, String> {
             self.at("controller");
+            self.did.lock().unwrap().push("controller".into());
+            if self.refuses.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("the controller refused".into());
+            }
             Ok(json!({ "games": [{ "id": "00000000000000a1", "name": "craft", "game": "minecraft", "boxKey": hex::encode([2u8; 32]) }] }))
         }
         fn ask(&self, _: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
             self.at("ask");
+            if let Some(what) = ask["req"]["do"].as_str() {
+                self.did.lock().unwrap().push(format!("game {what}"));
+                return Ok(json!({}));
+            }
             if ask["box"]["do"] == "configure" {
                 self.given.lock().unwrap().push((ask["box"]["number"].as_u64().unwrap(), ask["box"]["settings"].clone()));
                 return self.says.lock().unwrap().clone().unwrap();
@@ -1545,6 +1567,32 @@ mod tests {
 
     fn empty(g: &Games) -> bool {
         g.state.with(|| Some(1), |st| !st.loaded && !st.taking && st.list.is_none() && st.heard.is_empty() && st.took.is_empty() && st.configuring.is_empty()).unwrap()
+    }
+
+    // A running server's game saves and stops before its VM is told to go
+    // off; a refused change starts it again; one already off is not asked
+    #[test]
+    fn the_game_stops_before_its_server_does() {
+        let (g, f, src) = fake(1_000);
+        let id = "00000000000000a1";
+        g.load(&src, "ann");
+        let running = |on: bool| g.at(&*src, |st| st.list = Some(json!({ "games": [{ "id": id, "name": "craft", "game": "minecraft", "running": on, "boxKey": hex::encode([2u8; 32]) }] }))).unwrap();
+        let did = |what: &str| {
+            f.did.lock().unwrap().clear();
+            let _ = g.change(&*src, id, json!({ "id": id, "do": what }));
+            f.did.lock().unwrap().clone()
+        };
+        for what in ["stop", "restart", "delete"] {
+            running(true);
+            assert_eq!(did(what), ["game stop", "controller"], "{what}");
+        }
+        running(false);
+        assert_eq!(did("delete"), ["controller"]);
+        running(true);
+        assert_eq!(did("start"), ["controller"]);
+        f.refuses.store(true, std::sync::atomic::Ordering::SeqCst);
+        running(true);
+        assert_eq!(did("stop"), ["game stop", "controller", "game start"]);
     }
 
     // The pass that takes backups, locked in the middle of what it asks the
