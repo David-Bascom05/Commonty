@@ -8,7 +8,7 @@ import { Kit, el, icon, prop } from "./dom.js";
 // switcher (docs/design/app.md, Spaces): a pill beside the person's initial,
 // its menu the person's own space, then families, then organisations;
 // without it the bar is as before.
-// Fires: home, search (detail: the text), settings, lock, space (detail: an id)
+// Fires: home, search (detail: the text), settings, docs, lock, space (detail: an id)
 class Header extends Kit {
   build() {
     this.classList.remove("searching");
@@ -34,7 +34,7 @@ class Header extends Kit {
         this.searchField.focus();
       } }, icon("search", 22));
     const item = (label, name) => el("button", { type: "button", role: "menuitem", text: label, onclick: () => { this.close(); fire(name); } });
-    this.menu = el("div", { role: "menu", hidden: true }, item("Settings", "settings"), item("Lock", "lock"));
+    this.menu = el("div", { role: "menu", hidden: true }, item("Settings", "settings"), item("Docs", "docs"), item("Lock", "lock"));
     this.meButton = el("button", { type: "button", className: "me", ariaLabel: this.opt("name", "Account"), ariaHasPopup: "menu", ariaExpanded: "false",
       text: (this.opt("name", "") || "?").slice(0, 1).toUpperCase(),
       onclick: () => (this.menu.hidden ? this.open() : this.close()) });

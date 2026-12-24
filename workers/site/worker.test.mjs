@@ -307,7 +307,7 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   build(out, rel);
   const files = walk(out);
   for (const p of ["/index.html", "/download/index.html", "/box/index.html", "/privacy/index.html",
-    "/privacy/policy/index.html", "/docs/install/index.html", "/404.html", "/_headers", "/_redirects", "/docs/search.json"]) {
+    "/privacy/policy/index.html", "/docs/start-here/install/index.html", "/404.html", "/_headers", "/_redirects", "/docs/search.json"]) {
     assert.ok(files.includes(p), p);
   }
   assert.match(readFileSync(join(out, "_headers"), "utf8"), /Content-Security-Policy: default-src 'none'/);
@@ -350,10 +350,10 @@ test("the built site: every page, nothing inline, nothing from elsewhere, every 
   assert.deepEqual(links[0].relation, ["delegate_permission/common.handle_all_urls"]);
   const box = readFileSync(join(out, "box", "index.html"), "utf8");
   assert.doesNotMatch(box, /The app can write it|no setup screens/i);
-  const install = readFileSync(join(out, "docs", "install", "index.html"), "utf8");
+  const install = readFileSync(join(out, "docs", "start-here", "install", "index.html"), "utf8");
   assert.ok(install.includes("chmod +x Commonty_0.12.0_amd64.AppImage"));
   assert.deepEqual(JSON.parse(readFileSync(join(out, "version.json"), "utf8")), { version: "0.12" });
   const stripped = { ...rel, files: { ...rel.files, deb: { ...rel.files.deb, sha256: null } } };
   assert.throws(() => build(join(out, "..", "again"), stripped), /Commonty_0.12.0_amd64.deb is not signed/);
-  assert.match(readFileSync(join(out, "_redirects"), "utf8"), /^\/docs\/ \/docs\/install\/ 302$/m);
+  assert.match(readFileSync(join(out, "_redirects"), "utf8"), /^\/docs\/ \/docs\/start-here\/install\/ 302$/m);
 });

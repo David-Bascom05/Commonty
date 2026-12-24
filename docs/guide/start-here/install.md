@@ -1,7 +1,5 @@
 ---
 title: Install the app
-section: Getting started
-order: 1
 description: Install Commonty on Windows, macOS, Linux or Android, and check the download.
 ---
 

@@ -39,6 +39,7 @@ import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
 import { confirmPopup } from "./kit/popup.js";
 import { within } from "./kit/within.js";
+import * as docsScreens from "./screens/docs/stub.js";
 import * as monty from "./monty/monty.js";
 import { cornerState } from "./kit/monty.js";
 
@@ -88,6 +89,7 @@ const screens = {
   ...moviesScreens.screens,
   ...pagesScreens.screens,
   ...passwordsScreens.screens,
+  docs: docsScreens.docs,
 };
 
 let current = null;
@@ -146,7 +148,7 @@ installMontyW9(go, hasScreen);
 function spaceBar(screen) {
   const list = spaceList();
   // Settings is the person's own, outside spaces
-  if (list.length < 2 || screen.service === "Settings") return null;
+  if (list.length < 2 || screen.service === "Settings" || screen.service === "Docs") return null;
   return { list, current: currentSpace()?.id ?? null };
 }
 
@@ -462,6 +464,10 @@ header.addEventListener("search", (e) => {
   else go("search", { query: e.detail });
 });
 header.addEventListener("settings", () => go("settings"));
+// Docs keeps where the person was, for its Back
+header.addEventListener("docs", () => {
+  if (current?.name !== "docs") go("docs", { from: current && { name: current.name, params: current.params } });
+});
 header.addEventListener("space", async (e) => {
   await pickSpace(e.detail);
   go("home");
