@@ -444,6 +444,8 @@ pub struct Folder {
     moved: Condvar,
     // what one app may have waiting
     most: (u64, usize),
+    // how long the client is kept for one round (`give_round`)
+    round: Duration,
 }
 
 /// The saves under `dir`, a device's storage folder
@@ -487,7 +489,7 @@ struct Given<'a>(Vec<(Busy<'a>, String, Kept)>);
 
 impl Folder {
     fn new(dir: &Path) -> Folder {
-        Folder { dir: dir.into(), state: Default::default(), moved: Condvar::new(), most: (MOST_WAITING_BYTES, MOST_WAITING_NAMES) }
+        Folder { dir: dir.into(), state: Default::default(), moved: Condvar::new(), most: (MOST_WAITING_BYTES, MOST_WAITING_NAMES), round: ROUND }
     }
 
     fn kept(&self, file: &str) -> Result<Option<Kept>, Error> {
@@ -993,10 +995,10 @@ impl Folder {
         }
     }
 
-    // One round, no longer than `ROUND`. A name someone is changing is left
+    // One round, no longer than `round`, but one text at least: however many
+    // wait, they go. A name someone is changing is left
     // for the next
     fn give_round(&self, c: &mut Client, which: impl Fn(&Kept) -> bool) -> Given<'_> {
-        let began = Instant::now();
         let mut out = Vec::new();
         // the other apps were told when each was saved (`Saves::told`)
         let changed = c.changed_in.clone();
@@ -1006,8 +1008,10 @@ impl Folder {
         let mut heads = self.heads(None);
         heads.retain(|(_, k)| which(k));
         heads.sort_by_key(|(_, k)| k.kind == Kind::Sent);
+        // the list of many takes a while itself
+        let began = Instant::now();
         for (file, seen) in heads {
-            if began.elapsed() > ROUND {
+            if began.elapsed() > self.round && (!out.is_empty() || seen.kind == Kind::Sent) {
                 break;
             }
             let Some(busy) = self.busy_now(&file) else { continue };
@@ -1609,6 +1613,20 @@ mod tests {
         assert_eq!(f.waiting(None).len(), 64, "nothing dropped for it");
         assert!(f.save("pages", "pages/1", b"x", None).is_ok(), "another app's bound is its own");
         assert!(f.save("pages", ".commonty/pages/1", b"x", None).is_ok(), "the app's hidden folder is its own too");
+    }
+
+    // a round that has no time left when its list is made
+    #[test]
+    fn however_much_waits_it_goes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut a, _b) = two_devices(tmp.path());
+        let f = Folder { round: Duration::ZERO, ..Folder::new(a.dir()) };
+        for i in 0..3 {
+            f.save("mail", &format!("mail/drafts/{i}"), b"typed", None).unwrap();
+        }
+        assert_eq!(f.give(&mut a, true), 3);
+        assert_eq!(a.get("mail/drafts/2").unwrap(), b"typed");
+        assert!(!f.waits(None));
     }
 
     // the name's file held as a write under way holds it
