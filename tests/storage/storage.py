@@ -648,7 +648,7 @@ with subtest("an admin removes a member: refused at once, nothing erased without
     # all of it and nothing else, as release 0.46 did
     import time
     time.sleep(65)  # the boxes' old grace (removedGrace, storage.nix) and a little
-    if a1.execute("test -d /data/storage/.retained-v1")[0] == 0:
+    if nix["protects"]:
         for n in named:
             assert space(n, other) == held_theirs[n], n
     else:
