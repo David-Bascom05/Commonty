@@ -5066,8 +5066,8 @@ impl Client {
             let Some(cur) = rec.stripe.as_ref().map(|s| (s.k as u64, s.m as u64)) else {
                 continue;
             };
+            // only the dropping is left, below
             if rec.old.is_some() {
-                report.migrated += self.migrate(&id, cur)? as usize;
                 continue;
             }
             let target = wanted.get(&id).copied().unwrap_or(cur);
@@ -5092,6 +5092,7 @@ impl Client {
                 }
             }
         }
+        report.migrated += self.drop_migrated(report, began)?;
         if !self.cat.strays.is_empty() {
             report.strays = self.clean_strays();
             self.save()?;
@@ -5569,8 +5570,8 @@ impl Client {
 
     // A ratio change, step by step as the core's migration says: the new set
     // written in full and recorded before any old piece goes, and the old ones
-    // go once each new one answers with its signed header and its length.
-    // Whether that is all done.
+    // go once each new one answers with its signed header and its length
+    // (`drop_migrated`). Whether another device's was taken over instead.
     fn migrate(&mut self, id: &Hash, (k, m): (u64, u64)) -> Result<bool, Error> {
         let rec = self
             .cat
@@ -5581,51 +5582,66 @@ impl Client {
         let Some(cur) = rec.stripe.clone() else {
             return Ok(false);
         };
-        let (old, new) = match rec.old.clone() {
-            // a migration that stopped after the switch: only the dropping is left
-            Some(old) => (old, cur),
-            None => {
-                if (cur.k as u64, cur.m as u64) == (k, m) {
-                    return Ok(false);
-                }
-                // the pieces known here may be gone, cut anew by another
-                // device: its record is taken over, nothing written
-                let bytes = match self.bundle_bytes(&rec) {
-                    Ok(b) => b,
-                    Err(e) => {
-                        let (other, _) = self.cut_anew(&cur).ok_or(e)?;
-                        if let Some(r) = self.cat.bundles.get_mut(id) {
-                            r.stripe = Some(other);
-                        }
-                        self.save()?;
-                        return Ok(true);
-                    }
-                };
-                let mut mig =
-                    ratio::start(cur.k as u64, cur.m as u64, k, m).ok_or(Error::BadRatio)?;
-                let (new, _) = self.write_stripe(&rec, bytes, k, m, cur.rev + 1)?;
-                while let Step::WriteNew(i) = ratio::next_step(&mig) {
-                    mig = ratio::apply(&mig, Step::WriteNew(i));
-                }
-                debug_assert_eq!(ratio::current(&mig), (k, m));
-                if let Some(r) = self.cat.bundles.get_mut(id) {
-                    r.old = Some(cur.clone());
-                    r.stripe = Some(new.clone());
-                }
-                self.save()?;
-                (cur, new)
-            }
-        };
-        debug_assert!(new.k != old.k || new.m != old.m);
-        if !(Cached { bundle: *id, stripe: self.freshest_stripe(&new), stores: self.stores.clone() }).stored_safely() {
+        if rec.old.is_some() || (cur.k as u64, cur.m as u64) == (k, m) {
             return Ok(false);
         }
-        self.drop_stripe(&self.freshest_stripe(&old));
+        // the pieces known here may be gone, cut anew by another
+        // device: its record is taken over, nothing written
+        let bytes = match self.bundle_bytes(&rec) {
+            Ok(b) => b,
+            Err(e) => {
+                let (other, _) = self.cut_anew(&cur).ok_or(e)?;
+                if let Some(r) = self.cat.bundles.get_mut(id) {
+                    r.stripe = Some(other);
+                }
+                self.save()?;
+                return Ok(true);
+            }
+        };
+        let mut mig = ratio::start(cur.k as u64, cur.m as u64, k, m).ok_or(Error::BadRatio)?;
+        let (new, _) = self.write_stripe(&rec, bytes, k, m, cur.rev + 1)?;
+        while let Step::WriteNew(i) = ratio::next_step(&mig) {
+            mig = ratio::apply(&mig, Step::WriteNew(i));
+        }
+        debug_assert_eq!(ratio::current(&mig), (k, m));
         if let Some(r) = self.cat.bundles.get_mut(id) {
-            r.old = None;
+            r.old = Some(cur);
+            r.stripe = Some(new);
         }
         self.save()?;
-        Ok(true)
+        Ok(false)
+    }
+
+    // The old pieces of the bundles in a new ratio, whose new ones are whole:
+    // dropped together, once every box has the catalog that names the new ones.
+    // Until then the catalog keeps them (`old`), for a later flush. How many
+    fn drop_migrated(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<usize, Error> {
+        let mut done = Vec::new();
+        for b in self.cat.bundles.values() {
+            let (Some(new), Some(old)) = (&b.stripe, &b.old) else { continue };
+            if spent(&self.flush_budget, report, began) {
+                report.more = true;
+                break;
+            }
+            if (Cached { bundle: b.id, stripe: self.freshest_stripe(new), stores: self.stores.clone() }).stored_safely() {
+                done.push((b.id, old.clone()));
+            }
+        }
+        if done.is_empty() || self.take_in_first {
+            return Ok(0);
+        }
+        self.save()?;
+        if !self.publish_to_all()? {
+            return Ok(0);
+        }
+        for (id, old) in &done {
+            self.drop_stripe(&self.freshest_stripe(old));
+            if let Some(r) = self.cat.bundles.get_mut(id) {
+                r.old = None;
+            }
+        }
+        self.save()?;
+        Ok(done.len())
     }
 
     fn spread_warnings(&self, places: &[Place], chosen: &[u64], m: u64) -> Vec<String> {

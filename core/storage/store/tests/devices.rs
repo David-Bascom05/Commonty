@@ -1777,3 +1777,19 @@ fn a_version_on_its_way_deleted_here_brings_nothing_older_back() {
     a.sync().unwrap();
     assert!([&a, &desktop, &phone].iter().all(|c| c.list().is_empty()));
 }
+
+// A folder's new ratio, cut anew in a flush before any box was told of it, and
+// the laptop lost: a new device still reads the file
+#[test]
+fn a_ratio_no_box_was_told_of_leaves_the_file_readable() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(6);
+    let mut a = laptop(&dir, &bs);
+    a.put("x/f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    a.set_ratio("x", 4, 2).unwrap();
+    a.flush().unwrap();
+    assert_eq!(a.cat.bundles.values().filter_map(|b| b.stripe.as_ref()).map(|s| (s.k, s.m)).collect::<Vec<_>>(), [(4, 2)]);
+    let r = reader(&dir, &root(&a), &bs, "new");
+    assert_eq!(r.get("x/f").unwrap(), data(200_000, 1));
+}
