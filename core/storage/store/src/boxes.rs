@@ -135,6 +135,12 @@ pub trait PieceStore: Send + Sync {
     // and whether it is up; none for a store of one disk, and for a box too
     // old to say (commonty_storage_core::disks::disks_or_one)
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>>;
+    // Something says the box may be back: whatever held its questions back
+    // for not answering is forgotten, and the next one is asked
+    fn ask_again(&self) {}
+    // the same on a guess alone, so at most once an hour: a box that is in
+    // fact gone costs the relay's day no more than 24 frames by it
+    fn ask_again_hourly(&self) {}
     // whether the store takes account chains from a checkpoint (CTYACCT2,
     // storage.md, Checkpoints): a box says so (`FEATURE_CHECKPOINTS`), one
     // too old to read them answers without saying; an error is neither (ask
@@ -177,7 +183,7 @@ impl DirStore {
             Err(e) => Err(e),
         })?;
         if same {
-            at("flush", crate::nofollow::open(&dest).and_then(|f| f.sync_all()))?;
+            at("flush", sync_file(&dest))?;
         } else {
             at("write", atomic_write(&self.root, name, bytes, self.faults.as_deref()))?;
         }
@@ -315,7 +321,7 @@ pub fn sync_file(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     return OpenOptions::new().write(true).open(path)?.sync_all();
     #[cfg(not(windows))]
-    return File::open(path)?.sync_all();
+    return crate::nofollow::open(path)?.sync_all();
 }
 
 /// A directory's entries flushed to the disk. Windows opens no directory as a
@@ -1613,6 +1619,8 @@ impl PieceStore for Scoped {
     fn space(&self) -> io::Result<(u64, u64)> {
         self.inner.space()
     }
+    fn ask_again(&self) { self.inner.ask_again() }
+    fn ask_again_hourly(&self) { self.inner.ask_again_hourly() }
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
         self.inner.disks()
     }
@@ -1689,6 +1697,18 @@ mod listed_names_tests {
         }
         assert!(store.list("pieces/").unwrap().is_empty());
         assert_eq!(blob_name(&Path::new("a").join("b").join("c")), "a/b/c");
+    }
+
+    // a value sent again is only flushed: Windows flushes through a handle
+    // open for writing alone
+    #[test]
+    fn a_value_put_again_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DirStore::create(dir.path()).unwrap();
+        for _ in 0..2 {
+            store.put("index/0000000000000001.mark", b"1").unwrap();
+        }
+        assert_eq!(store.get("index/0000000000000001.mark").unwrap(), b"1");
     }
 
     #[test]

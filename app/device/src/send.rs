@@ -354,7 +354,10 @@ impl Device {
             Some(Ok(true)) => Ok(true),
             // flush closed what was written meanwhile: the next round's
             Some(Ok(false)) if self.with_client_mut_bg(|c| Ok(c.writes().now().count != count))? => Ok(false),
-            Some(Ok(false)) => Err("saved here, waiting for a box".into()),
+            Some(Ok(false)) => Err(match self.with_client_mut_bg(|c| Ok(c.left_out()))? {
+                Some(why) => format!("saved here, waiting for a box ({why})"),
+                None => "saved here, waiting for a box".into(),
+            }),
             Some(Err(e)) => Err(e),
         }
     }

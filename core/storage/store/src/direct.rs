@@ -272,6 +272,7 @@ impl Client {
     }
 
     fn memory_upload(&self, id: Hash, gen: u64, bytes: Vec<u8>, chunks: Vec<(Hash, ChunkLoc)>, target: (u64, u64), large: bool) -> Upload {
+        self.made(id);
         let rec = BundleRec {
             id,
             len: bytes.len() as u64,

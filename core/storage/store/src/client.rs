@@ -332,6 +332,10 @@ pub struct Client {
     // until a sync takes something in or other boxes answer; and the boxes
     // that answered the last one. Shared with the read copies
     in_vain: Arc<Mutex<HashSet<Hash>>>,
+    // bundles this client made and no box was told of: no other device
+    // writes pieces of them yet (clean_strays). Not kept on the disk: one
+    // from an earlier start may have been told of since
+    untold: Mutex<HashSet<Hash>>,
     reached: Vec<u64>,
     // what another device saved and is still on its way (arrival.rs)
     coming: Arc<arrival::Coming>,
@@ -439,6 +443,8 @@ pub struct Client {
     /// Nothing is uploaded until a sync has taken in what the boxes hold
     /// from the other devices: this device's folder may be older than that
     pub take_in_first: bool,
+    // why a box has not taken this device's catalog, by place (`left_out`)
+    refused: BTreeMap<u64, String>,
     // the owner's own home, named by one of its boxes (`own-home` beside the
     // catalog): large files keep a data piece there
     pub own_home: Option<String>,
@@ -927,6 +933,7 @@ impl Client {
         Client {
             writes: Default::default(),
             in_vain: Default::default(),
+            untold: Default::default(),
             reached: Vec::new(),
             coming: Default::default(),
             recovery_revalidation_failed: false,
@@ -982,6 +989,7 @@ impl Client {
             held_saves: BTreeMap::new(),
             upload_elsewhere: false,
             take_in_first: false,
+            refused: BTreeMap::new(),
         }
     }
 
@@ -1096,7 +1104,10 @@ impl Client {
             if !self.stores.contains_key(&b.place) && !b.path.starts_with("mem:") {
                 match DirStore::open(at) {
                     Ok(s) => drop(self.stores.insert(b.place, Arc::new(s))),
-                    Err(e) if at.is_absolute() => eprintln!("storage: the box in {} does not open, tried again at the next sync: {e}", b.path),
+                    Err(e) if at.is_absolute() => {
+                        eprintln!("storage: the box in {} does not open, tried again at the next sync: {e}", b.path);
+                        self.refused.insert(b.place, format!("does not open: {e}"));
+                    }
                     Err(_) => {}
                 }
             }
@@ -2532,6 +2543,7 @@ impl Client {
         Client {
             writes: self.writes.clone(),
             in_vain: self.in_vain.clone(),
+            untold: Default::default(),
             reached: self.reached.clone(),
             coming: self.coming.clone(),
             folder: None,
@@ -2578,6 +2590,7 @@ impl Client {
             held_saves: BTreeMap::new(),
             upload_elsewhere: true,
             take_in_first: false,
+            refused: BTreeMap::new(),
             own_home: self.own_home.clone(),
             drained: self.drained.clone(),
             ranker: self.ranker.clone(),
@@ -2790,11 +2803,14 @@ impl Client {
         let mine = format!("index/{:016x}", self.cat.device);
         let mut listed = HashMap::new();
         for (place, s) in &self.stores {
-            if let Ok(names) = s.list("index/") {
-                if !names.contains(&mine) {
-                    self.told.remove(place);
+            match s.list("index/") {
+                Ok(names) => {
+                    if !names.contains(&mine) {
+                        self.told.remove(place);
+                    }
+                    listed.insert(*place, names);
                 }
-                listed.insert(*place, names);
+                Err(e) => drop(self.refused.insert(*place, e.to_string())),
             }
         }
         let key = self.change_key();
@@ -2809,6 +2825,17 @@ impl Client {
             }
         }
         Ok(true)
+    }
+
+    /// Why the boxes have not taken this device's catalog: the first three
+    /// by name, each with what it said last. None when none was asked
+    pub fn left_out(&self) -> Option<String> {
+        let name = |place: &u64| {
+            let of = self.disk_places.iter().find(|(p, _)| p == place).map_or(*place, |(_, b)| *b);
+            self.cat.boxes.iter().find(|b| b.place == of).map(|b| b.name.as_str())
+        };
+        let said: Vec<String> = self.refused.iter().filter_map(|(p, e)| Some(format!("{}: {e}", name(p)?))).take(3).collect();
+        (!said.is_empty()).then(|| said.join("; "))
     }
 
     fn rebuild_parents(&mut self) {
@@ -2850,6 +2877,7 @@ impl Client {
             loc.bundle = rec.id;
         }
         self.cat.bundles.remove(id);
+        self.made(rec.id);
         self.cat.bundles.insert(rec.id, rec);
         self.cat.strays.retain(|x| x.bundle != *id);
         self.save()?;
@@ -3607,6 +3635,7 @@ impl Client {
                 gen: cur,
             },
         );
+        self.made(id);
         Ok(id)
     }
 
@@ -5071,8 +5100,9 @@ impl Client {
                 }
             }
         }
-        if !self.cat.strays.is_empty() {
-            report.strays = self.clean_strays();
+        let strays = self.cat.strays.len();
+        report.strays = self.clean_strays();
+        if self.cat.strays.len() != strays {
             self.save()?;
         }
         // off: no recovery commit, so nothing to note or try again
@@ -5213,7 +5243,11 @@ impl Client {
             return Err(Error::Refused("protected upload is pending enough capacity in independent homes".into()));
         }
         // where this attempt writes, on disk before it writes: a retry that
-        // picks other places leaves these behind, and clean_strays finds them
+        // picks other places leaves these behind, and clean_strays finds them.
+        // One note a piece and place, an earlier try's with it
+        self.cat.strays.retain(|x| {
+            (x.bundle, x.k as u64, x.m as u64) != (rec.id, k, m) || chosen.get(x.piece as usize) != Some(&x.place)
+        });
         for (i, &place) in chosen.iter().enumerate() {
             self.cat.strays.push(Stray {
                 bundle: rec.id,
@@ -5270,6 +5304,19 @@ impl Client {
             if self.replaced() {
                 left.push(x);
                 continue;
+            }
+            if let Some(st) = self.cat.bundles.get(&x.bundle).and_then(|b| b.stripe.as_ref()) {
+                // it is where it belongs
+                if (st.k, st.m) == (x.k, x.m) && st.holders.iter().any(|h| h.piece == x.piece as u64 && h.place == x.place) {
+                    continue;
+                }
+                // another device that knows the bundle cuts it anew by itself,
+                // and its pieces have the same names: whatever this catalog
+                // says, one there may be the other's, told of or not. It stays
+                if !self.untold.lock().unwrap_or_else(|e| e.into_inner()).contains(&x.bundle) {
+                    left.push(x);
+                    continue;
+                }
             }
             let Some(store) = self.stores.get(&x.place).cloned() else {
                 left.push(x);
@@ -5684,11 +5731,14 @@ impl Client {
         // longer lists this device's catalog is told again
         let mut listed: HashMap<u64, Vec<String>> = HashMap::new();
         for (place, s) in &self.stores {
-            if let Ok(names) = s.list("index/") {
-                if !names.contains(&mine) {
-                    self.told.remove(place);
+            match s.list("index/") {
+                Ok(names) => {
+                    if !names.contains(&mine) {
+                        self.told.remove(place);
+                    }
+                    listed.insert(*place, names);
                 }
-                listed.insert(*place, names);
+                Err(e) => drop(self.refused.insert(*place, e.to_string())),
             }
         }
         // Published before taking anything in: a device must be known to the
@@ -5874,11 +5924,38 @@ impl Client {
         change_key_of(&self.cat)
     }
 
+    // Before the catalog goes out: what a failed first try of a bundle left
+    // goes while no other device can know the bundle. The next save writes the
+    // notes without it (sync_finish sees they differ): a disk that takes none
+    // now does not hold up the telling, and an old note of a bundle told of
+    // deletes nothing
+    pub(crate) fn first_tries_gone(&mut self) {
+        let first = {
+            let untold = self.untold.lock().unwrap_or_else(|e| e.into_inner());
+            self.cat.strays.iter().any(|x| untold.contains(&x.bundle))
+        };
+        if first {
+            self.clean_strays();
+        }
+        self.telling();
+    }
+
+    // The catalog goes out, and names every bundle stored by now
+    fn telling(&self) {
+        let stored = |id: &Hash| self.cat.bundles.get(id).is_some_and(|b| b.state == BundleState::Stored);
+        self.untold.lock().unwrap_or_else(|e| e.into_inner()).retain(|id| !stored(id));
+    }
+
+    pub(crate) fn made(&self, id: Hash) {
+        self.untold.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+    }
+
     // This device's catalog, sealed, and its mark, on every reachable place
     // not told of this one yet (or told more than TELL_AGAIN ago, so the
     // times places answered spread too); its older marks taken away. How
     // many places have it now
     fn tell(&mut self, key: &str, listed: &HashMap<u64, Vec<String>>) -> Result<usize, Error> {
+        self.first_tries_gone();
         let now = self.now();
         let name = format!("index/{:016x}", self.cat.device);
         let mark = format!("{MARKS}{:016x}.{key}", self.cat.device);
@@ -5892,6 +5969,7 @@ impl Client {
             }
             if self.told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN) {
                 have += 1;
+                self.refused.remove(place);
                 continue;
             }
             if sealed.is_none() {
@@ -5902,9 +5980,11 @@ impl Client {
             if self.replaced() {
                 return Err(Error::Refused("the folder was opened again since: a newer client tells the boxes".into()));
             }
-            if s.put(&name, b).is_err() || s.put(&mark, b"1").is_err() {
+            if let Err(e) = s.put(&name, b).and_then(|()| s.put(&mark, b"1")) {
+                self.refused.insert(*place, e.to_string());
                 continue;
             }
+            self.refused.remove(place);
             // the older marks, from the list already read: a box lists only
             // whole folders ("index/"), so a list of "index/<device>." was
             // refused and old marks were never taken away (found by the
@@ -6017,6 +6097,7 @@ impl Client {
         if self.copy {
             return Err(Error::Refused("a read copy tells the boxes nothing".into()));
         }
+        self.telling();
         let name = format!("index/{:016x}", self.cat.device);
         let sealed = seal(
             &self.ring.current().1.index,

@@ -332,7 +332,10 @@ fn a_retried_upload_leaves_no_stray_pieces() {
     a.flush().unwrap();
     bs[0].offline.store(false, Ordering::SeqCst);
     a.flush().unwrap();
-    assert!(a.cat.strays.is_empty());
+    // a recovery commit told of the bundle while box 0 was away: the note of
+    // its piece stays with the bundle. Without one no box was told yet
+    let noted: Vec<u64> = a.cat.strays.iter().map(|x| x.place).collect();
+    assert_eq!(noted, if commonty_storage::protection::ON { vec![1] } else { vec![] });
     let st = a
         .cat
         .bundles
@@ -1581,8 +1584,10 @@ fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
     }
 }
 
-// A box that keeps the device's folder as it is when the first piece goes
-struct Stops(Arc<MemStore>, std::path::PathBuf);
+// A box that keeps the device's folder as it is when the first piece of this
+// bundle goes. Of this one: a sync deletes pieces of its own that it only tried
+// the boxes with
+struct Stops(Arc<MemStore>, std::path::PathBuf, String);
 
 impl PieceStore for Stops {
     fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
@@ -1591,7 +1596,7 @@ impl PieceStore for Stops {
     fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
     fn delete(&self, n: &str) -> std::io::Result<()> {
         let stopped = self.1.join("stopped");
-        if n.starts_with("pieces/") && !stopped.exists() {
+        if n.starts_with("pieces/") && n.contains(&self.2) && !stopped.exists() {
             copy_folder(&self.1.join("laptop"), &stopped);
         }
         self.0.delete(n)
@@ -1612,18 +1617,21 @@ fn a_cleanup_cut_short_leaves_nothing_to_count_on_what_it_deleted() {
     let dir = TempDir::new().unwrap();
     let bs = boxes(3);
     let (mut a, _) = init_client(&dir.path().join("laptop"), "laptop");
-    for (i, b) in bs.iter().enumerate() {
-        let r = rec(i);
-        a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Stops(b.clone(), dir.path().into())));
-    }
+    attach(&mut a, &bs);
     a.put("f", &data(200_000, 1)).unwrap();
     a.sync().unwrap();
+    let bundle = commonty_storage::stripe::hex(a.cat.bundles.keys().next().unwrap());
+    for (i, b) in bs.iter().enumerate() {
+        let r = rec(i);
+        a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Stops(b.clone(), dir.path().into(), bundle.clone())));
+    }
     a.purge("f", "f").unwrap();
     a.sync().unwrap();
     assert_eq!(a.gc().unwrap().deleted, 1);
     let keys = root(&a);
     drop(a);
     let mut a = Client::open(&dir.path().join("stopped")).unwrap();
+    assert_eq!(a.cat.condemned.len(), 1, "stopped with the bundle marked");
     attach(&mut a, &bs);
     a.put("f", &data(200_000, 1)).unwrap();
     a.sync().unwrap();
