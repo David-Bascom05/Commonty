@@ -1,7 +1,7 @@
 //! The notes of records a box has not confirmed (repair::deliver)
 use commonty_storage::boxes::{unasked, MemStore, PieceStore};
 use commonty_storage::keys::{Keys, Signers};
-use commonty_storage::repair::{deliver, Again, Fleet, Report, Unmetered};
+use commonty_storage::repair::{deliver, run_box, Again, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle, Unmetered};
 use commonty_storage::stripe::{stripe_name, Stripe};
 use commonty_storage_core::durable::Holder;
 use commonty_storage_core::place::Place;
@@ -423,6 +423,25 @@ fn a_record_refused_again_and_again_holds_up_no_other_member() {
         }
         assert!(late.is_empty(), "member {other} waits after so many rounds: {late:?}");
     }
+}
+
+// This box rebuilt a piece at another one, which did not get the record, and
+// then lost its own: the record stays until the other has it
+#[test]
+fn a_box_that_lost_its_own_pieces_still_hands_on_the_record_it_owes() {
+    let mut w = world(1);
+    let (arbiter, throttle, quiet) = (LocalArbiter::new().unwrap(), Throttle::new(0), Quiet::default());
+    let round = |w: &World| {
+        let h = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: T0, full: FullCheck::ALWAYS, quiet: &quiet, frames: &Unmetered };
+        run_box(&w.fleet, 0, &Signers::root(w.keys.owner()), &|_| 0, &h)
+    };
+    assert_eq!(w.mine.list("pieces/").unwrap().len(), 0);
+    assert_eq!(round(&w).stripes, 0);
+    w.deliver(T0, 0);
+    assert_eq!((w.there(0), w.notes()), (Some(5), 0));
+    // then it has nothing to keep it for
+    round(&w);
+    assert!(w.mine.list("stripes/").unwrap().is_empty());
 }
 
 #[test]

@@ -1225,7 +1225,9 @@ pub fn run_box_names(
         });
         if !holds_any {
             // the keep record stays: it shows the Worker the piece moved away
-            let _ = mine.delete(&name);
+            if !owes(mine.as_ref(), &st) {
+                let _ = mine.delete(&name);
+            }
             report.stripes -= 1;
             continue;
         }
@@ -1570,7 +1572,7 @@ pub fn run_box_names(
                     }
                 }
             }
-            if !st.holders.iter().any(|h| h.place == my_place) {
+            if !st.holders.iter().any(|h| h.place == my_place) && !owes(mine.as_ref(), &st) {
                 let _ = mine.delete(&name);
             }
         } else {
@@ -1598,6 +1600,12 @@ pub fn run_box_names(
 pub const NOTES: &str = "unsent/";
 fn note_name(place: u64, stripe: &str) -> String {
     format!("{NOTES}{place}/{}", stripe.trim_start_matches("stripes/"))
+}
+
+// whether a box is still to get this record from here: it stays until then
+fn owes(mine: &dyn PieceStore, st: &Stripe) -> bool {
+    let name = stripe_name(&st.bundle, st.k, st.m);
+    st.holders.iter().any(|h| mine.exists(&note_name(h.place, &name)).unwrap_or(true))
 }
 
 // "box `place` answered without a piece it was to hold, and another box rebuilt
