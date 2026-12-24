@@ -14,7 +14,7 @@
 //! before it is taken. Choices (Settings, Pages) are one small file, the
 //! later write standing
 use commonty_app_core::pages::{Objects, Pages};
-use commonty_app_core::pages_boxes::{Boxes, Disk};
+use commonty_app_core::pages_boxes::{Boxes, Disk, Fetched};
 use commonty_app_device::device::Device;
 use commonty_storage::keys::Key;
 use commonty_storage::Client;
@@ -98,61 +98,107 @@ impl PagesExt for Device {
         // client: wait for it, then open
         self.unlocked_here()?;
         let s = self.this_sitting().ok_or("locked")?;
-        while !s.memory(|d: &mut Docs| {
-            if d.0.is_none() { d.0 = self.with_client_away_soon(|c| open_with(self.dir.join("pages"), c)).ok().flatten(); }
-            d.0.is_some()
-        }).ok_or("locked")? {
-            if begun.elapsed() > OPEN_WAIT { return Err("Pages is busy, try again".into()); }
-            std::thread::sleep(std::time::Duration::from_millis(150));
+        // the documents are held only for what this device does alone, never
+        // while the client or a box is waited for: an edit gets to them, and
+        // to the disk, whatever else goes on
+        while !s.memory(|d: &mut Docs| d.0.is_some()).ok_or("locked")? {
+            match self.with_client_away_soon(|c| open_with(self.dir.join("pages"), c)).ok().flatten() {
+                Some(o) => { s.memory(|d: &mut Docs| { d.0.get_or_insert(o); }).ok_or("locked")?; }
+                None if begun.elapsed() > OPEN_WAIT => return Err("Pages is busy, try again".into()),
+                None => std::thread::sleep(std::time::Duration::from_millis(150)),
+            }
         }
-        s.memory(|d: &mut Docs| {
-            let Some(o) = d.0.as_mut() else { return Err("locked".into()) };
+        let (out, prefs) = s.memory(|d: &mut Docs| {
+            let Some(o) = d.0.as_mut() else { return Err("locked".to_string()) };
             let out = o.pages.handle(action)?;
             if writes(action) {
                 // kept on this device before the window hears back: a failed save, a lock or a crash after this loses nothing
                 let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
                 o.pages.after_edit(&mut disk, now_ms()).map_err(|e| format!("could not keep the change on this device: {e}"))?;
-                let prefs = json!({ "resume": o.pages.prefs.resume, "shortcuts": o.pages.prefs.shortcuts }).to_string();
-                let is_prefs = action["do"] == "prefs";
-                let (pages, dir, seal) = (&mut o.pages, &o.dir, o.seal);
-                let saved = self.with_client_away_soon(|c| {
-                    let mut b = Boxes { client: c, dir, seal };
-                    if is_prefs { b.put(PREFS, prefs.as_bytes())?; }
-                    pages.flush_if_due(&mut b, now_ms(), false)?;
-                    b.client.save().map_err(|e| e.to_string())
-                });
-                match saved.ok().flatten() {
-                    Some(Err(e)) => eprintln!("pages: kept here, saved at the next sync: {e}"),
-                    None => eprintln!("pages: kept here, saved at the next sync"),
-                    Some(Ok(())) => {}
-                }
             }
-            Ok(out)
-        }).ok_or("locked")?
+            Ok((out, json!({ "resume": o.pages.prefs.resume, "shortcuts": o.pages.prefs.shortcuts }).to_string()))
+        }).ok_or("locked")??;
+        if writes(action) {
+            let flush = |c: &mut Client| {
+                s.memory(|d: &mut Docs| {
+                    let Some(o) = d.0.as_mut() else { return Err("locked".to_string()) };
+                    let mut b = Boxes { client: c, dir: &o.dir, seal: o.seal };
+                    if action["do"] == "prefs" { b.put(PREFS, prefs.as_bytes())?; }
+                    o.pages.flush_if_due(&mut b, now_ms(), false)?;
+                    b.client.save().map_err(|e| e.to_string())
+                }).unwrap_or(Err("locked".to_string()))
+            };
+            match self.with_client_if_home(flush) {
+                Some(Err(e)) => eprintln!("pages: kept here, saved at the next sync: {e}"),
+                None => eprintln!("pages: kept here, saved at the next sync"),
+                Some(Ok(())) => {}
+            }
+        }
+        Ok(out)
     }
 }
+
+// The most a sync reads for Pages before it takes it in
+const READ_MOST: usize = 32 << 20;
 
 /// During a sync: what this device has not written goes out, what the
 /// others wrote comes in, and a snapshot goes out where one is due
 fn sync_pages(sitting: &Sitting, client: &mut Client) {
-    sitting.memory(|d: &mut Docs| sync_open(&mut d.0, &sitting.device().dir, client));
+    sync_open(&|f| { sitting.memory(|d: &mut Docs| f(&mut d.0)); }, &sitting.device().dir, client);
 }
 
-// the sync's work on the open documents (none yet: opened here if this device kept any)
-fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Client) {
-    // a sync at unlock reaches what was kept before the page was opened: opened here, no
-    // rule that Pages must have been
-    if state.is_none() {
+// gives the open documents for one step of a sync, and takes them back
+type Documents<'a> = &'a dyn Fn(&mut dyn FnMut(&mut Option<Open>));
+
+// the sync's work on the open documents (none yet: opened here if this device kept any).
+// `held` gives them for one step; the boxes are asked between the steps
+fn sync_open(held: Documents, dir: &std::path::Path, client: &mut Client) {
+    let mut open = false;
+    held(&mut |d| open = d.is_some());
+    if !open {
+        // a sync at unlock reaches what was kept before the page was opened: opened here, no
+        // rule that Pages must have been
         let kept = dir.join("pages");
         if !kept.exists() { return; }
-        *state = Some(open_with(kept, client));
+        let mut new = Some(open_with(kept, client));
+        held(&mut |d| if d.is_none() { *d = new.take(); });
     }
-    let Some(o) = state.as_mut() else { return };
-    let mut b = Boxes { client, dir: &o.dir, seal: o.seal };
-    let p = &mut o.pages;
-    if let Err(e) = p.push(&mut b).and_then(|_| p.pull(&b)).and_then(|_| p.push(&mut b)).and_then(|_| b.client.save().map_err(|e| e.to_string())) {
-        eprintln!("pages: left for the next sync: {e}");
+    if let Err(e) = sync_steps(held, client) { eprintln!("pages: left for the next sync: {e}"); }
+}
+
+fn sync_steps(held: Documents, client: &mut Client) -> Result<(), String> {
+    let step = |f: &mut dyn FnMut(&mut Open) -> Result<(), String>| {
+        let mut done = Err("locked".to_string());
+        held(&mut |d| if let Some(o) = d { done = f(o) });
+        done
+    };
+    step(&mut |o| o.pages.push(&mut Boxes { client: &mut *client, dir: &o.dir, seal: o.seal }).map(|_| ()))?;
+    // each object is asked for once in a sync, so it ends whatever became of
+    // them: one not read, or refused for want of another, is the next sync's
+    let mut asked = std::collections::BTreeSet::new();
+    loop {
+        let mut names = Vec::new();
+        step(&mut |o| { names = o.pages.unread(&Boxes { client: &mut *client, dir: &o.dir, seal: o.seal }); Ok(()) })?;
+        names.retain(|n| !asked.contains(n));
+        let (mut got, mut bytes, more) = (std::collections::BTreeMap::new(), 0, !names.is_empty());
+        for name in names {
+            if bytes > READ_MOST { break; }
+            let read = client.get(&name).map_err(|e| e.to_string());
+            bytes += read.as_ref().map_or(0, Vec::len);
+            asked.insert(name.clone());
+            got.insert(name, read);
+        }
+        step(&mut |o| {
+            let boxes = Boxes { client: &mut *client, dir: &o.dir, seal: o.seal };
+            o.pages.pull(&Fetched { boxes, got: std::mem::take(&mut got) }).map(|_| ())
+        })?;
+        if !more { break; }
     }
+    step(&mut |o| {
+        let mut b = Boxes { client: &mut *client, dir: &o.dir, seal: o.seal };
+        o.pages.push(&mut b)?;
+        b.client.save().map_err(|e| e.to_string())
+    })
 }
 
 struct PagesService;
@@ -161,8 +207,6 @@ impl commonty_app_device::hooks::Service for PagesService {
     // all it holds is in the device's memory (sitting.rs)
     fn forget(&self, _: &Device, _: u64) {}
     fn after_sync(&self, device: &Device) {
-        // never lent (with_client_lent): the window's call waits for a lent
-        // client with the documents held, and this one takes them with the client
         let Some(sitting) = device.this_sitting() else { return };
         if device.with_client_away(|c| sync_pages(&sitting, c)).is_none() {
             eprintln!("pages: left for the next sync: the client is out");
@@ -179,6 +223,9 @@ pub fn register() {
 pub mod prelude {
     pub use crate::PagesExt;
 }
+
+#[cfg(test)]
+mod e2e_hold;
 
 #[cfg(test)]
 mod tests {
@@ -216,6 +263,12 @@ mod tests {
         a.sync().unwrap();
         let _ = request_join;
         (a, b)
+    }
+
+    // the sync's work on documents a test holds itself
+    fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Client) {
+        let state = std::cell::RefCell::new(state);
+        super::sync_open(&|f| f(&mut state.borrow_mut()), dir, client);
     }
 
     fn id(v: &Value) -> String {
@@ -302,5 +355,84 @@ mod tests {
         let want = vec!["From the laptop".to_string(), "From the phone".to_string()];
         assert_eq!(titles(&mut sa), want);
         assert_eq!(titles(&mut sb), want);
+    }
+
+    // written on both devices at once, and here again between the steps of
+    // the sync that takes the other's in: all of it on both
+    #[test]
+    fn an_edit_between_the_steps_of_a_sync_joins_what_the_sync_brings() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        let (app_a, app_b) = (tmp.path().join("laptop-app"), tmp.path().join("phone-app"));
+        let mut oa = Some(open_with(app_a.join("pages"), &mut a));
+        let edit = |o: &mut Open, page: &str, edits: Value| {
+            o.pages.handle(&json!({ "do": "edit", "page": page, "edits": edits })).unwrap();
+            o.pages.after_edit(&mut Disk { dir: &o.dir, seal: o.seal, device: o.device }, 1_000).unwrap();
+        };
+        let read = |o: &mut Open, page: &str| o.pages.handle(&json!({ "do": "read", "page": page })).unwrap();
+        let page = id(&oa.as_mut().unwrap().pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
+        let block = read(oa.as_mut().unwrap(), &page)["blocks"][0]["id"].as_str().unwrap().to_string();
+        sync_open(&mut oa, &app_a, &mut a);
+        a.sync().unwrap();
+        b.sync().unwrap();
+        let mut ob = Some(open_with(app_b.join("pages"), &mut b));
+        edit(ob.as_mut().unwrap(), &page, json!([{ "do": "set_title", "title": "From the phone" }]));
+        sync_open(&mut ob, &app_b, &mut b);
+        b.sync().unwrap();
+        a.sync().unwrap();
+        // here one more letter is typed before every step
+        let (state, typed) = (std::cell::RefCell::new(&mut oa), std::cell::Cell::new(0));
+        super::sync_open(&|f| {
+            let mut s = state.borrow_mut();
+            typed.set(typed.get() + 1);
+            edit(s.as_mut().unwrap(), &page, json!([{ "do": "set_text", "block": block, "text": "x".repeat(typed.get()) }]));
+            f(&mut s);
+        }, &app_a, &mut a);
+        assert!(typed.get() > 3);
+        a.sync().unwrap();
+        b.sync().unwrap();
+        sync_open(&mut ob, &app_b, &mut b);
+        for o in [&mut oa, &mut ob] {
+            let r = read(o.as_mut().unwrap(), &page);
+            assert_eq!(r["blocks"][0]["text"], "x".repeat(typed.get()), "{r}");
+            assert!(r.to_string().contains("From the phone"), "{r}");
+        }
+    }
+
+    // an object that is never taken, asked about anew by every change of the
+    // page list, and one is changed before every step: the sync still ends,
+    // with the page beside it taken in
+    #[test]
+    fn an_object_that_stays_unread_ends_no_sync_late() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let (mut a, mut b) = two_devices(tmp.path());
+        let (app_a, app_b) = (tmp.path().join("laptop-app"), tmp.path().join("phone-app"));
+        let mut oa = Some(open_with(app_a.join("pages"), &mut a));
+        let add = |o: &mut Open, title: &str| {
+            let page = id(&o.pages.handle(&json!({ "do": "add_page", "section": "private" })).unwrap());
+            o.pages.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_title", "title": title }] })).unwrap();
+            o.pages.after_edit(&mut Disk { dir: &o.dir, seal: o.seal, device: o.device }, 1_000).unwrap();
+            page
+        };
+        let here = add(oa.as_mut().unwrap(), "Here");
+        let mut ob = Some(open_with(app_b.join("pages"), &mut b));
+        let there = add(ob.as_mut().unwrap(), "From the phone");
+        sync_open(&mut ob, &app_b, &mut b);
+        b.put(&format!(".commonty/pages/{there}/u/{}/{:016}", "ab".repeat(32), 1), b"not a page").unwrap();
+        b.sync().unwrap();
+        a.sync().unwrap();
+        let (state, steps) = (std::cell::RefCell::new(&mut oa), std::cell::Cell::new(0));
+        super::sync_open(&|f| {
+            let mut s = state.borrow_mut();
+            steps.set(steps.get() + 1);
+            assert!(steps.get() < 30, "the sync goes on and on");
+            let o = s.as_mut().unwrap();
+            o.pages.handle(&json!({ "do": "edit", "page": here, "edits": [{ "do": "set_title", "title": format!("Here {}", steps.get()) }] })).unwrap();
+            f(&mut s);
+        }, &app_a, &mut a);
+        let o = oa.as_mut().unwrap();
+        assert!(o.pages.refused() > 0);
+        let tree = o.pages.handle(&json!({ "do": "open" })).unwrap()["tree"].to_string();
+        assert!(tree.contains("From the phone"), "{tree}");
     }
 }
