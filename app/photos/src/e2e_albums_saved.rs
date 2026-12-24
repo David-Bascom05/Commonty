@@ -112,6 +112,12 @@ fn photos_albums_never_wait_for_a_sync_and_reach_the_other_device() {
     // the phone too
     with_a_sync_out(&laptop, || {
         ask(json!({ "do": "albumDelete", "album": album }));
+        // taken back as it was, then deleted again
+        ask(json!({ "do": "albumRestore", "album": album }));
+        let v = ask(json!({ "do": "album", "album": album }));
+        assert_eq!((v["name"].as_str(), v["about"].as_str(), v["manual"].as_bool()), (Some("Maine"), Some("Cabin"), Some(true)));
+        assert_eq!(order(&v), [ids[2].clone(), ids[1].clone()]);
+        ask(json!({ "do": "albumDelete", "album": album }));
         ask(json!({ "do": "refresh" }));
         assert!(ask(json!({ "do": "albums" })).as_array().unwrap().is_empty());
     });

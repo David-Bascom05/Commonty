@@ -78,7 +78,9 @@ crate::library: impl Photos :: pub fn add_frame(&mut self, b: &dyn Blobs, id: &[
 crate::library: impl Photos :: pub fn add_raw(&mut self, b: &dyn Blobs, id: &[u8; 32], p: &RawPicture, r: &commonty_photos_render::Renditions, now: i64) -> Result<(), String>
 crate::library: impl Photos :: pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
 crate::library: impl Photos :: pub fn album_details(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut core::Details)) -> Result<(), String>
+crate::library: impl Photos :: pub fn album_kept(&self, album: &str) -> Option<(core::Album, core::Details)>
 crate::library: impl Photos :: pub fn album_named(&mut self, b: &dyn Blobs, name: &str, now: i64) -> Result<String, String>
+crate::library: impl Photos :: pub fn album_restore(&mut self, b: &dyn Blobs, album: &str, (was, details): (core::Album, core::Details)) -> Result<(), String>
 crate::library: impl Photos :: pub fn albums_shown(&self, open: bool) -> Vec<(String, String, Vec<[u8; 32]>)>
 crate::library: impl Photos :: pub fn cacheable(&self, id: &[u8; 32]) -> bool
 crate::library: impl Photos :: pub fn change(&mut self, b: &dyn Blobs, id: &[u8; 32], now: i64, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String>
