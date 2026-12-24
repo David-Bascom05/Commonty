@@ -1150,6 +1150,91 @@ fn a_crash_between_taking_in_and_saving_loses_nothing_local() {
     assert!(phone.cat.index.versions.iter().any(|v| v.path == b"later"), "what was taken in, saved with it");
 }
 
+// The box of this number takes everything but catalogs while fewer than it take them
+struct NoCatalogs(Arc<MemStore>, usize, Arc<std::sync::atomic::AtomicUsize>);
+
+impl PieceStore for NoCatalogs {
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+        if n.starts_with("index/") && self.1 >= self.2.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("no room"));
+        }
+        self.0.put(n, b)
+    }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> std::io::Result<Vec<String>> { self.0.list_page(p, a, l) }
+    fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+// Cleanup deletes nothing while a box has no catalog that needs none of it:
+// with the laptop lost right after, a new device still reads the file. `move_it`
+// leaves the file in a new bundle, before the cleanup or by the cleanup itself
+fn cleanup_with_a_box_untold(move_it: impl Fn(&mut Client, &dyn Fn())) {
+    for told in 0..3 {
+        cleanup_with_boxes_told(told, &move_it);
+    }
+}
+
+fn cleanup_with_boxes_told(told: usize, move_it: &impl Fn(&mut Client, &dyn Fn())) {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let open = Arc::new(std::sync::atomic::AtomicUsize::new(3));
+    let (mut a, _) = init_client(&dir.path().join("laptop"), "laptop");
+    for (i, b) in bs.iter().enumerate() {
+        let r = rec(i);
+        a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(NoCatalogs(b.clone(), i, open.clone())));
+    }
+    a.sync().unwrap();
+    drop(reader(&dir, &root(&a), &bs, "old"));
+    a.put("f", &data(200_000, 1)).unwrap();
+    move_it(&mut a, &|| open.store(told, Ordering::SeqCst));
+    assert!(a.gc().is_err());
+    let r = reader(&dir, &root(&a), &bs, "new");
+    assert_eq!(r.get("f").unwrap(), data(200_000, 1));
+    drop(r);
+    // told again, the old bundle goes and the file stays
+    open.store(3, Ordering::SeqCst);
+    a.sync().unwrap();
+    a.retire("new").unwrap();
+    assert_eq!(a.gc().unwrap().deleted, 1);
+    assert_eq!(pieces(&bs), 3);
+    assert_eq!(reader(&dir, &root(&a), &bs, "after").get("f").unwrap(), data(200_000, 1));
+}
+
+#[test]
+fn cleanup_after_a_reencryption_waits_for_every_box() {
+    cleanup_with_a_box_untold(|a, shut| {
+        a.sync().unwrap();
+        a.revoke("old").unwrap();
+        a.sync().unwrap();
+        assert_eq!(a.reencrypt().unwrap(), 1);
+        shut();
+    });
+}
+
+#[test]
+fn cleanup_that_repacks_waits_for_every_box() {
+    cleanup_with_a_box_untold(|a, shut| {
+        a.revoke("old").unwrap();
+        for i in 0..9 {
+            a.put(&format!("g{i}"), &data(200_000, 10 + i)).unwrap();
+        }
+        a.sync().unwrap();
+        for i in 0..9 {
+            a.purge(&format!("g{i}"), &format!("g{i}")).unwrap();
+        }
+        a.sync().unwrap();
+        shut();
+    });
+}
+
 // What another device may delete: a bundle condemned elsewhere is deleted
 // only once every device has published a catalog that saw the mark. A
 // device that took the mark in but crashed before saving never published
