@@ -215,7 +215,7 @@ function cellInput(page, col, row, state) {
     row.cells[col.id] = value;
     cells.made++;
     cells.under++;
-    const kept = keep(value, text || `${col.name} emptied`).finally(() => { cells.under--; });
+    const kept = keep(value, text || `${col.name} emptied`).finally(() => { if (!--cells.under) cells.saved = null; });
     cells.saved = Promise.all([cells.saved, kept]);
     return kept;
   };
