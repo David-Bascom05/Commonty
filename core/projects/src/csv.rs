@@ -146,7 +146,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Vec<String>>, String> {
 /// first so no spreadsheet runs it
 pub fn cell(s: &str) -> String {
     let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) && !s.parse::<f64>().is_ok() { format!("'{s}") } else { s.to_string() };
-    if s.contains([',', '"', '\n', '\r', ';']) {
+    if s.contains([',', '"', '\n', '\r', ';', '\t']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s
@@ -191,5 +191,8 @@ mod tests {
         assert_eq!(back[0][1], "a,b");
         assert_eq!(back[0][2], "-3");
         assert_eq!(back[0][3], "line\nbreak");
+        // a tab in the first line is a cell's own, not what parts the cells
+        let rows = vec![vec!["a\tb".to_string()], vec![String::new(), "\"c\td".into()]];
+        assert_eq!(read(write(&rows).as_bytes()).unwrap(), rows);
     }
 }
