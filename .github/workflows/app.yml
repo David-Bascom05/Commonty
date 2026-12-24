@@ -413,9 +413,8 @@ jobs:
           job: linux-test
       - name: Linux libraries
         run: |
-          bash .github/apt-update.sh
           # shellcheck disable=SC2086 # one package per word
-          sudo apt-get install -y $LINUX_DEPS
+          bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $LINUX_DEPS
       - name: The programs and the stories
         timeout-minutes: 30
         run: |
