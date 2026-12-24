@@ -14,6 +14,9 @@ picture() {
     Files) echo apps/files/list ;;
     FileViewer) echo apps/files/open ;;
     FilesBuckets) echo apps/files/buckets ;;
+    PagesOpen) echo apps/pages/page ;;
+    PagesDatabase) echo apps/pages/database ;;
+    PagesCommentAdd) echo apps/pages/comments ;;
     GitCreated) echo apps/git/empty ;;
     GitFolder) echo apps/git/code ;;
     GitPullOpened) echo apps/git/pull ;;
@@ -43,7 +46,7 @@ fi
 
 export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 LIBGL_ALWAYS_SOFTWARE=1
 status=0
-WALK_SECTIONS=photos,files,git,settings WALK_UNTIL=Locked WALK_SHOT="sh $here/guide-pictures.sh --shot" \
+WALK_SECTIONS=${GUIDE_SECTIONS:-photos,files,git,settings} WALK_UNTIL=${GUIDE_UNTIL:-Locked} WALK_SHOT="sh $here/guide-pictures.sh --shot" \
   xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- "${APP:-$here/../target/debug/commonty-app}" --walk || status=$?
 # 2 is the walk stopped where it was told to
 [ "$status" = 2 ]

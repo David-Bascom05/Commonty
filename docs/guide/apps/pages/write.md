@@ -1,0 +1,23 @@
+---
+title: Write and format
+description: Headings, lists, to-dos, code, photos and files in a page.
+---
+
+## Add a block
+
+1. On an empty line, type `/`.
+2. Keep typing to narrow the list, then press Enter: **Text**, **Heading 1**, **Bulleted list**, **Numbered list**, **To-do**, **Quote**, **Code**, **Divider**, **File from Files** or **Photo from Photos**.
+
+For a photo, click **Choose photo** on the block and pick one of yours.
+
+## Format words
+
+Select them, then use the [keys](shortcuts.md) for bold, italic, underline, code or strike.
+
+## Typing shortcuts
+
+At the start of a line, `# `, `## `, `- `, `1. `, `[] ` and `> ` turn it into a heading, list, to-do or quote. Turn this off in **Settings**, then **Pages**, with **Markdown shortcuts**.
+
+## Related
+
+- [Organise pages](organise.md)
