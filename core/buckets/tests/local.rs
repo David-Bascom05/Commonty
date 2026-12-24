@@ -27,30 +27,40 @@ impl Keep for Held {
     }
 }
 
-fn status(local: &Local, key: &Made, method: &str, path: &str, body: &[u8]) -> u16 {
+// a request signed with `key`, as an S3 program signs it, at `date`
+fn signed_headers(key: &Made, method: &str, path: &str, host: &str, body: &[u8], date: &str) -> Vec<(String, String)> {
     use hmac::{Hmac, Mac};
     let payload = hash(body);
-    let canonical = format!("{method}\n{path}\n\nhost:h\nx-amz-content-sha256:{payload}\nx-amz-date:{DATE}\n\nhost;x-amz-content-sha256;x-amz-date\n{payload}");
-    let scope = "20270101/us-east-1/s3/aws4_request";
-    let string = format!("AWS4-HMAC-SHA256\n{DATE}\n{scope}\n{}", hash(canonical.as_bytes()));
-    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&signing_key(&key.secret, "20270101", "us-east-1")).unwrap();
+    let day = &date[..8];
+    let canonical = format!("{method}\n{path}\n\nhost:{host}\nx-amz-content-sha256:{payload}\nx-amz-date:{date}\n\nhost;x-amz-content-sha256;x-amz-date\n{payload}");
+    let scope = format!("{day}/us-east-1/s3/aws4_request");
+    let string = format!("AWS4-HMAC-SHA256\n{date}\n{scope}\n{}", hash(canonical.as_bytes()));
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&signing_key(&key.secret, day, "us-east-1")).unwrap();
     mac.update(string.as_bytes());
     let authorization = format!(
         "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature={}",
         key.id,
         hex::encode(mac.finalize().into_bytes())
     );
-    let headers: Vec<(String, String)> = [
-        ("host", "h".to_string()),
+    [
+        ("host", host.to_string()),
         ("x-amz-content-sha256", payload),
-        ("x-amz-date", DATE.to_string()),
+        ("x-amz-date", date.to_string()),
         ("authorization", authorization),
     ]
     .into_iter()
     .map(|(n, v)| (n.to_string(), v))
-    .collect();
+    .collect()
+}
+
+fn reply(local: &Local, key: &Made, method: &str, path: &str, body: &[u8]) -> commonty_buckets::s3::Reply {
+    let headers = signed_headers(key, method, path, "h", body, DATE);
     let raw = Raw { method, path, query: "", headers: &headers };
-    local.server.respond(&raw, body.to_vec(), NOW).status
+    local.server.respond(&raw, body.to_vec(), NOW)
+}
+
+fn status(local: &Local, key: &Made, method: &str, path: &str, body: &[u8]) -> u16 {
+    reply(local, key, method, path, body).status
 }
 
 #[test]
@@ -132,4 +142,124 @@ async fn it_starts_and_stops_inside_a_runtime() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     panic!("still listening");
+}
+
+// A browser's request, on this computer: what a web page could send
+// with no key's secret (nothing signed, or signed wrongly) and its
+// preflight. None is answered with what was asked, and no answer, a
+// signed one's included, lets another origin read it.
+#[test]
+fn a_page_in_a_browser_gets_nothing_without_a_signature() {
+    use std::io::{Read, Write};
+    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
+    local.add_bucket("docs", [1; 32]).unwrap();
+    let key = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 1 << 20, NOW).unwrap();
+    assert_eq!(status(&local, &key, "PUT", "/docs/secret.txt", b"only for the key"), 200);
+    let signed = reply(&local, &key, "GET", "/docs/secret.txt", b"");
+    assert_eq!(signed.status, 200);
+    assert!(no_cross_origin(&signed.headers), "{:?}", signed.headers);
+    let running = local.serve(0).unwrap();
+    let address = running.address;
+    let forged = format!(
+        "AWS4-HMAC-SHA256 Credential={}/20270101/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature={}",
+        key.id,
+        "0".repeat(64)
+    );
+    let page = "Origin: https://a-page.example\r\nSec-Fetch-Mode: cors\r\nSec-Fetch-Site: cross-site\r\n";
+    for request in [
+        format!("GET /docs/secret.txt HTTP/1.1\r\nHost: {address}\r\n{page}Connection: close\r\n\r\n"),
+        format!("OPTIONS /docs/secret.txt HTTP/1.1\r\nHost: {address}\r\n{page}Access-Control-Request-Method: GET\r\nAccess-Control-Request-Headers: authorization\r\nConnection: close\r\n\r\n"),
+        format!("GET /docs/secret.txt HTTP/1.1\r\nHost: {address}\r\n{page}x-amz-date: {DATE}\r\nAuthorization: {forged}\r\nConnection: close\r\n\r\n"),
+        format!("GET /docs?list-type=2 HTTP/1.1\r\nHost: {address}\r\n{page}Connection: close\r\n\r\n"),
+        format!("PUT /docs/new.txt HTTP/1.1\r\nHost: {address}\r\n{page}Content-Length: 3\r\nConnection: close\r\n\r\nnew"),
+    ] {
+        let mut s = std::net::TcpStream::connect(address).unwrap();
+        s.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        let line = request.lines().next().unwrap();
+        // refused: as unsigned (403) or as not well signed (400)
+        assert!(answer.starts_with("HTTP/1.1 403") || answer.starts_with("HTTP/1.1 400"), "{line}: {answer}");
+        assert!(!answer.contains("only for the key") && !answer.contains("secret.txt</Key>"), "{line}: {answer}");
+        let headers: Vec<(String, String)> = answer
+            .split("\r\n\r\n")
+            .next()
+            .unwrap()
+            .lines()
+            .skip(1)
+            .filter_map(|l| l.split_once(':'))
+            .map(|(n, v)| (n.trim().to_string(), v.trim().to_string()))
+            .collect();
+        assert!(no_cross_origin(&headers), "{line}: {answer}");
+    }
+    assert_eq!(status(&local, &key, "GET", "/docs/new.txt", b""), 404, "nothing was written");
+}
+
+fn no_cross_origin(headers: &[(String, String)]) -> bool {
+    !headers.iter().any(|(n, _)| n.to_ascii_lowercase().starts_with("access-control-"))
+}
+
+// What a lock does to the address (Device::lock drops it, e2e.rs): an
+// upload under way when it stops leaves no object, not part of one
+#[test]
+fn an_upload_cut_off_by_a_stop_leaves_no_object() {
+    use std::io::{Read, Write};
+    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
+    local.add_bucket("docs", [1; 32]).unwrap();
+    let key = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 8 << 20, NOW).unwrap();
+    let running = local.serve(0).unwrap();
+    let address = running.address;
+    let body = vec![7u8; 4 << 20];
+    let host = address.to_string();
+    let headers = signed_headers(&key, "PUT", "/docs/big.bin", &host, &body, &amz_date(now()));
+    let mut s = std::net::TcpStream::connect(address).unwrap();
+    write!(s, "PUT /docs/big.bin HTTP/1.1\r\nContent-Length: {}\r\nConnection: close\r\n", body.len()).unwrap();
+    for (n, v) in &headers {
+        write!(s, "{n}: {v}\r\n").unwrap();
+    }
+    write!(s, "\r\n").unwrap();
+    s.write_all(&body[..body.len() / 2]).unwrap();
+    s.flush().unwrap();
+    // the half is in; then the address stops, as at a lock
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    drop(running);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::net::TcpStream::connect(address).is_ok() {
+        assert!(std::time::Instant::now() < until, "still listening after a stop");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // the rest finds nobody, or is never answered
+    s.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+    let _ = s.write_all(&body[body.len() / 2..]);
+    let mut answer = Vec::new();
+    let _ = s.read_to_end(&mut answer);
+    assert!(!String::from_utf8_lossy(&answer).starts_with("HTTP/1.1 200"), "{}", String::from_utf8_lossy(&answer));
+    assert_eq!(status(&local, &key, "GET", "/docs/big.bin", b""), 404, "no object, whole or part");
+    assert_eq!(status(&local, &key, "HEAD", "/docs/big.bin", b""), 404);
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+// YYYYMMDDTHHMMSSZ of a time
+fn amz_date(t: u64) -> String {
+    let (days, secs) = ((t / 86_400) as i64, t % 86_400);
+    // civil from days (Howard Hinnant's)
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z", secs / 3600, secs / 60 % 60, secs % 60)
+}
+
+#[test]
+fn amz_dates() {
+    assert_eq!(amz_date(NOW), DATE);
+    assert_eq!(amz_date(951_782_400 + 3_723), "20000229T010203Z");
 }
