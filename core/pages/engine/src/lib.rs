@@ -7,7 +7,7 @@
 use commonty_pages_core::formula::Value;
 use commonty_pages_core::update::{peer_id, DeviceKey, DocId, MAX_UPDATE};
 use loro::{
-    Container, ExportMode, IdSpan, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId, UndoManager,
+    Container, ExportMode, Frontiers, IdSpan, ID, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId, UndoManager,
     ValueOrContainer, VersionVector,
 };
 use serde::{Deserialize, Serialize};
@@ -111,7 +111,10 @@ pub struct Doc {
 }
 
 fn new_loro(peer: u64) -> Result<LoroDoc, Error> {
-    let d = LoroDoc::new();
+    settled(LoroDoc::new(), peer)
+}
+
+fn settled(d: LoroDoc, peer: u64) -> Result<LoroDoc, Error> {
     d.set_peer_id(peer).map_err(corrupt)?;
     let mut styles = loro::StyleConfigMap::new();
     for k in GROWING {
@@ -139,6 +142,23 @@ impl Doc {
         d.import_own(snapshot)?;
         d.taken = d.own_counter();
         Ok(d)
+    }
+
+    /// The document as it is now, to go on editing there while this one takes
+    /// in other devices' changes. Both are this device's: its edits are made
+    /// in one of the two, and the other takes them (`follow`) before it makes
+    /// any. Costs as much as the document is large
+    pub fn branch(&self) -> Result<Doc, Error> {
+        self.commit();
+        let doc = settled(self.doc.fork(), self.peer)?;
+        Ok(Doc { doc, id: self.id, peer: self.peer, taken: self.taken, undo: None, waiting: false })
+    }
+
+    /// Takes this device's own changes from the other of the two. Whether both
+    /// have the same ones now: not so when they build on changes not here
+    pub fn follow(&mut self, other: &Doc) -> Result<bool, Error> {
+        if let Some((_, bytes)) = other.peek_since(self.own_counter())? { self.import_own(&bytes)?; }
+        Ok(self.own_counter() == other.own_counter())
     }
 
     pub fn id(&self) -> DocId {
@@ -286,6 +306,11 @@ impl Doc {
         self.doc.export(ExportMode::shallow_snapshot(&self.doc.oplog_frontiers())).map_err(corrupt)
     }
 
+    /// Its first history is not here: it came from a copy without it
+    pub fn shortened(&self) -> bool {
+        self.doc.is_shallow()
+    }
+
     // a hash of the document's state, the same on every device that has the
     // same changes; what a snapshot's claim is checked against (T7)
     pub fn state_hash(&self) -> [u8; 32] {
@@ -383,6 +408,118 @@ impl Doc {
         Ok(())
     }
 
+    /// A block deleted (or joined to another) on one device while another wrote
+    /// in it: what no deletion had seen comes back, in that block, where it was.
+    /// Worked out from the document alone, so whoever has both sides makes the
+    /// same of it, whenever that is: it is the same block, and the letters a
+    /// deletion had seen go from it. Whether anything was changed
+    pub fn give_back(&mut self) -> Result<bool, Error> {
+        self.commit();
+        let t = self.blocks_tree();
+        let own = self.own_counter();
+        let mut past: Option<(ID, LoroDoc)> = None;
+        for n in t.nodes() {
+            let gone = t.is_node_deleted(&n).unwrap_or(false);
+            // what was deleted: the block, or one it is in
+            let mut top = n;
+            while let (true, Some(TreeParentId::Node(p))) = (gone, t.parent(top)) { top = p; }
+            let Some(last) = t.get_last_move_id(&top) else { continue };
+            let meta = t.get_meta(n).map_err(corrupt)?;
+            let Some(ValueOrContainer::Container(Container::Text(text))) = meta.get("text") else { continue };
+            // one there again matters only when a deletion crossed with its coming back
+            if !gone && meta.get("back").is_none() { continue; }
+            let letters: Vec<Option<ID>> = (0..text.len_unicode()).map(|i| text.get_cursor(i, Default::default()).and_then(|c| c.id)).collect();
+            // the letters a deletion had seen; whoever brought the block back had seen more
+            // (a shortened copy may not say: a device with the whole history does)
+            let Ok(at) = self.at(last) else { continue };
+            let mut seen = if gone { at.clone() } else { VersionVector::default() };
+            let unseen = |seen: &VersionVector| letters.iter().any(|l| l.is_some_and(|l| !seen.includes_id(l)));
+            if gone && !unseen(&seen) { continue; }
+            let crossed = self.deletions(top, &at)?;
+            if !gone && crossed.is_empty() { continue; }
+            for d in crossed { seen.merge(&self.at(d)?); }
+            if !unseen(&seen) {
+                if !gone { t.delete(n).map_err(corrupt)?; }
+                continue;
+            }
+            if gone {
+                if past.as_ref().is_none_or(|p| p.0 != last) { past = self.before(last).map(|d| (last, d)); }
+                let (parent, i) = past.as_ref().map_or((TreeParentId::Root, usize::MAX), |(_, d)| stood(&d.get_tree("blocks"), &t, top));
+                self.undelete(n)?;
+                let max = t.children_num(parent).unwrap_or(0) - (t.parent(n) == Some(parent)) as usize;
+                t.mov_to(n, parent, i.min(max)).map_err(corrupt)?;
+                meta.insert("back", true).map_err(corrupt)?;
+            }
+            for i in (0..letters.len()).rev().filter(|&i| letters[i].is_some_and(|l| seen.includes_id(l))) { text.delete(i, 1).map_err(corrupt)?; }
+            self.commit();
+        }
+        self.commit();
+        Ok(self.own_counter() > own)
+    }
+
+    /// The place right behind a block, or where it was if it is gone, and the
+    /// text it has; None for one that was never here
+    pub fn behind(&self, id: &str) -> Option<(Option<String>, usize, String)> {
+        let (t, n) = (self.blocks_tree(), tree_id(id).ok()?);
+        if !t.contains(n) { return None; }
+        let text = match t.get_meta(n).ok()?.get("text") { Some(ValueOrContainer::Container(Container::Text(x))) => x.to_string(), _ => String::new() };
+        let (parent, i) = if t.is_node_deleted(&n).unwrap_or(true) {
+            let past = t.get_last_move_id(&n).and_then(|last| self.before(last));
+            past.map_or((TreeParentId::Root, usize::MAX), |d| stood(&d.get_tree("blocks"), &t, n))
+        } else {
+            let parent = t.parent(n)?;
+            (parent, t.children(parent)?.iter().position(|k| *k == n)? + 1)
+        };
+        Some((if let TreeParentId::Node(p) = parent { Some(p.to_string()) } else { None }, i, text))
+    }
+
+    // what the device that made change `id` had seen, with it
+    fn at(&self, id: ID) -> Result<VersionVector, Error> {
+        self.doc.frontiers_to_vv(&Frontiers::from(id)).ok_or(Error::Corrupt("a change without its history".into()))
+    }
+
+    // the document right before change `id`; None when its history is cut off
+    fn before(&self, id: ID) -> Option<LoroDoc> {
+        let c = self.doc.get_change(id)?;
+        let to = if id.counter > c.id.counter { Frontiers::from(ID::new(id.peer, id.counter - 1)) } else { c.deps };
+        self.doc.fork_at(&to).ok()
+    }
+
+    // the deletions of a block that are not in `seen`
+    fn deletions(&self, block: TreeID, seen: &VersionVector) -> Result<Vec<ID>, Error> {
+        let ops = self.doc.export_json_updates_without_peer_compression(seen, &self.doc.oplog_vv()).map_err(corrupt)?;
+        let ops = serde_json::to_value(&ops).map_err(corrupt)?;
+        let mut out = vec![];
+        for c in ops["changes"].as_array().into_iter().flatten() {
+            let Some(peer) = c["id"].as_str().and_then(|i| i.split_once('@')?.1.parse().ok()) else { continue };
+            for op in c["ops"].as_array().into_iter().flatten() {
+                if op["content"]["type"] == "delete" && op["content"]["target"].as_str() == Some(&block.to_string()) {
+                    out.extend(op["counter"].as_i64().map(|n| ID::new(peer, n as i32)));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    // The engine moves no deleted block, but takes such a move from others: so
+    // it is written out as a change of this device and taken in
+    fn undelete(&self, block: TreeID) -> Result<(), Error> {
+        self.commit();
+        let tips: Vec<ID> = self.doc.oplog_frontiers().iter().collect();
+        let after = |i: &ID| self.doc.get_change(*i).map(|c| c.lamport + (i.counter - c.id.counter) as u32 + 1);
+        // never a time before what it follows (the engine rounds up, and clocks differ)
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let now = tips.iter().filter_map(|i| Some(self.doc.get_change(*i)?.timestamp)).fold(now, i64::max);
+        let n = self.own_counter();
+        let change = serde_json::json!({ "schema_version": 1, "start_version": {}, "peers": null, "changes": [{
+            "id": format!("{n}@{}", self.peer), "timestamp": now, "msg": null,
+            "deps": tips.iter().map(|i| i.to_string()).collect::<Vec<_>>(), "lamport": tips.iter().filter_map(after).max().unwrap_or(0),
+            "ops": [{ "container": "cid:root-blocks:Tree", "counter": n,
+                "content": { "type": "move", "target": block.to_string(), "parent": null, "fractional_index": "80" } }] }] });
+        self.doc.import_json_updates(change.to_string()).map_err(corrupt)?;
+        Ok(())
+    }
+
     pub fn set_block_type(&mut self, id: &str, kind: &str) -> Result<(), Error> {
         self.block_meta(id)?.insert("type", kind).map_err(corrupt)?;
         self.commit();
@@ -409,12 +546,29 @@ impl Doc {
         t.get_meta(id).map_err(corrupt)
     }
 
+    // for a change of it: one that is missing is made
     fn block_text(&self, id: &str) -> Result<LoroText, Error> {
-        let meta = self.block_meta(id)?;
-        match meta.get("text") {
-            Some(ValueOrContainer::Container(Container::Text(t))) => Ok(t),
-            _ => meta.insert_container("text", LoroText::new()).map_err(corrupt),
+        match self.text_there(id) {
+            Some(t) => Ok(t),
+            None => self.block_meta(id)?.insert_container("text", LoroText::new()).map_err(corrupt),
         }
+    }
+    fn text_there(&self, id: &str) -> Option<LoroText> {
+        match self.block_meta(id).ok()?.get("text") { Some(ValueOrContainer::Container(Container::Text(t))) => Some(t), _ => None }
+    }
+
+    /// Where a place in a block's text as `was` has it (in UTF-16 units) is
+    /// here. It keeps to the letter before it, or with `ahead` to the one behind
+    /// it; to where that was when it is gone. None when that cannot be said
+    pub fn place(&self, was: &Doc, id: &str, at: usize, ahead: bool) -> Option<usize> {
+        let (old, now) = (was.text_there(id)?, self.text_there(id)?);
+        let mut units = 0;
+        let letters = old.to_string().chars().take_while(|c| { units += c.len_utf16(); units <= at }).count();
+        if letters == 0 && !ahead { return Some(0); }
+        let c = old.get_cursor(letters - !ahead as usize, loro::cursor::Side::Middle)?;
+        let found = self.doc.get_cursor_pos(&c).ok()?;
+        let letters = found.current.pos + (!ahead && found.update.is_none()) as usize;
+        Some(now.to_string().chars().take(letters).map(char::len_utf16).sum())
     }
 
     // positions in UTF-16 units, as the window counts them
@@ -709,6 +863,18 @@ fn census(t: &LoroTree) -> (usize, usize) {
 
 fn tree_id(s: &str) -> Result<TreeID, Error> {
     TreeID::try_from(s).map_err(|_| Error::NoSuchBlock)
+}
+
+// where a block stood in `past`, as a place in the tree now: behind the nearest
+// one before it that is still there
+fn stood(past: &LoroTree, now: &LoroTree, block: TreeID) -> (TreeParentId, usize) {
+    let here = |n: &TreeID| !now.is_node_deleted(n).unwrap_or(true);
+    let parent = past.parent(block).unwrap_or(TreeParentId::Root);
+    let kids = past.children(parent).unwrap_or_default();
+    let parent = match parent { TreeParentId::Node(p) if !here(&p) => TreeParentId::Root, p => p };
+    let i = kids.iter().position(|k| *k == block).unwrap_or(kids.len());
+    let now = now.children(parent).unwrap_or_default();
+    (parent, kids[..i].iter().rev().find_map(|k| now.iter().position(|n| n == k)).map_or(0, |i| i + 1))
 }
 
 fn parent_of(p: Option<&str>) -> Result<TreeParentId, Error> {

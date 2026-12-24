@@ -132,18 +132,18 @@ impl Blobs for Store<'_> {
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.0.save_file(name, bytes);
+            return self.0.by("photos").save_file(name, bytes);
         }
-        self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| self.0.write_failed(e)))
+        self.0.by("photos").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
+        self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
     }
     // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| merged::update(c, name, join, change))
+        self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
@@ -151,7 +151,7 @@ impl Blobs for Store<'_> {
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| self.0.write_failed(e)))
+        self.0.by("photos").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
@@ -164,9 +164,9 @@ impl Blobs for Store<'_> {
 // one bundle up through the upload steps, the client held only between them
 pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(), String> {
     let p = up.prepare().map_err(|e| d.write_failed(e))?;
-    if !d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| d.write_failed(e)))? { return Err("the upload was taken meanwhile".into()); }
+    if !d.by("photos").with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| d.write_failed(e)))? { return Err("the upload was taken meanwhile".into()); }
     p.send().map_err(|e| e.to_string())?;
-    for w in d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| d.write_failed(e)))? { eprintln!("upload: {w}"); }
+    for w in d.by("photos").with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| d.write_failed(e)))? { eprintln!("upload: {w}"); }
     Ok(())
 }
 
@@ -192,7 +192,7 @@ impl<'a> Sending<'a> {
     fn abort(&self) {
         if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.aborts.aborted();
-            let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
+            let _ = self.d.by("photos").with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
         }
     }
 
@@ -237,7 +237,7 @@ impl Blobs for Sending<'_> {
             if n == 0 { return Ok(()); }
             let mut at=0;
             while at<n {
-                let (used,up) = self.d.with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| self.d.write_failed(e)))?;
+                let (used,up) = self.d.by("photos").with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| self.d.write_failed(e)))?;
                 at+=used;
                 if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
             }
@@ -252,20 +252,20 @@ impl Blobs for Sending<'_> {
         // a session given up since the last: what was stored before it is
         // not on the boxes, and a later session is given up with it
         if !self.aborts.clean() {
-            if let Some(d) = session { let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) }); }
+            if let Some(d) = session { let _ = self.d.by("photos").with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) }); }
             self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
             return Err("a send to the boxes stopped part way".into());
         }
         let Some(mut d) = session else { return Ok(()) };
-        let last = self.d.with_client_mut_bg(|c| Ok(c.direct_last(&mut d)))?;
+        let last = self.d.by("photos").with_client_mut_bg(|c| Ok(c.direct_last(&mut d)))?;
         if let Some(up) = last {
             if let Err(e) = self.send(up) {
                 self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
-                let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
+                let _ = self.d.by("photos").with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
                 return Err(e);
             }
         }
-        self.d.with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| self.d.write_failed(e)))
+        self.d.by("photos").with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| self.d.write_failed(e)))
     }
 }
 

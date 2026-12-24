@@ -4,7 +4,7 @@
 // only by an opaque hash of its owner and name, a record only by its number,
 // its id and whether it says public. A device writes in the clear only when
 // the head, read with a fresh nonce, says public and is the newest record it
-// holds (commonty_git_core::visibility), so one box away never stops a public
+// holds (commonty_accounts_order), so one box away never stops a public
 // push and a device that missed the repository going private publishes
 // nothing.
 //
@@ -17,7 +17,7 @@ use crate::service::{Failure, Reply, Service, Writes};
 use crate::wire::{hex32, Malformed};
 use commonty_accounts_core::policy::Purpose;
 use commonty_accounts_core::signin::{self, DEVICE};
-pub use commonty_git_core::visibility as rule;
+pub use commonty_accounts_order as rule;
 use rule::{Head, Refused};
 use ed25519_dalek::Signer;
 use serde::{Deserialize, Serialize};

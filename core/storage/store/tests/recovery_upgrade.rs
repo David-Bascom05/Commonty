@@ -59,7 +59,7 @@ fn offline_recovery_discovers_embedded_original_catalog_when_outer_catalog_omits
     let signer=client.device_key();
     let old=Envelope::create_retaining(&client.cat,client.ring(),client.account(),signer.as_ref(),false,
         vec![],vec![],1,vec![],&BTreeMap::new(),&[],&[],vec![]).unwrap();
-    let mut empty=client.cat.clone();empty.index.versions.clear();empty.bundles.clear();
+    let mut empty=client.cat.clone();empty.index.versions=Default::default();empty.bundles.clear();
     let outer=Envelope::create_retaining(&empty,client.ring(),client.account(),signer.as_ref(),true,
         vec![recovery::name(&old)],vec![],2,vec![],&BTreeMap::new(),&[],&[],vec![old.clone()]).unwrap();
     let store=DirStore::create_local(disk.path()).unwrap();
