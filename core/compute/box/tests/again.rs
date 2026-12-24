@@ -107,3 +107,77 @@ fn a_disk_set_aside_outlives_a_half_written_one() {
         assert!(!disks.join("root.qcow2.old").exists());
     }
 }
+
+/// Every file and folder under `d` that is the computer's
+fn left(d: &std::path::Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for e in fs::read_dir(d).into_iter().flatten().flatten() {
+        if e.file_name() == ID {
+            found.push(e.path());
+        } else if e.file_type().is_ok_and(|t| t.is_dir()) {
+            found.extend(left(&e.path()));
+        }
+    }
+    found
+}
+
+/// Its disks, where `place` says a move left them
+fn disks(d: &std::path::Path, place: &str) -> PathBuf {
+    let at = d.join("state").join(place).join(ID);
+    fs::create_dir_all(&at).unwrap();
+    fs::write(at.join("root.qcow2"), b"system").unwrap();
+    fs::write(at.join("home.qcow2"), b"files").unwrap();
+    at
+}
+
+// a restore cut short leaves the disks back among the computers while the
+// record still says Trash: a purge takes them there too
+#[test]
+fn a_purge_after_a_restore_cut_short_leaves_nothing() {
+    let (d, h) = host("purge-restored", Some(5));
+    disks(&d, "computers");
+    work_as(&h, None, |h| h.begin(Order::Purge { id: ID.into(), closed: false })).unwrap();
+    assert_eq!(left(&d), Vec::<PathBuf>::new());
+    assert!(h.lock().unwrap().state.computers.is_empty());
+}
+#[test]
+fn a_restore_asked_again_after_it_was_cut_short_brings_the_computer_back() {
+    let (d, h) = host("restore-again", Some(5));
+    let at = disks(&d, "computers");
+    work_as(&h, None, |h| h.begin(Order::Restore { id: ID.into() })).unwrap();
+    assert_eq!(fs::read(at.join("home.qcow2")).unwrap(), b"files");
+    assert_eq!(h.lock().unwrap().state.computers[ID].trashed, None);
+}
+// a delete cut short leaves the disks in Trash while the record says not:
+// nothing makes new ones in their place, and asked again it ends
+#[test]
+fn after_a_delete_cut_short_nothing_replaces_the_disks_and_a_purge_leaves_nothing() {
+    let (d, h) = host("delete-cut", None);
+    let at = disks(&d, "trash");
+    for order in [Order::Start { id: ID.into() }, Order::Rebuild { id: ID.into(), os: None, wipe: true }, Order::Purge { id: ID.into(), closed: false }] {
+        assert!(work_as(&h, None, |h| h.begin(order.clone())).is_err(), "{order:?}");
+        assert!(!d.join("state/computers").join(ID).exists(), "{order:?}");
+        assert_eq!(fs::read(at.join("home.qcow2")).unwrap(), b"files", "{order:?}");
+    }
+    work_as(&h, None, |h| h.begin(Order::Delete { id: ID.into(), closing: false })).unwrap();
+    work_as(&h, None, |h| h.begin(Order::Purge { id: ID.into(), closed: false })).unwrap();
+    assert_eq!(left(&d), Vec::<PathBuf>::new());
+}
+#[test]
+fn a_purge_removes_nothing_of_a_computer_still_running() {
+    let (d, h) = host("purge-running", Some(5));
+    let at = disks(&d, "computers");
+    h.lock().unwrap().config.systemctl = found("true").into();
+    assert!(work_as(&h, None, |h| h.begin(Order::Purge { id: ID.into(), closed: false })).is_err());
+    assert!(at.join("home.qcow2").exists());
+    assert!(h.lock().unwrap().state.computers.contains_key(ID));
+}
+#[test]
+fn a_purge_that_cannot_remove_the_key_says_so_and_keeps_the_record() {
+    let (d, h) = host("purge-key", Some(5));
+    let key = d.join("state/keys").join(ID);
+    fs::remove_file(&key).unwrap();
+    fs::create_dir(&key).unwrap();
+    assert!(work_as(&h, None, |h| h.begin(Order::Purge { id: ID.into(), closed: false })).is_err());
+    assert!(h.lock().unwrap().state.computers.contains_key(ID));
+}
