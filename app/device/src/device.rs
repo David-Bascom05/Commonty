@@ -69,6 +69,20 @@ struct StatusFiles {
     unread: Option<Option<(usize, u64)>>,
 }
 
+/// The window's way to have the screens of these apps read again
+pub type Page = Box<dyn Fn(&[&'static str]) + Send + Sync>;
+
+// Told behind what was done here, by one thread at a time (`Device::tell`)
+#[derive(Default)]
+struct Telling {
+    // the apps whose files changed, and which app changed them
+    apps: crate::hooks::ChangedBy,
+    // the apps whose screens read again
+    page: std::collections::BTreeSet<&'static str>,
+    // whether a thread is at it
+    at_it: bool,
+}
+
 /// The device: a handle, so what runs beside it (a service's own thread,
 /// hooks.rs) keeps it while it needs it
 #[derive(Clone)]
@@ -154,9 +168,11 @@ pub struct Parts {
     pub views: crate::reads::Views,
     /// services whose files a sync changed, for the window (lib.rs tells it)
     pub changed: Mutex<std::collections::BTreeSet<&'static str>>,
-    // whose files changed on this device, and which app changed them, that the
-    // apps are not told of yet; and whether a thread is at it (`changed_here`)
-    telling: Mutex<(crate::hooks::ChangedBy, bool)>,
+    /// how the window is told that an app's screens read again (`tell_page`):
+    /// set once, by the shell
+    pub page: std::sync::OnceLock<Page>,
+    // what is still to be told of changes made on this device
+    telling: Mutex<Telling>,
     /// the account may save new content, as last checked (an unlock, a
     /// sync): what the inbox is taken in by when the client comes back
     content_ok: std::sync::atomic::AtomicBool,
@@ -393,6 +409,7 @@ impl Device {
             views: Default::default(),
             content_ok: Default::default(),
             changed: Default::default(),
+            page: Default::default(),
             telling: Default::default(),
             privnet: Default::default(),
             again: Default::default(),
@@ -940,36 +957,55 @@ impl Device {
     /// a time and at most every TELL_PACE, so the call that changed them waits
     /// for nobody
     pub(crate) fn changed_here(&self, by: Option<&'static str>, names: impl Iterator<Item = impl AsRef<str>>) {
-        const TELL_PACE: std::time::Duration = std::time::Duration::from_millis(250);
         let apps: Vec<_> = names.flat_map(|n| crate::reads::apps_of(n.as_ref())).map(|a| (a, by)).collect();
-        if apps.is_empty() || self.sitting().is_none() {
+        if !apps.is_empty() {
+            self.tell(|t| t.apps.extend(apps));
+        }
+    }
+
+    /// The screens of `app` read again (`changed(services)` on the page), as
+    /// after a sync: work behind the window is done, or `synced` told it of
+    /// another app's change. Never waits; often called, told a few times a
+    /// second. Nothing while locked
+    pub fn tell_page(&self, app: &'static str) {
+        self.tell(|t| {
+            t.page.insert(app);
+        });
+    }
+
+    fn tell(&self, add: impl FnOnce(&mut Telling)) {
+        const TELL_PACE: std::time::Duration = std::time::Duration::from_millis(250);
+        if self.sitting().is_none() {
             return;
         }
-        fn telling(d: &Device) -> std::sync::MutexGuard<'_, (crate::hooks::ChangedBy, bool)> {
+        fn telling(d: &Device) -> std::sync::MutexGuard<'_, Telling> {
             d.telling.lock().unwrap_or_else(|e| e.into_inner())
         }
         let mut t = telling(self);
-        t.0.extend(apps);
-        if std::mem::replace(&mut t.1, true) {
+        add(&mut t);
+        if std::mem::replace(&mut t.at_it, true) {
             return;
         }
         drop(t);
         let d = self.clone();
         let begun = std::thread::Builder::new().name("changed here".into()).spawn(move || loop {
-            let apps = {
+            let (apps, page) = {
                 let mut t = telling(&d);
-                if t.0.is_empty() {
-                    t.1 = false;
+                if t.apps.is_empty() && t.page.is_empty() {
+                    t.at_it = false;
                     return;
                 }
-                std::mem::take(&mut t.0)
+                (std::mem::take(&mut t.apps), std::mem::take(&mut t.page))
             };
+            if let Some(shows) = d.page.get().filter(|_| !page.is_empty() && d.sitting().is_some()) {
+                shows(&page.into_iter().collect::<Vec<_>>());
+            }
             crate::hooks::changed_here(&d, &apps);
             std::thread::sleep(TELL_PACE);
         });
         if begun.is_err() {
             // told with the next change
-            telling(self).1 = false;
+            telling(self).at_it = false;
         }
     }
 
@@ -981,16 +1017,21 @@ impl Device {
     fn refreshed(&self, before: &Client, after: Arc<Client>) {
         self.note_lost(&after);
         self.note_unread();
-        let old: std::collections::HashMap<String, _> =
+        let mut old: std::collections::HashMap<String, _> =
             before.list().into_iter().map(|l| (l.name, l.version)).collect();
         let (mut services, mut apps) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
-        let new = after.list();
-        let gone = old.len() + new.iter().filter(|l| !old.contains_key(&l.name)).count() != new.len();
-        for l in new.iter().filter(|l| old.get(&l.name) != Some(&l.version)) {
-            services.extend(crate::reads::services_of(&l.name));
-            apps.extend(crate::reads::apps_of(&l.name));
+        let mut changed = |name: &str| {
+            services.extend(crate::reads::screens_of(name));
+            apps.extend(crate::reads::apps_of(name));
+        };
+        for l in after.list() {
+            if old.remove(&l.name) != Some(l.version) {
+                changed(&l.name);
+            }
         }
-        if gone {
+        // what is left was deleted
+        if !old.is_empty() {
+            old.keys().for_each(|name| changed(name));
             services.extend(["files", "home"]);
         }
         if !services.is_empty() {
@@ -2147,6 +2188,40 @@ pub(crate) mod tests {
             tx.send(()).unwrap();
         });
         done.recv_timeout(std::time::Duration::from_secs(60)).expect("a service held the device up");
+    }
+
+    // What another device added, changed or deleted, in the app's folder or in
+    // its hidden one: the app is told by its own name, and so is the window
+    // of the first
+    #[test]
+    fn an_app_is_told_of_its_own_files_a_sync_changed_or_deleted() {
+        use std::collections::BTreeSet;
+        static TOLD: Mutex<Vec<BTreeSet<&'static str>>> = Mutex::new(Vec::new());
+        struct Hears;
+        impl crate::hooks::Service for Hears {
+            fn forget(&self, _: &Device, _: u64) {}
+            fn synced(&self, _: &Device, apps: &BTreeSet<&'static str>) {
+                TOLD.lock().unwrap().push(apps.clone());
+            }
+        }
+        crate::hooks::register("hears", &Hears);
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        let text = |e: commonty_storage::Error| e.to_string();
+        for (name, shown) in [("hears/a", true), (".commonty/hears/b", false)] {
+            for change in ["added", "changed", "deleted"] {
+                let before = d.read_copy().unwrap();
+                // by the app itself, so only the sync's part below tells it
+                d.by("hears").with_client_mut(|c| if change == "deleted" { c.delete(name).map_err(text) } else { c.put(name, change.as_bytes()).map(drop).map_err(text) }).unwrap();
+                TOLD.lock().unwrap().clear();
+                d.changed.lock().unwrap().clear();
+                d.refreshed(&before, d.read_copy().unwrap());
+                assert!(TOLD.lock().unwrap().iter().any(|t| t.contains("hears")), "{name} {change}: the app was not told");
+                assert_eq!(d.changed.lock().unwrap().contains("hears"), shown, "{name} {change}: the window");
+            }
+        }
+        d.lock(commonty_app_core::lock::Why::Asked);
     }
 
     #[test]
