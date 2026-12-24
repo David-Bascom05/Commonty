@@ -62,6 +62,22 @@ the same moments give:
 The Mandarin talk has no such word times; with the 0.44 s below it is about
 1.4 s, an estimate.
 
+**The whole path as the app has it**, five minutes each way on the Pixel 9: the
+engine in one process, the phone's own voice in another, following the engine's
+events live by the rule under "The spoken output". From the end of the spoken
+word, median and slowest tenth:
+
+| | Mandarin to English | English to Mandarin |
+| --- | --- | --- |
+| Read, every word | 1.8 / 3.0 s | 2.0 / 3.3 s |
+| Read, the newest word each time words became final | 1.4 / 2.4 s | 1.6 / 2.6 s |
+| Heard, every word | 2.9 / 4.9 s | 3.8 / 6.1 s |
+
+0.44 s of each Mandarin figure is estimated. The playing was counted, not
+sounded. No word was left as text only, no sound was lost, and it was never
+said to be behind. It took 1.65 to 1.7 GB when loaded and up to 2.2 GB in use,
+and left at least 1,073 MB free; the skin reached 38.9 C.
+
 ## The plan for one second
 
 From a word said to its translation on the screen, live on the phone, ten
@@ -209,10 +225,12 @@ laptop GPU with the same layout):
   sound. It takes about 235 MB and gives back all but 40 MB when closed; a
   second opening did not add to that by more than 3 MB.
 
-  Live on the Pixel 9 beside the translator, the first 20.6 minutes of a
-  30-minute run (the cable came out; the rest is not read yet): 2,588 runs of
-  the model, median 113 ms, slowest 232 ms, none over the 240 ms of a piece.
-  It was never more than 235 ms behind the sound, and no sound was missing.
+  Live on the Pixel 9 beside the translator for 30 minutes: 3,773 runs of the
+  model, one for every 480 ms of sound, median 113 ms, two over 240 ms (the
+  slower, 277 ms, closed the recording), none over 480 ms. While sound came it
+  was never more than 286 ms behind, no later at the end than at the start,
+  and no sound was missing. Words were solid after 0.96 s (median), 1.51 s for
+  the slowest tenth; the phone's skin reached 41.2 C.
 
 - **ONNX Runtime is built from source**, 1.32.0, with only the operators this
   model uses and without the part that reports to Microsoft, which their own
@@ -224,8 +242,9 @@ laptop GPU with the same layout):
   was measured is under "Who speaks".
 - The screens are built on the stand-in (feature `stand-in`), which keeps the
   same contract tests.
-- **`unload` gives the memory back.** Shown on a laptop, three times loaded
-  and closed; not yet on the phone.
+- **`unload` gives the memory back.** On the Pixel 9, twice in each of
+  two runs: loaded in 7.8 to 10.0 s, all but 105 to 122 MB given back, and the
+  next talk worked.
 - **The models are a pack** (`pack.json`): five files, 1.18 GB, each with its
   size, hash and licence. Where it is downloaded from is not decided.
 
