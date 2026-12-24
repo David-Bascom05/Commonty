@@ -82,6 +82,8 @@ with subtest("a disk that is there and does not answer is reported, and holds no
     )[1])
     assert status == 0, f"the service did not finish: {status}"
     box.succeed("grep -q 'a restart of the box brings it back' /var/lib/commonty/disk-back/data0.note")
+    # whether zed happens to be stuck or not, it cannot hold the shutdown long
+    assert box.succeed("systemctl show -p TimeoutStopUSec --value zfs-zed.service").strip() == "5s"
     started = time.monotonic()
     box.shutdown()
     took = time.monotonic() - started
