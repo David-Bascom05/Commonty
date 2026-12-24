@@ -104,11 +104,28 @@ fn handler() -> Handler {
         commands::buckets,
         commands::passwords,
     ]);
+    let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
     return Box::new(move |invoke| if walk::on() { walk::handle(invoke) } else { real(invoke) });
     #[cfg(not(target_os = "android"))]
     real
+}
+
+/// Locked, only `WHILE_LOCKED` runs: every call of the window passes here
+/// first, so no command has to remember to ask
+fn gated(real: Handler) -> Handler {
+    Box::new(move |invoke| {
+        let message = &invoke.message;
+        if !commonty_app_core::commands::WHILE_LOCKED.contains(&message.command())
+            && !doortest::report(message.command(), message.payload())
+            && message.webview_ref().state::<Device>().unlocked_here().is_err()
+        {
+            invoke.resolver.reject("locked");
+            return true;
+        }
+        real(invoke)
+    })
 }
 
 /// Phones: mail the boxes hold is taken in after each sync, and a
@@ -223,6 +240,7 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    smoke::began();
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
     commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE_FOR_NOW);
@@ -244,7 +262,10 @@ pub fn run() {
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
     // the services told what the device does, before anything opens it
     services::register();
-    headless::isolate();
+    let own = headless::isolate();
+    // where the environment cannot move the app's folder (Windows, the Macs),
+    // a test's app is given its own
+    let own = own.filter(|_| !cfg!(target_os = "linux")).map(|root| root.join("data"));
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
     let context = context();
@@ -358,9 +379,12 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(updater::plugin());
     builder
-        .setup(|app| {
+        .setup(move |app| {
             titlebar::buttons();
-            let dir = app.path().app_data_dir()?;
+            let dir = match own {
+                Some(d) => d,
+                None => app.path().app_data_dir()?,
+            };
             // one copy of the app at a time: a second start brings the first
             // one's window up and ends, before it opens anything
             #[cfg(desktop)]

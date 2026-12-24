@@ -19,6 +19,12 @@ class Web(unittest.TestCase):
     def test_the_example_screen(self):
         self.run_node("tests/web/example_screen.test.mjs")
 
+    def test_markdown_from_anyone(self):
+        self.run_node("tests/web/markdown.test.mjs")
+
+    def test_the_screen_a_state_gives_and_the_settings_race(self):
+        self.run_node("tests/web/app.test.mjs")
+
 
 if __name__ == "__main__":
     unittest.main()
