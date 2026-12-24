@@ -10,6 +10,8 @@ use std::collections::BTreeMap;
 /// Where the report is in a job's artifacts archive
 pub const FOLDER: &str = ".commonty-report";
 pub const FILE: &str = "report.json";
+/// Where a job leaves what it asks of its repository (git.md, Job tokens)
+pub const ASKS: &str = ".commonty-asks";
 /// GitHub's: a step summary at most 1 MiB
 pub const MOST_SUMMARY: usize = 1 << 20;
 /// GitHub shows 10 of each kind a step, 50 a job

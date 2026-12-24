@@ -443,8 +443,9 @@ pub fn collect_artifacts(tools: &Tools, workspace: &Path) -> Result<(), String> 
 /// The job's last step (engine::report_step): its outputs, from the values
 /// the engine evaluated into this process's environment, and its summary,
 /// written into the job's artifacts. What an upload named the same is replaced.
-pub fn collect_report(artifacts: &Path) -> Result<(), String> {
-    use commonty_ci_workflow::report::{Report, FILE, FOLDER, MOST_SUMMARY};
+pub fn collect_report(artifacts: &Path, workspace: &Path) -> Result<(), String> {
+    use commonty_ci_workflow::report::{Report, ASKS, FILE, FOLDER, MOST_SUMMARY};
+    use commonty_ci_workflow::secrets::{holds_part, mask_parts};
     let names: Vec<String> = serde_json::from_str(&std::env::var("COMMONTY_OUTPUT_NAMES").unwrap_or_else(|_| "[]".into()))
         .map_err(|e| e.to_string())?;
     let mut report = Report::default();
@@ -461,7 +462,82 @@ pub fn collect_report(artifacts: &Path) -> Result<(), String> {
             }
         }
     }
-    write_report(artifacts, FOLDER, FILE, &serde_json::to_vec(&report).map_err(|e| e.to_string())?)
+    let token = std::env::var("COMMONTY_TOKEN").unwrap_or_default();
+    if !token.is_empty() {
+        let masked = |v: &mut String| *v = String::from_utf8_lossy(&mask_parts(v.as_bytes(), &token)).into_owned();
+        report.outputs.values_mut().filter(|v| holds_part(v.as_bytes(), &token)).for_each(String::clear);
+        masked(&mut report.summary);
+        // what the job uploaded, and what it added to the cache
+        drop_holding(artifacts, &token, None)?;
+        if let Some(cache) = cache_home() {
+            drop_holding(&cache, &token, artifacts.metadata().and_then(|m| m.modified()).ok())?;
+        }
+    }
+    write_report(artifacts, FOLDER, FILE, &serde_json::to_vec(&report).map_err(|e| e.to_string())?)?;
+    copy_asks(&workspace.join(ASKS), &artifacts.join(ASKS))
+}
+
+/// Removes every file under `folder` (changed since `since`, when given) that
+/// holds a part of the job's token
+fn drop_holding(folder: &Path, token: &str, since: Option<std::time::SystemTime>) -> Result<(), String> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_dir() {
+            drop_holding(&entry.path(), token, since)?;
+        } else if kind.is_file() {
+            if since.is_some_and(|at| entry.metadata().and_then(|m| m.modified()).is_ok_and(|m| m < at)) {
+                continue;
+            }
+            if holds(&entry.path(), token)? {
+                fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+// read a piece at a time, each overlapping the next by the token's length
+fn holds(path: &Path, token: &str) -> Result<bool, String> {
+    let mut file = File::open(path).map_err(|e| e.to_string())?;
+    let mut held = Vec::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(false);
+        }
+        held.extend_from_slice(&buf[..n]);
+        if commonty_ci_workflow::secrets::holds_part(&held, token) {
+            return Ok(true);
+        }
+        held.drain(..held.len().saturating_sub(token.len()));
+    }
+}
+
+/// What the job asks of its repository, from its workspace into its results:
+/// plain files only, never through a link, replacing anything uploaded under
+/// that name
+fn copy_asks(from: &Path, to: &Path) -> Result<(), String> {
+    if let Ok(found) = fs::symlink_metadata(to) {
+        if found.is_dir() { fs::remove_dir_all(to) } else { fs::remove_file(to) }.map_err(|e| e.to_string())?;
+    }
+    if !fs::symlink_metadata(from).is_ok_and(|m| m.is_dir()) {
+        return Ok(());
+    }
+    fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(from).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_type().map_err(|e| e.to_string())?.is_file() {
+            fs::copy(entry.path(), to.join(entry.file_name())).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// Never through a link a step left in the folder's place
@@ -814,4 +890,24 @@ mod tests {
         std::os::unix::fs::symlink("/etc", image.join("out")).unwrap();
         assert!(seed_home(&image, &dir.path().join("home")).is_err());
     }
+    #[test]
+    fn what_a_job_asks_comes_home_and_its_token_is_in_nothing_kept() {
+        let dir = std::env::temp_dir().join(format!("commonty-asks-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (artifacts, workspace) = (dir.join("artifacts"), dir.join("work"));
+        fs::create_dir_all(artifacts.join("up")).unwrap();
+        fs::create_dir_all(workspace.join(".commonty-asks")).unwrap();
+        let token = "a-made-up-token-for-this-test-only";
+        fs::write(artifacts.join("up/leak"), format!("{}\n{}", &token[..16], &token[16..])).unwrap();
+        fs::write(artifacts.join("up/fine"), "nothing").unwrap();
+        fs::write(workspace.join(".commonty-asks/asks.jsonl"), "{}").unwrap();
+        std::env::set_var("COMMONTY_TOKEN", token);
+        let got = collect_report(&artifacts, &workspace);
+        std::env::remove_var("COMMONTY_TOKEN");
+        got.unwrap();
+        assert!(!artifacts.join("up/leak").exists() && artifacts.join("up/fine").exists());
+        assert_eq!(fs::read_to_string(artifacts.join(".commonty-asks/asks.jsonl")).unwrap(), "{}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
 }

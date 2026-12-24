@@ -740,6 +740,9 @@ struct Pending {
     /// (sent by hand, or by an older app) is the whole box
     #[serde(default)]
     takes: Option<(Size, bool)>,
+    /// the job's token, stopped when it is no longer out
+    #[serde(default)]
+    token: Option<crate::jobtoken::Token>,
 }
 const PENDING: &str = "control-jobs";
 /// held while the list is read, changed and written: a job sent while others
@@ -814,7 +817,7 @@ impl Device {
         let job = kept.job.clone();
         self.remember(Pending {
             kept, repo: repo.into(), box_key: box_key.into(), revision,
-            workflow: workflow.into(), job_name: job_name.into(), sent, spec: None, takes: None,
+            workflow: workflow.into(), job_name: job_name.into(), sent, spec: None, takes: None, token: None,
         })?;
         Ok(job)
     }
@@ -1012,12 +1015,28 @@ impl Device {
                 // the run's check, for the box to sign
                 let check = commonty_git::dispatch::assignment(&spec, &local.username, &a.box_key, now()).sign_with(key.public(), &sign)?;
                 let stub = serde_json::json!({ "assignment": check, "event": spec.event }).to_string();
-                let secrets = self.secrets_of(local, &spec)?;
-                let (kept, sent) = self.send_to_box(control, a, offer, input, &bare, stub, &secrets, spec.once.is_some())?;
+                let mut secrets = self.secrets_of(local, &spec)?;
+                let mut token = None;
+                if !spec.fork {
+                    if let Some((made, value)) = self.job_token(local, &spec, GIVE_UP_SECONDS)? {
+                        let mut reference = [0u8; 32];
+                        getrandom::getrandom(&mut reference).map_err(|e| e.to_string())?;
+                        secrets.push((commonty_ci_workflow::secrets::JOB_TOKEN.into(), value, hex::encode(reference)));
+                        token = Some(made);
+                    }
+                }
+                let (kept, sent) = match self.send_to_box(control, a, offer, input, &bare, stub, &secrets, spec.once.is_some()) {
+                    Ok(sent) => sent,
+                    Err(e) => {
+                        self.stop_token(&token)?;
+                        return Err(e);
+                    }
+                };
                 self.remember(Pending {
                     kept, repo: spec.repo.clone(), box_key: a.box_key.clone(), revision: spec.commit.clone(),
                     workflow: spec.workflow.clone(), job_name: spec.job_name.clone(), sent, spec: Some(spec.clone()),
                     takes: Some((size_on(image, &spec.runs_on, offer), image.box_licence)),
+                    token,
                 })
             })();
             match sent {
@@ -1041,7 +1060,9 @@ impl Device {
         let mut still = Vec::new();
         let mut done = Vec::new();
         let _held = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        for p in self.pending()? {
+        let out = self.pending()?;
+        let tokens: Vec<(String, Option<crate::jobtoken::Token>)> = out.iter().map(|p| (p.kept.job.clone(), p.token.clone())).collect();
+        for p in out {
             let Some(a) = self.added()?.into_iter().find(|a| a.box_key == p.box_key) else {
                 self.moved_on(&p, false, Default::default())?;
                 continue;
@@ -1104,6 +1125,11 @@ impl Device {
             }
         }
         self.save_pending(&kept)?;
+        for (job, token) in tokens {
+            if !kept.iter().any(|p| p.kept.job == job) {
+                self.stop_token(&token)?;
+            }
+        }
         Ok(serde_json::json!({ "done": done, "waiting": kept.len() }))
     }
 
@@ -1123,7 +1149,7 @@ impl Device {
                 Err(last)
             })
         };
-        let (output, log, artifacts) =
+        let (mut output, log, artifacts) =
             commonty_ci_client::private::open_results(&p.kept, &get("result")?, &get("log")?, &get("artifacts")?)?;
         let name = p.spec.as_ref().and_then(|s| s.name.as_deref()).unwrap_or(&p.job_name);
         // the log is masked again here, before it is stored; an output that
@@ -1144,22 +1170,43 @@ impl Device {
         };
         let mut masked = Vec::new();
         commonty_git::ci::mask(&log[..], &mut masked, &held)?;
+        // no part of the job's token is kept, however it was broken up
+        let token = p.token.as_ref().map(|t| t.secret.as_str()).unwrap_or_default();
+        let holds_token = |bytes: &[u8]| !token.is_empty() && commonty_ci_workflow::secrets::holds_part(bytes, token);
+        if holds_token(&masked) {
+            masked = commonty_ci_workflow::secrets::mask_parts(&masked, token);
+        }
         // a public repository's artifacts are public: ones that hold a
         // secret are not kept
-        let leaked = held.iter().any(|s| s.len() >= 4 && artifacts.windows(s.len()).any(|w| w == s.as_bytes()));
+        let leaked = holds_token(&artifacts) || held.iter().any(|s| s.len() >= 4 && artifacts.windows(s.len()).any(|w| w == s.as_bytes()));
         let kept_artifacts: &[u8] = if leaked {
             masked.extend_from_slice(b"\ncommonty: the job's artifacts and summaries held a secret and were not kept\n");
             &[]
         } else {
             &artifacts
         };
+        // what the job asked for, before its run is written: one that fails
+        // makes the run red, and the box's passing check is not kept
+        let mut refused = Vec::new();
+        if let Some(spec) = &p.spec {
+            let passed = output.verdict == commonty_ci_client::Verdict::Verified;
+            refused = self.job_asks(spec, &p.kept.job, &p.token, passed, &artifacts)?;
+        }
+        for line in &refused {
+            let line = format!("\ncommonty: {line}");
+            let line = if token.is_empty() { line.into_bytes() } else { commonty_ci_workflow::secrets::mask_parts(line.as_bytes(), token) };
+            masked.extend_from_slice(&line);
+        }
+        if !refused.is_empty() {
+            output.verdict = commonty_ci_client::Verdict::Failed;
+        }
         let run = self.store_run(&p.repo, &p.kept.job, &p.revision, &p.workflow, name, p.sent, &output, &masked, kept_artifacts)?;
-        if report.outputs.iter().any(|o| o.name == "check") {
+        if refused.is_empty() && report.outputs.iter().any(|o| o.name == "check") {
             self.keep_check(&p.repo, &p.box_key, &get("check")?)?;
         }
         let passed = output.verdict == commonty_ci_client::Verdict::Verified;
         let mut outputs = commonty_git::runs::report_of(&artifacts).outputs;
-        outputs.retain(|_, v| !held.iter().any(|s| !s.is_empty() && v.contains(s.as_str())));
+        outputs.retain(|_, v| !holds_token(v.as_bytes()) && !held.iter().any(|s| !s.is_empty() && v.contains(s.as_str())));
         if let Some(spec) = &p.spec {
             self.keep_artifacts(spec, &artifacts)?;
         }

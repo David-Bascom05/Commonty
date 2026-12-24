@@ -6,6 +6,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::gitlocal::{Counter, Way};
 use commonty_git::app::{Action, Local};
 use serde_json::Value;
 
@@ -302,29 +303,6 @@ impl Ordering {
 
 /// Issue and pull request numbers from the users Worker (docs/design/git.md,
 /// Numbers), asked with this device's key for its account
-struct Counter {
-    users: std::sync::Arc<commonty_accounts::Users>,
-    account: [u8; 32],
-    device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
-}
-
-struct Way<'a>(&'a dyn commonty_storage::keys::DeviceKey);
-
-impl commonty_accounts::Speaker for Way<'_> {
-    fn public(&self) -> [u8; 32] {
-        self.0.public()
-    }
-    fn sign(&self, bytes: &[u8]) -> [u8; 64] {
-        self.0.sign(bytes)
-    }
-}
-
-impl commonty_git::talk::Counter for Counter {
-    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
-        self.users.git_number(&self.account, &Way(self.device.as_ref()), rid, subject)
-    }
-}
-
 /// Usernames and their storage keys as the names log has them, checked
 /// whole by the users client (a lying Worker cannot give a name to another
 /// key): members only, each name its own, as the box serves them

@@ -534,6 +534,7 @@ crate::report: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pu
 crate::report: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Annotation :: pub title: Option<String>
 crate::report: impl Report
 crate::report: impl Report :: pub fn read(bytes: &[u8]) -> Result<Report, String>
+crate::report: pub const ASKS: &str
 crate::report: pub const FILE: &str
 crate::report: pub const FOLDER: &str
 crate::report: pub const MOST_ANNOTATIONS: usize
@@ -543,6 +544,13 @@ crate::report: pub fn annotation(line: &str) -> Option<Annotation>
 crate::report: pub fn annotations(output: &str) -> Vec<Annotation>
 crate::report: pub fn annotations_of_log(log: &str) -> Vec<Annotation>
 crate::resolve: pub fn job_document(document: &mut Yaml, job: &str, resolved: Option<&Resolved>, given_secrets: &[&str]) -> Result<(), String>
+crate::resolve: pub fn use_job_token(document: &mut Yaml)
+crate::secrets: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Permissions
+crate::secrets: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Permissions :: pub checks: bool
+crate::secrets: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Permissions :: pub contents_read: bool
+crate::secrets: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Permissions :: pub contents_write: bool
+crate::secrets: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Permissions :: pub issues: bool
+crate::secrets: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Permissions :: pub pull_requests: bool
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Scope
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Scope :: Account
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub enum Scope :: Environment(String, String)
@@ -575,6 +583,8 @@ crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] p
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SettingsRecord :: pub sig: [u8; 64]
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SettingsRecord :: pub signer: [u8; 32]
 crate::secrets: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct SettingsRecord :: pub warned_at: Option<u64>
+crate::secrets: impl Permissions
+crate::secrets: impl Permissions :: pub const READ: Permissions
 crate::secrets: impl SecretRecord
 crate::secrets: impl SecretRecord :: pub fn allows(&self, branch: &str, workflow: &str) -> bool
 crate::secrets: impl SecretRecord :: pub fn deletion(account: [u8; 32], scope: Scope, name: &str, seq: u64, device: &SigningKey) -> SecretRecord
@@ -586,12 +596,17 @@ crate::secrets: impl SettingsRecord
 crate::secrets: impl SettingsRecord :: pub fn check(&self) -> Result<(), String>
 crate::secrets: impl SettingsRecord :: pub fn sign(mut self, device: &SigningKey) -> Result<SettingsRecord, String>
 crate::secrets: impl SettingsRecord :: pub fn verify(&self) -> bool
+crate::secrets: pub const FRAGMENT: usize
+crate::secrets: pub const JOB_TOKEN: &str
 crate::secrets: pub const LONGEST_VALUE: usize
 crate::secrets: pub const MOST_RECIPIENTS: usize
 crate::secrets: pub fn current(records: &[SecretRecord]) -> Vec<&SecretRecord>
 crate::secrets: pub fn for_job<'a>(records: &'a[SecretRecord], repo: &str, environment: Option<&str>) -> Vec<&'a SecretRecord>
+crate::secrets: pub fn holds_part(bytes: &[u8], token: &str) -> bool
+crate::secrets: pub fn mask_parts(bytes: &[u8], token: &str) -> Vec<u8>
 crate::secrets: pub fn mode_from(text: &str) -> Option<SecretMode>
 crate::secrets: pub fn name_ok(name: &str) -> bool
+crate::secrets: pub fn permissions(source: &[u8], job: &str) -> Result<Permissions, String>
 crate::secrets: pub fn referenced(source: &[u8], job: &str) -> Result<std::collections::BTreeSet<String>, String>
 crate::secrets: pub fn settings(account: Option<&SettingsRecord>, repo: Option<&SettingsRecord>) -> (crate::Settings, SecretMode)
 crate::secrets::sig: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 64], D::Error>

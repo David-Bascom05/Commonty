@@ -102,6 +102,10 @@ fn caller(keys: &Store, headers: &axum::http::HeaderMap) -> Result<String, No> {
     let text = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(v.trim()).map_err(|_| no())?).map_err(|_| no())?;
     let (id, secret) = text.split_once(':').ok_or_else(no)?;
     let live = keys.live.read().unwrap_or_else(|p| p.into_inner());
+    // a CI job's key lets no program in: the job asks, the device acts
+    if live.list.keys.get(id).is_none_or(|e| e.grant.job.is_some()) {
+        return Err(no());
+    }
     let held = live.secrets.get(id).ok_or_else(no)?;
     // every byte compared, whichever differs first
     let same = held.len() == secret.len() && held.bytes().zip(secret.bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0;

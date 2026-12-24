@@ -8255,6 +8255,10 @@ rec {
             packageId = "commonty-accounts-keys";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-agent";
             packageId = "commonty-agent";
           }
@@ -8559,10 +8563,6 @@ rec {
           {
             name = "serde_json";
             packageId = "serde_json";
-          }
-          {
-            name = "sha2";
-            packageId = "sha2 0.10.9";
           }
           {
             name = "tokio";

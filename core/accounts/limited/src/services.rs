@@ -151,6 +151,7 @@ service! {
         SetCheck = "set-check", "Set checks on commits", Write, Part, writes true, stores false, risky true;
         Edit = "edit", "Edit and close pull requests and issues", Comment, Thing, writes true, stores false, risky false;
         Approve = "approve", "Approve pull requests", Comment, Part, writes true, stores false, risky true;
+        Release = "release", "Make releases", Write, Thing, writes true, stores true, risky true;
     }
 }
 

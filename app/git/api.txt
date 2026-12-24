@@ -8,10 +8,8 @@ crate: pub mod prelude
 crate::git: impl GitExt for Device
 crate::git: impl NamesLog
 crate::git: impl Ordering
-crate::git: impl commonty_accounts::Speaker for Way<'_>
 crate::git: impl commonty_git::collabapp::Names for NamesLog
 crate::git: impl commonty_git::order::Order for Ordering
-crate::git: impl commonty_git::talk::Counter for Counter
 crate::git: pub fn action(v: Value) -> Result<Action, String>
 crate::git: pub fn before_client(local: &Local, a: &Action) -> Option<Result<Value, String>>
 crate::git: pub fn changes(a: &Action) -> bool
@@ -45,10 +43,12 @@ crate::gitworld: pub struct World
 crate::gitworld: pub struct World :: pub root: PathBuf
 crate::gitworld: pub struct World :: pub username: String
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Jobs {}
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Key { name: String, repos: Vec<String>, write: bool, force: bool, delete: bool}
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: List {}
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: String }
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String }
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: StopJob { id: String }
 crate::keys: impl<H: Holds> Own<H>
 crate::keys: impl<H: Holds> Owner for Own<H>
 crate::keys: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>

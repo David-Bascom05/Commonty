@@ -1,18 +1,6 @@
 # commonty-git-keys: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
-crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May
-crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub delete: bool
-crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub force: bool
-crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub write: bool
-crate: impl May
-crate: pub const MOST_PUSH: u64
-crate: pub fn door(checker: &Checker, ask: &Ask<Repository>, now: &Now) -> Option<Permit<Repository>>
-crate: pub fn give_id(c: &mut dyn Storage, dir: &Path, repo: &str) -> Result<[u8; 16], String>
-crate: pub fn grant(name: &str, repos: &[[u8; 16]], may: May, life: u64, now: u64) -> Grant
-crate: pub fn id_of(c: &mut dyn Storage, repo: &str) -> Option<[u8; 16]>
-crate: pub fn may(keys: &Store, id: &str, thing: [u8; 32], action: Repository, part: &str, adds: u64, time: u64) -> Option<Permit<Repository>>
-crate: pub fn part(refname: &str) -> &str
-crate: pub fn thing(rid: &[u8; 16]) -> [u8; 32]
 crate: pub mod server
+crate: pub use commonty_git::limited::
 crate::server: impl Call
 crate::server: impl Drop for Running
 crate::server: impl Drop for Scratch

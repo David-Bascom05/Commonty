@@ -22,3 +22,29 @@ pub fn local(device: &Device, dir: &Path, username: &str) -> Local {
     l.names_key = crate::signin::Config::from_fleet().names_key;
     l
 }
+
+/// The number counter for a new issue or pull request: the users Worker,
+/// asked by this device for its account
+pub struct Counter {
+    pub users: std::sync::Arc<commonty_accounts::Users>,
+    pub account: [u8; 32],
+    pub device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
+}
+
+/// The device speaking to the users Worker
+pub struct Way<'a>(pub &'a dyn commonty_storage::keys::DeviceKey);
+
+impl commonty_accounts::Speaker for Way<'_> {
+    fn public(&self) -> [u8; 32] {
+        self.0.public()
+    }
+    fn sign(&self, bytes: &[u8]) -> [u8; 64] {
+        self.0.sign(bytes)
+    }
+}
+
+impl commonty_git::talk::Counter for Counter {
+    fn number(&self, rid: &[u8; 16], subject: &[u8; 32]) -> Result<(u64, [u8; 64]), String> {
+        self.users.git_number(&self.account, &Way(self.device.as_ref()), rid, subject)
+    }
+}

@@ -2145,6 +2145,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-keys",
+ "commonty-accounts-limited",
  "commonty-accounts-worker",
  "commonty-agent",
  "commonty-ci-core",
@@ -2223,7 +2224,6 @@ dependencies = [
  "flate2",
  "futures-util",
  "serde_json",
- "sha2 0.10.9",
  "tempfile",
  "tokio",
 ]

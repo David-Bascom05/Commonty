@@ -995,7 +995,7 @@ function actions(p, host, root) {
     };
     const draw = () => list.replaceChildren(...(runs.length ? runs.map((run) => {
       const commitLink = run.commit ? link(to.commit(p.owner, p.repo, run.commit), { className: "id", text: short(run.commit) }) : null;
-      if (run.live) return liveRun(run, commitLink);
+      if (run.live) return liveRun(run, commitLink, p, mine ? host : null);
       const [word, tone] = CONCLUSION[run.conclusion] ?? [run.conclusion || "Unknown", "blue"];
       const took = run.finished > run.started ? `${Math.round((run.finished - run.started) / 60)} min` : "";
       const outs = (run.outputs ?? []).map((o) => (o.url

@@ -17,6 +17,7 @@ crate: pub mod feed
 crate: pub mod gitlocal
 crate: pub mod guest_words
 crate: pub mod hooks
+crate: pub mod jobtoken
 crate: pub mod net
 crate: pub mod notify
 crate: pub mod online
@@ -140,6 +141,7 @@ crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: S
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String }
 crate::buckets: impl Device
 crate::buckets: impl Holds for Arc<Device>
+crate::buckets: impl Keep for KeptKeys
 crate::buckets: impl<H: Holds> Keep for Kept<H>
 crate::buckets: impl<H: Holds> Spaces for Own<H>
 crate::buckets: pub const PORT: u16
@@ -349,8 +351,15 @@ crate::feed: impl Pending :: pub fn services(&self) -> Vec<&'static str>
 crate::feed: pub fn shared_namespace(prefix: &str) -> Option<commonty_accounts_worker::content::Namespace>
 crate::feed: pub fn shared_prefix(n: &commonty_accounts_worker::content::Namespace) -> String
 crate::feed: pub fn space_id(prefix: &str) -> [u8; 32]
+crate::gitlocal: impl commonty_accounts::Speaker for Way<'_>
+crate::gitlocal: impl commonty_git::talk::Counter for Counter
 crate::gitlocal: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
 crate::gitlocal: pub fn site() -> String
+crate::gitlocal: pub struct Counter
+crate::gitlocal: pub struct Counter :: pub account: [u8; 32]
+crate::gitlocal: pub struct Counter :: pub device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>
+crate::gitlocal: pub struct Counter :: pub users: std::sync::Arc<commonty_accounts::Users>
+crate::gitlocal: pub struct Way<'a>(pub &'a dyn commonty_storage::keys::DeviceKey)
 crate::guest_words: pub const LINK_GONE: &str
 crate::guest_words: pub const LINK_OLD: &str
 crate::guest_words: pub fn plain(e: String) -> String
@@ -424,6 +433,13 @@ crate::instance::process: pub struct Handle(*mut c_void)
 crate::instance::process: pub struct Handle(libc::pid_t)
 crate::instance::process: unsafe impl Send for Handle
 crate::instance::process: unsafe impl Sync for Handle
+crate::jobtoken: #[derive(Serialize, Deserialize, Clone)] pub struct Token
+crate::jobtoken: #[derive(Serialize, Deserialize, Clone)] pub struct Token :: pub id: String
+crate::jobtoken: #[derive(Serialize, Deserialize, Clone)] pub struct Token :: pub secret: String
+crate::jobtoken: impl Device
+crate::jobtoken: impl Device :: pub fn job_asks(&self, spec: &JobSpec, job: &str, token: &Option<Token>, passed: bool, artifacts: &[u8]) -> Result<Vec<String>, String>
+crate::jobtoken: impl Device :: pub fn job_token(&self, local: &commonty_git::app::Local, spec: &JobSpec, life: u64) -> Result<Option<(Token, Zeroizing<String>)>, String>
+crate::jobtoken: impl Device :: pub fn stop_token(&self, token: &Option<Token>) -> Result<(), String>
 crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
 crate::net: impl Net

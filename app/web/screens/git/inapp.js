@@ -23,6 +23,9 @@ function redraw() {
   if (view) view.scrollTop = top;
 }
 const own = appData((action) => invoke("git", { action }), me, redraw);
+// the tokens of CI jobs that are out are this device's keys
+own.jobTokens = () => invoke("git_keys", { action: { do: "jobs" } });
+own.stopJobToken = (id) => invoke("git_keys", { action: { do: "stopJob", id } });
 // the page's kept answers dropped, as after a restart (the UI walk's cold start)
 window.addEventListener("commonty-git-forget", () => own.forget());
 // a push through this app (git at a terminal, or the app itself): its pages read again

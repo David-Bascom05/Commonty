@@ -559,9 +559,7 @@ The device that sends the job decides, before anything leaves it
 A renamed repository keeps its environments and their secrets; a deleted one
 loses them.
 
-#### Job tokens (proposed, not built)
-
-A job gets no `GITHUB_TOKEN` today. What follows is the plan.
+#### Job tokens
 
 **The job token** is a limited key (limited-keys.md), made by the sending
 device in its one key store, for one attempt of one job:
@@ -572,34 +570,53 @@ device in its one key store, for one attempt of one job:
   `contents: write` adds `create-branch` and `push`; `pull-requests: write`
   adds `comment`, `open-pull` and `edit`; `issues: write` adds `comment` and
   `edit`; `checks: write` adds `set-check`. With no `permissions:` it reads;
+- `release` comes with `contents: write` only for a job that passed an
+  environment;
 - never `force-push`, `delete-branch`, `approve` or `merge`, whatever is asked
   for;
-- it ends with the job's time limit, and is stopped when the job's result is
-  taken in, or the job is stopped or given up;
+- a pull request's job takes its `permissions:` from the workflow on the branch
+  it goes into, and only reads unless the pull request is the owner's own. A
+  fork's gets no token;
+- it lets no program in (the address for Git refuses it), is not listed among
+  the owner's keys, and shows under its run with **Stop**;
+- it is stopped when the job's result is taken in or the job is given up, and
+  ends by itself after as long as a result is waited for;
 - it goes to the box sealed with the job's secrets, so only to the owner's own
-  hardware. A public job on another's box gets none. No box is ever given a
-  key of the owner's that outlives the job.
+  hardware. A public job on another's box gets none.
 
-It is `secrets.GITHUB_TOKEN` and `github.token` in the job, and is masked in
-logs as a secret is.
+It is `secrets.GITHUB_TOKEN` and `github.token` in the job. Logs have every
+part of it (12 characters or more) masked, however a step broke it up; outputs,
+summaries and uploaded files that hold a part are not kept, and no request that
+holds one is carried out. What a step itself writes into a cache is removed
+when it holds the token as written; a compressed or encoded copy is not found,
+and the token stops with the job either way.
 
 **How a job uses it.** A box reaches no key of the owner's and writes nothing
-as the owner, and that stays so. The job does not act; it asks: `commonty` in
-the job's VM writes what is asked (the action, its arguments, the token) beside
-the job's report, sealed with its results to the sending device. The device
-checks each ask with the key's `check`, as for a program on this computer, and
-does with its own key what passes; what does not is recorded on the run.
-Branch protection, rulesets and the queue apply as to any write.
+as the owner. The job does not act; it asks, in
+`$GITHUB_WORKSPACE/.commonty-asks/asks.jsonl`, one request a line, with any
+files it names beside it:
 
-So an ask takes effect when the job ends (or with its next report), and the job
-gets no answer. That serves commenting, opening a pull request, setting a check,
-publishing a release and pushing a commit made in the job. It does not serve a
-script that reads the answer and goes on; that needs a relay from the box to the
-device while the job runs, which is not proposed here.
+```
+{"do":"comment","number":3,"text":"Built."}
+{"do":"newIssue","title":"…","body":"…"}
+{"do":"newPull","title":"…","base":"main","head":"topic"}
+{"do":"setIssue","number":3,"field":"state","value":"done"}
+{"do":"push","branch":"main","bundle":"changes.bundle"}
+{"do":"release","tag":"v1","files":["app.tar"]}
+```
 
-**Needed from the keys code** (`core/accounts/limited`): a `release` action for
-`Repository` (make a release and add its files); and a grant that is not listed
-among a person's own keys, or is listed as a job's.
+The file comes home sealed with the job's results. The sending device checks
+each request when it carries it out, against the key and the permissions as
+they are then, and does it with its own key, through the same actions as the
+window, so branch protection applies. Each is carried out once, also when the
+results are taken in twice or the app stops half way. A release is made only
+for a job that passed. A push never replaces history, and starts no workflows.
+A request that fails is written into the run's log, the run is red, and the
+box's passing check is not kept.
+
+So a request takes effect when the job ends, and the job gets no answer. A
+script that reads an answer and goes on needs a relay from the box to the
+device, which is not built. No request sets a check yet.
 
 **Left out.** OIDC tokens (`id-token: write`) stay as they are, held: they name
 a job to a cloud, and are not a way into Commonty.
@@ -1254,7 +1271,7 @@ none of them ran a job on a box.
 | Build caches | works in storage | `releases_and_caches_in_storage` |
 | Repository secrets, held to branches and workflows | works, your boxes | `secrets_stay_the_owners_and_follow_their_repository`, `a_secret_is_held_to_its_branches_and_workflows` |
 | Environments (`release`) and their secrets | works, your boxes | `a_job_of_an_environment_is_sent_only_as_its_rules_say` |
-| A token in the job (`GITHUB_TOKEN`, `QUEUE_TOKEN`) and `permissions` | missing | a job reaches no Git or CI command; OIDC jobs are not sent either |
+| A token in the job (`GITHUB_TOKEN`) and `permissions` | partly, your boxes | the job asks and gets no answer (Job tokens); `a_jobs_token_does_what_its_permissions_say_once_and_stops`; not run on a box. A second token (`QUEUE_TOKEN`) and OIDC are missing |
 | Releases with notes and files | works | `releases_and_caches_in_storage`, `core/git/box/tests/releases.rs` |
 | Release files and artifacts up to 20 GB | unknown | the code sets no cap; never tried at that size |
 | Build attestations (`attest-build-provenance`) | missing | a check says which box ran a job, not what a file was built from |
@@ -1264,8 +1281,8 @@ none of them ran a job on a box.
 | GitHub's HTTP API in scripts: runs and jobs (`gate.py`, `proven.py`, `full-image.py`, `core/cli` releases) | missing | `commonty git runs` and `checks` give some of it, on your computer only |
 | GitHub's HTTP API: check runs, statuses, dispatches, labels (`queue.py`), issues (`holds.py`), caches (`cache.py`) | missing | `queue.py` is replaced by the built-in queue; the rest would be rewritten |
 
-In the order they block: job tokens,
-so no release; macOS; the scripts that call GitHub.
+In the order they block: macOS; the scripts that call GitHub, and a job that
+needs an answer to what it asks.
 
 ## The way in
 

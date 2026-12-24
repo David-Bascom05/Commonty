@@ -39,6 +39,25 @@ fn walk(v: &mut Yaml, k: Known, c: &Contexts, depth: usize) -> Result<(), String
 
 /// Derives the job's own workflow in place. `given_secrets` are the names the
 /// job was given.
+/// `github.token` and `secrets.GITHUB_TOKEN` as the secret the box is given:
+/// the engine would ask GitHub for them
+pub fn use_job_token(document: &mut Yaml) {
+    fn named(text: &str) -> String {
+        let to = format!("secrets.{}", crate::secrets::JOB_TOKEN);
+        text.replace("secrets.GITHUB_TOKEN", &to).replace("github.token", &to)
+    }
+    // `bare`: an `if:`, which is an expression without its braces
+    fn walk(value: &mut Yaml, bare: bool) {
+        match value {
+            Yaml::String(s) if bare || s.contains("${{") => *s = named(s),
+            Yaml::Sequence(all) => all.iter_mut().for_each(|v| walk(v, false)),
+            Yaml::Mapping(map) => map.iter_mut().for_each(|(k, v)| walk(v, k.as_str() == Some("if"))),
+            _ => {}
+        }
+    }
+    walk(document, false);
+}
+
 pub fn job_document(document: &mut Yaml, job: &str, resolved: Option<&Resolved>, given_secrets: &[&str]) -> Result<(), String> {
     // a job that waits on others, or has a matrix, is only run as the device
     // worked it out: never with those quietly left out
@@ -83,6 +102,20 @@ pub fn job_document(document: &mut Yaml, job: &str, resolved: Option<&Resolved>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_jobs_token_is_named_wherever_the_workflow_reads_it() {
+        let mut doc: Yaml = yaml_serde::from_str(
+            "env: {A: '${{ github.token }}'}\njobs:\n  j:\n    if: secrets.GITHUB_TOKEN != ''\n    steps: [{run: 'echo github.token', env: {T: 'x ${{ secrets.GITHUB_TOKEN }}'}}]\n",
+        )
+        .unwrap();
+        use_job_token(&mut doc);
+        assert_eq!(doc["env"]["A"].as_str(), Some("${{ secrets.COMMONTY_JOB_TOKEN }}"));
+        assert_eq!(doc["jobs"]["j"]["if"].as_str(), Some("secrets.COMMONTY_JOB_TOKEN != ''"));
+        assert_eq!(doc["jobs"]["j"]["steps"][0]["env"]["T"].as_str(), Some("x ${{ secrets.COMMONTY_JOB_TOKEN }}"));
+        // text that is no expression is left as written
+        assert_eq!(doc["jobs"]["j"]["steps"][0]["run"].as_str(), Some("echo github.token"));
+    }
     use serde_json::json;
 
     #[test]
