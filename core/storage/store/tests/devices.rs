@@ -1937,26 +1937,42 @@ fn two_with_a_file(dir: &TempDir, bs: &[Arc<MemStore>]) -> (Client, Client, (u32
     (a, b, first)
 }
 
-// The phone sets the ratio back while the laptop tells the boxes of the new
-// one, at each catalog it tells: every device reads the file after, by one set
+// The same at 4+2, and the laptop's clock past the time that was set
+fn two_at_six(dir: &TempDir, bs: &[Arc<MemStore>]) -> (Client, Client, (u32, u32)) {
+    let (mut a, mut b, first) = two_with_a_file(dir, bs);
+    a.set_ratio("x", 4, 2).unwrap();
+    for _ in 0..2 {
+        a.sync().unwrap();
+        b.sync().unwrap();
+    }
+    assert_eq!((cuts(&a), cuts(&b), pieces(bs)), (vec![((4, 2), false)], vec![((4, 2), false)], 6));
+    a.clock = Some(1_000_001);
+    (a, b, first)
+}
+
+// The laptop sets a ratio of more pieces, or of fewer, and the phone sets it
+// back at each catalog the laptop tells: every device reads the file after, by
+// one set
 #[test]
 fn a_ratio_set_back_by_another_device_meanwhile_leaves_the_file_readable() {
-    for phone_knows in [false, true] {
+    for fewer in [false, true] {
         for at in 1.. {
             let dir = TempDir::new().unwrap();
             let bs = boxes(6);
-            let (mut a, b, (k, m)) = two_with_a_file(&dir, &bs);
-            a.set_ratio("x", 4, 2).unwrap();
+            let (mut a, b, (to, (k, m))) = if fewer {
+                let (a, b, first) = two_at_six(&dir, &bs);
+                (a, b, (first, (4, 2)))
+            } else {
+                let (a, b, first) = two_with_a_file(&dir, &bs);
+                (a, b, ((4, 2), first))
+            };
+            a.set_ratio("x", to.0 as u64, to.1 as u64).unwrap();
             let b = Arc::new(std::sync::Mutex::new(b));
-            if phone_knows {
-                a.sync().unwrap();
-                b.lock().unwrap().sync().unwrap();
-            }
             let phone = b.clone();
             let back = move || {
                 let mut b = phone.lock().unwrap();
                 b.sync().unwrap();
-                b.clock = Some(1_000_001);
+                b.clock = Some(1_000_002);
                 b.set_ratio("x", k as u64, m as u64).unwrap();
                 b.sync().unwrap();
             };
@@ -1980,41 +1996,69 @@ fn a_ratio_set_back_by_another_device_meanwhile_leaves_the_file_readable() {
             assert_eq!(reader(&dir, &root(&a), &bs, "new").get("x/f").unwrap(), want, "catalog {at}, a new device");
             assert_eq!(cuts(&a), cuts(&b.lock().unwrap()), "catalog {at}");
             assert_eq!(cuts(&a), [((k, m), false)], "catalog {at}");
-            // Counted only where the phone took the new set over. Where both cut
-            // it at once each picks its own boxes, so a piece can be on two,
-            // and the one record names one of them: dropping the set leaves
-            // the other copy. It takes room and nothing reads it
-            if phone_knows {
-                assert_eq!(pieces(&bs), (k + m) as usize, "catalog {at}");
-            }
+            // How many pieces there are is not counted: where both cut a set
+            // at once each picks its own boxes, so a piece can be on two, and
+            // the one record names one of them. It takes room and nothing
+            // reads it
         }
     }
 }
 
-// A device that has not told a catalog with the new set keeps the old pieces
-// on the boxes, and in what the account is said to take; a retired one does not
+// A ratio of fewer pieces: a device that has not told a catalog with the new
+// set keeps the old pieces on the boxes, and in what the account is said to
+// take; a retired one does not
 #[test]
 fn old_pieces_wait_for_every_device_that_is_not_retired() {
     for retire in [false, true] {
         let dir = TempDir::new().unwrap();
         let bs = boxes(6);
-        let (mut a, mut b, _) = two_with_a_file(&dir, &bs);
-        let before = (pieces(&bs), a.stored_bytes());
-        a.set_ratio("x", 4, 2).unwrap();
+        let (mut a, mut b, (k, m)) = two_at_six(&dir, &bs);
+        let before = a.stored_bytes();
+        a.set_ratio("x", k as u64, m as u64).unwrap();
         a.sync().unwrap();
         a.sync().unwrap();
-        assert_eq!(pieces(&bs), before.0 + 6);
+        let n = (k + m) as usize;
+        assert_eq!(pieces(&bs), 6 + n);
         let both = a.stored_bytes();
-        assert!(both > before.1);
+        assert!(both > before);
         if retire {
             a.retire("phone").unwrap();
         } else {
             b.sync().unwrap();
-            assert_eq!(pieces(&bs), 6, "the laptop's catalog names it already");
+            assert_eq!(pieces(&bs), n, "the laptop's catalog names it already");
         }
         a.sync().unwrap();
-        assert_eq!((pieces(&bs), cuts(&a)), (6, vec![((4, 2), false)]));
+        assert_eq!((pieces(&bs), cuts(&a)), (n, vec![((k, m), false)]));
         assert!(a.stored_bytes() < both);
+    }
+}
+
+// A ratio of more pieces waits for no device to come back, only while one
+// tells that it is dropping that very set
+#[test]
+fn a_wider_set_waits_only_for_a_device_that_is_dropping_it() {
+    for dropping in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(6);
+        let (mut a, mut b, _) = two_with_a_file(&dir, &bs);
+        let before = pieces(&bs);
+        let mut say = |old: bool| {
+            let r = b.cat.bundles.values_mut().next().unwrap();
+            r.old = old.then(|| commonty_storage::stripe::Stripe { k: 4, m: 2, ..r.stripe.clone().unwrap() });
+            b.cat.snapshot += 1;
+            let n = b.writes().now().count;
+            assert!(b.send_catalog(n).unwrap());
+        };
+        say(dropping);
+        a.set_ratio("x", 4, 2).unwrap();
+        a.sync().unwrap();
+        a.sync().unwrap();
+        assert_eq!((pieces(&bs), cuts(&a)), if dropping { (before + 6, vec![((4, 2), true)]) } else { (6, vec![((4, 2), false)]) });
+        say(false);
+        a.sync().unwrap();
+        a.sync().unwrap();
+        assert_eq!((pieces(&bs), cuts(&a)), (6, vec![((4, 2), false)]));
+        assert_eq!(reader(&dir, &root(&a), &bs, "new").get("x/f").unwrap(), data(200_000, 1));
     }
 }
 
@@ -2023,18 +2067,18 @@ fn old_pieces_wait_for_every_device_that_is_not_retired() {
 fn old_pieces_wait_for_every_box_to_answer() {
     let dir = TempDir::new().unwrap();
     let bs = boxes(6);
-    let (mut a, mut b, _) = two_with_a_file(&dir, &bs);
-    let before = pieces(&bs);
-    a.set_ratio("x", 4, 2).unwrap();
+    let (mut a, mut b, (k, m)) = two_at_six(&dir, &bs);
+    let n = (k + m) as usize;
+    a.set_ratio("x", k as u64, m as u64).unwrap();
     a.sync().unwrap();
     let r = rec(5);
     b.attach(r.place, &r.region, &r.home, &r.name, Arc::new(AtCatalog(bs[5].clone(), Default::default(), true)));
     b.sync().unwrap();
-    assert_eq!(pieces(&bs), before + 6);
+    assert_eq!(pieces(&bs), 6 + n);
     attach(&mut b, &bs);
     b.sync().unwrap();
     b.sync().unwrap();
-    assert_eq!(pieces(&bs), 6);
+    assert_eq!(pieces(&bs), n);
 }
 
 // A device whose catalog names a set that is no longer on the boxes reads the
@@ -2043,24 +2087,25 @@ fn old_pieces_wait_for_every_box_to_answer() {
 fn a_set_gone_from_the_boxes_gives_way_to_the_one_kept() {
     let dir = TempDir::new().unwrap();
     let bs = boxes(6);
-    let (mut a, _, (k, m)) = two_with_a_file(&dir, &bs);
-    a.set_ratio("x", 4, 2).unwrap();
+    let (mut a, _, (k, m)) = two_at_six(&dir, &bs);
+    a.set_ratio("x", k as u64, m as u64).unwrap();
     a.sync().unwrap();
-    assert_eq!(cuts(&a), [((4, 2), true)]);
+    assert_eq!(cuts(&a), [((k, m), true)]);
     for b in &bs {
         for n in b.list("pieces/").unwrap() {
-            if n.contains(".4-2.") {
+            if n.contains(&format!(".{k}-{m}.")) {
                 b.delete(&n).unwrap();
             }
         }
     }
     assert_eq!(a.get("x/f").unwrap(), data(200_000, 1));
-    a.set_ratio("x", k as u64, m as u64).unwrap();
+    a.clock = Some(1_000_002);
+    a.set_ratio("x", 4, 2).unwrap();
     drop(a);
     let mut a = Client::open(&dir.path().join("laptop")).unwrap();
     attach(&mut a, &bs);
     a.sync().unwrap();
-    assert_eq!(cuts(&a), [((k, m), false)]);
+    assert_eq!(cuts(&a), [((4, 2), false)]);
     assert_eq!(a.get("x/f").unwrap(), data(200_000, 1));
 }
 

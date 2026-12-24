@@ -5633,13 +5633,14 @@ impl Client {
     // With no ratio ever set, every device cuts along the one path of
     // `effective_ratio` and only to more pieces, so the largest whole set is
     // never an old one, whoever cuts at the same time. A ratio set by hand
-    // can go back to a set another device is dropping: then every other
-    // device that is not retired must have told a catalog that has these
-    // settings and names the new set, read after this one is told, and the
-    // new set is looked at last. Of two devices going opposite ways the one
-    // that looks second sees the other's set, and whatever the other had
-    // begun to delete is gone by its own look. Until then the catalog keeps
-    // the old ones (`old`), for a later flush. How many
+    // can go back to fewer pieces: then every other device that is not
+    // retired must have told a catalog that has these settings and names the
+    // new set, read after this one is told, and the new set is looked at
+    // last. Of two devices going opposite ways the one to more pieces drops
+    // its old ones, and the other finds that its set is not named. A cut to
+    // more pieces waits for no device to name it, only while one tells that
+    // it is dropping that very set (`old`). Until then the catalog keeps the
+    // old ones, for a later flush. How many
     fn drop_migrated(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<usize, Error> {
         let waiting: Vec<(Hash, Stripe, Stripe)> =
             self.cat.bundles.values().filter_map(|b| Some((b.id, b.stripe.clone()?, b.old.clone()?))).collect();
@@ -5687,7 +5688,8 @@ impl Client {
                 c.ratios.iter().any(|o| o.folder == s.folder && (o.time, o.device) >= (s.time, s.device))
             });
             let names = |c: &Catalog| knows(c) && c.bundles.get(&id).and_then(|b| b.stripe.as_ref()).is_some_and(|s| (s.k, s.m) == (new.k, new.m));
-            if !others.iter().all(names) {
+            let drops = |c: &Catalog| c.bundles.get(&id).and_then(|b| b.old.as_ref()).is_some_and(|s| (s.k, s.m) == (new.k, new.m));
+            if !others.iter().all(|c| if new.n() > old.n() { !drops(c) } else { names(c) }) {
                 continue;
             }
             self.drop_stripe(&self.freshest_stripe(&old));
@@ -5707,10 +5709,10 @@ impl Client {
         Ok(dropped)
     }
 
-    /// The devices old pieces wait for after a ratio was set, by name and id;
-    /// none when no old pieces are left
+    /// The devices old pieces wait for after a ratio was set to fewer pieces,
+    /// by name and id; none when no such old pieces are left
     pub(crate) fn old_pieces_wait_for(&self) -> Vec<String> {
-        if self.cat.ratios.is_empty() || self.cat.bundles.values().all(|b| b.old.is_none()) {
+        if self.cat.ratios.is_empty() || !self.cat.bundles.values().any(|b| b.old.as_ref().zip(b.stripe.as_ref()).is_some_and(|(o, n)| n.n() <= o.n())) {
             return Vec::new();
         }
         self.waited_for().iter().map(|d| format!("{} ({d:x})", self.cat.devices.get(d).map_or("", String::as_str))).collect()
