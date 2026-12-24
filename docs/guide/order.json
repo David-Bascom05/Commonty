@@ -8,7 +8,8 @@
     { "title": "Passwords", "pages": ["apps/passwords/index", "apps/passwords/add-a-login", "apps/passwords/use", "apps/passwords/browser", "apps/passwords/import-and-export", "apps/passwords/settings"] },
     { "title": "Movies", "pages": ["apps/movies/index", "apps/movies/add", "apps/movies/watch", "apps/movies/download", "apps/movies/tv", "apps/movies/settings", "apps/movies/shortcuts"] },
     { "title": "Computers", "pages": ["apps/computers/index", "apps/computers/create", "apps/computers/connect", "apps/computers/manage"] },
-    { "title": "Mail", "pages": ["apps/mail/index", "apps/mail/read", "apps/mail/write", "apps/mail/sort", "apps/mail/addresses", "apps/mail/command-line"] }
+    { "title": "Mail", "pages": ["apps/mail/index", "apps/mail/read", "apps/mail/write", "apps/mail/sort", "apps/mail/addresses", "apps/mail/command-line"] },
+    { "title": "Games", "pages": ["apps/games/index", "apps/games/start", "apps/games/invite", "apps/games/manage", "apps/games/worlds", "apps/games/mods"] }
   ] },
   { "title": "Developers", "groups": [
     { "title": "CI", "pages": ["developers/ci/failures"] }
