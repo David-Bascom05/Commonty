@@ -852,6 +852,10 @@ field (checked here against the real models, on four CPU cores, no GPU):
 4. When something is missing the person is told on the Record page and beside the shortcut in Settings: no model yet,
    a shortcut another program holds, no microphone, text that could not be typed.
 
+Clean-up, checked with the real model on English sentences it was not shown (fillers out, self-corrections applied,
+punctuation, a dictated instruction typed as text and not obeyed): it answers in about 6 s. On Chinese the 2B model translated or
+looped in the same test, the guard refused its answers, and the text was typed as heard; Chinese clean-up is not yet good.
+
 Not in this part: Wayland sessions (the portals, next), Windows and macOS, the clipboard fallback, a GPU (Vulkan: built, not
 run), the Android input method.
 
