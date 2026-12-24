@@ -32,6 +32,8 @@ pub struct Pages {
     pages: HashMap<DocId, Doc>,
     alias: HashMap<(DocId, String), String>,
     spaces: Vec<(String, String)>,
+    // what the window has drawn, by page, the oldest it may still edit first
+    views: HashMap<DocId, Vec<View>>,
     pub prefs: Prefs,
     last: Option<String>,
     // documents changed since they were last journaled
@@ -100,24 +102,19 @@ pub fn diff(old: &str, new: &str) -> (usize, usize, String) {
     (a, o.len() - a - b, ins)
 }
 
-// What makes of `now` what the person made of `was`, as splices in order. What
-// came into `now` since `was` is never deleted
-fn carried(was: &str, now: &str, text: &str) -> Vec<(usize, usize, String)> {
-    let (at, del, ins) = diff(was, text);
-    let (from, gone, came) = diff(was, now);
-    let (end, to, len) = (at + del, from + gone, came.encode_utf16().count());
-    // a place in `was` behind the change that came, in `now`
-    let moved = |x: usize| x - to + from + len;
-    if at > from { return vec![(moved(at.max(to)), end.saturating_sub(at.max(to)), ins)]; }
-    let mut out = vec![];
-    if end > to { out.push((moved(to), end - to, String::new())); }
-    out.push((at, end.min(from) - at, ins));
-    out
+// Its number is used once while the app runs: one from before a lock is of no page after it
+static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+// A page as a window has drawn it. `doc`: the document as it was then, once
+// something from another device has come in since
+struct View {
+    n: u64,
+    doc: Option<Doc>,
 }
 
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
-        Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![],
+        Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(),
             prefs: Prefs::default(), last: None, touched: vec![], sync: Syncing::default() }
     }
 
@@ -187,7 +184,7 @@ impl Pages {
         match action["do"].as_str() {
             Some("open") => Ok(self.open()),
             Some("behind") => Ok(json!({ "behind": self.held() })),
-            Some("read") => self.read(action["page"].as_str().ok_or("no page")?),
+            Some("read") => self.read_for(action),
             Some("add_page") => self.add_page(action),
             Some("edit") => self.edit(action),
             Some("export") => self.export(action),
@@ -229,6 +226,96 @@ impl Pages {
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
             "problems": self.problems(),
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
+    }
+
+    // `window`: the answer says as what it was `drawn`, and the window's edits
+    // name that (`on`). Kept besides: the one it still shows, and the pages in
+    // `keep`, whose edits have not gone yet
+    fn read_for(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?;
+        let mut out = self.read(page)?;
+        if a["window"] != true { return Ok(out); }
+        let id = unhex(page).ok_or("not a page")?;
+        let keep: Vec<DocId> = a["keep"].as_array().into_iter().flatten().filter_map(|k| unhex(k.as_str()?)).collect();
+        self.views.retain(|k, _| *k == id || keep.contains(k));
+        let n = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // where the person's cursor or selection is now, in the block it is in
+        let (at, on) = (&a["at"], a["on"].as_u64());
+        if let (Some(b), Some(start), Some(end)) = (at["block"].as_str(), at["start"].as_u64(), at["end"].as_u64()) {
+            let b = self.real(id, b);
+            let was = self.views.get(&id).and_then(|v| v.iter().find(|v| Some(v.n) == on)?.doc.as_ref());
+            if let (Some(was), Some(doc)) = (was, self.pages.get(&id)) {
+                let to = |p: u64, ahead| doc.place(was, &b, p as usize, ahead);
+                if let (Some(start), Some(end)) = (to(start, start != end), to(end, false)) { out["at"] = json!({ "start": start.min(end), "end": end }); }
+            }
+        }
+        let views = self.views.entry(id).or_default();
+        views.retain(|v| on == Some(v.n));
+        views.push(View { n, doc: None });
+        out["drawn"] = json!(n);
+        Ok(out)
+    }
+
+    /// Before another device's change goes into a page: what the window has
+    /// drawn of it stays as it is
+    pub(crate) fn part(&mut self, id: &DocId) -> Result<(), String> {
+        let (Some(views), Some(doc)) = (self.views.get_mut(id), self.pages.get(id)) else { return Ok(()) };
+        for v in views.iter_mut().filter(|v| v.doc.is_none()) { v.doc = Some(doc.branch().map_err(err)?); }
+        Ok(())
+    }
+
+    /// The page edited on the device with key `device`, and its changes come in
+    /// here as from a sync: for the window's walk, which has no second device
+    pub fn edited_elsewhere(&mut self, page: &str, device: DeviceKey, edits: &Value) -> Result<(), String> {
+        let id = unhex(page).ok_or("not a page")?;
+        let mut other = Pages::new(device);
+        other.pages.insert(id, Doc::load(id, &device, &self.page_doc(page)?.snapshot().map_err(err)?).map_err(err)?);
+        // it knows the same list, and the window's names for the blocks
+        let same = |a: &mut Pages, b: &mut Pages| { std::mem::swap(&mut a.sidebars, &mut b.sidebars); std::mem::swap(&mut a.alias, &mut b.alias) };
+        same(&mut other, self);
+        let done = other.edit(&json!({ "page": page, "edits": edits }));
+        same(&mut other, self);
+        done?;
+        let came = other.pages[&id].missing_since(&self.pages[&id].version()).map_err(err)?;
+        self.part(&id)?;
+        self.page_doc(page)?.import(&came).map_err(err)
+    }
+
+    // The window's edits are made on the page as it was drawn, and the document
+    // joins them with what came since
+    fn edit_on(&mut self, page: &str, id: DocId, edits: &[Value], on: Option<u64>) -> Result<(usize, Option<String>), String> {
+        let mut view = None;
+        if let Some(n) = on {
+            const OLD: &str = "the page was read again since";
+            let views = self.views.get_mut(&id).ok_or(OLD)?;
+            views.retain(|v| v.n >= n);
+            view = views.first_mut().filter(|v| v.n == n).ok_or(OLD)?.doc.take();
+            if let Some(v) = &mut view {
+                if !v.follow(self.pages.get(&id).ok_or(OLD)?).map_err(err)? { self.views.remove(&id); return Err(OLD.into()); }
+            }
+        }
+        let Some(view) = view else {
+            for (done, e) in edits.iter().enumerate() { if let Err(why) = self.one(page, id, e) { return Ok((done, Some(why))); } }
+            return Ok((edits.len(), None));
+        };
+        // text for a block another device has deleted would be seen by nobody
+        let here: Vec<String> = self.pages[&id].blocks().into_iter().map(|b| b.id).collect();
+        let gone: Vec<String> = view.blocks().into_iter().map(|b| b.id).filter(|b| !here.contains(b)).collect();
+        let doc = self.pages.insert(id, view).ok_or("no such page")?;
+        let mut out = (edits.len(), None);
+        for (done, e) in edits.iter().enumerate() {
+            let into = match e["do"].as_str() { Some("merge") => &e["into"], Some("delete_block") => &Value::Null, _ => &e["block"] };
+            let lost = into.as_str().is_some_and(|b| gone.contains(&self.real(id, b)));
+            let r = if lost { Err("deleted on another device".to_string()) } else { self.one(page, id, e) };
+            if let Err(why) = r { out = (done, Some(why)); break; }
+        }
+        let view = self.pages.insert(id, doc).ok_or("no such page")?;
+        let mut same = self.pages.get_mut(&id).ok_or("no such page")?.follow(&view).map_err(err)?;
+        let views = self.views.entry(id).or_default();
+        for v in views.iter_mut().skip(1) { if let Some(d) = &mut v.doc { same &= d.follow(&view).map_err(err)?; } }
+        if let Some(v) = views.first_mut() { v.doc = Some(view); }
+        if !same { return Err("the page could not take the change".into()); }
+        Ok(out)
     }
 
     fn read(&mut self, page: &str) -> Result<Value, String> {
@@ -453,6 +540,9 @@ impl Pages {
         let old: Vec<Value> = d.blocks_at(&v).map_err(err)?.iter().map(block_json).collect();
         if !restore { return Ok(json!({ "blocks": old })); }
         let now: Vec<String> = d.blocks().iter().map(|b| b.id.clone()).collect();
+        // made on the page as it is here: the window reads it again
+        self.views.remove(&unhex(&page).ok_or("not a page")?);
+        let d = self.page_doc(&page)?;
         for b in now { d.delete_block(&b).map_err(err)?; }
         for b in &old {
             let kind = b["type"].as_str().filter(|k| KINDS.contains(k)).unwrap_or("text");
@@ -558,15 +648,19 @@ impl Pages {
         let edits = a["edits"].as_array().ok_or("no edits")?;
         if edits.len() > MAX_EDITS { return Err("too many edits".into()); }
         let id = unhex(&page).ok_or("not a page")?;
-        for (done, e) in edits.iter().enumerate() {
-            let Err(why) = self.one(&page, id, e) else { continue };
-            if a["each"] != true { return Err(why); }
+        let each = a["each"] == true;
+        let (done, why) = match self.edit_on(&page, id, edits, a["on"].as_u64()) {
+            Err(why) if each => (0, Some(why)),
+            r => r?,
+        };
+        if let Some(why) = why {
+            if !each { return Err(why); }
             // `each`: the window hears which one was refused; those before it are in
             self.touched.push(id);
             return Ok(json!({ "done": done, "why": why }));
         }
         self.touched.push(id);
-        Ok(json!({ "ok": true, "done": edits.len() }))
+        Ok(json!({ "ok": true, "done": done }))
     }
 
     fn one(&mut self, page: &str, id: DocId, e: &Value) -> Result<(), String> {
@@ -598,7 +692,8 @@ impl Pages {
                 let b = self.real(id, s("block")?);
                 let d = self.page_doc(page)?;
                 let old = d.blocks().iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
-                for (at, del, ins) in carried(e["was"].as_str().unwrap_or(&old), &old, t) { d.splice(&b, at, del, &ins).map_err(err)?; }
+                let (at, del, ins) = diff(&old, t);
+                d.splice(&b, at, del, &ins).map_err(err)?;
             }
             Some("mark") => {
                 let key = s("key")?;
@@ -772,29 +867,6 @@ pub(crate) mod tests {
             let mut u: Vec<u16> = a.encode_utf16().collect();
             u.splice(at..at + del, ins.encode_utf16());
             assert_eq!(String::from_utf16(&u).unwrap(), b);
-        }
-    }
-
-    // the window typed on text that has changed here since: only what the person
-    // did to it is done, and what came meanwhile stays
-    #[test]
-    fn an_edit_made_on_older_text_takes_nothing_else_away() {
-        for (was, now, text, want) in [
-            ("a", "a", "a x", "a x"),
-            ("a", "a b c", "a x", "a x b c"),
-            ("one two", "zero one two", "one two three", "zero one two three"),
-            ("one two", "one two three", "zero one two", "zero one two three"),
-            ("one two three", "one 2 three", "one", "one2"),
-            ("one two three", "one 2 three", "one two", "one 2"),
-            ("one two", "", "one two three", " three"),
-            ("a😀b", "a😀bc", "a😁b", "a😁bc"),
-            ("abc", "abc and more", "", " and more"),
-        ] {
-            let mut p = pages();
-            let (page, b) = first(&mut p);
-            edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": now }]));
-            edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "was": was, "text": text }]));
-            assert_eq!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], want, "{was:?}, now {now:?}, typed {text:?}");
         }
     }
 
@@ -1184,6 +1256,183 @@ pub(crate) mod tests {
         p.after_edit(o, 0)?;
         p.push(o)
     }
+    // a window: what it shows of a page, and as what that was drawn
+    fn drawn(p: &mut Pages, page: &str, on: Option<u64>) -> (Vec<(String, String)>, u64) {
+        let r = p.handle(&json!({ "do": "read", "page": page, "window": true, "on": on })).unwrap();
+        (r["blocks"].as_array().unwrap().iter().map(|b| (b["id"].as_str().unwrap().into(), b["text"].as_str().unwrap().into())).collect(), r["drawn"].as_u64().unwrap())
+    }
+    fn on(p: &mut Pages, page: &str, on: u64, edits: Value) -> Value {
+        p.handle(&json!({ "do": "edit", "page": page, "on": on, "each": true, "edits": edits })).unwrap()
+    }
+
+    // A line the person types on, key by key, while the window does not show
+    // yet what another device did to it: both are there, each in its place
+    #[test]
+    fn what_is_typed_on_a_page_as_it_was_drawn_joins_what_came_since() {
+        for (was, theirs, keys, want) in [
+            ("milk eggs bread", "2 milk eggs bread!", vec!["milk eggs, bread", "milk eggs, tbread", "milk eggs, tebread", "milk eggs, teabread"], &["2 milk eggs, teabread!"][..]),
+            ("milk eggs bread", "2 milk eggs bread!", vec!["milk eggsbread", "milk eggbread", "milk egbread", "milk ebread", "milk bread"], &["2 milk bread!"]),
+            // both at the very same place: one after the other, never mixed
+            ("start", "start theirs", vec!["start1", "start12"], &["start12 theirs", "start theirs12"]),
+            ("one two", "", vec!["one two t", "one two th"], &[" th"]),
+            ("a\u{1F600}b", "a\u{1F600}bc", vec!["a\u{1F601}b"], &["a\u{1F601}bc"]),
+        ] {
+            let (mut ma, mut mb, _) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, block) = first(&mut a);
+            types(&mut a, &mut ma, &page, &block, was).unwrap();
+            b.pull(&mb).unwrap();
+            let (_, n) = drawn(&mut a, &page, None);
+            let full = drawn(&mut b, &page, None).0[0].0.clone();
+            // in two steps, so that the places are the other device's own
+            let cut = theirs.strip_suffix('!').unwrap_or(theirs);
+            for t in [cut, theirs] { types(&mut b, &mut mb, &page, &full, t).unwrap(); }
+            a.pull(&ma).unwrap();
+            for k in &keys { assert_eq!(on(&mut a, &page, n, json!([{ "do": "set_text", "block": block, "text": k }]))["done"], 1); }
+            let got = texts(&mut a, &page);
+            assert!(want.contains(&got.as_str()), "{was:?}, theirs {theirs:?}: {got:?}");
+            a.after_edit(&mut ma, 0).unwrap();
+            a.push(&mut ma).unwrap();
+            b.pull(&mb).unwrap();
+            assert_eq!(texts(&mut b, &page), got);
+            assert!(b.problems().is_empty(), "{:?}", b.problems());
+        }
+    }
+
+    // split, join and a block deleted elsewhere, on a drawing older than what
+    // is here; then on the next one, and one the app no longer has
+    #[test]
+    fn blocks_made_and_joined_on_an_older_drawing() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, one) = first(&mut a);
+        types(&mut a, &mut ma, &page, &one, "ab").unwrap();
+        edit(&mut a, &page, json!([{ "do": "add_block", "after": one, "new": "w2", "type": "text" }, { "do": "set_text", "block": "w2", "text": "cd" },
+            { "do": "add_block", "after": "w2", "new": "w3", "type": "text" }, { "do": "set_text", "block": "w3", "text": "ef" }]));
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        let (_, n) = drawn(&mut a, &page, None);
+        let theirs = drawn(&mut b, &page, None).0;
+        edit(&mut b, &page, json!([{ "do": "set_text", "block": theirs[0].0, "text": "Xab" }, { "do": "set_text", "block": theirs[1].0, "text": "cdY" }, { "do": "delete_block", "block": theirs[2].0 }]));
+        b.push(&mut mb).unwrap();
+        a.pull(&ma).unwrap();
+        assert_eq!(texts(&mut a, &page), "Xab|cdY");
+        // parted between a and b, whatever stands before them now
+        assert_eq!(on(&mut a, &page, n, json!([{ "do": "split", "block": one, "at": 1, "new": "w4", "type": "text" }]))["done"], 1);
+        assert_eq!(texts(&mut a, &page), "Xa|b|cdY");
+        // nobody would see it: refused, and what came before it is in
+        let r = on(&mut a, &page, n, json!([{ "do": "set_text", "block": "w4", "text": "b!" }, { "do": "set_text", "block": "w3", "text": "ef and more" }]));
+        assert_eq!((&r["done"], &r["why"]), (&json!(1), &json!("deleted on another device")));
+        let (shown, m) = drawn(&mut a, &page, Some(n));
+        assert_eq!(shown.iter().map(|b| b.1.as_str()).collect::<Vec<_>>(), ["Xa", "b!", "cdY"]);
+        // the read's answer was dropped: still the older drawing, then the newer
+        assert_eq!(on(&mut a, &page, n, json!([{ "do": "merge", "block": "w4", "into": one }]))["done"], 1);
+        assert_eq!(texts(&mut a, &page), "Xab!|cdY");
+        assert_eq!(on(&mut a, &page, m, json!([{ "do": "set_text", "block": "w2", "text": "cdY?" }]))["done"], 1);
+        assert_eq!(on(&mut a, &page, n, json!([{ "do": "set_text", "block": "w2", "text": "gone" }]))["why"], "the page was read again since");
+        a.after_edit(&mut ma, 0).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        assert_eq!((texts(&mut a, &page), texts(&mut b, &page)), ("Xab!|cdY?".into(), "Xab!|cdY?".into()));
+    }
+
+    // text came in at several places at once: the cursor stays at its letter
+    #[test]
+    fn the_cursor_stays_at_its_letter() {
+        // `|`: the cursor, or both ends of a selection
+        for (was, steps, want) in [
+            ("milk eggs| bread", vec!["2 milk eggs bread", "2 milk eggs bread!"], "2 milk eggs| bread!"),
+            // the same word written behind it, and before it: the text alone does not say which
+            ("eggs| bread", vec!["eggs eggs bread"], "eggs| eggs bread"),
+            ("eggs| bread", vec!["* eggs bread", "eggs * eggs bread", "eggs eggs bread"], "eggs eggs| bread"),
+            ("First line|, on", vec!["The First line, on", "The First line here, on"], "The First line| here, on"),
+            ("|one", vec!["zero one"], "|zero one"),
+            ("one |two| three", vec!["one and two three", "one and two or three"], "one and |two| or three"),
+            ("one t|wo three", vec!["one three"], "one t|hree"),
+            ("a\u{1F600}|b", vec!["\u{1F600}a\u{1F600}b", "\u{1F600}a\u{1F600}cb"], "\u{1F600}a\u{1F600}|cb"),
+        ] {
+            let (mut ma, mut mb, _) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, block) = first(&mut a);
+            let parts: Vec<&str> = was.split('|').collect();
+            types(&mut a, &mut ma, &page, &block, &parts.concat()).unwrap();
+            b.pull(&mb).unwrap();
+            let (_, n) = drawn(&mut a, &page, None);
+            let full = drawn(&mut b, &page, None).0[0].0.clone();
+            for t in &steps { types(&mut b, &mut mb, &page, &full, t).unwrap(); }
+            a.pull(&ma).unwrap();
+            let start = utf16(parts[0]);
+            let end = if parts.len() == 3 { start + utf16(parts[1]) } else { start };
+            let r = a.handle(&json!({ "do": "read", "page": page, "window": true, "on": n, "at": { "block": block, "start": start, "end": end } })).unwrap();
+            let (now, at) = (r["blocks"][0]["text"].as_str().unwrap(), &r["at"]);
+            assert_eq!(now, *steps.last().unwrap());
+            let mut marked: Vec<u16> = now.encode_utf16().collect();
+            if end != start { marked.insert(at["end"].as_u64().unwrap() as usize, '|' as u16); }
+            marked.insert(at["start"].as_u64().unwrap() as usize, '|' as u16);
+            assert_eq!(String::from_utf16(&marked).unwrap(), want, "{was:?}");
+        }
+    }
+
+    // the walk's second device: its changes come in, and join what is typed on an older drawing
+    #[test]
+    fn a_page_edited_elsewhere_for_the_walk() {
+        let mut p = pages();
+        let (page, block) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": block, "text": "First line, on" }]));
+        let (_, n) = drawn(&mut p, &page, None);
+        for t in ["The First line, on", "The First line here, on"] { p.edited_elsewhere(&page, [9; 32], &json!([{ "do": "set_text", "block": block, "text": t }])).unwrap(); }
+        p.edited_elsewhere(&page, [9; 32], &json!([{ "do": "add_block", "after": block, "new": "o1", "type": "text" }, { "do": "set_text", "block": "o1", "text": "more" }])).unwrap();
+        let r = p.handle(&json!({ "do": "read", "page": page, "window": true, "on": n, "at": { "block": block, "start": 10, "end": 10 } })).unwrap();
+        assert_eq!(r["at"], json!({ "start": 14, "end": 14 }));
+        on(&mut p, &page, n, json!([{ "do": "set_text", "block": block, "text": "First lines, on" }]));
+        assert_eq!(texts(&mut p, &page).replace("s here", " heres"), "The First line heres, on|more");
+        p.edited_elsewhere(&page, [9; 32], &json!([{ "do": "delete_block", "block": "o1" }])).unwrap();
+        assert!(!texts(&mut p, &page).contains('|'));
+    }
+
+    // the pages are opened anew after a lock: a drawing from before names none
+    #[test]
+    fn a_drawing_from_before_a_lock_is_not_taken_for_a_new_one() {
+        let mut p = pages();
+        let (page, block) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": block, "text": "kept" }]));
+        let (_, old) = drawn(&mut p, &page, None);
+        let mut p = pages();
+        let (page, block) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": block, "text": "newer" }]));
+        assert_ne!(drawn(&mut p, &page, None).1, old);
+        assert_eq!(on(&mut p, &page, old, json!([{ "do": "set_text", "block": block, "text": "kept!" }]))["why"], "the page was read again since");
+        assert_eq!(texts(&mut p, &page), "newer");
+    }
+
+    // run by hand: what a drawing costs once something came, and a key on it
+    #[test]
+    #[ignore]
+    fn cost_of_a_key_on_an_older_drawing() {
+        for blocks in [10usize, 1_000, 10_000] {
+            let (mut ma, mut mb, _) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, one) = first(&mut a);
+            for part in (0..blocks).collect::<Vec<_>>().chunks(500) {
+                edit(&mut a, &page, part.iter().flat_map(|i| [json!({ "do": "add_block", "after": one, "new": format!("n{i}"), "type": "text" }),
+                    json!({ "do": "set_text", "block": format!("n{i}"), "text": "a line of forty letters, more or less so" })]).collect());
+                a.push(&mut ma).unwrap();
+            }
+            b.pull(&mb).unwrap();
+            let time = |f: &mut dyn FnMut()| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1_000.0 };
+            let (_, n) = drawn(&mut a, &page, None);
+            let mut k = 0;
+            let plain = time(&mut || for _ in 0..20 { k += 1; on(&mut a, &page, n, json!([{ "do": "set_text", "block": one, "text": format!("{k}") }])); }) / 20.0;
+            let theirs = drawn(&mut b, &page, None).0[1].0.clone();
+            types(&mut b, &mut mb, &page, &theirs, "theirs").unwrap();
+            let id = unhex(&page).unwrap();
+            let part = time(&mut || a.part(&id).unwrap());
+            a.pull(&ma).unwrap();
+            let older = time(&mut || for _ in 0..20 { k += 1; on(&mut a, &page, n, json!([{ "do": "set_text", "block": one, "text": format!("{k}") }])); }) / 20.0;
+            println!("== {blocks} blocks: a key {plain:.2} ms; the copy once {part:.1} ms, a key on it {older:.2} ms");
+        }
+    }
+
     // three objects of one page: "one", "one two", "one two three"; a device
     // joins (`joins`) between the second and the third. The second's name last
     fn written(joins: bool) -> (Mem, Mem, Shared, Pages, String, String, String) {

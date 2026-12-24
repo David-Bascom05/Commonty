@@ -62,7 +62,7 @@ const flush = () => edits.flush();
 window.addEventListener("commonty-locked", () => { edits.empty(); mirrors.clear(); });
 
 function send(edit) {
-  edits.push(shown, edit);
+  edits.push(shown, edit, mirrors.get(shown)?.drawn);
   if (framed) return;
   framed = true;
   requestAnimationFrame(() => { framed = false; flush(); });
@@ -101,6 +101,16 @@ let redrawTable = null;
 let composing = false;
 let late = false;
 
+// `on`: the drawing the window still shows of it
+const readPage = (page, on, at) => ask({ do: "read", page, window: true, on, at, keep: edits.pages() });
+
+// the cursor or the selection, and the block it is in
+function cursor() {
+  const block = document.activeElement?.closest(".pages-screen .blocks .blk")?.dataset.id;
+  const text = block && rowOf(block);
+  return text ? { block, ...selection(text) } : undefined;
+}
+
 function takeLater() {
   late = true;
   if (!composing) setTimeout(() => { if (late) takeIn(); }, 300);
@@ -112,40 +122,42 @@ async function takeIn() {
   // what the person typed goes first
   if (composing || edits.waits(v.mirror.id)) { takeLater(); return; }
   const made = edits.made();
-  const data = await ask({ do: "read", page: v.mirror.id }).catch(() => null);
+  const at = cursor();
+  const data = await readPage(v.mirror.id, v.mirror.drawn, at).catch(() => null);
   if (!data || !v.title.isConnected) return;
-  if (composing || edits.made() !== made) { takeLater(); return; }
+  if (composing || edits.made() !== made || JSON.stringify(cursor()) !== JSON.stringify(at)) { takeLater(); return; }
   drawTaken(v, data);
 }
 
 // `paint` puts `now` where `was` stood; the cursor keeps its place in the text
-function repaint(text, was, now, paint) {
+// `to`: where the app found the cursor again
+function repaint(text, was, now, paint, to) {
   const at = text.contains(document.activeElement) ? selection(text) : null;
   paint();
-  if (at) select(text, moved(at, was, now));
+  if (at) select(text, to ?? moved(at, was, now));
 }
 
+const rowOf = (id) => document.querySelector(`.pages-screen .blocks [data-id="${CSS.escape(id)}"] .txt`);
 function drawTaken({ mirror, title, icon: field }, data) {
   const now = data.title ?? "";
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   if (field !== document.activeElement) field.value = data.icon ?? "";
-  Object.assign(mirror, { title: now, icon: data.icon });
+  Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
   const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
-  const row = (id) => document.querySelector(`.pages-screen .blocks [data-id="${CSS.escape(id)}"] .txt`);
   // the block with the cursor, where it stands once the rest is redrawn
   const on = document.activeElement?.closest(".pages-screen .blocks .blk")?.dataset.id;
-  const at = on && row(on) ? selection(row(on)) : null;
+  const at = on && rowOf(on) ? selection(rowOf(on)) : null;
   const had = new Map(mirror.blocks.map((b) => [b.id, b]));
   let place = null;
   mirror.blocks = data.blocks.map((nb) => {
     const b = had.get(nb.id);
     if (!b) return { ...nb };
-    const was = b.text ?? "", changed = words(b) !== words(nb), text = row(b.id);
+    const was = b.text ?? "", changed = words(b) !== words(nb), text = rowOf(b.id);
     Object.assign(b, { spans: undefined, checked: undefined }, nb);
-    if (same && changed && text) repaint(text, was, b.text ?? "", () => paintText(text, b));
-    if (b.id === on && at) place = moved(at, was, b.text ?? "");
+    if (same && changed && text) repaint(text, was, b.text ?? "", () => paintText(text, b), data.at);
+    if (b.id === on && at) place = data.at ?? moved(at, was, b.text ?? "");
     return b;
   });
   if (same) return;
@@ -699,23 +711,14 @@ async function toggleMark(e, b, text, mirror) {
   const key = e.shiftKey && e.key.toLowerCase() === "x" ? "strike" : e.shiftKey ? null : MARK_KEYS[e.key.toLowerCase()];
   if (!key) return false;
   e.preventDefault();
-  const sel = selection(text);
+  // what the block carries now, with what came in: the selection moves along
+  const refresh = async () => { await flush(); await takeIn(); };
+  await refresh();
+  const now = rowOf(b.id);
+  const sel = now && selection(now);
   if (!sel || sel.start === sel.end) return true;
-  const refresh = async () => {
-    await flush();
-    // what the app has not got yet is newer than what it would say
-    if (edits.waits(shown)) return;
-    try {
-      const data = await ask({ do: "read", page: shown });
-      for (const nb of data.blocks) { const mine = mirror.blocks.find((x) => x.id === nb.id); if (mine) { mine.spans = nb.spans; mine.text = nb.text; } }
-    } catch (err) { fail(err); }
-  };
-  // what the block carries now (typing since the last read may have changed it)
+  send({ do: "mark", block: b.id, start: sel.start, end: sel.end, key, on: !covered(b, sel.start, sel.end, key) });
   await refresh();
-  const on = !covered(b, sel.start, sel.end, key);
-  send({ do: "mark", block: b.id, start: sel.start, end: sel.end, key, on });
-  await refresh();
-  redrawBlocks(mirror, b.id, sel);
   return true;
 }
 
@@ -727,9 +730,8 @@ function numberAt(mirror, i) {
 
 function plain(t) { return t.textContent.replace(/\u200b/g, ""); }
 
-// with the text it was made on: what came into the block since stays
 function sendText(b, text) {
-  send({ do: "set_text", block: b.id, was: b.text ?? "", text });
+  send({ do: "set_text", block: b.id, text });
   b.text = text;
 }
 
@@ -897,7 +899,7 @@ let drawBlocks = () => {};
 function redrawBlocks(mirror, focus, at) { drawBlocks(mirror, focus, at); }
 
 function pageView(page, data, spaces) {
-  const mirror = { id: page, title: data.title ?? "", icon: data.icon, blocks: data.blocks.map((b) => ({ ...b })) };
+  const mirror = { id: page, title: data.title ?? "", icon: data.icon, drawn: data.drawn, blocks: data.blocks.map((b) => ({ ...b })) };
   for (const id of mirrors.keys()) if (!edits.waits(id)) mirrors.delete(id);
   mirrors.set(page, mirror);
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title",
@@ -1012,7 +1014,11 @@ export const pages = {
         main.replaceChildren(await databaseView(page, spaces));
         return;
       }
-      const data = edits.waits(page) && mirrors.get(page) || await ask({ do: "read", page });
+      let data, made;
+      do {
+        made = edits.made();
+        data = edits.waits(page) && mirrors.get(page) || await readPage(page, mirrors.get(page)?.drawn);
+      } while (edits.made() !== made); // something was still sent meanwhile: read with it
       main.replaceChildren(pageView(page, data, spaces));
       if (p.focus) main.querySelector(".ptitle").focus();
     }).catch((e) => {

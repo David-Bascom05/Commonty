@@ -18,12 +18,13 @@ export function sender(ask, show, later = setTimeout) {
   async function run() {
     while (queue.length || unwritten !== null) {
       const page = queue[0]?.page ?? unwritten;
-      let end = queue.findIndex((q) => q.page !== page);
+      const on = queue[0]?.on;
+      let end = queue.findIndex((q) => q.page !== page || q.on !== on);
       if (end < 0) end = queue.length;
       going = Math.min(end, MOST);
       const mine = life;
       let r;
-      try { r = await ask({ do: "edit", page, each: true, edits: queue.slice(0, going).map((q) => q.edit) }); } catch (e) {
+      try { r = await ask({ do: "edit", page, on, each: true, edits: queue.slice(0, going).map((q) => q.edit) }); } catch (e) {
         if (String(e) === "locked") { empty(); break; }
         r = { wait: String(e) };
       } finally { going = 0; }
@@ -46,13 +47,15 @@ export function sender(ask, show, later = setTimeout) {
   function flush() { return running ??= run().finally(() => { running = null; }); }
   return {
     flush,
-    push(page, edit) {
+    // `on`: as what the page was drawn when the person did it
+    push(page, edit, on) {
       made++;
       const last = queue.length > going ? queue.at(-1) : null;
-      // typing on while nothing is taken: the newest text is enough, with the text the first was made on
-      if (last?.page === page && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block) last.edit = { ...edit, was: last.edit.was };
-      else queue.push({ page, edit });
+      // typing on while nothing is taken: the newest text is enough, on the page it was typed on
+      if (last?.page === page && last.on === on && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block) last.edit = edit;
+      else queue.push({ page, edit, on });
     },
+    pages: () => [...new Set(queue.map((q) => q.page))],
     waits: (page) => queue.some((q) => q.page === page),
     // how many were made in this window: whether the person went on meanwhile
     made: () => made,

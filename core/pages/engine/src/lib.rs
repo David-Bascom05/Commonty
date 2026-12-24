@@ -111,7 +111,10 @@ pub struct Doc {
 }
 
 fn new_loro(peer: u64) -> Result<LoroDoc, Error> {
-    let d = LoroDoc::new();
+    settled(LoroDoc::new(), peer)
+}
+
+fn settled(d: LoroDoc, peer: u64) -> Result<LoroDoc, Error> {
     d.set_peer_id(peer).map_err(corrupt)?;
     let mut styles = loro::StyleConfigMap::new();
     for k in GROWING {
@@ -139,6 +142,23 @@ impl Doc {
         d.import_own(snapshot)?;
         d.taken = d.own_counter();
         Ok(d)
+    }
+
+    /// The document as it is now, to go on editing there while this one takes
+    /// in other devices' changes. Both are this device's: its edits are made
+    /// in one of the two, and the other takes them (`follow`) before it makes
+    /// any. Costs as much as the document is large
+    pub fn branch(&self) -> Result<Doc, Error> {
+        self.commit();
+        let doc = settled(self.doc.fork(), self.peer)?;
+        Ok(Doc { doc, id: self.id, peer: self.peer, taken: self.taken, undo: None, waiting: false })
+    }
+
+    /// Takes this device's own changes from the other of the two. Whether both
+    /// have the same ones now: not so when they build on changes not here
+    pub fn follow(&mut self, other: &Doc) -> Result<bool, Error> {
+        if let Some((_, bytes)) = other.peek_since(self.own_counter())? { self.import_own(&bytes)?; }
+        Ok(self.own_counter() == other.own_counter())
     }
 
     pub fn id(&self) -> DocId {
@@ -415,6 +435,20 @@ impl Doc {
             Some(ValueOrContainer::Container(Container::Text(t))) => Ok(t),
             _ => meta.insert_container("text", LoroText::new()).map_err(corrupt),
         }
+    }
+
+    /// Where a place in a block's text as `was` has it (in UTF-16 units) is
+    /// here. It keeps to the letter before it, or with `ahead` to the one behind
+    /// it; to where that was when it is gone. None when that cannot be said
+    pub fn place(&self, was: &Doc, id: &str, at: usize, ahead: bool) -> Option<usize> {
+        let (old, now) = (was.block_text(id).ok()?, self.block_text(id).ok()?);
+        let mut units = 0;
+        let letters = old.to_string().chars().take_while(|c| { units += c.len_utf16(); units <= at }).count();
+        if letters == 0 && !ahead { return Some(0); }
+        let c = old.get_cursor(letters - !ahead as usize, loro::cursor::Side::Middle)?;
+        let found = self.doc.get_cursor_pos(&c).ok()?;
+        let letters = found.current.pos + (!ahead && found.update.is_none()) as usize;
+        Some(now.to_string().chars().take(letters).map(char::len_utf16).sum())
     }
 
     // positions in UTF-16 units, as the window counts them

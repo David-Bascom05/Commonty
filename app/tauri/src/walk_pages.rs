@@ -86,7 +86,7 @@ pub fn pages(action: &Value, spaces: impl FnOnce() -> Value) -> Result<Value, St
         // the same person's other device wrote in the page last opened: `edits`
         "walk_other" => {
             let page = p.handle(&json!({ "do": "open" }))?["last"].clone();
-            return p.handle(&json!({ "do": "edit", "page": page, "edits": action["edits"] }));
+            return p.edited_elsewhere(page.as_str().ok_or("no page")?, [9; 32], &action["edits"]).map(|_| json!({}));
         }
         "edit" | "db_edit" => {
             let kinds: Vec<&str> = action["edits"].as_array().into_iter().flatten().filter_map(|e| e["do"].as_str()).collect();

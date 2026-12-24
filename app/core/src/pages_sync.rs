@@ -641,6 +641,7 @@ impl Pages {
                         continue;
                     }
                 };
+                self.part(&id)?;
                 let created = !self.pages.contains_key(&id) && kind != DocKind::Sidebar;
                 let doc = if kind == DocKind::Sidebar { self.sidebar(PRIVATE).ok() } else {
                     if created { self.pages.insert(id, Doc::new(id, &self.device).map_err(err)?); fresh.push(id); }

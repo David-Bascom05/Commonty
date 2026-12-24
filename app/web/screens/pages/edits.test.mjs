@@ -105,16 +105,30 @@ test("a lock empties it", async () => {
   assert.deepEqual([a.took, a.s.pending(), a.timers.length], [[], false, 0]);
 });
 
-test("the newest text goes with the text the first was made on", async () => {
+test("typed on two drawings of the page: two commands, each naming its own", async () => {
   const sent = [];
   let taken = false;
-  const s = sender(async (c) => { if (!taken) return { wait: "x" }; sent.push(...c.edits); return { done: c.edits.length }; }, () => {}, () => 1);
-  s.push("p", { do: "set_text", block: "1", was: "", text: "a" });
+  const s = sender(async (c) => { if (!taken) return { wait: "x" }; sent.push([c.on, c.edits.map((e) => e.text)]); return { done: c.edits.length }; }, () => {}, () => 1);
+  s.push("p", text("1", "a"), 1);
+  s.push("p", text("1", "ab"), 1);
+  s.push("p", text("1", "abc"), 2);
   await s.flush();
-  s.push("p", { do: "set_text", block: "1", was: "a", text: "ab" });
+  assert.deepEqual(s.pages(), ["p"]);
   taken = true;
   await s.flush();
-  assert.deepEqual(sent, [{ do: "set_text", block: "1", was: "", text: "ab" }]);
+  assert.deepEqual(sent, [[1, ["ab"]], [2, ["abc"]]]);
+});
+
+test("a page is named as waiting until its edit is answered, also while that is on its way", async () => {
+  let answer;
+  const s = sender(() => new Promise((r) => { answer = r; }), () => {}, () => 1);
+  s.push("p", text("1", "a"), 1);
+  const done = s.flush();
+  await null;
+  assert.deepEqual([s.pages(), s.waits("p")], [["p"], true]);
+  answer({ done: 1 });
+  await done;
+  assert.deepEqual([s.pages(), s.waits("p")], [[], false]);
 });
 
 test("the line names what is so", () => {
