@@ -551,6 +551,13 @@ pub fn list_boxes(c: &Client, slots: &dyn Slots) -> Result<Vec<MyBox>, String> {
         .collect())
 }
 
+/// Boxes taken off the account that still keep pieces of this owner: to be
+/// left on until those have moved
+pub fn leaving(c: &Client, slots: &dyn Slots) -> Result<Vec<MyBox>, String> {
+    let gone = opened(c, slots)?.iter().filter(|o| o.rec.removed).map(|o| shown(c, o)).collect::<Vec<_>>();
+    Ok(gone.into_iter().filter(|b| b.place.is_some_and(|p| c.held_at(p) > 0)).collect())
+}
+
 /// Boxes taken off the account, settled as far as they can be now: left out
 /// of placement and this owner's pieces drained off them. Their records stay,
 /// marked removed, so no device of the account places a piece there again;
