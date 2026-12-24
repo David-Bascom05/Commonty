@@ -29,7 +29,7 @@ pub fn now() -> u64 {
 
 
 // when this device last took in what the others wrote (`view_age`)
-const TAKEN_IN: &str = "taken-in-at";
+pub(crate) const TAKEN_IN: &str = "taken-in-at";
 const VIEW_UNKNOWN: u64 = 24 * 60 * 60;
 
 // A device from before that was kept: when a box last answered, as its
@@ -56,6 +56,8 @@ pub struct Inner {
     // the last sync that took in what the others wrote (`view_age`): when it
     // began, by this device's clock; 0 when not read from the disk yet
     pub(crate) heard: u64,
+    // when a sync last ended, whatever it brought; 0 for none since the start
+    ended: u64,
     // whether that one ended well
     network: Option<String>,
     // files attached to the message being written, as the person picked them
@@ -306,6 +308,12 @@ impl Drop for Lent<'_> {
 }
 
 impl Inner {
+    // one that gave way to a change is due again at once
+    pub(crate) fn sync_ended(&mut self, whole: bool) {
+        self.ended = now();
+        self.synced = if whole { self.ended } else { 0 };
+    }
+
     fn locked(&mut self, why: Option<Why>) {
         if why.is_some() {
             // the files' keys go with the client, and what was attached;
@@ -395,6 +403,7 @@ impl Device {
                 settings,
                 synced: 0,
                 heard: 0,
+                ended: 0,
                 network: None,
                 draft: Vec::new(),
                 seen: seen.clone(),
@@ -745,7 +754,7 @@ impl Device {
             let mut inner = self.inner();
             // one that gave way to a change goes on at the loop's next look
             let whole = !self.giving.gave_way();
-            inner.synced = if whole { now() } else { 0 };
+            inner.sync_ended(whole);
             inner.network = network;
         }
         eprintln!("unlock, behind Home: boxes tried {probed} ms, synced {} ms", began.elapsed().as_millis());
@@ -964,7 +973,7 @@ impl Device {
             None => Err("locked".into()),
             Some(Ok(whole)) => {
                 let gave = self.giving.gave_way();
-                self.inner().synced = if gave { 0 } else { now() };
+                self.inner().sync_ended(!gave);
                 Ok(whole && !gave)
             }
             Some(Err(e)) => {
@@ -1277,7 +1286,7 @@ impl Device {
         {
             let mut inner = self.inner();
             let whole = !self.giving.gave_way();
-            inner.synced = if whole { now() } else { 0 };
+            inner.sync_ended(whole);
             inner.network = network;
         }
         if let Err(e) = result {
@@ -1381,6 +1390,15 @@ impl Device {
             at
         };
         Some(now().checked_sub(at).unwrap_or(VIEW_UNKNOWN))
+    }
+
+    /// The age a person's own change goes by: that of the view, or how long
+    /// ago a sync ended whatever it brought, the younger of the two. A sync
+    /// that is due changes nothing of it
+    pub fn change_age(&self) -> Option<u64> {
+        let ended = self.inner().ended;
+        let since = (ended > 0).then(|| now().saturating_sub(ended));
+        self.view_age().into_iter().chain(since).min()
     }
 
     /// The next look of the sync loop syncs

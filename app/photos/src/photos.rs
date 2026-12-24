@@ -156,7 +156,7 @@ impl Blobs for Store<'_> {
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
     fn age(&self) -> Option<i64> {
-        self.0.view_age().map(|a| a as i64)
+        self.0.change_age().map(|a| a as i64)
     }
 }
 
@@ -437,6 +437,8 @@ impl PhotosExt for Device {
     /// storage's state, only for a person who has used Photos on this device.
     fn photos_weekly(&self) {
         if self.photos_unlocked().is_err() || !self.dir.join("photos").join("key.sealed").exists() { return; }
+        // it frees originals: only on what the others wrote, taken in lately
+        if self.view_age().is_none_or(|a| a as i64 > commonty_photos_store::library::LAG) { return; }
         let Ok(p) = photos(self) else { return };
         let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
         match lib.weekly(&Store(self), commonty_app_device::device::now() as i64) {
