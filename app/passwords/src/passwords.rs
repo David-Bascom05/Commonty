@@ -157,13 +157,11 @@ impl DeviceStore {
 
 fn load(d: &Device) -> Result<Vec<Stored>, String> {
     let s = d.saves("passwords");
-    if !s.waits() {
-        return d.with_client(read_all);
-    }
-    // some are not in storage yet: each name as it is there and here
-    let devices: HashMap<u64, String> = d.with_client(|c| Ok(c.devices().into_iter().map(|(id, name, ..)| (id, name)).collect()))?;
-    let mut out = Vec::new();
-    for name in s.names(FOLDER)? {
+    // what is not in storage yet is read as it is there and here
+    let here = s.here(FOLDER)?;
+    let (mut out, devices): (_, HashMap<u64, String>) = d.with_client(|c| Ok((read_all(c)?, c.devices().into_iter().map(|(id, name, ..)| (id, name)).collect())))?;
+    out.retain(|r| !here.contains(&format!("{FOLDER}{}", r.name)));
+    for name in here {
         let Some(rest) = name.strip_prefix(FOLDER).filter(|r| !r.starts_with("files/")) else { continue };
         let Some(t) = s.read(&name)? else { continue };
         let stored = |bytes, stamp: Stamp, conflict| Stored { name: rest.to_string(), bytes, conflict, version: Some(stamp.to_string()) };

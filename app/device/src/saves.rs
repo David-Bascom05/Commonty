@@ -1239,6 +1239,17 @@ impl Saves {
         self.folder().names_in(|| self.device.read_copy(), self.app, prefix)
     }
 
+    /// Those of the names under `prefix` whose newest text, or removal, this
+    /// device's storage lacks; only while unlocked. All others are read from
+    /// storage at once, faster than each by `read`
+    pub fn here(&self, prefix: &str) -> Result<BTreeSet<String>, String> {
+        let f = self.folder();
+        f.write_all_next();
+        let c = self.device.read_copy()?;
+        let of = f.heads().into_iter().filter(|(_, k)| k.app == self.app && k.kind != Kind::Sent);
+        Ok(of.filter_map(|(file, _)| f.name_in(c.ring(), &file)).filter(|n| n.starts_with(prefix)).collect())
+    }
+
     /// One record several devices change (a list, marks, settings), changed
     /// here now: `change` makes the new one from the record as it is, None
     /// to leave it. On this device's disk when it returns, never waiting for
