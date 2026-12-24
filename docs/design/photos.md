@@ -374,6 +374,28 @@ All three in version one:
 - Boxes do not learn who opens a shared album (shared-content.md, Who reads and writes). They
   can see that an album is busy, how much and when; hiding that is later.
 
+### A person's own albums
+
+An album has a name and its photos (`photos/a/<id>`), and beside them, in a
+file of its own (`photos/ad/<id>`), a description, the chosen cover and
+whether the person ordered it by hand: an app that does not know these
+rewrites the album and leaves them. Both are saved through core's saves:
+on the device when the change is made, with a sync running or no box in
+reach, and sent later. Two devices' changes are joined: a photo either added
+is in, one either took out is out. An album past a save's 1 MiB (about
+15,000 photos) is written as other files are, and waits for a sync.
+
+Threats, each with its test:
+
+- A change lost because storage was busy or out of reach: made, named,
+  filled, ordered and deleted with the client away, then read again from a
+  closed library (`photos_albums_never_wait_for_a_sync_and_reach_the_other_device`).
+- A deleted album coming back from what storage still lists: the same test.
+- A photo's name writing outside the folder an album is downloaded to, or
+  over a file there (names come from imports and other devices): only the
+  name's last part, always a new file
+  (`a_saved_original_stays_in_the_folder_and_writes_over_nothing`).
+
 ## Programs and services (the Photos API)
 
 Approved by David 2026-12-10. Photos is a service of Developer settings

@@ -88,17 +88,33 @@ pub struct Album {
     pub created: i64,
 }
 
+/// What an album has besides its name and photos, in a file of its own: a
+/// version that does not know these writes the album and leaves them be
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Details {
+    #[serde(default)]
+    pub about: String,
+    /// the entry chosen as the cover, in hex
+    #[serde(default)]
+    pub cover: Option<String>,
+    /// shown in the order the person put them, not by date
+    #[serde(default)]
+    pub by_hand: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Library {
     pub items: BTreeMap<String, Item>,
     #[serde(default)]
     pub albums: BTreeMap<String, Album>,
+    #[serde(default)]
+    pub details: BTreeMap<String, Details>,
     #[serde(default = "default_trash_days")]
     pub trash_days: u32,
 }
 fn default_trash_days() -> u32 { DEFAULT_TRASH_DAYS }
 impl Default for Library {
-    fn default() -> Self { Self { items: BTreeMap::new(), albums: BTreeMap::new(), trash_days: DEFAULT_TRASH_DAYS } }
+    fn default() -> Self { Self { items: BTreeMap::new(), albums: BTreeMap::new(), details: BTreeMap::new(), trash_days: DEFAULT_TRASH_DAYS } }
 }
 
 /// Where a new upload's original goes.
@@ -257,6 +273,22 @@ impl Library {
         if name.trim().is_empty() || name.len() > 256 { return Err("an album needs a name".into()); }
         if self.albums.contains_key(id) { return Err("that album is there already".into()); }
         self.albums.insert(id.into(), Album { name: name.trim().into(), items: Vec::new(), created: now });
+        Ok(())
+    }
+    pub fn album_rename(&mut self, id: &str, name: &str) -> Result<(), String> {
+        if name.trim().is_empty() || name.len() > 256 { return Err("an album needs a name".into()); }
+        self.albums.get_mut(id).ok_or("no such album")?.name = name.trim().into();
+        Ok(())
+    }
+    /// The photos named come first, as they are named; any other keeps its
+    /// place after them.
+    pub fn album_order(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String> {
+        let a = self.albums.get_mut(id).ok_or("no such album")?;
+        let mut order: Vec<[u8; 32]> = Vec::with_capacity(a.items.len());
+        for e in entries.iter().filter(|e| a.items.contains(e)) { if !order.contains(e) { order.push(*e); } }
+        let rest: Vec<[u8; 32]> = a.items.iter().filter(|e| !order.contains(e)).copied().collect();
+        order.extend(rest);
+        a.items = order;
         Ok(())
     }
     pub fn album_add(&mut self, id: &str, entries: &[[u8; 32]]) -> Result<(), String> {

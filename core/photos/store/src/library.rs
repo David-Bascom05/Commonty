@@ -144,7 +144,11 @@ fn on_earth(p: &core::Place) -> bool { p.lat.is_finite() && p.lon.is_finite() }
 
 const STATE: &str = "photos/state";
 fn entry_name(id: &[u8; 32]) -> String { format!("photos/e/{}", hex::encode(id)) }
-fn album_name(id: &str) -> String { format!("photos/a/{id}") }
+/// Where an album is kept, and where its details are (the app saves both
+/// through core's saves)
+pub const ALBUMS: &str = "photos/a/";
+pub const DETAILS: &str = "photos/ad/";
+fn album_name(id: &str) -> String { format!("{ALBUMS}{id}") }
 pub(crate) fn original(content: &str) -> String { format!("photos/o/{content}") }
 fn mark(content: &str) -> String { format!("photos/gone/{content}") }
 pub fn screen_name(id: &[u8; 32]) -> String { format!("photos/s/{}", hex::encode(id)) }
@@ -545,6 +549,19 @@ impl Photos {
             }
         }
         self.lib.albums = albums;
+        let mut details = BTreeMap::new();
+        for (name, _) in Self::folded(b, DETAILS, joined::details)? {
+            let id = name.trim_start_matches(DETAILS).to_string();
+            match read_json::<core::Details>(b, &name) {
+                Ok(d) => { details.insert(id, d); }
+                Err(e) => {
+                    eprintln!("photos: {name} not read: {e}");
+                    unread += 1;
+                    if let Some(d) = self.lib.details.remove(&id) { details.insert(id, d); }
+                }
+            }
+        }
+        self.lib.details = details;
         if let Ok(bytes) = b.get("photos/settings") {
             if let Ok(s) = serde_json::from_slice::<Settings>(&bytes) { self.lib.trash_days = s.trash_days; }
         }
@@ -1107,8 +1124,10 @@ impl Photos {
         self.save()
     }
 
+    /// An album made, changed or removed. Never refused while this device
+    /// catches up: two devices' changes to an album are joined, and nothing
+    /// of a photo's original is touched.
     pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
-        Self::writable(b)?;
         let before = self.lib.albums.get(album).cloned();
         f(&mut self.lib)?;
         let name = album_name(album);
@@ -1124,6 +1143,19 @@ impl Photos {
             None => { self.lib.albums.remove(album); }
         }
         if let Some(e) = failed { return Err(e); }
+        if !self.lib.albums.contains_key(album) && self.lib.details.remove(album).is_some() {
+            b.delete(&format!("{DETAILS}{album}"))?;
+        }
+        self.save()
+    }
+
+    /// An album's description, cover and kind of order.
+    pub fn album_details(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut core::Details)) -> Result<(), String> {
+        if !self.lib.albums.contains_key(album) { return Err("no such album".into()); }
+        let mut mine = self.lib.details.get(album).cloned().unwrap_or_default();
+        f(&mut mine);
+        b.put(&format!("{DETAILS}{album}"), &serde_json::to_vec(&mine).map_err(|e| e.to_string())?)?;
+        self.lib.details.insert(album.to_string(), mine);
         self.save()
     }
 
