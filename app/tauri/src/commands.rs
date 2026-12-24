@@ -275,6 +275,7 @@ pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         "adminBoxesKept" => device.admin_boxes_kept(),
         "removeBox" => device.admin_remove_box(&text("key")?).map(|_| serde_json::Value::Null),
         "runJob" => json(device.run_private_job(&text("repo")?, &text("branch")?, &text("workflow")?, &text("job")?, &text("key")?)),
+        "stopJob" => json(device.stop_private_job(&text("job")?)),
         "collectJobs" => device.collect_private_jobs(),
         "claimTicket" => json(device.make_claim_ticket()),
         "completeClaims" => json(device.complete_claims()),
