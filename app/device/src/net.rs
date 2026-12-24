@@ -183,6 +183,9 @@ impl PieceStore for Reach {
 // a Worker being told of the account: done only once it took it
 struct Telling {
     took: bool,
+    // the account as told or being told: one that has changed since (a device
+    // approved, or taken out) is told at once
+    account: Vec<u8>,
     wait: Duration,
     next: Instant,
 }
@@ -582,10 +585,15 @@ impl Net {
             ms => Duration::from_millis(ms),
         };
         let mut now_taken = false;
+        let encoded = account.to_vec();
         for base in bases {
             {
                 let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
-                let t = told.entry(base.clone()).or_insert(Telling { took: false, wait: Duration::ZERO, next: Instant::now() });
+                let new = || Telling { took: false, account: encoded.clone(), wait: Duration::ZERO, next: Instant::now() };
+                let t = told.entry(base.clone()).or_insert_with(new);
+                if t.account != encoded {
+                    *t = new();
+                }
                 if t.took || Instant::now() < t.next {
                     continue;
                 }
@@ -945,6 +953,12 @@ mod tests {
         assert_eq!(Net::default().connect(&mut phone), 1);
         phone.sync().unwrap();
         assert_eq!(phone.get("first.txt").unwrap(), b"the first file");
+        // a device since: the account is another, and the Worker is told at
+        // once, or it refuses that device's frames
+        laptop.sync().unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(net.tell(&laptop), "not told of the new device");
+        assert_eq!(asked.load(Ordering::SeqCst), answers.len() + 1);
     }
 
     #[test]

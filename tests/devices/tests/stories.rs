@@ -203,6 +203,9 @@ fn second_device_at_once(f: &Fleet) {
         eprintln!("jo's approval: {e}");
     }
     desktop.signed_in();
+    // with the boxes' addresses at once, not at its next timed sync
+    let saved = laptop.does(json!({ "do": "save", "name": "files/first.txt", "text": "for the new device" }));
+    opens_on(&mut desktop, "files/first.txt", &saved, SOON);
 }
 
 fn box_away(f: &Fleet) {
@@ -315,8 +318,7 @@ const AT_ONCE: &[Story] = &[
     Story { name: "one person's ten devices all show a save, and the tenth's reaches the first", red: None, run: ten_devices },
     Story { name: "a device shut while the other went on catches up", red: None, run: a_week_away },
     Story { name: "a removed member still opens their own files", red: None, run: removed_member },
-    // a new member's devices are refused by the Worker and boxes at first
-    Story { name: "a second device added right after sign-up signs in", red: Some("the desktop signed in"), run: second_device_at_once },
+    Story { name: "a second device added right after sign-up signs in", red: None, run: second_device_at_once },
 ];
 
 const AFTER: &[Story] = &[Story { name: "files open with one box away", red: None, run: box_away }];
