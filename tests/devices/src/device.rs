@@ -125,6 +125,13 @@ impl Person {
         std::fs::read_to_string(&self.log).unwrap_or_default()
     }
 
+    /// The app opened and unlocked, if it is shut
+    pub fn open(&mut self) {
+        if self.running.is_none() {
+            self.reopen();
+        }
+    }
+
     /// The app closed and opened again, and unlocked
     pub fn reopen(&mut self) {
         if self.running.is_some() {

@@ -1826,8 +1826,12 @@ hands over a key, never marks anything. Where a real timer is minutes or more,
 the story asserts the thing happens without it.
 
 **One world.** The stories share one set of services and boxes and run at
-once, each with members of its own; most signed up before the boxes started.
-The story that takes a box away runs last.
+once. Those of one person's two devices are one household's and take turns;
+others have members of their own, most signed up before the boxes started.
+The boxes are started again once all three are on the fleet's list, as boxes
+that have been up: a box asks for the list as it comes up and then hourly,
+and refuses those it has not heard of. The story that takes a box away runs
+last.
 
 **Marks.** A story that fails today says what failing looks like (`red`,
 tests/stories.rs). A marked story that passes, or fails some other way, fails
@@ -1835,9 +1839,12 @@ the run, so marks go away. The marks are the list of what a person cannot do
 yet. The run prints the table.
 
 **Waits.** Every wait for something to happen has a bound. One is long: a new
-member's app is refused by the boxes at its first opening and asks again at its
-next, so the person opens it again after 62 s (the relay allows 20 requests a
-minute). That is most of the run's five minutes.
+member's app is refused at its first opening and asks again at its next, so
+the person opens it again after 62 s (the relay allows 20 requests a minute
+a sender and 30 a box).
+
+**Not tried.** A week away is a device shut while the other goes on: the clock
+does not move. A removed member past the thirty-day export is not tried.
 
 **Network.** The run has a network namespace of its own with no way out (the
 app is built with the live `fleet.json`), and a default route that leads

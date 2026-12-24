@@ -157,6 +157,8 @@ mod linux {
                 Ok(s.current_protected && s.on_their_way == 0)
             })?),
             "invite" => device.admin(&Admin::Invite { email: field("email")?.into() })?,
+            // Settings, the fleet's people
+            "admin" => device.admin(&serde_json::from_value(asked["action"].clone()).map_err(|e| e.to_string())?)?,
             "org" => device.org(&serde_json::from_value(asked["action"].clone()).map_err(|e| e.to_string())?)?,
             "sharedSave" => json!(device.shared_save_file(field("record")?, field("name")?, field("text")?.as_bytes())?),
             "sharedFiles" => json!(device.shared_things(field("record")?)?.into_iter().map(|t| json!({ "name": t.name, "thing": t.namespace })).collect::<Vec<_>>()),

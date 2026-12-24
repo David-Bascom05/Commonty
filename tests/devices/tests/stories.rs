@@ -3,7 +3,10 @@
 //! quit and start again, and wait. It never syncs, never hands over a key and
 //! never marks anything (src/bin/two-devices-device.rs).
 //!
-//! All stories share one world, and each has members of its own. Most members
+//! All stories share one world. The stories of one person and their two devices
+//! are one household's and take turns (`at_home`): every member making first
+//! contact with the boxes spends the relay's 30 requests a minute a box, and
+//! many at once crowd each other out by chance. Most members
 //! signed up before the boxes were started (`ESTABLISHED`): what a new member
 //! cannot do in their first minutes, with boxes already running, is in the
 //! stories that sign up after. The stories run at once; the one that takes a
@@ -17,14 +20,14 @@
 use commonty_two_devices::{until, Person, World, WorldSpec};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// "Within seconds", as a person waits for it
 const SOON: Duration = Duration::from_secs(30);
 
-const ESTABLISHED: [&str; 8] = ["finn", "pia", "bo", "fay", "ben", "quin", "sol", "ava"];
+const ESTABLISHED: [&str; 4] = ["finn", "fay", "ben", "rex"];
 
 struct Fleet {
     world: World,
@@ -32,8 +35,8 @@ struct Fleet {
     david: Mutex<Person>,
     /// who signed up before the boxes started, each on a laptop now closed
     established: Mutex<HashMap<&'static str, Person>>,
-    /// the two devices of the story that runs last, set up while the others run
-    ready: Mutex<Option<(Person, Person)>>,
+    /// finn's laptop and desktop, set up by whichever story comes first
+    home: Mutex<Option<(Person, Person)>>,
 }
 
 impl Fleet {
@@ -55,7 +58,11 @@ impl Fleet {
     /// until it has heard where the boxes answer
     fn settled(&self, user: &str) -> Person {
         let mut laptop = self.established.lock().unwrap_or_else(PoisonError::into_inner).remove(user).unwrap_or_else(|| panic!("{user} is not in ESTABLISHED"));
-        laptop.reaches_boxes();
+        if let Err(failed) = catch_unwind(AssertUnwindSafe(|| laptop.reaches_boxes())) {
+            // for the next story that asks, to try and to say why it cannot
+            self.established.lock().unwrap_or_else(PoisonError::into_inner).insert(ESTABLISHED.iter().find(|u| **u == user).expect("listed"), laptop);
+            resume_unwind(failed);
+        }
         laptop
     }
 
@@ -67,6 +74,16 @@ impl Fleet {
         laptop.approve(&code).unwrap_or_else(|e| panic!("{user}'s second device is not approved: {e}"));
         desktop.signed_in();
         (laptop, desktop)
+    }
+
+    /// A story on finn's two devices, both open, one story at a time
+    fn at_home(&self, story: impl FnOnce(&mut Person, &mut Person)) {
+        let mut home = self.home.lock().unwrap_or_else(PoisonError::into_inner);
+        let (laptop, desktop) = home.get_or_insert_with(|| self.two_devices("finn"));
+        // a story that failed may have left one shut
+        laptop.open();
+        desktop.open();
+        story(laptop, desktop);
     }
 }
 
@@ -94,26 +111,34 @@ fn opens_on(on: &mut Person, name: &str, saved: &Value, most: Duration) {
 }
 
 fn file(f: &Fleet) {
-    let (mut laptop, mut desktop) = f.two_devices("finn");
-    let saved = laptop.does(json!({ "do": "save", "name": "files/note.txt", "text": "from the laptop" }));
-    opens_on(&mut desktop, "files/note.txt", &saved, SOON);
+    f.at_home(|laptop, desktop| {
+        let saved = laptop.does(json!({ "do": "save", "name": "files/note.txt", "text": "from the laptop" }));
+        opens_on(desktop, "files/note.txt", &saved, SOON);
+    });
+}
+
+fn photo_count(on: &mut Person) -> u64 {
+    on.does(json!({ "do": "photos" })).as_u64().expect("a count")
 }
 
 fn photo(f: &Fleet) {
-    let (mut laptop, mut desktop) = f.two_devices("pia");
-    laptop.does(json!({ "do": "addPhoto", "shade": 60 }));
-    until("the photo shows on the desktop", SOON, || (desktop.ask(json!({ "do": "photos" })).ok()? == 1).then_some(()));
+    f.at_home(|laptop, desktop| {
+        let before = photo_count(desktop);
+        laptop.does(json!({ "do": "addPhoto", "shade": 60 }));
+        until("the photo shows on the desktop", SOON, || (desktop.ask(json!({ "do": "photos" })).ok()? == before + 1).then_some(()));
+    });
 }
 
 fn big_file(f: &Fleet) {
-    let (mut laptop, mut desktop) = f.two_devices("bo");
-    let saved = laptop.does(json!({ "do": "save", "name": "files/big.bin", "size": 24 << 20 }));
-    until("the big file opens on the desktop", Duration::from_secs(60), || {
-        let size = listed(&mut desktop, "files/big.bin")?;
-        // listed, so it must open, and whole
-        let opened = desktop.ask(json!({ "do": "open", "name": "files/big.bin" })).unwrap_or_else(|e| panic!("the big file is listed and does not open: {e}"));
-        assert_eq!((size, &opened["hash"]), (24 << 20, &saved["hash"]));
-        Some(())
+    f.at_home(|laptop, desktop| {
+        let saved = laptop.does(json!({ "do": "save", "name": "files/big.bin", "size": 24 << 20 }));
+        until("the big file opens on the desktop", Duration::from_secs(60), || {
+            let size = listed(desktop, "files/big.bin")?;
+            // listed, so it must open, and whole
+            let opened = desktop.ask(json!({ "do": "open", "name": "files/big.bin" })).unwrap_or_else(|e| panic!("the big file is listed and does not open: {e}"));
+            assert_eq!((size, &opened["hash"]), (24 << 20, &saved["hash"]));
+            Some(())
+        });
     });
 }
 
@@ -155,16 +180,18 @@ fn shared(f: &Fleet) {
 }
 
 fn quit(f: &Fleet) {
-    let (mut laptop, mut desktop) = f.two_devices("quin");
-    let saved = laptop.does(json!({ "do": "save", "name": "files/quick.txt", "text": "saved, then quit" }));
-    laptop.reopen();
-    opens_on(&mut desktop, "files/quick.txt", &saved, SOON);
+    f.at_home(|laptop, desktop| {
+        let saved = laptop.does(json!({ "do": "save", "name": "files/quick.txt", "text": "saved, then quit" }));
+        laptop.reopen();
+        opens_on(desktop, "files/quick.txt", &saved, SOON);
+    });
 }
 
 fn home_safe(f: &Fleet) {
-    let mut sol = f.settled("sol");
-    sol.does(json!({ "do": "save", "name": "files/keep.txt", "text": "keep" }));
-    until("the app holds the files safe against losing a home", SOON, || (sol.ask(json!({ "do": "homeSafe" })).ok()? == true).then_some(()));
+    f.at_home(|laptop, _| {
+        laptop.does(json!({ "do": "save", "name": "files/keep.txt", "text": "keep" }));
+        until("the app holds the files safe against losing a home", SOON, || (laptop.ask(json!({ "do": "homeSafe" })).ok()? == true).then_some(()));
+    });
 }
 
 fn second_device_at_once(f: &Fleet) {
@@ -179,10 +206,88 @@ fn second_device_at_once(f: &Fleet) {
 }
 
 fn box_away(f: &Fleet) {
-    let (mut laptop, mut desktop) = f.ready.lock().unwrap_or_else(PoisonError::into_inner).take().expect("ava's devices, set up with the rest");
-    f.world.unplug("a");
-    let saved = laptop.does(json!({ "do": "save", "name": "files/away.txt", "text": "while a box is away" }));
-    opens_on(&mut desktop, "files/away.txt", &saved, SOON);
+    f.at_home(|laptop, desktop| {
+        f.world.unplug("a");
+        let saved = laptop.does(json!({ "do": "save", "name": "files/away.txt", "text": "while a box is away" }));
+        opens_on(desktop, "files/away.txt", &saved, SOON);
+    });
+}
+
+fn ten_devices(f: &Fleet) {
+    f.at_home(|first, second| ten(f, first, second));
+}
+
+fn ten(f: &Fleet, first: &mut Person, second: &mut Person) {
+    let mut others = Vec::new();
+    for n in 3..=10 {
+        let mut next = f.world.device("finn", &format!("device{n}"));
+        let code = next.join("finn");
+        first.approve(&code).unwrap_or_else(|e| panic!("device {n} of ten is not approved: {e}"));
+        next.signed_in();
+        others.push(next);
+    }
+    let saved = first.does(json!({ "do": "save", "name": "files/all.txt", "text": "for every device" }));
+    for (i, device) in std::iter::once(second).chain(others.iter_mut()).enumerate() {
+        let n = i + 2;
+        until(&format!("files/all.txt opens on device {n} of ten"), SOON, || {
+            (device.ask(json!({ "do": "open", "name": "files/all.txt" })).ok()?["hash"] == saved["hash"]).then_some(())
+        });
+    }
+    let last = others.last_mut().expect("eight more");
+    let back = last.does(json!({ "do": "save", "name": "files/tenth.txt", "text": "from the tenth" }));
+    until("what the tenth device saved opens on the first", SOON, || {
+        (first.ask(json!({ "do": "open", "name": "files/tenth.txt" })).ok()?["hash"] == back["hash"]).then_some(())
+    });
+}
+
+/// The second device shut while the first goes on. The clock does not move:
+/// what only a week's passing would do (something expiring) is not tried
+fn a_week_away(f: &Fleet) {
+    f.at_home(a_week);
+}
+
+fn a_week(laptop: &mut Person, desktop: &mut Person) {
+    let old = laptop.does(json!({ "do": "save", "name": "files/week.txt", "text": "before the week" }));
+    opens_on(desktop, "files/week.txt", &old, SOON);
+    let photos = photo_count(desktop);
+    desktop.quit();
+    let new = laptop.does(json!({ "do": "save", "name": "files/week.txt", "text": "after the week" }));
+    let more: Vec<_> = (1..=20).map(|i| (format!("files/day-{i}.txt"), laptop.does(json!({ "do": "save", "name": format!("files/day-{i}.txt"), "text": format!("day {i}") })))).collect();
+    let big = laptop.does(json!({ "do": "save", "name": "files/film.bin", "size": 20_000_000, "seed": 7 }));
+    laptop.does(json!({ "do": "addPhoto", "shade": 200 }));
+    // the laptop is shut too before the desktop is opened again: what it
+    // missed it gets from the boxes alone
+    laptop.quit();
+    desktop.reopen();
+    opens_on(desktop, "files/week.txt", &new, SOON);
+    for (name, saved) in &more {
+        opens_on(desktop, name, saved, SOON);
+    }
+    opens_on(desktop, "files/film.bin", &big, SOON);
+    until("the photo taken meanwhile shows", SOON, || (desktop.ask(json!({ "do": "photos" })).ok()? == photos + 1).then_some(()));
+    laptop.open();
+}
+
+fn removed_member(f: &Fleet) {
+    let mut rex = f.settled("rex");
+    let saved = rex.does(json!({ "do": "save", "name": "files/mine.txt", "text": "rex's own" }));
+    let entry = |david: &mut Person| {
+        let members = david.does(json!({ "do": "admin", "action": { "do": "members" } }));
+        members["members"].as_array().or(members.as_array()).unwrap_or_else(|| panic!("no members listed: {members}")).iter().find(|m| m["name"] == "rex").cloned()
+    };
+    {
+        let mut david = f.david.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = entry(&mut david).expect("rex is listed")["key"].as_str().expect("a key").to_string();
+        david.does(json!({ "do": "admin", "action": { "do": "remove", "key": key } }));
+        until("the owner sees rex removed", SOON, || {
+            entry(&mut david).is_none_or(|m| !m["exportDeadline"].is_null()).then_some(())
+        });
+    }
+    // thirty days to take their own out: it still opens, after closing the app
+    rex.reopen();
+    until("the removed member still opens what they saved", SOON, || {
+        (rex.ask(json!({ "do": "open", "name": "files/mine.txt" })).ok()?["hash"] == saved["hash"]).then_some(())
+    });
 }
 
 /// A story, and if it fails today, what failing looks like
@@ -201,6 +306,9 @@ const AT_ONCE: &[Story] = &[
     Story { name: "a shared file reaches a second account", red: Some("ben reads the shared file"), run: shared },
     Story { name: "a save survives quitting right after it", red: None, run: quit },
     Story { name: "saved files are safe against losing a home", red: Some("the app holds the files safe against losing a home"), run: home_safe },
+    Story { name: "one person's ten devices all show a save, and the tenth's reaches the first", red: None, run: ten_devices },
+    Story { name: "a device shut while the other went on catches up", red: None, run: a_week_away },
+    Story { name: "a removed member still opens their own files", red: None, run: removed_member },
     Story { name: "a second device added right after sign-up signs in", red: Some("the desktop signed in"), run: second_device_at_once },
 ];
 
@@ -227,7 +335,7 @@ fn stories() {
     let world = World::start(WorldSpec { number: 1, name: "fleet" });
     let mut david = world.device("david", "laptop");
     david.sign_up(&world.first_invite, "david");
-    let mut fleet = Fleet { world, david: Mutex::new(david), established: Default::default(), ready: Default::default() };
+    let mut fleet = Fleet { world, david: Mutex::new(david), established: Default::default(), home: Default::default() };
     std::thread::scope(|s| {
         let joining: Vec<_> = ESTABLISHED.iter().map(|&user| (user, s.spawn(|| fleet.member(user)))).collect();
         for (user, person) in joining {
@@ -241,14 +349,8 @@ fn stories() {
     // one story alone, by a part of its name: for looking into it
     let only = std::env::var("TWO_DEVICES_ONLY").unwrap_or_default();
     let mut table: Vec<(String, bool)> = std::thread::scope(|s| {
-        // (a failure here is the last story's: it finds nothing ready)
-        let ready = AFTER.iter().any(|t| t.name.contains(&only)).then(|| s.spawn(|| *fleet.ready.lock().unwrap_or_else(PoisonError::into_inner) = Some(fleet.two_devices("ava"))));
         let running: Vec<_> = AT_ONCE.iter().filter(|t| t.name.contains(&only)).map(|t| s.spawn(|| tell(t, &fleet))).collect();
-        let table = running.into_iter().map(|r| r.join().expect("a story's thread")).collect();
-        if let Some(ready) = ready {
-            let _ = ready.join();
-        }
-        table
+        running.into_iter().map(|r| r.join().expect("a story's thread")).collect()
     });
     table.extend(AFTER.iter().filter(|t| t.name.contains(&only)).map(|t| tell(t, &fleet)));
     for (line, _) in &table {
