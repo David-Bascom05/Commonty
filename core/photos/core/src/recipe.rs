@@ -46,15 +46,26 @@ pub struct Point {
     pub y: f32,
 }
 
-/// A layer of markup, drawn in order.
+/// A layer of markup, drawn in order. `opacity` is 0 to 1; without one a
+/// mark is solid, a highlighter 45 %.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Mark {
-    Pen { points: Vec<Point>, color: String, width: f32, #[serde(default)] highlighter: bool },
-    Text { at: Point, text: String, color: String, size: f32 },
-    Arrow { from: Point, to: Point, color: String, width: f32 },
-    Rect { rect: Rect, color: String, width: f32 },
-    Ellipse { rect: Rect, color: String, width: f32 },
+    Pen { points: Vec<Point>, color: String, width: f32, #[serde(default)] highlighter: bool, #[serde(default, skip_serializing_if = "Option::is_none")] opacity: Option<f32> },
+    Text { at: Point, text: String, color: String, size: f32, #[serde(default, skip_serializing_if = "Option::is_none")] opacity: Option<f32> },
+    Arrow { from: Point, to: Point, color: String, width: f32, #[serde(default, skip_serializing_if = "Option::is_none")] opacity: Option<f32> },
+    Rect { rect: Rect, color: String, width: f32, #[serde(default, skip_serializing_if = "Option::is_none")] opacity: Option<f32> },
+    Ellipse { rect: Rect, color: String, width: f32, #[serde(default, skip_serializing_if = "Option::is_none")] opacity: Option<f32> },
+}
+
+impl Mark {
+    /// How solid it is drawn, 0 to 1.
+    pub fn alpha(&self) -> f32 {
+        match self {
+            Mark::Pen { highlighter: true, opacity, .. } => opacity.unwrap_or(0.45),
+            Mark::Pen { opacity, .. } | Mark::Text { opacity, .. } | Mark::Arrow { opacity, .. } | Mark::Rect { opacity, .. } | Mark::Ellipse { opacity, .. } => opacity.unwrap_or(1.0),
+        }
+    }
 }
 
 const MOST_MARKS: usize = 500;
@@ -86,12 +97,12 @@ impl Recipe {
         for m in &self.markup {
             let ok = match m {
                 Mark::Pen { points: p, color, width, .. } => { points += p.len(); !p.is_empty() && p.iter().all(|p| unit(p.x) && unit(p.y)) && colour(color) && size(*width) }
-                Mark::Text { at, text, color, size: s } => unit(at.x) && unit(at.y) && !text.is_empty() && text.len() <= 1000 && colour(color) && size(*s),
-                Mark::Arrow { from, to, color, width } => [from.x, from.y, to.x, to.y].into_iter().all(unit) && colour(color) && size(*width),
-                Mark::Rect { rect, color, width } | Mark::Ellipse { rect, color, width } =>
+                Mark::Text { at, text, color, size: s, .. } => unit(at.x) && unit(at.y) && !text.is_empty() && text.len() <= 1000 && colour(color) && size(*s),
+                Mark::Arrow { from, to, color, width, .. } => [from.x, from.y, to.x, to.y].into_iter().all(unit) && colour(color) && size(*width),
+                Mark::Rect { rect, color, width, .. } | Mark::Ellipse { rect, color, width, .. } =>
                     [rect.x, rect.y, rect.w, rect.h].into_iter().all(unit) && colour(color) && size(*width),
             };
-            if !ok { return bad("markup"); }
+            if !ok || !unit(m.alpha()) { return bad("markup"); }
         }
         if points > MOST_POINTS { return bad("markup"); }
         Ok(())
@@ -121,17 +132,22 @@ mod tests {
     fn recipes_are_checked_and_revert_is_no_recipe() {
         assert!(Recipe::default().is_empty());
         let mut r = Recipe { turns: 1, crop: Some(Rect { x: 0.1, y: 0.1, w: 0.8, h: 0.5 }), brightness: 0.2, ..Default::default() };
-        r.markup.push(Mark::Arrow { from: Point { x: 0.1, y: 0.2 }, to: Point { x: 0.5, y: 0.5 }, color: "#ff3b30".into(), width: 0.01 });
-        r.markup.push(Mark::Text { at: Point { x: 0.2, y: 0.8 }, text: "here".into(), color: "#ffffff".into(), size: 0.05 });
+        r.markup.push(Mark::Arrow { from: Point { x: 0.1, y: 0.2 }, to: Point { x: 0.5, y: 0.5 }, color: "#ff3b30".into(), width: 0.01, opacity: Some(0.5) });
+        r.markup.push(Mark::Text { at: Point { x: 0.2, y: 0.8 }, text: "here".into(), color: "#ffffff".into(), size: 0.05, opacity: None });
         r.check().unwrap();
         let json = serde_json::to_string(&r).unwrap();
         assert!(json.contains("\"kind\":\"arrow\""));
+        // one kept without an opacity is as solid as it was drawn
+        assert_eq!(json.matches("opacity").count(), 1);
+        let kept: Mark = serde_json::from_str(r##"{"kind":"pen","points":[{"x":0.5,"y":0.5}],"color":"#ffcc00","width":0.03,"highlighter":true}"##).unwrap();
+        assert_eq!((kept.alpha(), r.markup[0].alpha(), r.markup[1].alpha()), (0.45, 0.5, 1.0));
         assert_eq!(serde_json::from_str::<Recipe>(&json).unwrap(), r);
         for bad in [Recipe { turns: 4, ..Default::default() }, Recipe { brightness: f32::NAN, ..Default::default() },
             Recipe { crop: Some(Rect { x: 0.5, y: 0.0, w: 0.6, h: 1.0 }), ..Default::default() },
             Recipe { trim: Some((5, 5)), ..Default::default() },
-            Recipe { markup: vec![Mark::Pen { points: vec![], color: "#000000".into(), width: 0.01, highlighter: true }], ..Default::default() },
-            Recipe { markup: vec![Mark::Rect { rect: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, color: "red".into(), width: 0.01 }], ..Default::default() }] {
+            Recipe { markup: vec![Mark::Pen { points: vec![], color: "#000000".into(), width: 0.01, highlighter: true, opacity: None }], ..Default::default() },
+            Recipe { markup: vec![Mark::Pen { points: vec![Point { x: 0.5, y: 0.5 }], color: "#000000".into(), width: 0.01, highlighter: false, opacity: Some(1.5) }], ..Default::default() },
+            Recipe { markup: vec![Mark::Rect { rect: Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, color: "red".into(), width: 0.01, opacity: None }], ..Default::default() }] {
             assert!(bad.check().is_err(), "{bad:?}");
         }
     }
