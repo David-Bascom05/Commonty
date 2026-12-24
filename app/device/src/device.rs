@@ -3712,7 +3712,7 @@ pub(crate) mod tests {
         fs::rename(&away, &is).unwrap();
         let writes = d.with_client_mut(|c| Ok(c.writes())).unwrap();
         let why = d.send_round(&writes, &mut None).unwrap_err();
-        assert!(why.starts_with("saved here, waiting for a box (box: "), "no reason said: {why}");
+        assert!(why.starts_with("saved here, waiting for the first sync (box: "), "no reason said: {why}");
         assert_eq!(d.with_client_mut(|c| Ok(c.unsent())), Ok(true));
         assert!(!d.send_before_close(std::time::Duration::from_secs(1)));
         arrives_once_sending(&d, &mut b);
@@ -3747,8 +3747,8 @@ pub(crate) mod tests {
         d.after_unlock();
         let up = d.clone();
         std::thread::spawn(move || up.upload_loop());
-        let held = "saved here, waiting for the first sync".to_string();
-        assert_eq!(d.send_now(std::time::Duration::from_secs(15)), Err(held.clone()));
+        let held = d.send_now(std::time::Duration::from_secs(15)).unwrap_err();
+        assert!(held.starts_with("saved here, waiting for the first sync (box: "), "no reason said: {held}");
         assert_eq!(d.status().uploads.error, Some(held));
         fs::rename(&away, &is).unwrap();
         let began = std::time::Instant::now();

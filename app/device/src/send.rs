@@ -78,6 +78,14 @@ impl Drop for Off<'_> {
     }
 }
 
+// `why`: the boxes that do not answer or refuse, with what each said
+fn waits_for(what: &str, why: Option<String>) -> String {
+    match why {
+        Some(why) => format!("saved here, waiting for {what} ({why})"),
+        None => format!("saved here, waiting for {what}"),
+    }
+}
+
 impl Device {
     /// Whether the uploader runs
     pub fn uploading(&self) -> bool {
@@ -294,12 +302,12 @@ impl Device {
         let same = |c: &Client| Arc::ptr_eq(writes, &c.writes());
         let held = self.with_client_mut_bg(|c| {
             c.seal_open().map_err(|e| e.to_string())?;
-            Ok(c.take_in_first)
+            Ok(c.take_in_first.then(|| c.left_out()))
         })?;
         // nothing goes up before the sitting's first sync. Asked once, at the
         // start: a sync that ends during this round must not make it a send
-        if held {
-            return Err("saved here, waiting for the first sync".into());
+        if let Some(why) = held {
+            return Err(waits_for("the first sync", why));
         }
         let mut uploaded = false;
         let mut told_at = Instant::now();
@@ -369,10 +377,7 @@ impl Device {
             Some(Ok(true)) => Ok(true),
             // flush closed what was written meanwhile: the next round's
             Some(Ok(false)) if self.with_client_mut_bg(|c| Ok(c.writes().now().count != count))? => Ok(false),
-            Some(Ok(false)) => Err(match self.with_client_mut_bg(|c| Ok(c.left_out()))? {
-                Some(why) => format!("saved here, waiting for a box ({why})"),
-                None => "saved here, waiting for a box".into(),
-            }),
+            Some(Ok(false)) => Err(waits_for("a box", self.with_client_mut_bg(|c| Ok(c.left_out()))?)),
             Some(Err(e)) => Err(e),
         }
     }
