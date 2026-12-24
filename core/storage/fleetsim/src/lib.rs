@@ -543,6 +543,7 @@ impl Fleet {
         let mut owner_pk = owner.verifying_key().to_bytes();
         let clock = Arc::new(AtomicU64::new(START));
         sim_clock::set(Some(clock.clone()));
+        commonty_storage::repair::sim_chance::seed(Some(seed));
         let disks: Vec<Arc<MemStore>> = (0..n).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
         let home = cfg.home.clone();
         let place = |i: usize| commonty_storage_net::config::place_for(&keys[i].verifying_key().to_bytes(), "r", &format!("h{}", home[i]), &format!("b{i}"));

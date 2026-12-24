@@ -1543,6 +1543,7 @@ crate::reference_index: pub fn size(path: &Path) -> io::Result<u64>
 crate::reference_index: pub fn stamp(directory: &Path) -> io::Result<Vec<u8>>
 crate::reference_index: pub struct ReferenceIndex
 crate::reference_index: pub type ReplayNames<'a> = &'a mut dyn FnMut(&mut dyn FnMut(&str) -> io::Result<()>) -> io::Result<()>
+crate::repair: #[cfg(feature = "sim-clock")] pub mod sim_chance
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: Answered
 crate::repair: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Asked :: NotAsked
@@ -1644,6 +1645,7 @@ crate::repair: pub const READ: &str
 crate::repair: pub const SPOT_EVERY: u32
 crate::repair: pub const STALE_AFTER: u64
 crate::repair: pub const WEEK: u64
+crate::repair: pub fn chance() -> [u8; 32]
 crate::repair: pub fn deliver(fleet: &Fleet, owner: &Signers, silence: &dyn Fn(u64) -> u64, gone: &dyn Fn(u64) -> bool, frames: &dyn Frames, again: &mut Again, now: u64, over: &dyn Fn() -> bool) -> Report
 crate::repair: pub fn good_piece(store: &dyn PieceStore, st: &Stripe, piece: u32) -> Option<Vec<u8>>
 crate::repair: pub fn missing(mine: &dyn PieceStore, me: u64, owner: &Signers, silence: &dyn Fn(u64) -> u64, after: &str, limit: usize) -> std::io::Result<Missing>
@@ -1682,6 +1684,7 @@ crate::repair: pub trait Frames :: fn look(&self)
 crate::repair: pub trait Frames :: fn looked(&self) -> bool
 crate::repair: pub trait Frames :: fn notes(&self) -> bool
 crate::repair: pub trait Frames :: fn rebuild(&self, frames: u32) -> bool
+crate::repair::sim_chance: pub fn seed(seed: Option<u64>)
 crate::retention: #[cfg(all(target_os="linux", target_pointer_width="64"))] impl PinCursor
 crate::retention: #[cfg(not(all(target_os="linux", target_pointer_width="64")))] impl PinCursor
 crate::retention: #[derive(Clone)] pub struct PinEvidence

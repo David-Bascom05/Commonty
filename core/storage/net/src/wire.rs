@@ -432,6 +432,10 @@ pub mod sim_clock {
         CLOCK.with(|c| *c.borrow_mut() = clock);
     }
 
+    pub(crate) fn running() -> bool {
+        CLOCK.with(|c| c.borrow().is_some())
+    }
+
     pub(super) fn advance(secs: u64) -> bool {
         CLOCK.with(|c| c.borrow().as_ref().map(|a| a.fetch_add(secs, Ordering::Relaxed)).is_some())
     }

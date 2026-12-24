@@ -91,6 +91,12 @@ pub fn repair_rounds() -> Arc<Semaphore> {
 /// Fixed-width fanout; no OS thread per fleet member.
 pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    // a simulated round: one after another on its thread, which alone reads
+    // the simulator's time, so that a seed is one run
+    #[cfg(feature = "sim-clock")]
+    if crate::wire::sim_clock::running() {
+        return items.iter().map(f).collect();
+    }
     let next = AtomicUsize::new(0);
     let values: Vec<_> = (0..items.len()).map(|_| Mutex::new(None)).collect();
     std::thread::scope(|scope| {

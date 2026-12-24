@@ -495,13 +495,45 @@ fn header_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool {
 
 pub const SPOT_EVERY: u32 = 8;
 
+/// The dice a round chooses by (which blocks to read, which stripe to look
+/// after): the system's, or a simulator's on the thread its rounds run on, so
+/// that a seed is one run
+pub fn chance() -> [u8; 32] {
+    #[cfg(feature = "sim-clock")]
+    if let Some(r) = sim_chance::next() {
+        return r;
+    }
+    crate::crypto::random_bytes().unwrap_or([0; 32])
+}
+
+#[cfg(feature = "sim-clock")]
+pub mod sim_chance {
+    use std::cell::Cell;
+
+    thread_local! {
+        static NEXT: Cell<Option<(u64, u64)>> = const { Cell::new(None) };
+    }
+
+    pub fn seed(seed: Option<u64>) {
+        NEXT.with(|n| n.set(seed.map(|s| (s, 0))));
+    }
+
+    pub(super) fn next() -> Option<[u8; 32]> {
+        NEXT.with(|n| {
+            let (seed, at) = n.get()?;
+            n.set(Some((seed, at + 1)));
+            Some(*blake3::hash(&[seed.to_le_bytes(), at.to_le_bytes()].concat()).as_bytes())
+        })
+    }
+}
+
 // a block to read of a piece whose header checked out: one time in `every`
 // on average, so a round reads headers mostly
 fn spot_leaf(h: &piece::Header, every: u32) -> Option<u64> {
     if every == 0 || h.blocks.is_empty() {
         return None;
     }
-    let r = crate::crypto::random_bytes().unwrap_or([0; 32]);
+    let r = chance();
     if r[8] as u32 % every != 0 {
         return None;
     }

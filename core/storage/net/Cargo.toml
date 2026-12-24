@@ -46,7 +46,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [features]
 # the fleet simulator sets the time (core/storage/fleetsim); never in a release
-sim-clock = []
+sim-clock = ["commonty-storage/sim-clock"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# a simulator's dice in place of the system's (repair::chance)
+sim-clock = []
+
 [dependencies]
 commonty-storage-core = { path = "../core" }
 blake3 = "1"

@@ -965,8 +965,7 @@ impl Repairer {
         drop(again);
         self.rebuild_first(&fleet, &owners, &silence, t, &frames(None), &asks, &mut r);
         // the regular scan, a stripe of it asked after over the relay
-        let mut pick = [0u8; 1];
-        let _ = getrandom::getrandom(&mut pick);
+        let pick = commonty_storage::repair::chance();
         let frames = frames((r.put_off == 0).then_some(pick[0] as usize % 32));
         let mut left = 32usize;
         let mut read_left = 512u64 << 20;
