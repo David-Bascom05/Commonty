@@ -440,6 +440,13 @@ fn action(args: &Value) -> &str {
     args["action"]["do"].as_str().or(args["way"]["way"].as_str()).unwrap_or("")
 }
 
+/// Whether a locked app may answer it: a command of `WHILE_LOCKED`, and of
+/// sign-in's ways only the screen lock's, which opens the phone's own settings
+/// (the others run while locked and here end in a refusal)
+fn open(command: &str, args: &Value) -> bool {
+    WHILE_LOCKED.contains(&command) && (command != "sign_in" || action(args) == "screenLock")
+}
+
 // an open call's whole answer while locked, where it is fixed
 fn answer(command: &str, what: &str) -> Option<String> {
     if (command, what) == ("sign_in", "screenLock") {
@@ -498,6 +505,9 @@ fn locked_round(window: &tauri::WebviewWindow, when: &str, n: &mut u64, bad: &mu
         let may_run = WHILE_LOCKED.contains(&command);
         if !may_run && (ok || text != "locked") {
             bad.push(format!("{row}: not refused as locked: {text}"));
+        }
+        if ok && may_run && !open(command, &args) {
+            bad.push(format!("{row}: answered while locked: {text}"));
         }
         if !ok && not_understood(&text) {
             bad.push(format!("{row}: not a call the app takes: {text}"));
