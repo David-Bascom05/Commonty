@@ -1,7 +1,8 @@
 //! An upload's two steps write a few bytes, not the whole list of files. The
 //! power cut at every write on the way: every file saved still reads, here and
-//! from the boxes alone, and no piece in use is deleted, by this app or by 0.46
-//! on the same folder (going_back.rs has what it can read).
+//! from the boxes alone, and no piece in use is deleted. When this was written
+//! 0.46's own code opened the folder after each of these cuts, read every file,
+//! uploaded and cleaned up, and this code opened it again after that.
 use commonty_storage::boxes::{DirStore, Faults, PieceStore};
 use commonty_storage::catalog::{BundleState, Stray};
 use commonty_storage::client::Upload;
