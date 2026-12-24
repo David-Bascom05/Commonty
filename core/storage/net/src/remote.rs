@@ -158,6 +158,8 @@ pub struct RemoteStore {
     // how long this box is left alone through the relay after the relay
     // refused or failed for it alone (its mailbox spent, not connected)
     box_backoff: crate::backoff::Backoff,
+    // when its holds were last cleared on a guess (ask_again_hourly)
+    guessed: AtomicU64,
 }
 
 // a relay preferred since the last answer: the routes before it are tried
@@ -202,6 +204,7 @@ impl RemoteStore {
             probed: AtomicU64::new(0),
             unreached: AtomicU64::new(0),
             box_backoff: crate::backoff::Backoff::new(),
+            guessed: AtomicU64::new(0),
         }
     }
 
@@ -557,6 +560,13 @@ impl PieceStore for RemoteStore {
     fn ask_again(&self) {
         self.unreached.store(0, Ordering::Relaxed);
         self.box_backoff.ok();
+    }
+
+    fn ask_again_hourly(&self) {
+        let (t, last) = (now(), self.guessed.load(Ordering::Relaxed));
+        if t.saturating_sub(last) >= 3600 && self.guessed.compare_exchange(last, t, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            self.ask_again();
+        }
     }
 
     fn protection_receipt(&self,namespace:&str)->io::Result<Vec<u8>>{self.ok(Op::ProtectionReceipt,&format!("{namespace}recovery/policy"),0,0,vec![])}
@@ -1037,8 +1047,17 @@ mod tests {
             .with_budget(spent).urgency(Urgency::Background);
         assert!(s.free().is_err() && s.free().is_err());
         assert_eq!(dialed.load(Ordering::SeqCst), 1);
-        s.ask_again();
+        s.ask_again_hourly();
         assert!(s.free().is_err());
         assert_eq!(dialed.load(Ordering::SeqCst), 2);
+        // and on a guess not again within the hour
+        for _ in 0..3 {
+            s.ask_again_hourly();
+            assert!(s.free().is_err());
+        }
+        assert_eq!(dialed.load(Ordering::SeqCst), 2);
+        s.ask_again();
+        assert!(s.free().is_err());
+        assert_eq!(dialed.load(Ordering::SeqCst), 3);
     }
 }

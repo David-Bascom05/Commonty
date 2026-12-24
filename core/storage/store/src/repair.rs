@@ -1371,6 +1371,21 @@ pub fn run_box_names(
                             continue;
                         }
                     }
+                    // rebuilt before and let go since: not again on what was
+                    // last heard of a holder, which may be why it was let go.
+                    // That box is asked first
+                    let gone = seen.iter().filter(|r| r.holder.piece == t.piece && !r.alive && r.silent_for < LOST);
+                    let back = receipt.is_some() && gone.map(|r| r.holder).any(|h| {
+                        // down or not: it was found silent, which is the point
+                        let store = fleet.places.iter().position(|p| p.id == h.place).and_then(|i| fleet.stores[i].as_ref());
+                        store.is_some_and(|s| {
+                            s.ask_again_hourly();
+                            header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds
+                        })
+                    });
+                    if back {
+                        continue;
+                    }
                     let seen_gen = receipt.map_or(listed, |r| r.gen.max(listed));
                     if !arbiter.claim(&lease, my_place, t.target, seen_gen, now) {
                         report.lease_refused += 1;
