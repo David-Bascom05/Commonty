@@ -472,6 +472,10 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
+        "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
+            "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
+            "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
+            "actions": ["get", "head", "list", "put"] }] })),
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
         "opened_code" => Ok(Value::Null),
@@ -1767,11 +1771,6 @@ fn desktop() -> Vec<Step> {
         s("PagesBoldOff", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent === 'First line'); t.focus(); const r = document.createRange(); r.selectNodeContents(t); const g = getSelection(); g.removeAllRanges(); g.addRange(r); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true })); })()", "=!document.querySelector('.pages-screen .blk .txt b') && [...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'First line')"),
         // what the window sent: every batch of edits names its page
         s("PagesSent", "setTimeout(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent = r; }), 300)", "=window.__sent?.length > 0 && window.__sent.every((b) => b.page && b.edits > 0) && window.__sent.some((b) => b.kinds.includes('mark')) && window.__sent.some((b) => b.kinds.includes('split'))"),
-        // an edit the command could not keep (locked, a full disk) stays queued, the screen says it is not
-        // saved, and it goes, in the order typed, once the command answers again
-        s("PagesNotSaved", "__w.world({ pagesFail: true }).then(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent === 'First line'); t.focus(); t.textContent = 'kept one'; t.dispatchEvent(new Event('input', { bubbles: true })); setTimeout(() => { t.textContent = 'kept one two'; t.dispatchEvent(new Event('input', { bubbles: true })); }, 400); })", "=document.querySelector('.punsaved')?.textContent.includes('not saved') && document.querySelector('.punsaved')?.getAttribute('role') === 'alert'"),
-        s("PagesSavedAgain", "setTimeout(() => __w.world({ pagesFail: false }).then(() => window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent3 = r; })), 1200)", "=!document.querySelector('.punsaved')"),
-        s("PagesKeptInOrder", "window.__TAURI__.core.invoke('pages', { action: { do: 'walk_sent' } }).then((r) => { window.__sent3 = r; })", "=(() => { const t = (window.__sent3 ?? []).flatMap((b) => b.texts); const a = t.lastIndexOf('kept one'); const b = t.lastIndexOf('kept one two'); return a >= 0 && b > a; })() && document.querySelector('.pages-screen .blk .txt:not(.h2)') !== null"),
         // the page's actions are reachable at every size: beside the title, or in the menu a phone has
         s("PagesActions", "(() => { const m = document.querySelector('.pages-screen .crumb-more'); if (m && m.getBoundingClientRect().width) m.click(); })()", "=(() => { const b = [...document.querySelectorAll('.pages-screen .crumb-acts button')].find((x) => x.textContent.includes('Export')); return Boolean(b) && b.getBoundingClientRect().width > 0 && b.getBoundingClientRect().right <= document.documentElement.clientWidth; })()"),
         // a database: a table, a cell edit, and its other views

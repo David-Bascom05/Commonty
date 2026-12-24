@@ -202,6 +202,8 @@ pub struct Repairer {
     pub throttle: Arc<Throttle>,
     // how long a round asks the others: Round::MOST, or a test's
     pub round_most: Duration,
+    // and by which clock: its own, or a test's
+    pub round_clock: Option<commonty_storage::round::Clock>,
     // the TPM's signature over this box's key, given to the Worker until taken
     pub binding: Option<(u64, String)>,
     bound: std::sync::atomic::AtomicBool,
@@ -242,6 +244,9 @@ pub struct Repairer {
     // each as last reached, kept while its ways stay the same
     listed: Option<Arc<crate::listed::Listed>>,
     listed_stores: Mutex<HashMap<Key, Reached>>,
+    // the boxes last found silent, each with what it had said by then
+    // and when it was last asked for having spoken
+    silent: Mutex<HashMap<Key, (u64, u64)>>,
     // when the last round began: the next reads in full the pieces whose
     // turn fell since (FullCheck)
     scan: Mutex<Option<Scan>>,
@@ -356,6 +361,10 @@ struct Scan {
     completed_since: u64,
     cycle_started: u64,
     #[serde(default)] failed: bool,
+    // waiting, stuck and no room: as found by the pass so far, and by the
+    // last whole one
+    #[serde(default)] counted: [usize; 3],
+    #[serde(default)] last: [usize; 3],
 }
 
 // a listed box's store, and the ways it was made with
@@ -455,6 +464,7 @@ impl Repairer {
             // its own allowance; a daemon gives all its disks one (commonty-storage-box)
             throttle: Arc::new(Throttle::new(cfg.repair_rate)),
             round_most: commonty_storage::round::Round::MOST,
+            round_clock: None,
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
             told: Mutex::new(None),
@@ -482,6 +492,7 @@ impl Repairer {
             link,
             listed: None,
             listed_stores: Mutex::new(HashMap::new()),
+            silent: Mutex::default(),
             scan: Mutex::new(None),
             startup_cycles: std::sync::atomic::AtomicU8::new(1),
             relay_budget: None,
@@ -670,6 +681,25 @@ impl Repairer {
         let members = self.members();
         let indices: Vec<_> = (0..members.stores.len()).collect();
         let hold = crate::resource::PeerCache::HOLD.div_f64(self.cfg.time_scale.max(1) as f64);
+        // a box found silent that has asked this one something since is up:
+        // it is asked now, whatever held its questions back
+        let spoke: Vec<u64> = members.ways.iter().map(|(key, _)| self.listed.as_ref().map_or(0, |l| l.spoke(key))).collect();
+        {
+            let mut silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
+            let (t, hour) = (now(), 3600 / self.cfg.time_scale.max(1));
+            for (i, (key, _)) in members.ways.iter().enumerate() {
+                // at once the first time, then hourly: a box that speaks but
+                // cannot be reached must not use up the relay's day
+                if let Some((then, asked)) = silent.get_mut(key).filter(|(then, asked)| *then != spoke[i] && t.saturating_sub(*asked) >= hour) {
+                    (*then, *asked) = (spoke[i], t);
+                    members.stores[i + 1].ask_again();
+                    for ((k, _), disk) in self.peer_disks.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+                        if k == key { disk.ask_again(); }
+                    }
+                    self.peers.again(key);
+                }
+            }
+        }
         let observed = crate::resource::poll(&indices, |i| {
             let st = &members.stores[*i];
             if *i == 0 { return (Said::of(st.free()), Said::Silent); }
@@ -792,6 +822,16 @@ impl Repairer {
                 let here = note(id, if asked { &word } else { &Said::NotAsked });
                 places.push(Place { id, up: up && here, free, ..base[i] });
                 stores.push(Some(st));
+            }
+        }
+        {
+            let mut silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
+            for (i, (key, _)) in members.ways.iter().enumerate() {
+                if silences.of(members.places[i + 1].id, t) == 0 {
+                    silent.remove(key);
+                } else {
+                    silent.entry(*key).or_insert((spoke[i], 0)).0 = spoke[i];
+                }
             }
         }
         Fleet { places, stores }
@@ -947,7 +987,10 @@ impl Repairer {
         let mut fleet = self.fleet();
         // the other boxes, asked for as long as a round may take and while
         // they answer (round.rs)
-        let asks = commonty_storage::round::Round::new(self.round_most);
+        let asks = match &self.round_clock {
+            Some(clock) => commonty_storage::round::Round::timed(self.round_most, clock.clone()),
+            None => commonty_storage::round::Round::new(self.round_most),
+        };
         let own: Vec<u64> = self.own_disks.iter().map(|(id, _)| *id).chain([self.my_place()]).collect();
         for (p, s) in fleet.places.iter().zip(&mut fleet.stores) {
             if !own.contains(&p.id) {
@@ -1044,6 +1087,9 @@ impl Repairer {
                     left = left.saturating_sub(visited.max(1));
                     read_left = read_left.saturating_sub(bytes);
                     scan.failed |= part.scrub_pending;
+                    for (sum, n) in scan.counted.iter_mut().zip([part.waiting, part.stuck, part.no_room]) {
+                        *sum += n;
+                    }
                     r.add(&part);
                     scan.after = next;
                     if !done { complete_cycle = false; break; }
@@ -1067,7 +1113,12 @@ impl Repairer {
             }
             scan.cycle_started = t;
             scan.failed = false;
-        } else { r.waiting += 1; }
+            scan.last = std::mem::take(&mut scan.counted);
+        }
+        // a round sees some of the records: what the others hold stands. A
+        // pass not done is no piece waiting (scrub_pending says it)
+        let stands = |i: usize| scan.last[i].max(scan.counted[i]);
+        (r.waiting, r.stuck, r.no_room) = (r.waiting.max(stands(0)), r.stuck.max(stands(1)), r.no_room.max(stands(2)));
         r.scrub_pending |= cycle_failed || !complete_cycle || self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0;
         let behind = self.behind.lock().unwrap_or_else(|e| e.into_inner()).pieces;
         if r.put_off > 0 || behind > 0 {

@@ -157,6 +157,20 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    // links and codes already handed out must go on reading as they did
+    #[test]
+    fn a_guests_link_and_a_members_code_are_spelled_as_before() {
+        let secret = [7u8; 16];
+        let link = guest_link("commonty.org", &secret);
+        let code = invite_code(&secret);
+        assert_eq!(link, "https://commonty.org/guest#0W3GE-1R70W-3GE1R-70W3G-E1R70-WV0");
+        assert_eq!(code, "0W3GE-1R70W-3GE1R-70W3G-E1R70-ZBG");
+        assert!(!is_guest_link(&code));
+        assert!(!is_guest_link("https://commonty.org/join#anything"));
+        // five bytes are eight letters, with nothing over
+        assert_eq!(base32(&[0xff; 5]), "ZZZZZZZZ");
+    }
+
     proptest! {
         // whatever is pasted: an answer, never a panic; and only a code's
         // own letters make one

@@ -93,6 +93,26 @@ fn a_shared_save_on(kind: Kind) {
     // the save went out: not merely queued on this device
     let things = ann.shared_things(&id).unwrap();
     assert_eq!(things.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["plan.txt"]);
+    // the key archive was kept; a list of no roots was not, here or on a box
+    let kept = files_under(tmp.path());
+    assert!(kept.iter().any(|p| p.to_string_lossy().ends_with(".sealed") && p.parent().is_some_and(|d| d.ends_with("shared-keys"))));
+    for list in kept.iter().filter(|p| p.to_string_lossy().ends_with(".roots")) {
+        let said: serde_json::Value = serde_json::from_slice(&std::fs::read(list).unwrap()).unwrap();
+        assert!(said["roots"].as_array().is_some_and(|r| !r.is_empty()), "an empty list kept: {}", list.display());
+    }
+}
+
+fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let (mut dirs, mut files) = (vec![dir.to_path_buf()], Vec::new());
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().map(Result::unwrap) {
+            match e.file_type().unwrap().is_dir() {
+                true => dirs.push(e.path()),
+                false => files.push(e.path()),
+            }
+        }
+    }
+    files
 }
 
 #[test]

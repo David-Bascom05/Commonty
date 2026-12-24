@@ -173,6 +173,15 @@ pub enum Refusal {
     GuestCreates,
 }
 
+// whether the device the header names signed it, and for this document
+pub fn signed_by_its_device(s: &Signed, doc: &DocId) -> Result<(), Refusal> {
+    if &s.header.doc != doc {
+        return Err(Refusal::WrongDoc);
+    }
+    let vk = VerifyingKey::from_bytes(&s.header.device).map_err(|_| Refusal::BadSignature)?;
+    vk.verify(&s.header.message(), &Signature::from_bytes(&s.sig)).map_err(|_| Refusal::BadSignature)
+}
+
 // `doc` and `kind` come from the receiver's own records of the document,
 // never from the header
 pub fn check(s: &Signed, doc: &DocId, kind: DocKind, body: &[u8], read: &Read, rec: &impl Record, ledger: &Ledger) -> Result<(), Refusal> {
@@ -180,11 +189,7 @@ pub fn check(s: &Signed, doc: &DocId, kind: DocKind, body: &[u8], read: &Read, r
     if body.len() > MAX_UPDATE || h.body_len as usize != body.len() {
         return Err(Refusal::TooLarge);
     }
-    if &h.doc != doc {
-        return Err(Refusal::WrongDoc);
-    }
-    let vk = VerifyingKey::from_bytes(&h.device).map_err(|_| Refusal::BadSignature)?;
-    vk.verify(&h.message(), &Signature::from_bytes(&s.sig)).map_err(|_| Refusal::BadSignature)?;
+    signed_by_its_device(s, doc)?;
     if h.kind != kind {
         return Err(Refusal::WrongKind);
     }

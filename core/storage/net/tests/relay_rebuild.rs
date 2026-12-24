@@ -64,6 +64,88 @@ fn a_disk_pulled_behind_the_relay_is_missed_after_a_day() {
     assert_eq!(r.silence(w.place(1), now()), 0);
 }
 
+// A box that was gone and is heard from is asked again in the next round,
+// whatever held its questions back
+#[test]
+fn a_box_heard_from_counts_as_back_in_the_next_round() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 8);
+    w.midnight();
+    w.boxes[3].up.store(false, Ordering::SeqCst);
+    w.rounds(12);
+    let r = &w.boxes[0].repair;
+    r.peers.forget();
+    r.round();
+    assert!(r.silence(w.place(3), now()) >= 600);
+    // it is back, and its own round asks the others
+    w.boxes[3].up.store(true, Ordering::SeqCst);
+    w.boxes[3].repair.round();
+    // a minute later, with the relay frames of a new minute
+    skip(60);
+    r.round();
+    // answered in this round: a second or two at most since
+    let silent = r.silence(w.place(3), now());
+    assert!(silent < 60, "{silent}");
+}
+
+// A piece rebuilt once and let go again is not rebuilt on what was last heard
+// of the box that was gone: that box is asked first
+#[test]
+fn a_rebuilt_piece_let_go_is_not_rebuilt_before_its_first_holder_is_asked() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 8);
+    w.midnight();
+    w.boxes[3].up.store(false, Ordering::SeqCst);
+    w.rounds(95);
+    assert_eq!(w.missing(), 0, "rebuilt elsewhere");
+    for b in &w.boxes[..3] {
+        b.repair.peers.forget();
+        b.repair.round();
+    }
+    // it is back but has not been heard from, and every rebuilt copy is let go
+    w.boxes[3].up.store(true, Ordering::SeqCst);
+    assert!(w.let_go(3) > 0);
+    // a minute later, with the relay frames of a new minute
+    skip(60);
+    let rebuilt: usize = w.boxes[..3].iter().map(|b| {
+        b.repair.peers.forget();
+        b.repair.round().rebuilt
+    }).sum();
+    assert_eq!(rebuilt, 0);
+}
+
+// Back, and its rebuilt copies let go one after another, as a box of 0.46
+// does: nothing is sent again, and the relay frames a real loss needs stay
+#[test]
+fn a_box_back_behind_the_relay_is_not_rebuilt_again_and_costs_few_frames() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 8);
+    w.midnight();
+    w.boxes[3].up.store(false, Ordering::SeqCst);
+    w.rounds(95);
+    assert_eq!(w.missing(), 0, "rebuilt elsewhere");
+    w.midnight();
+    w.boxes[3].up.store(true, Ordering::SeqCst);
+    let before: Vec<u64> = w.boxes.iter().map(|b| b.budget.counts().0).collect();
+    let (mut rebuilt, mut gone) = (0, 0);
+    for _ in 0..12 {
+        gone += w.let_go(3);
+        rebuilt += w.rounds(1).iter().map(|r| r.rebuilt).sum::<usize>();
+    }
+    let frames: Vec<u64> = w.boxes.iter().zip(&before).map(|(b, n)| b.budget.counts().0 - n).collect();
+    println!("{gone} copies let go, {rebuilt} rebuilt, {frames:?} frames in three hours");
+    assert!(gone > 0);
+    // of the day's 200
+    assert!(frames[..3].iter().all(|f| *f <= 50), "{frames:?}");
+    // a box really lost the same day is still rebuilt that day
+    w.boxes[1].up.store(false, Ordering::SeqCst);
+    let lost = w.missing();
+    w.rounds(48);
+    println!("{rebuilt} rebuilt again; then {lost} lost and {} still missing", w.missing());
+    assert!(lost > 0);
+    assert_eq!((rebuilt, w.missing()), (0, 0));
+}
+
 // A box gets an empty disk and answers as before: whoever finds one piece gone
 // asks for the rest it is to hold, and so do the others once they get a record
 // of what was rebuilt. (stripes, how many of its pieces are lost, in how long)
@@ -176,4 +258,39 @@ fn the_other_holder_is_told_by_the_rebuilt_pieces_record() {
         skip(900);
     }
     panic!("not rebuilt in a day");
+}
+
+// A round looks at 32 records, so a box with more takes several to pass over
+// them. That the pass is not done is no piece waiting: the Worker mails the
+// owner of one that waits for days
+#[test]
+fn a_round_that_saw_part_of_the_records_says_nothing_waits() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 56);
+    w.midnight();
+    // each box keeps more records than a round looks at
+    assert!(w.boxes[0].space.list("stripes/").unwrap().len() > 32);
+    for round in 0..3 {
+        for r in w.rounds(1) {
+            assert_eq!((r.waiting, r.stuck, r.no_room), (0, 0, 0), "round {round}: {r:?}");
+        }
+    }
+}
+
+// and what one part of a pass finds is said until a pass finds it no more
+#[test]
+fn what_waits_is_said_by_every_round_of_a_pass() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 56);
+    w.midnight();
+    // no record at all, under a name first of all: it waits to be made good
+    let record = format!("stripes/{}.2-1", "0".repeat(64));
+    w.boxes[0].space.put(&record, b"no record").unwrap();
+    for round in 0..4 {
+        let r = w.rounds(1);
+        assert_eq!(r[0].waiting, 1, "round {round}: {:?}", r[0]);
+    }
+    w.boxes[0].space.delete(&record).unwrap();
+    w.rounds(2);
+    assert_eq!(w.rounds(1)[0].waiting, 0);
 }

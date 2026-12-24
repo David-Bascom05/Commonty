@@ -208,6 +208,7 @@ crate::update: pub fn pack(s: &Signed, body: &[u8]) -> Vec<u8>
 crate::update: pub fn peer_id(device: &DeviceKey, doc: &DocId) -> u64
 crate::update: pub fn seal(doc: DocId, kind: DocKind, seq: u64, at: u64, body: &[u8], key: &SigningKey) -> Signed
 crate::update: pub fn seal_with(doc: DocId, kind: DocKind, seq: u64, at: u64, body: &[u8], device: DeviceKey, sign: &dyn Fn(&[u8]) -> [u8; 64]) -> Signed
+crate::update: pub fn signed_by_its_device(s: &Signed, doc: &DocId) -> Result<(), Refusal>
 crate::update: pub fn unpack(bytes: &[u8]) -> Result<(Signed, &[u8]), Refusal>
 crate::update: pub struct Read<'a>
 crate::update: pub struct Read<'a> :: pub creates_pages: bool

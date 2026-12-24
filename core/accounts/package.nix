@@ -19,9 +19,10 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-guests" "commonty-accounts-order" "commonty-accounts-worker" "commonty-accounts" "commonty-accounts-keys" "commonty-accounts-mail-test" ]
+    lib.getAttrs [ "commonty-accounts-core" "commonty-accounts-limited" "commonty-accounts-guests" "commonty-accounts-order" "commonty-accounts-worker" "commonty-accounts" "commonty-accounts-keys" "commonty-accounts-mail-test" ]
       (rust.workspace {
         commonty-accounts-core = crate ./core [ ./core/tests ];
+        commonty-accounts-limited = crate ./limited [ ./limited/tests ];
         commonty-accounts-guests = crate ./guests [ ./guests/tests ];
         commonty-accounts-order = crate ./order [ ./order/tests ];
         commonty-accounts-worker = crate ./worker [ ./worker/tests ];
