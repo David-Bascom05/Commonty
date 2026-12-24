@@ -126,7 +126,12 @@ let
         defaults.hardware.cpu.intel.updateMicrocode = pkgs.lib.mkForce false;
         defaults.documentation.enable = pkgs.lib.mkDefault false;
         testScript =
-          "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
+          "nix = ${
+            builtins.toJSON (
+              # whether these machines have home-loss protection: "yes" or ""
+              { protects = if protects then "yes" else ""; } // (config.passthru.scriptEnv or { }) // env
+            )
+          }\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
           + builtins.readFile ./${area}/${script}.py;
         # a VM's QEMU network reaches nothing outside (a container, a box as
