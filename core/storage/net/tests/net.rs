@@ -4066,6 +4066,7 @@ fn a_boxs_notes_to_itself_are_written_by_no_other() {
 
 // The store's own no reaches the asker as one, not as a disk that failed: a
 // recovery commitment is not deleted
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn what_a_boxs_store_refuses_is_refused() {
     let w = World::new(1);
