@@ -1288,11 +1288,18 @@ in
   # a private job through storage, from the app's side to the box's agent,
   # run by the installed executor (docs/design/ci.md, Carrying a private job)
   # a Windows job (an evaluation image added to the store by hand)
-  # SCRATCH: the firmware probe instead of the test, until the hang is found
+  # SCRATCH: the firmware probe instead of the test, until the hang is found.
+  # A DEBUG build of the job's firmware, its log on the debug port, its symbols kept
   ci-vm-windows =
-    let firmware = (pkgs.callPackage ../core/ci/images/windows { }).firmware;
+    let
+      firmware = (pkgs.callPackage ../core/ci/images/windows { }).firmware;
+      debug = (pkgs.OVMFFull.override { debug = true; }).overrideAttrs (o: {
+        buildFlags = pkgs.lib.filter (f: f != "-D DEBUG_ON_SERIAL_PORT=TRUE") o.buildFlags;
+      });
     in pkgs.runCommand "windows-firmware-probe" { requiredSystemFeatures = [ "kvm" ]; } ''
-      ${pkgs.python3}/bin/python3 -I ${./ci/windows-firmware-probe.py} ${pkgs.qemu_kvm}/bin/qemu-system-x86_64 ${firmware.code} ${firmware.vars} ${firmware.swtpm} kvm
+      ${pkgs.python3}/bin/python3 -I ${./ci/windows-firmware-probe.py} ${pkgs.qemu_kvm}/bin/qemu-system-x86_64 \
+        ${firmware.code} ${firmware.vars} ${firmware.swtpm} kvm \
+        ${debug.fd}/FV/OVMF_CODE.ms.fd ${debug.fd}/FV/OVMF_VARS.ms.fd ${debug.out}/X64 ${pkgs.binutils-unwrapped}/bin/addr2line
       touch $out
     '';
   # the same job's disks, kept for a run one level down (inside the test VM

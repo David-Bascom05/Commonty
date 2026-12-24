@@ -4,7 +4,9 @@ The job's machine (core/ci/executor/src/vm.rs, launch_windows) with empty
 disks: the firmware says "BdsDxe:" on the serial port once it looks for
 something to boot. A guest that hangs before never says it
 """
+import glob
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -12,7 +14,7 @@ import sys
 import tempfile
 import time
 
-QEMU, CODE, VARS, SWTPM, ACCEL = sys.argv[1:6]
+QEMU, CODE, VARS, SWTPM, ACCEL, DCODE, DVARS, SYMBOLS, ADDR2LINE = sys.argv[1:10]
 CPU = ("host,-vmx,-svm,hv-relaxed,hv-vapic,hv-spinlocks=0x1fff,hv-vpindex,hv-runtime,hv-time,"
        "hv-synic,hv-stimer,hv-frequencies,hv-tlbflush,hv-ipi") if ACCEL == "kvm" else "max"
 
@@ -31,9 +33,73 @@ def monitor(path, command):
     return out.decode(errors="replace")
 
 
-def boot(name, cpu="", extra=(), smp="2", wait=90, chip="tpm-crb"):
+# the loaded images the debug log names: base, entry, name
+def images(log):
+    found = []
+    for m in re.finditer(r"Loading (?:SMM )?driver at 0x([0-9A-Fa-f]+) EntryPoint=0x([0-9A-Fa-f]+) (\S+?)\.efi", log):
+        found.append((int(m[1], 16), int(m[2], 16), m[3]))
+    return found
+
+
+# the function and line at an address: the image loaded last at or below it
+def where(address, loaded):
+    below = [(base, i, name) for i, (base, _, name) in enumerate(loaded) if 0 <= address - base < 0x200000]
+    if not below:
+        return None
+    base, _, name = max(below, key=lambda b: (b[0], b[1]))
+    # two drivers of one name are kept as Name_GUID.debug: say both
+    said = []
+    for symbols in sorted(glob.glob(f"{SYMBOLS}/{name}.debug") + glob.glob(f"{SYMBOLS}/{name}_*-*.debug")):
+        line = subprocess.run([ADDR2LINE, "-f", "-i", "-p", "-e", symbols, hex(address - base)],
+                              capture_output=True, text=True).stdout.strip()
+        if not line.startswith("??"):
+            said.append(line)
+    if not said:
+        return None
+    return f"{name}+{address - base:#x}: {' | or | '.join(said)}"
+
+
+def report(d, path):
+    try:
+        with open(path, "rb") as f:
+            log = f.read().decode(errors="replace")
+    except FileNotFoundError:
+        return
+    loaded = images(log)
+    print(f"{len(loaded)} images loaded; the debug log ends:")
+    print("\n".join(log.splitlines()[-40:]))
+    # a check of the arithmetic: an entry point must read as one
+    for base, entry, name in loaded[-3:]:
+        print("check:", where(entry, loaded))
+    # the other processors too
+    for n, rip in enumerate(re.findall(r"RIP=([0-9a-f]+)", monitor(f"{d}/mon", "info registers -a"))):
+        print(f"processor {n} at {int(rip, 16):#x}:", where(int(rip, 16), loaded))
+    registers = monitor(f"{d}/mon", "info registers")
+    for reg in ("RIP", "RSP"):
+        m = re.search(reg + r"=([0-9a-f]+)", registers)
+        if not m:
+            continue
+        value = int(m[1], 16)
+        if reg == "RIP":
+            print("RIP is in", where(value, loaded))
+            code = monitor(f"{d}/mon", f"x/24i {value - 48:#x}")
+            print(*[line for line in code.splitlines() if line.startswith("0x")], sep="\n")
+        else:
+            # every word of the stack that points into an image: the callers
+            words = re.findall(r"0x([0-9a-f]{16})", monitor(f"{d}/mon", f"x/192gx {value:#x}"))
+            for n, word in enumerate(words):
+                at = where(int(word, 16), loaded)
+                if at:
+                    print(f"stack +{n * 8:#x}: {at}")
+
+
+def boot(name, cpu="", extra=(), smp="2", wait=90, chip="tpm-crb", code=None, variables=None):
     d = tempfile.mkdtemp()
-    shutil.copy(VARS, f"{d}/vars.fd")
+    debugging = code is not None
+    code = code or CODE
+    if debugging:
+        extra = (*extra, "-chardev", f"file,id=debug,path={d}/debug", "-device", "isa-debugcon,iobase=0x402,chardev=debug")
+    shutil.copy(variables or VARS, f"{d}/vars.fd")
     os.chmod(f"{d}/vars.fd", 0o600)
     os.mkdir(f"{d}/tpm")
     tpm = subprocess.Popen([SWTPM, "socket", "--tpm2", "--tpmstate", f"dir={d}/tpm", "--ctrl",
@@ -51,7 +117,7 @@ def boot(name, cpu="", extra=(), smp="2", wait=90, chip="tpm-crb"):
             "-monitor", f"unix:{d}/mon,server,nowait", "-serial", f"file:{d}/serial",
             "-machine", f"q35,smm=on,accel={ACCEL}", "-cpu", CPU + cpu,
             "-global", "driver=cfi.pflash01,property=secure,value=on", "-smp", smp, "-m", "3328M",
-            "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={CODE}",
+            "-drive", f"if=pflash,format=raw,unit=0,readonly=on,file={code}",
             "-drive", f"if=pflash,format=raw,unit=1,file={d}/vars.fd",
             "-nic", "none", *disks, *extra]
     if chip:
@@ -100,12 +166,20 @@ def boot(name, cpu="", extra=(), smp="2", wait=90, chip="tpm-crb"):
                 with open(f"{d}/screen.ppm", "rb") as f:
                     data = f.read()
                 print("screen:", len(data), "bytes,", len(set(data[20:])), "values")
+            if debugging:
+                report(d, f"{d}/debug")
+            try:
+                with open(f"{d}/tpm.log", errors="replace") as f:
+                    print("the TPM's log ends:", "".join(f.readlines()[-40:]), sep="\n")
+            except FileNotFoundError:
+                pass
     vm.kill()
     vm.wait()
     tpm.kill()
     tpm.wait()
     print(f"cpu time of children so far {sum(os.times()[2:4]) - cpu_time:.0f} s more", flush=True)
     shutil.rmtree(d)
+    return ok
 
 
 with open("/proc/cpuinfo") as f:
@@ -114,10 +188,13 @@ with open("/proc/cpuinfo") as f:
             print(line.strip())
         if not line.strip():
             break
-for name, kwargs in [
-    ("as the job", {}),
-    ("no TPM", dict(chip=None)),
-    ("TPM by TIS", dict(chip="tpm-tis")),
-]:
-    for i in range(6):
-        boot(f"{name} #{i + 1}", **kwargs)
+# does this CPU hang the job's own firmware at all
+hung = sum(not boot(f"as the job #{i + 1}") for i in range(12))
+print(f"the job's firmware: {hung} of 12 hung", flush=True)
+# the debug build, until three hangs are told or forty boots passed
+told = 0
+for i in range(40):
+    told += not boot(f"debug #{i + 1}", code=DCODE, variables=DVARS)
+    if told == 3:
+        break
+print(f"the debug firmware: {told} of {i + 1} hung")
