@@ -5,9 +5,16 @@
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 static SMOKE: AtomicBool = AtomicBool::new(false);
+static BEGAN: OnceLock<Instant> = OnceLock::new();
+
+/// The app's first moment, for the start-up time `--smoke` says
+pub fn began() {
+    BEGAN.get_or_init(Instant::now);
+}
 
 pub fn start() {
     if !std::env::args().any(|a| a == "--smoke") {
@@ -23,7 +30,9 @@ pub fn start() {
 
 pub fn seen_status() {
     if SMOKE.load(Ordering::SeqCst) {
-        println!("smoke: the page loaded and called status");
+        // said, not judged: a runner's speed is not the app's
+        let ms = BEGAN.get().map(|b| b.elapsed().as_millis()).unwrap_or_default();
+        println!("smoke: the page loaded and called status, {ms} ms after the start");
         std::process::exit(0);
     }
 }

@@ -94,6 +94,7 @@ struct World {
     no_account: bool,
     password: bool,
     offline: bool,
+    clock_wrong: bool,
     space: Option<String>,
     // a slow network: each of the window's git calls waits this long first,
     // as a far box would make it
@@ -123,6 +124,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     no_account: false,
     password: true,
     offline: false,
+    clock_wrong: false,
     git_slow_ms: 0,
     net_slow_ms: 0,
     status_slow_ms: 0,
@@ -199,6 +201,7 @@ fn status_now() -> Value {
         "mailDomain": "commonty.org",
         "updateReady": w.update_ready.then_some("0.2"),
         "offline": w.offline && w.unlocked,
+        "clockWrong": w.clock_wrong && w.unlocked,
         "canScan": w.camera,
         "gitReadOnly": cfg!(target_os = "android"),
         // the walk shows organisations, which the app keeps hidden for now
@@ -393,7 +396,7 @@ pub(crate) fn signed_in() {
 fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
-        "status" | "unlock" | "lock" | "activity" | "set_setting" => true,
+        "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
         "list_things" | "open_thing" => true,
         "mail" => matches!(what, "list" | "read"),
         "photos" => matches!(what, "open" | "month"),
@@ -425,7 +428,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
             lock();
             Ok(Value::Null)
         }
-        "activity" => Ok(Value::Null),
+        "activity" | "leave" => Ok(Value::Null),
         "sign_in" => sign_in(args["way"].clone()),
         "manage" => manage(args["action"].clone()),
         "mail" => mail(args["action"].clone()),
@@ -1043,6 +1046,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_branch(repo, "beans")?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(wrong) = value["clockWrong"].as_bool() {
+            w.clock_wrong = wrong;
+        }
         if let Some(off) = value["offline"].as_bool() {
             w.offline = off;
             // as the app tells it when a service stops answering
@@ -1569,6 +1575,8 @@ fn desktop() -> Vec<Step> {
         s("GitColdSlowHome", GIT_COLD, ".git-home .repo-row"),
         s("GitRepoColdSlow", "__w.openRepo('hedge')", "=(window.__note = `never opened, 800 ms network: files in ${Math.round(window.__repo)} ms${window.__repo < 0 ? ` (shown: ${document.querySelector('c-repohead .repo')?.textContent} ${[...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join()} ${window.__errors.slice(-3).join(' ')})` : ''}`) && window.__repo >= 0 && window.__repo < 100"),
         s("GitColdFast", "__w.world({ gitSlow: 0, gitBoxSlow: 0 })", "=document.querySelector('.readme .md h1')?.textContent === 'Garden planner'"),
+        s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
+        s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),
@@ -1742,6 +1750,13 @@ fn desktop() -> Vec<Step> {
         s("PagesOn", "__w.world({ pages: true }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", ".apps .app[data-key=pages]"),
         s("PagesOpen", "__w.click('.apps .app[data-key=pages]')", "=[...document.querySelectorAll('.pages-side .pt .label')].map((l) => l.textContent).join() === 'Welcome,Costs,Family trip' && [...document.querySelectorAll('.pages-side .pghead > span:first-child')].map((h) => h.textContent).join() === 'Private,ourfamily'"),
         s("PagesBlocks", "window.__n = document.querySelectorAll('.pages-screen .blk').length", "=window.__n === 4 && document.querySelector('.pages-screen .ptitle')?.textContent === 'Welcome' && document.querySelector('.pages-screen .blk.todo .tick') && document.querySelector('.pages-screen .blk .txt.h2')?.textContent === 'Hello'"),
+        // another device goes on in the open page: without the cursor in it, with it, at a key, and with a block of its own
+        s("PagesCame", "document.activeElement?.blur(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'set_text', block: 'w2', text: 'First line, on the phone' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'First line, on the phone')"),
+        s("PagesCameCursor", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent.startsWith('First line')); t.focus(); getSelection().collapse(t.firstChild, 10); })(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'set_text', block: 'w2', text: 'The First line, on the phone' }, { do: 'set_text', block: 'w2', text: 'The First line here, on the phone' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'The First line here, on the phone') && document.activeElement.textContent.startsWith('The First') && getSelection().anchorOffset === 14 && getSelection().isCollapsed"),
+        s("PagesCameKey", "(() => { const t = document.activeElement; t.textContent = t.textContent.slice(0, 14) + 's' + t.textContent.slice(14); t.dispatchEvent(new Event('input', { bubbles: true })); })(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'add_block', after: 'w2', new: 'o1', type: 'text' }, { do: 'set_text', block: 'o1', text: 'A block from the phone' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'The First lines here, on the phone') && [...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'A block from the phone') && document.activeElement?.textContent === 'The First lines here, on the phone'"),
+        s("PagesCameWord", "(() => { const t = document.activeElement; t.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); window.__word = null; setTimeout(() => { window.__word = document.activeElement?.textContent; }, 1200); })(); window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'set_text', block: 'w2', text: 'First line' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=window.__word === 'The First lines here, on the phone'"),
+        s("PagesCameWordDone", "document.activeElement.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].some((x) => x.textContent === 'First line')"),
+        s("PagesCameGone", "window.__TAURI__.core.invoke('pages', { action: { do: 'walk_other', edits: [{ do: 'delete_block', block: 'o1' }] } }).then(() => window.dispatchEvent(new CustomEvent('commonty-changed', { detail: { services: ['pages'] } })))", "=[...document.querySelectorAll('.pages-screen .blk .txt')].length === 4 && document.activeElement?.textContent === 'First line'"),
         // a Markdown shortcut typed at the start of a block makes it a list item
         s("PagesShortcut", "(() => { const t = [...document.querySelectorAll('.pages-screen .blk .txt')].find((x) => x.textContent === 'Scratch'); t.focus(); t.textContent = '- item'; t.dispatchEvent(new Event('input', { bubbles: true })); })()", "=!!document.querySelector('.pages-screen .blk.bullet') && document.querySelector('.pages-screen .blk.bullet .txt')?.textContent === 'item'"),
         // "/" opens the block menu, narrowed by what follows; Enter takes the first

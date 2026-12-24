@@ -18,6 +18,7 @@ use commonty_photos_core::kept::{self, Kind};
 use commonty_photos_core::library::{self as core, Item, Keep, Library, View};
 use commonty_photos_core::pack::{self, Size};
 use commonty_photos_core::{exif, fingerprint, mp4, raw};
+pub use commonty_storage_media::{Blobs, CLOCK_DOUBT, GRACE};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -26,15 +27,8 @@ use std::sync::{Arc, Mutex};
 
 /// How stale a device's view of storage may be when it writes.
 pub const LAG: i64 = 86_400;
-/// How long an original marked unreferenced is kept before it is freed.
-pub const GRACE: i64 = 7 * 86_400;
 /// How often the freeing pass runs on a device by itself (`weekly`).
 pub const WEEK: i64 = 7 * 86_400;
-/// A mark dated this far past this device's clock means the clocks
-/// disagree: nothing is freed while they do.
-pub const CLOCK_DOUBT: i64 = 3600;
-
-pub use commonty_storage::blobs::Blobs;
 
 /// The sessions of a `Blobs`' `put_source`, by a count of those given up:
 /// a session given up part way leaves every file sent in it unstored, so

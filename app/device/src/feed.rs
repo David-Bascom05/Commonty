@@ -426,6 +426,35 @@ impl Feed {
     }
 }
 
+/// The phone's FCM handle, asked of the storage Worker when its FCM token or
+/// its notify key is new (docs/design/feed.md, Push handles, Notify-only
+/// key): kept beside the device's files with the token and key it is for, so
+/// an unchanged pair costs nothing
+#[cfg(target_os = "android")]
+pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>> {
+    let fleet: serde_json::Value = serde_json::from_str(crate::signin::FLEET).ok()?;
+    let config = fleet.get("fcm")?.to_string();
+    let token = crate::android::fcm_token(&config)?;
+    let notify = notify.unwrap_or_default();
+    let file = dir.join("feed-push.json");
+    let kept: serde_json::Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if kept["token"].as_str() == Some(token.as_str()) && kept["notify"].as_str().unwrap_or_default() == notify {
+        return hex::decode(kept["handle"].as_str()?).ok();
+    }
+    let worker = commonty_storage_net::arbiter::Worker::new(storage?, device);
+    let ask = if notify.is_empty() { serde_json::json!({ "token": token }) } else { serde_json::json!({ "token": token, "notify": notify }) };
+    let answer = match worker.post("feed/handle", "push-handle", ask) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("push: no handle: {e}");
+            return None;
+        }
+    };
+    let handle = answer["handle"].as_str()?.to_string();
+    let _ = std::fs::write(&file, serde_json::json!({ "token": token, "notify": notify, "handle": handle }).to_string());
+    hex::decode(handle).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -472,33 +501,4 @@ mod tests {
         f.stop();
         assert_eq!(f.spaces().len(), 1, "the reader keys go with the lock");
     }
-}
-
-/// The phone's FCM handle, asked of the storage Worker when its FCM token or
-/// its notify key is new (docs/design/feed.md, Push handles, Notify-only
-/// key): kept beside the device's files with the token and key it is for, so
-/// an unchanged pair costs nothing
-#[cfg(target_os = "android")]
-pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn commonty_storage::keys::DeviceKey>, notify: Option<&str>) -> Option<Vec<u8>> {
-    let fleet: serde_json::Value = serde_json::from_str(crate::signin::FLEET).ok()?;
-    let config = fleet.get("fcm")?.to_string();
-    let token = crate::android::fcm_token(&config)?;
-    let notify = notify.unwrap_or_default();
-    let file = dir.join("feed-push.json");
-    let kept: serde_json::Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if kept["token"].as_str() == Some(token.as_str()) && kept["notify"].as_str().unwrap_or_default() == notify {
-        return hex::decode(kept["handle"].as_str()?).ok();
-    }
-    let worker = commonty_storage_net::arbiter::Worker::new(storage?, device);
-    let ask = if notify.is_empty() { serde_json::json!({ "token": token }) } else { serde_json::json!({ "token": token, "notify": notify }) };
-    let answer = match worker.post("feed/handle", "push-handle", ask) {
-        Ok(a) => a,
-        Err(e) => {
-            eprintln!("push: no handle: {e}");
-            return None;
-        }
-    };
-    let handle = answer["handle"].as_str()?.to_string();
-    let _ = std::fs::write(&file, serde_json::json!({ "token": token, "notify": notify, "handle": handle }).to_string());
-    hex::decode(handle).ok()
 }

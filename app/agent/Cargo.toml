@@ -7,7 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-commonty-git-core = { path = "../../core/git/core" }
+commonty-accounts-order = { path = "../../core/accounts/order" }
 # the levels and asking limits, shared with limited keys
 commonty-accounts-limited = { path = "../../core/accounts/limited" }
 serde = { version = "1", features = ["derive"] }

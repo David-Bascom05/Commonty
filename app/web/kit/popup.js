@@ -34,12 +34,12 @@ export function popup({ title, body, foot = null, className = "", onclose = null
 }
 
 // a question in a popup: `yes` runs on the danger button, then it closes
-export function confirmPopup({ title, text, yes, danger = true, onyes }) {
+export function confirmPopup({ title, text, yes, danger = true, onyes, onclose = null }) {
   const go = el("button", { type: "button", className: `c-btn ${danger ? "danger" : "primary"}`, text: yes, onclick: async () => {
     go.disabled = true;
     try { await onyes(); p.close(); } catch { go.disabled = false; }
   } });
-  const p = popup({ title, className: "small", body: el("p", { className: "c-popup-text", text }),
+  const p = popup({ title, className: "small", onclose, body: el("p", { className: "c-popup-text", text }),
     foot: [el("button", { type: "button", className: "c-btn quiet", text: "Cancel", onclick: () => p.close() }), go] });
   go.focus();
   return p;

@@ -251,7 +251,7 @@ fn publish(config: &Config, journal: &Journal, sent: &Path, key: &SigningKey, ex
         .get(&config.box_name)
         .map(|r| r.release.clone())
         .ok_or("no release of this box yet")?;
-    let mut t = commonty_ci_client::transport::TransportInfo {
+    let mut t = commonty_control_jobs::TransportInfo {
         fleet: config.fleet.clone(),
         box_key: hex::encode(key.verifying_key().to_bytes()),
         box_epoch: config.box_epoch,
@@ -290,7 +290,7 @@ pub fn public_run(config: &Config, key: &SigningKey, release: &str) -> Result<Jo
     eprintln!("public-run: the box's CI key");
     let info = exec.call("transport-info", b"")?;
     eprintln!("public-run: publishing it");
-    let mut t = commonty_ci_client::transport::TransportInfo {
+    let mut t = commonty_control_jobs::TransportInfo {
         fleet: config.fleet.clone(),
         box_key: hex::encode(key.verifying_key().to_bytes()),
         box_epoch: config.box_epoch,
