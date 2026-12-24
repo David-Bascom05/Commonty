@@ -598,9 +598,7 @@ pub fn revoked(device: &Device) {
 }
 
 pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {
-    let changed = changed.clone();
-    let what = format!("synced {changed:?}");
-    tell_sitting(device, SYNC, &what, WAIT_BEHIND, move |s, d| s.synced(d, &changed));
+    tell_changed(device, |_| changed.clone());
 }
 
 /// The apps whose files changed, each with the app that changed them, if known
@@ -610,15 +608,25 @@ pub(crate) type ChangedBy = std::collections::BTreeSet<(&'static str, Option<&'s
 /// another changed, or nobody known, by the call a sync makes; never of what it
 /// changed itself
 pub(crate) fn changed_here(device: &Device, changed: &ChangedBy) {
+    tell_changed(device, |name| changed.iter().filter(|(_, by)| *by != Some(name)).map(|(of, _)| *of).collect());
+}
+
+// Each app told of what changed for it, all at once: one that is slow to take
+// it in holds up no other's notice
+fn tell_changed(device: &Device, of: impl Fn(&'static str) -> std::collections::BTreeSet<&'static str>) {
     let Some(sitting) = device.sitting() else { return };
     let end = Instant::now() + WAIT_BEHIND;
+    let mut asked = Vec::new();
     for (name, s) in services() {
-        let others: std::collections::BTreeSet<_> = changed.iter().filter(|(_, by)| *by != Some(name)).map(|(of, _)| *of).collect();
-        if others.is_empty() {
+        let changed = of(name);
+        if changed.is_empty() {
             continue;
         }
-        let (what, d) = (format!("synced {others:?}"), device.clone());
-        ask(name, SYNC, &device.dir, what.clone(), &[&what], move || in_sitting(&d, sitting, name, s, || s.synced(&d, &others))).until(end, WAIT_BEHIND);
+        let (what, d) = (format!("synced {changed:?}"), device.clone());
+        asked.push(ask(name, SYNC, &device.dir, what.clone(), &[&what], move || in_sitting(&d, sitting, name, s, || s.synced(&d, &changed))));
+    }
+    for a in asked {
+        a.until(end, WAIT_BEHIND);
     }
 }
 
