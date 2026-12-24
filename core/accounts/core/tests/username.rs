@@ -139,3 +139,13 @@ proptest! {
         prop_assert!(!SOME_RESERVED.contains(&std::str::from_utf8(&w).unwrap_or("")) || reserved(&w));
     }
 }
+
+#[test]
+fn a_hyphen_at_either_end_or_twice_is_no_name_and_a_digit_stands_only_for_its_letters() {
+    for bad in ["-a", "a-", "a--b", "-", "--"] {
+        assert!(Name::new(bad.as_bytes()).is_none(), "{bad}");
+    }
+    for good in ["a-b", "a-b-c", "1dmin"] {
+        assert!(Name::new(good.as_bytes()).is_some(), "{good}");
+    }
+}
