@@ -66,6 +66,8 @@ FILES = {
     # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
     "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
+    "app/web/kit/colours.test.mjs": (".github/tests/test_web.py", "app/web/kit/colours.test.mjs"),
+    "app/web/kit/lines.test.mjs": (".github/tests/test_web.py", "app/web/kit/lines.test.mjs"),
     "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
     "app/web/screens/pages/cell.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/cell.test.mjs}"),
@@ -84,10 +86,12 @@ FILES = {
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
+    "tests/kit/gallery-test.sh": ("tests/default.nix", "${./kit/gallery-test.sh}"),
     # helpers and scripts a person runs, not tests of their own
     "tests/photos/samples.sh": (".github/workflows/app.yml", "bash tests/photos/samples.sh"),
     "tests/movies/walk-film.sh": ("app/check-native-ui.sh", "tests/movies/walk-film.sh"),
     "tests/fixtures/test-library/make.sh": None,  # makes a fixture
+    "tests/kit/serve.sh": None,  # the kit's gallery, to look at
     "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above

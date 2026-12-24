@@ -457,12 +457,30 @@ in
         mv log $out
       '';
 
+  # the UI kit's parts in a real Chromium: every one drawn, its keys, focus
+  # and events (tests/kit/gallery-test.sh)
+  kit-gallery =
+    pkgs.runCommand "kit-gallery"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+        # a list's own popup is drawn in a system font; with none, Chromium ends
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
+      }
+      ''
+        bash ${./kit/gallery-test.sh} ${./kit} ${../app/web} ${pkgs.chromium}/bin/chromium > log || { cat log; exit 1; }
+        cat log
+        mv log $out
+      '';
+
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
-    shellcheck --shell=bash ${./git/site-test.sh}
+    shellcheck --shell=bash ${./git/site-test.sh} ${./kit/gallery-test.sh} ${./kit/serve.sh}
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
     shellcheck --shell=bash ${./no-addresses.sh}
