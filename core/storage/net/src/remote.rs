@@ -445,7 +445,6 @@ impl RemoteStore {
             }
             let started = Instant::now();
             let mut sent = self.sign_and_send(at, req, time);
-            if started.elapsed().as_secs() >= 2 { eprintln!("DIAG-route {} {:?} {} {} ms {}", diag_t(), req.op, match &self.routes[at] { Route::Net(_) => "transport", Route::Relay(_) => "relay", Route::Direct(_) => "direct" }, started.elapsed().as_millis(), sent.as_ref().err().map(|e| e.to_string()).unwrap_or_default()) }
             // A busy box has not taken the request: wait and ask it again,
             // doubling the pause, for at most BUSY_RETRY. It is never an answer
             // and never a missing piece.
@@ -1070,5 +1069,3 @@ mod tests {
         assert_eq!(dialed.load(Ordering::SeqCst), 3);
     }
 }
-
-fn diag_t() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 % 10_000_000 }
