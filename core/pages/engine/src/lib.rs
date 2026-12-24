@@ -76,6 +76,11 @@ pub struct Inspect {
     pub changes: u32,
 }
 
+/// Up to where changes go, for each device that made them
+pub fn ends(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    Ok(LoroDoc::decode_import_blob_meta(bytes, true).map_err(corrupt)?.partial_end_vv.encode())
+}
+
 pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error> {
     if bytes.len() > MAX_UPDATE {
         return Err(Error::TooLarge);
@@ -203,25 +208,35 @@ impl Doc {
     pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
         self.commit();
         let now = self.own_counter();
-        if now <= from {
-            return Ok(None);
-        }
-        let span = IdSpan::new(self.peer, from.max(0), now);
-        let bytes = self.doc.export(ExportMode::updates_in_range(vec![span])).map_err(corrupt)?;
-        Ok(Some((now, bytes)))
+        if now <= from { return Ok(None); }
+        Ok(Some((now, self.changes(self.peer, from.max(0), now)?)))
+    }
+    fn changes(&self, peer: u64, from: i32, to: i32) -> Result<Vec<u8>, Error> {
+        self.doc.export(ExportMode::updates_in_range(vec![IdSpan::new(peer, from, to)])).map_err(corrupt)
     }
 
     /// As `peek_since`, but no more than one object may hold: the rest is
     /// asked for from where this one ends
     pub fn peek_some(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
-        let Some((mut to, mut bytes)) = self.peek_since(from)? else { return Ok(None) };
+        self.some_from(self.peer, from)
+    }
+
+    /// The same of what another device wrote here
+    pub fn some_of(&self, device: &DeviceKey, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
+        self.some_from(peer_id(device, &self.id), from)
+    }
+
+    fn some_from(&self, peer: u64, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
+        self.commit();
         let from = from.max(0);
+        let mut to = self.doc.oplog_vv().get(&peer).copied().unwrap_or(0);
+        if to <= from { return Ok(None); }
+        let mut bytes = self.changes(peer, from, to)?;
         while bytes.len() > MAX_UPDATE {
             let n = (to - from) as u64;
             if n <= 1 { return Err(Error::TooLarge); }
             to = from + (n * MAX_UPDATE as u64 * 9 / 10 / bytes.len() as u64).clamp(1, n - 1) as i32;
-            let span = IdSpan::new(self.peer, from, to);
-            bytes = self.doc.export(ExportMode::updates_in_range(vec![span])).map_err(corrupt)?;
+            bytes = self.changes(peer, from, to)?;
         }
         Ok(Some((to, bytes)))
     }
@@ -281,9 +296,13 @@ impl Doc {
 
     /// Whether every change an update carries is here already
     pub fn holds(&self, bytes: &[u8]) -> Result<bool, Error> {
-        let m = LoroDoc::decode_import_blob_meta(bytes, true).map_err(corrupt)?;
+        Ok(self.reaches(&ends(bytes)?))
+    }
+
+    /// The same, from what `ends` says of the changes
+    pub fn reaches(&self, ends: &[u8]) -> bool {
         let here = self.doc.oplog_vv();
-        Ok(m.partial_end_vv.iter().all(|(p, end)| here.get(p).is_some_and(|h| h >= end)))
+        VersionVector::decode(ends).is_ok_and(|e| e.iter().all(|(p, end)| here.get(p).is_some_and(|h| h >= end)))
     }
 
     pub fn version(&self) -> Vec<u8> {

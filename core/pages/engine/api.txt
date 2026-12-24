@@ -67,6 +67,7 @@ crate: impl Doc :: pub fn peek_some(&self, from: i32) -> Result<Option<(i32, Vec
 crate: impl Doc :: pub fn peer(&self) -> u64
 crate: impl Doc :: pub fn place(&self, was: &Doc, id: &str, at: usize, ahead: bool) -> Option<usize>
 crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error>
+crate: impl Doc :: pub fn reaches(&self, ends: &[u8]) -> bool
 crate: impl Doc :: pub fn redo(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn remove_schema(&mut self, prop: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn rows(&self) -> BTreeMap<String, BTreeMap<String, Value>>
@@ -80,6 +81,7 @@ crate: impl Doc :: pub fn set_view(&mut self, view: &str, def: &serde_json::Valu
 crate: impl Doc :: pub fn shallow(&self) -> Result<Vec<u8>, Error>
 crate: impl Doc :: pub fn shortened(&self) -> bool
 crate: impl Doc :: pub fn snapshot(&self) -> Result<Vec<u8>, Error>
+crate: impl Doc :: pub fn some_of(&self, device: &DeviceKey, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error>
 crate: impl Doc :: pub fn splice(&mut self, id: &str, pos: usize, delete: usize, insert: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn state_hash(&self) -> [u8; 32]
 crate: impl Doc :: pub fn take(&mut self) -> Result<Option<Vec<u8>>, Error>
@@ -92,6 +94,7 @@ crate: impl Doc :: pub fn would_create(&self, bytes: &[u8]) -> Result<bool, Erro
 crate: impl std::fmt::Display for Error
 crate: pub const FIXED: &[&str]
 crate: pub const GROWING: &[&str]
+crate: pub fn ends(bytes: &[u8]) -> Result<Vec<u8>, Error>
 crate: pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error>
 crate: pub fn json_to_loro(v: &serde_json::Value) -> LoroValue
 crate: pub fn loro_json(v: &LoroValue) -> serde_json::Value
