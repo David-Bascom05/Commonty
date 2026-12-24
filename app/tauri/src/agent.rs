@@ -872,4 +872,49 @@ mod tests {
         assert!(s.set(Some(1), Vec::new(), |_| Err("no".into())).is_err());
         assert_eq!(s.get(Some(1), || vec!["mail".to_string()]), vec!["mail".to_string()], "read again from what is kept");
     }
+
+    // A put or a delete from the command line told as failed is not made, then
+    // or later, whichever write of it found no room
+    #[test]
+    fn a_file_change_that_failed_never_happens() {
+        use commonty_app_device::testing::{again, alone, PIN};
+        for at in 0..4 {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = alone(tmp.path());
+            d.unlock(Some(PIN)).unwrap();
+            let input = tmp.path().join("input");
+            let put = |d: &Device, name: &str, bytes: &[u8]| {
+                std::fs::write(&input, bytes).unwrap();
+                files(d, Request::FilesPut { name: name.into(), size: bytes.len() as u64 }, Some(&input)).map(|_| ())
+            };
+            let delete = |d: &Device, name: &str| files(d, Request::FilesDelete { name: name.into() }, None).map(|_| ());
+            let held = |d: &Device| d.with_client(|c| {
+                Ok(["kept", "doomed", "new", "later"].iter().filter_map(|n| c.get(n).ok().map(|b| format!("{n}={}", String::from_utf8_lossy(&b)))).collect::<Vec<_>>())
+            }).unwrap();
+            put(&d, "kept", b"old").unwrap();
+            put(&d, "doomed", b"here").unwrap();
+            let full = std::sync::Arc::new(commonty_storage::boxes::Faults::default());
+            d.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+            full.full_after(at);
+            let new = put(&d, "new", b"new");
+            full.full_after(at);
+            let over = put(&d, "kept", b"newer");
+            full.full_after(at);
+            let gone = delete(&d, "doomed");
+            full.disarm();
+            d.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+            assert!(at > 0 || (new.is_err() && over.is_err() && gone.is_err()), "no room, and nothing was said");
+            let mut want = vec![if over.is_ok() { "kept=newer" } else { "kept=old" }.to_string()];
+            if gone.is_err() { want.push("doomed=here".into()); }
+            if new.is_ok() { want.push("new=new".into()); }
+            assert_eq!(held(&d), want, "at once ({at})");
+            put(&d, "later", b"later").unwrap();
+            want.push("later=later".into());
+            assert_eq!(held(&d), want, "after the next save ({at})");
+            drop(d);
+            let d = again(tmp.path());
+            d.unlock(Some(PIN)).unwrap();
+            assert_eq!(held(&d), want, "after a restart ({at})");
+        }
+    }
 }

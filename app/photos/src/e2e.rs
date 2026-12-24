@@ -604,3 +604,66 @@ fn photos_import_goes_on_once_the_disk_has_room() {
     assert!(st["failures"].to_string().contains("IMG_8"), "a file that is gone is told: {st}");
     assert_eq!(laptop.photos(&serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 1);
 }
+
+// A delete or a hide told as failed is not made, then or later, whichever
+// write of it found no room
+#[test]
+fn photos_a_delete_or_hide_that_failed_never_happens() {
+    crate::register();
+    commonty_app_movies::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+    laptop.photos(&serde_json::json!({ "do": "session" })).unwrap();
+    let added = laptop.photos_add(["a", "b", "c", "d"].iter().zip(0..).map(|(n, i)| (format!("{n}.png"), n.as_bytes().to_vec(), 1_700_000_000 + i)).collect()).unwrap();
+    let ids: Vec<String> = added.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap().to_string()).collect();
+    let ask = |v: serde_json::Value| laptop.photos(&v);
+    let of = |what: &str, i: &str| ask(serde_json::json!({ "do": what, "id": i }));
+    // one is in the trash already, for the delete for good
+    of("trash", &ids[2]).unwrap();
+    // [hidden, trashed] for each, as what is stored now says
+    let state = |d: &Device| {
+        d.photos(&serde_json::json!({ "do": "refresh" })).unwrap();
+        ids.iter().map(|i| match d.photos(&serde_json::json!({ "do": "details", "id": i })) {
+            Ok(e) => format!("{}{}", if e["hidden"] == true { "hidden " } else { "" }, if e["trashed"].is_null() { "kept" } else { "trashed" }),
+            Err(_) => "not shown".into(),
+        }).collect::<Vec<_>>()
+    };
+    let before = state(&laptop);
+    let full = Arc::new(commonty_storage::boxes::Faults::default());
+    let mut failed = 0;
+    for at in 0..4 {
+        laptop.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+        full.full_after(at);
+        let hide = of("hide", &ids[0]);
+        full.full_after(at);
+        let delete = of("trash", &ids[1]);
+        full.full_after(at);
+        let for_good = ask(serde_json::json!({ "do": "emptyTrash" }));
+        full.disarm();
+        laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+        assert!(at > 0 || (hide.is_err() && delete.is_err() && for_good.is_err()), "no room, and nothing was said: {hide:?} {delete:?} {for_good:?}");
+        // one told as made ends the round: the rest are about what failed
+        if hide.is_ok() || delete.is_ok() || for_good.is_ok() { break; }
+        failed += 1;
+        assert_eq!(state(&laptop), before, "at once ({at})");
+        of("favourite", &ids[3]).unwrap();
+        assert_eq!(state(&laptop), before, "after the next save ({at})");
+        laptop.lock(Why::Asked);
+        let p = pin();
+        laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+        assert_eq!(state(&laptop), before, "after another unlock ({at})");
+    }
+    assert!(failed > 0);
+}

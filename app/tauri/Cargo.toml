@@ -148,6 +148,8 @@ tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-ic
 minisign = "0.7"
 base64 = "0.22"
 tempfile = "3"
+# a device unlocked with no account (agent.rs tests)
+commonty-app-device = { path = "../device", features = ["testing"] }
 # a fake Chromecast's certificates, made in the test (movies_cast.rs)
 rcgen = "0.14"
 rsa = "0.10"
