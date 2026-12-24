@@ -168,7 +168,7 @@ function drawTaken({ mirror, title, icon: field }, data) {
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   if (field !== document.activeElement) field.value = data.icon ?? "";
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo]);
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, CARDS.includes(b.type) && Boolean(b.text)]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
@@ -605,7 +605,8 @@ async function historyPopup(page) {
         restore.disabled = false;
         for (const b of list.children) b.ariaPressed = "false";
         here.ariaPressed = "true";
-        preview.replaceChildren(...(r.blocks.length ? r.blocks.map((b) => el("p", { className: `hblock ${b.type}`, text: b.type === "divider" ? "———" : (b.text || " ") })) : [el("div", { className: "empty", text: "The page was empty" })]));
+        preview.replaceChildren(...(r.blocks.length ? r.blocks.flatMap((b) => [...(b.type === "divider" ? [el("p", { className: "hblock divider", text: "———" })] : []),
+          ...(b.type !== "divider" || b.text ? [el("p", { className: `hblock ${b.type === "divider" ? "text" : b.type}`, text: b.text || " " })] : [])]) : [el("div", { className: "empty", text: "The page was empty" })]));
       } catch (e) { fail(e); }
     } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
     : [el("div", { className: "empty", text: "No history yet" })]));
@@ -700,7 +701,27 @@ function importer(section) {
 
 // ---- the page's blocks ----
 
+// Kinds without a text of their own. One has words all the same where another
+// device wrote in the line it was made of: they stand under it, and are typed
+// on there
+const CARDS = ["divider", "photo", "file"];
 function blockEl(b, mirror, index, focusAt) {
+  const row = rowEl(b, mirror, index, focusAt);
+  if (!CARDS.includes(b.type) || !b.text) return row;
+  delete row.dataset.id;
+  return el("div", { className: "blk cardwords", dataset: { id: b.id } }, row, textEl(b, mirror, focusAt));
+}
+function textEl(b, mirror, focusAt) {
+  const kind = CARDS.includes(b.type) ? "text" : b.type;
+  const text = el("div", { className: `txt ${kind}`, contentEditable: "plaintext-only", spellcheck: true,
+    role: "textbox", ariaLabel: KINDS.find((k) => k.type === kind)?.label ?? "Text", ariaMultiline: "true",
+    dataset: { placeholder: b.type === "text" ? "Type / for commands" : "" } });
+  paintText(text, b);
+  text.addEventListener("input", () => onInput(b, text, mirror));
+  text.addEventListener("keydown", (e) => onKey(e, b, text, mirror, focusAt));
+  return text;
+}
+function rowEl(b, mirror, index, focusAt) {
   if (b.type === "photo") {
     // the picture is made once the photos' address is known (a page's code never assigns `.src`)
     const holder = el("span", { className: "pphotoslot" });
@@ -727,19 +748,12 @@ function blockEl(b, mirror, index, focusAt) {
       } }, icon("x", 12)));
   }
   if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
-  const text = el("div", { className: `txt ${b.type}`, contentEditable: "plaintext-only", spellcheck: true,
-    role: "textbox", ariaLabel: KINDS.find((k) => k.type === b.type)?.label ?? "Text", ariaMultiline: "true",
-    dataset: { placeholder: b.type === "text" ? "Type / for commands" : "" } });
-  paintText(text, b);
   const mark = b.type === "bullet" ? el("span", { className: "mark", text: "•", ariaHidden: "true" })
     : b.type === "number" ? el("span", { className: "mark", text: `${numberAt(mirror, index)}.`, ariaHidden: "true" })
       : b.type === "todo" ? el("input", { type: "checkbox", className: "tick", checked: Boolean(b.checked), ariaLabel: "Done",
         onchange: (e) => { b.checked = e.target.checked; send({ do: "set_prop", block: b.id, key: "checked", value: b.checked }); } })
         : null;
-  const row = el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, text);
-  text.addEventListener("input", () => onInput(b, text, mirror, row));
-  text.addEventListener("keydown", (e) => onKey(e, b, text, mirror, focusAt));
-  return row;
+  return el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, textEl(b, mirror, focusAt));
 }
 
 // a block's text, its marked runs as elements (the mark's name a class)
@@ -814,7 +828,7 @@ function sendText(b, text) {
   b.text = text;
 }
 
-function onInput(b, text, mirror, row) {
+function onInput(b, text, mirror) {
   let value = plain(text);
   const s = b.type === "text" && shortcuts ? shortcut(value) : null;
   if (s) {
@@ -827,7 +841,7 @@ function onInput(b, text, mirror, row) {
   }
   b.spans = undefined;
   sendText(b, value);
-  if (b.type !== "code" && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
+  if (b.type !== "code" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else closeSlash();
 }
 
@@ -844,11 +858,14 @@ function onKey(e, b, text, mirror, focusAt) {
   const i = mirror.blocks.indexOf(b);
   if ((e.ctrlKey || e.metaKey) && !e.altKey) { toggleMark(e, b, text, mirror); return; }
   if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  const card = CARDS.includes(b.type);
+  const back = e.key === "Backspace" && caret(text) === 0 && !getSelection().toString();
+  // under a card, Backspace at their start makes a line of the words
+  if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || (back && card)) {
     e.preventDefault();
     const at = caret(text);
     // an empty list item or quote ends the list
-    if (!b.text && b.type !== "text" && b.type !== "code") {
+    if (!b.text && !card && b.type !== "text" && b.type !== "code") {
       b.type = "text";
       send({ do: "set_type", block: b.id, type: "text" });
       redrawBlocks(mirror, b.id, 0);
@@ -862,13 +879,13 @@ function onKey(e, b, text, mirror, focusAt) {
     mirror.blocks.splice(i + 1, 0, nb);
     send({ do: "split", block: b.id, at, new: nb.id, type });
     redrawBlocks(mirror, nb.id, 0);
-  } else if (e.key === "Backspace" && caret(text) === 0 && !getSelection().toString()) {
+  } else if (back) {
     if (b.type !== "text") {
       e.preventDefault();
       b.type = "text";
       send({ do: "set_type", block: b.id, type: "text" });
       redrawBlocks(mirror, b.id, 0);
-    } else if (i > 0 && !["divider", "photo", "file"].includes(mirror.blocks[i - 1].type)) { // (they show no text)
+    } else if (i > 0 && !CARDS.includes(mirror.blocks[i - 1].type)) {
       e.preventDefault();
       const prev = mirror.blocks[i - 1];
       const at = (prev.text ?? "").length;
