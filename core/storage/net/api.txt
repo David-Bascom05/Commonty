@@ -699,6 +699,7 @@ crate::remote: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Route :: Relay(St
 crate::remote: #[derive(Default)] pub struct Latency
 crate::remote: #[derive(Default)] pub struct Nearest
 crate::remote: #[derive(Default)] pub struct Nearest :: pub latency: Arc<Latency>
+crate::remote: impl Clock
 crate::remote: impl Latency
 crate::remote: impl Latency :: pub fn get(&self, place: u64) -> Option<u64>
 crate::remote: impl Latency :: pub fn note(&self, place: u64, micros: u64)
@@ -729,6 +730,7 @@ crate::remote: pub const PART: u64
 crate::remote: pub const PIECE_PART: u64
 crate::remote: pub const PROBE_EVERY: u64
 crate::remote: pub const RELAY_US: u64
+crate::remote: pub fn clock_off() -> Option<i64>
 crate::remote: pub fn fleet_routes(key: &Key, addrs: &[String], relay: &str, via: &[String]) -> Vec<Route>
 crate::remote: pub fn parse_spec(spec: &str) -> Option<(Key, Vec<Route>)>
 crate::remote: pub fn spec(key: &Key, routes: &[Route]) -> String
