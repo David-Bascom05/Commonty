@@ -1,6 +1,13 @@
 [extend]
 useDefault = true
 
+# Commonty's limited keys (docs/design/limited-keys.md): found wherever pasted
+[[rules]]
+id = "commonty-limited-key"
+description = "Commonty limited key secret"
+regex = '''cmty_sk_[0-9A-Za-z]{46}'''
+keywords = ["cmty_sk_"]
+
 [[allowlists]]
 description = "the tests' own recovery key, which protects nothing"
 paths = ['''^tests/disks/recovery-key\.txt$''']
