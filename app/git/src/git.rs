@@ -56,6 +56,9 @@ pub fn changes(a: &Action) -> bool {
         | Action::DeleteBranch { .. }
         | Action::Visibility { .. }
         | Action::RunDelete { .. }
+        // the workflows are read, and their jobs made, with git
+        | Action::Workflows { .. }
+        | Action::RunWorkflow { .. }
         | Action::ReleaseNew { .. }
         | Action::ReleaseDelete { .. }
         | Action::CacheDelete { .. }

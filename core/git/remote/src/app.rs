@@ -108,6 +108,21 @@ pub enum Action {
     DeleteBranch { repo: String, name: String },
     // CI runs, releases and caches (docs/design/ci.md)
     Runs { repo: String },
+    /// the workflows of a branch or tag that can be started by hand
+    Workflows {
+        repo: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+    },
+    /// starts one with its inputs
+    RunWorkflow {
+        repo: String,
+        workflow: String,
+        #[serde(rename = "ref", default)]
+        reference: Option<String>,
+        #[serde(default)]
+        inputs: std::collections::BTreeMap<String, String>,
+    },
     RunDelete { repo: String, run: String },
     // a run's output, or a release's file, saved to the computer's Downloads
     RunSave { repo: String, run: String, name: String },
@@ -1344,6 +1359,8 @@ impl Local {
                 going.append(&mut list);
                 Ok(Value::Array(going))
             }
+            Action::Workflows { repo, reference } => crate::manual::workflows(c, self, &repo, reference.as_deref()),
+            Action::RunWorkflow { repo, workflow, reference, inputs } => crate::manual::start(c, self, &repo, &workflow, reference.as_deref(), &inputs),
             Action::RunDelete { repo, run } => {
                 let fresh = Fresh::sync(c, Settings::seen(&self.dir, &repo)?);
                 crate::ci::delete(c, &repo, &run, &fresh)?;

@@ -9,6 +9,8 @@ import { markdown } from "../../kit/markdown.js";
 
 export function ciData(call, wrote) {
   return {
+    workflows: (r, ref) => call({ do: "workflows", repo: r, ref: ref ?? null }),
+    runWorkflow: (r, workflow, ref, inputs) => wrote(call({ do: "runWorkflow", repo: r, workflow, ref: ref ?? null, inputs })),
     runSummary: (r, run) => call({ do: "runSummary", repo: r, run }),
     secrets: (r) => call({ do: "secrets", repo: r }),
     setSecret: (r, name, value, branches, workflows) => wrote(call({ do: "secretSet", repo: r, name, value, branches, workflows })),
@@ -47,6 +49,54 @@ export function summaryOf(p, host, run) {
 const list = (text) => text.split(",").map((s) => s.trim()).filter(Boolean);
 const field = (label, input) => el("label", {}, el("span", { className: "label", text: label }), input);
 const text = (props) => el("input", { autocomplete: "off", spellcheck: false, ...props });
+
+// starts a workflow by hand: a branch or tag, then one of the workflows there
+// with its inputs
+export function runCard(p, host, started) {
+  const ref = text({ ariaLabel: "Branch or tag", placeholder: "default branch", className: "mono" });
+  const pick = el("select", { ariaLabel: "Workflow" });
+  const inputs = el("div", {});
+  const said = el("span", { className: "said", role: "alert" });
+  const go = el("button", { type: "submit", className: "gbtn primary", text: "Run", disabled: true });
+  let all = [], read = () => ({});
+  const draw = () => {
+    const fields = (all.find((w) => w.workflow === pick.value)?.inputs ?? []).map((i) => {
+      const choices = i.type === "boolean" ? ["false", "true"] : i.type === "choice" ? i.options : null;
+      const control = choices ? el("select", { ariaLabel: i.name }, ...choices.map((c) => el("option", { value: c, text: c }))) : text({ ariaLabel: i.name });
+      control.value = i.default ?? choices?.[0] ?? "";
+      return { name: i.name, control, row: field(i.required ? `${i.name} (required)` : i.name, control) };
+    });
+    inputs.replaceChildren(...fields.map((f) => f.row));
+    // an empty field is left out, so the workflow's own default stands
+    read = () => Object.fromEntries(fields.filter((f) => f.control.value !== "").map((f) => [f.name, f.control.value]));
+  };
+  const load = async () => {
+    go.disabled = true;
+    said.textContent = "";
+    try {
+      all = await host.data.workflows(p.repo, ref.value.trim() || null);
+      pick.replaceChildren(...all.map((w) => el("option", { value: w.workflow, text: w.name || w.workflow })));
+      go.disabled = !all.length;
+      if (!all.length) said.textContent = "No workflow there can be run by hand";
+    } catch (e) { all = []; pick.replaceChildren(); said.textContent = String(e); }
+    draw();
+  };
+  pick.addEventListener("change", draw);
+  ref.addEventListener("change", load);
+  const form = el("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    said.textContent = "";
+    go.disabled = true;
+    try {
+      const r = await host.data.runWorkflow(p.repo, pick.value, ref.value.trim() || null, read());
+      host.toast(r.queued === 1 ? "Queued 1 job" : `Queued ${r.queued} jobs`);
+      started();
+    } catch (err) { said.textContent = String(err); }
+    finally { go.disabled = false; }
+  } }, field("Branch or tag", ref), field("Workflow", pick), inputs, el("div", { className: "buttons" }, go), said);
+  load();
+  return el("section", { className: "card set ci-run" }, el("h2", { text: "Run a workflow" }), form);
+}
 
 function secretsCard(p, host) {
   const rows = el("div", { className: "rrows" }, el("span", { className: "note", text: "Loading" }));
