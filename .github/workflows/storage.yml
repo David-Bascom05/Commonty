@@ -153,7 +153,18 @@ jobs:
         run: |
           cargo test --release --locked -p commonty-sim -p commonty-storage-sim -- --nocapture
           # and the faults only home-loss protection can have
-          cargo test --release --locked -p commonty-storage-sim --features home-loss-protection --test silent
+          cargo test --release --locked -p commonty-storage-sim --features home-loss-protection --test silent --test years
+      # Git is the storage's caller that counts on what a box keeps and drops:
+      # its test drives stock git over this storage, in both builds
+      - name: Git over this storage
+        env:
+          FEATURES: ${{ matrix.protection && '--features commonty-storage/home-loss-protection' || '' }}
+        run: |
+          # two words, or none
+          # shellcheck disable=SC2086
+          cargo build --locked -p commonty-git --bins $FEATURES
+          # shellcheck disable=SC2086
+          cargo test --locked -p commonty-git-testing --test e2e $FEATURES
       # 1,000,000 accounted entries, and the protection's 1,000,000 pins where
       # it is on, peak heap and time bounded
       - name: Storage scale tests

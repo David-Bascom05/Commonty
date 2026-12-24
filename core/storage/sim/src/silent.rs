@@ -117,6 +117,8 @@ struct Now {
     before: Vec<BTreeSet<String>>,
     /// deletions of this action that are wrong if the stripe is still in use
     deleted: Vec<(String, Kind, String)>,
+    /// the pieces among them that no other box held
+    pieces: Vec<(String, String)>,
     /// (caller, store) asked for its room and not answered in this action
     mute: BTreeSet<(u8, u8)>,
     /// writes to be done later: store, name, bytes (None: delete)
@@ -236,7 +238,7 @@ impl World {
         let last = class == PIECES && !self.holds(name, on);
         let mut now = self.now.lock().unwrap();
         if last {
-            now.deleted.push((stripe.clone(), Kind::LastCopy, format!("by {from} on box {on}: {name}")));
+            now.pieces.push((stripe.clone(), name.to_string()));
         }
         // a device goes by the record the box sends; a box, by anything its
         // own store did not say
@@ -553,6 +555,8 @@ struct Sim {
     away: Option<u8>,
     heard: [u64; BOXES],
     held: BTreeMap<u8, Vec<u8>>,
+    /// the layouts the catalog used as the step began
+    used: BTreeSet<String>,
 }
 
 impl Sim {
@@ -591,6 +595,7 @@ impl Sim {
                     now,
                     full: FullCheck::ALWAYS,
                     quiet: &self.quiet[me],
+                    frames: &commonty_storage::repair::Unmetered,
                 },
             );
             run.op();
@@ -603,7 +608,13 @@ impl Sim {
         }
     }
 
+    fn layouts(&self) -> BTreeSet<String> {
+        let name = |st: &commonty_storage::stripe::Stripe| format!("{}.{}-{}", commonty_storage::stripe::hex(&st.bundle), st.k, st.m);
+        self.client.cat.bundles.values().filter_map(|b| b.stripe.as_ref().map(name)).collect()
+    }
+
     fn step(&mut self, i: usize, step: Step, run: &mut Run) {
+        self.used = self.layouts();
         {
             let due: Vec<_> = {
                 let mut now = self.world.now.lock().unwrap();
@@ -693,13 +704,22 @@ impl Sim {
     }
 
     fn broken(&self) -> Result<(), Fail<Kind>> {
-        let gone = std::mem::take(&mut self.world.now.lock().unwrap().deleted);
+        let (gone, pieces) = {
+            let mut now = self.world.now.lock().unwrap();
+            (std::mem::take(&mut now.deleted), std::mem::take(&mut now.pieces))
+        };
+        let wanted = self.layouts();
         for (stripe, kind, what) in gone {
-            let wanted = self.client.cat.bundles.values().any(|b| {
-                b.stripe.as_ref().is_some_and(|st| format!("{}.{}-{}", commonty_storage::stripe::hex(&st.bundle), st.k, st.m) == stripe)
-            });
-            if wanted {
+            if wanted.contains(&stripe) {
                 self.world.found(kind, what);
+            }
+        }
+        for (stripe, name) in pieces {
+            // a ratio changed there and back in one step: what was left of
+            // the layout not in use went, and was written again after
+            let again = !self.used.contains(&stripe) && (0..BOXES as u8).any(|on| self.world.holds_at(&name, on));
+            if wanted.contains(&stripe) && !again {
+                self.world.found(Kind::LastCopy, format!("the only copy gone: {name}"));
             }
         }
         match self.world.now.lock().unwrap().broken.clone() {
@@ -736,6 +756,7 @@ fn drive(steps: &[Step], run: &mut Run) -> Result<(), Fail<Kind>> {
         away: None,
         heard: [start; BOXES],
         held: BTreeMap::new(),
+        used: BTreeSet::new(),
     };
     for (i, step) in steps.iter().enumerate() {
         run.step(i);

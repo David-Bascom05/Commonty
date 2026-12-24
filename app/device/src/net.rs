@@ -904,9 +904,22 @@ mod tests {
         std::thread::spawn(move || {
             for c in listener.incoming() {
                 let Ok(mut c) = c else { continue };
-                let mut buf = vec![0u8; 1 << 16];
-                let n = c.read(&mut buf).unwrap_or(0);
-                if !String::from_utf8_lossy(&buf[..n]).starts_with("POST /storage/account") {
+                // the whole request, headers and then its body, before any
+                // answer: a socket closed with bytes unread is reset, and a
+                // reset can take the answer with it on the client's side
+                // (macOS drops what it had not read yet: os error 54)
+                let mut head = Vec::new();
+                let mut b = [0u8; 1];
+                while !head.ends_with(b"\r\n\r\n") && c.read(&mut b).unwrap_or(0) == 1 {
+                    head.push(b[0]);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let length = head.lines().find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    k.trim().eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<u64>().ok()).flatten()
+                });
+                let _ = std::io::copy(&mut (&mut c).take(length.unwrap_or(0)), &mut std::io::sink());
+                if !head.starts_with("POST /storage/account") {
                     continue;
                 }
                 let i = seen.fetch_add(1, Ordering::SeqCst);

@@ -12,6 +12,7 @@ import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 import { play as playVideo, ahead as videoAhead, hold as holdVideo, takeHeld as takeVideo, letGo as letVideosGo } from "./video.js";
 import { photoMap } from "./map.js";
+import { addedText } from "./added.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -427,7 +428,7 @@ export const photos = {
     scroller.append(sizer);
     const title = { timeline: "Photos", favourites: "Favourites", hidden: "Hidden", trash: "Trash" }[view];
     const add = el("button", { type: "button", className: "ph-btn primary", text: "Add photos", onclick: async () => {
-      try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(`${r.filter((x) => x.id).length} added`); go("photos", { view }); } catch (e) { fail(e); }
+      try { const r = await invoke("photos", { action: { do: "add" } }); if (!r.length) return; forgetMonths(); toast(...addedText(r)); go("photos", { view }); } catch (e) { fail(e); }
     } });
     const empty = view === "trash" ? el("button", { type: "button", className: "ph-btn", text: "Empty Trash", dataset: { monty: "photos.empty-trash" }, onclick: async () => {
       try { await invoke("photos", { action: { do: "emptyTrash" } }); forgetMonths(); go("photos", { view }); } catch (e) { fail(e); }

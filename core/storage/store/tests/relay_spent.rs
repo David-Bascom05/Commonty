@@ -5,7 +5,7 @@
 //! with three boxes in one house its pieces elsewhere were rebuilt there
 use commonty_storage::boxes::{not_asked, unasked, MemStore, PieceStore};
 use commonty_storage::client::Client;
-use commonty_storage::repair::{good_piece, run_box_batch, Asked, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Silences, Throttle, WEEK};
+use commonty_storage::repair::{good_piece, run_box_batch, Asked, Fleet, Frames, FullCheck, Helpers, LocalArbiter, Quiet, Report, Silences, Throttle, Unmetered, WEEK};
 use commonty_storage::round::Round;
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage::{erasure, piece};
@@ -163,7 +163,7 @@ impl World {
                     places.push(p);
                     stores.push(Some(s));
                 }
-                let h = Helpers { spots: 8, arbiter: &arbiter, throttle, now, full: FullCheck { since: now, every: WEEK }, quiet };
+                let h = Helpers { spots: 8, arbiter: &arbiter, throttle, now, full: FullCheck { since: now, every: WEEK }, quiet, frames: &Unmetered };
                 let (rep, next, done, _, _) =
                     run_box_batch(&Fleet { places, stores }, 0, &owner, &|p| silences.of(p, now), &h, after, 32, u64::MAX).unwrap();
                 *after = if done { String::new() } else { next };
@@ -295,4 +295,99 @@ fn time_nobody_asked_is_no_silence() {
     // nor does a refusal hold the clock past its round
     assert_eq!(round(Some(Asked::NotAsked), 260_300), 0);
     assert_eq!(round(None, 260_900), 600);
+}
+
+// The one stripe of a round looked after over the relay: every holder was
+// asked, the rebuild's own frames are refused, and some for looking are left.
+// Begun on those, it sent the piece and not the record (2026-12-23)
+#[test]
+fn a_rebuild_refused_its_frames_does_not_begin_on_those_for_looking() {
+    struct Looking { left: Arc<Mutex<Allowance>>, frames: u32, grants: bool }
+    impl Frames for Looking {
+        // the day's 200, all but `frames` gone
+        fn look(&self) {
+            *self.left.lock().unwrap() = Allowance { now: T0, minute: (T0 / 60, 0), day: (T0 / 86_400, 200 - self.frames) };
+        }
+        fn rebuild(&self, _: u32) -> bool { self.grants }
+        fn looked(&self) -> bool { self.left.lock().unwrap().minute.1 > 0 }
+    }
+    let rebuild = |frames: u32, grants: bool| {
+        let w = world(&[1, 2, 3, 4], 1, (2, 1));
+        w.boxes[2].offline.store(true, SeqCst);
+        let st = &w.stripes[0];
+        let (arbiter, throttle, quiet) = (LocalArbiter::from_seed([5; 32]), Throttle::new(1 << 30), Quiet::default());
+        for me in 0..2 {
+            let left = Arc::new(Mutex::new(Allowance::default()));
+            let others = std::iter::once(me).chain((0..4).filter(|i| *i != me));
+            let known = w.c.fleet().places;
+            let (places, stores) = others.map(|i| {
+                let mut p = known.iter().find(|p| p.id == i as u64 + 1).copied().unwrap();
+                (p.up, p.free) = (i != 2, 1 << 40);
+                let s: Arc<dyn PieceStore> = if i == me { w.boxes[i].clone() } else { Arc::new(Relayed(w.boxes[i].clone(), left.clone())) };
+                (p, Some(s))
+            }).unzip();
+            let frames = Looking { left, frames, grants };
+            let h = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: T0, full: FullCheck { since: T0, every: WEEK }, quiet: &quiet, frames: &frames };
+            run_box_batch(&Fleet { places, stores }, 0, &w.c.signers(), &|p| if p == 3 { 10 * WEEK } else { 0 }, &h, "", 32, u64::MAX).unwrap();
+        }
+        (w.boxes[3].exists(&piece_name(&st.bundle, 2, 1, 2)).unwrap(), w.boxes[3].exists(&stripe_name(&st.bundle, 2, 1)).unwrap())
+    };
+    assert_eq!(rebuild(200, true), (true, true), "with its frames it is done");
+    for frames in 0..=10 {
+        assert_eq!(rebuild(frames, false), (false, false), "{frames} frames for looking: (piece, record)");
+    }
+}
+
+// A box that once did not serve a piece, and is written that piece again, has
+// it: the old clock does not stand while nobody may ask
+#[test]
+fn a_piece_just_written_is_not_counted_silent() {
+    // the day's 200 gone but for those of a rebuild
+    struct Spending<'a>(Arc<Mutex<Allowance>>, &'a AtomicUsize);
+    impl Frames for Spending<'_> {
+        fn look(&self) {
+            *self.0.lock().unwrap() = Allowance { now: T0, minute: (T0 / 60, 0), day: (T0 / 86_400, 200) };
+        }
+        fn rebuild(&self, _: u32) -> bool {
+            self.1.fetch_add(1, SeqCst);
+            *self.0.lock().unwrap() = Allowance { now: T0, minute: (T0 / 60, 0), day: (T0 / 86_400, 0) };
+            true
+        }
+    }
+    let w = world(&[1, 2, 3, 4, 5], 1, (2, 1));
+    w.boxes[2].offline.store(true, SeqCst);
+    let (st, owner) = (&w.stripes[0], w.c.signers());
+    let dir = TempDir::new().unwrap();
+    let hex: String = owner.owner.iter().map(|b| format!("{b:02x}")).collect();
+    // each of the two free boxes once left this piece unserved for a day
+    let old: Vec<String> = [4, 5].map(|at| format!("\"{hex}/{at}/{}/2\":[0,90000]", stripe_name(&st.bundle, st.k, st.m))).into();
+    std::fs::write(dir.path().join("quiet"), format!("{{{}}}", old.join(","))).unwrap();
+    let (arbiter, throttle, quiet) = (LocalArbiter::from_seed([5; 32]), Throttle::new(1 << 30), Quiet::open(dir.path(), "quiet", 1));
+    let round = |me: usize, frames: &dyn Frames, left: &Arc<Mutex<Allowance>>| {
+        let known = w.c.fleet().places;
+        let (places, stores) = std::iter::once(me).chain((0..5).filter(|i| *i != me)).map(|i| {
+            let mut p = known.iter().find(|p| p.id == i as u64 + 1).copied().unwrap();
+            (p.up, p.free) = (i != 2, 1 << 40);
+            let s: Arc<dyn PieceStore> = if i == me { w.boxes[i].clone() } else { Arc::new(Relayed(w.boxes[i].clone(), left.clone())) };
+            (p, Some(s))
+        }).unzip();
+        let h = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: T0, full: FullCheck { since: T0, every: WEEK }, quiet: &quiet, frames };
+        let silence = |p| if p == 3 { 90_000 } else { 0 };
+        run_box_batch(&Fleet { places, stores }, 0, &owner, &silence, &h, "", 32, u64::MAX).unwrap().0
+    };
+    // the piece of the box that is gone goes to a free one
+    let (first, later) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let rebuilt: usize = (0..2).map(|me| {
+        let left = Arc::new(Mutex::new(Allowance::default()));
+        round(me, &Spending(left.clone(), &first), &left).rebuilt
+    }).sum();
+    assert_eq!(rebuilt, 1);
+    assert!(w.boxes[3..].iter().any(|b| good_piece(b.as_ref(), st, 2).is_some()));
+    // and stays there, round after round that may not ask
+    let again: usize = (0..6).map(|r| {
+        let left = Arc::new(Mutex::new(Allowance::default()));
+        round([0, 1, 3][r % 3], &Spending(left.clone(), &later), &left).rebuilt
+    }).sum();
+    // nothing is written again, and no round even sets out to
+    assert_eq!((again, later.load(SeqCst)), (0, 0));
 }

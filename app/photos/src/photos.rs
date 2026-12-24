@@ -161,6 +161,15 @@ impl Blobs for Store<'_> {
     }
 }
 
+// one bundle up through the upload steps, the client held only between them
+pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(), String> {
+    let p = up.prepare().map_err(|e| e.to_string())?;
+    if !d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
+    p.send().map_err(|e| e.to_string())?;
+    for w in d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
+    Ok(())
+}
+
 /// An import's writes: its files (originals, screen pictures) sealed from
 /// their source straight to the boxes together, a bundle at a time, never
 /// into this device's cache (storage's direct.rs); the rest as `Store`.
@@ -178,14 +187,7 @@ pub struct Sending<'a> {
 impl<'a> Sending<'a> {
     pub fn new(d: &'a Device) -> Sending<'a> { Sending { d, session: Mutex::new(None), aborts: Default::default(), boxes_failed: Default::default() } }
 
-    // one bundle up through the upload steps, the client held only between them
-    fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> {
-        let p = up.prepare().map_err(|e| e.to_string())?;
-        if !self.d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
-        p.send().map_err(|e| e.to_string())?;
-        for w in self.d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
-        Ok(())
-    }
+    fn send(&self, up: commonty_storage::client::Upload) -> Result<(), String> { send(self.d, up) }
 
     fn abort(&self) {
         if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -393,6 +395,18 @@ pub trait PhotosExt {
     fn video_bytes(&self, path: &str, start: u64, len: u64) -> Result<Played, String>;
 }
 
+// What became of a file the person added, for the page (added.js)
+fn added_json(name: &str, a: &Added) -> Value {
+    match a {
+        Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),
+        Added::Failed(e) => not_added(name, e),
+    }
+}
+
+fn not_added(name: &str, why: &str) -> Value {
+    json!({ "name": name, "error": why.strip_prefix(name).and_then(|w| w.strip_prefix(": ")).unwrap_or(why) })
+}
+
 impl PhotosExt for Device {
     /// Every Photos call first: refused while the device is locked.
     /// Never waits on a client out on the network (a sync): Photos reads
@@ -513,20 +527,19 @@ impl PhotosExt for Device {
         use std::io::Read;
         let mut results=Vec::new();
         for path in paths {
+            let name=path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_default();
             let prepared=(||->Result<Bring,String>{
                 let file=std::fs::File::open(&path).map_err(|e|e.to_string())?;let metadata=file.metadata().map_err(|e|e.to_string())?;
                 let modified=metadata.modified().ok().and_then(|time|time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0,|time|time.as_secs() as i64);
-                let mut up=Upload{name:path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_default(),bytes:vec![],from:Some("added".into()),modified,given:Default::default()};
+                let mut up=Upload{name:name.clone(),bytes:vec![],from:Some("added".into()),modified,given:Default::default()};
                 if metadata.len()>=commonty_photos_store::library::BIG{return Ok(Bring::Big(path.clone(),up));}
                 file.take(commonty_photos_store::library::BIG+1).read_to_end(&mut up.bytes).map_err(|e|e.to_string())?;
                 if up.bytes.len() as u64>=commonty_photos_store::library::BIG{up.bytes.clear();up.bytes.shrink_to_fit();Ok(Bring::Big(path.clone(),up))}else{Ok(Bring::Whole(up))}
             })();
-            match prepared {
-                Err(error)=>results.push(json!({"error":error})),
-                Ok(file)=>{let (added,_)=self.photos_bring(vec![file])?;for (result,_) in added {results.push(match result {
-                    commonty_photos_store::Added::Entry{id,shared}=>json!({"id":hex::encode(id),"shared":shared}),
-                    commonty_photos_store::Added::Failed(error)=>json!({"error":error}),
-                });}},
+            // one that fails says so by its name, and the next is tried
+            match prepared.and_then(|file|self.photos_bring(vec![file])) {
+                Err(error)=>results.push(not_added(&name,&error)),
+                Ok((added,_))=>results.extend(added.iter().map(|(a,_)|added_json(&name,a))),
             }
         }
         Ok(json!(results))
@@ -536,12 +549,10 @@ impl PhotosExt for Device {
     /// live check and the end-to-end tests)
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String> {
         self.photos_unlocked()?;
+        let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
         let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();
         let (added, _) = self.photos_bring(ups)?;
-        Ok(json!(added.iter().map(|(a, _)| match a {
-            commonty_photos_store::Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),
-            commonty_photos_store::Added::Failed(e) => json!({ "error": e }),
-        }).collect::<Vec<_>>()))
+        Ok(json!(added.iter().zip(&names).map(|((a, _), name)| added_json(name, a)).collect::<Vec<_>>()))
     }
 
     /// The tiles of the month the window opened or asked for, fetched
@@ -825,5 +836,24 @@ mod tests {
             // above every decoder's own rank (PRIMARY + 1); FFmpeg's MARGINAL
             assert!(nv > 257 && sw == 64, "{codec}: {r:?}");
         }
+    }
+
+    // one file is gone when it is read: the page hears its name and why, and
+    // the one after it is still added (added.test.mjs has the words)
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn a_picked_file_that_fails_is_named_and_the_next_is_added() {
+        use commonty_app_device::testing::{alone, PIN};
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(&tmp.path().join("app"));
+        d.unlock(Some(PIN)).unwrap();
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_pixel(64, 48, image::Rgb([90, 120, 30])).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        std::fs::write(tmp.path().join("here.jpg"), jpeg).unwrap();
+        let r = d.photos_add_paths(["gone.jpg", "here.jpg"].map(|n| tmp.path().join(n)).to_vec()).unwrap();
+        assert_eq!(r[0], json!({ "name": "gone.jpg", "error": "No such file or directory (os error 2)" }));
+        assert!(r[1]["id"].is_string(), "{r}");
+        // storage's own refusals begin with the name: said once
+        assert_eq!(not_added("a.jpg", "a.jpg: busy"), json!({ "name": "a.jpg", "error": "busy" }));
     }
 }

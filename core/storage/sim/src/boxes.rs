@@ -224,6 +224,9 @@ fn drive(steps: &[Step], run: &mut Run) -> Result<(), Fail<Kind>> {
                 // whatever was made in its place meanwhile is not the box
                 let _ = std::fs::remove_dir_all(at(on));
                 std::fs::rename(&elsewhere, at(on)).map_err(|e| refused(&e))?;
+                // as the app syncs: a client restarted while the box was away
+                // opens it again only then
+                c.sync().map_err(|e| refused(&e))?;
             }
             Step::Keep { on } => {
                 if away == Some(on) {

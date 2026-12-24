@@ -44,6 +44,10 @@ pub fn unhex(s: &str) -> Option<Hash> {
     Some(out)
 }
 
+/// What a box says when it holds a sound piece under the name sent, with
+/// other content: it keeps the one it has.
+pub const OTHER_PIECE: &str = "another piece is held under this name";
+
 pub fn piece_name(bundle: &Hash, k: u32, m: u32, index: u32) -> String {
     let h = hex(bundle);
     format!("pieces/{}/{}.{}-{}.{}", &h[..2], h, k, m, index)

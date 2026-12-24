@@ -1,9 +1,11 @@
 //! Years of history on the real client: what grows, and that it grows no
 //! faster than the saves do.
 use commonty_sim::Rng;
+use commonty_storage::keys::CHECKED;
+use std::sync::atomic::Ordering::Relaxed;
 use commonty_storage::Client;
 
-// the two here take turns: the other's work beside it moved the timings below
+// the two here take turns: they share the count of signatures checked
 static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
@@ -36,11 +38,10 @@ fn the_catalog_grows_by_a_steady_amount_for_each_save_and_never_levels_off() {
 }
 
 // Each upload once checked the signature of every earlier bundle's keep
-// records again, so a flush at 400 versions took five times one at 30 (65 ms
-// and 12.5 ms). What is held is what the versions in between add: about 2 ms
-// now, 5 us a version. A ratio of the two does not do: the part that does not
-// grow has become small, and how small depends on how fast idle threads wake
+// records again, so a flush took longer with every save. Held in work done,
+// which no machine changes: the signatures one flush checks
 #[test]
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "only home-loss protection reads every keep record at a flush")]
 fn a_flush_does_not_check_the_whole_history_over_again() {
     let _turn = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let t = if std::path::Path::new("/dev/shm").is_dir() { tempfile::tempdir_in("/dev/shm") } else { tempfile::tempdir() }.unwrap();
@@ -49,17 +50,17 @@ fn a_flush_does_not_check_the_whole_history_over_again() {
         c.add_box(&t.path().join(format!("b{i}")), "r", &format!("h{i}"), &format!("b{i}")).unwrap();
     }
     let mut rng = Rng(1);
-    let mut times = Vec::new();
+    let mut checks = Vec::new();
     for i in 0..400u64 {
         let data: Vec<u8> = (0..1000).map(|_| rng.next_u64() as u8).collect();
         c.put(&format!("f{}", i % 5), &data).unwrap();
-        let start = std::time::Instant::now();
+        let before = CHECKED.load(Relaxed);
         c.flush().unwrap();
-        times.push(start.elapsed());
+        checks.push(CHECKED.load(Relaxed) - before);
     }
-    // the quickest of each twenty: whatever else the machine does only adds
-    let quickest = |of: &[std::time::Duration]| of.iter().copied().min().unwrap_or_default();
-    let (early, late) = (quickest(&times[20..40]), quickest(&times[380..]));
-    println!("flush at 30 saves {early:?}, at 390 saves {late:?}");
-    assert!(late.saturating_sub(early) < std::time::Duration::from_millis(8), "a flush grows with history too fast again: {early:?} then {late:?}");
+    let most = |of: &[u64]| of.iter().copied().max().unwrap_or(0);
+    let (early, late) = (most(&checks[20..40]), most(&checks[380..]));
+    println!("signatures checked by one flush: at 30 saves {early}, at 390 saves {late}");
+    assert!(early > 0, "nothing was counted");
+    assert!(late <= early, "a flush checks more the longer the history: {early} then {late}");
 }
