@@ -1135,7 +1135,8 @@ impl Device {
         if check.assignment.runner != box_key {
             return Ok(());
         }
-        self.git_change(false, |c| {
+        self.git_ahead(repo, false);
+        self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
             commonty_git::checks::store(c, repo, &check, &fresh)
         })
@@ -1210,9 +1211,10 @@ impl Device {
             finished: now(),
         };
         let files = [commonty_git::ci::File { name: "log".into(), kind: commonty_git::record::OutputKind::Log, path: log.clone() }];
-        let stored = self.git_change(false, |c| {
+        self.git_ahead(&spec.repo, false);
+        let stored = self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
-            commonty_git::ci::store(c, &spec.repo, run, &files, &[], &fresh)
+            commonty_git::ci::store(c, &spec.repo, run.clone(), &files, &[], &fresh)
         });
         let _ = std::fs::remove_file(log);
         stored.map(|_| ())
@@ -1255,9 +1257,10 @@ impl Device {
             std::fs::write(&summary_path, page).map_err(|e| e.to_string())?;
             files.push(commonty_git::ci::File { name: "summary.md".into(), kind: commonty_git::record::OutputKind::Artifact, path: summary_path.clone() });
         }
-        let r = self.git_change(false, |c| {
+        self.git_ahead(repo, false);
+        let r = self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
-            commonty_git::ci::store(c, repo, run, &files, &[], &fresh)
+            commonty_git::ci::store(c, repo, run.clone(), &files, &[], &fresh)
         });
         let _ = std::fs::remove_file(&log_path);
         let _ = std::fs::remove_file(&art_path);
@@ -1550,7 +1553,15 @@ impl Device {
             }
             let Some(input) = public_input(&spec) else { continue };
             // gone private, or its commit no longer on a tip: not sent
-            if !self.git_beside(|c| commonty_git::dispatch::sendable_from(c, &local, &spec.repo, &spec.commit, spec.pull.filter(|_| spec.fork)))? {
+            // not known now: it stays queued for the next look
+            let may = match self.may_send(&local, &spec.repo, &spec.commit, spec.pull.filter(|_| spec.fork)) {
+                Ok(may) => may,
+                Err(e) => {
+                    eprintln!("public job {}: not sent now: {e}", spec.job_name);
+                    continue;
+                }
+            };
+            if !may {
                 eprintln!("public job {}: the repository is not public now, or the commit is gone; not sent", spec.job_name);
                 queue.take(&spec.job)?;
                 self.report_run(&spec, false, BTreeMap::new())?;
@@ -1598,6 +1609,12 @@ impl Device {
         self.save_public_pending(&still)
     }
 
+    /// Whether a job may go to another's box, by what every box holds now; an
+    /// error, and nothing sent, while one was not heard
+    pub fn may_send(&self, local: &commonty_git::app::Local, repo: &str, commit: &str, fork: Option<u64>) -> Result<bool, String> {
+        self.git_now(|c| commonty_git::dispatch::sendable_from(c, local, repo, commit, fork))
+    }
+
     /// One public job moved on; true once it is done with
     #[allow(clippy::too_many_arguments)]
     fn public_step(
@@ -1614,7 +1631,7 @@ impl Device {
         // checked again before anything more goes out: gone private since,
         // the job is cancelled and dropped
         let local = crate::gitlocal::local(self, &self.dir.join("git"), me);
-        if !self.git_beside(|c| commonty_git::dispatch::sendable_from(c, &local, &p.spec.repo, &p.spec.commit, p.spec.pull.filter(|_| p.spec.fork)))? {
+        if !self.may_send(&local, &p.spec.repo, &p.spec.commit, p.spec.pull.filter(|_| p.spec.fork))? {
             let _ = control.call(sign, subject, "cancel", serde_json::to_string(&p.made.job).map_err(|e| e.to_string())?);
             eprintln!("public job {}: the repository is not public now; cancelled", p.spec.job_name);
             self.report_run(&p.spec, false, BTreeMap::new())?;

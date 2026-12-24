@@ -60,7 +60,7 @@ const ROW: usize = 5;
 const HURRIED: Duration = Duration::from_secs(1);
 
 thread_local! {
-    static GIVING: std::cell::RefCell<Option<Arc<Giving>>> = const { std::cell::RefCell::new(None) };
+    static GIVING: std::cell::RefCell<Option<Arc<Pass>>> = const { std::cell::RefCell::new(None) };
 }
 
 // how long a call under way may go on before it is seen that someone waits
@@ -84,6 +84,10 @@ impl Giving {
         let most = if self.row.load(std::sync::atomic::Ordering::SeqCst) >= ROW { HURRIED } else { Duration::ZERO };
         since.is_some_and(|t| t.elapsed() >= most)
     }
+    /// Whether a call was left since `gave_way` was last asked
+    pub fn left_calls(&self) -> bool {
+        self.gave.load(std::sync::atomic::Ordering::SeqCst)
+    }
     /// Whether a call was left for someone since this was last asked: the
     /// pass is not whole, and is to go on. Asked once as each pass ends
     pub fn gave_way(&self) -> bool {
@@ -96,20 +100,126 @@ impl Giving {
         }
         gave
     }
-    fn left<T>(&self) -> io::Result<T> {
-        self.gave.store(true, std::sync::atomic::Ordering::SeqCst);
-        Err(commonty_storage::boxes::unasked("a change on this device went first".into()))
-    }
-    /// `f`, its calls to the boxes giving way
+    /// `f`, its calls to the network giving way
     pub fn within<T>(self: &Arc<Self>, f: impl FnOnce() -> T) -> T {
-        struct Was(Option<Arc<Giving>>);
+        Pass::within(Arc::new(Pass { giving: Some(self.clone()), over: Default::default(), silent: Default::default() }), f)
+    }
+}
+
+/// `f` for a person who waits: a box that does not answer what it has within
+/// `PROMPT` is away for the rest of it, as one that is off. Inside another
+/// it is a part of that one
+pub fn promptly<T>(f: impl FnOnce() -> T) -> T {
+    if GIVING.with(|g| g.borrow().is_some()) {
+        return f();
+    }
+    Pass::within(Arc::new(Pass { giving: None, over: Default::default(), silent: Default::default() }), f)
+}
+
+/// Every box answered a sync within this `promptly`: none is away
+pub fn heard_all() {
+    if let Some(p) = GIVING.with(|g| g.borrow().clone()) {
+        p.silent.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+const PROMPT: Duration = Duration::from_secs(2);
+
+// One hold of the client, or one thing a person asked. Once a call of a hold
+// was left no other begins in it: no step goes on with some of the boxes
+// asked and some not
+struct Pass {
+    // the hold gives way; none: `promptly`
+    giving: Option<Arc<Giving>>,
+    over: std::sync::atomic::AtomicBool,
+    // the boxes that did not answer in time
+    silent: Mutex<Vec<usize>>,
+}
+
+// a Pass, taken along to another thread
+struct Along(Arc<Pass>);
+
+impl commonty_storage::boxes::Carry for Along {
+    fn within(&self, f: &mut dyn FnMut()) {
+        Pass::within(self.0.clone(), f)
+    }
+}
+
+impl Pass {
+    fn within<T>(pass: Arc<Pass>, f: impl FnOnce() -> T) -> T {
+        struct Was(Option<Arc<Pass>>);
         impl Drop for Was {
             fn drop(&mut self) {
                 GIVING.with(|g| *g.borrow_mut() = self.0.take());
             }
         }
-        let _was = Was(GIVING.with(|g| g.borrow_mut().replace(self.clone())));
+        commonty_storage::boxes::carry_with(|| GIVING.with(|g| g.borrow().clone()).map(|p| Arc::new(Along(p)) as Arc<dyn commonty_storage::boxes::Carry>));
+        let _was = Was(GIVING.with(|g| g.borrow_mut().replace(pass)));
         f()
+    }
+    fn asked(&self) -> bool {
+        self.over.load(std::sync::atomic::Ordering::SeqCst) || self.giving.as_ref().is_some_and(|g| g.asked())
+    }
+    fn left<T>(&self) -> io::Result<T> {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.over.store(true, SeqCst);
+        if let Some(g) = &self.giving {
+            g.gave.store(true, SeqCst);
+        }
+        Err(commonty_storage::boxes::giving_way())
+    }
+    // `f` on a thread of its own, so it can be left; what it learns it notes
+    // itself, either way. `writes`: the box it writes to, told while it is
+    // on its way after it was left. `within`: the most it is waited for
+    fn call<T: Send + 'static>(&self, writes: Option<Arc<State>>, within: Option<Duration>, f: impl FnOnce() -> T + Send + 'static) -> io::Result<T> {
+        if self.asked() {
+            return self.left();
+        }
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        // 0 under way, 1 ended, 2 left
+        let at = Arc::new(Mutex::new(0u8));
+        let (ends, to) = (at.clone(), writes.clone());
+        let run = crate::hooks::as_here(move || {
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
+            let mut at = ends.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(s) = to.filter(|_| *at == 2) {
+                *s.late.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+                s.ended.notify_all();
+            }
+            *at = 1;
+            let _ = tx.send(r);
+        });
+        std::thread::Builder::new().name("network call".into()).spawn(run)?;
+        let began = Instant::now();
+        loop {
+            match rx.recv_timeout(LOOK) {
+                Ok(Ok(r)) => return Ok(r),
+                Ok(Err(panic)) => std::panic::resume_unwind(panic),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(io::Error::other("the call stopped")),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if self.asked() => {
+                    let mut at = at.lock().unwrap_or_else(|e| e.into_inner());
+                    if *at == 0 {
+                        *at = 2;
+                        if let Some(s) = &writes {
+                            *s.late.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+                        }
+                        return self.left();
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if within.is_some_and(|w| began.elapsed() >= w) => {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in time"));
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+}
+
+// A call to a service under a client that gives way: left as a box's is
+fn leaving<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> io::Result<T> {
+    match GIVING.with(|g| g.borrow().clone()) {
+        Some(pass) => pass.call(None, None, f),
+        None => Ok(f()),
     }
 }
 
@@ -147,64 +257,58 @@ impl Reach {
         self.s.is_away()
     }
 
+    // a question of what the box has: not waited for long where a person waits
     fn call<T: Send + 'static>(&self, f: impl FnOnce(&dyn PieceStore) -> io::Result<T> + Send + 'static) -> io::Result<T> {
-        self.ask(false, f)
+        self.ask(false, Some(PROMPT), f)
+    }
+
+    // bytes, however long they take
+    fn read<T: Send + 'static>(&self, f: impl FnOnce(&dyn PieceStore) -> io::Result<T> + Send + 'static) -> io::Result<T> {
+        self.ask(false, None, f)
     }
 
     fn write<T: Send + 'static>(&self, f: impl FnOnce(&dyn PieceStore) -> io::Result<T> + Send + 'static) -> io::Result<T> {
-        self.ask(true, f)
+        self.ask(true, None, f)
     }
 
-    fn ask<T: Send + 'static>(&self, writes: bool, f: impl FnOnce(&dyn PieceStore) -> io::Result<T> + Send + 'static) -> io::Result<T> {
+    fn ask<T: Send + 'static>(&self, writes: bool, within: Option<Duration>, f: impl FnOnce(&dyn PieceStore) -> io::Result<T> + Send + 'static) -> io::Result<T> {
         if self.is_away() {
             return Err(io::Error::new(io::ErrorKind::NotConnected, "the box is away"));
         }
-        let Some(giving) = GIVING.with(|g| g.borrow().clone()) else {
+        let Some(pass) = GIVING.with(|g| g.borrow().clone()) else {
             if writes {
                 let late = self.s.late.lock().unwrap_or_else(|e| e.into_inner());
                 drop(self.s.ended.wait_while(late, |n| *n > 0).unwrap_or_else(|e| e.into_inner()));
             }
             return self.s.timed(|| f(self.inner.as_ref()));
         };
-        if giving.asked() || (writes && *self.s.late.lock().unwrap_or_else(|e| e.into_inner()) > 0) {
-            return giving.left();
+        let me = Arc::as_ptr(&self.s) as usize;
+        if pass.silent.lock().unwrap_or_else(|e| e.into_inner()).contains(&me) {
+            return Err(io::Error::new(io::ErrorKind::NotConnected, "the box did not answer in time"));
         }
-        // on a thread of its own, so it can be left; what it learns of the
-        // box is noted either way
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let (inner, s) = (self.inner.clone(), self.s.clone());
-        // 0 under way, 1 ended, 2 left
-        let at = Arc::new(Mutex::new(0u8));
-        let ends = at.clone();
-        let run = crate::hooks::as_here(move || {
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.timed(|| f(inner.as_ref()))));
-            let mut at = ends.lock().unwrap_or_else(|e| e.into_inner());
-            if *at == 2 && writes {
-                *s.late.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
-                s.ended.notify_all();
-            }
-            *at = 1;
-            let _ = tx.send(r);
-        });
-        std::thread::Builder::new().name("box call".into()).spawn(run)?;
-        loop {
-            match rx.recv_timeout(LOOK) {
-                Ok(Ok(r)) => return r,
-                Ok(Err(panic)) => std::panic::resume_unwind(panic),
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err(io::Error::other("the call stopped")),
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if giving.asked() => {
-                    let mut at = at.lock().unwrap_or_else(|e| e.into_inner());
-                    if *at == 0 {
-                        *at = 2;
-                        if writes {
-                            *self.s.late.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-                        }
-                        return giving.left();
-                    }
+        let within = within.filter(|_| pass.giving.is_none());
+        // a write left earlier is still on its way: this one goes after it
+        if writes {
+            let began = Instant::now();
+            let mut late = self.s.late.lock().unwrap_or_else(|e| e.into_inner());
+            while *late > 0 {
+                if pass.asked() {
+                    return pass.left();
                 }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                if pass.giving.is_none() && began.elapsed() >= PROMPT {
+                    pass.silent.lock().unwrap_or_else(|e| e.into_inner()).push(me);
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "the box has not taken an earlier write yet"));
+                }
+                late = self.s.ended.wait_timeout(late, LOOK).unwrap_or_else(|e| e.into_inner()).0;
             }
         }
+        let (inner, s) = (self.inner.clone(), self.s.clone());
+        let call = move || s.timed(|| f(inner.as_ref()));
+        let r = pass.call(writes.then(|| self.s.clone()), within, call);
+        if within.is_some() && r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::TimedOut) {
+            pass.silent.lock().unwrap_or_else(|e| e.into_inner()).push(me);
+        }
+        r?
     }
 
     /// One try now, away or not: any failure counts as away, but a box's own
@@ -286,11 +390,11 @@ impl PieceStore for Reach {
     }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> {
         let name = name.to_string();
-        self.call(move |s| s.get(&name))
+        self.read(move |s| s.get(&name))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
         let name = name.to_string();
-        self.call(move |s| s.get_range(&name, offset, len))
+        self.read(move |s| s.get_range(&name, offset, len))
     }
     fn exists(&self, name: &str) -> io::Result<bool> {
         let name = name.to_string();
@@ -800,7 +904,9 @@ impl Net {
                 t.wait = (t.wait * 2).clamp(first, TELL_MOST);
                 t.next = Instant::now() + t.wait;
             }
-            match Worker::new(&base, access.signer.clone()).account(account) {
+            let (at, signer, bytes) = (base.clone(), access.signer.clone(), account.clone());
+            let told = leaving(move || Worker::new(&at, signer).account(&bytes)).unwrap_or_else(|e| Err(e.to_string()));
+            match told {
                 Ok(()) => {
                     if let Some(t) = self.told.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&base) {
                         t.took = true;
@@ -896,7 +1002,9 @@ impl Net {
         if knows && last.is_some_and(|t| t.elapsed() < wait) {
             return 0;
         }
-        match fleet_and_relays(url, key, Some(c.access().signer.clone())) {
+        let (at, worker, signer) = (url.to_string(), *key, c.access().signer.clone());
+        let heard = leaving(move || fleet_and_relays(&at, &worker, Some(signer))).unwrap_or_else(|e| Err(e.to_string()));
+        match heard {
             Ok((records, relays)) => {
                 *last = Some(Instant::now());
                 let heard = BOOK.lock().unwrap_or_else(|e| e.into_inner()).get(url).is_some_and(|b| !b.homes.is_empty() || !b.records.is_empty());
@@ -1701,9 +1809,17 @@ mod reach_tests {
         }
         assert!(!r.is_away(), "nothing said of the box");
         g.wait_ends();
-        // nobody waits now, but the old write is still on its way: the same
-        // work is not let past it, and any other waits for its end
-        assert!(commonty_storage::boxes::not_asked(&g.within(|| r.put("index/1", b"new")).unwrap_err()));
+        // nobody waits now, but the old write is still on its way: every
+        // other waits for its end, the sync's until somebody waits
+        let again = {
+            let (r, g) = (r.clone(), g.clone());
+            std::thread::spawn(move || g.within(|| r.put("index/1", b"new")))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!again.is_finished());
+        g.wait_begins();
+        assert!(commonty_storage::boxes::not_asked(&again.join().unwrap().unwrap_err()));
+        g.wait_ends();
         let newer = {
             let r = r.clone();
             std::thread::spawn(move || r.put("index/1", b"newest"))

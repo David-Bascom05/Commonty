@@ -52,7 +52,53 @@ pub fn unasked(why: String) -> io::Error {
 }
 
 pub fn not_asked(e: &io::Error) -> bool {
-    e.get_ref().is_some_and(|i| i.is::<NotAsked>())
+    e.get_ref().is_some_and(|i| i.is::<NotAsked>()) || gave_way(e)
+}
+
+/// Not asked because this device had a change to make first: it is asked at
+/// the next sync
+#[derive(Debug)]
+struct GaveWay;
+impl std::fmt::Display for GaveWay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a change on this device went first")
+    }
+}
+impl std::error::Error for GaveWay {}
+
+pub fn giving_way() -> io::Error {
+    io::Error::new(io::ErrorKind::WouldBlock, GaveWay)
+}
+
+pub fn gave_way(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|i| i.is::<GaveWay>())
+}
+
+/// How the calls to boxes made on a thread are to be treated, for the
+/// threads it starts to ask several side by side: the app's calls give way to
+/// a change, or are not waited for long (app/device, net.rs)
+pub trait Carry: Send + Sync {
+    fn within(&self, f: &mut dyn FnMut());
+}
+
+type Carried = Option<std::sync::Arc<dyn Carry>>;
+static CARRY: std::sync::OnceLock<fn() -> Carried> = std::sync::OnceLock::new();
+
+/// Said once by who treats them
+pub fn carry_with(f: fn() -> Carried) {
+    let _ = CARRY.set(f);
+}
+
+/// This thread's way, to give to `carry_on` on another
+pub fn carried() -> Carried {
+    CARRY.get().and_then(|f| f())
+}
+
+pub fn carry_on<T>(way: &Carried, f: impl FnOnce() -> T) -> T {
+    let Some(way) = way else { return f() };
+    let (mut f, mut out) = (Some(f), None);
+    way.within(&mut || out = f.take().map(|f| f()));
+    out.expect("run once")
 }
 
 /// The answers of a store that keeps no retention: every question about

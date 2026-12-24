@@ -11,6 +11,8 @@ pub trait Storage {
     fn dir(&self) -> &Path;
     fn boxes(&self) -> &[BoxRec];
     fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>>;
+    // whether this box was taken off the account: what it holds counts no more
+    fn removed(&self, _place: u64) -> bool { false }
     fn list(&self) -> Vec<Listed>;
     fn get(&self, name: &str) -> Result<Vec<u8>, String>;
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String>;
@@ -19,8 +21,9 @@ pub trait Storage {
     fn sync(&mut self) -> Result<(), String>;
     fn put_reader(&mut self, name: &str, reader: &mut dyn Read) -> Result<(), String>;
     fn reader(&self, name: &str) -> Result<Box<dyn Read + '_>, String>;
-    // whether this is what the boxes held when it was last synced, just now:
-    // not so for a copy read beside a sync, which stands for no whole view
+    // whether this is what every box held at a sync made for this very work:
+    // not so for a copy read beside a sync, or for what the device has, which
+    // stand for no whole view
     fn current(&self) -> bool { true }
     // whether this reads a copy of the client beside its sync, and the newest
     // copy taken: asked as a mirror begins
@@ -36,6 +39,7 @@ impl Storage for Client {
     fn dir(&self) -> &Path { Client::dir(self) }
     fn boxes(&self) -> &[BoxRec] { &self.cat.boxes }
     fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> { Client::store(self, place) }
+    fn removed(&self, place: u64) -> bool { self.drained.contains_key(&place) }
     fn list(&self) -> Vec<Listed> { Client::list(self) }
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { Client::get(self, name).map_err(|e| e.to_string()) }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { Client::put(self, name, data).map(|_| ()).map_err(|e| e.to_string()) }

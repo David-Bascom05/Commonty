@@ -3,9 +3,10 @@
 //! land after it was left. The device then stops and starts again. No file is
 //! lost, doubled or hidden, on it or on the owner's other device, no device
 //! takes itself for removed, and the next sync ends the work.
-use commonty_storage::boxes::{unasked, MemStore, PieceStore};
+use commonty_storage::boxes::{giving_way, MemStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
 use commonty_storage::client::{finish_join, request_join, Client};
+use commonty_storage::keys::Keys;
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -65,7 +66,7 @@ impl Giving {
         if n == from && !name.is_empty() && self.1.lands.load(SeqCst) == 1 {
             self.1.late.lock().unwrap().push((self.0.clone(), name.into(), bytes.map(<[u8]>::to_vec)));
         }
-        Err(unasked("a change went first".into()))
+        Err(giving_way())
     }
 }
 
@@ -176,5 +177,70 @@ fn a_sync_gives_way_at_any_call_and_nothing_is_lost() {
             assert_eq!(a.account().devices().len(), 2, "{when}");
             from += 1;
         }
+    }
+}
+
+/// The pieces of a box taken off the account move to the others: left at any
+/// call, with the app started again after, no file is ever short of its
+/// pieces, and the next pass ends the move
+#[test]
+fn a_move_off_a_box_gives_way_at_any_call_and_no_file_is_short() {
+    for lands in [Lands::Never, Lands::Down] {
+        let (mut from, mut whole) = (1, false);
+        while !whole {
+            assert!(from < 400, "a move of {from} calls");
+            let when = format!("left at call {from}, landing {lands:?}");
+            let tmp = TempDir::new().unwrap();
+            let bs: Vec<Arc<MemStore>> = (0..4).map(|_| Arc::new(MemStore::new(1 << 30))).collect();
+            let turn = Arc::new(Turn::default());
+            turn.end();
+            let dir = tmp.path().join("laptop");
+            let (mut a, recovery) = Client::init(&dir, "laptop").unwrap();
+            let keys = Keys::from_recovery(&recovery).unwrap();
+            attach(&mut a, &bs, &turn);
+            a.set_ratio("/", 2, 1).unwrap();
+            let mut want = BTreeMap::new();
+            for i in 0..2u8 {
+                let (name, bytes) = (format!("f{i}"), vec![i + 1; 9_000]);
+                a.put(&name, &bytes).unwrap();
+                a.flush().unwrap();
+                want.insert(name, bytes);
+            }
+            a.sync().unwrap();
+            let pieces = |i: usize| bs[i].list("pieces/").unwrap().len();
+            let off = (0..4).max_by_key(|i| pieces(*i)).unwrap();
+            assert!(pieces(off) > 0);
+            let place = off as u64 + 1;
+            a.set_drained([(place, 0)].into()).unwrap();
+
+            turn.begin(from, lands);
+            let _ = a.drain(place);
+            whole = !turn.end();
+            drop(a);
+            turn.land();
+            // someone who has only the boxes reads all of it at once
+            let read = |name: &str| {
+                let idle = Arc::new(Turn::default());
+                idle.end();
+                let mut r = Client::create(&tmp.path().join(name), name, keys.clone()).unwrap();
+                attach(&mut r, &bs, &idle);
+                r.sync().unwrap();
+                for (n, bytes) in &want {
+                    assert_eq!(&r.get(n).unwrap(), bytes, "{when}, {name}: {n}");
+                }
+            };
+            read("meanwhile");
+            let mut a = Client::open(&dir).unwrap();
+            attach(&mut a, &bs, &turn);
+            a.set_drained([(place, 0)].into()).unwrap();
+            for _ in 0..3 {
+                a.sync().unwrap();
+                a.drain(place).unwrap();
+            }
+            assert_eq!(pieces(off), 0, "{when}: not moved off");
+            read("after");
+            from += 1;
+        }
+        assert!(from > 10, "a move of {from} calls asked next to nothing");
     }
 }

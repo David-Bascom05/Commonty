@@ -28,6 +28,19 @@ pub fn now() -> u64 {
 }
 
 
+// when this device last took in what the others wrote (`view_age`)
+const TAKEN_IN: &str = "taken-in-at";
+const VIEW_UNKNOWN: u64 = 24 * 60 * 60;
+
+// A device from before that was kept: when a box last answered, as its
+// catalog says. Another device may have said so, by its own clock, so no later
+// than this one last wrote its catalog
+fn last_seen(view: &Client) -> Option<u64> {
+    let seen = view.cat.seen.values().max().copied()?;
+    let wrote = view.catalog_written()?;
+    Some(seen.min(wrote))
+}
+
 /// The most a sync spends uploading before it lets the client go
 pub const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -37,10 +50,13 @@ pub struct Inner {
     pub lock: Lock,
     pub client: Option<Client>,
     settings: Settings,
-    // when the client last synced, and the network it was on then
+    // when the client last synced, and the network it was on then; 0 for a
+    // sync that is due
     pub synced: u64,
+    // the last sync that took in what the others wrote (`view_age`): when it
+    // began, by this device's clock; 0 when not read from the disk yet
+    pub(crate) heard: u64,
     // whether that one ended well
-    pub(crate) synced_well: bool,
     network: Option<String>,
     // files attached to the message being written, as the person picked them
     pub draft: Vec<commonty_app_core::message::Attached>,
@@ -57,6 +73,10 @@ pub struct Inner {
     // who has the client while it is out, and since when: said by the log
     holder: Option<Held>,
 }
+
+// how long the device's own background work waits for a sync before the sync
+// gives way to it as well
+const BEHIND: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Said in the log: a hold on the client this long, or a wait for it
 const LONG_HOLD: std::time::Duration = std::time::Duration::from_millis(500);
@@ -197,6 +217,8 @@ pub struct Parts {
     pub sender: crate::send::Sender,
     // Status::homes_short as the last sync found it; 0 for nothing to say
     homes_short: std::sync::atomic::AtomicUsize,
+    // keep records are being signed beside the client
+    keeping: std::sync::atomic::AtomicBool,
     // Status's files not on the boxes and saves not read, refreshed where
     // they change (note_lost, note_unread): status() answers from memory,
     // never from the disk. None for a file that could not be read: unknown,
@@ -254,7 +276,7 @@ pub(crate) struct Lent<'a> {
 
 impl Lent<'_> {
     pub(crate) fn to<T>(device: &Device, (epoch, client, held): (u64, Client, Held), f: impl FnOnce(&mut Client) -> T) -> T {
-        let mut lent = Lent { device, epoch, client: Some(client), held, _out: crate::hooks::ClientOut::begin(Arc::as_ptr(&device.0) as usize) };
+        let mut lent = Lent { device, epoch, client: Some(client), held, _out: crate::hooks::ClientOut::begin(Arc::as_ptr(&device.0) as usize, epoch) };
         match lent.client.as_mut() {
             Some(c) => f(c),
             None => unreachable!("lent just now"),
@@ -370,7 +392,7 @@ impl Device {
                 client: None,
                 settings,
                 synced: 0,
-                synced_well: false,
+                heard: 0,
                 network: None,
                 draft: Vec::new(),
                 seen: seen.clone(),
@@ -405,6 +427,7 @@ impl Device {
             feed: Default::default(),
             sender: Default::default(),
             homes_short: Default::default(),
+            keeping: Default::default(),
             status_files: Mutex::new(StatusFiles { unread: Some(None) }),
             lost: Default::default(),
             views: Default::default(),
@@ -631,6 +654,7 @@ impl Device {
         client.flush_budget = Some(FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         inner.client = Some(client);
+        inner.heard = 0;
         // a sync is due at once, behind Home
         inner.synced = 0;
         let epoch = inner.lock.epoch();
@@ -701,7 +725,10 @@ impl Device {
         }
         let done = self.steps(true);
         if done.as_ref().is_some_and(|r| r.is_ok()) {
-            self.with_client_away(|client| self.publish_mail_key(client));
+            // the users service asked with nobody kept from the client
+            if let Ok(view) = self.read_copy() {
+                self.publish_mail_key(&view);
+            }
         }
         match done {
             None => return,
@@ -710,14 +737,13 @@ impl Device {
                 self.lock(Why::Asked);
                 return;
             }
-            Some(Ok(())) => {}
+            Some(Ok(_)) => {}
         }
         {
             let mut inner = self.inner();
             // one that gave way to a change goes on at the loop's next look
             let whole = !self.giving.gave_way();
             inner.synced = if whole { now() } else { 0 };
-            inner.synced_well = whole;
             inner.network = network;
         }
         eprintln!("unlock, behind Home: boxes tried {probed} ms, synced {} ms", began.elapsed().as_millis());
@@ -926,7 +952,7 @@ impl Device {
     /// the catalogs taken in, then saved and told, then the rest; None when
     /// there was no client to take
     pub(crate) fn sync_steps(&self) -> Option<Result<(), String>> {
-        self.steps(false)
+        self.steps(false).map(|r| r.map(|_| ()))
     }
 
     /// A sync now, one under way waited for first; whether it was whole and
@@ -934,12 +960,10 @@ impl Device {
     pub fn sync_whole(&self) -> Result<bool, String> {
         match self.steps(true) {
             None => Err("locked".into()),
-            Some(Ok(())) => {
-                let whole = !self.giving.gave_way();
-                let mut inner = self.inner();
-                inner.synced = if whole { now() } else { 0 };
-                inner.synced_well = whole;
-                Ok(whole)
+            Some(Ok(whole)) => {
+                let gave = self.giving.gave_way();
+                self.inner().synced = if gave { 0 } else { now() };
+                Ok(whole && !gave)
             }
             Some(Err(e)) => {
                 eprintln!("{e}");
@@ -949,7 +973,7 @@ impl Device {
         }
     }
 
-    fn steps(&self, wait: bool) -> Option<Result<(), String>> {
+    fn steps(&self, wait: bool) -> Option<Result<bool, String>> {
         let before = self.read_copy().ok();
         let out = self.sync_steps_inner(wait);
         if let (Some(before), Ok(after)) = (before, self.read_copy()) {
@@ -986,7 +1010,7 @@ impl Device {
         });
     }
 
-    fn sync_steps_inner(&self, wait: bool) -> Option<Result<(), String>> {
+    fn sync_steps_inner(&self, wait: bool) -> Option<Result<bool, String>> {
         let mut steps = Steps::begin();
         let out = self.sync_steps_timed(wait, &mut steps);
         steps.say("sync");
@@ -994,29 +1018,48 @@ impl Device {
         out
     }
 
-    fn sync_steps_timed(&self, wait: bool, steps: &mut Steps) -> Option<Result<(), String>> {
+    fn sync_steps_timed(&self, wait: bool, steps: &mut Steps) -> Option<Result<bool, String>> {
         self.net.probe();
         steps.done("boxes tried");
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
         self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
+        let asked = now();
         let took = self.client_away(wait, |client| {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
             }
+            client.keeps_elsewhere = true;
             client.sync_take()
         })?;
         steps.done("taken in");
+        // what a box did not say or this device could not keep is no whole sync
+        let mut whole = false;
         match took {
-            Ok(t) => {
-                if let Some(Err(e)) = self.client_away(wait, |client| client.sync_finish(t)) {
-                    eprintln!("sync: {e}");
+            Ok(t) => match self.client_away(wait, |client| client.sync_finish(t)) {
+                Some(Ok(done)) => {
+                    whole = done.whole;
+                    if done.took_in() && !self.giving.left_calls() {
+                        self.took_in(asked);
+                    } else {
+                        eprintln!("sync: {} of {} boxes listed, {} catalogs not read", done.listed, done.boxes, done.unread);
+                    }
                 }
-            }
+                Some(Err(e)) => eprintln!("sync: {e}"),
+                None => {}
+            },
             Err(e) => eprintln!("sync: {e}"),
         }
         steps.done("finished");
+        // asked before the feed follows with it, nobody kept from the client
+        #[cfg(target_os = "android")]
+        self.push_handle();
         let after = self.client_away(wait, |client| self.after_sync(client))?;
         steps.done("after it");
+        // asks the users service: the client is back
+        if let (Ok(_), Ok(view)) = (&after, self.read_copy()) {
+            self.privnet_turn(view.device_key().as_ref());
+        }
+        steps.done("private networks");
         // the services', with the client back: what they keep in storage goes
         // out, and the boxes and files as they are now (hooks.rs)
         match &after {
@@ -1028,7 +1071,45 @@ impl Device {
             Err(_) => crate::hooks::revoked(self),
         }
         steps.done("services");
-        Some(after.map(|_| ()))
+        if after.is_ok() {
+            self.sign_keeps_behind();
+        }
+        Some(after.map(|_| whole))
+    }
+
+    // the keep records due since, on the read copy and threads of their own:
+    // one pass at a time, and what it does not end the next sync's goes on with
+    fn sign_keeps_behind(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        const AT_ONCE: usize = 8;
+        let Ok(view) = self.read_copy() else { return };
+        if self.keeping.swap(true, SeqCst) {
+            return;
+        }
+        let d = self.clone();
+        std::thread::spawn(move || {
+            struct Ends(Device);
+            impl Drop for Ends {
+                fn drop(&mut self) {
+                    self.0.keeping.store(false, SeqCst);
+                }
+            }
+            let _ends = Ends(d);
+            use commonty_storage_net::relay_budget::background;
+            let began = std::time::Instant::now();
+            let due = background(|| view.keeps_due());
+            drop(view);
+            if due.due() == 0 {
+                return;
+            }
+            std::thread::scope(|sc| {
+                for _ in 0..AT_ONCE.min(due.due()) {
+                    sc.spawn(|| background(|| while !crate::hooks::stopping() && due.step() {}));
+                }
+            });
+            due.save();
+            eprintln!("keep records: {} of {} due done, {} signed, {} ms", due.done(), due.due(), due.signed(), began.elapsed().as_millis());
+        });
     }
 
     /// A sync now, outside the timer: what a service that just saved asks so
@@ -1082,20 +1163,8 @@ impl Device {
         // the fallback socket goes only to the configured storage Worker,
         // never to an address the catalog names
         let storage = self.cfg.storage_url.clone();
-        #[cfg(target_os = "android")]
-        {
-            // the notify-only key for this device key, its previews' keys as
-            // followed now, and the handle the storage Worker seals both in
-            let settings = self.settings();
-            let notify = crate::notify::refresh(&me, &|s| settings.preview_on(s), &self.feed.readers());
-            if let Some(handle) = crate::feed::push_handle(&self.dir, storage.as_deref(), client.device_key(), notify.as_deref()) {
-                self.feed.set_push(handle);
-            }
-        }
         self.feed.follow(self.net.feed_transport(), self.net.feed_boxes(), storage, client);
         steps.done("feed");
-        self.privnet_turn(client);
-        steps.done("private networks");
         // boxes taken off the account: this owner's pieces move off them
         crate::boxes::settle(client);
         steps.done("boxes taken off");
@@ -1121,10 +1190,27 @@ impl Device {
         self.privnet.keeper(&self.dir, signers)
     }
 
+    // the notify-only key for this device key, its previews' keys as followed
+    // now, and the handle the storage Worker seals both in
+    #[cfg(target_os = "android")]
+    fn push_handle(&self) {
+        let Ok(view) = self.read_copy() else { return };
+        let device = view.device_key();
+        let me = device.public();
+        if view.account().member(&me).is_none() {
+            return;
+        }
+        let settings = self.settings();
+        let notify = crate::notify::refresh(&me, &|s| settings.preview_on(s), &self.feed.readers());
+        if let Some(handle) = crate::feed::push_handle(&self.dir, self.cfg.storage_url.as_deref(), device, notify.as_deref()) {
+            self.feed.set_push(handle);
+        }
+    }
+
     /// The private networks after each sync: the keeper made with the
     /// fleet's signers, the guests ledger read when due, what this device
     /// reads offered to its box, and the router on the transport following
-    fn privnet_turn(&self, client: &Client) {
+    fn privnet_turn(&self, device: &dyn commonty_storage::keys::DeviceKey) {
         let Some(keeper) = self.privnet_keeper() else { return };
         self.feed.set_keeper(Some(keeper.clone()));
         if let Ok(users) = self.users() {
@@ -1134,8 +1220,7 @@ impl Device {
             // a guest's ledger comes with its steps and from its box: the
             // users Worker reads it to members' devices only
             if self.privnet.ledger_due() && !self.bound().is_some_and(|b| b.guest) {
-                let device = client.device_key();
-                match self.account_key().and_then(|a| users.guests_ledger(&a, &crate::signin::Speak(device.as_ref()))) {
+                match self.account_key().and_then(|a| users.guests_ledger(&a, &crate::signin::Speak(device))) {
                     Ok(v) => self.privnet.set_ledger(&v, true),
                     Err(_) => self.privnet.ledger_tried(),
                 }
@@ -1180,7 +1265,6 @@ impl Device {
             let mut inner = self.inner();
             let whole = !self.giving.gave_way();
             inner.synced = if whole { now() } else { 0 };
-            inner.synced_well = whole && result.is_ok();
             inner.network = network;
         }
         if let Err(e) = result {
@@ -1261,6 +1345,31 @@ impl Device {
         true
     }
 
+    // Kept beside the catalog it is about, after that one was saved: never
+    // newer than what is on the disk
+    fn took_in(&self, asked: u64) {
+        let Ok(view) = self.read_copy() else { return };
+        self.inner().heard = asked;
+        if let Err(e) = commonty_storage::boxes::atomic_write(view.dir(), TAKEN_IN, asked.to_string().as_bytes(), None) {
+            eprintln!("sync: when it was is not kept: {e}");
+        }
+    }
+
+    /// Seconds since this device last took in what the others wrote, in this
+    /// sitting or before it, by its own clock and its own syncs; None when it
+    /// never did. A sync that is due changes nothing of it. When that is not
+    /// known (a clock set back), as long as a change may still be made on
+    pub fn view_age(&self) -> Option<u64> {
+        let kept = self.inner().heard;
+        let at = if kept > 0 { kept } else {
+            let view = self.read_copy().ok()?;
+            let at = std::fs::read_to_string(view.dir().join(TAKEN_IN)).ok().and_then(|t| t.trim().parse().ok()).or_else(|| last_seen(&view))?;
+            self.inner().heard = at;
+            at
+        };
+        Some(now().checked_sub(at).unwrap_or(VIEW_UNKNOWN))
+    }
+
     /// The next look of the sync loop syncs
     pub(crate) fn sync_soon(&self) {
         self.inner().synced = 0;
@@ -1274,12 +1383,6 @@ impl Device {
         if now().saturating_sub(inner.synced) >= 60 {
             inner.synced = 0;
         }
-    }
-
-    /// Whether a whole sync that ended well ended within the minute
-    pub fn just_synced(&self) -> bool {
-        let inner = self.inner();
-        inner.synced_well && now().saturating_sub(inner.synced) < 60
     }
 
     fn is_unlocked_now(&self) -> bool {
@@ -1422,11 +1525,11 @@ impl Device {
                 pause.wait();
             }
         }
+        let mut inner = self.inner();
         // this thread has it: it would wait for itself
-        if crate::hooks::has_client(Arc::as_ptr(&self.0) as usize) {
+        if inner.away && crate::hooks::has_client(Arc::as_ptr(&self.0) as usize, inner.lock.epoch()) {
             return Err("asked for the client while it has it".into());
         }
-        let mut inner = self.inner();
         // the client out on the network: wait for it, not for a lock
         let began = std::time::Instant::now();
         if inner.away {
@@ -1442,7 +1545,7 @@ impl Device {
                 }
             }
         }
-        let asks = Asks((counted && first).then_some(self.giving.as_ref()));
+        let mut asks = Asks((counted && first).then_some(self.giving.as_ref()));
         if let Some(g) = asks.0 {
             g.wait_begins();
         }
@@ -1452,7 +1555,16 @@ impl Device {
             self.client_waits.fetch_add(1, Ordering::SeqCst);
         }
         while inner.away && self.locking.load(Ordering::SeqCst) == 0 {
-            inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
+            // background work that waited its turn this long goes first too
+            let left = BEHIND.saturating_sub(began.elapsed());
+            if asks.0.is_none() && counted && left.is_zero() {
+                asks.0 = Some(self.giving.as_ref());
+                self.giving.wait_begins();
+            }
+            inner = match asks.0 {
+                Some(_) => self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
+                None => self.back.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0,
+            };
         }
         if counted {
             inner.writers -= 1;
@@ -3427,19 +3539,61 @@ pub(crate) mod tests {
         next_step.join().unwrap();
     }
 
-    // a device whose one box is `Slow`, reached as a box on the network is
-    fn with_slow_box(dir: &Path) -> (Arc<Device>, Arc<crate::testing::Slow>) {
-        old_device(dir);
-        let d = Arc::new(device(dir));
-        d.unlock(Some("654321")).unwrap();
-        let slow = Arc::new(crate::testing::Slow::default());
-        let reach = Arc::new(crate::net::Reach::new(slow.clone()));
+    // How old this device's view is: by its own syncs, from the moment one
+    // began to ask, and only by one that took in what the boxes gave
+    #[test]
+    fn the_views_age_is_of_this_devices_own_syncs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        assert_eq!(d.view_age(), None, "it never synced");
+        drop(d);
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        assert!(d.view_age().unwrap() < 60);
+        let file = d.read_copy().unwrap().dir().join(TAKEN_IN);
+        let old = now() - 3 * 3600;
+        let set = |at: u64| {
+            fs::write(&file, at.to_string()).unwrap();
+            d.inner().heard = 0;
+        };
+        set(old);
+        // one that is due, and one a box gave no list in
+        d.sync_soon();
+        slow.refuse(Some("index/"));
+        assert!(!d.sync_whole().unwrap());
+        assert!(d.view_age().unwrap() >= 3 * 3600, "no box gave its list");
+        slow.refuse(None);
+        crate::testing::until_whole(&d);
+        assert!(d.view_age().unwrap() < 60);
+        assert!(fs::read_to_string(&file).unwrap().parse::<u64>().unwrap() > old);
+        // a clock set back: not known, and no reason to keep a change waiting
+        set(now() + 9999);
+        assert_eq!(d.view_age(), Some(VIEW_UNKNOWN));
+    }
+
+    // The first start of a version that keeps the time, on a device that
+    // synced with one that did not, before any sync of its own
+    #[test]
+    fn a_device_that_synced_before_the_time_was_kept_goes_by_its_catalog() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        let dir = d.read_copy().unwrap().dir().to_path_buf();
+        // another device's clock, a day ahead, came in with its catalog
         d.with_client_mut(|c| {
-            c.attach(9, "r", "h", "slow", reach);
-            Ok(())
+            let ahead = c.now() + 86_400;
+            c.cat.seen.insert(77, ahead);
+            c.put("a.txt", b"a").map(|_| ()).map_err(|e| e.to_string())
         })
         .unwrap();
-        (d, slow)
+        slow.hold();
+        drop(d);
+        fs::remove_file(dir.join(TAKEN_IN)).unwrap();
+        let d = crate::testing::again(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        assert!(d.view_age().unwrap() < 60);
+        assert!(!dir.join(TAKEN_IN).exists(), "said by a sync that took something in");
+        slow.release();
     }
 
     // A box that took the connection and says nothing: whatever call the
@@ -3447,7 +3601,7 @@ pub(crate) mod tests {
     #[test]
     fn a_change_never_waits_for_a_box_a_sync_waits_for() {
         let tmp = tempfile::tempdir().unwrap();
-        let (d, slow) = with_slow_box(tmp.path());
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
         slow.hold();
         let syncing = d.clone();
         let sync = std::thread::spawn(move || syncing.sync_now());
@@ -3459,15 +3613,43 @@ pub(crate) mod tests {
             assert_eq!(d.get_file(name).unwrap(), name.as_bytes());
         }
         assert!(slow.waiting() > 0, "the box had not answered yet");
-        assert_eq!(sync.join().unwrap(), Some(Ok(())), "offline is no reason to lock");
+        slow.release();
+        assert_eq!(sync.join().unwrap(), Some(Ok(())), "giving way is no reason to lock");
         assert!(d.unlocked_now().is_ok());
         assert_eq!(d.inner().synced, 0, "to go on at the loop's next look");
-        slow.release();
-        // the write left behind ends first
         while !d.sync_whole().unwrap() {
             std::thread::yield_now();
         }
         assert!(!commonty_storage::boxes::PieceStore::list(slow.as_ref(), "index/").unwrap().is_empty(), "the box was told");
+    }
+
+    // What a box did not say, or this device could not keep, is no whole
+    // sync, and none of it is a reason to lock
+    #[cfg(unix)]
+    #[test]
+    fn a_sync_that_failed_part_way_is_not_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(&tmp.path().join("phone"));
+        let mut laptop = crate::testing::second(&d, &tmp.path().join("laptop"), &slow);
+        assert_eq!(d.sync_whole(), Ok(true));
+        slow.refuse(Some("index/"));
+        assert_eq!(d.sync_whole(), Ok(false), "a box's list refused");
+        slow.refuse(None);
+        assert_eq!(d.sync_whole(), Ok(true));
+        // taken in, and then not to be kept on the disk
+        laptop.put("beans.txt", b"beans").unwrap();
+        laptop.sync().unwrap();
+        let dir = d.storage_dir();
+        let may = |dir: &Path, mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+        let shut = dir.clone();
+        slow.on_read("index/", move || may(&shut, 0o500));
+        let ended = d.sync_whole();
+        may(&dir, 0o700);
+        assert_eq!(ended, Ok(false), "not kept");
+        assert!(d.unlocked_now().is_ok());
+        assert_eq!(d.sync_whole(), Ok(true));
+        assert_eq!(d.get_file("beans.txt").unwrap(), b"beans");
     }
 
     // Someone changes something all the time: the sync still ends, and what
@@ -3475,7 +3657,7 @@ pub(crate) mod tests {
     #[test]
     fn a_sync_ends_however_often_something_changes() {
         let tmp = tempfile::tempdir().unwrap();
-        let (d, slow) = with_slow_box(tmp.path());
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
         slow.each(5);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let (busy, stops) = (d.clone(), stop.clone());

@@ -1077,7 +1077,8 @@ impl Client {
                 if away && !kept.iter().any(|x|x.piece==h.piece&&x.place==h.place){kept.push(*h);}
             }
             let seen=last.map(|k|k.seen).filter(|s|s.len()==next.n() as usize).unwrap_or_else(||vec![0;next.n() as usize]);
-            self.put_keep(&next,&kept,top.saturating_add(1),seen);
+            // past any record a pass is on its way to the boxes with (keeps.rs)
+            self.put_keep(&next,&kept,top.saturating_add(2),seen);
             self.set_stripe(&id,next.clone());
             snapshot.catalog.bundles.get_mut(&id).unwrap().stripe = Some(next);
         }

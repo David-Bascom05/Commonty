@@ -285,14 +285,22 @@ impl Backend for AppBackend {
                 let local = commonty_app_git::git::local(&device, &device.dir.join("git"), &me);
                 device.order_ready();
                 // what the boxes hold is read first, the client held by
-                // nobody meanwhile; a push follows its own list at once
+                // nobody meanwhile; what follows a list read it there. A
+                // write asks for a sync of its own only where it counts
+                use commonty_app_git::git::{whole_for, writes};
                 let whole = match &req {
-                    Request::GitPush { .. } if device.just_synced() => true,
-                    Request::GitTalk { .. } | Request::GitFetch { .. } | Request::GitLfsUpload { .. } | Request::GitLfsDownload { .. } => device.just_synced(),
+                    Request::GitFetch { .. } | Request::GitLfsDownload { .. } => false,
+                    Request::GitPush { .. } | Request::GitLfsUpload { .. } => whole_for(&device, &local)?,
+                    Request::GitTalk { action } => serde_json::from_value(action.clone()).is_ok_and(|a| writes(&a)) && whole_for(&device, &local)?,
                     _ => device.sync_whole()?,
                 };
+                match &req {
+                    Request::GitPush { repo, .. } => device.git_ahead(repo, false),
+                    Request::GitPublic { repo } | Request::GitPrivate { repo, .. } => device.git_ahead(repo, true),
+                    _ => {}
+                }
                 let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
-                    device.git_change(whole, |c| {
+                    device.git_held(whole, |c| {
                         f(c);
                         Ok(())
                     })
