@@ -114,5 +114,7 @@ fn two_homes_that_look_like_one_for_a_while_leave_the_account_protected() {
     let meanwhile = f.saves_protected("meanwhile");
     assert_eq!(f.homes_at(NOW + HOMES_FOR), 4);
     f.saves_protected("later").unwrap_or_else(|e| panic!("apart again: {e}"));
+    let places = f.client.pinned_recovery_locations().unwrap();
+    assert_eq!(places.values().map(|v| v.0).collect::<BTreeSet<_>>().len(), 4, "a passing merge costs no home: {places:?}");
     meanwhile.unwrap_or_else(|e| panic!("while two homes look like one: {e}"));
 }

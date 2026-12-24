@@ -50,10 +50,11 @@ fn the_model_refuses_the_assignments_and_anchors_a_box_refuses() {
     }
 }
 
-// four boxes, two of them in one home, and a protected save that counted them so
+// four boxes, two of them in one home, and a protected save that counted them
+// so: homes may change after it, a box's place may not
 #[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
-fn what_protection_counted_stays_refused_in_the_model_as_on_a_box() {
+fn after_protection_homes_change_and_places_do_not_in_the_model_as_on_a_box() {
     for real in [true, false] {
         let t = tempfile::TempDir::new().unwrap();
         let (c, _) = Client::init(&t.path().join("c"), "laptop").unwrap();
@@ -83,7 +84,7 @@ fn what_protection_counted_stays_refused_in_the_model_as_on_a_box() {
             let e = r.expect_err(why);
             assert!(e.contains(why), "real {real}: {e}, not {why}");
         };
-        refused(save(3, 4, at([11, 12, 13, 14], places)), "cannot be split");
-        refused(save(4, 4, at([11, 12, 13, 13], [100, 101, 102, 104])), "cannot move to another place");
+        save(3, 4, at([11, 12, 13, 14], places)).unwrap_or_else(|e| panic!("real {real}: seen apart again: {e}"));
+        refused(save(4, 5, at([11, 12, 13, 14], [100, 101, 102, 104])), "cannot move to another place");
     }
 }
