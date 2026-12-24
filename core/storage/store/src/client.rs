@@ -29,7 +29,7 @@ use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
 const CAPS_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
-use crate::boxes::{atomic_write, DirStore, Faults, PieceStore};
+use crate::boxes::{DirStore, Faults, PieceStore};
 use crate::catalog::{
     frame_record, log_header, log_record, read_log_with, record_payload, BoxRec, BundleRec,
     BundleState, Catalog, ChunkLoc, ChunkRef, Entry, Setting, Stray,
@@ -37,6 +37,7 @@ use crate::catalog::{
 use crate::codec::Writer;
 use crate::crypto::{self, chunk_id, random_bytes, seal};
 use crate::erasure;
+use crate::folder::{atomic_write, Dir, Folder, Turn};
 use crate::health::{Health, HEALTH};
 use crate::inbox;
 use crate::kept;
@@ -151,6 +152,8 @@ pub struct Taken {
     done: bool,
     // the flush's second part, still to do
     rest: Option<(FlushReport, std::time::Instant)>,
+    // the client that took it in
+    by: Option<Arc<crate::writes::Writes>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -332,7 +335,7 @@ pub struct Client {
     reached: Vec<u64>,
     // what another device saved and is still on its way (arrival.rs)
     coming: Arc<arrival::Coming>,
-    dir: PathBuf,
+    dir: Dir,
     // this device's own key pair: it signs records and requests, and opens
     // the generations sealed to it
     device: Arc<dyn DeviceKey>,
@@ -469,7 +472,7 @@ pub struct Client {
     // this program's hold on `dir` (folder.rs); a read copy has none. The last
     // field, so the last to go: all else of the client is gone before another
     // program may open the folder
-    folder: Option<crate::folder::Folder>,
+    folder: Option<Folder>,
 }
 
 // what a revoked read copy hands out for the generations' keys: none
@@ -555,7 +558,7 @@ fn device_key(dir: &Path) -> Result<Arc<dyn DeviceKey>, Error> {
         Some(s) => s,
         None => {
             let s: Key = random_bytes()?;
-            atomic_write(dir, "device-key", &s, None)?;
+            crate::boxes::atomic_write(dir, "device-key", &s, None)?;
             s
         }
     };
@@ -585,7 +588,7 @@ fn local_key(dir: &Path, device: &dyn DeviceKey) -> Result<Key, Error> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let k: Key = random_bytes()?;
             let sealed = seal_to(&device.seal_public(), &k)?;
-            atomic_write(
+            crate::boxes::atomic_write(
                 dir,
                 "local-key",
                 &[&LOCAL_MAGIC[..], &sealed].concat(),
@@ -758,7 +761,7 @@ impl Client {
         if owner == keys.owner() {
             c.ring.gens.insert(0, keys.gen0());
         }
-        atomic_write(dir, "recovery-pending", keys.master(), None).map_err(Error::from).map_err(at("write the pending key"))?;
+        crate::boxes::atomic_write(dir, "recovery-pending", keys.master(), None).map_err(Error::from).map_err(at("write the pending key"))?;
         c.root = Some(keys);
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
         c.save_keys().map_err(at("save the keys"))?;
@@ -887,7 +890,7 @@ impl Client {
         };
         cat.devices.insert(cat.device, device_name.to_string());
         let mut c = Client::bare(dir, device, owner, cat);
-        c.folder = Some(folder);
+        c.holds(folder);
         c.held = true;
         c.local = Some(local);
         Ok(c)
@@ -916,7 +919,7 @@ impl Client {
         };
         cat.devices.insert(cat.device, device_name.to_string());
         let mut c = Client::bare(dir, device, owner, cat);
-        c.folder = Some(folder);
+        c.holds(folder);
         Ok(c)
     }
 
@@ -932,7 +935,7 @@ impl Client {
             recovery_admission: None,
             recovery_facts: Mutex::new(Default::default()),
             recovery_metadata_gc:Mutex::new(None),
-            dir: dir.to_path_buf(),
+            dir: Dir::new(dir),
             folder: None,
             arbiter: Arc::new(local_arbiter(&[0; 32])),
             device,
@@ -980,6 +983,23 @@ impl Client {
             upload_elsewhere: false,
             take_in_first: false,
         }
+    }
+
+    fn holds(&mut self, folder: Folder) {
+        self.dir.held(&folder);
+        self.folder = Some(folder);
+    }
+
+    /// For what writes beside this client in a folder of its own: only while
+    /// this is still the newest client of the device's folder
+    pub fn turn(&self) -> Turn {
+        self.dir.turn()
+    }
+
+    /// Whether this device's folder was opened again since: this client, and
+    /// its read copies, write nothing more (folder.rs, `Turn`)
+    pub fn replaced(&self) -> bool {
+        self.dir.writing().is_err()
     }
 
     // the ring and the account beside the catalog, readable by this device alone
@@ -1051,7 +1071,7 @@ impl Client {
             match taken {
                 Ok(_) => {
                     self.save()?;
-                    fs::remove_file(&at)?;
+                    self.dir.remove(&at)?;
                     self.held_saves.remove(&name);
                     n += 1;
                 }
@@ -1068,12 +1088,16 @@ impl Client {
         Ok(n)
     }
 
-    // boxes another device added, reachable as directories here
+    // boxes reachable as directories here, one another device added too. One
+    // that does not open is tried again at every sync
     fn attach_known_boxes(&mut self) {
         for b in self.cat.boxes.clone() {
+            let at = Path::new(&b.path);
             if !self.stores.contains_key(&b.place) && !b.path.starts_with("mem:") {
-                if let Ok(s) = DirStore::open(Path::new(&b.path)) {
-                    self.stores.insert(b.place, Arc::new(s));
+                match DirStore::open(at) {
+                    Ok(s) => drop(self.stores.insert(b.place, Arc::new(s))),
+                    Err(e) if at.is_absolute() => eprintln!("storage: the box in {} does not open, tried again at the next sync: {e}", b.path),
+                    Err(_) => {}
                 }
             }
         }
@@ -1095,7 +1119,7 @@ impl Client {
             // a device from before generations kept the master key: it joins
             // the account as the recovery key would, and then forgets it
             let keys = Keys::from_master(master);
-            atomic_write(dir, "recovery-pending", keys.master(), None)?;
+            crate::boxes::atomic_write(dir, "recovery-pending", keys.master(), None)?;
             let mut ring = Ring::default();
             ring.gens.insert(0, keys.gen0());
             (Account::new(keys.owner()), ring, Some(keys))
@@ -1106,7 +1130,7 @@ impl Client {
             )));
         };
         let mut c = Client::bare(dir, device, account.owner, cat);
-        c.folder = Some(folder);
+        c.holds(folder);
         c.account = account;
         c.ring = ring;
         c.root = root;
@@ -1185,7 +1209,7 @@ impl Client {
             )),
         };
         let mut c = Client::bare(dir, device, account.owner, cat);
-        c.folder = Some(folder);
+        c.holds(folder);
         c.held = true;
         c.local = Some(local);
         c.account = account;
@@ -1207,7 +1231,7 @@ impl Client {
     fn finish_open(self, sealed: bool) -> Result<Client, Error> {
         let mut c = self;
         c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
-        let dir = c.dir.clone();
+        let dir = c.dir.to_path_buf();
         let dir = dir.as_path();
         c.find_coming();
         c.worker_key = fs::read(dir.join("worker-key"))
@@ -1278,11 +1302,7 @@ impl Client {
             c.log_len = read.whole as u64;
             c.saved = Some(quiet_hash(&c.cat));
         }
-        for b in c.cat.boxes.clone() {
-            if let Ok(s) = DirStore::open(Path::new(&b.path)) {
-                c.stores.insert(b.place, Arc::new(s));
-            }
-        }
+        c.attach_known_boxes();
         // a bundle whose file is longer than its record is closed at the
         // length on record, and the file left as it is
         for b in c.cat.bundles.values_mut().filter(|b| b.state == BundleState::Open) {
@@ -1598,7 +1618,7 @@ impl Client {
             }
             self.save_keys()?;
             if !self.held && self.dir.join("recovery-pending").exists() {
-                fs::remove_file(self.dir.join("recovery-pending"))?;
+                self.dir.remove(self.dir.join("recovery-pending"))?;
             }
         }
         // every box answered: no latch or newer chain was out of reach
@@ -2049,7 +2069,7 @@ impl Client {
         self.save()?;
         let rewritten = 0;
         if !take_back_owed {
-            fs::remove_file(self.dir.join("resync"))?;
+            self.dir.remove(self.dir.join("resync"))?;
             self.resync = false;
         }
         Ok(HandOverReport {
@@ -2621,6 +2641,7 @@ impl Client {
         self.log_len = 0;
         atomic_write(&self.dir, "catalog", &bytes, self.faults.as_deref())?;
         let head = log_header(self.cat.snapshot);
+        let _turn = self.dir.writing()?;
         let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
         let path = self.dir.join("log");
         let new = !path.exists();
@@ -2649,7 +2670,7 @@ impl Client {
     /// When the log of saves here was last found damaged (seconds): some of
     /// the newest saves may be missing
     pub fn damaged_at(&self) -> Option<u64> {
-        let names = match fs::read_dir(&self.dir) {
+        let names = match fs::read_dir(&*self.dir) {
             Ok(n) => n.flatten(),
             Err(e) => {
                 eprintln!("storage: {}: {e}", self.dir.display());
@@ -2685,6 +2706,7 @@ impl Client {
             None => log_record(&entries),
         };
         let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
+        let _turn = self.dir.writing()?;
         step(self.faults.as_deref())?;
         let mut f = OpenOptions::new().append(true).open(self.dir.join("log"))?;
         let half = rec.len() / 2;
@@ -2756,9 +2778,10 @@ impl Client {
     /// which signals the other devices (during a long upload too: what is not
     /// up yet reads as on its way there, arrival.rs). `count`:
     /// `Writes::now` when the send began. True when a place has it and what
-    /// was written by then is sent; false to try again
+    /// was written by then is sent; false to try again, and while a sync has
+    /// to take in the boxes' state first
     pub fn send_catalog(&mut self, count: u64) -> Result<bool, Error> {
-        if self.copy || self.reading_only {
+        if self.copy || self.reading_only || self.take_in_first {
             return Ok(false);
         }
         if self.unsaved {
@@ -2780,7 +2803,7 @@ impl Client {
         }
         let all_up = !self.cat.bundles.values().any(|b| b.state == BundleState::Sealed && !self.stays_here(b));
         if all_up && self.writes.sent(count) {
-            match fs::remove_file(self.dir.join(UNSENT)) {
+            match self.dir.remove(self.dir.join(UNSENT)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
                 _ => {}
             }
@@ -2819,7 +2842,7 @@ impl Client {
         let bytes = fs::read(&old)?;
         let bytes = bytes.get(..rec.len as usize).ok_or(Error::Corrupt("bundle missing from the cache"))?;
         rec.id = random_bytes()?;
-        atomic_write(&self.dir.join("cache"), &hex(&rec.id), bytes, self.faults.as_deref())?;
+        atomic_write(&self.dir, &format!("cache/{}", hex(&rec.id)), bytes, self.faults.as_deref())?;
         rec.state = BundleState::Sealed;
         rec.stripe = None;
         rec.old = None;
@@ -2830,7 +2853,7 @@ impl Client {
         self.cat.bundles.insert(rec.id, rec);
         self.cat.strays.retain(|x| x.bundle != *id);
         self.save()?;
-        let _ = fs::remove_file(old);
+        let _ = self.dir.remove(old);
         Ok(())
     }
 
@@ -3024,7 +3047,7 @@ impl Client {
 
     // The next flush commits recovery, whatever the last commit found
     fn commit_again(&self) -> Result<(), Error> {
-        match fs::remove_file(self.dir.join(FLUSH_COMMITTED)) {
+        match self.dir.remove(self.dir.join(FLUSH_COMMITTED)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
             _ => Ok(()),
         }
@@ -3177,14 +3200,38 @@ impl Client {
     // it deleted with the stripe's records there. A piece that cannot move
     // (the box away, no room elsewhere, a copy that does not check out) stays
     // where it is: nothing is deleted that is not whole somewhere else.
+    //
+    // A box that does not answer is asked once, not for each stripe, and
+    // left out of the pass: it counts as holding what the records say, and
+    // hears of the new ones from the other boxes when it is back (repair).
     pub fn drain(&mut self, place: u64) -> Result<Drain, Error> {
+        // asked once: each box's free space, as placement weighs it
+        let places = self.places();
+        let up = |p: &u64| places.iter().any(|x| x.id == *p && x.up);
+        let from = self.stores.get(&place).cloned().map(|s| (s, up(&place)));
+        let silent: Vec<u64> = self.stores.keys().copied().filter(|p| *p != place && !up(p)).collect();
+        let silent: Vec<_> = silent.into_iter().filter_map(|p| self.stores.remove_entry(&p)).collect();
+        let out = self.drain_reached(place, from, places);
+        self.stores.extend(silent);
+        out
+    }
+
+    fn drain_reached(&mut self, place: u64, from: Option<(Arc<dyn PieceStore>, bool)>, places: Vec<Place>) -> Result<Drain, Error> {
         let mut out = Drain::default();
-        let Some(from) = self.stores.get(&place).cloned() else {
+        let Some((from, answers)) = from else {
             out.waiting = self.held_at(place);
             return Ok(out);
         };
-        // asked once: each box's free space, as placement weighs it
-        let places = self.without_drained(self.places());
+        if !answers {
+            self.stores.remove(&place);
+        }
+        let done = self.drain_from(place, answers.then_some(from.as_ref()), places, &mut out);
+        self.stores.insert(place, from);
+        done.map(|()| out)
+    }
+
+    fn drain_from(&mut self, place: u64, from: Option<&dyn PieceStore>, places: Vec<Place>, out: &mut Drain) -> Result<(), Error> {
+        let places = self.without_drained(places);
         let ids: Vec<Hash> = self.cat.bundles.keys().copied().collect();
         for id in ids {
             let Some(known) = self.cat.bundles.get(&id).and_then(|b| b.stripe.clone()) else {
@@ -3194,6 +3241,7 @@ impl Client {
             if !known.holders.iter().any(|h| h.place == place) {
                 continue;
             }
+            self.may_move()?;
             let mut st = self.freshest_stripe(&known);
             if !st.holders.iter().any(|h| h.place == place) {
                 continue;
@@ -3209,19 +3257,26 @@ impl Client {
             let keep = self.last_keep(&st).0;
             for i in at_place {
                 // already whole elsewhere: nothing to copy
-                let elsewhere = st.holders.iter().chain(&added).any(|h| {
+                let elsewhere = st.holders.iter().chain(&added).find(|h| {
                     h.piece == i
                         && h.place != place
                         && self.stores.get(&h.place).is_some_and(|s| {
                             repair::good_piece(s.as_ref(), &st, i as u32).is_some()
                         })
                 });
-                if elsewhere {
+                // and what can be reached still sits on a box for each piece
+                // without this one: a box may hold two (repair::run_box_names),
+                // its second only until this copy moves
+                if elsewhere.is_some_and(|e| {
+                    // nothing to ask when that box is listed for this piece alone
+                    !st.holders.iter().chain(&added).any(|h| h.place == e.place && h.piece != i)
+                        || self.apart_without(&st, &added, place)
+                }) {
                     continue;
                 }
                 let name = piece_name(&st.bundle, st.k, st.m, i as u32);
-                let file = match from.get(&name) {
-                    Ok(f) if repair::good_piece(from.as_ref(), &st, i as u32).is_some() => f,
+                let file = match from.map(|s| (s, s.get(&name))) {
+                    Some((s, Ok(f))) if repair::good_piece(s, &st, i as u32).is_some() => f,
                     _ => {
                         out.waiting += 1;
                         moved_all = false;
@@ -3280,6 +3335,13 @@ impl Client {
                 });
                 out.moved += 1;
             }
+            // the boxes that will hold the new record have the file without it
+            let told: BTreeSet<u64> = st.holders.iter().chain(&added)
+                .filter(|h| h.place != place && self.stores.contains_key(&h.place)).map(|h| h.piece).collect();
+            if moved_all && told.len() < st.k as usize {
+                out.waiting += 1;
+                moved_all = false;
+            }
             if !moved_all {
                 // what was copied stays listed beside the old copy
                 if !added.is_empty() {
@@ -3301,22 +3363,51 @@ impl Client {
                 .unwrap_or_else(|| vec![0; st.n() as usize]);
             self.put_keep(&st, &st.holders.clone(), top.saturating_add(1), seen);
             self.set_stripe(&id, st.clone());
+            let Some(from) = from else { continue };
             for i in 0..st.n() {
                 let _ = from.delete(&piece_name(&st.bundle, st.k, st.m, i));
             }
             let _ = from.delete(&stripe_name(&st.bundle, st.k, st.m));
             let _ = from.delete(&keep_name(&st.bundle, st.k, st.m));
         }
-        self.drop_strays(place, from.as_ref());
+        if let Some(from) = from {
+            self.may_move()?;
+            self.drop_strays(place, from);
+        }
         self.save()?;
-        Ok(out)
+        Ok(())
+    }
+
+    // The newer client moves the files off a box too: two at one stripe would
+    // each write a record of their own
+    fn may_move(&self) -> Result<(), Error> {
+        if self.replaced() {
+            return Err(Error::Refused("the folder was opened again since: a newer client moves the files".into()));
+        }
+        Ok(())
+    }
+
+    // whether the pieces of `st` that are there sit on different disks,
+    // `place` left out; not known (false) when a box does not say
+    fn apart_without(&self, st: &Stripe, added: &[Holder], place: u64) -> bool {
+        let mut choices = vec![Vec::new(); st.n() as usize];
+        for h in st.holders.iter().chain(added).filter(|h| h.place != place) {
+            let (Some(s), Some(c)) = (self.stores.get(&h.place), choices.get_mut(h.piece as usize)) else { continue };
+            match s.exists(&piece_name(&st.bundle, st.k, st.m, h.piece as u32)) {
+                Ok(true) => c.push(h.place),
+                Ok(false) => {}
+                Err(_) => return false,
+            }
+        }
+        choices.retain(|c| !c.is_empty());
+        repair::distinct_places(&choices)
     }
 
     // Copies on a drained box the catalog does not put there, so the loop
     // above never sees them: a rebuild onto it the catalog has not heard of
     // is learnt from the records, for the next drain; a copy no record lists
     // (a rebuild whose commit failed) goes once its piece is whole on a box
-    // the stripe lists, else it stays.
+    // the stripe lists and the pieces sit apart without it, else it stays.
     fn drop_strays(&mut self, place: u64, from: &dyn PieceStore) {
         let Ok(names) = from.list("pieces/") else {
             return;
@@ -3350,7 +3441,7 @@ impl Client {
                             repair::good_piece(s.as_ref(), &st, i).is_some()
                         })
                 });
-                if whole {
+                if whole && self.apart_without(&st, &[], place) {
                     let _ = from.delete(&piece_name(&st.bundle, st.k, st.m, i));
                 }
             }
@@ -3594,7 +3685,7 @@ impl Client {
                     self.cat.bundles.insert(was.id, BundleRec { state: BundleState::Sealed, ..was });
                 } else {
                     self.cat.bundles.remove(&was.id);
-                    let _ = fs::remove_file(self.cache_path(&was.id));
+                    let _ = self.dir.remove(self.cache_path(&was.id));
                 }
             }
             self.pending.truncate(logged);
@@ -3607,6 +3698,8 @@ impl Client {
     fn append_to_bundles(&mut self, new: Vec<pipeline::Prepared>, chunks: &mut Vec<(Hash, Option<ChunkLoc>)>, bundles: &mut Vec<BundleRec>) -> Result<(), Error> {
         let mut files: Vec<(Hash, File)> = Vec::new();
         let mut waiting: usize = self.cat.bundles.values().filter(|b| b.state != BundleState::Stored).map(|b| b.chunks.len()).sum();
+        let dir = self.dir.clone();
+        let _turn = dir.writing()?;
         for p in new {
             let Some(sealed) = p.sealed else { continue };
             let mut bundle = self.open_bundle()?;
@@ -5174,6 +5267,12 @@ impl Client {
                 left.push(x);
                 continue;
             }
+            // an upload no longer on its way may have been finished by the
+            // client that has the folder now: its pieces are not strays
+            if self.replaced() {
+                left.push(x);
+                continue;
+            }
             let Some(store) = self.stores.get(&x.place).cloned() else {
                 left.push(x);
                 continue;
@@ -5319,7 +5418,9 @@ impl Client {
         for (name, mark) in done {
             text.push_str(&format!("{name} {mark}\n"));
         }
-        let _ = fs::write(self.dir.join(KEEPS_SIGNED), text);
+        if let Ok(_turn) = self.dir.writing() {
+            let _ = fs::write(self.dir.join(KEEPS_SIGNED), text);
+        }
     }
 
     // One stripe's keep record (sign_keeps); whether a box took a new one
@@ -5539,6 +5640,7 @@ impl Client {
         if self.unsaved {
             self.save()?;
         }
+        self.attach_known_boxes();
         self.refresh_account()?;
         // the owner's home pins, from another of their devices
         self.adopt_home_pins();
@@ -5566,7 +5668,7 @@ impl Client {
             self.told.clear();
             self.taken.clear();
             self.save()?;
-            fs::remove_file(self.dir.join("resync"))?;
+            self.dir.remove(self.dir.join("resync"))?;
         }
         let mut sent = FlushReport::default();
         let began = std::time::Instant::now();
@@ -5596,7 +5698,7 @@ impl Client {
         // for it. Nothing is taken in unless some place holds it now
         let key = self.change_key();
         if self.tell(&key, &listed)? == 0 && !self.reading_only {
-            return Ok(Taken { report, listed, left: Vec::new(), done: true, rest: None });
+            return Ok(Taken { report, listed, left: Vec::new(), done: true, rest: None, by: None });
         }
         // Only a catalog whose mark is not the one taken in last is read; a
         // device that writes no mark (an older release) is read every time.
@@ -5715,15 +5817,20 @@ impl Client {
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.unsaved = true;
         }
-        Ok(Taken { report, listed, left, done: false, rest: rest.then_some((sent, began)) })
+        Ok(Taken { report, listed, left, done: false, rest: rest.then_some((sent, began)), by: Some(self.writes.clone()) })
     }
 
     /// A sync's second half (`sync_take`): what it took in saved, flushed,
     /// then this device's catalog told to every place, as `sync` always did.
     pub fn sync_finish(&mut self, taken: Taken) -> Result<SyncReport, Error> {
-        let Taken { mut report, listed, left, done, rest } = taken;
+        let Taken { mut report, listed, left, done, rest, by } = taken;
         if done {
             return Ok(report);
+        }
+        // taken in by a client since replaced: this one has none of it, and
+        // must not tell the boxes that it has
+        if !by.is_some_and(|w| Arc::ptr_eq(&w, &self.writes)) {
+            return Err(Error::Refused("the device was locked during the sync: the next one takes it in again".into()));
         }
         // nothing new but the times places answered (which move every sync
         // and are left out of what is told): kept for the next save, not
@@ -5788,6 +5895,10 @@ impl Client {
                 sealed = Some(seal(&self.ring.current().1.index, name.as_bytes(), &self.cat.encode(true))?);
             }
             let Some(b) = &sealed else { continue };
+            // never an older catalog over the newer client's
+            if self.replaced() {
+                return Err(Error::Refused("the folder was opened again since: a newer client tells the boxes".into()));
+            }
             if s.put(&name, b).is_err() || s.put(&mark, b"1").is_err() {
                 continue;
             }
@@ -6018,7 +6129,7 @@ impl Client {
                         self.cat.condemned.remove(&b.id);
                         self.cat.gone.insert(b.id);
                         self.cat.chunks.retain(|_, l| l.bundle != b.id);
-                        let _ = fs::remove_file(self.cache_path(&b.id));
+                        let _ = self.dir.remove(self.cache_path(&b.id));
                         report.deleted += 1;
                     } else {
                         report.waiting_for_devices += 1;
@@ -6609,7 +6720,7 @@ pub fn request_join(
     private_dir(dir)?;
     let device_secret: [u8; 32] = random_bytes()?;
     let secret: [u8; 16] = random_bytes()?;
-    atomic_write(dir, "device-key", &device_secret, None)?;
+    crate::boxes::atomic_write(dir, "device-key", &device_secret, None)?;
     let key = FileDeviceKey::from_secret(device_secret);
     let device = u64::from_le_bytes(random_bytes::<8>()?);
     let (public, sign) = (key.seal_public(), key.public());
@@ -6632,7 +6743,7 @@ pub fn request_join(
     w.str(&boxrec.home);
     w.str(&boxrec.name);
     w.raw(&secret);
-    atomic_write(dir, "joining", &w.buf, None)?;
+    crate::boxes::atomic_write(dir, "joining", &w.buf, None)?;
     store.put(&join_name(&join_key(&secret, JOIN_TAG)), &req.encode())?;
     Ok(join_code(&secret))
 }
@@ -6740,7 +6851,7 @@ pub fn finish_join_with(
     private_dir(&dir.join("cache"))?;
     let folder = crate::folder::hold(dir)?;
     let mut c = Client::bare(dir, key, owner, cat);
-    c.folder = Some(folder);
+    c.holds(folder);
     c.account = account;
     c.ring = ring;
     c.arbiter = Arc::new(local_arbiter(c.ring.naming()));
@@ -6811,7 +6922,7 @@ pub(crate) fn request_join_under(
     w.u64(device);
     w.str(name);
     w.raw(secret);
-    atomic_write(dir, "joining", &w.buf, None)?;
+    crate::boxes::atomic_write(dir, "joining", &w.buf, None)?;
     mailbox.put(&join_name(&join_key(secret, JOIN_TAG)), &req.encode())?;
     Ok(req)
 }
@@ -6984,7 +7095,7 @@ pub fn finish_join_as(
     let folder = crate::folder::hold(dir)?;
     let local = local_key(dir, key.as_ref())?;
     let mut c = Client::bare(dir, key, owner, cat);
-    c.folder = Some(folder);
+    c.holds(folder);
     c.held = true;
     c.local = Some(local);
     c.account = account;

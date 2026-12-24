@@ -50,6 +50,8 @@ pub struct Box_ {
     pub disk: Arc<DirStore>,
     pub space: Scoped,
     pub up: Arc<AtomicBool>,
+    // does what it is asked, and answers after the relay gave up on it
+    pub late: Arc<AtomicBool>,
     pub repair: Repairer,
     pub budget: Arc<RelayBudget>,
 }
@@ -69,7 +71,7 @@ pub struct World {
     pub owner: [u8; 32],
 }
 
-pub type Ends = HashMap<String, (Mutex<Arc<PieceServer>>, Arc<AtomicBool>)>;
+pub type Ends = HashMap<String, (Mutex<Arc<PieceServer>>, Arc<AtomicBool>, Arc<AtomicBool>)>;
 
 // the relay: a frame posted to a box answered by it, or 502 while it is off
 fn relay(ends: Arc<std::sync::OnceLock<Ends>>, power: Arc<Faults>) -> String {
@@ -99,9 +101,15 @@ fn relay(ends: Arc<std::sync::OnceLock<Ends>>, power: Arc<Faults>) -> String {
                     }
                     let mut body = vec![0; len];
                     r.read_exact(&mut body).unwrap();
-                    let answer = ends.get().and_then(|e| e.get(&to)).filter(|(_, up)| up.load(Ordering::SeqCst) && power.step().is_ok())
-                        .map(|(s, _)| s.lock().unwrap().clone()).map(|s| s.handle(&body)).filter(|_| power.step().is_ok());
-                    let (status, answer) = answer.map_or(("502 Bad Gateway", vec![]), |a| ("200 OK", a));
+                    let end = ends.get().and_then(|e| e.get(&to));
+                    let late = end.is_some_and(|(_, _, late)| late.load(Ordering::SeqCst));
+                    let answer = end.filter(|(_, up, _)| up.load(Ordering::SeqCst) && power.step().is_ok())
+                        .map(|(s, ..)| s.lock().unwrap().clone()).map(|s| s.handle(&body)).filter(|_| power.step().is_ok());
+                    let (status, answer) = match answer {
+                        Some(_) if late => ("504 Gateway Timeout", vec![]),
+                        Some(a) => ("200 OK", a),
+                        None => ("502 Bad Gateway", vec![]),
+                    };
                     // in one piece: in two, each frame waits 40 ms for an ACK
                     let mut whole = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\n\r\n", answer.len()).into_bytes();
                     whole.extend(answer);
@@ -142,7 +150,7 @@ pub fn laid(n: usize, stripes: u32, at_box: &dyn Fn(usize, usize) -> usize) -> W
     for (i, key) in box_keys.iter().enumerate() {
         let at = dir.path().join(format!("box{i}"));
         let disk = Arc::new(DirStore::create_local(&at).unwrap().with_faults(power.clone()));
-        let up = Arc::new(AtomicBool::new(true));
+        let (up, late) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
         let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
             "listen": "127.0.0.1:0", "data": at, "key_file": dir.path().join(format!("box{i}.key")),
             "owners": [hex(&keys.owner())], "name": format!("box{i}"), "relay": url,
@@ -159,8 +167,8 @@ pub fn laid(n: usize, stripes: u32, at_box: &dyn Fn(usize, usize) -> usize) -> W
             })
         };
         let (server, repair) = start();
-        served.insert(hex(&public[i]), (Mutex::new(Arc::new(server)), up.clone()));
-        boxes.push(Box_ { start, space: Scoped::new(disk.clone(), &keys.owner()), disk, up, repair, budget });
+        served.insert(hex(&public[i]), (Mutex::new(Arc::new(server)), up.clone(), late.clone()));
+        boxes.push(Box_ { start, space: Scoped::new(disk.clone(), &keys.owner()), disk, up, late, repair, budget });
     }
     assert!(ends.set(served).is_ok());
     let mut made = Vec::new();
