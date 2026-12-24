@@ -92,9 +92,7 @@ fn decode_all(bytes: &[u8]) {
     let _ = page_names(bytes, &keys(), |_| None);
     // a cell's key and its bytes, cut anywhere
     for at in [0, bytes.len() / 3, bytes.len() / 2, bytes.len()] {
-        let mut cells = Cells::default();
-        let _ = read_cell(&bytes[..at], &bytes[at..], &mut cells);
-        assert!(cells.map.len() <= 1);
+        let _ = read_cell(&bytes[..at], &bytes[at..]);
     }
     let read = entries(bytes);
     assert!(read.good <= bytes.len() && read.found.len() <= bytes.len());

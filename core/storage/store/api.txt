@@ -1093,6 +1093,7 @@ crate::lists: impl Root :: pub fn flush(&mut self, keys: Option<&Keys>, pages: &
 crate::lists: impl Root :: pub fn get(&self, keys: Option<&Keys>, key: &[u8], pages: &dyn Pages) -> Result<Option<Value>, Error>
 crate::lists: impl Root :: pub fn of(keys: Option<&Keys>, items: impl IntoIterator<Item = (Vec<u8>, Value)>, pages: &mut dyn Pages) -> Result<Root, Error>
 crate::lists: impl Root :: pub fn pages(&self, keys: Option<&Keys>, pages: &dyn Pages) -> Result<BTreeSet<Name>, Error>
+crate::lists: impl Root :: pub fn scan(&self, keys: Option<&Keys>, from: &[u8], pages: &dyn Pages, f: &mut dyn FnMut(&[u8], &Value) -> bool) -> Result<(), Error>
 crate::lists: impl std::error::Error for Error
 crate::lists: impl std::fmt::Display for Error
 crate::lists: impl<'a> Cursor<'a>
@@ -1101,8 +1102,11 @@ crate::lists: impl<'a> Read<'a>
 crate::lists: pub const ITEM_MOST: usize
 crate::lists: pub const KEY_MOST: usize
 crate::lists: pub const MOST: usize
+crate::lists: pub struct Page
 crate::lists: pub trait Pages
 crate::lists: pub trait Pages :: fn get(&self, name: &Name) -> io::Result<Option<Vec<u8>>>
+crate::lists: pub trait Pages :: fn keep(&self, _: &Name, _: Arc<Page>)
+crate::lists: pub trait Pages :: fn kept(&self, _: &Name) -> Option<Arc<Page>>
 crate::lists: pub trait Pages :: fn put(&mut self, name: &Name, bytes: &[u8]) -> io::Result<()>
 crate::lists: pub type Changes = BTreeMap<Vec<u8>, Option<Value>>
 crate::lists: pub type Name = [u8; 32]

@@ -107,6 +107,15 @@ fn the_same_items_are_the_same_pages() {
             let again = Root::decode(&root.encode()).unwrap();
             assert_eq!(again, root);
             assert_eq!(all(&again, k, &held), model, "seed {seed} step {step}");
+            let from = key(rnd.next(space));
+            let mut some = Vec::new();
+            again.scan(k, &from, &held, &mut |key, v| {
+                some.push((key.to_vec(), v.clone()));
+                some.len() < 25
+            })
+            .unwrap();
+            let want: Vec<_> = model.range(from..).take(25).map(|(k, v)| (k.clone(), v.clone())).collect();
+            assert_eq!(some, want, "seed {seed} step {step}");
             for _ in 0..20 {
                 let id = key(rnd.next(space));
                 assert_eq!(root.get(k, &id, &held).unwrap().as_ref(), model.get(&id), "seed {seed} step {step}");

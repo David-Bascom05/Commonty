@@ -187,8 +187,11 @@ level of the tree. So that a cell's key fits a page, a table's or a field's
 name is at most 64 bytes and a set member at most 256; a larger value is cut
 into pieces of 8 KiB.
 
-A device still holds the whole state in memory and builds the list from it;
-reading it from the pages as it is needed comes next.
+A device keeps the pages of the checkpoint it stands on and only its changes
+since: a cell is read from its pages when asked for, and the next checkpoint
+is those pages with the changes put in, the same list another device builds
+from scratch. The pages themselves are still in memory, not left on disk, and
+so is the read copy the app sees.
 
 1. A device writes a checkpoint.
 2. Each other open writer folds the same batches, compares, and puts its

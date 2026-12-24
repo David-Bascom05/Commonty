@@ -50,11 +50,9 @@ pub fn visible(mut view: View) -> View {
 }
 
 pub fn of(cells: &commonty_records::Cells) -> View {
-    visible(
-        cells
-            .map
-            .iter()
-            .map(|(k, v)| ((k.table.to_string(), k.record, k.field.to_string(), k.member.clone(), k.kind), v.iter().map(|v| (v.at, v.bytes.clone())).collect()))
-            .collect(),
-    )
+    let mut all = View::new();
+    cells.each(|k, v| {
+        all.insert((k.table.to_string(), k.record, k.field.to_string(), k.member.clone(), k.kind), v.iter().map(|v| (v.at, v.bytes.clone())).collect());
+    });
+    visible(all)
 }

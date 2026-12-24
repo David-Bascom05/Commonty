@@ -73,7 +73,9 @@ fn merging_ten_thousand_changes() {
         two.receive(*l, *n, b);
     }
     within("merging 10,000 changes", Duration::from_millis(25), start.elapsed());
-    assert_eq!(two.cells().map.len(), 10_000);
+    let mut n = 0;
+    two.cells().each(|_, _| n += 1);
+    assert_eq!(n, 10_000);
 }
 
 /// One small change sends about its own size: under 512 bytes

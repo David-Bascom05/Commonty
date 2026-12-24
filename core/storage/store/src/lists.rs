@@ -14,6 +14,8 @@ use chacha20poly1305::aead::AeadInPlace;
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305, XNonce};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::ops::Bound::{Excluded, Included, Unbounded};
+use std::sync::Arc;
 
 /// A page is cut at about this size,
 const AIM: usize = 16 << 10;
@@ -46,6 +48,19 @@ pub struct Keys {
 pub trait Pages {
     fn get(&self, name: &Name) -> io::Result<Option<Vec<u8>>>;
     fn put(&mut self, name: &Name, bytes: &[u8]) -> io::Result<()>;
+    /// A page read before, if this keeps any: opening and parsing one costs
+    /// more than finding it
+    fn kept(&self, _: &Name) -> Option<Arc<Page>> {
+        None
+    }
+    fn keep(&self, _: &Name, _: Arc<Page>) {}
+}
+
+/// A page, opened and parsed
+pub struct Page {
+    level: u8,
+    opens: Option<[u8; 32]>,
+    items: Level,
 }
 
 #[derive(Debug)]
@@ -207,9 +222,20 @@ fn under(keys: Option<&Keys>, level: u8, items: &Level) -> Result<u64, Error> {
 }
 
 /// The page a line names, checked against the line on the way down
-fn read_page(keys: Option<&Keys>, level: u8, after: &[u8], through: &[u8], value: &Value, pages: &dyn Pages) -> Result<Level, Error> {
+fn read_page(keys: Option<&Keys>, level: u8, after: &[u8], through: &[u8], value: &Value, pages: &dyn Pages) -> Result<Arc<Page>, Error> {
     let line = Line::of(value, keys.is_some())?;
     let missing = || Error::Missing { after: after.to_vec(), through: through.to_vec() };
+    // what one line said of it holds for this one too, or it is read again
+    let fits = |p: &Page| {
+        p.level == level
+            && p.opens == line.opens
+            && p.items.first_key_value().is_some_and(|(k, _)| k.as_slice() > after)
+            && p.items.last_key_value().is_some_and(|(k, _)| k == through)
+            && under(keys, level, &p.items).is_ok_and(|n| n == line.count)
+    };
+    if let Some(page) = pages.kept(&line.name).filter(|p| fits(p)) {
+        return Ok(page);
+    }
     let mut bytes = pages.get(&line.name)?.ok_or_else(missing)?;
     // a box that gives a wrong page has not given the page
     if bytes.len() > MOST + TAG || blake3::hash(&bytes).as_bytes() != &line.name {
@@ -237,7 +263,9 @@ fn read_page(keys: Option<&Keys>, level: u8, after: &[u8], through: &[u8], value
     if items.last_key_value().is_none_or(|(k, _)| k != through) || under(keys, level, &items)? != line.count {
         return Err(Error::Bad("a page unlike its line"));
     }
-    Ok(items)
+    let page = Arc::new(Page { level, opens: line.opens, items });
+    pages.keep(&line.name, page.clone());
+    Ok(page)
 }
 
 /// Gathers items into pages. Where one ends depends only on the items since the
@@ -319,7 +347,7 @@ impl<'a> Cursor<'a> {
             level -= 1;
             before = cursor.after();
             let (through, value) = cursor.line().ok_or(Error::Bad("an empty level"))?;
-            items = read_page(keys, level, &before, through, value, pages)?;
+            items = read_page(keys, level, &before, through, value, pages)?.items.clone();
         }
     }
 
@@ -347,7 +375,7 @@ impl<'a> Cursor<'a> {
         for level in (to + 1..=to + popped).rev() {
             let before = self.after();
             let (through, value) = self.line().ok_or(Error::Bad("an empty level"))?;
-            let items = read_page(self.keys, level, &before, through, value, pages)?;
+            let items = read_page(self.keys, level, &before, through, value, pages)?.items.clone();
             let at = items.first_key_value().map(|(k, _)| k.clone()).ok_or(Error::Bad("an empty page"))?;
             self.frames.push((items, before, at));
         }
@@ -367,7 +395,7 @@ fn recut(root: &Root, keys: Option<&Keys>, level: u8, changes: &Changes, pages: 
         loop {
             let after = cursor.after();
             let (through, value) = cursor.line().map(|(k, v)| (k.clone(), v.clone())).ok_or(Error::Bad("an empty level"))?;
-            let items = read_page(keys, level, &after, &through, &value, pages)?;
+            let items = read_page(keys, level, &after, &through, &value, pages)?.items.clone();
             diff.dropped.insert(Line::of(&value, keys.is_some())?.name);
             up.insert(through.clone(), None);
             let last = cursor.is_last();
@@ -507,7 +535,7 @@ impl Root {
         next.grow(keys, pages, &mut diff)?;
         while next.height > 0 && next.top.len() == 1 {
             let Some((through, value)) = next.top.first_key_value() else { break };
-            let items = read_page(keys, next.height - 1, &[], through, value, pages)?;
+            let items = read_page(keys, next.height - 1, &[], through, value, pages)?.items.clone();
             if level_size(&items) > TOP {
                 break;
             }
@@ -539,7 +567,7 @@ impl Root {
             let Some((through, value)) = items.range(key.to_vec()..).next() else { return Ok(None) };
             let below = items.range(..through.clone()).next_back().map_or_else(|| after.clone(), |(k, _)| k.clone());
             level -= 1;
-            items = read_page(keys, level, &below, through, value, pages)?;
+            items = read_page(keys, level, &below, through, value, pages)?.items.clone();
             after = below;
         }
         Ok(items.get(key).cloned())
@@ -553,7 +581,7 @@ impl Root {
                 names.insert(Line::of(value, keys.is_some())?.name);
                 if level > 1 {
                     let below = read_page(keys, level - 1, &before, key, value, pages)?;
-                    under(keys, pages, level - 1, &before, &below, names)?;
+                    under(keys, pages, level - 1, &before, &below.items, names)?;
                 }
                 before.clone_from(key);
             }
@@ -568,40 +596,55 @@ impl Root {
 
     /// Every item in order, a page at a time
     pub fn each(&self, keys: Option<&Keys>, pages: &dyn Pages, f: &mut dyn FnMut(&[u8], &Value)) -> Result<(), Error> {
+        self.scan(keys, &[], pages, &mut |k, v| {
+            f(k, v);
+            true
+        })
+    }
+
+    /// The items from `from` on, in order, until `f` says to stop
+    pub fn scan(&self, keys: Option<&Keys>, from: &[u8], pages: &dyn Pages, f: &mut dyn FnMut(&[u8], &Value) -> bool) -> Result<(), Error> {
         struct Walk<'a> {
             keys: Option<&'a Keys>,
             pages: &'a dyn Pages,
-            recent: std::iter::Peekable<std::collections::btree_map::Iter<'a, Vec<u8>, Option<Value>>>,
+            from: &'a [u8],
+            recent: std::iter::Peekable<std::collections::btree_map::Range<'a, Vec<u8>, Option<Value>>>,
         }
         impl Walk<'_> {
-            fn level(&mut self, level: u8, after: &[u8], items: &Level, f: &mut dyn FnMut(&[u8], &Value)) -> Result<(), Error> {
-                let mut before = after.to_vec();
-                for (key, value) in items {
+            /// false once told to stop
+            fn level(&mut self, level: u8, after: &[u8], items: &Level, f: &mut dyn FnMut(&[u8], &Value) -> bool) -> Result<bool, Error> {
+                // what ends before `from` is not looked at, nor its page read
+                let mut before = items.range::<[u8], _>((Unbounded, Excluded(self.from))).next_back().map_or_else(|| after.to_vec(), |(k, _)| k.clone());
+                for (key, value) in items.range::<[u8], _>((Included(self.from), Unbounded)) {
                     if level > 0 {
                         let below = read_page(self.keys, level - 1, &before, key, value, self.pages)?;
-                        self.level(level - 1, &before, &below, f)?;
+                        if !self.level(level - 1, &before, &below.items, f)? {
+                            return Ok(false);
+                        }
                     } else {
                         let mut replaced = false;
                         while let Some((k, v)) = self.recent.next_if(|(k, _)| *k <= key) {
                             replaced |= k == key;
-                            if let Some(v) = v {
-                                f(k, v);
+                            if v.as_ref().is_some_and(|v| !f(k, v)) {
+                                return Ok(false);
                             }
                         }
-                        if !replaced {
-                            f(key, value);
+                        if !replaced && !f(key, value) {
+                            return Ok(false);
                         }
                     }
                     before.clone_from(key);
                 }
-                Ok(())
+                Ok(true)
             }
         }
-        let mut walk = Walk { keys, pages, recent: self.recent.iter().peekable() };
-        walk.level(self.height, &[], &self.top, f)?;
-        for (k, v) in walk.recent {
-            if let Some(v) = v {
-                f(k, v);
+        let recent = self.recent.range::<[u8], _>((Included(from), Unbounded)).peekable();
+        let mut walk = Walk { keys, pages, from, recent };
+        if walk.level(self.height, &[], &self.top, f)? {
+            for (k, v) in walk.recent {
+                if v.as_ref().is_some_and(|v| !f(k, v)) {
+                    break;
+                }
             }
         }
         Ok(())

@@ -164,8 +164,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             return false;
         }
         let held = &self.base.checkpoint.pages;
-        let Some((_, pages)) = checkpoint::gather(&checkpoint.root, &self.seal.list_keys(), |name| held.get(name).cloned().or_else(|| page(name))) else { return false };
-        checkpoint.pages = pages;
+        let Some(pages) = checkpoint::gather(&checkpoint.root, &self.seal.list_keys(), |name| held.get(name).map(|p| p.to_vec()).or_else(|| page(name))) else { return false };
+        checkpoint.pages = pages.into();
         if checkpoint.id() != id {
             return false;
         }
@@ -179,7 +179,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     pub fn pages_under(&self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<std::collections::BTreeSet<Hash>> {
         let checkpoint = Checkpoint::decode_manifest(read_acks(head)?.1)?;
         let held = &self.base.checkpoint.pages;
-        checkpoint::page_names(&checkpoint.root, &self.seal.list_keys(), |name| held.get(name).cloned().or_else(|| page(name)))
+        checkpoint::page_names(&checkpoint.root, &self.seal.list_keys(), |name| held.get(name).map(|p| p.to_vec()).or_else(|| page(name)))
     }
 
     fn adopt(&mut self, base: Base) {
@@ -210,7 +210,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let folded = || {
             let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
             let cp = &self.base.checkpoint;
-            checkpoint::cell(&cp.root, &self.seal.list_keys(), &cp.pages, &key)?.pop().map(|v| v.bytes)
+            cp.cells_checked(&self.seal.list_keys()).get(&key)?.last().map(|v| v.bytes.clone())
         };
         held.or_else(folded).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
     }
@@ -479,7 +479,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     fn base_fold(&self) -> Fold {
         // checked when it was taken
-        Fold { cells: self.base.checkpoint.cells(&self.seal.list_keys()).unwrap_or_default(), applied: self.base.checkpoint.frontier.clone(), ..Fold::default() }
+        Fold { cells: self.base.checkpoint.cells_checked(&self.seal.list_keys()), applied: self.base.checkpoint.frontier.clone(), ..Fold::default() }
     }
 
     fn refold(&mut self) {
@@ -558,11 +558,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         for op in ops.iter_mut() {
             op.time = time;
-            op.creates = self.fold.cells.record(&op.table, &op.record).next().is_none();
+            op.creates = self.fold.cells.record(&op.table, &op.record).is_empty();
             if op.kind.replaces() {
                 // what this writer sees: the cell now
                 let key = self.fold.cells.key(op);
-                op.replaces = self.fold.cells.map.get(&key).map_or_else(Vec::new, |v| v.iter().map(|v| v.at).collect());
+                op.replaces = self.fold.cells.get(&key).map_or_else(Vec::new, |v| v.iter().map(|v| v.at).collect());
             }
         }
         let mut seen: Vec<(LogId, u64)> = self.fold.applied.iter().filter(|(l, _)| **l != self.log).map(|(l, h)| (*l, h.count)).collect();
@@ -755,7 +755,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
             // past there a copy of this device may have written
-            let seen = |v: &Vec<crate::state::Value>| v.iter().all(|v| v.at.n < h.batch.saw(&v.at.log) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.batch.num == v.num))))));
+            let seen = |v: &[crate::state::Value]| v.iter().all(|v| v.at.n < h.batch.saw(&v.at.log) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.batch.num == v.num))))));
             for op in self.ops(&self.log, n, h).iter() {
                 let mut op = op.clone();
                 if op.kind == Kind::Counter {
@@ -763,9 +763,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     op.value = Some(total.saturating_sub(self.own_total(&op, from)).to_le_bytes().to_vec());
                 }
                 let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
-                let exists = now.record(&op.table, &op.record).next().is_some() || created.contains(&(op.table.clone(), op.record));
-                let deleted_unseen = now.record(&op.table, &op.record).any(|(k, v)| &*k.field == DELETED && !seen(v));
-                if exists && !deleted_unseen && now.map.get(&key).is_none_or(seen) {
+                let record = now.record(&op.table, &op.record);
+                let exists = !record.is_empty() || created.contains(&(op.table.clone(), op.record));
+                let deleted_unseen = record.iter().any(|(k, v)| &*k.field == DELETED && !seen(v));
+                if exists && !deleted_unseen && now.get(&key).is_none_or(|v| seen(&v)) {
                     safe.push(op);
                 } else {
                     unsure.push(op);

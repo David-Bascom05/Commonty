@@ -186,8 +186,9 @@ impl Edit<'_> {
             .find(|o| o.record == id && o.field == counter.0)
             .and_then(|o| o.value.clone())
             .or_else(|| {
-                let own = self.cells.record(self.table, &id).find(|(k, _)| &*k.field == counter.0 && k.member == self.log);
-                own.and_then(|(k, _)| self.cells.shown(k)).map(|v| v.bytes.clone())
+                let cells = self.cells.record(self.table, &id);
+                let (_, values) = cells.iter().find(|(k, _)| &*k.field == counter.0 && k.member == self.log)?;
+                values.last().map(|v| v.bytes.clone())
             });
         let total = held.and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes).saturating_add(more);
         let log = self.log;
@@ -329,7 +330,8 @@ impl Db {
 
     fn needed(cells: &Cells, table: &Table) -> u64 {
         let id = Self::table_id(table);
-        let mut versions = cells.record(TABLES, &id).flat_map(|(_, v)| v.iter());
+        let of_it = cells.record(TABLES, &id);
+        let mut versions = of_it.iter().flat_map(|(_, v)| v.iter());
         versions.try_fold(0, |most, v| Some(most.max(u64::from_le_bytes(v.bytes.as_slice().try_into().ok()?)))).unwrap_or(u64::MAX)
     }
 
@@ -450,6 +452,7 @@ impl Db {
             .replica
             .cells()
             .record(table.name, &id)
+            .iter()
             .filter(|(k, _)| &*k.field == field.0)
             .flat_map(|(_, v)| v.iter().map(|v| String::from_utf8_lossy(&v.bytes).into_owned()))
             .collect()

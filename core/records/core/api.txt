@@ -85,8 +85,9 @@ crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Ch
 crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub after: Option<Hash>
 crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub floor: BTreeMap<LogId, u64>
 crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub frontier: Frontier
-crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub pages: Pages
+crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub pages: Arc<Pages>
 crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub root: Vec<u8>
+crate::checkpoint: impl Base
 crate::checkpoint: impl Checkpoint
 crate::checkpoint: impl Checkpoint :: pub fn cells(&self, keys: &lists::Keys) -> Option<Cells>
 crate::checkpoint: impl Checkpoint :: pub fn decode(bytes: &[u8]) -> Option<Checkpoint>
@@ -94,15 +95,15 @@ crate::checkpoint: impl Checkpoint :: pub fn decode_manifest(manifest: &[u8]) ->
 crate::checkpoint: impl Checkpoint :: pub fn encode(&self) -> Vec<u8>
 crate::checkpoint: impl Checkpoint :: pub fn id(&self) -> Hash
 crate::checkpoint: impl Checkpoint :: pub fn manifest(&self) -> Vec<u8>
+crate::checkpoint: impl lists::Pages for Base
 crate::checkpoint: impl lists::Pages for Held<'_>
-crate::checkpoint: pub fn cell(root: &[u8], keys: &lists::Keys, pages: &Pages, key: &Key) -> Option<Vec<Value>>
 crate::checkpoint: pub fn count(f: &Frontier, log: &LogId) -> u64
-crate::checkpoint: pub fn gather(root: &[u8], keys: &lists::Keys, mut fetch: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<(Cells, Pages)>
+crate::checkpoint: pub fn gather(root: &[u8], keys: &lists::Keys, mut fetch: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<Pages>
 crate::checkpoint: pub fn page_names(root: &[u8], keys: &lists::Keys, mut fetch: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<BTreeSet<Hash>>
-crate::checkpoint: pub fn read_cell(key: &[u8], bytes: &[u8], cells: &mut Cells) -> bool
-crate::checkpoint: pub fn tree(cells: &Cells, keys: &lists::Keys) -> Option<(Vec<u8>, Pages)>
+crate::checkpoint: pub fn read_cell(key: &[u8], bytes: &[u8]) -> bool
+crate::checkpoint: pub fn tree(cells: &Cells, keys: &lists::Keys) -> Option<(Vec<u8>, Arc<Pages>)>
 crate::checkpoint: pub type Frontier = BTreeMap<LogId, Head>
-crate::checkpoint: pub type Pages = BTreeMap<Hash, Vec<u8>>
+crate::checkpoint: pub type Pages = BTreeMap<Hash, Arc<[u8]>>
 crate::codec: #[derive(Default)] pub struct Writer(pub Vec<u8>)
 crate::codec: impl Writer
 crate::codec: impl Writer :: pub fn bytes(&mut self, v: &[u8])
@@ -182,8 +183,6 @@ crate::replica: pub struct Cleaned :: pub unopened: Vec<(LogId, u64, Vec<u8>)>
 crate::replica: pub struct Replica<D: Disk, S: Seal>
 crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub disk: D
 crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub log: LogId
-crate::state: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Cells
-crate::state: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Cells :: pub map: BTreeMap<Key, Vec<Value>>
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub at: OpRef
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub bytes: Vec<u8>
@@ -195,18 +194,25 @@ crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key :: pub member: Vec<u8>
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key :: pub record: RecordId
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key :: pub table: Arc<str>
+crate::state: #[derive(Clone, Default)] pub struct Cells
 crate::state: impl Cells
 crate::state: impl Cells :: pub fn apply(&mut self, op: &Op, num: u64, at: OpRef)
-crate::state: impl Cells :: pub fn deleted_under(&self, under: impl Fn(&OpRef) -> bool) -> std::collections::BTreeSet<(Arc<str>, RecordId)>
+crate::state: impl Cells :: pub fn deleted_under(&self, under: impl Fn(&OpRef) -> bool) -> BTreeSet<(Arc<str>, RecordId)>
+crate::state: impl Cells :: pub fn each(&self, mut f: impl FnMut(&Key, &[Value]))
 crate::state: impl Cells :: pub fn forget(&mut self, under: impl Fn(&OpRef) -> bool) -> bool
+crate::state: impl Cells :: pub fn get(&self, key: &Key) -> Option<Cow<'_, [Value]>>
 crate::state: impl Cells :: pub fn is_deleted(&self, table: &str, record: &RecordId) -> bool
 crate::state: impl Cells :: pub fn key(&mut self, op: &Op) -> Key
 crate::state: impl Cells :: pub fn name(&mut self, name: &str) -> Arc<str>
-crate::state: impl Cells :: pub fn record<'a>(&'a self, table: &str, record: &RecordId) -> impl Iterator<Item = (&'a Key, &'a Vec<Value>)> + 'a
-crate::state: impl Cells :: pub fn shown(&self, key: &Key) -> Option<&Value>
+crate::state: impl Cells :: pub fn record(&self, table: &str, record: &RecordId) -> Vec<(Key, Cow<'_, [Value]>)>
+crate::state: impl Eq for Cells
+crate::state: impl PartialEq for Cells
 crate::state: impl Value
 crate::state: impl Value :: pub fn stamp(&self) -> (u64, LogId, u64, u32)
+crate::state: impl std::fmt::Debug for Cells
 crate::state: pub const DELETED: &str
+crate::state: pub fn marks_deleted<'a>(cells: impl IntoIterator<Item = (&'a Key, &'a[Value])>) -> bool
+crate::state: pub fn shown(kind: Kind, values: &[Value]) -> Option<&Value>
 crate::view: #[derive(Clone, Debug, Default)] pub struct Declared
 crate::view: #[derive(Clone, Debug, Default)] pub struct Declared :: pub by_value: Vec<(String, String)>
 crate::view: #[derive(Clone, Debug, Default)] pub struct Declared :: pub words: Vec<(String, String)>

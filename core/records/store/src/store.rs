@@ -709,7 +709,7 @@ impl Store {
         }
         // the pages first, and again if a box lost or dropped one
         let there: BTreeSet<String> = names(b, &self.keys.page_dir())?.into_iter().collect();
-        for (hash, page) in &cp.pages {
+        for (hash, page) in cp.pages.iter() {
             let name = self.keys.page_name(hash);
             if !there.contains(&name) {
                 let sealed = self.keys.seal_as(&name, page).ok_or(Error::Keys)?;
