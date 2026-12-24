@@ -1126,5 +1126,3 @@ export function shortDate(d) {
   const thisYear = new Date().getUTCFullYear();
   return `${day} ${MONTHS[m - 1]}${y !== thisYear ? ` ${y}` : ""}`;
 }
-
-
