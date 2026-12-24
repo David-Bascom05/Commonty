@@ -6,6 +6,8 @@
 import { el } from "./kit/dom.js";
 import { adopt, rules } from "./kit/style.js";
 import { contextMenu, menuButton } from "./kit/menu.js";
+import { details, failure, forget, keep, places, recent } from "./kit/failure.js";
+import "./kit/notice.js";
 import { popover } from "./kit/popover.js";
 import { confirmPopup, popup } from "./kit/popup.js";
 import { toast } from "./kit/toast.js";
@@ -94,7 +96,7 @@ const tests = {
     const got = heard(b, "change"); $("c-colour").value = "#B3401F"; $("c-colour").tell("change"); is(got.join(), "change,#B3401F", "told"); is(b.value, "#B3401F", "kept"); is(b.button.ariaLabel, "Text: #B3401F", "said"); b.button.click(); ok(!$("c-colour"), "gone");
   },
   "a field says what is wrong and keeps what is typed; a check fires once"(home) {
-    const f = el("c-field", { label: "Name", lines: 2, value: "a" }); home.append(f); is(f.input.localName, "textarea", "lines"); f.value = "b"; f.error = "No"; is(f.value, "b", "kept"); is(f.input.ariaInvalid, "true", "wrong"); is($(".wrong", f).textContent, "No", "said"); f.error = null; ok($(".wrong", f).hidden, "right again");
+    const f = el("c-field", { label: "Name", lines: 2, value: "a" }); home.append(f); is(f.input.localName, "textarea", "lines"); f.value = "b"; f.error = "No"; is(f.value, "b", "kept"); is(f.input.ariaInvalid, "true", "wrong"); ok($(".wrong", f).textContent.startsWith("No"), "said"); f.error = null; ok($(".wrong", f).hidden, "right again");
     const c = el("c-check", { label: "Hidden", some: true }); home.append(c); const got = heard(c, "change"), out = heard(home, "change"); ok(c.input.indeterminate, "some"); c.input.click(); is(got.join(), "change,true", "told"); is(out.length, 0, "once"); is(c.checked, true, "on");
     const [m, s] = ["m", "s"].map((value) => el("c-check", { label: value, group: "g", value, checked: value === "m" })); home.append(m, s); s.input.click(); is(`${m.checked} ${s.checked}`, "false true", "one of them");
   },
@@ -140,6 +142,25 @@ const tests = {
   "a toast: undo, three at most, said"() {
     let undone = 0; for (const x of "abcd") toast(x, { undo: () => undone++ }); is(all(".c-toast").length, 3, "three"); is($(".c-toasts").getAttribute("aria-live"), "polite", "said"); all(".c-toast button")[0].click(); is(undone, 1, "undone"); is(all(".c-toast").length, 2, "and gone"); $(".c-toasts").remove();
   },
+  async "an error can be copied wherever it shows, and only its plain words are"(home) {
+    const SECRET = "marked-secret";
+    const e = failure({ text: `Could not open ${SECRET}.pdf`, plain: "Could not open a file", code: "away", where: "a.rs:1", causes: ["no answer"], id: "abc123", log: ["l1"] }, { action: { name: "files", fields: ["do", "name"] } });
+    const got = []; Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { got.push(t); } } });
+    const thrown = new Error(`bad ${SECRET}`), field = el("c-field", { label: "N", error: e });
+    home.append(el("c-notice", { failure: e }), field, el("c-empty", { failure: e }), el("c-notice", { failure: thrown }), el("c-notice", { failure: `no ${SECRET}` }));
+    toast(e, { tone: "error" }); toast(thrown, { tone: "error" }); toast(`no ${SECRET}`, { tone: "error" });
+    for (let i = 0; i < 50 && all(".c-copy").length < 8; i++) await frame();
+    const buttons = all(".c-copy"); is(buttons.length, 8, "each has its button");
+    for (const b of buttons) { is(b.ariaLabel, "Copy details", "named"); b.click(); }
+    await frame(); is(got.length, 8, "each copied"); for (const t of got) ok(!t.includes(SECRET), `private: ${t}`);
+    ok(["Could not open a file", "Id: abc123", "Code: away", "Raised at: a.rs:1", "no answer", "Action: files (do, name)", "l1"].every((x) => got[0].includes(x)), got[0]);
+    is(buttons[0].dataset.tip, "Copied", "said so"); ok(buttons[0].classList.contains("done"), "a tick");
+    ok(places(thrown.stack).some((p) => /gallery-test\.js:\d+:\d+$/u.test(p)), `its place: ${places(thrown.stack)}`); $(".c-toasts").remove();
+  },
+  "the last 20 errors, the same one once, none after the lock"() {
+    forget(); for (let i = 0; i < 25; i++) keep(failure(`e${i}`)); is(recent().length, 20, "twenty"); is(recent()[0].text, "e24", "the newest first"); keep(failure("e10")); is(recent().length, 20, "still"); is(recent()[0].times, 2, "again"); forget(); is(recent().length, 0, "none");
+  },
+  "an error's toast stays, and the same one again is one"() { toast("x", { tone: "error" }); toast("x", { tone: "error" }); is(all(".c-toast").length, 1, "one"); $(".c-toasts").remove(); forget(); },
   "progress tells its value, and that it does not know"(home) { const p = el("c-progress", { label: "Up", value: 0.4 }); home.append(p); is(p.bar.ariaValueNow, "40", "40"); p.value = null; is(p.bar.getAttribute("aria-valuenow"), null, "not known"); },
   "a part's styles are taken in once, and without adoptedStyleSheets too"(home) {
     const n = document.adoptedStyleSheets.length; for (let i = 0; i < 50; i++) home.append(el("c-search"), el("c-slider")); is(document.adoptedStyleSheets.length, n, "no sheet an element"); is(all("style").length, 0, "no style element");

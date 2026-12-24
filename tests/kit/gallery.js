@@ -22,6 +22,8 @@ import "./kit/table.js";
 import "./kit/check.js";
 import { contextMenu, menu, menuButton } from "./kit/menu.js";
 import { popover } from "./kit/popover.js";
+import { copyDetails, details, failure, failures, forget, keep, tells } from "./kit/failure.js";
+import "./kit/notice.js";
 import { toast } from "./kit/toast.js";
 import { confirmPopup, popup } from "./kit/popup.js";
 
@@ -167,6 +169,25 @@ const parts = {
     one("stopped", el("c-progress", { label: "Uploading", value: 0.6, text: "Stopped", tone: "warn" }), "kg-w260"), one("bare", el("c-progress", { label: "Playing", value: 0.7, bare: true }), "kg-w260")), dark(one("dark", el("c-progress", { label: "Uploading", value: 0.42 }), "kg-w260"))],
 
   avatar: () => ["c-avatar", row(...[24, 32, 40, 64].map((size) => one(String(size), el("c-avatar", { name: "Ada", size }))), ...["navy", "amber", "teal", "plum"].map((colour) => one(colour, el("c-avatar", { name: "Family", colour, square: true, size: 40 }))), one("a picture", el("c-avatar", { name: "Ada", size: 40, src: picture(20) })))],
+
+  failure: () => {
+    tells(() => ({ version: "0.14.0", commit: "7970045", system: "Linux x86_64", screen: "computers" }));
+    const f = (p = {}) => failure({ text: "Could not start Ada's laptop: its box did not answer", plain: "Could not start a computer: its box did not answer", code: "box_away", id: "k3f9a2", where: "core/compute/box/src/start.rs:212",
+      causes: ["no answer in 15 s (core/transport/src/dial.rs:88)", "the relay closed the connection (core/transport/src/relay.rs:140)"], log: ["22:07:41 compute: start asked k3f9a2", "22:07:56 compute: no answer k3f9a2"], stack: ["change screens/computers/computers.js:102:17"], ...p },
+    { action: { name: "computers", fields: ["do", "id"] }, at: new Date("2026-12-24T22:07:56Z"), stack: ["change screens/computers/computers.js:102:17"] });
+    const done = copyDetails(f());
+    done.classList.add("done"); done.firstChild.replaceWith(icon("check"));
+    forget();
+    for (const text of ["Could not save the picture", "Could not reach the box", "Could not start Ada's laptop: its box did not answer"]) keep(f({ text, id: { "Could not reach the box": "p07xq1", "Could not save the picture": "w8c2td" }[text] ?? "k3f9a2" }));
+    keep(f());
+    const text = el("pre", { className: "mono", text: details(f()) });
+    text.style.cssText = "margin:0;padding:12px 14px;border-radius:8px;background:var(--panel);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere";
+    return ["What went wrong: one way everywhere", row(one("a notice", el("c-notice", { failure: f() }), "kg-w420"), one("a field", el("c-field", { label: "Name", value: "build", error: "That name is taken" }), "kg-w260"),
+      one("the button", copyDetails(f())), one("hover", forced(copyDetails(f()), "is-hover", null)), one("focus", forced(copyDetails(f()), "is-focus", null)), one("copied", done)),
+    row(one("a page that failed", el("c-empty", { failure: f(), action: el("c-button", { label: "Try again", variant: "secondary", size: "small" }) }), "kg-w420"),
+      one("the last 20, from the person menu", el("section", { className: "c-popup" }, el("header", { className: "c-popup-head" }, el("h2", { text: "Recent errors" }), el("button", { type: "button", className: "c-popup-x", ariaLabel: "Close" }, icon("x", 16))), el("div", { className: "c-popup-body" }, failures())), "kg-w420")),
+    row(one("what is copied", text, "kg-full")), dark(el("c-empty", { failure: f() }))];
+  },
 
   toast: () => {
     const b = (label, f) => el("c-button", { label, variant: "secondary", size: "small", onclick: f });

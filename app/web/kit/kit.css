@@ -153,6 +153,9 @@ c-field input, c-field textarea {
 c-field textarea { height: auto; min-height: 46px; padding: 11px 14px; line-height: 1.45; resize: vertical; }
 c-field :disabled { opacity: .5; }
 c-field [aria-invalid="true"] { border-color: var(--danger-ink); }
+c-notice > span:not(.icon) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+c-notice .c-copy { margin: -4px -6px -4px 0; }
+c-field .wrong .c-copy { margin: -6px 0 -6px 2px; vertical-align: middle; }
 c-field .wrong { font-size: var(--t-sm); color: var(--danger-ink); }
 c-field input:focus, c-field textarea:focus { border-color: var(--amber); outline: 1px solid var(--amber); outline-offset: 0; }
 c-field.mono-input input, c-field.mono-input textarea { font-family: var(--mono); font-weight: 500; letter-spacing: .04em; }

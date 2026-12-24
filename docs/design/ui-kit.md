@@ -54,6 +54,7 @@ however often it is drawn.
 | Letter in a circle | 5, `avatar` in `app.css` | new: `c-avatar` |
 | Tooltip | the browser's `title` | new: `data-tip` (`tip.js`) |
 | Toast | `app.js`'s, no undo | new: `toast` |
+| What went wrong | words in a toast, a notice or a page, each its own | new: `failure` (`failure.js`), with Copy details |
 | Row of tools | Photos, Pages | new: `c-toolbar` |
 
 ## Tokens
@@ -76,3 +77,18 @@ what they are for: `--head`, `--accent`, `--danger-ink`, `--focus`. Inside
   starts, a scroll once a frame.
 - A part is added to the gallery and to `gallery-test.js` with the change
   that adds it.
+
+## What went wrong
+
+A failure is `{text, plain, code, where, causes, id, log, stack}`, and a
+string or an `Error` still works. A toast, a notice, a field and a page that
+failed each take one and show the same button, Copy details. The last 20 are
+kept in memory for `failures()`; `forget()` empties them.
+
+`text` is what is shown and may hold a name. `plain` says the same without
+one, and is the only message that is copied; without it the copy says that the
+message was left out. Of an action the copy has the names of its fields, never
+what was in them.
+
+Not done yet: the app's own `fail` and `toast`, the engine's errors and log,
+and the list of errors swallowed today.

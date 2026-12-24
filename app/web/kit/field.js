@@ -2,7 +2,8 @@ import { Kit, el, prop } from "./dom.js";
 
 // a labelled text field; `value` reads and writes its input, so take() can
 // empty a secret one as it reads it. `lines`: that many lines to write in;
-// `error`: what is wrong with it, said under it; `disabled`
+// `error`: what is wrong with it (words, or a failure), under it with Copy
+// details; `disabled`
 class Field extends Kit {
   build() {
     this.classList.toggle("mono-input", Boolean(this.opt("mono", false)));
@@ -26,7 +27,9 @@ class Field extends Kit {
     if (!this.input) return;
     this.input.disabled = Boolean(this._disabled);
     this.input.ariaInvalid = this._error ? "true" : null;
-    this.wrong.textContent = this._error ?? "";
+    const wrong = this._error;
+    this.wrong.textContent = wrong ? wrong.text ?? String(wrong) : "";
+    if (wrong) import("./failure.js").then((m) => { if (this._error === wrong && !this.wrong.querySelector("button")) this.wrong.append(m.copyDetails(m.failure(wrong))); });
     this.wrong.hidden = !this._error;
   }
   get error() { return this._error ?? null; }
