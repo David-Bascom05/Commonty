@@ -51,6 +51,9 @@ import ./installed.nix {
         signatureRetries = [ 1 ];
       };
       commonty.unlock.giveUp = 25;
+      # restarted at once after a panic: nobody reads this screen for the box's
+      # own 30 s (os/base/system/watchdog.nix). The last one counts
+      boot.kernelParams = pkgs.lib.mkAfter [ "panic=1" ];
     }
     # a runaway, started only by tests/memory: it takes memory until it is
     # killed, as the box's own services are restarted and shed, sooner
