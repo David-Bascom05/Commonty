@@ -18,7 +18,9 @@ const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gat
   home: "app", mail: "app", files: "app", settings: "app", closedAccount: "app" };
 
 const settleCode = cut("function settle() {", "function settle() {");
-const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", `${settleCode}; settle(); return current;`);
+// the page is told of a lock (Pages hands over what it holds): a window that takes the event
+const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "window", `${settleCode}; settle(); return current;`);
+const page = { dispatchEvent: () => true };
 
 test("no state leaves what the app holds on a locked screen", () => {
   const flags = ["needsLock", "setUp", "unlocked", "joining", "holding", "canScan", "closed"];
@@ -35,7 +37,7 @@ test("no state leaves what the app holds on a locked screen", () => {
           now = { name: to, screen: { frame: FRAMES[to] }, params };
         };
         const session = (app) => ({ forgetSession: () => forgot.push(app) });
-        settle(status, name ? current : undefined, go, session("photos"), session("movies"));
+        settle(status, name ? current : undefined, go, session("photos"), session("movies"), page);
         const what = `${JSON.stringify(has)} on ${name}${again ? " again" : ""}: ${now?.name}`;
         if (has.needsLock) assert.equal(now.name, "screenLock", what);
         else if (!has.setUp) assert.equal(now.screen.frame, "gate", what);
