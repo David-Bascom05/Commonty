@@ -173,12 +173,13 @@ mod tests {
                     }
                 }
                 r.read_exact(&mut vec![0; length]).unwrap();
-                r.get_mut().write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").unwrap();
+                r.get_mut().write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok").unwrap();
             }
             seen
         });
         for m in ["GET", "DELETE", "PUT", "POST"] {
-            assert_eq!(http.call(m, "/v1/x", b"x").unwrap().status, 200, "{m}");
+            let a = http.call(m, "/v1/x", b"x").unwrap();
+            assert_eq!((a.status, a.body.as_slice()), (200, &b"ok"[..]), "{m}");
         }
         assert_eq!(server.join().unwrap(), ["GET", "DELETE", "PUT", "POST"]);
     }
