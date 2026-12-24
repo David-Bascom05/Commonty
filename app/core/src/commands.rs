@@ -13,6 +13,7 @@ pub const COMMANDS: &[&str] = &[
     "open_thing",
     "unlock",
     "lock",
+    "leave",
     "activity",
     "sign_in",
     "manage",
@@ -60,6 +61,8 @@ pub const WHILE_LOCKED: &[&str] = &[
     "sign_in",
     "scan_code",
     "opened_code",
+    // whether the window holds unsaved text, and closing or quitting
+    "leave",
 ];
 
 /// Where a signed-in device's QR code leads: the code is after the `#`, which
@@ -116,6 +119,9 @@ pub struct Status {
     pub update_ready: Option<String>,
     /// unlocked, and the users, storage or mail service does not answer
     pub offline: bool,
+    /// unlocked, and the boxes or the relay refuse what this device signs
+    /// because its clock is wrong
+    pub clock_wrong: bool,
     /// the add-a-device code can be read with this device's camera (`scan_code`)
     pub can_scan: bool,
     /// Git only reads here: phones have no git to push with
@@ -684,7 +690,7 @@ mod tests {
     // longer is a decision (docs/design/testing/device-core.md)
     #[test]
     fn what_a_locked_window_may_call_is_listed() {
-        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code"]);
+        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code", "leave"]);
         assert!(WHILE_LOCKED.iter().all(|c| COMMANDS.contains(c)));
     }
 

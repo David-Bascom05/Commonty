@@ -6,6 +6,8 @@
 //! of real video demuxers (never concat, HLS or another playlist), and runs
 //! in a sandbox (sandbox.rs).
 
+pub use commonty_storage_convert::demuxer;
+
 /// A hardware encoder the machine has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoder {
@@ -31,6 +33,11 @@ pub struct Target {
 impl Target {
     /// The phone-friendly copy (movies.md, Playing): 1080p at about 4 Mbit/s.
     pub const COPY: Target = Target { height: 1080, kbps: 4000 };
+    /// What an order or a Start asks for, held to what a player wants.
+    pub fn asked(height: u32, kbps: u32) -> Target {
+        let (height, kbps) = commonty_storage_convert::asked(height, kbps);
+        Target { height, kbps }
+    }
     /// What fits a link of this many kbit/s: four fifths of it for the
     /// picture, the rest for sound and slack.
     pub fn for_link(kbps: u32) -> Target {
@@ -42,22 +49,6 @@ impl Target {
 
 /// Seconds a segment holds, about.
 pub const SEGMENT_SECONDS: u32 = 2;
-
-/// ffmpeg's demuxer for a container recorded at import ("mkv", "mp4"), from
-/// real video demuxers only; anything else is not converted.
-pub fn demuxer(container: &str) -> Option<&'static str> {
-    Some(match container.to_ascii_lowercase().as_str() {
-        "mp4" | "m4v" | "mov" => "mov",
-        "mkv" | "webm" => "matroska",
-        "avi" => "avi",
-        "ts" | "m2ts" => "mpegts",
-        "mpg" | "mpeg" => "mpeg",
-        "wmv" => "asf",
-        "flv" => "flv",
-        "ogv" => "ogg",
-        _ => return None,
-    })
-}
 
 /// What is copied as it is rather than encoded again (movies.md, Playing:
 /// rewrapped): a Matroska or WebM file whose codecs the window plays is only

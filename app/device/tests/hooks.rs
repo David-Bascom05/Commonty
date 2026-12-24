@@ -188,7 +188,8 @@ fn every_service_is_registered() {
     let sources = sources();
     let registered = read(app().join("tauri/src/services.rs"));
     let mut found = 0;
-    for (crate_name, path, source) in &sources {
+    // docs/design/layers.md's example app is compiled for tests only
+    for (crate_name, path, source) in sources.iter().filter(|s| !s.1.ends_with("example_app.rs")) {
         for line in source.lines().filter(|l| l.starts_with("impl ")) {
             let Some((what, who)) = line.split_once(" for ") else { continue };
             if !(what.ends_with(" Service") || what.ends_with("hooks::Service")) {
