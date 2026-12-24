@@ -24,6 +24,10 @@ fn answer(reply: Reply) -> Response {
     r
 }
 
+fn raw<'a>(head: &'a axum::http::request::Parts, headers: &'a [(String, String)]) -> Raw<'a> {
+    Raw { method: head.method.as_str(), path: head.uri.path(), query: head.uri.query().unwrap_or(""), headers }
+}
+
 async fn handle(State(server): State<Arc<Server>>, request: Request) -> Response {
     let (head, body) = request.into_parts();
     let headers: Vec<(String, String)> = head
@@ -31,20 +35,19 @@ async fn handle(State(server): State<Arc<Server>>, request: Request) -> Response
         .iter()
         .map(|(n, v)| (n.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned()))
         .collect();
+    let time = now();
+    let (checking, head, headers) = (server.clone(), Arc::new(head), Arc::new(headers));
+    let asked = (head.clone(), headers.clone());
+    let admitted = tokio::task::spawn_blocking(move || checking.admits(&raw(&asked.0, &asked.1), time)).await;
+    match admitted {
+        Ok(Ok(())) => {}
+        Ok(Err(refused)) => return answer(refused),
+        Err(_) => return answer(Error(500, "InternalError", "The request failed").reply()),
+    }
     let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await else {
         return answer(Error(400, "EntityTooLarge", "A request's body is at most 128 MiB: upload in parts").reply());
     };
-    let reply = tokio::task::spawn_blocking(move || {
-        let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let raw = Raw {
-            method: head.method.as_str(),
-            path: head.uri.path(),
-            query: head.uri.query().unwrap_or(""),
-            headers: &headers,
-        };
-        server.respond(&raw, body.to_vec(), time)
-    })
-    .await;
+    let reply = tokio::task::spawn_blocking(move || server.respond(&raw(&head, &headers), body.to_vec(), time)).await;
     match reply {
         Ok(r) => answer(r),
         Err(_) => answer(Error(500, "InternalError", "The request failed").reply()),
