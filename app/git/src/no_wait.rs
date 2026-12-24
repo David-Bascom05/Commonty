@@ -28,10 +28,13 @@ fn held(d: &Device) -> (Sender<()>, std::thread::JoinHandle<()>) {
     let (out, is_out) = channel();
     let d = d.clone();
     let t = std::thread::spawn(move || {
-        d.with_client_away(|_| {
+        // none while the sync behind Home has it
+        while d.with_client_away(|_| {
             out.send(()).unwrap();
             let _ = wait.recv();
-        });
+        }).is_none() {
+            std::thread::yield_now();
+        }
     });
     is_out.recv().unwrap();
     (go, t)
@@ -219,7 +222,7 @@ fn a_name_a_silent_box_may_hold_is_not_taken_twice() {
     slow.hold();
     let e = ask(&d, json!({ "do": "create", "repo": "tool", "description": "Another", "public": true })).unwrap_err();
     slow.release();
-    assert!(e.contains("is there already"), "{e}");
+    assert!(e.contains("on a box that does not answer now"), "{e}");
     let shown = ask(&d, json!({ "do": "repo", "repo": "tool" })).unwrap().to_string();
     assert!(shown.contains("The first") && !shown.contains("Another"), "{shown}");
 }
