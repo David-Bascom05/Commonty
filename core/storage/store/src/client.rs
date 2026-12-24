@@ -1295,10 +1295,10 @@ impl Client {
             }
         }
         // before anything below writes the catalog anew. Notes that do not
-        // read are left out: what they name stays on the boxes, unused. So are
+        // open are left out: what they name stays on the boxes, unused. So are
         // all when a record is damaged: it may say that an upload was done
         c.noted = c.cat.strays.clone();
-        if let Some(b) = fs::read(dir.join(UPLOADS)).ok().filter(|_| !read.damaged) {
+        if let Some(b) = kept::read(&dir.join(UPLOADS))?.filter(|_| !read.damaged) {
             let plain = match &local {
                 Some(k) => crypto::open(k, UPLOADS_AAD, &b).unwrap_or_default(),
                 None => b,
