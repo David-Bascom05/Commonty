@@ -177,7 +177,7 @@ function speakerMenu(button) {
   const pop = el("div", { className: "mu-pop", role: "menu" }, el("button", { type: "button", role: "menuitem", text: "This device", onclick: () => { pop.remove(); ask({ do: "castStop" }).then(() => { castTo = ""; drawBar(); }, fail); } }), el("p", { className: "mu-modal-note", text: "Looking for speakers…" }));
   page.append(pop);
   const r = button.getBoundingClientRect();
-  pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 240))}px`;
+  pop.style.left = `max(8px, min(${r.left}px, calc(100vw - 240px)))`;
   pop.style.top = `${Math.max(8, r.top - pop.offsetHeight - 8)}px`;
   const away = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener("click", away, true); } };
   setTimeout(() => document.addEventListener("click", away, true));
@@ -193,7 +193,7 @@ function openMenu(button) {
   const pop = importMenu();
   page.append(pop);
   const r = button.getBoundingClientRect();
-  pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8))}px`;
+  pop.style.left = `max(8px, min(${r.left}px, calc(100vw - ${pop.offsetWidth + 8}px)))`;
   pop.style.top = `${Math.min(r.bottom + 4, window.innerHeight - pop.offsetHeight - 8)}px`;
   return pop;
 }
