@@ -271,6 +271,8 @@ crate::boxes: pub struct DirStore :: pub offline: AtomicBool
 crate::boxes: pub struct Scoped
 crate::boxes: pub trait PieceStore: Send + Sync
 crate::boxes: pub trait PieceStore: Send + Sync :: fn admit_recovery_certificate(&self, _name: &str, _bytes: &[u8]) -> io::Result<()>
+crate::boxes: pub trait PieceStore: Send + Sync :: fn ask_again(&self)
+crate::boxes: pub trait PieceStore: Send + Sync :: fn ask_again_hourly(&self)
 crate::boxes: pub trait PieceStore: Send + Sync :: fn authority_key(&self) -> io::Result<[u8; 32]>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn authorize_shared(&self, _namespace: &str, _commit: [u8; 32], _authorization: &[u8]) -> io::Result<()>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn capacity_grant(&self, _namespace: &str) -> io::Result<u64>
@@ -562,6 +564,7 @@ crate::client: impl Client :: pub fn kept_missing(&self) -> Vec<String>
 crate::client: impl Client :: pub fn keyed_file(&self, name: &str) -> Result<crate::shared::SharedFile, Error>
 crate::client: impl Client :: pub fn know_box(&mut self, place: u64, spec: &str, name: &str) -> Result<bool, Error>
 crate::client: impl Client :: pub fn knows_boxes(&self) -> bool
+crate::client: impl Client :: pub fn left_out(&self) -> Option<String>
 crate::client: impl Client :: pub fn list(&self) -> Vec<Listed>
 crate::client: impl Client :: pub fn located(&self) -> HashMap<u64, (String, String)>
 crate::client: impl Client :: pub fn manifest(&self, v: &Version) -> Result<&[ChunkRef], Error>
@@ -1757,7 +1760,7 @@ crate::repair: #[derive(Default)] pub struct Missing :: pub mine: Vec<String>
 crate::repair: #[derive(Default)] pub struct Missing :: pub next: Option<String>
 crate::repair: #[derive(Default)] pub struct Missing :: pub pieces: usize
 crate::repair: impl Again
-crate::repair: impl Again :: pub fn first(&mut self, owners: &[Hash]) -> usize
+crate::repair: impl Again :: pub fn first(&self, owners: &[Hash]) -> usize
 crate::repair: impl Arbiter for LocalArbiter
 crate::repair: impl Arbiter for NoArbiter
 crate::repair: impl Default for Quiet
@@ -2022,6 +2025,7 @@ crate::round: impl std::fmt::Display for Away
 crate::round: impl std::fmt::Display for Over
 crate::round: pub fn is_away(e: &io::Error) -> bool
 crate::round: pub fn is_over(e: &io::Error) -> bool
+crate::round: pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub chunks: Vec<SharedChunk>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub signers: Signers

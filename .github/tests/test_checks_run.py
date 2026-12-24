@@ -67,6 +67,7 @@ FILES = {
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
     "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
+    "app/web/screens/photos/added.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/added.test.mjs}"),
     "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
@@ -185,9 +186,12 @@ class Checks(unittest.TestCase):
     @unittest.skipUnless(shutil.which("nix") or os.environ.get("VM_PLAN_NEEDS_NIX"), "no nix")
     def test_the_names_read_are_the_flake_s(self):
         def flake(apply):
-            return json.loads(subprocess.run(
+            done = subprocess.run(
                 ["nix", "eval", "--json", "--no-write-lock-file", f"git+file://{ROOT}?shallow=1#checks.x86_64-linux",
-                 "--apply", apply], capture_output=True, text=True, check=True).stdout)
+                 "--apply", apply], capture_output=True, text=True)
+            # what nix said, when it failed: its exit status alone told nobody why
+            self.assertEqual(done.returncode, 0, f"nix eval --apply {apply!r} ended with {done.returncode}:\n{done.stderr[-6000:]}")
+            return json.loads(done.stdout)
 
         read = checks()
         self.assertEqual(sorted(read), sorted(flake("builtins.attrNames")))

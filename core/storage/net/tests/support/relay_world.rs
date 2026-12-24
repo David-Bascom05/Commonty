@@ -243,6 +243,31 @@ pub fn note(place: u64, st: &Stripe) -> String {
 }
 
 impl World {
+    // Every copy rebuilt for a piece box `of` holds goes, from its disk and
+    // from the records on all boxes; how many
+    pub fn let_go(&self, of: usize) -> usize {
+        let mut gone = 0;
+        for st in &self.stripes {
+            let name = stripe_name(&st.bundle, st.k, st.m);
+            let Some(theirs) = st.holders.iter().find(|h| h.place == self.place(of)) else { continue };
+            let extra = |h: &Holder| h.piece == theirs.piece && h.place != theirs.place;
+            for b in &self.boxes {
+                let Some(mut now) = b.space.get(&name).ok().and_then(|x| Stripe::decode(&x).ok()) else { continue };
+                if !now.holders.iter().any(extra) {
+                    continue;
+                }
+                for h in now.holders.iter().filter(|h| extra(h)) {
+                    let at = self.keys.iter().position(|k| place_id(k) == h.place).unwrap();
+                    gone += self.boxes[at].space.delete(&piece_name(&st.bundle, st.k, st.m, h.piece as u32)).is_ok() as usize;
+                }
+                now.holders.retain(|h| !extra(h));
+                now.rev += 1;
+                b.space.put(&name, &now.encode()).unwrap();
+            }
+        }
+        gone
+    }
+
     pub fn place(&self, i: usize) -> u64 {
         place_id(&self.keys[i])
     }

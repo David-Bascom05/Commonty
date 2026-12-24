@@ -1064,10 +1064,10 @@ pub fn run_box_batch(
     if selected.is_empty() && !page.is_empty() {
         return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "scrub stripe exceeds remaining read budget"));
     }
-    let (mut report, looked) = run_box_names(fleet, me, owner, silence, h, &selected);
-    // the round was over before the rest: they wait for the next, which goes
-    // on there
-    report.waiting += selected.len() - looked;
+    let (report, looked) = run_box_names(fleet, me, owner, silence, h, &selected);
+    // the round was over before the rest: the next goes on there. No piece
+    // waits for that and the pass is no worse, it is only not done, which
+    // `complete` says
     let complete = done && looked == page.len();
     let next = looked.checked_sub(1).and_then(|i| selected.get(i)).cloned().unwrap_or_else(|| after.to_owned());
     Ok((report, next, complete, estimated, looked))
@@ -1371,6 +1371,25 @@ pub fn run_box_names(
                             continue;
                         }
                     }
+                    // rebuilt before and let go since: not again on what was
+                    // last heard of a holder, which may be why it was let go.
+                    // That box is asked first
+                    let gone = seen.iter().filter(|r| r.holder.piece == t.piece && !r.alive && r.silent_for < LOST);
+                    let back = receipt.is_some() && gone.map(|r| r.holder).any(|h| {
+                        // down or not: it was found silent, which is the point
+                        let store = fleet.places.iter().position(|p| p.id == h.place).and_then(|i| fleet.stores[i].as_ref());
+                        store.is_some_and(|s| {
+                            s.ask_again_hourly();
+                            let holds = header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds;
+                            if holds {
+                                quiet.answered(&Quiet::key(&owner.owner, h.place, &st, t.piece as u32));
+                            }
+                            holds
+                        })
+                    });
+                    if back {
+                        continue;
+                    }
                     let seen_gen = receipt.map_or(listed, |r| r.gen.max(listed));
                     if !arbiter.claim(&lease, my_place, t.target, seen_gen, now) {
                         report.lease_refused += 1;
@@ -1403,6 +1422,8 @@ pub fn run_box_names(
                             // a claim that names less than it counted
                             gen: receipt.gen.max(seen_gen.saturating_add(1)),
                         });
+                        // it has it: an older clock of this piece there is over
+                        quiet.answered(&Quiet::key(&owner.owner, t.target, &st, t.piece as u32));
                         report.rebuilt += 1;
                         changed = true;
                     }
@@ -1577,7 +1598,7 @@ pub struct Again {
     // boxes that did not answer, or failed for several members in a row
     boxes: BTreeMap<u64, Wait>,
     in_a_row: BTreeMap<u64, u32>,
-    // the last of those members: the next round begins with the one after
+    // the last of those members: rounds begin with the one after
     tried: Option<Hash>,
     // boxes that took no record of this owner: the others' are given to
     // them, and the next try begins after the one refused
@@ -1587,8 +1608,9 @@ pub struct Again {
 }
 impl Again {
     // which of the owners, in order, a round begins with
-    pub fn first(&mut self, owners: &[Hash]) -> usize {
-        let tried = self.tried.take().map(|t| owners.partition_point(|o| *o <= t));
+    pub fn first(&self, owners: &[Hash]) -> usize {
+        // kept: a round in which the box is left alone goes by without a try
+        let tried = self.tried.as_ref().map(|t| owners.partition_point(|o| o <= t));
         let at = self.at.as_ref().map(|(at, _)| owners.partition_point(|o| o < at));
         at.or(tried).filter(|i| *i < owners.len()).unwrap_or(0)
     }

@@ -59,11 +59,15 @@ fn record(keys: &Keys, x: u8, rev: u64, places: &[u64]) -> Stripe {
 struct World { keys: Keys, mine: Arc<MemStore>, other: Arc<Box_>, fleet: Fleet, again: Again }
 
 fn world(stripes: u8) -> World {
+    world_of(Keys::generate().unwrap(), stripes)
+}
+
+fn world_of(keys: Keys, stripes: u8) -> World {
     let mine = Arc::new(MemStore::new(1 << 30));
     let other = Arc::new(Box_ { mem: MemStore::new(1 << 30), mood: 0.into(), asked: 0.into(), never: Default::default() });
     let place = |id| Place { id, region: 1, home: 1, box_id: id, up: true, free: 1 << 30 };
     let fleet = Fleet { places: vec![place(1), place(2)], stores: vec![Some(mine.clone()), Some(other.clone())] };
-    let w = World { keys: Keys::generate().unwrap(), mine, other, fleet, again: Again::default() };
+    let w = World { keys, mine, other, fleet, again: Again::default() };
     for x in 0..stripes {
         let st = record(&w.keys, x, 5, &[1, 2, 3]);
         w.mine.put(&stripe_name(&st.bundle, 2, 1), &st.encode()).unwrap();
@@ -232,24 +236,56 @@ fn round(worlds: &mut [World], again: &mut Again, now: u64) -> usize {
     }).sum()
 }
 
+// n members, in the order a round goes over them
+fn members(n: u8) -> Vec<Keys> {
+    let mut keys: Vec<_> = (1..=n).map(|i| Keys::from_master([i; 32])).collect();
+    keys.sort_by_key(|k| k.owner());
+    keys
+}
+
+// the notes left of the members the box does not fail with
+fn left(worlds: &[World]) -> usize {
+    worlds.iter().filter(|w| w.other.mood.load(SeqCst) == 0).map(World::notes).sum()
+}
+
+// whichever of ten members it fails with: a bit each, in a round's order
 #[test]
 fn a_box_that_fails_with_some_members_records_takes_the_others() {
-    for bad in 1..=6 {
-        let mut worlds: Vec<World> = (0..10).map(|_| world(2)).collect();
-        for w in &worlds[..bad] {
+    let keys = members(10);
+    let mut late = Vec::new();
+    for bad in (1u32..1 << 10).filter(|b| b.count_ones() <= 6) {
+        let mut worlds: Vec<World> = keys.iter().map(|k| world_of(k.clone(), 2)).collect();
+        for (_, w) in worlds.iter().enumerate().filter(|(i, _)| bad >> i & 1 == 1) {
             w.other.mood.store(4, SeqCst);
         }
         let mut again = Again::default();
         round(&mut worlds, &mut again, T0);
-        let left = |worlds: &[World]| worlds.iter().filter(|w| w.other.mood.load(SeqCst) == 0).map(World::notes).sum::<usize>();
-        if bad < 3 {
-            assert_eq!(left(&worlds), 0, "{bad} bad, in the same round");
+        if bad.count_ones() < 3 {
+            assert_eq!(left(&worlds), 0, "{bad:010b}, in the same round");
         }
         for r in 1..4 {
             round(&mut worlds, &mut again, T0 + r * 900);
         }
-        assert_eq!(left(&worlds), 0, "{bad} bad, within the hour");
+        if left(&worlds) > 0 {
+            late.push(format!("{bad:010b}: {}", left(&worlds)));
+        }
     }
+    assert!(late.is_empty(), "within the hour (the first member is the last bit): {late:?}");
+}
+
+// a failing box is tried with a few of them at a time, each time with those
+// after the last: thirty that fail are gone through in a day
+#[test]
+fn many_members_a_box_fails_with_do_not_keep_it_from_those_after_them() {
+    let mut worlds: Vec<World> = members(34).into_iter().map(|k| world_of(k, 1)).collect();
+    for w in &worlds[..30] {
+        w.other.mood.store(4, SeqCst);
+    }
+    let mut again = Again::default();
+    for r in 0..96 {
+        round(&mut worlds, &mut again, T0 + r * 900);
+    }
+    assert_eq!(left(&worlds), 0);
 }
 
 #[test]
