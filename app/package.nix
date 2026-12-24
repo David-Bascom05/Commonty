@@ -87,6 +87,8 @@ let
     ./tauri/icons
     # the world the Map draws with no planet on the fleet (photos/map/VENDOR)
     ./photos/map
+    # used folders as releases left them, which a photos test opens
+    ./photos/tests/data
     ./web
     ./isolation
     ../fleet/fleet.json
