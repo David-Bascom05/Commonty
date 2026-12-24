@@ -15,7 +15,7 @@ use std::{io::Read, path::Path, sync::Arc};
 struct Beside<'a> {
     device: &'a Device,
     view: Arc<Client>,
-    // the view is of just after a whole sync that ended well
+    // the view is of a whole sync that ended as a part of this work
     whole: bool,
 }
 
@@ -88,23 +88,51 @@ impl Storage for Held<'_> {
 impl Device {
     /// `f` reads Git's storage beside whatever has the client
     pub fn git_beside<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
-        let whole = self.just_synced();
-        f(&mut Beside { device: self, view: self.read_copy()?, whole })
+        f(&mut Beside { device: self, view: self.read_copy()?, whole: false })
     }
 
-    /// `f` changes Git's storage, on what the device has. `whole`: a whole
-    /// sync just ended, for what is done only on such a view
+    /// The same on what the boxes hold now, for what goes to others: after a
+    /// sync, the client held by nobody meanwhile. An error when a box was not
+    /// heard: nothing is said of what it may hold
+    pub fn git_now<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
+        if !self.sync_whole()? {
+            return Err("not every box was heard just now".into());
+        }
+        f(&mut Beside { device: self, view: self.read_copy()?, whole: true })
+    }
+
+    /// `f` changes Git's storage, on what the device has. Refused for want
+    /// of what the boxes hold, it is made again after a sync, the client held
+    /// by nobody meanwhile
     #[track_caller]
-    pub fn git_change<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
+    pub fn git_change<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
+        match self.git_held(false, &f) {
+            Err(e) if commonty_git::repo::wants_newer(&e) => self.git_held(self.sync_whole()?, &f),
+            done => done,
+        }
+    }
+
+    /// One turn with the client. `whole`: a whole sync ended as a part of
+    /// this very work (`sync_whole`)
+    #[track_caller]
+    pub fn git_held<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
         self.with_client_mut(|c| f(&mut Held { device: self, c, whole }))
     }
 
-    /// The same for work behind the window: it gives way to a change as a
-    /// sync does, and is gone on with at the next look. None when a sync has
-    /// the client, or locked
+    /// `git_change` for work behind the window: it gives way to a change as
+    /// a sync does, and is gone on with at the next look. None when a sync
+    /// has the client, or locked
     #[track_caller]
-    pub fn git_behind<T>(&self, f: impl FnOnce(&mut dyn Storage) -> T) -> Option<T> {
-        let whole = self.just_synced();
+    pub fn git_behind<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Option<Result<T, String>> {
+        match self.git_away(false, &f)? {
+            Err(e) if commonty_git::repo::wants_newer(&e) => self.git_away(self.sync_whole().ok()?, &f),
+            done => Some(done),
+        }
+    }
+
+    /// One turn of it, `whole` as for `git_held`
+    #[track_caller]
+    pub fn git_away<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Option<Result<T, String>> {
         self.with_client_away(|c| f(&mut Held { device: self, c, whole }))
     }
 }

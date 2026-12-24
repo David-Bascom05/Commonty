@@ -168,6 +168,13 @@ pub fn writes(a: &Action) -> bool {
         )
 }
 
+/// A sync made for what is done only on a whole view (`Local::wants_whole`),
+/// and whether it was whole; none, and no such view, where nothing asks for it
+pub fn whole_for(d: &Device, local: &Local) -> Result<bool, String> {
+    let owner = d.read_copy()?.owner();
+    if local.wants_whole(&owner) { d.sync_whole() } else { Ok(false) }
+}
+
 /// What git.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait GitExt {
     fn git(&self, action: Action) -> Result<Value, String>;
@@ -231,18 +238,10 @@ impl GitExt for Device {
             local.run(c, action.clone())
         };
         let answer = if writes(&action) {
-            match self.git_change(self.just_synced(), &run) {
-                // refused for want of what the boxes hold: read first, the
-                // client held by nobody meanwhile, and made again
-                Err(e) if commonty_git::repo::wants_newer(&e) => {
-                    let whole = self.sync_whole()?;
-                    self.git_change(whole, &run)
-                }
-                done => done,
-            }
+            self.git_change(run)
         } else {
             // beside whatever has the client: never waited for
-            self.git_beside(&run)
+            self.git_beside(run)
         };
         if let Action::Refresh { repo } = &action {
             self.sync_behind();
@@ -271,11 +270,15 @@ impl GitExt for Device {
             let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
             let d = sitting.device();
             let local = local(d, &d.dir.join("git"), &me);
-            let done = d.git_behind(|c| match &repo {
-                Some(r) => local.tidy(c, r),
-                None => local.order_all(c),
+            let whole = whole_for(d, &local);
+            let done = whole.and_then(|whole| {
+                d.git_away(whole, |c| match &repo {
+                    Some(r) => local.tidy(c, r),
+                    None => local.order_all(c),
+                })
+                .unwrap_or(Ok(()))
             });
-            if let Some(Err(e)) = done {
+            if let Err(e) = done {
                 eprintln!("git: not finished at the boxes: {e}");
             }
         });
