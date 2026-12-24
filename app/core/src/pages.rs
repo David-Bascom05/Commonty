@@ -100,6 +100,21 @@ pub fn diff(old: &str, new: &str) -> (usize, usize, String) {
     (a, o.len() - a - b, ins)
 }
 
+// What makes of `now` what the person made of `was`, as splices in order. What
+// came into `now` since `was` is never deleted
+fn carried(was: &str, now: &str, text: &str) -> Vec<(usize, usize, String)> {
+    let (at, del, ins) = diff(was, text);
+    let (from, gone, came) = diff(was, now);
+    let (end, to, len) = (at + del, from + gone, came.encode_utf16().count());
+    // a place in `was` behind the change that came, in `now`
+    let moved = |x: usize| x - to + from + len;
+    if at > from { return vec![(moved(at.max(to)), end.saturating_sub(at.max(to)), ins)]; }
+    let mut out = vec![];
+    if end > to { out.push((moved(to), end - to, String::new())); }
+    out.push((at, end.min(from) - at, ins));
+    out
+}
+
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
         Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![],
@@ -577,8 +592,7 @@ impl Pages {
                 let b = self.real(id, s("block")?);
                 let d = self.page_doc(page)?;
                 let old = d.blocks().iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
-                let (at, del, ins) = diff(&old, t);
-                d.splice(&b, at, del, &ins).map_err(err)?;
+                for (at, del, ins) in carried(e["was"].as_str().unwrap_or(&old), &old, t) { d.splice(&b, at, del, &ins).map_err(err)?; }
             }
             Some("mark") => {
                 let key = s("key")?;
@@ -752,6 +766,29 @@ pub(crate) mod tests {
             let mut u: Vec<u16> = a.encode_utf16().collect();
             u.splice(at..at + del, ins.encode_utf16());
             assert_eq!(String::from_utf16(&u).unwrap(), b);
+        }
+    }
+
+    // the window typed on text that has changed here since: only what the person
+    // did to it is done, and what came meanwhile stays
+    #[test]
+    fn an_edit_made_on_older_text_takes_nothing_else_away() {
+        for (was, now, text, want) in [
+            ("a", "a", "a x", "a x"),
+            ("a", "a b c", "a x", "a x b c"),
+            ("one two", "zero one two", "one two three", "zero one two three"),
+            ("one two", "one two three", "zero one two", "zero one two three"),
+            ("one two three", "one 2 three", "one", "one2"),
+            ("one two three", "one 2 three", "one two", "one 2"),
+            ("one two", "", "one two three", " three"),
+            ("a😀b", "a😀bc", "a😁b", "a😁bc"),
+            ("abc", "abc and more", "", " and more"),
+        ] {
+            let mut p = pages();
+            let (page, b) = first(&mut p);
+            edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": now }]));
+            edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "was": was, "text": text }]));
+            assert_eq!(p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], want, "{was:?}, now {now:?}, typed {text:?}");
         }
     }
 

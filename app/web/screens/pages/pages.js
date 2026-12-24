@@ -638,7 +638,7 @@ async function toggleMark(e, b, text, mirror) {
     await flush();
     try {
       const data = await ask({ do: "read", page: shown });
-      for (const nb of data.blocks) { const mine = mirror.blocks.find((x) => x.id === nb.id); if (mine) mine.spans = nb.spans; }
+      for (const nb of data.blocks) { const mine = mirror.blocks.find((x) => x.id === nb.id); if (mine) { mine.spans = nb.spans; mine.text = nb.text; } }
     } catch (err) { fail(err); }
   };
   // what the block carries now (typing since the last read may have changed it)
@@ -658,6 +658,12 @@ function numberAt(mirror, i) {
 
 function plain(t) { return t.textContent.replace(/\u200b/g, ""); }
 
+// with the text it was made on: what came into the block since stays
+function sendText(b, text) {
+  send({ do: "set_text", block: b.id, was: b.text ?? "", text });
+  b.text = text;
+}
+
 function onInput(b, text, mirror, row) {
   let value = plain(text);
   const s = b.type === "text" && shortcuts ? shortcut(value) : null;
@@ -665,14 +671,12 @@ function onInput(b, text, mirror, row) {
     b.type = s.type;
     value = s.rest;
     send({ do: "set_type", block: b.id, type: s.type });
-    send({ do: "set_text", block: b.id, text: value });
-    b.text = value;
+    sendText(b, value);
     redrawBlocks(mirror, b.id, value.length);
     return;
   }
-  b.text = value;
   b.spans = undefined;
-  send({ do: "set_text", block: b.id, text: value });
+  sendText(b, value);
   if (b.type !== "code" && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else closeSlash();
 }
@@ -801,8 +805,7 @@ function pick(k) {
   const { b, mirror } = menuState;
   closeSlash();
   menuAt = 0;
-  b.text = "";
-  send({ do: "set_text", block: b.id, text: "" });
+  sendText(b, "");
   if (k.type === "divider") {
     b.type = "divider";
     send({ do: "set_type", block: b.id, type: "divider" });
