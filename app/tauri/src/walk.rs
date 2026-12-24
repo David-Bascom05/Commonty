@@ -1074,6 +1074,59 @@ fn step_seen(name: &str, most: Duration) -> bool {
     true
 }
 
+/// `WALK_FAR_SEEKS=n`, for finding what stops the player: after the Movies
+/// steps that seek, n more far seeks of a playing film (the player's steps
+/// in a loop, in one window), each timed from the seek to the picture; the
+/// page says its count every 25 into the log (the walk's note lines), and
+/// this thread asks it every 10 s, so a page that stopped answering is said
+/// at once, whatever its process is doing. Ends the walk when done (2).
+fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
+    let js = format!(
+        "(async () => {{ const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), note = (m) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: m }}); \
+           const st = window.__far = {{ i: 0, stuck: 0, slow: 0, max: 0, done: false }}; \
+           const landed = (to) => new Promise((res) => {{ const t0 = performance.now(); const tick = () => {{ if (!v.seeking && v.readyState >= 3 && Math.abs(v.currentTime - to) < 12) res(performance.now() - t0); else if (performance.now() - t0 > 20000) res(-1); else setTimeout(tick, 20); }}; tick(); }}); \
+           if (v.paused) await v.play().catch(() => {{}}); \
+           for (let i = 0; i < {n}; i++) {{ const d = v.duration, at = v.currentTime; \
+             const to = at < d / 2 ? d * (0.62 + (i * 0.037) % 0.3) : d * (0.05 + (i * 0.041) % 0.3); \
+             v.currentTime = to; const ms = await landed(to); st.i = i + 1; \
+             if (ms < 0) {{ st.stuck++; await note(`far seek ${{i + 1}} to ${{to.toFixed(1)}} did not land in 20 s (seeking ${{v.seeking}}, ready ${{v.readyState}}, at ${{v.currentTime.toFixed(1)}})`); }} \
+             else {{ if (ms > 3000) st.slow++; st.max = Math.max(st.max, ms); }} \
+             if ((i + 1) % 25 === 0) await note(`far seeks ${{i + 1}} of {n}: ${{st.stuck}} stuck, ${{st.slow}} over 3 s, slowest ${{Math.round(st.max)}} ms`); \
+             await pause(((i * 7) % 3) * 40); \
+             if (i % 3 === 2) {{ v.pause(); await pause(30 + (i * 11) % 50); }} \
+             if (v.paused) await v.play().catch(() => {{}}); }} \
+           st.done = true; }})()"
+    );
+    let _ = win.eval(js);
+    let start = std::time::Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_secs(10));
+        *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = win.eval("window.__TAURI__.core.invoke('set_setting', { name: 'walk-step', value: window.__far?.done ? 'far-done' : 'far-ping' })");
+        let said = {
+            let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+            let t = std::time::Instant::now();
+            while seen.is_none() && t.elapsed() < Duration::from_secs(25) {
+                seen = STEP.1.wait_timeout(seen, Duration::from_secs(25)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+            }
+            seen.clone()
+        };
+        match said.as_deref() {
+            None => {
+                eprintln!("walk: far seeks not reported after {} s: the page stopped answering", start.elapsed().as_secs());
+                // the stacks are taken meanwhile (check-native-ui.sh)
+                std::thread::sleep(Duration::from_secs(90));
+                crate::testexit::end(3);
+            }
+            Some("far-done") => {
+                eprintln!("walk: far seeks done in {} s", start.elapsed().as_secs());
+                crate::testexit::end(2);
+            }
+            _ => {}
+        }
+    }
+}
+
 // One step: what to do in the page, the screenshot's name, and what must be
 // on the page after
 struct Step {
@@ -1130,25 +1183,27 @@ const SCROLL_KIT: &str = "window.__scroll = { inv: (d) => window.__TAURI__.core.
     const imgs = [...sc.querySelectorAll('.ph-tile img')].length;\
     return { n, end: sc.scrollTop - from, gaps, read, imgs, ...d, cpu: c0 && c1 ? (c1.main - c0.main) / 1e6 / N : null }; },\
 };";
-// a few frames far down with the grid made to decode on the page's
-// thread (the old way), which must show in the counts: the step proves
-// each time that it would catch that. Kept to one screen's tiles and let
-// settle: with 60 frames of them (120 to 230 tiles the page decoded),
-// PhotoOpen after took 34 and 61 ms on CI, not 12 to 28. Then the long
-// scroll from the top, which leaves the grid as the steps after it expect
-const SCROLL_LOAD: &str = "(async () => { window.__sl = null; window.__walkTilesByWindow = true;\
-  let back; try { back = await window.__scroll.run(40000, 4); } finally { window.__walkTilesByWindow = false; } await new Promise((r) => setTimeout(r, 1500));\
+// a few frames far down with the grid made to decode as <img> (what a
+// window without bitmaps does), which must show in the counts: the step
+// proves each time that it would catch that. Kept to one screen's tiles and
+// let settle: with 60 frames of them (120 to 230 tiles), PhotoOpen after
+// took 34 and 61 ms on CI, not 12 to 28. Then the long scroll from the top,
+// which leaves the grid as the steps after it expect
+const SCROLL_LOAD: &str = "(async () => { window.__sl = null; window.__walkTilesByImage = true;\
+  let back; try { back = await window.__scroll.run(40000, 4); } finally { window.__walkTilesByImage = false; } await new Promise((r) => setTimeout(r, 1500));\
   const r = await window.__scroll.run(0, 300); window.__sl = { r, back }; })()";
-// Judged on counts, which are the same on every machine: no tile decoded on
-// the page's thread (the worker does them all), no <img> in the grid, at
-// most one draw a frame, the page asked where its elements are no more
-// than the three reads of each draw, at most 6 decodes at once, no video
-// read ahead in a fling; and the old way caught. CPU time and frame gaps
-// are said, not judged: they are the machine's (2026-12-19: 5.32 and
-// 6.73 ms on two runners at once, against a 6.5 ms limit)
+// Judged on counts, which are the same on every machine: tiles decoded, none
+// an <img> in the grid (a canvas keeps its pixels; an <img> is decoded again
+// as it paints), at most one draw a frame, the page asked where its elements
+// are no more than the three reads of each draw, at most 6 decodes at once,
+// no video read ahead in a fling; and the <img> way caught. CPU time and
+// frame gaps are said, not judged: they are the machine's (2026-12-19: 5.32
+// and 6.73 ms on two runners at once, against a 6.5 ms limit; 2026-12-24,
+// the page decoding: 8.5 ms and gaps p50 21, p95 36, against the worker's
+// 6.5 ms and p50 21, p95 41)
 const SCROLL_LOAD_OK: &str = "=(() => { const x = window.__sl; if (!x) return false; const { r, back } = x; const g = [...r.gaps].sort((a, b) => a - b); const q = (f) => g[Math.min(g.length - 1, Math.floor(g.length * f))].toFixed(1);\
-  window.__note = `${r.n} frames to ${Math.round(r.end)} px: ${r.byPage} tiles decoded on the page's thread, ${r.imgs} <img> tiles, ${r.draws} draws, ${r.read} layout reads, ${r.inFlightMost} decodes at most at once, ${r.videosAhead} videos read ahead; the old way: ${back.byPage} on the page's thread, ${back.imgs} <img>; main thread ${r.cpu === null ? 'not read' : r.cpu.toFixed(2) + ' ms'} CPU a frame, gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
-  return r.end > 20000 && r.byPage === 0 && r.imgs === 0 && r.draws <= r.n + 2 && r.read <= 3 * r.draws + 6 && r.inFlightMost <= 6 && r.videosAhead === 0 && back.byPage > 0 && back.imgs > 0; })()";
+  window.__note = `${r.n} frames to ${Math.round(r.end)} px: ${r.decodes} tiles decoded, ${r.imgs} <img> tiles, ${r.draws} draws, ${r.read} layout reads, ${r.inFlightMost} decodes at most at once, ${r.videosAhead} videos read ahead; as <img>: ${back.imgs} <img>; main thread ${r.cpu === null ? 'not read' : r.cpu.toFixed(2) + ' ms'} CPU a frame, gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
+  return r.end > 20000 && r.decodes > 0 && r.imgs === 0 && r.draws <= r.n + 2 && r.read <= 3 * r.draws + 6 && r.inFlightMost <= 6 && r.videosAhead === 0 && back.imgs > 0; })()";
 
 // Git opened from Home, timed until its list of repositories shows
 const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
@@ -2139,6 +2194,11 @@ pub fn run(app: tauri::AppHandle) {
                 }
                 if sizes.last().is_some_and(|&last| last != home) {
                     layout_at(&w, st.name, home.0, home.1, false);
+                }
+                if st.name == "PlayerSeekBackWhileStarting" {
+                    if let Some(n) = std::env::var("WALK_FAR_SEEKS").ok().and_then(|v| v.parse().ok()) {
+                        far_seeks(&w, n);
+                    }
                 }
                 // a shorter walk while working on one screen: no verdict
                 if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
