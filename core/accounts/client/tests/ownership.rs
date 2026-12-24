@@ -62,6 +62,30 @@ fn sealed_records_open_for_admins_and_judge_the_device_at_its_log_position() {
     let count = { u.state().unwrap(); u.records().len() as u64 };
     let honest = ownership::sign_record(&fleet, &box_key, &r, &ravi_old, count);
     assert_eq!(honest.check_current(&now, count, &fleet, &box_key).unwrap(), r);
+    // anything changed after signing is refused: the signature, the box, the
+    // fleet, the position the controller took it at
+    let mut forged_record = honest.clone();
+    forged_record.signature = hex::encode([1u8; 64]);
+    assert!(forged_record.check_current(&now, count, &fleet, &box_key).is_err());
+    let other_box = Speaker::public(&key(51));
+    assert!(honest.check_current(&now, count, &fleet, &other_box).is_err());
+    let mut moved = honest.clone();
+    moved.box_key = hex::encode(other_box);
+    assert!(moved.check_current(&now, count, &fleet, &other_box).is_err(), "signed for the first box");
+    assert!(honest.check_current(&now, count, &[1; 32], &box_key).is_err());
+    assert!(honest.check(&now, &now, &fleet, &box_key, count + 1).is_err());
+    assert!(honest.check_current(&now, count + 1, &fleet, &box_key).is_err());
+    // an admin's key likewise, and each admin's newest is the one sealed to
+    let mut swapped = published.clone();
+    swapped.key = hex::encode([7u8; 32]);
+    assert!(swapped.check(&now, &fleet).is_err());
+    assert!(published.check(&now, &[1; 32]).is_err());
+    let newer = ownership::sign_admin_key(&fleet, &d, &david_dev, &[6; 32], 3);
+    let older = ownership::sign_admin_key(&fleet, &d, &david_dev, &[5; 32], 2);
+    for keys in [[published.clone(), newer.clone(), older.clone()], [newer, older, published.clone()]] {
+        assert_eq!(ownership::current_admin_keys(&keys, &now, &fleet), vec![[6; 32]]);
+    }
+
     let sealed = ownership::seal(&honest, &[public]).unwrap();
     assert!(sealed.iter().all(|c| c.ciphertext.len() == sealed[0].ciphertext.len()));
     let opened = ownership::open(&sealed, &secret).unwrap();
