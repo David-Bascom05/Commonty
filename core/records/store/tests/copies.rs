@@ -159,3 +159,65 @@ fn two_copies_on_two_boxes_lose_nothing() {
         assert_eq!(all(db), ["from a", "from b"], "{who}, with {} waiting", db.unsent().len());
     }
 }
+
+/// A box that answers and then will not keep anything
+struct Full(Once);
+impl PieceStore for Full {
+    fn put(&self, _: &str, _: &[u8]) -> io::Result<()> {
+        Err(io::Error::other("no room"))
+    }
+    fn get(&self, n: &str) -> io::Result<Vec<u8>> {
+        self.0.get(n)
+    }
+    fn get_range(&self, n: &str, a: u64, b: u64) -> io::Result<Vec<u8>> {
+        self.0.get_range(n, a, b)
+    }
+    fn exists(&self, n: &str) -> io::Result<bool> {
+        self.0.exists(n)
+    }
+    fn delete(&self, n: &str) -> io::Result<()> {
+        self.0.delete(n)
+    }
+    fn list(&self, p: &str) -> io::Result<Vec<String>> {
+        self.0.list(p)
+    }
+    fn free(&self) -> io::Result<u64> {
+        Ok(0)
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        self.0.list_page(prefix, after, limit)
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        Ok((0, 0))
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(Vec::new())
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
+}
+
+#[test]
+fn one_failing_box_does_not_stop_the_others_and_what_is_only_here_is_said() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let good = Once(DirStore::create_local(&dir.path().join("good")).unwrap());
+    let full = Full(Once(DirStore::create_local(&dir.path().join("full")).unwrap()));
+    let away = Away;
+    let (mut a, mut b) = (open(&dir.path().join("a"), 1), open(&dir.path().join("b"), 2));
+    a.sync(&[&good]).unwrap();
+    b.sync(&[&good]).unwrap();
+    assert_eq!(a.not_on_boxes(), 0);
+    add(&mut a, "one").unwrap();
+    add(&mut a, "two").unwrap();
+    assert_eq!(a.not_on_boxes(), 2);
+    // no box takes it: still only here
+    assert!(a.sync(&[&full]).is_err());
+    assert_eq!(a.not_on_boxes(), 2);
+    // the failing ones are said, and the good one has everything
+    assert!(a.sync(&[&good, &away, &full]).is_err());
+    assert_eq!(a.not_on_boxes(), 0);
+    b.sync(&[&good]).unwrap();
+    assert_eq!(all(&b), ["one", "two"]);
+}

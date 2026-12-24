@@ -415,25 +415,26 @@ impl Store {
     /// [`Store::sync`] with the device's clock read by the caller, in
     /// milliseconds: it decides only how long a writer has been silent
     pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
-        let able: Vec<&dyn PieceStore> = boxes.iter().copied().filter(|b| b.takes_records().unwrap_or(false)).collect();
+        // a box that fails is left out, and said at the end: the others go on
+        let mut failed = None;
+        let mut able: Vec<(usize, &dyn PieceStore)> = boxes.iter().copied().enumerate().filter(|(_, b)| b.takes_records().unwrap_or(false)).collect();
         if able.is_empty() {
             return Err(Error::NoBox);
         }
+        let mut kept = Vec::new();
+        for (i, b) in able.drain(..) {
+            match self.read_chain(b).and_then(|()| self.heal_links(b)) {
+                Ok(()) => kept.push((i, b)),
+                Err(Error::Io(e)) => failed = failed.or(Some(Error::Io(e))),
+                Err(e) => return Err(e),
+            }
+        }
         // who may write is one list: it is added to on the first box alone, so
         // that no two boxes ever take different links under one number
-        let first = boxes.first().filter(|b| b.takes_records().unwrap_or(false)).copied();
-        for b in &able {
-            self.read_chain(*b)?;
-        }
-        // a box that lost links gets them back
-        for b in &able {
-            for (number, plain) in self.links.iter().enumerate() {
-                let name = self.keys.link_name(number as u64);
-                if get(*b, &name)?.is_none() {
-                    let sealed = self.keys.seal_as(&name, plain).ok_or(Error::Keys)?;
-                    b.put(&name, &sealed)?;
-                }
-            }
+        let first = kept.first().filter(|(i, _)| *i == 0).map(|(_, b)| *b);
+        let able: Vec<&dyn PieceStore> = kept.into_iter().map(|(_, b)| b).collect();
+        if able.is_empty() {
+            return Err(failed.unwrap_or(Error::NoBox));
         }
         if let Some(from) = self.forked(&able)? {
             self.note_fork(from)?;
@@ -486,8 +487,11 @@ impl Store {
         if self.replica.owes_ack() && self.admitted() {
             self.write(Vec::new(), 0)?;
         }
+        // one that is full or fails now does not keep the rest from the others
         for b in &able {
-            self.push(*b)?;
+            if let Err(e) = self.push(*b) {
+                failed = failed.or(Some(e));
+            }
         }
         if let Some(first) = first {
             self.set_aside(first, now)?;
@@ -499,10 +503,31 @@ impl Store {
                 self.pull(*b)?;
             }
         }
+        if let Some(e) = failed {
+            return Err(e);
+        }
         if first.is_none() && !self.chain.signers.contains_key(&self.replica.log) {
             return Err(Error::FirstBoxAway);
         }
         Ok(())
+    }
+
+    /// A box that lost links gets them back
+    fn heal_links(&self, b: &dyn PieceStore) -> Result<(), Error> {
+        for (number, plain) in self.links.iter().enumerate() {
+            let name = self.keys.link_name(number as u64);
+            if get(b, &name)?.is_none() {
+                let sealed = self.keys.seal_as(&name, plain).ok_or(Error::Keys)?;
+                b.put(&name, &sealed)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Changes written here that no box has yet: they are on this device only
+    pub fn not_on_boxes(&self) -> usize {
+        let sent = self.sent();
+        self.replica.batches().filter(|x| x.0 == self.replica.log && x.1 >= sent).map(|x| x.1).collect::<BTreeSet<_>>().len()
     }
 
     /// Where this device's own log is two: a copy of its folder wrote on. The

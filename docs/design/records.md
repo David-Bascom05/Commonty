@@ -300,6 +300,11 @@ closed below what had been sent, that part is made again too. A
 key that is not held is not damage: nothing is touched. A recovery that is
 stopped is finished by the next open.
 
+**Only here.** `Db::not_on_boxes()` counts the changes made on this device that
+no box has; an app says so wherever losing the device would matter. A box that
+is full, or fails in the middle, does not stop the others, and the sync says so
+at its end.
+
 **What an app must call.** A change that cannot be put back by itself, because
 the same field was changed meanwhile, waits in `Db::unsent()`. An app shows that
 list on a screen, lets the person choose, and calls `Db::dismiss_unsent()`; when

@@ -419,6 +419,12 @@ impl Db {
         self.store_mut()?.dismiss_unsent()
     }
 
+    /// How many changes made here are on this device only, because no box has
+    /// them yet: an app says so wherever losing the device would matter
+    pub fn not_on_boxes(&self) -> usize {
+        self.store().map_or(0, Store::not_on_boxes)
+    }
+
     /// Up to `limit` records: a screen's first list
     pub fn list(&self, table: &Table, limit: usize) -> Vec<RecordId> {
         self.view.list(table.name, limit)
