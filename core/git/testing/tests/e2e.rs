@@ -518,9 +518,12 @@ fn stock_git_end_to_end() {
     assert_eq!(b["name"], "topic");
     let remote = w.git("laptop", "a", &["ls-remote", "origin"]);
     assert!(remote.contains("refs/heads/topic"), "{remote}");
+    // Git's agent opened the folder since: only the newest opening writes in it
+    let mut c = Client::open(&w.p("laptop")).unwrap();
     assert!(local.run(&mut c, act(r#"{"do":"deleteBranch","repo":"demo","name":"main"}"#)).is_err());
     local.run(&mut c, act(r#"{"do":"deleteBranch","repo":"demo","name":"topic"}"#)).unwrap();
     assert!(!w.git("laptop", "a", &["ls-remote", "origin"]).contains("refs/heads/topic"));
+    let mut c = Client::open(&w.p("laptop")).unwrap();
     // made empty, renamed, deleted
     let made = local.run(&mut c, act(r#"{"do":"create","repo":"empty","description":"Nothing yet"}"#)).unwrap();
     assert_eq!(made["description"], "Nothing yet");
