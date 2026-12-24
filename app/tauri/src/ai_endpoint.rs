@@ -127,8 +127,10 @@ pub fn owner_in(table: &str, peer: SocketAddr, ours: SocketAddr) -> Result<Optio
 #[cfg(target_os = "linux")]
 pub fn peer_uid(peer: SocketAddr, ours: SocketAddr) -> Option<u32> {
     let mut found = None;
-    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
-        let Ok(text) = std::fs::read_to_string(table) else { continue };
+    for v6 in [false, true] {
+        // the kernel's own tables: a table that cannot be read is no row, and the answer is then none
+        let text = if v6 { std::fs::read_to_string("/proc/net/tcp6") } else { std::fs::read_to_string("/proc/net/tcp") };
+        let Ok(text) = text else { continue };
         match owner_in(&text, peer, ours) {
             Err(()) => return None,
             Ok(Some(uid)) if found.is_some() && found != Some(uid) => return None,

@@ -189,18 +189,24 @@ impl Store {
     }
 
     /// Every checked file here
-    pub fn held(&self) -> Vec<Held> {
-        let Ok(rd) = fs::read_dir(&self.dir) else { return vec![] };
-        let mut out: Vec<Held> = rd
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name().into_string().ok()?;
-                let meta = e.metadata().ok()?;
-                (crate::is_hex(&name, 64) && meta.is_file()).then_some(Held { sha256: name, size: meta.len() })
-            })
-            .collect();
+    /// (no folder yet is none; a folder that cannot be read is an error, never "no models")
+    pub fn held(&self) -> Result<Vec<Held>, Error> {
+        let rd = match fs::read_dir(&self.dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(e) => return Err(e.into()),
+        };
+        let mut out = Vec::new();
+        for e in rd {
+            let e = e?;
+            let Ok(name) = e.file_name().into_string() else { continue };
+            let meta = e.metadata()?;
+            if crate::is_hex(&name, 64) && meta.is_file() {
+                out.push(Held { sha256: name, size: meta.len() });
+            }
+        }
         out.sort_by(|a, b| a.sha256.cmp(&b.sha256));
-        out
+        Ok(out)
     }
 
     pub fn remove(&self, sha256: &str) -> Result<(), Error> {
@@ -237,7 +243,20 @@ mod tests {
         assert_eq!(seen, 3_000_000);
         assert_eq!(s.path(&f), Some(p));
         assert!(s.verify(&f).unwrap());
-        assert_eq!(s.held(), vec![Held { sha256: f.sha256.clone(), size: 3_000_000 }]);
+        assert_eq!(s.held().unwrap(), vec![Held { sha256: f.sha256.clone(), size: 3_000_000 }]);
+    }
+
+    // a folder that cannot be read is said so: it is never "no models" (what holds the models may be
+    // gone, or damaged, and a box that answers "none" would fetch them all again)
+    #[test]
+    fn a_folder_that_cannot_be_read_is_an_error_and_none_yet_is_none() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("models");
+        let s = Store::new(&dir).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
+        assert!(s.held().unwrap().is_empty(), "no folder yet: none");
+        std::fs::write(&dir, b"not a folder").unwrap();
+        assert!(s.held().is_err(), "a file where the folder is: an error");
     }
 
     #[test]
@@ -253,7 +272,7 @@ mod tests {
         assert!(matches!(s.receive(&f, &mut &[1u8; 10_001][..], &mut |_| {}), Err(Error::TooLong)));
         assert!(matches!(s.receive(&f, &mut &vec![2u8; 10_000][..], &mut |_| {}), Err(Error::Mismatch { .. })));
         assert_eq!(s.path(&f), None);
-        assert!(s.held().is_empty());
+        assert!(s.held().unwrap().is_empty());
         assert_eq!(s.partial_len(&f), 0);
     }
 

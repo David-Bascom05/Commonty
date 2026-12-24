@@ -14,9 +14,10 @@ SHARDS = 3
 # share them out evenly; only the balance depends on these
 SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192,
            "settings": 213, "games": 40, "computers": 59, "org": 92,
-           "passwords": 15, "pages": 60}
-# passwords and pages: guesses from their steps (9 and 37, about 1.7 s each as
-# Passwords' were), not measured yet
+           "passwords": 15, "pages": 60, "ai": 15}
+# passwords, pages and ai: guesses from their steps (9, 37 and 5; about 1.7 s
+# each as Passwords' were, and the AI steps' own 2 s each in a local walk), not
+# measured in CI yet
 # walked together, on one machine: organisations' steps start from Settings
 # and expect Home as Settings' steps arranged it (walk.rs, NEEDS)
 TOGETHER = {"org": "settings"}
