@@ -1464,6 +1464,7 @@ dependencies = [
  "commonty-feed",
  "commonty-games-core",
  "commonty-git",
+ "commonty-loopback",
  "commonty-mail",
  "commonty-mail-box",
  "commonty-monty",

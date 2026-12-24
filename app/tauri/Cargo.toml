@@ -151,6 +151,8 @@ tauri = { version = "2.13", features = ["isolation", "custom-protocol", "tray-ic
 minisign = "0.7"
 base64 = "0.22"
 tempfile = "3"
+# the certificate trusted from inside the app (nsstest.rs)
+commonty-loopback = { path = "../../core/loopback" }
 # a fake Chromecast's certificates, made in the test (movies_cast.rs)
 rcgen = "0.14"
 rsa = "0.10"
