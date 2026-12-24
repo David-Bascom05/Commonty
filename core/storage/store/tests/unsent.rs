@@ -81,8 +81,18 @@ impl World {
         self.deliver_until(now, silent, &|| false)
     }
     fn deliver_until(&mut self, now: u64, silent: u64, over: &dyn Fn() -> bool) -> Report {
+        let (mut again, mut report) = (std::mem::take(&mut self.again), Report::default());
+        again.round(&[self.keys.owner()], now, |_, again| {
+            report = self.turn(again, now, silent, over);
+            again.at.is_none()
+        });
+        self.again = again;
+        report
+    }
+    // this member's turn in a round
+    fn turn(&self, again: &mut Again, now: u64, silent: u64, over: &dyn Fn() -> bool) -> Report {
         self.other.asked.store(0, SeqCst);
-        deliver(&self.fleet, &Signers::root(self.keys.owner()), &|p| if p == 2 { silent } else { 0 }, &|p| p > 9, &Unmetered, &mut self.again, now, over)
+        deliver(&self.fleet, &Signers::root(self.keys.owner()), &|p| if p == 2 { silent } else { 0 }, &|p| p > 9, &Unmetered, again, now, over)
     }
     fn notes(&self) -> usize { self.mine.list("unsent/").unwrap().len() }
     fn there(&self, x: u8) -> Option<u64> {
@@ -226,14 +236,14 @@ fn a_note_of_a_box_that_is_gone_goes_and_one_of_a_place_not_known_now_stays() {
 fn round(worlds: &mut [World], again: &mut Again, now: u64) -> usize {
     worlds.sort_by_key(|w| w.keys.owner());
     let owners: Vec<_> = worlds.iter().map(|w| w.keys.owner()).collect();
-    let (first, n) = (again.first(&owners), owners.len());
-    (0..n).map(|i| {
-        let w = &mut worlds[(first + i) % n];
-        std::mem::swap(&mut w.again, again);
-        w.deliver(now, 0);
-        std::mem::swap(&mut w.again, again);
-        w.other.asked.load(SeqCst)
-    }).sum()
+    let mut asked = 0;
+    again.round(&owners, now, |owner, again| {
+        let w = worlds.iter().find(|w| w.keys.owner() == *owner).unwrap();
+        w.turn(again, now, 0, &|| false);
+        asked += w.other.asked.load(SeqCst);
+        again.at.is_none()
+    });
+    asked
 }
 
 // n members, in the order a round goes over them
@@ -286,6 +296,50 @@ fn many_members_a_box_fails_with_do_not_keep_it_from_those_after_them() {
         round(&mut worlds, &mut again, T0 + r * 900);
     }
     assert_eq!(left(&worlds), 0);
+}
+
+// Two boxes, each failing with a run of the 34 members; which runs, and for
+// each how many hours until both had every record they take (a day at most)
+fn two_boxes(keys: &[Keys], runs: [(usize, usize); 2]) -> Option<u64> {
+    let n = keys.len();
+    let fails = |b: usize, i: usize| (i + n - runs[b].0) % n < runs[b].1;
+    let mut thirds = Vec::new();
+    let mut worlds: Vec<World> = keys.iter().enumerate().map(|(i, k)| {
+        let mut w = world_of(k.clone(), 1);
+        let third = Arc::new(Box_ { mem: MemStore::new(1 << 30), mood: 0.into(), asked: 0.into(), never: Default::default() });
+        w.fleet.places.push(Place { id: 3, box_id: 3, ..w.fleet.places[1] });
+        w.fleet.stores.push(Some(third.clone()));
+        w.mine.put(&stripe_name(&[0; 32], 2, 1).replace("stripes/", "unsent/3/"), b"1").unwrap();
+        for (b, at) in [&w.other, &third].into_iter().enumerate() {
+            at.mood.store(if fails(b, i) { 4 } else { 0 }, SeqCst);
+        }
+        thirds.push(third);
+        w
+    }).collect();
+    let owed = |w: &World, i: usize| (0..2).any(|b| !fails(b, i) && !w.mine.list(&format!("unsent/{}/", b + 2)).unwrap().is_empty());
+    let mut again = Again::default();
+    (0..96).find(|r| {
+        round(&mut worlds, &mut again, T0 + r * 900);
+        !worlds.iter().enumerate().any(|(i, w)| owed(w, i))
+    }).map(|r| r / 4)
+}
+
+// each box is gone through at its own pace: what one fails with does not
+// decide where the other begins
+#[test]
+fn two_boxes_that_fail_with_different_members_both_take_all_the_others() {
+    let keys = members(34);
+    for (a, b) in [(6, 12), (30, 30)] {
+        let mut hours = Vec::new();
+        for x in (0..34).step_by(3) {
+            for y in (0..34).step_by(3) {
+                hours.push(two_boxes(&keys, [(x, a), (y, b)]));
+            }
+        }
+        let never = hours.iter().filter(|h| h.is_none()).count();
+        println!("{a} and {b}: longest {:?} h, {never} of {} not in a day", hours.iter().flatten().max(), hours.len());
+        assert_eq!(never, 0, "{a} and {b}");
+    }
 }
 
 #[test]

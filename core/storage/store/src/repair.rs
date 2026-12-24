@@ -1626,8 +1626,9 @@ pub struct Again {
     // boxes that did not answer, or failed for several members in a row
     boxes: BTreeMap<u64, Wait>,
     in_a_row: BTreeMap<u64, u32>,
-    // the last of those members: rounds begin with the one after
-    tried: Option<Hash>,
+    // the last of those members, for each such box: it is asked for the ones
+    // after, and from the first on once the round has passed the last
+    tried: BTreeMap<u64, Hash>,
     // boxes that took no record of this owner: the others' are given to
     // them, and the next try begins after the one refused
     refused: BTreeMap<(Hash, u64), (Wait, String)>,
@@ -1635,12 +1636,21 @@ pub struct Again {
     pub at: Option<(Hash, String)>,
 }
 impl Again {
-    // which of the owners, in order, a round begins with
-    pub fn first(&self, owners: &[Hash]) -> usize {
-        // kept: a round in which the box is left alone goes by without a try
-        let tried = self.tried.as_ref().map(|t| owners.partition_point(|o| o <= t));
-        let at = self.at.as_ref().map(|(at, _)| owners.partition_point(|o| o < at));
-        at.or(tried).filter(|i| *i < owners.len()).unwrap_or(0)
+    /// One round over `owners`, in order, from where the last one was over,
+    /// for as long as `each` says to go on
+    pub fn round(&mut self, owners: &[Hash], now: u64, mut each: impl FnMut(&Hash, &mut Again) -> bool) {
+        let first = self.at.as_ref().map_or(0, |(at, _)| owners.partition_point(|o| o < at) % owners.len().max(1));
+        self.tried.retain(|_, t| owners.last().is_some_and(|last| *t < *last));
+        for (i, owner) in owners[first..].iter().chain(&owners[..first]).enumerate() {
+            if !each(owner, self) {
+                return;
+            }
+            if first + i + 1 == owners.len() {
+                // a box left alone in this round has not been asked for those
+                let boxes = &self.boxes;
+                self.tried.retain(|place, _| boxes.get(place).is_some_and(|(at, _)| now < *at));
+            }
+        }
     }
 }
 // the frames one record takes: the account, the record, a look at a newer one
@@ -1704,7 +1714,7 @@ pub fn deliver(
             }
             let of = (owner.owner, place);
             let refused = again.refused.get(&of);
-            if again.boxes.get(&place).is_some_and(|(at, _)| now < *at) || refused.is_some_and(|((at, _), n)| now < *at || note <= *n) {
+            if again.tried.get(&place).is_some_and(|t| owner.owner <= *t) || again.boxes.get(&place).is_some_and(|(at, _)| now < *at) || refused.is_some_and(|((at, _), n)| now < *at || note <= *n) {
                 continue;
             }
             let Some(s) = fleet.store(place) else { continue };
@@ -1736,7 +1746,7 @@ pub fn deliver(
                             if *n >= IN_A_ROW {
                                 again.boxes.insert(place, longer(was, now, FAULTY_MOST));
                                 again.in_a_row.remove(&place);
-                                again.tried = Some(owner.owner);
+                                again.tried.insert(place, owner.owner);
                             }
                         } else if !crate::round::is_over(&e) {
                             again.boxes.insert(place, longer(was, now, AGAIN.1));

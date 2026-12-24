@@ -1038,17 +1038,14 @@ impl Repairer {
         let before = frames(None);
         let gone = self.gone();
         let mut again = self.again.lock().unwrap_or_else(|e| e.into_inner());
-        let first = again.first(&owners);
-        for owner in owners[first..].iter().chain(&owners[..first]) {
+        again.round(&owners, t, |owner, again| {
             // with no account to go by, no record can be judged: the notes stay
             let read = signers_read(&Scoped::new(self.stores[0].clone(), owner), owner);
-            let Some(signers) = read.ok().filter(|s| s.root.is_some() || !s.devices.is_empty()) else { continue };
+            let Some(signers) = read.ok().filter(|s| s.root.is_some() || !s.devices.is_empty()) else { return true };
             let over = || asks.over() || now() >= before.until;
-            r.add(&working(Work::Any, || deliver(&scoped(&fleet, owner), &signers, &silence, &gone, &before, &mut again, t, &over)));
-            if again.at.is_some() {
-                break;
-            }
-        }
+            r.add(&working(Work::Any, || deliver(&scoped(&fleet, owner), &signers, &silence, &gone, &before, again, t, &over)));
+            again.at.is_none()
+        });
         drop(again);
         self.rebuild_first(&fleet, &owners, &silence, t, &frames(None), &asks, &mut r);
         let searching = r.put_off > 0 || self.search(&fleet, &owners, &silence, t, &Shared { search: true, ..frames(None) }, &asks, &mut r);
