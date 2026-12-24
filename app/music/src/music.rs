@@ -39,6 +39,8 @@ const AUDIO: [&str; 10] = ["mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "w
 pub(crate) struct Opened {
     pub(crate) lib: Arc<RwLock<Music>>,
     token: String,
+    // what is being listened to, for the history
+    heard: Arc<Mutex<crate::music_heard::Heard>>,
 }
 fn open() -> &'static Mutex<HashMap<PathBuf, Opened>> {
     static OPEN: OnceLock<Mutex<HashMap<PathBuf, Opened>>> = OnceLock::new();
@@ -456,9 +458,41 @@ fn opened(device: &Device) -> Result<Opened, String> {
     let index_key = blake3::derive_key("commonty music index v1", &*key);
     let lib = Music::open(&dir.join("cache"), index_key, *key, *fp, ME, Whose::Personal(ME.into()), ME)?;
     let token = hex::encode(commonty_storage::crypto::random_bytes::<16>().map_err(|e| e.to_string())?);
-    let o = Opened { lib: Arc::new(RwLock::new(lib)), token };
+    let o = Opened { lib: Arc::new(RwLock::new(lib)), token, heard: Default::default() };
     open().lock().unwrap_or_else(|e| e.into_inner()).insert(device.dir.clone(), o.clone());
     Ok(o)
+}
+
+/// The history: what the player plays now is seen, and a listen that ended is a line of it
+fn note_listening(device: &Device, o: &Opened, s: &commonty_music_play::Status) {
+    let playing = s.track.as_ref().filter(|t| t.space == ME).map(|t| t.id.as_str());
+    let ended = o.heard.lock().unwrap_or_else(|e| e.into_inner()).see(playing, s.position_ms);
+    let Some((track, secs)) = ended else { return };
+    let store = Store(device);
+    let id = hex::encode(&blake3::hash(device.dir.to_string_lossy().as_bytes()).as_bytes()[..8]);
+    // a play too short, a track no longer here or history paused is no line: nothing to say
+    let _ = o.lib.write().unwrap_or_else(|e| e.into_inner()).played(&Mine(&store), &id, &track, now() as i64, secs);
+}
+
+/// What the person listened to, for the window: the songs played lately, the most played of the last
+/// 30 days, and the year's recap (the library's names for each; a song since removed has none)
+fn history_json(lib: &Music, at: i64) -> Value {
+    use commonty_music_core::history;
+    let plays = lib.history();
+    let name = |r: &TrackRef| lib.track(&r.id).filter(|_| r.space == ME).map(song);
+    let recent: Vec<Value> = history::recent(&plays, 30).iter().filter_map(name).collect();
+    let most: Vec<Value> = history::most_played(&plays, at - 30 * 86_400, at + 1, 30).iter()
+        .filter_map(|(r, n)| name(r).map(|mut s| { s["plays"] = json!(n); s })).collect();
+    let tracks: HashMap<TrackRef, &Track> = lib.tracks().map(|t| (TrackRef::new(ME, &t.id), t)).collect();
+    let year = history::year_of(at);
+    let r = history::recap(&plays, year, &tracks);
+    let pairs = |v: &[(String, u32)]| v.iter().map(|(n, c)| json!({ "name": n, "plays": c })).collect::<Vec<_>>();
+    json!({
+        "recent": recent, "most": most, "paused": lib.settings().history_paused,
+        "recap": { "year": r.year, "plays": r.plays, "minutes": r.minutes, "days": r.days,
+            "tracks": r.tracks.iter().filter_map(|(t, c)| name(t).map(|mut s| { s["plays"] = json!(c); s })).collect::<Vec<_>>(),
+            "artists": pairs(&r.artists), "albums": pairs(&r.albums), "genres": pairs(&r.genres) },
+    })
 }
 
 fn nobody(_: &str, _: u64) -> Standing { Standing { role: None, rung: None, rights: Default::default() } }
@@ -562,7 +596,12 @@ impl MusicExt for Device {
                 o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(&store, &mine, &nobody, now() as i64)?;
                 Ok(json!({ "ok": true }))
             }
-            Some("status") => Ok(player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p))),
+            Some("status") => {
+                let p = player_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if let Some(p) = &p { note_listening(self, &o, &p.status()); }
+                Ok(p.map_or(Value::Null, |p| status_json(&p)))
+            }
+            Some("history") => Ok(history_json(&o.lib.read().unwrap_or_else(|e| e.into_inner()), now() as i64)),
             Some("play") => {
                 let ids: Vec<&str> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(Value::as_str).collect();
                 let refs: Vec<TrackRef> = ids.iter().map(|id| TrackRef::new(ME, id)).collect();
@@ -1039,5 +1078,38 @@ mod tests {
         assert_eq!((p.name.as_str(), p.tracks.len()), ("Sunday", 1));
         assert!(save_playlist(&mut lib, &mine, "  ", &[a.as_str()], 200).is_err());
         assert!(read_playlist(&lib, "").is_err());
+    }
+
+    #[test]
+    fn what_is_listened_to_becomes_history_only_when_it_counts() {
+        let d = tempfile::tempdir().unwrap();
+        let mem = Mem::default();
+        let mut lib = Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap();
+        let read = tags::Read {
+            container: tags::Container::Flac, codec: tags::Codec::Flac, rate: 44100, channels: 2, depth: Some(16), length_ms: Some(180_000),
+            bitrate: None, delay: 0, padding: 0, pictures: vec![], lyrics: Default::default(),
+            tags: Tags { title: Some("Harbour Lights".into()), ..Default::default() },
+        };
+        let audio = vec![5u8; 4000];
+        let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(audio.clone()))) };
+        let id = lib.add_file(&mem, &open, &read, Tags::default(), None, 100).unwrap();
+        let mine = Mine(&mem);
+        let mut heard = crate::music_heard::Heard::default();
+        // a listen of 3 seconds is a skip; one of over half the song is a line
+        heard.see(Some(&id), 0);
+        heard.see(Some(&id), 3_000);
+        let skipped = heard.see(None, 0).unwrap();
+        assert!(!lib.played(&mine, "dev1", &skipped.0, 1_000, skipped.1).unwrap());
+        heard.see(Some(&id), 0);
+        heard.see(Some(&id), 100_000);
+        let heard_it = heard.see(None, 0).unwrap();
+        assert!(lib.played(&mine, "dev1", &heard_it.0, 2_000, heard_it.1).unwrap());
+        let h = lib.history();
+        assert_eq!((h.len(), h[0].track.id.as_str(), h[0].secs), (1, id.as_str(), 100));
+        // and the window's view of it: this song, recently and in the year's recap, by its names
+        let v = history_json(&lib, 2_500);
+        assert_eq!(v["recent"][0]["id"], id.as_str());
+        assert_eq!(v["most"][0]["plays"], 1);
+        assert_eq!((v["recap"]["plays"].as_u64(), v["recap"]["tracks"][0]["title"].as_str()), (Some(1), Some("Harbour Lights")));
     }
 }

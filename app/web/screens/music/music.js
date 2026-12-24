@@ -261,7 +261,8 @@ function drawSide(l) {
   side.replaceChildren(
     el("div", { className: "mu-panel" },
       nav("all", view.kind === "home", "Home", () => show({ kind: "home" })),
-      nav("sound", view.kind === "radio", "Radio", () => show({ kind: "radio" }))),
+      nav("sound", view.kind === "radio", "Radio", () => show({ kind: "radio" })),
+      nav("clock", view.kind === "history", "Listening", () => show({ kind: "history" }))),
     el("div", { className: "mu-panel mu-lib" },
       el("div", { className: "mu-libhead" }, el("span", { text: "Your library" }),
         el("button", { type: "button", className: "mu-plus", ariaLabel: "Add music", text: "+", onclick: (e) => openMenu(e.currentTarget) })),
@@ -307,7 +308,7 @@ const albumItem = (a) => ({ id: a.id, name: a.title, sub: [a.year, a.artist].fil
 function drawMain(l = lib ? whole(lib) : nothing()) {
   const main = page.querySelector(".mu-main");
   const note = el("p", { className: "mu-note", role: "status" });
-  const body = { home: homeView, radio: radioView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
+  const body = { home: homeView, radio: radioView, history: historyView, archive: archiveView, archiveitem: archiveItemView, podcast: podcastView, server: serverView, serveralbum: serverAlbumView, album: albumView, playlist: playlistView, artist: artistView, songs: songsView, search: searchView }[view.kind] ?? homeView;
   main.replaceChildren(note, ...[body(l)].flat().filter(Boolean));
   if (lib?.import) drawNote();
   main.scrollTop = 0;
@@ -374,6 +375,26 @@ function podcastView() {
       el("table", { className: "mu-table" }, el("thead", {}, el("tr", {}, el("th", { text: "" }), el("th", { text: "Episode" }), el("th", { className: "r", text: "Time" }))), el("tbody", {}, ...rows)));
   }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `The feed did not open: ${e}` })));
   return body;
+}
+
+// what the person listened to: kept in their own storage, never sent anywhere; the year's recap at the end
+function historyView() {
+  const body = el("div", {}, el("p", { className: "mu-empty", text: "Loading…" }));
+  const head = el("div", { className: "mu-hero" }, el("div", {}, el("span", { className: "kind", text: "Private" }), el("h1", { text: "Listening" })));
+  head.style.setProperty("--h", hue("Listening"));
+  const row = (s) => tile({ name: s.title, sub: [s.artist, s.plays ? plural(s.plays, "play") : ""].filter(Boolean).join(" · "), art: s.art }, () => play([s.id], 0));
+  const names = (title, v) => v.length ? el("section", {}, el("h2", { text: title }), el("ol", {}, ...v.slice(0, 5).map((x) => el("li", { text: `${x.name} · ${plural(x.plays, "play")}` })))) : null;
+  ask({ do: "history" }).then((h) => {
+    const r = h.recap;
+    body.replaceChildren(...[
+      h.paused ? el("p", { className: "mu-empty", text: "History is paused in Music settings: nothing new is kept." }) : null,
+      h.recent.length ? shelf("Played lately", h.recent.slice(0, 12).map(row)) : el("p", { className: "mu-empty", text: "Songs you play will be listed here. A song counts once you have heard over half of it." }),
+      h.most.length ? shelf("Most played this month", h.most.slice(0, 12).map(row)) : null,
+      r.plays ? el("section", { className: "mu-recap" }, el("h2", { text: `Your ${r.year}` }),
+        el("p", { text: `${plural(r.plays, "play")} · ${plural(r.minutes, "minute")} · ${plural(r.days, "day")} with music` }),
+        ...[names("Artists", r.artists), names("Albums", r.albums), names("Genres", r.genres)].filter(Boolean)) : null].filter(Boolean));
+  }, (e) => body.replaceChildren(el("p", { className: "mu-empty", text: `Could not read the history: ${e}` })));
+  return el("div", { className: "mu-podcast" }, head, body);
 }
 
 // internet radio: stations of the Radio Browser directory, searched by the words typed (only those are sent)

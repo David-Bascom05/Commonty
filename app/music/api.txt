@@ -44,6 +44,7 @@ crate::music_cast_serve: impl Serve :: pub fn start(source: Arc<dyn RangeSource>
 crate::music_cast_serve: impl Serve :: pub fn url(&self) -> String
 crate::music_cast_serve: pub struct Serve
 crate::music_cast_serve: pub struct Serve :: pub addr: SocketAddr
+crate::music_heard: impl Heard
 crate::music_lookup: impl Fetch for Http
 crate::music_podcast: impl Feeds for Web
 crate::music_podcast: impl FileHandle for Station

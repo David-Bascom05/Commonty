@@ -1224,6 +1224,7 @@ fn desktop() -> Vec<Step> {
         s("MusicPause", "document.querySelector('.mu-ctl.big').click()", "=document.querySelector('.mu-ctl.big').getAttribute('aria-label') === 'Play'"),
         s("MusicQueue", "[...document.querySelectorAll('.mu-tab')].find((b) => b.textContent === 'Queue').click()", "=document.querySelectorAll('.mu-panel-over .mu-q').length === 3 && document.querySelector('.mu-panel-over .mu-q.now b')?.textContent === 'Harbour Lights'"),
         s("MusicLyrics", "[...document.querySelectorAll('.mu-tab')].find((b) => b.textContent === 'Lyrics').click()", "=[...document.querySelectorAll('.mu-panel-over p')].some((p) => p.textContent === 'We left at dusk')"),
+        s("MusicListening", "[...document.querySelectorAll('.mu-nav')].find((b) => b.textContent.startsWith('Listening')).click()", "=document.querySelector('.mu-hero h1')?.textContent === 'Listening' && document.querySelector('.mu-recap h2')?.textContent === 'Your 2026' && document.querySelectorAll('.mu-podcast .mu-card').length >= 2"),
         s("MusicSettings", "document.querySelector('.mu-settings').click()", "=document.querySelector('.music-tab .link-back')?.textContent === '← Back to Music' && document.querySelector('.music-tab c-row')"),
         s("MusicBack", "document.querySelector('.music-tab .link-back').click()", "=document.querySelector('.mu-page') && document.querySelector('.mu-now > span:last-child b')?.textContent === 'Harbour Lights'"),
         // Settings remembers the tab it was last on: back on Account, then Home
