@@ -123,6 +123,7 @@ crate::s3: impl From<Failed> for Error
 crate::s3: impl Reply
 crate::s3: impl Request<'_>
 crate::s3: impl Server
+crate::s3: impl Server :: pub fn admits(&self, raw: &Raw, time: u64) -> Result<(), Reply>
 crate::s3: impl Server :: pub fn handle(&self, ctx: &Ctx, req: Request) -> Result<Reply, Error>
 crate::s3: impl Server :: pub fn new(store: Arc<dyn Store>, buckets: BTreeMap<String, Thing>, place: Place, head: impl Fn() -> Option<Head> + Send + Sync + 'static) -> Server
 crate::s3: impl Server :: pub fn respond(&self, raw: &Raw, body: Vec<u8>, time: u64) -> Reply
