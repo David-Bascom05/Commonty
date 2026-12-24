@@ -52,6 +52,14 @@ pub enum Judged {
 /// agent asked again after a restart) or one the service never answered is
 /// judged from the status alone, and told as unknown when that cannot be.
 pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -> commonty_control_worker::compute::Done {
+    hand_on_with(&mut |line| ask(socket, line), order)
+}
+
+/// `hand_on`, with the compute service behind `ask`: a line in, its answer
+pub fn hand_on_with(
+    ask: &mut dyn FnMut(&str) -> Result<serde_json::Value, String>,
+    order: &commonty_control_worker::wire::Envelope,
+) -> commonty_control_worker::compute::Done {
     use commonty_control_worker::compute::Done;
     let seq = order.sequence;
     let unknown = |e: String| Done { seq, error: Some(format!("outcome unknown: {e}")), unknown: true };
@@ -59,12 +67,13 @@ pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -
         Ok(l) => l,
         Err(e) => return unknown(e.to_string()),
     };
-    let status = || match ask(socket, r#"{"ask":"status"}"#) {
+    let first = ask(&line);
+    let mut status = || match ask(r#"{"ask":"status"}"#) {
         Ok(s) if s.get("ok").is_some() => judged(&order.payload, &s["ok"]),
         Ok(s) => Judged::Unknown(s["error"].as_str().unwrap_or("no status").to_string()),
         Err(e) => Judged::Unknown(e),
     };
-    match ask(socket, &line) {
+    match first {
         Ok(v) if v.get("ok").is_some() => Done { seq, error: None, unknown: false },
         // a definite refusal, unless the box holds it as ordered anyway
         Ok(v) if v["stale"] != true => {
@@ -86,6 +95,23 @@ pub fn hand_on(socket: &Path, order: &commonty_control_worker::wire::Envelope) -
     }
 }
 
+/// The computers the box holds until the controller says they are still its
+/// own, from the compute service's status (none if it cannot be asked)
+pub fn held(socket: &Path) -> Vec<String> {
+    ask(socket, r#"{"ask":"status"}"#).map_or_else(|_| Vec::new(), |s| held_in(&s["ok"]))
+}
+
+/// `held`, of a status
+pub fn held_in(status: &serde_json::Value) -> Vec<String> {
+    let mut ids: Vec<String> = status["computers"].as_array().into_iter().flatten()
+        .filter(|c| c["held"] == true)
+        .filter_map(|c| c["id"].as_str().map(String::from))
+        .take(commonty_control_worker::compute::MOST_HELD)
+        .collect();
+    ids.sort();
+    ids
+}
+
 /// Whether what the box holds (its status) is what an order meant
 pub fn judged(order: &str, status: &serde_json::Value) -> Judged {
     let Ok(o) = serde_json::from_str::<serde_json::Value>(order) else { return Judged::Unknown("the order does not read".into()) };
@@ -99,9 +125,17 @@ pub fn judged(order: &str, status: &serde_json::Value) -> Judged {
         ("create" | "start" | "stop" | "delete" | "restore", None) => false,
         ("create", Some(_)) => true,
         ("start", Some(c)) => c["running"] == true,
-        ("stop", Some(c)) => c["running"] == false,
+        // down is not stopped: one still wanted running comes up again. One
+        // in Trash was not stopped by this order: the box refused it, and
+        // saying done would hide why the computer is there
+        ("stop", Some(c)) => c["running"] == false && c["wanted"] != true && c["trashed"].is_null(),
         ("delete", Some(c)) => !c["trashed"].is_null(),
-        ("restore", Some(c)) => c["trashed"].is_null(),
+        // back from Trash, stopped: after a delete that failed it never
+        // left, and may still run
+        ("restore", Some(c)) => c["trashed"].is_null() && c["wanted"] != true,
+        // confirmed as this box's: no longer held
+        ("keep", c) => c.is_some_and(|c| c["held"] != true),
+        ("replaced", c) => c.is_none(),
         // what the status cannot show (a save, a resize, a rebuild) or a
         // verb this agent does not know: never taken as done
         (other, _) => return Judged::Unknown(format!("the status cannot show a {other:?}")),
@@ -207,5 +241,22 @@ mod tests {
         std::fs::write(dir.join("ubuntu.qcow2"), b"").unwrap();
         assert_eq!(images(&dir), vec!["games", "nixos", "ubuntu"]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+
+    #[test]
+    fn the_held_computers_are_said_and_a_keep_is_judged() {
+        let status = serde_json::json!({"computers": [
+            {"id": "1123456789abcdef", "held": true}, {"id": "0123456789abcdef", "held": true}, {"id": "2123456789abcdef", "held": false},
+        ]});
+        assert_eq!(held_in(&status), ["0123456789abcdef", "1123456789abcdef"]);
+        assert!(held_in(&serde_json::json!({})).is_empty(), "a service from before this says none");
+        let keep = |id: &str| judged(&serde_json::json!({"do": "keep", "id": id}).to_string(), &status);
+        assert_eq!(keep("2123456789abcdef"), Judged::Held);
+        assert_eq!(keep("0123456789abcdef"), Judged::NotHeld);
     }
 }

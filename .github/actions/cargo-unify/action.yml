@@ -21,5 +21,9 @@ runs:
         cp "$(rustup which --toolchain "$NIGHTLY" cargo)" "$d/"
         if command -v cygpath > /dev/null; then d=$(cygpath -w "$d"); fi
         echo "$d" >> "$GITHUB_PATH"
+        # rustup's own cargo tells the rustc it starts which toolchain; this one
+        # does not, and rustc would go by the rust-toolchain.toml some crates
+        # carry in their folder: another compiler, installed in mid-build
+        echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d' ' -f1)" >> "$GITHUB_ENV"
         echo "CARGO_UNSTABLE_FEATURE_UNIFICATION=true" >> "$GITHUB_ENV"
         echo "CARGO_RESOLVER_FEATURE_UNIFICATION=workspace" >> "$GITHUB_ENV"

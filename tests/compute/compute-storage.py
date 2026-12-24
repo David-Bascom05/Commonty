@@ -109,6 +109,10 @@ with subtest("a computer left running starts again once the network's socket com
     # service's attach socket (home3, 2026-12-13: one try, and it stayed off)
     box.succeed(f"systemctl stop commonty-computer-{A}.service commonty-storage.service commonty-compute.service")
     box.succeed("systemctl start commonty-compute.service")
+    # its record alone starts nothing: held until the controller's keep
+    box.wait_until_succeeds(f"""echo '{{"ask":"status"}}' | commonty-compute-box order {CONF} | grep -q '"held":true'""", timeout=60)
+    box.fail(f"systemctl is-active commonty-computer-{A}.service")
+    order(dict(do="keep", id=A))
     box.wait_until_succeeds(f"journalctl -u commonty-compute -o cat | grep -q 'computer {A}: .*private network.*(try 1 of'", timeout=60)
     box.fail(f"systemctl is-active commonty-computer-{A}.service")
     box.succeed("systemctl start commonty-storage.service")

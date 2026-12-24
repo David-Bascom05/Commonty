@@ -363,6 +363,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-control-sim" = rec {
+      packageId = "commonty-control-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-control-sim";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-control-worker" = rec {
       packageId = "commonty-control-worker";
       build = internal.buildRustCrateWithFeatures {
@@ -767,6 +777,16 @@ rec {
       packageId = "commonty-provenance";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-provenance";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-sim" = rec {
+      packageId = "commonty-sim";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-sim";
       };
 
       # Debug support which might change between releases.
@@ -7605,6 +7625,64 @@ rec {
         libName = "commonty_control_core";
 
       };
+      "commonty-control-sim" = rec {
+        crateName = "commonty-control-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/control/sim; };
+        libName = "commonty_control_sim";
+        dependencies = [
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+            usesDefaultFeatures = false;
+          }
+          {
+            name = "commonty-compute-box";
+            packageId = "commonty-compute-box";
+          }
+          {
+            name = "commonty-control-agent";
+            packageId = "commonty-control-agent";
+          }
+          {
+            name = "commonty-control-worker";
+            packageId = "commonty-control-worker";
+            features = [ "library" ];
+          }
+          {
+            name = "commonty-sim";
+            packageId = "commonty-sim";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" ];
+          }
+        ];
+
+      };
       "commonty-control-worker" = rec {
         crateName = "commonty-control-worker";
         version = "0.1.0";
@@ -9616,6 +9694,14 @@ rec {
             packageId = "x509-parser";
           }
         ];
+
+      };
+      "commonty-sim" = rec {
+        crateName = "commonty-sim";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/sim; };
+        libName = "commonty_sim";
 
       };
       "commonty-storage" = rec {

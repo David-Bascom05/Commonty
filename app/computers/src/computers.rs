@@ -97,6 +97,9 @@ pub fn shown(c: &Value, username: &str) -> Value {
         "purging"
     } else if c["trashed"].as_u64().unwrap_or(0) != 0 {
         "trash"
+    } else if c["pending"] == "stop" {
+        // asked and not yet confirmed, whatever failed before
+        "stopping"
     } else if c["unmade"] == true || !c["failed"].as_str().unwrap_or("").is_empty() {
         "failed"
     } else {
@@ -120,6 +123,7 @@ pub fn shown(c: &Value, username: &str) -> Value {
         "state": state,
         // the order its box has yet to answer, if any
         "pending": c["pending"],
+        "boxAway": c["boxAway"] == true,
         "failed": c["failed"],
         // on one of the member's own boxes, or someone else's
         "ours": c["ours"] == true,
@@ -650,7 +654,8 @@ pub struct Paced {
 
 /// a computer with an order on its way to its box, or being purged
 fn under_way(list: &Value) -> bool {
-    list["computers"].as_array().into_iter().flatten().any(|c| c["pending"].is_string() || c["purging"] == true)
+    // one whose box is away may wait for days: looked at at the usual pace
+    list["computers"].as_array().into_iter().flatten().any(|c| c["boxAway"] != true && (c["pending"].is_string() || c["purging"] == true))
 }
 
 impl Paced {
@@ -1136,6 +1141,7 @@ mod tests {
         let c = |v: Value| shown(&v, "Dana")["state"].as_str().unwrap().to_string();
         assert_eq!(c(json!({ "running": true, "trashed": 0, "pending": "create" })), "starting");
         assert_eq!(c(json!({ "running": true, "trashed": 0, "pending": null })), "running");
+        assert_eq!(c(json!({ "running": false, "trashed": 0, "pending": "stop", "failed": "busy" })), "stopping");
         assert_eq!(c(json!({ "running": false, "trashed": 0, "failed": "no room" })), "failed");
         assert_eq!(c(json!({ "running": false, "trashed": 5 })), "trash");
         assert_eq!(c(json!({ "running": false, "trashed": 5, "purging": true })), "purging");

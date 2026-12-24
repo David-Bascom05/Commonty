@@ -5,7 +5,7 @@
 
 use commonty_compute_box::computer::{Computer, Os, Where, GIB, OVERHEAD};
 use commonty_compute_box::games::{check_piece, open, seal, PIECE};
-use commonty_compute_box::host::{disk_ok, free_uid};
+use commonty_compute_box::host::{disk_ok, free_uid, Config, Host};
 use commonty_compute_box::order::{bare_keys, check_keys, check_user, verify, Order, Pins, OPERATION};
 use commonty_compute_box::qemu::nic;
 use commonty_compute_box::seed::hostname;
@@ -169,4 +169,91 @@ fn what_reaches_qemu_is_checked_and_names_are_made_safe() {
     assert_eq!(hostname(&Computer { name: "9lives".into(), ..settings() }), "computer-01234567");
     assert_eq!(free_uid((100, 102), [100, 102].into_iter()), Some(101));
     assert_eq!(free_uid((100, 101), [100, 101].into_iter()), None);
+}
+
+/// A box with one computer its record says runs, as it is after it comes back
+fn came_back(name: &str, key: &SigningKey, placement: u64) -> (std::path::PathBuf, Host) {
+    let p = pins(key);
+    let d = std::env::temp_dir().join(format!("compute-one-copy-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("state/computers").join(&settings().id)).unwrap();
+    std::fs::write(d.join("state/computers").join(&settings().id).join("home.qcow2"), b"the only copy").unwrap();
+    let record = json!({ "settings": settings(), "user": "dana", "ssh_keys": [SSH], "uid": 60000, "generation": 1,
+        "backing": "/x", "running": true, "saves": 0, "trashed": null, "placement": placement });
+    std::fs::write(d.join("state/state.json"), json!({ "epoch": 1, "sequence": 0, "computers": { settings().id: record } }).to_string()).unwrap();
+    let config: Config = serde_json::from_value(json!({
+        "fleet": p.fleet, "controller_key": p.controller_key, "controller_epoch": 1, "box_id": p.box_id, "uids": [60000, 60001],
+        "state": d.join("state"), "run": d.join("run"), "qemu": "false", "qemu_img": "false", "images": d, "nested": false,
+        "attach": "/a", "systemd_run": "false", "systemctl": "false", "mkfs_fat": "false", "mcopy": "false", "cpu_millis": 8000, "memory": 16 * GIB,
+    }))
+    .unwrap();
+    (d, Host::open(config).unwrap())
+}
+
+/// `order` offered to the box and, when it begins, done
+fn offer(h: &mut Host, key: &SigningKey, sequence: u64, order: serde_json::Value) -> Result<(), String> {
+    let e = envelope(key, &pins(key), sequence, order.to_string(), 1000);
+    let id = settings().id;
+    let job = h.take_at(&e, 1000)?;
+    let done = job.run();
+    h.finish(&id, None, done).map(|_| ())
+}
+
+#[test]
+fn after_it_comes_back_a_box_starts_only_what_the_controller_confirms() {
+    let key = SigningKey::from_bytes(&[1; 32]);
+    let id = settings().id;
+    let (d, mut h) = came_back("held", &key, 0);
+    assert!(h.held(&id) && h.wanted().is_empty() && h.take_due().is_empty());
+    assert_eq!(h.status_with(&|_| false)["computers"][0]["held"], true);
+    offer(&mut h, &key, 1, json!({ "do": "keep", "id": id })).unwrap();
+    assert_eq!((h.wanted(), h.take_due()), (vec![id.clone()], vec![id.clone()]));
+    // one the member has stopped since is stopped, never due
+    let (d2, mut h) = came_back("stopped", &key, 0);
+    offer(&mut h, &key, 1, json!({ "do": "stop", "id": id })).unwrap();
+    assert!(h.wanted().is_empty() && h.take_due().is_empty() && !h.held(&id));
+    let _ = (std::fs::remove_dir_all(d), std::fs::remove_dir_all(d2));
+}
+
+#[test]
+fn the_only_copy_of_a_disk_is_cleared_only_for_a_newer_placement() {
+    let key = SigningKey::from_bytes(&[1; 32]);
+    let id = settings().id;
+    let (d, mut h) = came_back("replaced", &key, 2);
+    let disk = d.join("state/computers").join(&id).join("home.qcow2");
+    let replaced = |n: u64| json!({ "do": "replaced", "id": settings().id, "placement": n });
+    // this placement's, an older one's, or none said: nothing is cleared
+    for (seq, order) in [(1, replaced(2)), (2, replaced(1)), (3, json!({ "do": "replaced", "id": id }))] {
+        assert!(offer(&mut h, &key, seq, order).is_err());
+        assert!(disk.exists() && h.held(&id));
+    }
+    // and no other order of an older placement is taken
+    assert!(offer(&mut h, &key, 4, json!({ "do": "keep", "id": id, "placement": 1 })).is_err());
+    assert!(h.held(&id));
+    offer(&mut h, &key, 5, replaced(3)).unwrap();
+    assert!(!disk.exists() && h.state.computers.is_empty() && h.take_due().is_empty());
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// The box's record as v0.46 wrote it is read whole: nothing is lost, what it
+/// left running waits for the controller, and nothing new is written into it
+#[test]
+fn a_record_saved_by_the_last_release_is_read_and_held() {
+    use commonty_compute_box::host::State;
+    let old = include_str!("fixtures/state-v0.46.json");
+    let state: State = serde_json::from_str(old).unwrap();
+    assert_eq!(serde_json::to_value(&state).unwrap(), serde_json::from_str::<serde_json::Value>(old).unwrap());
+    let d = std::env::temp_dir().join(format!("compute-old-state-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(d.join("state")).unwrap();
+    std::fs::write(d.join("state/state.json"), old).unwrap();
+    let config: Config = serde_json::from_value(json!({
+        "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 4, "uids": [60000, 60001],
+        "state": d.join("state"), "run": d.join("run"), "qemu": "false", "qemu_img": "false", "images": d, "nested": false,
+        "attach": "/a", "systemd_run": "false", "systemctl": "false", "mkfs_fat": "false", "mcopy": "false", "cpu_millis": 8000, "memory": 16 * GIB,
+    }))
+    .unwrap();
+    let h = Host::open(config).unwrap();
+    assert!(h.held("0123456789abcdef") && !h.held("1123456789abcdef") && h.wanted().is_empty());
+    let _ = std::fs::remove_dir_all(d);
 }

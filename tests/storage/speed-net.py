@@ -159,9 +159,14 @@ with subtest("a device back after a week away catches up within seconds, files a
     # the phone took the owner's home pins from the boxes, and the house's
     # recovery commits are admitted (best effort: one home). The phone,
     # recovered from the key, needs protected admission, which one home
-    # cannot give: its saves wait, by design (storage-retention-protocol.md)
+    # cannot give: its saves wait, by design (storage-retention-protocol.md).
+    # A build without home-loss protection (src/protection.rs) keeps no
+    # retention on the boxes and makes no recovery commit at all
     laptop.succeed("test -e /tmp/phone/recovery-homes")
-    laptop.succeed("grep -q best-effort /tmp/house/recovery-flush-seq")
+    if nix["protects"]:
+        laptop.succeed("grep -q best-effort /tmp/house/recovery-flush-seq")
+    else:
+        laptop.succeed("test ! -e /tmp/house/recovery-flush-seq")
     for week in range(3):
         # a week of the house device's changes: new files, new versions, deletions
         laptop.succeed(

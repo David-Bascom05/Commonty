@@ -91,6 +91,11 @@ with subtest("tried again hourly, and well again once it runs"):
     box.wait_until_succeeds("systemctl is-active commonty-hog.service", timeout=60)
     box.succeed("systemctl stop commonty-hog.service")
     report()
+    # mailed, so said to be mended only once it stayed well for SETTLE
+    # (tests/alerts/alerts.nix)
+    assert "well again: shed" not in mail(), mail()
+    box.succeed("sleep 16")
+    report()
     assert "well again: shed" in mail(), mail()
 
 with subtest("under pressure a member's computer gives way to storage: CPU, then memory"):

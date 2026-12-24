@@ -185,3 +185,23 @@ fn an_asker_past_the_ceiling_waits_out_the_minute_and_a_box_is_hinted_once_a_min
     assert!(pace.due(119).is_empty());
     assert_eq!(pace.due(120), vec![("b".to_string(), vec!["compute-v1"])]);
 }
+
+/// The computers as v0.46's controller saved them (a create that failed, one
+/// stopped and one deleted while their box was away): this controller reads
+/// them, loses none, and what was stopped or deleted still reaches the box
+#[test]
+fn computers_saved_by_the_last_release_are_read_and_their_orders_kept() {
+    use commonty_control_worker::compute::Computers;
+    let old = include_str!("fixtures/computers-v0.46.json");
+    let mut c: Computers = serde_json::from_str(old).unwrap();
+    assert_eq!(c.kept.len(), 3);
+    let waits: Vec<u64> = c.boxes["4"].waiting.iter().map(|w| w.seq).collect();
+    // ten days on: a delete and a stop never run out, read from old state too
+    c.forget(1002 + 10 * 86_400);
+    assert_eq!(c.boxes["4"].waiting.iter().map(|w| w.seq).collect::<Vec<_>>(), waits);
+    let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+    assert_eq!(c.answer(4, 0, &"06".repeat(32), 1, 1002 + 10 * 86_400, &key).unwrap().len(), 2);
+    // and saved again with nothing new in it: the last release can still read
+    // it, should this one be rolled back
+    assert_eq!(serde_json::to_value(&c).unwrap(), serde_json::from_str::<serde_json::Value>(old).unwrap());
+}

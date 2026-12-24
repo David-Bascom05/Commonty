@@ -289,7 +289,17 @@ fn connect(
         // the orders for this box's computers, handed to its compute service
         // one at a time, each signed afresh, on a thread of their own: a
         // computer's disks take a while to make, and reports go on meanwhile
-        let gap = COMPUTE_GAP.load(std::sync::atomic::Ordering::SeqCst);
+        let mut gap = COMPUTE_GAP.load(std::sync::atomic::Ordering::SeqCst);
+        // computers held for the controller's word, not yet answered for: asked
+        // every minute however many asks failed, so they are back within a
+        // minute or two of the connection
+        if super::now()? >= compute_asked.saturating_add(HINT_GAP) {
+            let held = commonty_control_agent::compute::held(Path::new(commonty_control_agent::compute::SOCKET));
+            if !held.is_empty() && held != *COMPUTE_ASKED_HELD.lock().unwrap_or_else(|p| p.into_inner()) {
+                compute_hinted = true;
+                gap = HINT_GAP;
+            }
+        }
         if hint_due(super::now()?, compute_asked, compute_hinted, 3600, gap) && Path::new(commonty_control_agent::compute::SOCKET).exists() {
             // while orders are being handed on, asked again at the next turn
             if !COMPUTE_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -338,6 +348,8 @@ pub const HINT_GAP: u64 = 60;
 pub fn hint_due(now: u64, last: u64, hinted: bool, every: u64, gap: u64) -> bool {
     now >= last.saturating_add(every) || (hinted && now >= last.saturating_add(gap))
 }
+// the held computers the controller has last been asked about, and answered
+static COMPUTE_ASKED_HELD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 static COMPUTE_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 // the least gap between asks for orders: a minute, doubled after each
 // failed ask up to an hour, a minute again once one is answered
@@ -357,18 +369,34 @@ fn compute_orders(config: &Config, key: &ed25519_dalek::SigningKey) {
     // ask that failed could not tell waits for the next.
     let mut done: Vec<Done> = std::mem::take(&mut *COMPUTE_UNTOLD.lock().unwrap_or_else(|p| p.into_inner()));
     let mut more = false;
+    // said with the first ask
+    let mut held = commonty_control_agent::compute::held(Path::new(commonty_control_agent::compute::SOCKET));
     // bounded: a box never asks without end
     for _ in 0..64 {
         let after = COMPUTE_AFTER.load(Ordering::SeqCst);
         let tell = !more || done.iter().any(|d| d.error.is_some()) || done.len() >= MOST_DONE;
         let told: Vec<Done> = if tell { done.drain(..done.len().min(MOST_DONE)).collect() } else { Vec::new() };
-        let ask = serde_json::json!({ "after": after, "done": told }).to_string();
+        let mut ask = serde_json::json!({ "after": after, "done": told });
+        if !held.is_empty() {
+            ask["held"] = serde_json::json!(held);
+        }
+        let ask = ask.to_string();
         let got = super::enrollment::call(config, "compute-orders", ask, key)
             .and_then(|a| serde_json::from_str::<Orders>(&a).map_err(|e| e.to_string()));
         let orders = match got {
             Ok(o) => {
                 COMPUTE_GAP.store(HINT_GAP, Ordering::SeqCst);
+                if !held.is_empty() {
+                    *COMPUTE_ASKED_HELD.lock().unwrap_or_else(|p| p.into_inner()) = std::mem::take(&mut held);
+                }
                 o.orders
+            }
+            // a controller from before this takes no `held`: the other
+            // orders still go on
+            Err(e) if !held.is_empty() && e.contains("does not read") => {
+                held.clear();
+                done.splice(0..0, told);
+                continue;
             }
             Err(e) => {
                 eprintln!("computer orders: {e}");

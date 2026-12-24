@@ -55,8 +55,9 @@ function pill(c, now) {
       el("span", { className: "c-spin", ariaHidden: "true" }), DOING[d.what]);
   }
   const [label, tone] = WORDS[c.state] ?? [c.state, "off"];
+  const away = c.state === "stopping" && c.boxAway ? " · box offline" : "";
   const up = c.state === "running" && now?.since ? ` · ${uptime(now.since)}` : "";
-  return el("span", { className: `cp-pill ${tone}`, role: "status" }, el("span", { className: "dot", ariaHidden: "true" }), label + up);
+  return el("span", { className: `cp-pill ${tone}`, role: "status" }, el("span", { className: "dot", ariaHidden: "true" }), label + up + away);
 }
 
 // a bar filled to `share` (0 to 1), empty while it is not known
@@ -123,6 +124,9 @@ function settle(c) {
       failed.set(c.id, `Could not ${d.what} ${c.name}: ${c.failed}`);
       fail(failed.get(c.id));
     }
+  } else if (c.boxAway && d.what === "stop") {
+    // it is done when the box is back; the card says so until then
+    doing.delete(c.id);
   } else if (Date.now() - d.at > DOING_MOST) {
     doing.delete(c.id);
     failed.set(c.id, `${c.name} did not ${d.what} within ${DOING_MOST / 60_000} minutes: its box may be away`);
@@ -179,7 +183,7 @@ function card(c) {
 }
 
 function trashRow(c, again) {
-  const row = el("c-row", { icon: "terminal", title: c.name, meta: c.state === "purging" ? "Purging" : `${plural(c.cores, "core")} · ${fmt(c.memory)} GB`,
+  const row = el("c-row", { icon: "terminal", title: c.name, meta: c.boxAway && c.pending ? `Box offline: it will be ${c.state === "purging" ? "purged" : "stopped and put away"} when the box is back` : c.state === "purging" ? "Purging" : `${plural(c.cores, "core")} · ${fmt(c.memory)} GB`,
     action: c.state === "purging" ? "" : "Purge", danger: true, confirm: "Purge? Its disks are erased.",
     action2: c.state === "purging" ? "" : "Restore" });
   row.onaction = () => ask({ do: "purge", id: c.id }).then(() => toast(`${c.name} purged`)).then(again, fail);

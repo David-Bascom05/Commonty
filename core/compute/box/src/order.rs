@@ -31,6 +31,13 @@ pub enum Order {
     /// a new computer: its disks made, its first-boot seed settled
     Create { settings: Computer, user: String, ssh_keys: Vec<String> },
     Start { id: String },
+    /// the controller's word, asked for after this service started, that the
+    /// computer is still this box's: what its record says should run may
+    Keep { id: String },
+    /// it runs elsewhere, from its saved disk, under a newer placement: this
+    /// box's copy is stopped and cleared (nothing sends this until computers
+    /// are moved)
+    Replaced { id: String },
     Stop { id: String },
     SaveNow { id: String },
     /// new cores, memory or disk sizes: disks only grow
@@ -70,6 +77,8 @@ impl Order {
         match self {
             Order::Create { .. } => "create",
             Order::Start { .. } => "start",
+            Order::Keep { .. } => "keep",
+            Order::Replaced { .. } => "replaced",
             Order::Stop { .. } => "stop",
             Order::SaveNow { .. } => "save-now",
             Order::Resize { .. } => "resize",
@@ -84,6 +93,8 @@ impl Order {
         match self {
             Order::Create { settings, .. } | Order::Resize { settings } => &settings.id,
             Order::Start { id }
+            | Order::Keep { id }
+            | Order::Replaced { id }
             | Order::Stop { id }
             | Order::SaveNow { id }
             | Order::Rebuild { id, .. }
@@ -92,6 +103,12 @@ impl Order {
             | Order::Purge { id, .. } => id,
         }
     }
+}
+
+/// The number of the placement an order is for: it only grows, each time the
+/// computer is put somewhere else. 0, and not written, for the first
+pub fn placement(envelope: &Envelope) -> u64 {
+    serde_json::from_str::<serde_json::Value>(&envelope.payload).ok().and_then(|p| p["placement"].as_u64()).unwrap_or(0)
 }
 
 /// The order an envelope carries, if the controller signed it for this box
@@ -105,7 +122,14 @@ pub fn verify(pins: &Pins, envelope: &Envelope, last: u64, now: u64) -> Result<O
     if envelope.sequence <= last {
         return Err("an order already taken, or older than one".into());
     }
-    let order: Order = serde_json::from_str(&envelope.payload).map_err(|e| format!("not an order: {e}"))?;
+    let mut payload: serde_json::Value = serde_json::from_str(&envelope.payload).map_err(|e| format!("not an order: {e}"))?;
+    // the placement it is for goes with any order (`placement`)
+    if let Some(o) = payload.as_object_mut() {
+        if o.remove("placement").is_some_and(|p| !p.is_u64()) {
+            return Err("not an order: its placement is a number".into());
+        }
+    }
+    let order: Order = serde_json::from_value(payload).map_err(|e| format!("not an order: {e}"))?;
     if let Order::Create { settings, user, ssh_keys } = &order {
         settings.check()?;
         check_user(user)?;

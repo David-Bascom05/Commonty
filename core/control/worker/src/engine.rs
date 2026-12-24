@@ -154,6 +154,11 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 impl Engine {
+    /// Whether box `id` is out of placement or unheard long enough to be
+    /// lost (six minutes)
+    fn away(&self, id: u64, now: u64) -> bool {
+        self.state.nodes.get(&id).is_none_or(|n| n.lifecycle != crate::scheduler::Lifecycle::Active || now.saturating_sub(n.seen) >= 360)
+    }
     /// Whether slow mode holds at `now`
     pub fn slow(&self, now: u64) -> bool {
         self.slow_until > now
@@ -269,11 +274,16 @@ impl Engine {
             return if old.request == fingerprint {
                 Ok(old.reply.clone())
             } else {
-                Err("nonce reused with another request".into())
+                Err(crate::admin::refuse(409, "challenge-spent", "nonce reused with another request"))
             };
         }
         let fleet = authority::key(&config.fleet)?;
         let accounts_now = || accounts.ok_or_else(|| "the names log is not available; try again".to_string());
+        // a challenge answers one request, a refused one too: spent here,
+        // outside the transaction, so that no refusal gives it back
+        if req.operation != "challenge" {
+            self.challenges.consume(&req.subject, &req.nonce, now)?;
+        }
         self.transaction(|engine| {
             if engine.state.epoch != config.epoch {
                 return Err("explicit recovery epoch migration required".into());
@@ -284,7 +294,7 @@ impl Engine {
             engine.state.last_clock = engine.state.last_clock.max(now);
             let payload = if req.operation == "challenge" {
                 if !crate::protocol::reference(&req.nonce) {
-                    return Err("challenge request nonce required".into());
+                    return Err(crate::admin::refuse(400, "bad-request", "challenge request nonce required"));
                 }
                 let challenge = engine.challenges.issue(&req.subject, &config.fleet, home, now, signer)?;
                 // a challenge is not journaled: asking twice only gives two
@@ -292,7 +302,6 @@ impl Engine {
                     serde_json::to_string(&challenge).map_err(|e| e.to_string())?, now, signer)?;
                 return Ok(reply);
             } else {
-                engine.challenges.consume(&req.subject, &req.nonce, now)?;
                 if let Some((_, count)) = accounts {
                     // the names log never goes back under the controller
                     if count < engine.accounts_count {
@@ -334,6 +343,10 @@ impl Engine {
                             after: u64,
                             #[serde(default)]
                             done: Vec<crate::compute::Done>,
+                            /// computers it holds until told they are still
+                            /// its own (it came back)
+                            #[serde(default)]
+                            held: Vec<String>,
                         }
                         let a: After = serde_json::from_str(&req.payload).map_err(|_| refuse(400, "bad-request", "the question does not read"))?;
                         let id = node.id;
@@ -343,6 +356,7 @@ impl Engine {
                             let policy = engine.compute_policy.clone();
                             engine.compute.settle_games(&policy, now);
                         }
+                        engine.compute.confirm(id, &a.held, now);
                         let node = &engine.state.nodes[&id];
                         let orders = engine.compute.answer(node.id, a.after, &config.fleet, config.epoch, now, signer)?;
                         serde_json::to_string(&serde_json::json!({ "orders": orders })).map_err(|e| e.to_string())?
@@ -420,6 +434,8 @@ impl Engine {
                             "boxKey": k.box_key, "rootBytes": k.root_bytes, "homeBytes": k.home_bytes, "kind": k.kind, "ours": k.ours,
                             "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
                             "pending": e.compute.pending(id, k),
+                            // not heard from: what waits for it says so
+                            "boxAway": e.away(k.box_id, now),
                             // its image has a newer version on its box (images.md, Computers)
                             "newerImage": e.state.nodes.get(&k.box_id).is_some_and(|n| n.observed.compute_behind.iter().any(|b| b == id)),
                         });
@@ -451,6 +467,7 @@ impl Engine {
                                 "box": e.state.nodes.get(&k.box_id).map(|n| n.name.clone()).unwrap_or_default(),
                                 "boxKey": k.box_key, "ours": k.ours, "unmade": k.unmade, "purging": k.purging, "failed": k.failed,
                                 "pending": e.compute.pending(id, k),
+                                "boxAway": e.away(k.box_id, now),
                                 "address": format!("{}.{me}.internal", k.name),
                                 "thing": crate::network::game_thing(&k.owner, &k.name),
                                 // the owner sees each giver
@@ -1797,8 +1814,11 @@ impl Engine {
                 let lost=engine.state.assignments.values().filter(|a|a.box_id==req.sender&&a.desired).filter_map(|a|a.job.as_ref()).filter_map(|j|engine.quota.holds.get(&crate::quota::hold_id(&j.job,j.attempt)).and_then(|h|h.started_at)).map(|t|now.saturating_sub(t)).max().unwrap_or(0);
                 engine.state.pressure(req.sender,report.emergency,!background_pending,now,lost)?;
             }
+            // read before the alarm's work: that forgets a box taken out
+            // once its last stop is told, the very box reporting here
+            let release = engine.state.nodes.get(&req.sender).map(|n| n.release.clone()).unwrap_or_default();
             engine.reconcile(now)?;
-            let descriptor = engine.releases.history.values().find(|r|r.release == engine.state.nodes[&req.sender].release)
+            let descriptor = engine.releases.history.values().find(|r|r.release == release)
                 .map(|r|digest(r.signed.message.as_bytes())).unwrap_or_default();
             let plan = BoxPlan { release_descriptor: descriptor, report_sequence: req.sequence, epoch: engine.state.epoch,
                 assignments: engine.state.assignments.values().filter(|a| a.box_id == req.sender && a.desired).cloned().collect(),

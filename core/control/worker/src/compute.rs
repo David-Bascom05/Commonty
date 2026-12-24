@@ -131,6 +131,10 @@ pub struct Kept {
     pub ours: bool,
     pub box_id: u64,
     pub box_key: String,
+    /// the number of this placement: it only grows, each time the computer
+    /// is put somewhere else (0 for the first; nothing moves one yet)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub placement: u64,
     /// the member's word: running or stopped
     pub running: bool,
     /// in the box's Trash since
@@ -186,6 +190,12 @@ pub struct Kept {
     /// else succeeds meanwhile)
     #[serde(default, skip_serializing_if = "is_false")]
     pub resize_failed: bool,
+    /// the count of the latest create, start, stop, delete or restore that
+    /// failed, ended unknown or ran out: told until a later one of those
+    /// succeeds, whatever a rebuild, a resize or an earlier one's late
+    /// word says meanwhile (0: none)
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unsettled: u64,
 }
 
 /// What a resize replaced
@@ -209,6 +219,8 @@ impl Kept {
 }
 
 pub const KIND_COMPUTER: &str = "computer";
+/// the held computers a box may ask about at once
+pub const MOST_HELD: usize = 64;
 pub const KIND_GAME: &str = "game-server";
 fn is_zero(n: &u64) -> bool {
     *n == 0
@@ -248,16 +260,29 @@ pub struct Waiting {
     pub seq: u64,
     pub at: u64,
     pub order: String,
-    /// a stop a revocation made: it waits until its box takes it, however
-    /// long that is, so what was revoked never runs again unseen
+    /// it starts and makes nothing (a stop, a delete, a purge, a restore
+    /// from Trash): it waits until its box takes it, however long that is,
+    /// so what was stopped or revoked never runs again unseen
     #[serde(default, skip_serializing_if = "is_false")]
     pub durable: bool,
 }
 impl Waiting {
     /// whether it still waits for its box at `now`
     pub fn live(&self, now: u64) -> bool {
-        self.durable || self.at.saturating_add(WAIT) > now
+        // (one kept from before these all waited for good says so itself)
+        self.durable || self.at.saturating_add(WAIT) > now || serde_json::from_str(&self.order).is_ok_and(|v| waits_for_good(&v))
     }
+}
+
+/// Whether an order starts and makes nothing: those never run out. One that
+/// starts or makes something does.
+fn waits_for_good(order: &serde_json::Value) -> bool {
+    matches!(order["do"].as_str(), Some("stop" | "delete" | "purge" | "restore"))
+}
+
+/// The computer an order is for
+fn of(order: &serde_json::Value) -> Option<&str> {
+    order.get("id").or_else(|| order.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str())
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -468,6 +493,18 @@ impl Ask {
     }
 }
 
+impl BoxOrders {
+    /// Whether an order of computer `id` with one of these verbs waits
+    fn waits(&self, id: &str, verbs: &[&str]) -> bool {
+        self.waiting.iter().any(|w| {
+            serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
+                let of = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id")));
+                of.is_some_and(|of| of == id) && v["do"].as_str().is_some_and(|d| verbs.contains(&d))
+            })
+        })
+    }
+}
+
 impl Computers {
     /// The member's computers
     pub fn of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)> {
@@ -609,25 +646,65 @@ impl Computers {
     }
 
     pub(crate) fn push(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) -> Result<(), String> {
-        let orders = self.boxes.entry(box_id.to_string()).or_default();
-        orders.waiting.retain(|w| w.live(now));
-        if orders.waiting.len() >= MOST_WAITING {
+        self.lapse(box_id, now);
+        // one that waits for good is never refused for want of room: it
+        // replaces the same asked before, so they stay bounded by the
+        // computers there
+        if !waits_for_good(&order) && self.boxes.get(&box_id.to_string()).is_some_and(|o| o.waiting.len() >= MOST_WAITING) {
             return Err("that box has as many orders waiting as it takes; try again later".into());
         }
-        self.push_with(box_id, box_key, order, false, now);
+        self.push_anyway(box_id, box_key, order, now);
         Ok(())
+    }
+
+    /// The orders for box `box_id` that ran out unanswered go, and what each
+    /// would have made so is no longer said of its computer
+    fn lapse(&mut self, box_id: u64, now: u64) {
+        let Some(orders) = self.boxes.get_mut(&box_id.to_string()) else { return };
+        let mut gone = Vec::new();
+        orders.waiting.retain(|w| {
+            let live = w.live(now);
+            if !live {
+                gone.extend(serde_json::from_str::<serde_json::Value>(&w.order).map(|v| (w.seq, v)));
+            }
+            live
+        });
+        for (seq, order) in gone {
+            let (Some(what), Some(id)) = (order["do"].as_str(), of(&order)) else { continue };
+            // asked again since: that one says
+            if orders.waits(id, &[what]) {
+                continue;
+            }
+            let Some(k) = self.kept.get_mut(id).filter(|k| k.box_id == box_id) else { continue };
+            match what {
+                // recorded even where the computer is shown stopped already:
+                // an earlier order's success must not clear it
+                "start" | "create" | "rebuild" => k.running = false,
+                _ => continue,
+            }
+            k.failed = format!("its box did not answer within a day: it may not have done the {what}");
+            k.unsettled = k.unsettled.max(seq);
+        }
     }
 
     /// An order that goes whatever waits already: a stop a revocation or a
     /// chip-in taken back makes (one for each server that was running, so
     /// still bounded)
     pub(crate) fn push_anyway(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, now: u64) {
-        self.push_with(box_id, box_key, order, true, now);
-    }
-
-    fn push_with(&mut self, box_id: u64, box_key: &str, order: serde_json::Value, durable: bool, now: u64) {
+        self.lapse(box_id, now);
+        // every order says which placement of its computer it is for
+        let mut order = order;
+        if let Some(n) = of(&order).and_then(|id| self.kept.get(id)).map(|k| k.placement).filter(|n| *n > 0) {
+            order["placement"] = n.into();
+        }
         let orders = self.boxes.entry(box_id.to_string()).or_default();
-        orders.waiting.retain(|w| w.live(now));
+        let durable = waits_for_good(&order);
+        if durable {
+            // the same asked again takes the older one's place, so what
+            // waits for good stays bounded by the computers there
+            let same = order.to_string();
+            orders.waiting.retain(|w| w.order != same);
+        }
         // never below a thousand a second of the clock: a state that went
         // back (a lost update) never gives a count out twice
         orders.seq = orders.seq.saturating_add(1).max(now.saturating_mul(1000));
@@ -679,6 +756,7 @@ impl Computers {
                 ours: on.ours,
                 box_id: on.id,
                 box_key: on.key.clone(),
+                placement: 0,
                 running: true,
                 trashed: 0,
                 unmade: false,
@@ -695,6 +773,7 @@ impl Computers {
                 invites_seen: 0,
                 resizing: None,
                 resize_failed: false,
+                unsettled: 0,
             },
         );
         Ok(())
@@ -716,6 +795,26 @@ impl Computers {
     /// computer, so the record never says running when its box could not
     /// start it. A purge its box did removes the computer. Returns whether
     /// anything changed (only then is anything written).
+    /// A box's computers it holds until told they are still its own (it came
+    /// back: host.rs, `held`): each it should run is confirmed, one the
+    /// member has stopped is stopped, and nothing is said of any other.
+    /// Whether anything was written
+    pub fn confirm(&mut self, box_id: u64, held: &[String], now: u64) -> bool {
+        let mut changed = false;
+        for id in held.iter().take(MOST_HELD) {
+            let Some(k) = self.kept.get(id).filter(|k| k.box_id == box_id && k.trashed == 0 && !k.purging) else { continue };
+            let box_key = k.box_key.clone();
+            let order = serde_json::json!({ "do": if k.running { "keep" } else { "stop" }, "id": id });
+            let waits = self.boxes.get(&box_id.to_string()).is_some_and(|o| {
+                o.waiting.iter().any(|w| w.live(now) && serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| v["do"] == order["do"] && v["id"] == order["id"]))
+            });
+            if !waits {
+                changed |= self.push(box_id, &box_key, order, now).is_ok();
+            }
+        }
+        changed
+    }
+
     pub fn outcomes(&mut self, box_id: u64, done: &[Done]) -> Result<bool, String> {
         if done.len() > MOST_DONE {
             return Err(format!("at most {MOST_DONE} outcomes at once"));
@@ -728,6 +827,10 @@ impl Computers {
             changed = true;
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&w.order) else { continue };
             let what = v["do"].as_str().unwrap_or_default();
+            // a box not confirmed by one asks again (`confirm`)
+            if what == "keep" {
+                continue;
+            }
             let id = v.get("id").or_else(|| v.get("settings").and_then(|s| s.get("id"))).and_then(|i| i.as_str()).unwrap_or_default();
             let Some(k) = self.kept.get_mut(id).filter(|k| k.box_id == box_id) else { continue };
             match &d.error {
@@ -739,17 +842,23 @@ impl Computers {
                         k.resizing = None;
                         k.resize_failed = false;
                     }
-                    // a refused resize stays told until one succeeds
-                    if !k.resize_failed {
+                    // a refused resize stays told until one succeeds, and
+                    // what is unsettled until something settles it
+                    if ["create", "start", "stop", "delete", "restore"].contains(&what) && w.seq > k.unsettled {
+                        k.unsettled = 0;
+                    }
+                    if !k.resize_failed && k.unsettled == 0 {
                         k.failed.clear();
                     }
                     k.unmade = false;
                     if what == "delete" && v["closing"] == true && k.closing {
                         k.closing_confirmed = true;
                     }
-                    // its box runs it now, unless a later order is on its way
-                    let later = orders.waiting.iter().any(|w| w.order.contains(&format!("\"{id}\"")));
-                    if what == "start" && !later {
+                    // its box runs it now, unless a later order to stop it
+                    // is on its way (a rebuild or a resize behind it says
+                    // nothing of this: after a start that failed, it would
+                    // stay shown as stopped while it ran)
+                    if what == "start" && !orders.waits(id, &["stop", "delete"]) {
                         k.running = true;
                     }
                 }
@@ -763,6 +872,9 @@ impl Computers {
                         e.truncate(at);
                     }
                     k.failed = if e.is_empty() { "its box gave no reason".into() } else { e };
+                    if ["create", "start", "stop", "delete", "restore"].contains(&what) {
+                        k.unsettled = k.unsettled.max(w.seq);
+                    }
                     match what {
                         // only the box's own refusal says it was not made
                         "create" if !d.unknown => {
@@ -870,8 +982,8 @@ impl Computers {
     }
 
     // whether an order for computer `id` with `what` (and `flag`, if any)
-    // still waits for its box: one lost on the way goes after WAIT, and is
-    // sent again then
+    // still waits for its box: one that takes away waits until it is
+    // answered, any other goes after WAIT, and is sent again then
     fn waiting(&self, k: &Kept, id: &str, what: &str, flag: Option<&str>) -> bool {
         self.boxes.get(&k.box_id.to_string()).is_some_and(|o| o.waiting.iter().any(|w| {
             serde_json::from_str::<serde_json::Value>(&w.order).is_ok_and(|v| {
@@ -1010,11 +1122,13 @@ impl Computers {
     /// Computers on a box out of placement stay kept (its owner may bring it
     /// back); orders past waiting go
     pub fn forget(&mut self, now: u64) {
+        for b in self.boxes.keys().filter_map(|b| b.parse().ok()).collect::<Vec<u64>>() {
+            self.lapse(b, now);
+        }
         let kept = &self.kept;
         for (b, o) in self.boxes.iter_mut() {
-            o.waiting.retain(|w| w.live(now));
-            // a stop that waits for good goes once its server is no longer
-            // kept on that box (purged, or never made there)
+            // an order that waits for good goes once its computer is no
+            // longer kept on that box (purged, or never made there)
             o.waiting.retain(|w| {
                 !w.durable
                     || serde_json::from_str::<serde_json::Value>(&w.order)
@@ -1331,10 +1445,102 @@ pub(crate) mod tests {
         let k = c.change(&[1; 32], "0123456789abcdef", "delete", 300).unwrap();
         assert!(k.trashed > 0 && !k.running);
         assert!(c.change(&[1; 32], "0123456789abcdef", "start", 301).is_err(), "in Trash");
-        // a day on, the orders are gone; the count stays
+        // a day on, the create and start are gone and the delete still
+        // waits; the count stays
         c.forget(300 + WAIT + 1);
-        assert!(c.answer(4, 0, &fleet, 1, 300 + WAIT + 1, &signer).unwrap().is_empty());
+        let left = c.answer(4, 0, &fleet, 1, 300 + WAIT + 1, &signer).unwrap();
+        assert_eq!(left.iter().map(|e| e.payload.clone()).collect::<Vec<_>>(), [serde_json::json!({ "do": "delete", "id": "0123456789abcdef" }).to_string()]);
         assert!(c.boxes["4"].seq > got[1].sequence);
+    }
+
+    // an earlier order's success, told late (successes wait to be told
+    // together), does not clear what a later one's running out said
+    #[test]
+    fn a_late_word_of_an_earlier_order_clears_nothing_later() {
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let me = [1u8; 32];
+        let id = "0123456789abcdef";
+        c.create(&me, "Alice", &ask(id, "dev"), &on, 100).unwrap();
+        answer_all(&mut c, None);
+        c.change(&me, id, "stop", 101).unwrap();
+        let stop = c.boxes["4"].waiting[0].seq;
+        c.change(&me, id, "start", 102).unwrap();
+        c.forget(102 + WAIT);
+        c.outcomes(4, &[Done { seq: stop, error: None, unknown: false }]).unwrap();
+        let k = &c.kept[id];
+        assert!(!k.running && k.failed.contains("did not answer"), "{k:?}");
+
+        // the create's word never told, and both it and the start run out:
+        // a stop asked in between, done, clears neither
+        let new = "1123456789abcdef";
+        let at = 200 + WAIT;
+        c.create(&me, "Alice", &ask(new, "new"), &on, at).unwrap();
+        c.change(&me, new, "stop", at).unwrap();
+        let stop = c.boxes["4"].waiting.iter().rfind(|w| w.order.contains("stop") && w.order.contains(new)).unwrap().seq;
+        c.change(&me, new, "start", at).unwrap();
+        c.forget(at + WAIT);
+        c.outcomes(4, &[Done { seq: stop, error: None, unknown: false }]).unwrap();
+        let k = &c.kept[new];
+        assert!(!k.running && k.failed.contains("did not answer"), "{k:?}");
+    }
+
+    // a box that came back asks about what it holds (host.rs, `held`)
+    #[test]
+    fn a_box_is_told_to_keep_only_what_is_still_its_own_and_should_run() {
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let me = [1u8; 32];
+        let (runs, stopped) = ("0123456789abcdef", "1123456789abcdef");
+        c.create(&me, "Alice", &ask(runs, "dev"), &on, 100).unwrap();
+        c.create(&me, "Alice", &ask(stopped, "old"), &on, 100).unwrap();
+        answer_all(&mut c, None);
+        c.change(&me, stopped, "stop", 101).unwrap();
+        answer_all(&mut c, None);
+        let held: Vec<String> = [runs, stopped, "2123456789abcdef"].map(String::from).to_vec();
+        // another box's word, and one asking about what is not its own
+        assert!(!c.confirm(5, &held, 102));
+        assert!(c.confirm(4, &held, 102));
+        assert!(!c.confirm(4, &held, 103), "asked again: nothing more is queued");
+        let said = |c: &Computers| c.boxes["4"].waiting.iter().map(|w| serde_json::from_str::<serde_json::Value>(&w.order).unwrap()).map(|v| format!("{} {}", v["do"].as_str().unwrap(), v["id"].as_str().unwrap())).collect::<Vec<_>>();
+        assert_eq!(said(&c), [format!("keep {runs}"), format!("stop {stopped}")]);
+        // a later placement is said on every order of it
+        c.kept.get_mut(runs).unwrap().placement = 3;
+        c.change(&me, runs, "stop", 104).unwrap();
+        assert!(c.boxes["4"].waiting.last().unwrap().order.contains("\"placement\":3"));
+    }
+
+    // what starts something runs out, and is no longer said of its
+    // computer; what takes away waits for its box for good, however full
+    // the box's orders are
+    #[test]
+    fn only_orders_that_take_nothing_away_run_out() {
+        let mut c = Computers::default();
+        let on = cand(4, false, true);
+        let me = [1u8; 32];
+        let id = "0123456789abcdef";
+        c.create(&me, "Alice", &ask(id, "dev"), &on, 100).unwrap();
+        answer_all(&mut c, None);
+        c.change(&me, id, "stop", 101).unwrap();
+        answer_all(&mut c, None);
+        c.change(&me, id, "start", 102).unwrap();
+        c.forget(102 + WAIT);
+        let k = &c.kept[id];
+        assert!(!k.running && k.failed.contains("did not answer"), "{k:?}");
+        assert_eq!(c.pending(id, k), None);
+        // a restart whose box is away: the stop stays, the start runs out
+        let at = 200 + WAIT;
+        c.change(&me, id, "restart", at).unwrap();
+        while c.push(4, &on.key, serde_json::json!({ "do": "start", "id": "1123456789abcdef" }), at).is_ok() {}
+        c.change(&me, id, "stop", at).unwrap();
+        c.forget(at + 30 * WAIT);
+        assert_eq!(sent(&c, 0), [serde_json::json!({ "do": "stop", "id": id })]);
+        assert!(!c.kept[id].running);
+        // asked again and again, it waits once
+        for t in 0..40 {
+            c.change(&me, id, "stop", at + 30 * WAIT + t).unwrap();
+        }
+        assert_eq!(sent(&c, 0).len(), 1);
     }
 
     #[test]
@@ -1462,9 +1668,8 @@ pub(crate) mod tests {
         ], "once while waiting");
         assert!(!c.kept["2123456789abcdef"].closing);
         assert!(c.change(&me, dev, "restore", 202).is_err(), "only restoring the account undoes it");
-        // the orders lost on the way: sent again once they lapse
+        // a box away for days: the deletes wait for it, and none is sent twice
         c.forget(201 + WAIT);
-        let n = c.boxes["4"].waiting.len();
         c.close_owner(&me, 7, 201 + WAIT);
         assert_eq!(sent(&c, n).len(), 2);
         answer_all(&mut c, None);

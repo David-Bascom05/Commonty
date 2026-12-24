@@ -2744,3 +2744,46 @@ fn a_ci_job_waits_while_computers_hold_the_room() {
     assert_eq!(job_box(&e, 60), Some(2));
     assert_eq!(e.compute.kept.values().filter(|k| k.running).count(), 2);
 }
+
+// Until 2026-12-23 this panicked: the box's record was forgotten and then read.
+#[test]
+fn a_departed_boxs_stop_acknowledgement_is_taken() {
+    let (mut e, c) = setup();
+    // a release on record, as every deployed controller has: the plan names it
+    e.releases.history.insert(
+        "release".into(),
+        commonty_control_worker::releases::AdmittedContracts {
+            signed: commonty_control_worker::releases::SignedRelease { message: "release".into(), signature: String::new(), provenance: None },
+            capabilities: None,
+            architecture: None,
+            system: "/nix/store/test-system".into(),
+            counter: 1,
+            release: hash(9),
+            trust: String::new(),
+            digest: String::new(),
+            contracts: vec![contract(1), contract(4)],
+        },
+    );
+    submit(&mut e, &c, 36, 100);
+    let a = e.state.assignments[&e.state.jobs[&hash(36)].assignment.unwrap()].clone();
+    // every other thing on the box gone, so nothing but this job names it
+    e.state.assignments.retain(|id, x| *id == a.id || x.box_id != a.box_id);
+    e.state.exclude(a.box_id, 1, 2, Lifecycle::Revoked).unwrap();
+    let k = a.box_id as u8 + 10;
+    let report = commonty_control_worker::engine::Report { stopped: vec![a.id], ..Default::default() };
+    let env = commonty_control_worker::wire::Envelope {
+        fleet: c.fleet.clone(),
+        audience: "control-v2".into(),
+        sender: a.box_id,
+        epoch: 1,
+        sequence: 1,
+        expires: 190,
+        operation: "report-v2".into(),
+        payload: serde_json::to_string(&report).unwrap(),
+        signature: String::new(),
+    }
+    .sign(&key(k))
+    .unwrap();
+    e.report(&c, &env, 101, &key(1)).unwrap();
+    assert!(!e.state.assignments.contains_key(&a.id));
+}
