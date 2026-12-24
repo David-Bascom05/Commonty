@@ -10,6 +10,7 @@ pub mod allowance;
 pub mod android;
 pub mod apps;
 pub mod boxes;
+pub mod buckets;
 pub mod control;
 pub mod crash;
 pub mod device;
@@ -61,3 +62,5 @@ mod e2e_close;
 mod e2e_homes;
 #[cfg(all(test, unix))]
 mod e2e_unlock;
+#[cfg(all(test, unix))]
+mod e2e_upgrade;

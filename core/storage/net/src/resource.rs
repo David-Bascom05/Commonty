@@ -191,6 +191,14 @@ impl PeerCache {
         self.slots.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
+    /// `key` is asked at the next round, whatever it was last found to be
+    pub fn again(&self, key: &Key) {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _), _| k != key);
+        if let Some(known) = self.told.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key) {
+            known.next = 0;
+        }
+    }
+
     /// `key` asked for its free space and disks, one of `peers`: any time on a
     /// way of its own, through the relay only when its time has come. Times
     /// run `scale` times faster (a test's)

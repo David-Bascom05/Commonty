@@ -254,19 +254,46 @@ def settled():
     return True
 
 
+# A box whose loss gives a box of `kind` a rebuild for certain, by the rule
+# that picks who does it (commonty-storage-core, repairer): of the two left of a
+# stripe, sorted by place, the one at the lost piece's number modulo 2. Only of
+# a stripe with each piece once, on three boxes: the fourth is then free for it,
+# also to 0.46, which counts an extra copy as a holder
+def turn_of(kind):
+    stripes: dict[str, list[tuple[int, str]]] = {}
+    for n in named:
+        for p in pieces(n):
+            stripe, i = p.rsplit(".", 1)
+            stripes.setdefault(stripe, []).append((int(i), n))
+    for _, on in sorted(stripes.items()):
+        if sorted(i for i, _ in on) != [0, 1, 2] or len({n for _, n in on}) != 3:
+            continue
+        for i, lost in sorted(on):
+            left = sorted((n for _, n in on if n != lost), key=lambda n: int(boxes[n]["place"]))
+            if ("old" if left[i % 2] in older else "new") == kind:
+                return lost
+    return None
+
+
 def lost_in_turn(worker, kinds, which=None):
     start, at = relayed(), time.time()
     did: set[str] = set()
     for name in which or named:
         did |= lose(name, worker)
         until(f"quiet after {name}", settled)
-    # which of a stripe's boxes rebuilds a piece is the rule's to pick: more
-    # files until each kind here has been picked
+    # which of a stripe's boxes rebuilds a piece is the rule's to pick: for a
+    # kind not picked yet, the box whose loss makes it the pick is stopped, and
+    # files are added while no stripe has such a box
     for _ in range(8):
         if did >= kinds:
             break
-        put(4)
-        did |= lose("b1", worker)
+        kind = min(kinds - did)
+        lost = turn_of(kind)
+        if lost is None:
+            put(4)
+            continue
+        did |= lose(lost, worker)
+        assert kind in did, (worker, kind, lost, did)
         until("quiet again", settled)
     assert did >= kinds, (worker, did)
     kept_whole(f"under the {worker} Worker")

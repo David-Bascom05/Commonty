@@ -42,6 +42,7 @@ pub const COMMANDS: &[&str] = &[
     "network",
     "computers",
     "crash",
+    "buckets",
     "passwords",
 ];
 
