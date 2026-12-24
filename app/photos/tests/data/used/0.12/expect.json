@@ -1,0 +1,47 @@
+{
+  "box": "box",
+  "files": {
+    "empty.txt": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+    "notes.txt": "c916874d9cd5d56ef08bebbeda77658b79f913b7025171cc8cae283945d83724",
+    "offline.txt": "6fb80037f4dde8dc3478a6a1d99124709e5f21359676f7b62e052a2c035cedea",
+    "papers/scan.bin": "cddbd7308887d42721712222645b8736e55215ad1aa26afa770c98f3f528476a",
+    "while-locked.txt": "b15ff886e7edea2cb223e83cb0ad0ddde8f7fe82ea57e8f9e6872e41f62632fd"
+  },
+  "photos": {
+    "before-1.jpg": "26daf943b4603dc190a7e6f2ca69a8cf1e3a71d348ac1388ddd8831fa25fc72d",
+    "before-2.jpg": "8edab30507d8de97b19ff1eda6d9e8976ccf71e109ff31ad0c4bc5b800b2c879",
+    "trip-1.jpg": "735c89a9579a4ed8d80bbf1d647d256aa79c387553ff3f9ce36ba46410b71611",
+    "trip-2.jpg": "4b46c1615987abd566f9cbd500e66a04cb141086bb1c83ad2d072afbf696e9d3",
+    "trip-3.jpg": "7fd6939a6cfb0d369930c0114ac78f5747ecfe34d6975ca46927c99d5357a99a",
+    "trip-4.jpg": "2cf49c45ecd9ba1a573db40ab865cd9aba1b9b3376dd577f7db55db7bbe12303"
+  },
+  "settings": {
+    "apps": {
+      "movies": {
+        "at": 1798076261,
+        "on": false
+      }
+    },
+    "autostart": false,
+    "background": false,
+    "developer": false,
+    "homeOrder": {
+      "at": 1798076261,
+      "keys": [
+        "photos",
+        "files",
+        "mail"
+      ]
+    },
+    "idleMinutes": 17,
+    "space": null
+  },
+  "waiting": {
+    "trip-1.jpg": 1798076261,
+    "trip-2.jpg": 1798076261,
+    "trip-3.jpg": 1798076261,
+    "trip-4.jpg": 1798076261,
+    "trip-5.jpg": 1798076261,
+    "trip-6.jpg": 1798076261
+  }
+}

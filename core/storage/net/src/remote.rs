@@ -304,10 +304,10 @@ impl RemoteStore {
     fn turn(&self, at: usize) -> io::Result<()> {
         let Some(route @ Route::Relay(_)) = self.routes.get(at) else { return Ok(()) };
         let Some(b) = self.budget_for(&route.url(&self.key)) else { return Ok(()) };
-        if let Some(wait) = self.box_backoff.waiting(now()) {
-            return Err(crate::relay_budget::refusal(wait));
-        }
-        while let Err(wait) = b.take(crate::relay_budget::effective(self.urgency), now()) {
+        // this box's own pause is waited out as the budget's minute is
+        while let Some(wait) = self.box_backoff.waiting(now())
+            .or_else(|| b.take(crate::relay_budget::effective(self.urgency), now()).err())
+        {
             if !crate::relay_budget::wait_out(wait) {
                 return Err(crate::relay_budget::refusal(wait));
             }
@@ -317,11 +317,17 @@ impl RemoteStore {
 
     // `req` at its turn on route `at`: the id it went under, when, the answer
     fn sign_and_send(&self, at: usize, req: &mut Request, time: Option<u64>) -> io::Result<([u8; 32], Instant, Vec<u8>)> {
-        self.turn(at)?;
-        let frame = req.seal(self.signer.as_ref(), time.map_or_else(now, |t| t.max(now()))).map_err(other)?;
-        let id = request_id(&frame).map_err(other)?;
-        let sent = Instant::now();
-        Ok((id, sent, self.send(at, &frame)?))
+        loop {
+            self.turn(at)?;
+            let frame = req.seal(self.signer.as_ref(), time.map_or_else(now, |t| t.max(now()))).map_err(other)?;
+            let id = request_id(&frame).map_err(other)?;
+            let sent = Instant::now();
+            match self.send(at, &frame) {
+                // refused by the Worker, not taken: its next turn, or none
+                Err(e) if matches!(self.routes[at], Route::Relay(_)) && commonty_storage::boxes::not_asked(&e) => {}
+                r => return Ok((id, sent, r?)),
+            }
+        }
     }
 
     // Through the Cloudflare relay, a frame whose turn it is; a refusal or
