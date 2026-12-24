@@ -347,6 +347,9 @@ fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// How a save ended, told once: `Ok` when it is on the disk
 pub type Outcome = Receiver<Result<(), NotSaved>>;
 
+// Who hears how a save ended
+type Asked = Vec<Sender<Result<(), NotSaved>>>;
+
 // A text on its way to the disk
 struct Next {
     app: String,
@@ -357,7 +360,7 @@ struct Next {
     at: u64,
     grows: bool,
     // who asked, also for the texts it took the place of
-    tell: Vec<Sender<Result<(), NotSaved>>>,
+    tell: Asked,
 }
 
 // A name something is under way for
@@ -405,7 +408,7 @@ pub fn folder(dir: &Path) -> Arc<Folder> {
 // A name's file held for a change; free again when dropped, and whoever asked
 // for the text told in that same step: `settle` is not back before they are
 // told, and what they do next finds the file free
-struct Busy<'a>(&'a Folder, String, Option<(Vec<Sender<Result<(), NotSaved>>>, Result<(), NotSaved>)>);
+struct Busy<'a>(&'a Folder, String, Option<(Asked, Result<(), NotSaved>)>);
 
 impl Drop for Busy<'_> {
     fn drop(&mut self) {
