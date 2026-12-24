@@ -189,6 +189,11 @@ jobs:
         run: python3 -m unittest discover -s .github/release -p 'test_*.py'
       - name: The runner's scripts
         run: python3 -B -m unittest discover -s .github/runner -p 'test_*.py'
+      # the AI SDK's clients for programs, over a fake of the agent socket
+      - name: The AI SDK's Python and JavaScript clients
+        run: |
+          python3 -B -m unittest discover -s core/ai/sdk/python -p 'test_*.py'
+          node --test core/ai/sdk/typescript/commonty-ai.test.mjs
       - name: Checks
         run: >-
           nix build -L --no-link --keep-going
@@ -209,6 +214,7 @@ jobs:
           .#checks.x86_64-linux.arm
           .#checks.x86_64-linux.storage-config
           .#checks.x86_64-linux.mail-config
+          .#checks.x86_64-linux.ai-unit
           .#checks.x86_64-linux.games-guest
           .#checks.x86_64-linux.ci-images
       # Commonty's own CI must take these workflows as they are written: a
@@ -273,6 +279,7 @@ jobs:
           - name: files and services
             checks: >-
               .#checks.x86_64-linux.feed
+              .#checks.x86_64-linux.ai
               .#checks.x86_64-linux.games
               .#checks.x86_64-linux.git
               .#checks.x86_64-linux.mail

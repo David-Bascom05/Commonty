@@ -62,6 +62,8 @@ FILES = {
     ".github/release/test_*.py": (".github/workflows/os.yml", "discover -s .github/release -p 'test_*.py'"),
     ".github/storage/test_*.py": (".github/workflows/storage.yml", "discover -s .github/storage -p 'test_*.py'"),
     ".github/runner/test_*.py": (".github/workflows/os.yml", "discover -s .github/runner -p 'test_*.py'"),
+    "core/ai/sdk/python/test_*.py": (".github/workflows/os.yml", "discover -s core/ai/sdk/python -p 'test_*.py'"),
+    "core/ai/sdk/typescript/*.test.mjs": (".github/workflows/os.yml", "node --test core/ai/sdk/typescript/commonty-ai.test.mjs"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
     # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
