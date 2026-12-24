@@ -190,6 +190,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         json!({ "way": "nativePasskey", "name": "ann", "pin": pin }),
         json!({ "way": "password", "name": "ann", "password": "x", "pin": pin }),
         json!({ "way": "add", "code": null, "pin": pin }),
+        json!({ "way": "screenLock" }),
         json!({ "way": "stop" }),
     ];
     all.extend(ways.into_iter().map(|way| ("sign_in", json!({ "way": way }))));

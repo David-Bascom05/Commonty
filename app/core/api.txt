@@ -100,6 +100,7 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub damaged: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub error: Option<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub missing: usize
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub unstored: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub waiting: usize
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin
@@ -162,6 +163,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Poll { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Prepare
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Recovery { name: String, key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: ScreenLock
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: SecurityKey { name: String, pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Stop
 crate::commands: #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)] pub struct Alias
@@ -277,6 +279,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub key_store: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub lock_previews: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub mail_domain: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub needs_lock: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub needs_pin: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes_unknown: bool

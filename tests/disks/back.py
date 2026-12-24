@@ -29,8 +29,13 @@ case "$name $1" in
   "lsblk -nrpo") printf '%s\\n' "${@: -1}" "${@: -1}-part1" ;;
   "key "*) echo secret >"$w/keys/$1.key" ;;
 esac
-if [ "$name" = systemd-run ] && [ ! -e "$w/clear-fails" ]; then
-  echo ONLINE >"$w/kstat/${@: -1}/state"
+if [ "$name" = systemd-run ]; then
+  case "$*" in
+    *"zpool clear"*) [ -e "$w/clear-fails" ] || echo ONLINE >"$w/kstat/${@: -1}/state" ;;
+    *"zpool scrub"*) ;;
+    # the write that shows a disk answers; the last word is its mark
+    *) [ -e "$w/dead" ] || : >"${@: -1}" ;;
+  esac
 fi
 """
 
@@ -68,6 +73,7 @@ class Box:
             KEY_COMMAND=str(self.dir / "bin/key"),
             UNITS="a.service b.service",
             WAIT="1",
+            SETTLE="0",
         )
         subprocess.run(["bash", "-euo", "pipefail", str(SCRIPT), f"data0={self.disk}"], env=env, check=True)
         calls = (self.dir / "calls").read_text()
@@ -102,12 +108,20 @@ for state in ("SUSPENDED", None):
 box = Box("SUSPENDED")
 calls = box.run()
 assert "zpool clear data0" in calls and "zpool import" not in calls and RESTARTED in calls, calls
+# apart: nothing waits for a scrub of a disk that may be pulled again
+assert any(c.startswith("systemd-run") and "--no-block" in c and "zpool scrub data0" in c for c in calls.splitlines()), calls
 
 # ZFS will not let go: said, and nothing restarted
 box = Box("SUSPENDED")
 (box.dir / "clear-fails").touch()
 calls = box.run()
 assert RESTARTED not in calls and "a restart of the box" in box.note(), calls
+
+# ZFS says it is whole, and the disk answers nothing: not back
+box = Box("SUSPENDED")
+(box.dir / "dead").touch()
+calls = box.run()
+assert RESTARTED not in calls and "zpool scrub" not in calls and "does not answer" in box.note(), calls
 
 # not imported: from its own disk alone, unlocked, and the key not kept
 box = Box(None, key="unavailable", mounted=False)
