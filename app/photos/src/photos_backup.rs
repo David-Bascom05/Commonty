@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use commonty_app_device::sitting::OfSitting;
 use std::sync::Mutex;
 
 // how often the folders are looked through while unlocked
@@ -36,14 +37,11 @@ pub struct State {
 #[derive(Clone, Default)]
 struct Running { on: bool, done: usize, total: usize, failed: Vec<String> }
 
-fn running() -> &'static Mutex<BTreeMap<PathBuf, Running>> { static R: std::sync::OnceLock<Mutex<BTreeMap<PathBuf, Running>>> = std::sync::OnceLock::new(); R.get_or_init(Default::default) }
-
-/// Locked: the names in what failed go
-pub(crate) fn forget(dir: &std::path::Path) {
-    if let Some(r) = running().lock().unwrap_or_else(|e| e.into_inner()).get_mut(dir) {
-        r.failed.clear();
-    }
+impl OfSitting for Running {
+    const APP: &'static str = "photos";
 }
+// one pass at a time: the last sitting's ends at its next file
+static ONE: Mutex<()> = Mutex::new(());
 
 fn is_media(p: &std::path::Path) -> bool {
     p.extension().and_then(|e| e.to_str()).is_some_and(|e| KINDS.contains(&e.to_ascii_lowercase().as_str()))
@@ -64,7 +62,8 @@ impl PhotosBackupExt for Device {
     fn backup_state(&self) -> Result<State, String> {
         let p = crate::photos::library_of(self)?;
         let lib = p.read().unwrap_or_else(|e| e.into_inner());
-        Ok(lib.local("backup").and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+        let Some(b) = lib.local("backup")? else { return Ok(State::default()) };
+        serde_json::from_slice(&b).map_err(|e| format!("this device's backup folders do not read: {e}"))
     }
     fn backup_save(&self, s: &State) -> Result<(), String> {
         let p = crate::photos::library_of(self)?;
@@ -76,7 +75,7 @@ impl PhotosBackupExt for Device {
     fn photos_backup_view(&self) -> Result<Value, String> {
         self.photos_unlocked()?;
         let s = self.backup_state()?;
-        let r = running().lock().unwrap_or_else(|e| e.into_inner()).get(&self.dir).cloned().unwrap_or_default();
+        let r = self.this_sitting().and_then(|s| s.memory(|r: &mut Running| r.clone())).ok_or("locked")?;
         Ok(json!({
             "folders": s.folders.iter().enumerate().map(|(i, f)| json!({ "at": i, "name": f.file_name().map_or_else(|| f.display().to_string(), |n| n.to_string_lossy().into_owned()) })).collect::<Vec<_>>(),
             "last": s.last, "lastSent": s.last_sent, "running": r.on, "done": r.done, "total": r.total, "failed": r.failed.iter().take(20).collect::<Vec<_>>(),
@@ -107,14 +106,18 @@ impl PhotosBackupExt for Device {
     /// there are none or a pass is already going.
     fn photos_backup_pass(&self, now: i64) {
         if self.photos_unlocked().is_err() || !crate::photos::used_here(self) { return; }
-        let Ok(mut s) = self.backup_state() else { return };
+        let mut s = match self.backup_state() {
+            Ok(s) => s,
+            Err(e) => return eprintln!("photos: no backup now: {e}"),
+        };
         if s.folders.is_empty() { return; }
-        {
-            let mut r = running().lock().unwrap_or_else(|e| e.into_inner());
-            let me = r.entry(self.dir.clone()).or_default();
-            if me.on { return; }
-            *me = Running { on: true, ..Running::default() };
-        }
+        let Some(sitting) = self.this_sitting() else { return };
+        let _one = match ONE.try_lock() {
+            Ok(one) => one,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return,
+        };
+        if sitting.memory(|r: &mut Running| *r = Running { on: true, ..Running::default() }).is_none() { return; }
         let mut todo: Vec<(Found, (u64, i64, String))> = Vec::new();
         for folder in &s.folders {
             // an unplugged phone or camera: nothing to do there now
@@ -133,11 +136,11 @@ impl PhotosBackupExt for Device {
                 todo.push((Found { path, name, modified, from: "Backed up from this computer".into(), ..Found::default() }, stamp));
             }
         }
-        let set = |f: &dyn Fn(&mut Running)| { let mut r = running().lock().unwrap_or_else(|e| e.into_inner()); f(r.entry(self.dir.clone()).or_default()); };
+        let set = |f: &dyn Fn(&mut Running)| { sitting.memory(|r: &mut Running| f(r)); };
         set(&|r| r.total = todo.len());
         let mut sent = 0;
         for (found, stamp) in todo {
-            if self.photos_unlocked().is_err() { break; }
+            if !sitting.now() || self.photos_unlocked().is_err() { break; }
             let path = found.path.clone();
             match self.photos_send_one(found) {
                 Ok(()) => { s.sent.insert(path, stamp); sent += 1; }

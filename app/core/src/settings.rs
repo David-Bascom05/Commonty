@@ -119,7 +119,16 @@ impl Settings {
 
     /// A damaged file is the defaults, not a failure to start
     pub fn parse(bytes: &[u8]) -> Settings {
-        serde_json::from_slice(bytes).unwrap_or_default()
+        Settings::read(bytes).unwrap_or_default()
+    }
+
+    /// The settings in `bytes`; none if they are damaged. One of another
+    /// version's making that this one cannot read is left out, the rest stand
+    pub fn read(bytes: &[u8]) -> Option<Settings> {
+        let all: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+        let one = |k: &String, v: &serde_json::Value| serde_json::from_value::<Settings>(serde_json::Value::Object([(k.clone(), v.clone())].into_iter().collect())).is_ok();
+        let known = all.into_iter().filter(|(k, v)| one(k, v)).collect();
+        serde_json::from_value(serde_json::Value::Object(known)).ok()
     }
 
     /// One change from the window: a name and a value
@@ -215,6 +224,17 @@ mod tests {
         assert!(s.crash_always);
         s.set("crashReports", &json!(false)).unwrap();
         assert!(!s.crash_reports && !s.crash_always, "off is off, always too");
+    }
+
+    // A value of another version's making leaves the rest as they are, and a
+    // damaged file is told from one with nothing in it
+    #[test]
+    fn one_value_that_does_not_read_takes_no_other_with_it() {
+        let s = Settings::read(br#"{"idleMinutes":15,"previews":{"mail":false},"developer":"later","unknown":[1]}"#).unwrap();
+        assert_eq!((s.idle_minutes, s.preview_on("mail"), s.developer), (15, false, false));
+        assert_eq!(Settings::read(b"{}"), Some(Settings::default()));
+        let whole = serde_json::to_vec(&s).unwrap();
+        assert!((0..whole.len()).all(|n| Settings::read(&whole[..n]).is_none()));
     }
 
     // cli.md: switches start off; a device on before them keeps what it served
