@@ -902,6 +902,7 @@ crate::coverage: pub const MAX_FRAME:usize
 crate::coverage: pub fn encode_frame<T:Serialize>(value:&T) -> io::Result<Vec<u8>>
 crate::coverage: pub fn read_frame(input:&mut impl Read) -> io::Result<Vec<u8>>
 crate::coverage: pub fn write_frame(output:&mut impl Write, bytes:&[u8]) -> io::Result<()>
+crate::crypto: #[cfg(feature = "seeded-chance")] pub mod seeded
 crate::crypto: pub const CODEC_NONE: u8
 crate::crypto: pub const CODEC_ZSTD: u8
 crate::crypto: pub const NONCE: usize
@@ -918,6 +919,7 @@ crate::crypto: pub fn padded_len(body: usize) -> usize
 crate::crypto: pub fn random_bytes<const N: usize>() -> Result<[u8; N], Error>
 crate::crypto: pub fn seal(key: &Key, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error>
 crate::crypto: pub fn seal_chunk(key: &Key, id: &Hash, plain: &[u8]) -> Result<Vec<u8>, Error>
+crate::crypto::seeded: pub fn seed(seed: u64)
 crate::erasure: pub const MAX_ENCODED_BYTES:usize
 crate::erasure: pub fn join(data: &[Vec<u8>], k: usize, bundle_len: usize) -> Vec<u8>
 crate::erasure: pub fn restore(pieces: &[Option<Vec<u8>>], k: usize, m: usize, len: usize) -> Result<Vec<Vec<u8>>, Error>

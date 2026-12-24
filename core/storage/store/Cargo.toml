@@ -7,6 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
+# a test's seeded chance (crypto::seeded)
+seeded-chance = []
 # recovery commits, certificates, the account's mark and a box's 90 days
 # (src/protection.rs): off in a release until David turns it on
 home-loss-protection = []

@@ -2615,6 +2615,7 @@ dependencies = [
  "iroh-relay",
  "p256 0.14.0",
  "rand_core 0.6.4",
+ "rayon",
  "rustix",
  "rustls",
  "serde",
