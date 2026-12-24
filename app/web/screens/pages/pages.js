@@ -874,6 +874,8 @@ function onInput(b, text, mirror) {
     return;
   }
   b.spans = undefined;
+  // an engine may leave a line break behind in a line with nothing in it
+  if (!value && text.firstChild) text.replaceChildren();
   sendText(b, value);
   if (b.type !== "code" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else closeSlash();
