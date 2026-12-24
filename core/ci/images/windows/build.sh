@@ -102,7 +102,18 @@ timeout "${TIMEOUT:-10800}" "$QEMU_DIR/qemu-system-x86_64" -machine q35,smm=on,a
 "$MTOOLS/mcopy" -n -i "$fat" ::status.txt "$OUT/status.txt" 2>/dev/null || echo "no status" > "$OUT/status.txt"
 "$MTOOLS/mcopy" -n -i "$fat" ::commonty-provision.log "$OUT/provision.log" 2>/dev/null || true
 cat "$OUT/status.txt"
-head -1 "$OUT/status.txt" | grep -qx ok
+# not ok: provision.ps1's log says why, once it is known to hold no key
+if ! head -1 "$OUT/status.txt" | grep -qx ok; then
+  if [ ! -f "$OUT/provision.log" ]; then
+    echo "no provision.log"
+  elif [ -s "$secret/key" ] && ! python3 -c 'import sys, tarfile; t = tarfile.open(fileobj=sys.stdout.buffer, mode="w|"); t.add(sys.argv[1], "provision.log"); t.close()' "$OUT/provision.log" \
+      | python3 "$SCAN" "$secret/key"; then
+    echo "provision.log not shown"
+  else
+    cat "$OUT/provision.log"
+  fi
+  exit 1
+fi
 # the key must be nowhere in the image, registry hives included (only the
 # page and hibernation files are left out: no one but an administrator
 # reads them, and provision.ps1 clears the page file at every shutdown)
