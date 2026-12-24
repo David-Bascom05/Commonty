@@ -3855,15 +3855,13 @@ impl Client {
         if vs.get(at).is_some_and(|x| *x == v) {
             return;
         }
-        if let Some(p) = v.parent {
-            self.parents.insert(p);
-            if self.coming.still_newest.contains(&p) {
-                let coming = Arc::make_mut(&mut self.coming);
-                coming.still_newest.remove(&p);
-                coming.unread.insert(p);
-            }
-        }
+        // made on a version on its way, or on the last one readable before it
+        let coming = v.parent.is_some_and(|p| self.coming.still_newest.contains(&p) || self.coming.unread.contains(&p));
+        self.parents.extend(v.parent);
         vs.insert(at, v);
+        if coming {
+            self.find_coming();
+        }
     }
 
     /// `data` saved at `path` on `base` (the version it was made from, none

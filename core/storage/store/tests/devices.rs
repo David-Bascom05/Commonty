@@ -1629,3 +1629,146 @@ fn a_cleanup_cut_short_leaves_nothing_to_count_on_what_it_deleted() {
     a.sync().unwrap();
     assert_eq!(reader(&dir, &keys, &bs, "new").get("f").unwrap(), data(200_000, 1));
 }
+
+// The other devices are told of what is saved here, before any of it is uploaded
+fn tell_before_uploading(c: &mut Client) {
+    let n = c.writes().now().count;
+    c.send_catalog(n).unwrap();
+}
+
+fn shows(c: &Client) -> Vec<Vec<u8>> {
+    let mut all: Vec<_> = c.list().iter().filter(|l| l.path == "f").map(|l| c.get(&l.name).unwrap()).collect();
+    all.sort();
+    all
+}
+
+// "one", then "two" at f, on three devices and the boxes
+fn three_devices(dir: &TempDir, bs: &[Arc<MemStore>]) -> (Client, Client, Client) {
+    let mut a = laptop(dir, bs);
+    a.put("f", b"one").unwrap();
+    a.sync().unwrap();
+    a.put("f", b"two").unwrap();
+    a.sync().unwrap();
+    let (desktop, phone) = (reader(dir, &root(&a), bs, "desktop"), reader(dir, &root(&a), bs, "phone"));
+    a.sync().unwrap();
+    assert!(shows(&desktop) == [b"two"] && shows(&phone) == [b"two"]);
+    (a, desktop, phone)
+}
+
+// A path whose newest told state is deleted shows nothing on any device,
+// however many saves before the delete are still on their way, and also when
+// they never come: the laptop is lost
+#[test]
+fn a_deleted_file_shows_nothing_while_saves_before_it_are_on_their_way() {
+    for saves in [&["three"][..], &["three", "four"], &["three", "", "four"], &["three", "", "", "four", "five"]] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(3);
+        let (mut a, mut desktop, mut phone) = three_devices(&dir, &bs);
+        for s in saves {
+            match *s {
+                "" if a.list().is_empty() => {}
+                "" => a.delete("f").unwrap(),
+                s => drop(a.put("f", s.as_bytes()).unwrap()),
+            }
+        }
+        a.delete("f").unwrap();
+        tell_before_uploading(&mut a);
+        let keys = root(&a);
+        drop(a);
+        desktop.sync().unwrap();
+        phone.sync().unwrap();
+        let new = reader(&dir, &keys, &bs, "new");
+        for c in [&desktop, &phone, &new] {
+            assert!(c.list().is_empty(), "{saves:?}: {:?}", shows(c));
+            assert!(c.get("f").is_err() && !c.on_its_way("f"));
+        }
+        // the name is free for a new file
+        desktop.put("f", b"new").unwrap();
+        desktop.sync().unwrap();
+        phone.sync().unwrap();
+        assert!(shows(&desktop) == [b"new"] && shows(&phone) == [b"new"]);
+    }
+}
+
+// A path whose newest versions are on their way shows the newest that can be
+// read, and one save made on that, which stands beside the newer one later
+#[test]
+fn a_save_on_the_last_readable_version_is_shown_alone_until_the_newer_one_is_there() {
+    for lost in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(3);
+        let (mut a, mut desktop, mut phone) = three_devices(&dir, &bs);
+        a.put("f", b"three").unwrap();
+        a.put("f", b"four").unwrap();
+        tell_before_uploading(&mut a);
+        desktop.sync().unwrap();
+        phone.sync().unwrap();
+        let new = reader(&dir, &root(&a), &bs, "new");
+        for c in [&desktop, &phone, &new] {
+            assert_eq!(shows(c), [b"two"]);
+            assert!(c.read("f").unwrap().newer_coming);
+        }
+        desktop.put("f", b"mine").unwrap();
+        assert_eq!(shows(&desktop), [b"mine"]);
+        desktop.sync().unwrap();
+        phone.sync().unwrap();
+        assert!(shows(&desktop) == [b"mine"] && shows(&phone) == [b"mine"]);
+        if !lost {
+            a.sync().unwrap();
+            desktop.sync().unwrap();
+            phone.sync().unwrap();
+            assert!([&a, &desktop, &phone].iter().all(|c| shows(c) == [&b"four"[..], b"mine"]));
+        }
+    }
+}
+
+// A delete never takes a save another device made meanwhile with it, neither
+// one that is there already nor one still on its way
+#[test]
+fn a_delete_keeps_the_save_another_device_made_meanwhile() {
+    for first in ["delete", "save"] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(3);
+        let (mut a, mut desktop, mut phone) = three_devices(&dir, &bs);
+        a.put("f", b"three").unwrap();
+        a.delete("f").unwrap();
+        desktop.put("f", b"mine").unwrap();
+        if first == "delete" {
+            tell_before_uploading(&mut a);
+            tell_before_uploading(&mut desktop);
+            phone.sync().unwrap();
+            assert!(phone.list().is_empty() && phone.on_its_way("f"), "{:?}", shows(&phone));
+            desktop.sync().unwrap();
+        } else {
+            desktop.sync().unwrap();
+            phone.sync().unwrap();
+            assert_eq!(shows(&phone), [b"mine"]);
+            tell_before_uploading(&mut a);
+        }
+        let keys = root(&a);
+        drop(a);
+        desktop.sync().unwrap();
+        phone.sync().unwrap();
+        let new = reader(&dir, &keys, &bs, "new");
+        for c in [&desktop, &phone, &new] {
+            assert_eq!(shows(c), [b"mine"], "{first} first");
+        }
+    }
+}
+
+// The very version still on its way deleted here: what it replaced stays replaced
+#[test]
+fn a_version_on_its_way_deleted_here_brings_nothing_older_back() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let (mut a, mut desktop, mut phone) = three_devices(&dir, &bs);
+    let three = a.put("f", b"three").unwrap();
+    tell_before_uploading(&mut a);
+    desktop.sync().unwrap();
+    assert!(desktop.delete_version("f", three).unwrap());
+    assert!(desktop.list().is_empty(), "{:?}", shows(&desktop));
+    desktop.sync().unwrap();
+    phone.sync().unwrap();
+    a.sync().unwrap();
+    assert!([&a, &desktop, &phone].iter().all(|c| c.list().is_empty()));
+}
