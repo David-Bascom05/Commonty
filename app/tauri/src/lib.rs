@@ -31,6 +31,8 @@ mod walk_crash;
 mod projects;
 mod walk_movies;
 mod walk_music;
+#[cfg(all(test, target_os = "linux"))]
+mod nsstest;
 
 // the device and the services, each a crate of its own (services.rs), by
 // the names the shell has always used for them
