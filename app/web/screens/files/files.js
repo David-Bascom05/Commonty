@@ -88,7 +88,8 @@ export const file = {
     const name = p.name ?? "";
     const cut = name.lastIndexOf("/");
     const folder = cut > 0 ? name.slice(0, cut) : "";
-    const up = () => go("files", { folder });
+    // a file of a page goes back to the page
+    const up = () => (p.page ? go("pages", { page: p.page }) : go("files", { folder }));
     const main = el("main");
     invoke("open_thing", { name, namespace: p.namespace ?? null }).then((v) => {
       main.replaceChildren(v.text !== null ? el("div", { className: "page", text: v.text })
@@ -97,7 +98,7 @@ export const file = {
     this.up = up;
     return el("div", { className: "viewer" },
       el("div", { className: "viewer-bar" },
-        el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: folder ? folder.slice(folder.lastIndexOf("/") + 1) : "Files" })),
+        el("button", { type: "button", className: "back-link", onclick: up }, icon("back"), el("span", { text: p.page ? "Page" : folder ? folder.slice(folder.lastIndexOf("/") + 1) : "Files" })),
         el("span", { className: "vname", text: name.slice(cut + 1), title: name.slice(cut + 1) }),
         el("span", { className: "fill" })),
       main);

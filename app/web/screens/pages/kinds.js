@@ -15,7 +15,8 @@ export const KINDS = [
   { type: "page", label: "Page", hint: "", words: "subpage sub-page new inside" },
   { type: "table", label: "Table", hint: "", words: "database spreadsheet grid" },
   { type: "divider", label: "Divider", hint: "---", words: "line rule separator hr horizontal" },
-  { type: "file", label: "File from Files", hint: "", words: "attachment attach document embed" },
+  { type: "attach", label: "File", hint: "", words: "attachment attach document upload pdf" },
+  { type: "file", label: "File from Files", hint: "", words: "insert embed" },
   { type: "photo", label: "Photo from Photos", hint: "", words: "image picture pic img" },
 ];
 

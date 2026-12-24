@@ -13,6 +13,7 @@
 //! write one path; every sync reads what the others wrote, checking each
 //! before it is taken. Choices (Settings, Pages) are one small file, the
 //! later write standing
+pub mod attach;
 pub mod pages;
 pub mod pages_boxes;
 pub mod pages_md;
@@ -64,7 +65,7 @@ fn read_prefs(p: &mut Pages, c: &Client) {
 
 /// What the window may change in Pages: kept at once, and written to storage within seconds
 pub fn writes(action: &Value) -> bool {
-    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "put_back" | "prefs" | "import"))
+    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "put_back" | "file_put" | "file_add" | "file_dropped" | "prefs" | "import"))
 }
 
 // what a lock does with open documents: kept whole on this device, then dropped
@@ -88,6 +89,7 @@ const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 fn open_with(dir: PathBuf, client: &mut Client) -> Result<Open, String> {
     let (me, seal) = (client.device_key().public(), client.device_key().seal_public());
     let b = Boxes { client, dir: &dir, seal };
+    attach::tidy(&dir);
     let mut pages = restored(&b)?;
     read_prefs(&mut pages, b.client);
     if let Err(e) = pages.pull(&b) { eprintln!("pages: read what is stored: {e}"); }
@@ -97,6 +99,7 @@ fn open_with(dir: PathBuf, client: &mut Client) -> Result<Open, String> {
 
 impl PagesExt for Device {
     fn pages(&self, action: &Value) -> Result<Value, String> {
+        if let Some(done) = attach::action(self, action) { return done; }
         let begun = std::time::Instant::now();
         // the first call after an unlock can land while the unlock's sync has the
         // client: wait for it, then open
@@ -195,6 +198,10 @@ fn sync_steps(held: Documents, client: &mut Client, taken: &mut usize) -> Result
         held(&mut |d| if let Some(o) = d { done = f(o) });
         done
     };
+    // a page's files before the words that name them. Nothing here holds up the words
+    let mut dir = None;
+    step(&mut |o| { dir = Some(o.dir.clone()); Ok(()) })?;
+    if let Some(dir) = dir { if let Err(e) = attach::give(client, &dir) { eprintln!("pages: a file is kept here, stored at the next sync: {e}"); } }
     step(&mut |o| o.pages.push(&mut Boxes { client: &mut *client, dir: &o.dir, seal: o.seal }).map(|_| ()))?;
     // each object is asked for once in a sync, so it ends whatever became of
     // them: one not read, or refused for want of another, is the next sync's
@@ -253,11 +260,14 @@ pub fn register() {
 
 /// What this crate adds to the device
 pub mod prelude {
+    pub use crate::attach::PageFilesExt;
     pub use crate::PagesExt;
 }
 
 #[cfg(all(test, unix))]
 mod e2e_hold;
+#[cfg(all(test, unix))]
+mod e2e_files;
 #[cfg(test)]
 mod e2e_open_page;
 

@@ -418,6 +418,10 @@ impl Pages {
             let name = format!("{} {}", b["icon"].as_str().unwrap_or_default(), b["title"].as_str().unwrap_or_default());
             *b = json!({ "type": "text", "text": name.trim() });
         }
+        // a file put into it by its own
+        for b in blocks.iter_mut() {
+            if let Some(name) = b["name"].as_str().filter(|n| file_parts(n).is_some()).map(|n| file_name(n).to_string()) { b["name"] = json!(name); }
+        }
         // a PDF is bytes: it goes as base64, the name saying so
         if a["format"].as_str() == Some("pdf") {
             use base64::Engine;
@@ -785,13 +789,14 @@ impl Pages {
             Some("set_prop") => {
                 let b = text_of(self, s("block")?)?;
                 let key = s("key")?;
-                if !["checked", "language", "name", "namespace", "photo"].contains(&key) { return Err("unknown property".into()); }
+                if !["checked", "language", "name", "namespace", "photo", "size"].contains(&key) { return Err("unknown property".into()); }
                 // one value goes in one object
                 if e["value"].to_string().len() > MAX_TEXT { return Err("too long".into()); }
                 // a file's name and where it is: short text, nothing else
                 if matches!(key, "name" | "namespace" | "photo") && e["value"].as_str().is_none_or(|v| v.len() > 1_000) && !e["value"].is_null() {
                     return Err("a name is text".into());
                 }
+                if key == "size" && !e["value"].is_u64() { return Err("a size is a number".into()); }
                 self.page_doc(page)?.set_block_prop(&b, key, &e["value"]).map_err(err)?;
             }
             Some("add_block") => {
@@ -882,6 +887,9 @@ mod lines;
 use lines::LINE;
 #[path = "pages_copy.rs"]
 mod copy;
+#[path = "pages_files.rs"]
+mod files;
+pub use files::{file_name, file_parts, file_path};
 #[path = "pages_sync.rs"]
 mod sync_;
 pub use sync_::{Chain, Objects};
@@ -907,7 +915,7 @@ fn block_json(b: &Block) -> Value {
     })).collect();
     if spans.iter().any(|s| !s["marks"].as_array().unwrap().is_empty()) { v["spans"] = json!(spans); }
     if let Some(c) = b.props.get("checked") { v["checked"] = c.clone(); }
-    for k in ["name", "namespace", "photo"] {
+    for k in ["name", "namespace", "photo", "size"] {
         if let Some(c) = b.props.get(k) { v[k] = c.clone(); }
     }
     v
@@ -3279,6 +3287,64 @@ pub(crate) mod tests {
         }
         edit(&mut p, &a, json!([{ "do": "set_icon", "icon": "" }]));
         assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["icon"], "");
+    }
+
+    // a file put into a page, as the app does it: stored first, then named by a block
+    fn put_file(p: &mut Pages, files: &Shared, page: &str, name: &str) -> String {
+        let path = file_path(page, name).unwrap();
+        files.borrow_mut().insert(path.clone(), name.as_bytes().to_vec());
+        let b = format!("new-{path}");
+        edit(p, page, json!([{ "do": "add_block", "after": null, "new": b, "type": "file" }, { "do": "set_prop", "block": b, "key": "name", "value": path },
+            { "do": "set_prop", "block": b, "key": "size", "value": name.len() }]));
+        path
+    }
+    #[test]
+    fn a_files_name_is_its_pages_alone() {
+        let page = "ab".repeat(16);
+        let path = file_path(&page, "plan.pdf").unwrap();
+        assert_eq!((file_parts(&path).unwrap().0, file_name(&path)), (page.as_str(), "plan.pdf"));
+        assert!(parse_path(&path).is_none(), "never read as something typed");
+        assert_ne!(path, file_path(&page, "plan.pdf").unwrap(), "two of one name");
+        for bad in ["Trip/plan.pdf", ".commonty/pages/x/f/0123456789abcdef/a", &path.replace("/f/", "/u/"), &format!("{path}/b"), &path[..path.len() - 8]] {
+            assert!(file_parts(bad).is_none(), "{bad}");
+        }
+    }
+
+    // Taking the block out, deleting the page and putting it back leave the file
+    // where it is, on every device; a copy of the page names the same one
+    #[test]
+    fn a_file_stays_whatever_happens_to_its_block() {
+        let (mut ma, mut mb, files) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, _) = first(&mut a);
+        let one = put_file(&mut a, &files, &page, "one.pdf");
+        let copy = a.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
+        let r = a.handle(&json!({ "do": "read", "page": page })).unwrap();
+        let block = r["blocks"].as_array().unwrap().iter().find(|x| x["name"] == json!(one)).unwrap();
+        assert_eq!(block["size"], 7);
+        edit(&mut a, &page, json!([{ "do": "delete_block", "block": block["id"] }]));
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        assert_eq!((b.files_of(&page).unwrap(), b.files_of(&copy).unwrap()), (vec![], vec![one.clone()]));
+        for does in ["delete_page", "put_back"] {
+            b.handle(&json!({ "do": does, "page": copy })).unwrap();
+            b.push(&mut mb).unwrap();
+            a.pull(&ma).unwrap();
+        }
+        assert_eq!(a.files_of(&copy).unwrap(), std::slice::from_ref(&one));
+        assert_eq!(files.borrow()[&one], b"one.pdf");
+    }
+
+    #[test]
+    fn an_export_names_a_file_by_its_own_name() {
+        let (ma, _, files) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, _) = first(&mut a);
+        put_file(&mut a, &files, &page, "plan.pdf");
+        for format in ["markdown", "html"] {
+            let t = a.handle(&json!({ "do": "export", "page": page, "format": format })).unwrap()["text"].as_str().unwrap().to_string();
+            assert!(t.contains("plan.pdf") && !t.contains(".commonty"), "{t}");
+        }
     }
 
     #[test]

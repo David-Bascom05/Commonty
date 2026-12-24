@@ -204,6 +204,10 @@
 .pages-pop .dbrel { min-height: 64px; }
 .pages-screen .blk .txt code { font: .92em var(--mono, monospace); background: var(--panel); border-radius: 4px; padding: 1px 4px; }
 .pages-screen .filecard { align-items: center; gap: 6px; }
+/* a long name gives way: the size and the buttons stay whole and in the page */
+.pages-screen .filecard > .fcard { min-width: 0; }
+.pages-screen .filecard > :not(.fcard) { flex: none; }
+.pages-screen .filecard .plain-btn:disabled { opacity: .5; cursor: default; }
 .pages-screen .fcard,
 .pages-pop .fcard { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 14px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--paper); font: 14px var(--sans); color: var(--ink); cursor: pointer; text-align: left; }
 .pages-screen .fcard:hover:not(:disabled),
@@ -212,6 +216,7 @@
 .pages-pop .fcard:disabled { color: var(--ink-4); cursor: default; }
 .pages-screen .fcard .fname,
 .pages-pop .fcard .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pages-screen .fcard .fmore { flex: none; font-size: 12px; color: var(--ink-3); }
 .pages-screen .fpick,
 .pages-pop .fpick { display: flex; flex-direction: column; gap: 4px; max-height: 320px; overflow-y: auto; }
 .pages-screen .tl { overflow-x: auto; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r); padding-bottom: 8px; }

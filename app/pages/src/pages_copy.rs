@@ -2,7 +2,7 @@
 // was. Words go with their marks, blocks with all they carry
 use super::*;
 
-const PROPS: &[&str] = &["checked", "language", "name", "namespace", "photo"];
+const PROPS: &[&str] = &["checked", "language", "name", "namespace", "photo", "size"];
 
 // Adds blocks at the end, the first in the place of `first`. `to`: the page a
 // line stands for here, or None where there is none
@@ -46,7 +46,8 @@ fn table(from: &Doc, d: &mut Doc, to: &HashMap<String, String>) -> Result<(), St
 impl Pages {
     /// A copy of a page right behind it, with the pages and tables in it: lines
     /// and relations between them lead to the copies (a template is a page that
-    /// is copied). Comments and history stay with the page
+    /// is copied). Comments and history stay with the page. A file put into the
+    /// page is not stored twice: the copy names the same one (pages_files.rs)
     pub(super) fn duplicate(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?;
         let (section, node, parent) = self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).ok_or("no such page")?;

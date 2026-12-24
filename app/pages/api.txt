@@ -5,6 +5,7 @@ crate: impl PagesExt for Device
 crate: impl commonty_app_device::hooks::Service for PagesService
 crate: pub fn register()
 crate: pub fn writes(action: &Value) -> bool
+crate: pub mod attach
 crate: pub mod pages
 crate: pub mod pages_boxes
 crate: pub mod pages_md
@@ -12,6 +13,19 @@ crate: pub mod pages_pdf
 crate: pub mod prelude
 crate: pub trait PagesExt
 crate: pub trait PagesExt :: fn pages(&self, action: &Value) -> Result<Value, String>
+crate::attach: impl Kept
+crate::attach: impl PageFilesExt for Device
+crate::attach: impl Read for Kept
+crate::attach: impl commonty_app_device::sitting::OfSitting for Dropped
+crate::attach: pub const DROP_MOST: usize
+crate::attach: pub fn is_page_file(name: &str) -> bool
+crate::attach: pub fn save_name(path: &str) -> String
+crate::attach: pub trait PageFilesExt
+crate::attach: pub trait PageFilesExt :: fn page_file(&self, path: &str) -> Result<Vec<u8>, String>
+crate::attach: pub trait PageFilesExt :: fn page_file_add(&self, page: &str, name: &str, from: &mut dyn Read) -> Result<Value, String>
+crate::attach: pub trait PageFilesExt :: fn page_file_to(&self, path: &str, to: &mut dyn Write) -> Result<(), String>
+crate::attach: pub trait PageFilesExt :: fn page_files_dropped(&self, paths: Vec<PathBuf>)
+crate::attach: pub trait PageFilesExt :: fn page_files_take_dropped(&self) -> Vec<PathBuf>
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub resume: Option<bool>
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub shortcuts: Option<bool>
@@ -34,6 +48,7 @@ crate::pages: pub fn sidebar_id(section: &str) -> DocId
 crate::pages: pub fn unhex(s: &str) -> Option<DocId>
 crate::pages: pub struct Pages
 crate::pages: pub struct Pages :: pub prefs: Prefs
+crate::pages: pub use files::
 crate::pages: pub use sync_::
 crate::pages::comments: impl Pages
 crate::pages::comments: pub const MAX_COMMENT: usize
@@ -45,6 +60,12 @@ crate::pages::db: pub const MAX_COLUMNS: usize
 crate::pages::db: pub const MAX_ROWS: usize
 crate::pages::db: pub fn from_cell(c: &Cell) -> Value
 crate::pages::db: pub fn to_cell(v: &Value) -> Result<Cell, String>
+crate::pages::files: impl Pages
+crate::pages::files: impl Pages :: pub fn files_of(&mut self, page: &str) -> Result<Vec<String>, String>
+crate::pages::files: impl Pages :: pub fn takes_files(&mut self, page: &str) -> Result<(), String>
+crate::pages::files: pub fn file_name(path: &str) -> &str
+crate::pages::files: pub fn file_parts(path: &str) -> Option<(&str, &str)>
+crate::pages::files: pub fn file_path(page: &str, name: &str) -> Result<String, String>
 crate::pages::lines: impl Pages
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub links: Vec<Vec<DeviceKey>>
@@ -112,3 +133,4 @@ crate::pages_md: pub fn import_markdown(text: &str) -> Result<(String, Vec<Value
 crate::pages_pdf: pub const MAX_PAGES: usize
 crate::pages_pdf: pub fn export_pdf(title: &str, blocks: &[Value]) -> Vec<u8>
 crate::prelude: pub use crate::PagesExt
+crate::prelude: pub use crate::attach::PageFilesExt

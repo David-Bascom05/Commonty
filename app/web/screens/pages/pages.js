@@ -9,10 +9,11 @@
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
-import { invoke, go, here, fail, toast } from "../../app.js";
+import { invoke, go, here, fail, size, toast } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
+import { files, isOwn } from "./files.js";
 import { iconButton } from "./icons.js";
 import { KINDS, found, shortcut } from "./kinds.js";
 import { pageMenu } from "./menu.js";
@@ -810,6 +811,7 @@ function rowEl(b, mirror, index, focusAt) {
         redrawBlocks(mirror, null, 0);
       } }, icon("x", 12)));
   }
+  if (b.type === "file" && isOwn(b.name)) return own.card(b, mirror);
   if (b.type === "file") {
     return el("div", { className: "blk filecard", dataset: { id: b.id } },
       el("button", { type: "button", className: "fcard", disabled: !b.name, onclick: () => go("file", { name: b.name, namespace: b.namespace ?? null }) },
@@ -1036,6 +1038,23 @@ async function pickPhoto(b, mirror) {
   const p = popup({ title: "Choose a photo", className: "pages-pop", body: grid });
 }
 
+const own = files({ ask, fail, el, icon, size, open: (b, page) => go("file", { name: b.name, page }),
+  // for the page they were put into, also when the person is on another by now
+  put: async (mirror, edits_) => {
+    for (const e of edits_) edits.push(mirror.id, e, mirrors.get(mirror.id)?.drawn);
+    await flush();
+    if (here() === "pages" && shown === mirror.id) pages.changed(["pages"]);
+  },
+  remove: (b, mirror) => {
+    mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+    send({ do: "delete_block", block: b.id });
+    redrawBlocks(mirror, null, 0);
+  } });
+// files dropped on the window: the app has them, the page asks for them
+window.addEventListener("commonty-drop", (e) => {
+  if (e.detail === "dropped" && here() === "pages" && view?.title.isConnected) own.add(view.mirror, null, { do: "file_dropped" });
+});
+
 // ---- the slash menu ----
 
 let menu = null;
@@ -1065,6 +1084,7 @@ function pick(k) {
   const { b, mirror } = menuState;
   closeSlash();
   menuAt = 0;
+  if (k.type === "attach") { own.add(mirror, b); return; }
   if (k.type === "page" || k.type === "table") { pageInside(b, mirror, k.type === "table" ? "database" : "page"); return; }
   sendText(b, "");
   if (k.type === "divider") {
@@ -1117,6 +1137,13 @@ function pageView(page, data) {
     if (focus) focusAt(focus, at);
   };
   drawBlocks(mirror);
+  body.addEventListener("paste", (e) => {
+    const given = [...(e.clipboardData?.files ?? [])];
+    if (!given.length || e.clipboardData.getData("text/plain")) return;
+    e.preventDefault();
+    own.paste(mirror, mirror.blocks.find((b) => b.id === e.target.closest?.("[data-id]")?.dataset.id), given);
+  });
+  own.look(page, body);
   // clicking the empty space under the last block adds one
   const tail = el("button", { type: "button", className: "tail", ariaLabel: "Add a block",
     onclick: () => {
