@@ -65,7 +65,7 @@ fn read_prefs(p: &mut Pages, b: &Boxes) {
 
 /// What the window may change in Pages: saved at once, and in storage within seconds
 pub fn writes(action: &Value) -> bool {
-    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "prefs" | "import"))
+    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "put_back" | "prefs" | "import"))
 }
 
 // what a lock does with open documents: kept whole on this device, then dropped

@@ -136,37 +136,6 @@ pub fn prefer(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn reservations_fail_without_wrapping() {
-        assert_eq!(
-            reserve(
-                Capacity { cpu: 1, memory: 2 },
-                Capacity { cpu: 2, memory: 1 }
-            ),
-            None
-        );
-        assert_eq!(
-            reserve(
-                Capacity { cpu: 1, memory: 2 },
-                Capacity { cpu: 1, memory: 2 }
-            ),
-            Some(Capacity { cpu: 0, memory: 0 })
-        );
-        assert_eq!(successor(u64::MAX), None);
-    }
-    #[test]
-    fn no_authority_from_timeout_or_private_claim() {
-        assert!(!retry_allowed(Effect::Unknown, true));
-        assert!(!retry_allowed(Effect::ReceiverFenced, false));
-        assert!(!eligible(true, true, true, true, true, false));
-        assert!(!lost(500, 1, 0, false));
-        assert!(!lost(1, 500, 0, true));
-    }
-}
-
 /// All scalar dimensions reserve together; a failed admission changes none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Resources {
@@ -356,4 +325,35 @@ pub fn ticket_offer_allowed(signed: bool, member: bool, unexpired: bool, unused:
 /// record is that ticket's account's and current, and the ticket unexpired.
 pub fn ticket_complete_allowed(pending: bool, same_ticket: bool, same_device: bool, same_account: bool, record_current: bool, unexpired: bool) -> bool {
     pending && same_ticket && same_device && same_account && record_current && unexpired
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reservations_fail_without_wrapping() {
+        assert_eq!(
+            reserve(
+                Capacity { cpu: 1, memory: 2 },
+                Capacity { cpu: 2, memory: 1 }
+            ),
+            None
+        );
+        assert_eq!(
+            reserve(
+                Capacity { cpu: 1, memory: 2 },
+                Capacity { cpu: 1, memory: 2 }
+            ),
+            Some(Capacity { cpu: 0, memory: 0 })
+        );
+        assert_eq!(successor(u64::MAX), None);
+    }
+    #[test]
+    fn no_authority_from_timeout_or_private_claim() {
+        assert!(!retry_allowed(Effect::Unknown, true));
+        assert!(!retry_allowed(Effect::ReceiverFenced, false));
+        assert!(!eligible(true, true, true, true, true, false));
+        assert!(!lost(500, 1, 0, false));
+        assert!(!lost(1, 500, 0, true));
+    }
 }

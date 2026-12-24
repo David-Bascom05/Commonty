@@ -127,6 +127,12 @@ pub struct FlushReport {
 // "failed <time>"
 // there while something saved here is not yet sent (writes.rs)
 const UNSENT: &str = "unsent";
+// Where uploads on their way write (`Catalog::strays`), beside the catalog: an
+// upload begins with these few bytes on the disk, not the whole catalog. Sealed
+// as the catalog is, and of the catalog last written whole, which has the notes
+// from before it: one written since makes them void. 0.46 does not know the
+// file: the pieces of an upload cut short may then stay on the boxes, unused
+const UPLOADS: &str = "uploads";
 pub(crate) const FLUSH_COMMITTED: &str = "recovery-flush-seq";
 
 #[derive(Clone, Debug, Default)]
@@ -420,6 +426,8 @@ pub struct Client {
     headers: Arc<Mutex<HashMap<Hash, Arc<Header>>>>,
     // fixed time for tests and the simulation; otherwise the clock
     pub clock: Option<u64>,
+    // the places that answered the last sync or repair (keeps_context)
+    answered: BTreeSet<u64>,
     // injected crashes for the device's own files
     pub faults: Option<Arc<Faults>>,
     // who may rebuild which piece (the Worker's job in the fleet)
@@ -474,6 +482,8 @@ pub struct Client {
     pending: Vec<Entry>,
     // bytes in the log file
     log_len: u64,
+    // the notes of uploads in the catalog on the disk
+    noted: Vec<crate::catalog::Stray>,
     /// The top folders ("photos/", "" for none) this client saved or deleted
     /// something in, for whoever holds it to tell of and empty (the app's
     /// device). Not what a sync brought
@@ -587,6 +597,7 @@ fn device_key(dir: &Path) -> Result<Arc<dyn DeviceKey>, Error> {
 
 const LOCAL_MAGIC: &[u8; 8] = b"CTYLOCL1";
 const CATALOG_AAD: &[u8] = b"commonty catalog at rest";
+const UPLOADS_AAD: &[u8] = b"commonty uploads at rest";
 
 fn log_aad(snapshot: u64) -> Vec<u8> {
     [&b"commonty log at rest "[..], &snapshot.to_le_bytes()].concat()
@@ -982,10 +993,12 @@ impl Client {
             disk_places: Vec::new(),
             headers: Arc::new(Mutex::new(HashMap::new())),
             clock: None,
+            answered: BTreeSet::new(),
             faults: None,
             resync: false,
             pending: Vec::new(),
             log_len: 0,
+            noted: Vec::new(),
             changed_in: BTreeSet::new(),
             copy: false,
             keep_prefixes: Vec::new(),
@@ -1306,6 +1319,17 @@ impl Client {
             for e in r {
                 c.cat.apply(e);
             }
+        }
+        // before anything below writes the catalog anew. Notes that do not
+        // open are left out: what they name stays on the boxes, unused. So are
+        // all when a record is damaged: it may say that an upload was done
+        c.noted = c.cat.strays.clone();
+        if let Some(b) = kept::read(&dir.join(UPLOADS))?.filter(|_| !read.damaged) {
+            let plain = match &local {
+                Some(k) => crypto::open(k, UPLOADS_AAD, &b).unwrap_or_default(),
+                None => b,
+            };
+            c.cat.take_notes(&plain);
         }
         if read.damaged {
             // what does not read is kept beside it, and every save that
@@ -2582,6 +2606,7 @@ impl Client {
             disk_places: self.disk_places.clone(),
             headers: self.headers.clone(),
             clock: self.clock,
+            answered: self.answered.clone(),
             faults: self.faults.clone(),
             arbiter: self.arbiter.clone(),
             worker_key: self.worker_key,
@@ -2601,6 +2626,7 @@ impl Client {
             resync: false,
             pending: self.pending.clone(),
             log_len: self.log_len,
+            noted: Vec::new(),
             changed_in: BTreeSet::new(),
             copy: true,
             keep_prefixes: self.keep_prefixes.clone(),
@@ -2656,6 +2682,7 @@ impl Client {
         };
         // a log begun part way is not appended to: the next commit saves again
         self.log_len = 0;
+        self.noted = self.cat.strays.clone();
         atomic_write(&self.dir, "catalog", &bytes, self.faults.as_deref())?;
         let head = log_header(self.cat.snapshot);
         let _turn = self.dir.writing()?;
@@ -2707,6 +2734,11 @@ impl Client {
     fn commit_log(&mut self) -> Result<(), Error> {
         // noted before it is on the disk: a change kept is never forgotten
         self.note_write()?;
+        self.append_log()
+    }
+
+    // The same with nothing to send because of it (an upload that is done)
+    pub(crate) fn append_log(&mut self) -> Result<(), Error> {
         let entries = std::mem::take(&mut self.pending);
         // a record is added to a log that ends with a whole one: until this
         // one is on the disk, the next save writes the catalog whole
@@ -2735,6 +2767,20 @@ impl Client {
         self.log_len += rec.len() as u64;
         self.unsaved = false;
         Ok(())
+    }
+
+    // The notes of where uploads write, on the disk before they write
+    pub(crate) fn note_uploads(&mut self) -> Result<(), Error> {
+        // what is to go up is on the disk before its pieces are elsewhere
+        if self.unsaved || !self.pending.is_empty() || self.log_len == 0 {
+            return self.save();
+        }
+        let plain = self.cat.encode_notes();
+        let bytes = match &self.local {
+            Some(k) => seal(k, UPLOADS_AAD, &plain)?,
+            None => plain,
+        };
+        Ok(atomic_write(&self.dir, UPLOADS, &bytes, self.faults.as_deref())?)
     }
 
     // What is in memory on the disk too, before it is answered from
@@ -5385,12 +5431,12 @@ impl Client {
         signed
     }
 
-    // what a keep record also rests on: the places that answered this sync
-    // (sync_take marks them seen now) and the account's newest link (whose
-    // devices' records count)
+    // what a keep record also rests on: the places that answered the last look
+    // (a sync or a repair) and the account's newest link (whose devices'
+    // records count). Not the time each was seen: the answers and the records
+    // take longer than the second a time is told in
     fn keeps_context(&self) -> String {
-        let now = self.now();
-        let places: BTreeSet<u64> = self.stores.keys().copied().filter(|p| self.cat.seen.get(p) == Some(&now)).collect();
+        let places: BTreeSet<u64> = self.stores.keys().copied().filter(|p| self.answered.contains(p)).collect();
         let places: Vec<String> = places.iter().map(u64::to_string).collect();
         format!("{} @{}", places.join(" "), hex(&self.account.head()))
     }
@@ -5919,9 +5965,10 @@ impl Client {
         }
         let now = self.now();
         let answered: Vec<u64> = self.stores.iter().filter(|(_, s)| s.free().is_ok()).map(|(p, _)| *p).collect();
-        for place in answered {
+        for &place in &answered {
             self.cat.seen.insert(place, now);
         }
+        self.answered = answered.into_iter().collect();
         self.sign_changed_keeps();
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.unsaved = true;
@@ -6387,6 +6434,7 @@ impl Client {
                 self.cat.seen.insert(p.id, now);
             }
         }
+        self.answered = fleet.places.iter().filter(|p| p.up).map(|p| p.id).collect();
         let seen = self.cat.seen.clone();
         let silence = |place: u64| -> u64 {
             if assume_lost {

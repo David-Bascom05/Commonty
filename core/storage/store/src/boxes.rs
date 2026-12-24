@@ -264,26 +264,38 @@ pub struct Faults {
     countdown: AtomicU64,
     armed: AtomicBool,
     crashed: AtomicBool,
+    // the failure is a full disk's, not a machine that stopped
+    full: AtomicBool,
     pub steps: AtomicU64,
 }
 
 impl Faults {
     pub fn crash_after(&self, steps: u64) {
+        self.full.store(false, Ordering::SeqCst);
         self.countdown.store(steps, Ordering::SeqCst);
         self.armed.store(true, Ordering::SeqCst);
         self.crashed.store(false, Ordering::SeqCst);
+    }
+    /// The same, as a disk with no room left: each step from then on fails
+    /// as one does, and what a failed write leaves is taken away
+    pub fn full_after(&self, steps: u64) {
+        self.crash_after(steps);
+        self.full.store(true, Ordering::SeqCst);
+    }
+    fn failure(&self) -> io::Error {
+        if self.full.load(Ordering::SeqCst) { io::ErrorKind::StorageFull.into() } else { io::Error::other("crashed") }
     }
     pub fn disarm(&self) {
         self.armed.store(false, Ordering::SeqCst);
         self.crashed.store(false, Ordering::SeqCst);
     }
     pub fn crashed(&self) -> bool {
-        self.crashed.load(Ordering::SeqCst)
+        self.crashed.load(Ordering::SeqCst) && !self.full.load(Ordering::SeqCst)
     }
     pub fn step(&self) -> io::Result<()> {
         self.steps.fetch_add(1, Ordering::SeqCst);
         if self.crashed.load(Ordering::SeqCst) {
-            return Err(io::Error::other("crashed"));
+            return Err(self.failure());
         }
         // one atomic step: writers run in parallel, and a separate check and
         // decrement let two of them slip past zero together
@@ -292,7 +304,7 @@ impl Faults {
             loop {
                 if c == 0 {
                     self.crashed.store(true, Ordering::SeqCst);
-                    return Err(io::Error::other("crashed"));
+                    return Err(self.failure());
                 }
                 match self
                     .countdown

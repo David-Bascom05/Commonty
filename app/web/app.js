@@ -233,6 +233,7 @@ export async function refresh() {
   settle();
   renderBanner();
   offline = Boolean(status.offline);
+  clockWrong = Boolean(status.clockWrong);
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
@@ -253,10 +254,17 @@ window.addEventListener("commonty-account", () => { refresh().catch(fail); });
 
 // a service does not answer: the app says when, and when it is back
 let offline = false;
+// a wrong clock says more than "offline": nothing else mends it
+let clockWrong = false;
 function renderOffline() {
   const b = $("offline");
-  b.hidden = !offline || current?.screen.frame !== "app";
-  if (b.hidden || b.firstChild) return;
+  b.hidden = !(offline || clockWrong) || current?.screen.frame !== "app";
+  if (b.hidden) return;
+  if (clockWrong) {
+    b.replaceChildren(el("span", { text: "This device's clock is wrong, so your boxes turn it away. Set the date and time." }));
+    return;
+  }
+  if (b.querySelector("c-button")) return;
   const again = el("c-button", { label: "Try now", variant: "quiet", size: "tiny" });
   again.onclick = async () => {
     again.disabled = true;
@@ -485,6 +493,7 @@ setInterval(async () => {
   const was = status?.unlocked;
   const now = await readStatus();
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
+    || Boolean(now.clockWrong) !== clockWrong
     || Boolean(now.account) !== Boolean(status?.account)
     || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();
