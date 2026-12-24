@@ -1309,7 +1309,7 @@ fn write_pending(c: &dyn Storage, p: &Pending) -> Result<(), String> {
     std::fs::create_dir_all(at.parent().unwrap()).map_err(|e| e.to_string())?;
     let tmp = at.with_extension("new");
     std::fs::write(&tmp, serde_json::to_vec(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::File::open(&tmp).and_then(|f| f.sync_all()).map_err(|e| e.to_string())?;
+    commonty_storage::boxes::sync_file(&tmp).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &at).map_err(|e| e.to_string())
 }
 
