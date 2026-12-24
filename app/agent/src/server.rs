@@ -794,6 +794,10 @@ impl Server {
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "fuzz.rs"]
+mod fuzz;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1301,7 +1305,3 @@ mod tests {
         assert!(request_authorized(), "normal app work inherits no finished request scope");
     }
 }
-
-#[cfg(all(test, unix))]
-#[path = "fuzz.rs"]
-mod fuzz;
