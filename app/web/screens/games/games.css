@@ -100,7 +100,7 @@
   width: 100%; padding: 9px 12px; font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-sm); }
 .games-page details { margin-top: 16px; }
 .games-page summary { cursor: pointer; font-size: 13.5px; color: var(--ink-4); }
-.games-page :where(button:not(.tile, .server, .close, c-tabs button)) { padding: 10px 16px; border: 0; border-radius: var(--r-sm); background: var(--navy); color: #fff; font-weight: 600; cursor: pointer; }
+.games-page :where(button:not(.tile):not(.server):not(.close):not(c-tabs button)) { padding: 10px 16px; border: 0; border-radius: var(--r-sm); background: var(--navy); color: #fff; font-weight: 600; cursor: pointer; }
 .games-page button.quiet { background: var(--panel); color: var(--ink); font-weight: 500; }
 .games-page button:disabled { opacity: .6; cursor: default; }
 .games-page .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
