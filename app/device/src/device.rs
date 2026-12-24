@@ -1792,7 +1792,7 @@ impl Device {
                 .into_iter()
                 // the inbox's, Projects' and Music's own files show there, the app's own
                 // settings nowhere
-                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with("projects/") && !l.name.starts_with("music/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
+                .filter(|l| !commonty_app_core::apps::hidden_from_files(&l.name))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,

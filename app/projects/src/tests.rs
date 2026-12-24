@@ -88,6 +88,48 @@ fn a_long_log_is_many_files_and_comes_back_whole() {
     assert!((5..=8).contains(&n), "{n} files");
 }
 
+// what Projects writes is its own by name, and a folder the person had under
+// the same name stays theirs: listed, readable, unchanged
+#[test]
+fn a_persons_own_projects_folder_is_left_to_them() {
+    use commonty_app_core::apps::own_file;
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked(tmp.path());
+    let theirs = ["music/song.mp3", "projects/house/plan.pdf", "projects/teams/house/plan.txt", "projects/teams/notes"];
+    for n in &theirs[..3] {
+        put(&d, n, n.as_bytes());
+    }
+    let seen = || {
+        let mut v: Vec<String> = d.personal_things().unwrap().into_iter().map(|t| t.name).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(seen(), theirs[..3]);
+    let team = id(ask(&d, json!({ "do": "newTeam", "name": "House", "prefix": "HM", "space": "s1" })).unwrap());
+    ask(&d, json!({ "do": "create", "team": team, "title": "Paint the door" })).unwrap();
+    let project = id(ask(&d, json!({ "do": "newProject", "team": team, "name": "Move" })).unwrap());
+    ask(&d, json!({ "do": "addCost", "team": team, "project": project, "amount": 40, "what": "Paint" })).unwrap();
+    ask(&d, json!({ "do": "setReach", "kind": "assigned", "reach": "off" })).unwrap();
+    put(&d, theirs[3], theirs[3].as_bytes());
+    again(&d);
+    assert_eq!(titles(&d, &team), ["Paint the door".to_string()].into());
+    assert_eq!(seen(), theirs);
+    for n in theirs {
+        assert_eq!(d.with_client(|c| c.get(n).map_err(|e| e.to_string())).unwrap(), n.as_bytes());
+        assert!(Name::parse(n).is_none() && !own_file(n), "{n}");
+    }
+    // every name the app reads as its own, Files leaves out, and no more
+    let written: Vec<Name> = files(&d).unwrap().1.into_keys().collect();
+    assert!(written.iter().any(|n| n.money) && written.iter().any(|n| !n.money));
+    for n in &written {
+        assert!(own_file(&n.to_string()) && own_file(&format!("{n} (conflict from desk)")), "{n}");
+    }
+    assert!(own_file(YOU));
+    for n in ["projects/teams/a/0123456789abcdef/03", "projects/teams/a/0123456789ABCDEF/3", "projects/teams/a/3/3", "projects/teams//0123456789abcdef/3", "projects/teams/a/0123456789abcdef/+3"] {
+        assert!(!own_file(n) && (Name::parse(n).is_none() || n.contains("//")), "{n}");
+    }
+}
+
 #[test]
 fn a_team_its_money_and_the_timer_are_there_after_a_lock() {
     let tmp = tempfile::tempdir().unwrap();

@@ -25,6 +25,43 @@ pub struct Choice {
 
 pub type Choices = BTreeMap<String, Choice>;
 
+/// Whether a stored name is one Music or Projects gave a file of its own.
+/// Those show in the app alone; everything else under `music/` and
+/// `projects/` is the person's, who may have had such a folder before the
+/// app came. A copy two devices left of an app's file is the app's too.
+/// Kept to what core/music/core/src/names.rs and app/projects/src/log.rs
+/// write: tests there hold them together
+pub fn own_file(name: &str) -> bool {
+    let name = match name.split_once(" (conflict from ") {
+        Some((base, from)) if from.ends_with(')') && !from.contains('/') => base,
+        Some(_) => return false,
+        None => name,
+    };
+    // an id the app made: never a word a person would name a file
+    let made = |s: &str| (16..=128).contains(&s.len()) && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'));
+    let word = |s: &str| !s.is_empty() && s.len() <= 64 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
+    let month = |s: &str| s.len() == 7 && s.bytes().enumerate().all(|(i, c)| if i == 4 { c == b'-' } else { c.is_ascii_digit() });
+    match name.split('/').collect::<Vec<_>>()[..] {
+        ["music", "settings"] | ["projects", "you"] => true,
+        ["music", "t" | "l" | "art" | "o" | "c" | "gone", id] => made(id),
+        ["music", "m", id] => id.len() == 36 && id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'),
+        ["music", "p", "podcasts" | "servers" | "radio" | "settings" | "queue"] => true,
+        ["music", "p", "pl", id] => made(id),
+        ["music", "p", "marks", space] => word(space),
+        ["music", "p", "h", device, m] => word(device) && month(m),
+        ["projects", "teams" | "money", team, peer, n] => {
+            !team.is_empty() && peer.len() == 16 && made(peer) && n.parse::<u64>().is_ok_and(|v| v.to_string() == n)
+        }
+        _ => false,
+    }
+}
+
+/// Whether Files leaves a name out: the inbox's files, the app's own
+/// settings, and what Music and Projects keep for themselves
+pub fn hidden_from_files(name: &str) -> bool {
+    name.starts_with("mail/") || name.starts_with(FOLDER) || own_file(name)
+}
+
 pub fn known(app: &str) -> bool {
     APPS.contains(&app)
 }
@@ -128,6 +165,28 @@ mod tests {
 
     fn c(on: bool, at: u64) -> Choice {
         Choice { on, at }
+    }
+
+    #[test]
+    fn a_persons_own_folders_named_music_and_projects_stay_theirs() {
+        let id = "0123456789abcdef0123456789abcdef";
+        for own in [
+            format!("music/t/{id}"), format!("music/o/{id}"), format!("music/gone/{id}"), format!("music/art/{}", &id[..24]),
+            format!("music/t/{id} (conflict from desk)"), format!("music/p/pl/{id}"), "music/p/h/desk/2026-12".into(), "music/p/marks/me".into(),
+            "music/p/settings".into(), "music/settings".into(), "projects/you".into(), "projects/you (conflict from desk)".into(),
+            format!("projects/teams/{id}/0123456789abcdef/0"), format!("projects/money/{id}/0123456789abcdef/12"),
+        ] {
+            assert!(own_file(&own) && hidden_from_files(&own), "{own}");
+        }
+        for theirs in [
+            "music", "projects", "music/song.mp3", "music/t/notes.txt", "music/t/notes", "music/t/live/a.mp3", "music/gone/foo", "music/p/pl/party", "music/p/song.mp3",
+            "music/art/cover", "music/settings.txt", "projects/house/plan.pdf", "projects/teams/notes", "projects/teams/house/plan/3",
+            "projects/teams/house/0123456789abcdef/03", "projects/you.txt", "projects/you/a.txt", "music/song (conflict from desk).mp3", "Music/t/x", "photos/1",
+        ] {
+            assert!(!own_file(theirs) && !hidden_from_files(theirs), "{theirs}");
+        }
+        assert!(!own_file(&format!("music/t/{id}/a")) && !own_file(&format!("music/t/{id}.mp3")));
+        assert!(hidden_from_files("mail/index.json") && hidden_from_files(FILE));
     }
 
     #[test]
