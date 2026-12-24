@@ -597,7 +597,7 @@ function play(t, v, resume, convert = false, burn = null) {
     subsLine.dataset.text = text;
     subsLine.replaceChildren(...on.flatMap((t) => t.split("\n")).map((l) => el("span", { text: l })));
   };
-  const subsBtn = btn({ className: "mv-ic txt", ariaLabel: "Subtitles", ariaHasPopup: "menu", ariaExpanded: "false", text: "CC", hidden: choices.length < 2 });
+  const subsBtn = btn({ className: "mv-ic txt", ariaLabel: "Subtitles", ariaHasPopup: "menu", ariaExpanded: "false", text: "CC", hidden: choices.length < 2 && !(v.unread || []).length });
   const showSubs = async (i, remember) => {
     const c = choices[i];
     if (!c) return;
@@ -611,9 +611,10 @@ function play(t, v, resume, convert = false, burn = null) {
     if (remember) keepSubs(c.lang ?? "");
     if (c.n === undefined) return;
     let r;
-    try { r = await ask({ do: "subtitle", video: v.id, n: c.n }); } catch (e) { fail(e); return; }
+    try { r = await ask({ do: "subtitle", video: v.id, n: c.n }); } catch { if (chosen === i && video.isConnected) say("These subtitles could not be loaded just now. Choose them again in a moment.", 6000); return; }
     if (chosen !== i || !video.isConnected) return;
     cues = parseVtt(r.vtt);
+    if (!cues.length) say("This subtitle track has no lines to show.", 6000);
     showCues();
   };
   const sizes = [["small", "S"], ["medium", "M"], ["large", "L"]];
@@ -629,7 +630,9 @@ function play(t, v, resume, convert = false, burn = null) {
         if (lib) lib.subtitles = { ...(lib.subtitles || {}), size: k };
         ask({ do: "prefs", language: lib?.subtitles?.language || "", size: k }).catch(() => {});
       } })));
-    menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...choices.map(item), sizeRow);
+    // what the file holds and this cannot read, said and never left out
+    const unread = (v.unread || []).map((u) => el("div", { className: "item unread", role: "menuitem", ariaDisabled: "true", text: `${langName(u.lang) || "Subtitles"}: cannot be read here (${u.why})` }));
+    menu = el("div", { className: "mv-menu", role: "menu", ariaLabel: "Subtitles" }, ...choices.map(item), ...unread, sizeRow);
     controls.append(menu);
     subsBtn.ariaExpanded = "true";
     awake();

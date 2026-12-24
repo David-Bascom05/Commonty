@@ -54,11 +54,18 @@ fn import_groups_films_and_episodes() {
     assert_eq!(sidecar("Arrival (2016).en.srt"), Some(("Arrival (2016)".into(), "en".into())));
     assert_eq!(sidecar("Arrival (2016).srt"), Some(("Arrival (2016)".into(), String::new())));
     assert_eq!(sidecar("Arrival.mkv"), None);
+    // as releases and tools name them: a language's name, flags after it
+    assert_eq!(sidecar("Arrival (2016).English.srt"), Some(("Arrival (2016)".into(), "eng".into())));
+    assert_eq!(sidecar("Arrival (2016).en.forced.srt"), Some(("Arrival (2016)".into(), "en".into())));
+    assert_eq!(sidecar("Arrival (2016).eng.SDH.srt"), Some(("Arrival (2016)".into(), "eng".into())));
+    assert_eq!(sidecar("Arrival (2016).fr.ass"), Some(("Arrival (2016)".into(), "fr".into())));
+    assert_eq!(sidecar("Mr. Robot S01E01.srt"), Some(("Mr. Robot S01E01".into(), String::new())), "a dot in a name is not a language");
+    assert_eq!(sidecar("Dr.No.1962.srt"), Some(("Dr.No.1962".into(), String::new())));
 }
 
 fn video(id: &str, title: &str, s: Option<u32>, e: Option<u32>, added: i64) -> Video {
     Video { id: id.into(), content: format!("c{id}"), name: format!("{id}.mkv"), size: 1, duration_ms: 3_000_000, container: "mkv".into(),
-        tracks: vec![], parsed: Parsed::default(), title: title.into(), season: s, episode: e, added, copy: None, subtitles: vec![], trashed: None }
+        tracks: vec![], parsed: Parsed::default(), title: title.into(), season: s, episode: e, added, copy: None, subtitles: vec![], unread: vec![], trashed: None }
 }
 fn title(id: &str, kind: Kind, name: &str) -> Title {
     Title { id: id.into(), kind, name: name.into(), year: None, tmdb: None, unmatched: false, added: 0, main: None, still: None, trashed: None }

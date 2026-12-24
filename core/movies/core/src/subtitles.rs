@@ -44,11 +44,73 @@ fn parse_stamp(s: &str) -> Option<u64> {
     Some(((h * 60 + m) * 60 + sec) * 1000 + ms)
 }
 
-/// SRT or WebVTT text (a sidecar file) as cues.
+// A file's text as the person's tools wrote it: UTF-16 with its byte order
+// mark, UTF-8, else windows-1252 (what a Western file that is not UTF-8 is)
+fn decode_text(bytes: &[u8]) -> String {
+    let utf16 = |b: &[u8], le: bool| -> String {
+        let units: Vec<u16> = b.chunks_exact(2).map(|p| if le { u16::from_le_bytes([p[0], p[1]]) } else { u16::from_be_bytes([p[0], p[1]]) }).collect();
+        String::from_utf16_lossy(&units)
+    };
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) { return utf16(rest, true); }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) { return utf16(rest, false); }
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => bytes.iter().map(|&b| match b {
+            0x80 => '\u{20ac}', 0x82 => '\u{201a}', 0x83 => '\u{0192}', 0x84 => '\u{201e}', 0x85 => '\u{2026}', 0x86 => '\u{2020}', 0x87 => '\u{2021}',
+            0x88 => '\u{02c6}', 0x89 => '\u{2030}', 0x8a => '\u{0160}', 0x8b => '\u{2039}', 0x8c => '\u{0152}', 0x8e => '\u{017d}',
+            0x91 => '\u{2018}', 0x92 => '\u{2019}', 0x93 => '\u{201c}', 0x94 => '\u{201d}', 0x95 => '\u{2022}', 0x96 => '\u{2013}', 0x97 => '\u{2014}',
+            0x98 => '\u{02dc}', 0x99 => '\u{2122}', 0x9a => '\u{0161}', 0x9b => '\u{203a}', 0x9c => '\u{0153}', 0x9e => '\u{017e}', 0x9f => '\u{0178}',
+            b => char::from(b),
+        }).collect(),
+    }
+}
+
+// "1:02:03.25": milliseconds, as ASS writes a time
+fn ass_stamp(s: &str) -> Option<u64> {
+    let s = s.trim();
+    let (hms, frac) = s.split_once('.').unwrap_or((s, "0"));
+    let p: Vec<u64> = hms.split(':').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+    let [h, m, sec] = p.as_slice() else { return None };
+    let frac: String = frac.chars().take(3).collect();
+    // hundredths, as ASS writes them, or more digits
+    let ms = format!("{frac:0<3}").parse::<u64>().ok()?;
+    Some(((h * 60 + m) * 60 + sec) * 1000 + ms)
+}
+
+// an ASS or SSA file's Dialogue lines: their times and text, as the
+// Format line of [Events] names the columns
+fn parse_ass(text: &str) -> Vec<Cue> {
+    let (mut start_at, mut end_at, mut text_at, mut width) = (1usize, 2usize, 9usize, 10usize);
+    let mut cues = Vec::new();
+    let mut events = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') { events = line.eq_ignore_ascii_case("[events]"); continue; }
+        if !events { continue; }
+        if let Some(f) = line.strip_prefix("Format:") {
+            let cols: Vec<String> = f.split(',').map(|c| c.trim().to_ascii_lowercase()).collect();
+            width = cols.len();
+            start_at = cols.iter().position(|c| c == "start").unwrap_or(1);
+            end_at = cols.iter().position(|c| c == "end").unwrap_or(2);
+            text_at = cols.iter().position(|c| c == "text").unwrap_or(width.saturating_sub(1));
+        } else if let Some(d) = line.strip_prefix("Dialogue:") {
+            if cues.len() >= MOST_CUES { break; }
+            let f: Vec<&str> = d.splitn(width.max(text_at + 1), ',').collect();
+            let (Some(a), Some(b), Some(t)) = (f.get(start_at), f.get(end_at), f.get(text_at)) else { continue };
+            let (Some(start_ms), Some(end_ms)) = (ass_stamp(a), ass_stamp(b)) else { continue };
+            cues.push(Cue { start_ms, end_ms, text: strip_tags(t) });
+        }
+    }
+    cues.sort_by_key(|c| c.start_ms);
+    cues
+}
+
+/// SRT, WebVTT or ASS text (a sidecar file) as cues.
 pub fn parse_text(bytes: &[u8]) -> Vec<Cue> {
     let bytes = &bytes[..bytes.len().min(MOST_FILE)];
-    let text = String::from_utf8_lossy(bytes).replace("\r\n", "\n").replace('\r', "\n");
+    let text = decode_text(bytes).replace("\r\n", "\n").replace('\r', "\n");
     let text = text.trim_start_matches('\u{feff}');
+    if text.contains("[Events]") && text.contains("Dialogue:") { return parse_ass(text); }
     let mut cues = Vec::new();
     for block in text.split("\n\n") {
         if cues.len() >= MOST_CUES { break; }
@@ -89,6 +151,85 @@ pub struct TextTrack {
     pub codec: String,
     pub language: String,
     pub cues: Vec<Cue>,
+    // how its blocks' text is stored
+    enc: Enc,
+    /// Why its text cannot be read (compression this cannot undo), when it cannot
+    pub unread: Option<String>,
+}
+
+/// How a track's blocks are stored: as they are, deflated, with their first
+/// bytes left out (kept once in the track), or in a way this cannot undo
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Enc {
+    Plain,
+    Zlib,
+    Strip(Vec<u8>),
+    Unreadable(String),
+}
+
+// a track's ContentEncodings (0x6D80): the one compression that applies to
+// its blocks; anything else (encryption, several in a row, bzip2, lzo)
+// cannot be undone here, and is said
+fn encoding_of(track: &[u8]) -> Enc {
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i < track.len() {
+        let Some((k, a)) = ebml_id(track, i) else { break };
+        let Some((Some(l), b)) = ebml_size(track, a) else { break };
+        let e = b.saturating_add(l as usize).min(track.len());
+        if k == 0x6D80 {
+            let body = &track[b..e];
+            let mut j = 0;
+            while j < body.len() {
+                let Some((k2, a2)) = ebml_id(body, j) else { break };
+                let Some((Some(l2), b2)) = ebml_size(body, a2) else { break };
+                let e2 = b2.saturating_add(l2 as usize).min(body.len());
+                if k2 == 0x6240 { found.push(&body[b2..e2]); }
+                j = e2;
+            }
+        }
+        i = e;
+    }
+    match found.as_slice() {
+        [] => Enc::Plain,
+        [one] => {
+            let (mut scope, mut kind, mut algo, mut settings) = (1u64, 0u64, 0u64, Vec::new());
+            let mut j = 0;
+            while j < one.len() {
+                let Some((k, a)) = ebml_id(one, j) else { break };
+                let Some((Some(l), b)) = ebml_size(one, a) else { break };
+                let e = b.saturating_add(l as usize).min(one.len());
+                match k {
+                    0x5032 => scope = uint(&one[b..e]),
+                    0x5033 => kind = uint(&one[b..e]),
+                    0x5034 => {
+                        let c = &one[b..e];
+                        let mut m = 0;
+                        while m < c.len() {
+                            let Some((ck, ca)) = ebml_id(c, m) else { break };
+                            let Some((Some(cl), cb)) = ebml_size(c, ca) else { break };
+                            let ce = cb.saturating_add(cl as usize).min(c.len());
+                            match ck { 0x4254 => algo = uint(&c[cb..ce]), 0x4255 => settings = c[cb..ce].to_vec(), _ => {} }
+                            m = ce;
+                        }
+                    }
+                    _ => {}
+                }
+                j = e;
+            }
+            // not for the blocks' data: nothing done to their text
+            if scope & 1 == 0 { return Enc::Plain; }
+            match (kind, algo) {
+                (0, 0) => Enc::Zlib,
+                (0, 3) => Enc::Strip(settings),
+                (0, 1) => Enc::Unreadable("bzip2 compression".into()),
+                (0, 2) => Enc::Unreadable("lzo compression".into()),
+                (1, _) => Enc::Unreadable("encryption".into()),
+                _ => Enc::Unreadable("an encoding this cannot read".into()),
+            }
+        }
+        _ => Enc::Unreadable("several encodings in a row".into()),
+    }
 }
 
 /// Whether a track's codec is text this reads.
@@ -218,7 +359,10 @@ fn mkv_text_inner(f: &dyn At) -> Option<Vec<TextTrack>> {
         }
         at = body.checked_add(len)?;
     }
-    for t in &mut tracks { t.cues.sort_by_key(|c| c.start_ms); }
+    for t in &mut tracks {
+        t.cues.sort_by_key(|c| c.start_ms);
+        if let Enc::Unreadable(why) = &t.enc { t.unread = Some(why.clone()); }
+    }
     Some(tracks)
 }
 
@@ -247,7 +391,8 @@ fn text_tracks(b: &[u8]) -> Vec<TextTrack> {
                 j = te;
             }
             if is_text(&codec) && number > 0 {
-                out.push(TextTrack { number, codec, language: if lang == "und" { String::new() } else { lang }, cues: Vec::new() });
+                let enc = encoding_of(e);
+                out.push(TextTrack { number, codec, language: if lang == "und" { String::new() } else { lang }, cues: Vec::new(), enc, unread: None });
             }
         }
         i = ee;
@@ -268,6 +413,13 @@ fn block(f: &dyn At, at: u64, len: u64, dur: Option<u64>, cluster: u64, scale: u
     let skip = a as u64 + 3;
     if skip > len { return; }
     let Some(data) = f.read_at(at + skip, (len - skip) as usize) else { return };
+    let data = match &t.enc {
+        Enc::Plain => data,
+        Enc::Zlib => match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(&data, MOST_BLOCK as usize) { Ok(d) => d, Err(_) => return },
+        Enc::Strip(head) => [head.as_slice(), &data].concat(),
+        // said by the track (`unread`), never shown as noise
+        Enc::Unreadable(_) => return,
+    };
     let ms = |ticks: u64| ticks.saturating_mul(scale) / 1_000_000;
     let start = ms(cluster.saturating_add_signed(i64::from(rel)));
     let end = start.saturating_add(dur.map(ms).unwrap_or(4000));
