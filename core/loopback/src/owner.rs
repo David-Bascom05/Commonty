@@ -385,6 +385,29 @@ mod tests {
         assert_eq!(table_addr(v6).len(), 32 + 5);
     }
 
+    // The offsets above, from memory, proved by the Mac itself: a C file prints sizeof and offsetof
+    // from the real <sys/proc_info.h> and each is compared with its constant
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macos_offsets_are_the_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("proc_info");
+        let src = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/macos/proc_info.c");
+        let built = std::process::Command::new("cc").args([src, "-o"]).arg(&exe).status().unwrap();
+        assert!(built.success(), "the C file did not compile");
+        let out = std::process::Command::new(&exe).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        let got = |k: &str| -> usize { text.lines().find_map(|l| l.strip_prefix(&format!("{k}="))).unwrap_or_else(|| panic!("{k} not printed: {text}")).parse().unwrap() };
+        assert_eq!(got("socket_fdinfo"), MAC_SOCKET_FDINFO);
+        assert_eq!(got("soi_family"), MAC_SOI_FAMILY);
+        assert_eq!(got("soi_kind"), MAC_SOI_KIND);
+        assert_eq!(got("soi_proto"), MAC_SOI_PROTO);
+        assert_eq!(got("tcp_ini"), 0, "the in_sockinfo is first in the TCP view");
+        assert_eq!((got("fport"), got("lport"), got("faddr"), got("laddr")), (IN_FPORT, IN_LPORT, IN_FADDR, IN_LADDR));
+        assert_eq!(got("v4_in_addr"), 12, "an IPv4 address is the last four of the 16");
+        assert_eq!((got("kind_tcp"), got("af_inet")), (2, 2));
+    }
+
     // a macOS TCP `socket_fdinfo` as <sys/proc_info.h> lays it out, built here: its own end then the
     // other, a v4 address in the last four bytes of its 16, ports in network order
     #[test]
