@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
+type BindBody<'a> = (ObjectPath<'a>, Vec<(String, HashMap<String, OwnedValue>)>, String, HashMap<String, OwnedValue>);
+
 const NAME: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 
@@ -21,10 +23,30 @@ impl Drop for Bus {
     }
 }
 
+// a bus of its own, from a configuration written here (the system's may not be where this
+// daemon looks: a Nix build has none)
+const CONFIG: &str = r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"#;
+
 fn bus() -> Bus {
-    let mut child = Command::new("dbus-daemon").args(["--session", "--nofork", "--print-address=1"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("dbus-daemon on the path");
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let file = std::env::temp_dir().join(format!("portal-test-bus-{}-{}.conf", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    std::fs::write(&file, CONFIG).unwrap();
+    let mut child = Command::new("dbus-daemon").arg(format!("--config-file={}", file.display())).args(["--nofork", "--print-address=1"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("dbus-daemon on the path");
     let mut line = String::new();
     BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let _ = std::fs::remove_file(&file);
+    assert!(line.starts_with("unix:"), "the bus said {line:?}");
     Bus(child, line.trim().to_string())
 }
 
@@ -70,7 +92,8 @@ fn fake(address: &str) -> Fake {
                     respond(&token_of(&opts), 0, HashMap::from([("session_handle", Value::from(session.as_str()))]));
                 }
                 "BindShortcuts" => {
-                    let (_s, shortcuts, _p, opts): (ObjectPath, Vec<(String, HashMap<String, OwnedValue>)>, String, HashMap<String, OwnedValue>) = msg.body().deserialize().unwrap();
+                    let body = msg.body();
+                    let (_s, shortcuts, _p, opts): BindBody<'_> = body.deserialize().unwrap();
                     for (id, o) in shortcuts {
                         let d = <&str>::try_from(&**o.get("description").unwrap()).unwrap().to_string();
                         let t = <&str>::try_from(&**o.get("preferred_trigger").unwrap()).unwrap().to_string();
