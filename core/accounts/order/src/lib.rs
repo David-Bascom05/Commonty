@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+// `name` is in the subset Aeneas translates to Lean (proofs/code/SUBSET.md)
+#![allow(clippy::manual_range_contains)]
 // Ordered repository records (docs/design/git.md, Public and private): the
 // users Worker orders every repository record of an account, one chain per
 // repository, and signs each place with its names key. A device writes in the
