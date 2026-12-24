@@ -9,7 +9,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
-import { invoke, go, here, fail } from "../../app.js";
+import { invoke, go, here, fail, toast } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
@@ -144,7 +144,7 @@ function drawTaken({ mirror, title, icon: field }, data) {
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, CARDS.includes(b.type) && Boolean(b.text)]);
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, b.title, b.icon, CARDS.includes(b.type) && Boolean(b.text)]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
@@ -579,7 +579,7 @@ async function historyPopup(page) {
         for (const b of list.children) b.ariaPressed = "false";
         here.ariaPressed = "true";
         preview.replaceChildren(...(r.blocks.length ? r.blocks.flatMap((b) => [...(b.type === "divider" ? [el("p", { className: "hblock divider", text: "———" })] : []),
-          ...(b.type !== "divider" || b.text ? [el("p", { className: `hblock ${b.type === "divider" ? "text" : b.type}`, text: b.text || " " })] : [])]) : [el("div", { className: "empty", text: "The page was empty" })]));
+          ...(b.type !== "divider" || b.text ? [el("p", { className: `hblock ${b.type === "divider" ? "text" : b.type}`, text: b.text || b.title || " " })] : [])]) : [el("div", { className: "empty", text: "The page was empty" })]));
       } catch (e) { fail(e); }
     } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
     : [el("div", { className: "empty", text: "No history yet" })]));
@@ -725,7 +725,7 @@ function importPopup(section) {
 // Kinds without a text of their own. One has words all the same where another
 // device wrote in the line it was made of: they stand under it, and are typed
 // on there
-const CARDS = ["divider", "photo", "file"];
+const CARDS = ["divider", "photo", "file", "page"];
 function blockEl(b, mirror, index, focusAt) {
   const row = rowEl(b, mirror, index, focusAt);
   if (!CARDS.includes(b.type) || !b.text) return row;
@@ -742,6 +742,59 @@ function textEl(b, mirror, focusAt) {
   text.addEventListener("keydown", (e) => onKey(e, b, text, mirror, focusAt));
   return text;
 }
+const pageIcon = (n, size = 16) => (n.icon ? el("span", { className: "emoji", text: n.icon, ariaHidden: "true" }) : icon(n.kind === "database" ? "all" : "file", size));
+
+// ---- pages inside a page ----
+
+// where the person came from, each with the place it is left at
+const came = [];
+function stepInto(page, from, block, focus = false) {
+  came.push({ page: from, block, top: document.getElementById("view").scrollTop });
+  if (came.length > 50) came.shift();
+  go("pages", { page, focus });
+}
+function stepBack() {
+  let to = came.pop();
+  while (to && !tree.some((n) => n.id === to.page)) to = came.pop();
+  if (!to) return false;
+  go("pages", { page: to.page, at: to });
+  return true;
+}
+window.addEventListener("keydown", (e) => { if (e.altKey && e.key === "ArrowLeft" && here() === "pages" && stepBack()) e.preventDefault(); });
+
+// "/page" and "/table": made first, so that a refusal leaves the line as it was
+async function pageInside(b, mirror, kind) {
+  let id;
+  try { id = (await ask({ do: "add_page", parent: mirror.id, section: tree.find((n) => n.id === mirror.id)?.section, kind })).id; } catch (e) { fail(e); return; }
+  if (shown !== mirror.id) return;
+  const at = mirror.blocks.indexOf(b), next = mirror.blocks[at + 1];
+  send({ do: "move_block", block: `page:${id}`, after: b.id });
+  // the line the command was typed in goes on under it when there is none
+  if (next) send({ do: "delete_block", block: b.id });
+  else { sendText(b, ""); send({ do: "set_type", block: b.id, type: "text" }); send({ do: "move_block", block: b.id, after: `page:${id}` }); }
+  await flush();
+  open.add(mirror.id);
+  stepInto(id, mirror.id, next?.id ?? b.id, true);
+}
+
+// the page goes to Deleted, with its way back there
+async function removeLine(b, mirror) {
+  mirror.blocks.splice(mirror.blocks.indexOf(b), 1);
+  send({ do: "delete_block", block: b.id });
+  redrawBlocks(mirror, null, 0);
+  await flush();
+  toast(`${b.title || "Untitled"} is in Deleted`);
+  if (here() === "pages" && shown === mirror.id) pages.changed(["pages"]);
+}
+
+// the pages this one is in, the outermost first
+function pathOf(page) {
+  const up = [];
+  for (let n = tree.find((x) => x.id === page); n?.parent; ) { n = tree.find((x) => x.id === n.parent); if (n) up.unshift(n); }
+  return up.length ? el("nav", { className: "ppath", ariaLabel: "This page is in" }, ...up.flatMap((n) => [
+    el("button", { type: "button", onclick: () => go("pages", { page: n.id }) }, pageIcon(n), el("span", { text: n.title || "Untitled" })), el("i", { text: "/", ariaHidden: "true" })])) : null;
+}
+
 function rowEl(b, mirror, index, focusAt) {
   if (b.type === "photo") {
     // the picture is made once the photos' address is known (a page's code never assigns `.src`)
@@ -767,6 +820,15 @@ function rowEl(b, mirror, index, focusAt) {
         send({ do: "delete_block", block: b.id });
         redrawBlocks(mirror, null, 0);
       } }, icon("x", 12)));
+  }
+  if (b.type === "page") {
+    return el("div", { className: "blk pline", dataset: { id: b.id } },
+      el("button", { type: "button", className: "pinside", onclick: () => stepInto(b.page, mirror.id, b.id), onkeydown: (e) => {
+        const to = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+        if (to) { e.preventDefault(); const next = mirror.blocks[index + to]; if (next) focusAt(next.id, to < 0 ? "end" : 0); }
+        if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); removeLine(b, mirror); }
+      } }, pageIcon(b, 18), el("span", { text: b.title || "Untitled" })),
+      el("button", { type: "button", className: "dbx", ariaLabel: `Delete ${b.title || "Untitled"}`, onclick: () => removeLine(b, mirror) }, icon("x", 12)));
   }
   if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
   const mark = b.type === "bullet" ? el("span", { className: "mark", text: "•", ariaHidden: "true" })
@@ -995,6 +1057,7 @@ function pick(k) {
   const { b, mirror } = menuState;
   closeSlash();
   menuAt = 0;
+  if (k.type === "page" || k.type === "table") { pageInside(b, mirror, k.type === "table" ? "database" : "page"); return; }
   sendText(b, "");
   if (k.type === "divider") {
     b.type = "divider";
@@ -1029,7 +1092,7 @@ function pageView(page, data) {
   const body = el("div", { className: "blocks", ariaLabel: "Page" });
   const focusAt = (id, where) => {
     const t = body.querySelector(`[data-id="${CSS.escape(id)}"] .txt`);
-    if (!t) return;
+    if (!t) { body.querySelector(`[data-id="${CSS.escape(id)}"] .pinside`)?.focus(); return; }
     t.focus();
     if (where && typeof where === "object") { select(t, where); return; }
     const r = document.createRange();
@@ -1057,7 +1120,7 @@ function pageView(page, data) {
       drawBlocks(mirror, nb.id, 0);
     } });
   const field = iconPicker(page, data.icon ?? "");
-  view = { mirror, title, icon: field };
+  view = { mirror, title, icon: field, focusAt };
   return el("article", { className: "pbody" }, field, title, body, tail);
 }
 
@@ -1119,7 +1182,8 @@ export const pages = {
       }
       shown = page;
       if (tree.find((n) => n.id === page)?.kind === "database") {
-        main.replaceChildren(menuOf(page, spaces), await databaseView(page, wrap));
+        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), await databaseView(page, wrap)].filter(Boolean));
+        if (p.focus) main.querySelector(".ptitle")?.focus();
         return;
       }
       await reads.next(async () => {
@@ -1131,11 +1195,12 @@ export const pages = {
           data = copy || await readPage(page, mirrors.get(page)?.drawn);
         } while (edits.made() !== made); // something was still sent meanwhile: read with it
         if (!wrap.isConnected) return;
-        main.replaceChildren(menuOf(page, spaces), pageView(page, data));
+        main.replaceChildren(...[menuOf(page, spaces), pathOf(page), pageView(page, data)].filter(Boolean));
         if (data.more) takeLater();
         // the window's own copy, as its edits wait: read once they are taken
         if (copy) takeLater();
         if (p.focus) main.querySelector(".ptitle").focus();
+        if (p.at) { view.focusAt(p.at.block, 0); document.getElementById("view").scrollTop = p.at.top; }
       });
     }).catch((e) => {
       wrap.querySelector(".pmain").replaceChildren(el("div", { className: "empty", text: "Pages could not be read" }));
@@ -1143,6 +1208,7 @@ export const pages = {
     });
     return wrap;
   },
+  back: stepBack,
   leave() {
     closeSlash();
     saveCell();

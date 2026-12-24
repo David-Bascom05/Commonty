@@ -548,6 +548,32 @@ the document model in JavaScript).
 - Undo is per device and undoes only that device's own edits (the
   engine's undo manager with the local origin), grouped by 500 ms.
 
+### Pages inside a page
+
+- `/page` makes a page inside the open one, puts a line for it where the
+  cursor is and opens it with the cursor in its title. `/table` does the
+  same with a database. The line shows the page's icon and title as they
+  are now, and a click opens it. Back returns to the same place.
+- The line is a block of the kind `page`, whose property `page` names the
+  page. It says only where the page stands: which pages are inside is said
+  by the sidebar document alone. What follows from that, on every device
+  alike and without a write when a page is read:
+  - a page inside without a line stands at the end;
+  - a line for a page that is not inside (deleted, or moved in the
+    sidebar) is not shown, and stands there again when the page is back;
+  - of two lines for one page, written on two devices at once, the first
+    is shown, and the other goes when the line is next moved.
+- Deleting the line deletes the page: it goes to Deleted, with the pages in
+  it. What another device writes in it meanwhile is taken, and is there when
+  it is put back; a page put in it meanwhile stands at the top.
+- A version put back changes where the lines stand, never which pages are
+  inside. A copy of a page has no lines: the pages inside stay where they
+  are. An export has the title in the line's place.
+- An app from before lines (0.14 and older) shows one as an empty line of
+  text, and the page in its sidebar as always. Words typed in that line
+  stand under it, as text. Deleting that line there deletes no page: it
+  stands at the end.
+
 ## Comments, mentions and assigning
 
 - A comment thread is anchored to a range of the page's text by two stable
