@@ -708,8 +708,10 @@ impl Device {
             if !inner.lock.is_unlocked() {
                 return Err("locked".into());
             }
-            let c = inner.client.take().ok_or("locked")?;
-            self.views.changed(&c, inner.lock.epoch());
+            let mut c = inner.client.take().ok_or("locked")?;
+            let epoch = inner.lock.epoch();
+            crate::saves::folder(&self.storage_dir()).give_first(&mut c, |c| self.views.changed(c, epoch));
+            self.views.changed(&c, epoch);
             inner.away = true;
             inner.lent = true;
             c
