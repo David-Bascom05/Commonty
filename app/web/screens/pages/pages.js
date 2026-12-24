@@ -53,7 +53,12 @@ let held = null;
 let standing = { waiting: 0, unwritten: false, why: "", aside: [] };
 let holding = 0;
 let drawn = {};
-const edits = sender(ask, (now) => {
+const edits = sender(async (command) => {
+  const r = await ask(command);
+  // something went into a block of its own: it is shown
+  if (r.put) takeLater();
+  return r;
+}, (now) => {
   if (standing.waiting && !now.waiting) held = null;
   standing = now;
   drawHeld();

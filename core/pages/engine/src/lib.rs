@@ -457,6 +457,22 @@ impl Doc {
         Ok(self.own_counter() > own)
     }
 
+    /// The place right behind a block, or where it was if it is gone, and the
+    /// text it has; None for one that was never here
+    pub fn behind(&self, id: &str) -> Option<(Option<String>, usize, String)> {
+        let (t, n) = (self.blocks_tree(), tree_id(id).ok()?);
+        if !t.contains(n) { return None; }
+        let text = match t.get_meta(n).ok()?.get("text") { Some(ValueOrContainer::Container(Container::Text(x))) => x.to_string(), _ => String::new() };
+        let (parent, i) = if t.is_node_deleted(&n).unwrap_or(true) {
+            let past = t.get_last_move_id(&n).and_then(|last| self.before(last));
+            past.map_or((TreeParentId::Root, usize::MAX), |d| stood(&d.get_tree("blocks"), &t, n))
+        } else {
+            let parent = t.parent(n)?;
+            (parent, t.children(parent)?.iter().position(|k| *k == n)? + 1)
+        };
+        Some((if let TreeParentId::Node(p) = parent { Some(p.to_string()) } else { None }, i, text))
+    }
+
     // what the device that made change `id` had seen, with it
     fn at(&self, id: ID) -> Result<VersionVector, Error> {
         self.doc.frontiers_to_vv(&Frontiers::from(id)).ok_or(Error::Corrupt("a change without its history".into()))

@@ -36,6 +36,8 @@ pub struct Pages {
     views: HashMap<DocId, Vec<View>>,
     // pages where a deletion may have crossed with writing, and since which version
     pub(crate) crossed: HashMap<DocId, Vec<u8>>,
+    // the window's blocks whose text went into a block of its own, until it reads the page
+    placed: HashMap<(DocId, String), String>,
     pub prefs: Prefs,
     last: Option<String>,
     // documents changed since they were last journaled
@@ -116,7 +118,7 @@ struct View {
 
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
-        Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), crossed: HashMap::new(),
+        Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), crossed: HashMap::new(), placed: HashMap::new(),
             prefs: Prefs::default(), last: None, touched: vec![], sync: Syncing::default() }
     }
 
@@ -242,6 +244,7 @@ impl Pages {
         let on = a["on"].as_u64();
         if let Some(v) = self.views.get_mut(&id) { v.retain(|v| on == Some(v.n)); }
         // the window may still edit the older drawing: what comes back is for its next read
+        self.placed.retain(|(p, _), _| *p != id);
         let more = self.crossed.contains_key(&id) && !self.at_newest(&id);
         if !more { self.give_back(&id)?; }
         let mut out = self.read(page)?;
@@ -663,24 +666,60 @@ impl Pages {
         Ok(json!({ "ok": true }))
     }
 
+    // Text the app has no place for goes into a block of its own, where its
+    // block is or was, else at the end: what the page has not yet. The keys that
+    // follow, until the window reads the page, go on in that block
+    fn put_down(&mut self, page: &str, id: DocId, e: &Value) -> Result<(), String> {
+        let (block, text) = (e["block"].as_str().ok_or("no block")?, e["text"].as_str().ok_or("no text")?);
+        let key = (id, block.to_string());
+        let (real, placed) = (self.real(id, block), self.placed.get(&key).cloned());
+        let d = self.page_doc(page)?;
+        let (parent, i, text) = match d.behind(&real) {
+            Some((parent, i, has)) => (parent, i, diff(&has, text).2),
+            // the page may have it in a block the window knew by another name
+            None if placed.is_none() && d.blocks().iter().any(|b| plain(b).contains(text)) => return Ok(()),
+            None => (None, usize::MAX, text.to_string()),
+        };
+        let into = match placed {
+            Some(b) => b,
+            None if text.is_empty() => return Ok(()),
+            None => d.add_block(parent.as_deref(), i, "text").map_err(err)?,
+        };
+        let has = d.blocks().iter().find(|b| b.id == into).map(plain).unwrap_or_default();
+        let (at, del, ins) = diff(&has, &text);
+        d.splice(&into, at, del, &ins).map_err(err)?;
+        self.placed.insert(key, into);
+        Ok(())
+    }
+
     fn edit(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let edits = a["edits"].as_array().ok_or("no edits")?;
         if edits.len() > MAX_EDITS { return Err("too many edits".into()); }
         let id = unhex(&page).ok_or("not a page")?;
         let each = a["each"] == true;
-        let (done, why) = match self.edit_on(&page, id, edits, a["on"].as_u64()) {
-            Err(why) if each => (0, Some(why)),
-            r => r?,
-        };
-        if let Some(why) = why {
+        let mut out = json!({ "ok": true });
+        let mut done = 0;
+        while done < edits.len() {
+            let (n, why) = match self.edit_on(&page, id, &edits[done..], a["on"].as_u64()) {
+                Err(why) if each => (0, Some(why)),
+                r => r?,
+            };
+            done += n;
+            let Some(why) = why else { break };
             if !each { return Err(why); }
+            if edits[done]["do"] == "set_text" && self.put_down(&page, id, &edits[done]).is_ok() {
+                done += 1;
+                out["put"] = json!(true);
+                continue;
+            }
             // `each`: the window hears which one was refused; those before it are in
-            self.touched.push(id);
-            return Ok(json!({ "done": done, "why": why }));
+            out = json!({ "why": why });
+            break;
         }
         self.touched.push(id);
-        Ok(json!({ "ok": true, "done": done }))
+        out["done"] = json!(done);
+        Ok(out)
     }
 
     fn one(&mut self, page: &str, id: DocId, e: &Value) -> Result<(), String> {
@@ -1349,7 +1388,7 @@ pub(crate) mod tests {
         assert_eq!(on(&mut a, &page, n, json!([{ "do": "merge", "block": "w4", "into": one }]))["done"], 1);
         assert_eq!(texts(&mut a, &page), "Xab!|cdY");
         assert_eq!(on(&mut a, &page, m, json!([{ "do": "set_text", "block": "w2", "text": "cdY?" }]))["done"], 1);
-        assert_eq!(on(&mut a, &page, n, json!([{ "do": "set_text", "block": "w2", "text": "gone" }]))["why"], "the page was read again since");
+        assert_eq!(on(&mut a, &page, n, json!([{ "do": "set_type", "block": "w2", "type": "bullet" }]))["why"], "the page was read again since");
         a.after_edit(&mut ma, 0).unwrap();
         a.push(&mut ma).unwrap();
         b.pull(&mb).unwrap();
@@ -1508,6 +1547,53 @@ pub(crate) mod tests {
         }
     }
 
+    // Text typed on a drawing the app no longer has (from before a lock), or in
+    // a block it does not know, goes into the page as a block of its own: once,
+    // only what the page has not, and it is there after a lock or a quit
+    #[test]
+    fn text_without_a_place_gets_a_block_of_its_own() {
+        for (typed, want) in [
+            // the block is there: what was added, behind it; keys that follow go on in it
+            (vec!["one t", "one to", "one too"], "one| too|two|three"),
+            // that edit had arrived, or an older one: nothing twice
+            (vec!["one"], "one|two|three"),
+            (vec!["on"], "one|two|three"),
+        ] {
+            for quit in [false, true] {
+                let (mut m, mut p, page, ids) = three();
+                for t in &typed {
+                    let r = on(&mut p[0], &page, 1, json!([{ "do": "set_text", "block": ids[0], "text": t }]));
+                    assert!(r["why"].is_null() && r["done"] == 1, "{r}");
+                    assert_eq!(r["put"], true, "the window reads the page again");
+                }
+                p[0].after_edit(&mut m[0], 0).unwrap();
+                // a lock sends first; a quit right after the answer does not
+                if !quit { p[0].push(&mut m[0]).unwrap(); }
+                let mut again = Pages::new(m[0].device());
+                assert!(again.restore(&m[0]).unwrap());
+                assert_eq!(texts(&mut again, &page), want, "{typed:?}, quit {quit}");
+                again.push(&mut m[0]).unwrap();
+                p[1].pull(&m[1]).unwrap();
+                assert_eq!(texts(&mut p[1], &page), want);
+            }
+        }
+        let (_, mut p, page, ids) = three();
+        // where the block was; a block nobody knows: at the end; one the page has already: not again
+        takes_away(&mut p[0], &page, &ids, false);
+        for (block, text) in [(ids[1].as_str(), "two and more"), ("new-9", "from before"), ("new-8", "three")] {
+            let r = on(&mut p[0], &page, 1, json!([{ "do": "set_text", "block": block, "text": text }]));
+            assert_eq!((&r["done"], &r["why"]), (&json!(1), &Value::Null));
+        }
+        assert_eq!(texts(&mut p[0], &page), "one| and more|three|from before");
+        // what carries no words is refused as before, and what follows it goes on
+        let r = on(&mut p[0], &page, 1, json!([{ "do": "set_type", "block": "new-7", "type": "bullet" }]));
+        assert_eq!((&r["done"], r["why"].is_string()), (&json!(0), true));
+        // the drawing it is on now: no block of its own
+        let (_, n) = drawn(&mut p[0], &page, None);
+        on(&mut p[0], &page, n, json!([{ "do": "set_text", "block": ids[0], "text": "one!" }]));
+        assert_eq!(texts(&mut p[0], &page), "one!| and more|three|from before");
+    }
+
     // the pages are opened anew after a lock: a drawing from before names none
     #[test]
     fn a_drawing_from_before_a_lock_is_not_taken_for_a_new_one() {
@@ -1519,8 +1605,9 @@ pub(crate) mod tests {
         let (page, block) = first(&mut p);
         edit(&mut p, &page, json!([{ "do": "set_text", "block": block, "text": "newer" }]));
         assert_ne!(drawn(&mut p, &page, None).1, old);
-        assert_eq!(on(&mut p, &page, old, json!([{ "do": "set_text", "block": block, "text": "kept!" }]))["why"], "the page was read again since");
-        assert_eq!(texts(&mut p, &page), "newer");
+        // not over what is there now
+        on(&mut p, &page, old, json!([{ "do": "set_text", "block": block, "text": "kept!" }]));
+        assert_eq!(texts(&mut p, &page), "newer|kept!");
     }
 
     // run by hand: what a drawing costs once something came, and a key on it
