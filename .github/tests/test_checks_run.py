@@ -66,6 +66,8 @@ FILES = {
     # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
     "app/web/kit/within.test.mjs": ("tests/default.nix", "${../app/web/kit/within.test.mjs}"),
+    "app/web/kit/sidenav.test.mjs": ("tests/default.nix", "${../app/web/kit/sidenav.test.mjs}"),
+    "app/web/screens/passwords/views.test.mjs": ("tests/default.nix", "${../app/web/screens/passwords/views.test.mjs}"),
     "app/web/monty/model.test.mjs": ("tests/default.nix", "${../app/web/monty/model.test.mjs}"),
     "app/web/screens/monty-w9.test.mjs": ("tests/default.nix", "${../app/web/screens/monty-w9.test.mjs}"),
     "app/web/screens/pages/cell.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/cell.test.mjs}"),
