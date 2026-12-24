@@ -21,9 +21,10 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-games-core" "commonty-games-mods" "commonty-games-runner" ]
+    lib.getAttrs [ "commonty-games-core" "commonty-games-box" "commonty-games-mods" "commonty-games-runner" ]
       (rust.workspace {
         commonty-games-core = crate ./core [ ./core/tests ];
+        commonty-games-box = crate ./box [ ./box/tests ];
         commonty-games-mods = crate ./mods [ ./mods/tests ];
         commonty-games-runner = crate ./runner [ ./runner/tests ];
       }).workspaceMembers;

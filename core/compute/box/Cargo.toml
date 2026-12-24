@@ -8,7 +8,6 @@ rust-version.workspace = true
 
 [dependencies]
 commonty-compute-core = { path = "../core" }
-commonty-games-core = { path = "../../games/core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 commonty-control-worker = { path = "../../control/worker", features = ["library"] }
@@ -16,9 +15,6 @@ commonty-control-worker = { path = "../../control/worker", features = ["library"
 commonty-storage = { path = "../../storage/store" }
 commonty-accounts-worker = { path = "../../accounts/worker", features = ["library"] }
 hex = "0.4"
-chacha20poly1305 = "0.10"
-hkdf = "0.12"
-sha2 = "0.10"
 libc = "0.2"
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }
 

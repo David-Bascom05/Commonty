@@ -85,3 +85,95 @@ fn movies_add_a_silent_video_list_and_play_it() {
     assert!(all == original, "the film played back is not the file added");
     assert!(laptop.movie_bytes(&format!("/{}/mv/{id}", "0".repeat(32)), 0, 16).is_err(), "another opening's token");
 }
+
+// after an unlock Movies opens, for the first time, behind a sync that
+// holds the client, and a lock forgets its keys
+#[test]
+fn movies_open_behind_a_sync_and_forget_at_a_lock() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+    // (2026-12-11: an empty library stayed blank behind a
+    // sync): used here once, then after an unlock it opens from this
+    // device's copy, empty, without waiting for the client
+    let movies = |d: &str| laptop.movies(&serde_json::json!({ "do": d }));
+    assert_eq!(movies("open").unwrap()["films"], serde_json::json!([]));
+    laptop.lock(Why::Asked);
+    assert!(!crate::movies::keys_kept(&laptop), "Movies' keys outlived the lock");
+    assert!(movies("open").is_err());
+    let p = pin();
+    laptop.unlock(p.as_ref().map(|s| s.as_str())).unwrap();
+    let t = std::time::Instant::now();
+    while !crate::movies::keys_kept(&laptop) {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "the unlock kept no Movies keys");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    crate::movies::close_libraries(&laptop);
+    let ((), took, wall) = with_a_sync_out(&laptop, || {
+        let home = movies("open").unwrap();
+        assert!(home["token"].is_string() && home["titles"] == serde_json::json!({}));
+    });
+    assert!(took < std::time::Duration::from_millis(100), "Movies took {took:?} behind a sync ({wall:?} by the wall clock)");
+}
+
+// A place whose save to storage failed goes with the next save, of whatever
+// video, and not only with the next sync
+#[cfg(target_os = "linux")]
+#[test]
+fn movies_place_not_saved_goes_with_the_next_save() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [4; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [8; 32]).with_pin("1357")), tmp };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let first = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let laptop = w.device("laptop");
+    laptop.sign_in(&SignIn::Hold { invite: first, name: "david".into() }).unwrap();
+    laptop.test_sign_up(pin()).unwrap();
+
+    let films: Vec<PathBuf> = [("First (2024).mp4", "testsrc"), ("Second (2023).mp4", "testsrc2")].iter().map(|(name, source)| {
+        let film = w.tmp.path().join(name);
+        let made = Command::new(std::env::var("FFMPEG").unwrap_or_else(|_| "ffmpeg".into()))
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &format!("{source}=duration=2:size=320x240:rate=25"),
+                "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]).arg(&film).status()
+            .expect("ffmpeg, for the test's video (FFMPEG or on PATH)");
+        assert!(made.success());
+        film
+    }).collect();
+    let movies = |v: serde_json::Value| laptop.movies(&v);
+    movies(serde_json::json!({ "do": "open" })).unwrap();
+    laptop.movies_import_picked(films, false).unwrap();
+    laptop.movies_import_run(&serde_json::json!({ "titles": [{ "at": 0 }, { "at": 1 }] })).unwrap();
+    let home = movies(serde_json::json!({ "do": "open" })).unwrap();
+    let titles: Vec<String> = home["films"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect();
+    assert_eq!(titles.len(), 2, "{home}");
+    let id = |t: &str| home["film"][t]["id"].as_str().unwrap().to_string();
+    let place = |t: &str| movies(serde_json::json!({ "do": "place", "video": id(t), "at": 6, "of": 60, "store": true }));
+    let full = Arc::new(commonty_storage::boxes::Faults::default());
+    laptop.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+    full.crash_after(0);
+    let _ = place(&titles[0]);
+    assert_eq!(crate::movies::unsent(&laptop, "me"), vec![titles[0].clone()]);
+    full.disarm();
+    laptop.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+    place(&titles[1]).unwrap();
+    assert_eq!(crate::movies::unsent(&laptop, "me"), Vec::<String>::new());
+}

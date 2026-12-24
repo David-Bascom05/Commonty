@@ -142,33 +142,10 @@ async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     let running = app.package_info().version.to_string();
     let running_v = Version::from_semver(&running).ok_or("this build's version is not 0.N.0")?;
     let client = client()?;
-    let url = release::index_url(&repo);
-    let index = get(&client, &url).await?;
-    let signature = String::from_utf8(get(&client, &format!("{url}.sig")).await?)
-        .map_err(|_| "the index's signature is not text")?;
-    let Some(offer) = release::app_offer(&index, &signature, &key, &repo, running_v)? else {
-        return Ok(format!("{running_v} is the newest"));
+    let listed = match install(app, &client, &key, &repo, running_v, &str::to_string).await? {
+        Found::Installed(listed) => listed,
+        Found::Nothing(said) => return Ok(said),
     };
-    let listed = offer.version;
-    let updater = app
-        .updater_builder()
-        .endpoints(vec![offer.manifest.parse().map_err(|e| format!("{e}"))?])
-        .map_err(|e| e.to_string())?
-        .version_comparator(move |current, remote| {
-            update::decide(&current.to_string(), listed, &remote.version.to_string())
-                == Decision::Install
-        })
-        .build()
-        .map_err(|e| e.to_string())?;
-    let Some(found) = updater.check().await.map_err(|e| e.to_string())? else {
-        return Ok(format!("{listed} is listed but not an update for this one"));
-    };
-    // the bytes are checked against the release key and the version before
-    // anything is installed
-    found
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| format!("{listed}: {e}"))?;
     *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(listed.to_string());
     // restart into it once nothing is open
     while app.state::<Device>().status().unlocked {
@@ -177,6 +154,98 @@ async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     // the next copy takes the app's folder as it starts (device's instance.rs)
     commonty_app_device::instance::release();
     app.restart()
+}
+
+#[cfg(desktop)]
+enum Found {
+    Installed(Version),
+    Nothing(String),
+}
+
+/// A newer release, installed over this app if there is one. `at` says where
+/// an address of the release list is asked: itself, but for a test's stand-in
+#[cfg(desktop)]
+async fn install<R: Runtime>(
+    app: &AppHandle<R>,
+    client: &reqwest::Client,
+    key: &str,
+    repo: &str,
+    running_v: Version,
+    at: &(dyn Fn(&str) -> String + Sync),
+) -> Result<Found, String> {
+    let url = at(&release::index_url(repo));
+    let index = get(client, &url).await?;
+    let signature = String::from_utf8(get(client, &format!("{url}.sig")).await?)
+        .map_err(|_| "the index's signature is not text")?;
+    let Some(offer) = release::app_offer(&index, &signature, key, repo, running_v)? else {
+        return Ok(Found::Nothing(format!("{running_v} is the newest")));
+    };
+    let listed = offer.version;
+    let updater = app
+        .updater_builder()
+        .endpoints(vec![at(&offer.manifest).parse().map_err(|e| format!("{e}"))?])
+        .map_err(|e| e.to_string())?
+        .version_comparator(move |current, remote| {
+            update::decide(&current.to_string(), listed, &remote.version.to_string())
+                == Decision::Install
+        })
+        .build()
+        .map_err(|e| e.to_string())?;
+    let Some(found) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(Found::Nothing(format!("{listed} is listed but not an update for this one")));
+    };
+    // the bytes are checked against the release key and the version before
+    // anything is installed
+    #[cfg(target_os = "linux")]
+    if let Some(image) = app_image(app) {
+        let package = found.download(|_, _| {}, || {}).await.map_err(|e| format!("{listed}: {e}"))?;
+        replace(&image, &package).map_err(|e| format!("{listed}: {e}"))?;
+        return Ok(Found::Installed(listed));
+    }
+    found
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| format!("{listed}: {e}"))?;
+    Ok(Found::Installed(listed))
+}
+
+/// The AppImage this app is running from, unless it is a system package
+/// (which may inherit the variable from whatever started it)
+#[cfg(target_os = "linux")]
+fn app_image<R: Runtime>(app: &AppHandle<R>) -> Option<std::path::PathBuf> {
+    use tauri::utils::{config::BundleType, platform::bundle_type};
+    let package = matches!(bundle_type(), Some(BundleType::Deb | BundleType::Rpm));
+    app.env().appimage.filter(|_| !package).map(Into::into)
+}
+
+/// The new AppImage written beside the old one and renamed over it: whenever
+/// the power goes, the app's name holds one whole app. (The updater's own way
+/// moves the old one aside first and then writes, so a cut leaves half an app
+/// or none.)
+#[cfg(target_os = "linux")]
+fn replace(image: &std::path::Path, package: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    if !package.starts_with(b"\x7fELF") {
+        return Err(std::io::Error::other("the update is not an AppImage"));
+    }
+    let (Some(folder), Some(name)) = (image.parent(), image.file_name()) else {
+        return Err(std::io::Error::other("the app has no folder"));
+    };
+    // one that a cut left behind is written over
+    let new = folder.join(format!(".{}.new", name.to_string_lossy()));
+    let permissions = std::fs::metadata(image)?.permissions();
+    let written = std::fs::File::create(&new).and_then(|mut out| {
+        out.write_all(package)?;
+        out.set_permissions(permissions)?;
+        out.sync_all()?;
+        std::fs::rename(&new, image)?;
+        std::fs::File::open(folder)?.sync_all()
+    });
+    if written.is_err() {
+        // already renamed, or of no use
+        let _ = std::fs::remove_file(&new);
+    }
+    written
 }
 
 /// Android: the same index, manifest and signature, checked here; the
@@ -276,6 +345,9 @@ fn check_android<R: Runtime>(app: &AppHandle<R>) -> Result<String, String> {
     *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some(listed.to_string());
     Ok(format!("{listed} is ready to install"))
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod self_update;
 
 #[cfg(test)]
 mod tests {

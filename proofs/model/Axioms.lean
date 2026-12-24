@@ -649,6 +649,16 @@ import Passwords
 #print axioms Records.uncovered_saw_settled
 #print axioms Records.number_past_seen
 #print axioms Records.forgotten_stays_forgotten
+#print axioms Accounts.Limited.key_within_maker
+#print axioms Accounts.Limited.maker_holds
+#print axioms Accounts.Limited.maker_gone
+#print axioms Accounts.Limited.maker_cannot_widen
+#print axioms Accounts.Limited.ended
+#print axioms Accounts.Limited.narrower
+#print axioms Accounts.Limited.reads_only
+#print axioms Accounts.Limited.only_all_unasked
+#print axioms Accounts.Limited.no_change_widens
+#print axioms Accounts.Limited.cancelled_stays_gone
 
 #print axioms Passwords.Emergency.released_after_wait
 #print axioms Passwords.Emergency.asked_valid

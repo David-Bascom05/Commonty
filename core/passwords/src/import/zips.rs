@@ -16,7 +16,7 @@ pub fn bitwarden(b: &[u8], password: Option<&str>) -> Result<Parsed, String> {
         let Some((item, name)) = rest.split_once('/') else { continue };
         let name = name.rsplit('/').next().unwrap_or(name);
         match p.items.iter_mut().find(|e| e.source.as_deref() == Some(item)) {
-            Some(e) if !name.is_empty() && f.bytes.len() as u64 <= crate::vault::MOST_ATTACHMENT => {
+            Some(e) if !name.is_empty() && f.bytes.len() as u64 <= crate::vault::MOST_HELD => {
                 e.files.push((name.to_string(), f.bytes.clone()));
             }
             Some(_) => p.skipped.push(format!("an attachment of {} is too big or has no name", item)),

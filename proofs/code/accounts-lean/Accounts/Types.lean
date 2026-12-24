@@ -255,7 +255,7 @@ inductive org.Op where
 | Delete : org.Op
 
 /-- [commonty_accounts_core::access::Undo]
-    Source: 'core/accounts/core/src/access.rs', lines 1396:0-1401:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1406:0-1411:1 -/
 @[discriminant isize]
 inductive access.Undo where
 | Nothing : access.Undo

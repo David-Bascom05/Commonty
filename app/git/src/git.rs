@@ -18,7 +18,7 @@ pub fn action(v: Value) -> Result<Action, String> {
     serde_json::from_value(v).map_err(|e| format!("not a git action: {e}"))
 }
 
-pub use commonty_app_device::gitlocal::{local, site};
+pub use crate::local::{local, site};
 
 // every git folder of this device: the member's own and each shared space's
 fn git_dirs(device: &Device) -> Vec<std::path::PathBuf> {
@@ -195,7 +195,7 @@ impl GitExt for Device {
         let names = users.clone().map(|u| std::sync::Arc::new(NamesLog { users: u, state: std::sync::OnceLock::new() }));
         // the client lent out while it works, so the device's state is not
         // held meanwhile: what reads only the device answers at once
-        self.with_client_lent(|c| {
+        self.by("git").with_client_lent(|c| {
             if sync {
                 if let Err(e) = c.sync() {
                     eprintln!("git: not synced first: {e}");

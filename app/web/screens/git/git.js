@@ -1322,15 +1322,22 @@ function settings(p, host, root) {
     } }, icon(repo.public ? "lock" : "globe", 16), el("span", { text: repo.public ? "Make private" : "Make public" }));
     const full = `${p.owner}/${p.repo}`;
     const typed = el("input", { ariaLabel: "Type the repository name", autocomplete: "off", spellcheck: false });
-    const gone = el("button", { type: "button", className: "gbtn danger-fill big", text: "Delete forever", disabled: true, onclick: async () => {
+    const gone = el("button", { type: "button", className: "gbtn danger-fill big", text: repo.public ? "Delete forever" : "Delete", disabled: true, onclick: async () => {
       if (typed.value.trim() !== full) return;
       gone.disabled = true;
-      try { await host.data.remove(p.repo); host.toast(`Deleted ${full}`); host.go(to.home()); }
+      try {
+        const r = await host.data.remove(p.repo);
+        const left = [r?.waiting && `${r.waiting} of ${r.boxes} boxes have not answered yet: each removes it when it does.`,
+          r?.finished === false && "Removing it is not finished: it goes on at your next look."].filter(Boolean).join(" ");
+        host.toast(left ? `${full} is no longer listed. ${left}` : `Deleted ${full}`);
+        host.go(to.home());
+      }
       catch (e) { host.fail(e); gone.disabled = false; }
     } });
     typed.addEventListener("input", () => { gone.disabled = typed.value.trim() !== full; });
     const confirm = el("div", { className: "confirm", hidden: true },
-      el("label", {}, el("span", { className: "label", text: `Type ${full} to delete it and all its history` }), typed),
+      el("label", {}, el("span", { className: "label", text: repo.public ? `Type ${full} to delete it and all its history` : `Type ${full} to delete it` }), typed),
+      repo.public ? "" : el("p", { className: "note", text: "It leaves the list and can no longer be opened. Its earlier versions stay on your boxes, encrypted." }),
       el("div", { className: "buttons" }, gone, el("button", { type: "button", className: "gbtn big", text: "Keep it", onclick: () => { confirm.hidden = true; ask.hidden = false; typed.value = ""; gone.disabled = true; } })));
     const ask = el("button", { type: "button", className: "gbtn big danger", onclick: () => { confirm.hidden = false; ask.hidden = true; typed.focus(); } }, icon("trash", 16), el("span", { text: "Delete" }));
     main.append(
