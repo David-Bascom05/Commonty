@@ -342,10 +342,13 @@ function playersSection(s, again) {
   if (guestLists.has(s.id)) drawGuests(guestLists.get(s.id));
   if (can.invite) guests({ do: "list", ...thingOf(s) }).then((r) => { guestLists.set(s.id, r.guests); drawGuests(r.guests); }).catch(() => {});
   const link = el("div", { className: "invite-link" });
+  const who = can.invite && s.members?.length ? el("select", { ariaLabel: "Member" }, ...s.members.map((m) => el("option", { value: m.id, text: m.name }))) : null;
   return el("div", {},
     el("h3", { text: s.online?.length ? `On now (${s.online.length})` : "Nobody on now" }), list,
     can.say && s.state.state === "running" ? el("label", { className: "cmdline" }, say) : null,
     el("h3", { text: "Who can join" }), invited, empty,
+    who ? el("div", { className: "addmember" }, who,
+      el("button", { type: "button", text: "Invite", onclick: () => ask({ do: "invite", id: s.id, who: who.value }).then(again, fail) })) : null,
     can.invite ? el("button", { type: "button", text: "Invite a guest", onclick: async () => {
       try { const r = await guests({ do: "invite", ...thingOf(s) }); link.replaceChildren(el("p", { className: "spec", text: "Works once, for 7 days." }), copyable(r.link)); } catch (e) { fail(e); }
     } }) : null, link);

@@ -952,6 +952,9 @@ mod tests {
         fn names(&self) -> BTreeMap<String, String> {
             BTreeMap::new()
         }
+        fn members(&self) -> BTreeMap<String, String> {
+            BTreeMap::new()
+        }
         fn invites(&self, _: &str) -> Option<Value> {
             None
         }

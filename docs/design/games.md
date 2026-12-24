@@ -680,5 +680,4 @@ Not yet:
   storage, and everything else.
 - A move carries the world only: mods, the server's passwords and anything
   else on the game's disk stay on the box it left.
-- Inviting a member from the server's page (only guests are invited there;
-  chip-in waits on an invite list).
+- Making a member a server's manager from the page.

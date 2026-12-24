@@ -455,6 +455,9 @@ mod fleet {
         fn invites(&self, _: &str) -> Option<Value> {
             None
         }
+        fn members(&self) -> BTreeMap<String, String> {
+            BTreeMap::new()
+        }
         fn sign_invites(&self, _: &str, _: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
             Ok(())
         }
