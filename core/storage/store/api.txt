@@ -322,6 +322,7 @@ crate::boxes: pub trait PieceStore: Send + Sync :: fn retirement_proof(&self, _n
 crate::boxes: pub trait PieceStore: Send + Sync :: fn shared_challenge(&self, _namespace: &str) -> io::Result<[u8; 32]>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn space(&self) -> io::Result<(u64, u64)>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn takes_checkpoints(&self) -> io::Result<bool>
+crate::cache: #[derive(Clone)] pub struct Disk
 crate::cache: impl Disk
 crate::cache: impl Disk :: pub fn get(&self, name: &str) -> Option<Vec<u8>>
 crate::cache: impl Disk :: pub fn has(&self, name: &str) -> bool
@@ -358,7 +359,6 @@ crate::cache: impl WriteState
 crate::cache: impl std::ops::Deref for Recent
 crate::cache: pub const MOVIES: &[&str]
 crate::cache: pub const PHOTOS: &[&str]
-crate::cache: pub struct Disk
 crate::cache: pub struct Held
 crate::cache: pub struct Memory
 crate::cache: pub struct Recent
