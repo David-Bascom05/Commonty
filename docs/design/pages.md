@@ -408,6 +408,8 @@ Risks, and what meets them:
 - A deleted row or column of a table is in nothing that reads the table,
   and keeps its cells: the table lists what was deleted, and it is put back
   with them. A row deleted on one device and moved on another is deleted.
+  An app from before this list shows a deleted row at the bottom of its
+  table, and one deleted again there is gone with its cells.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,
