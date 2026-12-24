@@ -1,7 +1,7 @@
 //! A box is added and two devices widen the same bundle. One stops part way:
 //! what it wrote has the names of the other's pieces, and stays
 use commonty_storage::boxes::{MemStore, PieceStore};
-use commonty_storage::catalog::BoxRec;
+use commonty_storage::catalog::{BoxRec, Stray};
 use commonty_storage::client::{finish_join, request_join, Client};
 use commonty_storage::keys::Keys;
 use std::io::{Error, ErrorKind, Result};
@@ -344,4 +344,53 @@ fn a_folder_put_back_from_before_a_file_was_stored() {
     let _ = b.sync();
     let said = b.get("f").map(|d| d == bytes()).map_err(|e| e.to_string());
     assert_eq!((wide, said), (3, Ok(true)));
+}
+
+// A box answers and takes no piece: each try to widen writes the same notes.
+// One a piece and place stays, on the disk before the piece is written
+#[test]
+fn a_widening_that_fails_again_and_again_keeps_one_note_a_piece() {
+    let dir = TempDir::new().unwrap();
+    let bs: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 32))).collect();
+    let w = Arc::new(World::default());
+    let home = dir.path().join("laptop");
+    let (mut a, _) = Client::init(&home, "laptop").unwrap();
+    attach(&mut a, &bs[..2]);
+    a.put("f", &bytes()).unwrap();
+    a.sync().unwrap();
+    attach_through(&mut a, &bs, &w);
+    w.stops.store(true, SeqCst);
+    for _ in 0..19 {
+        let _ = a.sync();
+    }
+    // killed while the pieces of the last try are written
+    let killed = dir.path().join("killed");
+    *w.copy.lock().unwrap() = Some((home.clone(), killed.clone()));
+    let _ = a.sync();
+    let notes = |c: &Client| c.cat.strays.iter().map(|x| (x.k, x.m, x.piece, x.place)).collect::<Vec<_>>();
+    let mut noted = notes(&a);
+    noted.sort();
+    assert!(noted.len() == 3 && noted.iter().enumerate().all(|(i, x)| (x.0, x.1, x.2) == (2, 1, i as u32)), "{noted:?}");
+    let mut after = notes(&Client::open(&killed).unwrap());
+    after.sort();
+    assert_eq!(after, noted, "the notes of a device killed in a try");
+
+    // what many notes cost, printed
+    let size = || std::fs::metadata(home.join("catalog")).unwrap().len();
+    let timed = |a: &mut Client, what: &str| {
+        let from = std::time::Instant::now();
+        a.save().unwrap();
+        let save = from.elapsed();
+        let from = std::time::Instant::now();
+        a.sync().unwrap();
+        println!("{what}: the catalog {} bytes, a save {save:?}, a sync {:?}", size(), from.elapsed());
+    };
+    w.stops.store(false, SeqCst);
+    a.sync().unwrap();
+    timed(&mut a, "without the 10,000 notes");
+    let bundle = *a.cat.bundles.keys().next().unwrap();
+    let before = a.cat.strays.len();
+    a.cat.strays.extend((0..10_000).map(|i| Stray { bundle, k: 3 + i, m: 1, piece: 0, place: 1 }));
+    timed(&mut a, "with them");
+    assert_eq!(a.cat.strays.len(), before + 10_000);
 }
