@@ -58,12 +58,14 @@ pub struct Box_ {
     pub budget: Arc<RelayBudget>,
 }
 
+pub type OnFrame = Arc<dyn Fn(&Frame) + Send + Sync>;
+
 /// What a test may set besides the boxes and their stripes
 pub struct Setting {
     pub m: usize,
     pub staged: u64,
     // told of each frame that came on a box's direct way; None, no such way
-    pub direct: Option<Arc<dyn Fn(&Frame) + Send + Sync>>,
+    pub direct: Option<OnFrame>,
 }
 impl Default for Setting {
     fn default() -> Setting {
