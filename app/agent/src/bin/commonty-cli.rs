@@ -51,7 +51,7 @@ commonty photos album-remove <album> <id>...
 commonty photos trash <id>...   (asked in the app first)
 commonty ai models   (the provider keys this device can use, as <key id>:<model> routes)
 commonty ai chat <key id>:<model> <message>...   (the answer as it comes; the message from standard input when none is given)
-commonty ai code <folder> <key id>:<model>   (an agent session in that folder: what you type is sent, what it does is printed; its asks are answered in the Commonty app)
+commonty ai code <folder> <key id>:<model> [--mode ask|accept-edits|plan|auto]   (an agent session in that folder: what you type is sent, what it does is printed; its asks are answered in the Commonty app; ask is the default)
 commonty computer list
 commonty computer ssh <name> [<command>...]   (your system's ssh, with this device's key in the app)
   dates are YYYY-MM-DD";
@@ -890,15 +890,49 @@ fn show(ev: &Value) -> (Option<String>, bool) {
     }
 }
 
+/// `--mode` of `commonty ai code`: what a session may do without asking (docs/design/ai.md, Permission
+/// modes). Full access is for cloud sessions, whose VM is the boundary: never here
+fn session_mode(name: &str) -> Result<&'static str, String> {
+    match name {
+        "ask" => Ok("ask"),
+        "accept-edits" => Ok("acceptEdits"),
+        "plan" => Ok("plan"),
+        "auto" => Ok("auto"),
+        "full" => Err("full access is for cloud sessions, not for one on this computer".into()),
+        _ => Err("--mode is ask, accept-edits, plan or auto".into()),
+    }
+}
+
+/// The folder, the route and the mode of `commonty ai code`'s arguments
+fn session_args(args: &[String]) -> Result<(&String, &String, &'static str), String> {
+    const USAGE: &str = "commonty ai code <folder> <key id>:<model> [--mode ask|accept-edits|plan|auto]";
+    let (mut mode, mut rest) = ("ask", Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--mode" {
+            mode = session_mode(it.next().ok_or(USAGE)?)?;
+        } else if a.starts_with("--") {
+            return Err(USAGE.into());
+        } else {
+            rest.push(a);
+        }
+    }
+    match rest.as_slice() {
+        [f, r] => Ok((f, r, mode)),
+        _ => Err(USAGE.into()),
+    }
+}
+
 fn ai_session(args: &[String]) -> Result<(), String> {
-    let (folder, route) = match args {
-        [f, r] => (f, r),
-        _ => return Err("commonty ai code <folder> <key id>:<model>".into()),
-    };
+    let (folder, route, mode) = session_args(args)?;
     let folder = std::fs::canonicalize(folder).map_err(|e| format!("that folder is not there: {e}"))?;
     let mut c = Client::connect(Service::Ai)?;
-    let v = c.call(&Request::AiSessionStart { where_: "local".into(), folder: Some(folder.display().to_string()), repo: None, route: Some(route.clone()), mode: "ask".into() })?;
+    let v = c.call(&Request::AiSessionStart { where_: "local".into(), folder: Some(folder.display().to_string()), repo: None, route: Some(route.clone()), mode: mode.into() })?;
     let session = v["session"].as_str().ok_or("the app did not start a session")?.to_string();
+    // where no command can run (macOS, Windows until their sandboxes are built) it is said at once
+    if let Some(n) = v["note"].as_str() {
+        eprintln!("commonty: {}", safe(n));
+    }
     eprintln!("commonty: a session in {} (end with ctrl-d)", folder.display());
     let mut line = String::new();
     let result = loop {
@@ -1293,6 +1327,21 @@ mod tests {
 
     fn words(s: &str) -> Vec<String> {
         s.split(' ').map(str::to_string).collect()
+    }
+
+    // the modes a person may name for a session on this computer: the app's own words for them, and no
+    // full access
+    #[test]
+    fn an_agent_session_names_its_mode_and_never_full_access() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let ok = |v: &[&str]| session_args(&a(v)).map(|(f, r, m)| (f.clone(), r.clone(), m));
+        assert_eq!(ok(&["p", "k:m"]), Ok(("p".into(), "k:m".into(), "ask")));
+        assert_eq!(ok(&["p", "k:m", "--mode", "accept-edits"]).unwrap().2, "acceptEdits");
+        assert_eq!(ok(&["--mode", "plan", "p", "k:m"]).unwrap().2, "plan");
+        assert_eq!(ok(&["p", "k:m", "--mode", "auto"]).unwrap().2, "auto");
+        assert!(ok(&["p", "k:m", "--mode", "full"]).unwrap_err().contains("cloud"));
+        assert!(ok(&["p", "k:m", "--mode", "yolo"]).is_err() && ok(&["p", "k:m", "--mode"]).is_err());
+        assert!(ok(&["p"]).is_err() && ok(&["p", "k:m", "x"]).is_err() && ok(&["p", "k:m", "--cloud"]).is_err());
     }
 
     // every command's actions are ones the protocol takes, and the dangerous
