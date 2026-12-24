@@ -1,150 +1,261 @@
-// The editor (docs/design/photos.md, Editing). Loaded by photos.js only.
+// The editor (docs/design/photos.md, Editing): the photo over the window, one
+// strip of controls under it, for turning, adjusting or marking up. What is
+// done is a recipe; the original is never touched. Every step can be undone,
+// "Revert to original" too, and nothing is kept until Save. Loaded by
+// photos.js only.
 "use strict";
 
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
-import { ready, screenUrl, decoded, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { ready, screenUrl, decoded, deepUrl, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { iconButton } from "../../shared/photo/parts.js";
+import { look, deep, fitted } from "../../shared/photo/look.js";
+import { left, toSource, css, carried, placeIn } from "./frame.js";
 import { steps, plain, same } from "./steps.js";
+import { markup } from "./markup.js";
 
-// Words on a photo drawn by this device's renderer (photos-render, layer),
-// the one its export uses, so the editor shows exactly what saving makes on
-// every window engine: the words alone, laid over the editor's canvas. A
-// layer not made yet is asked for and `then` called once it is
-const layers = new Map(); // what and where -> { canvas, left, top } | null | "asked"
-const MOST_LAYERS = 32;
-function wordsLayer(text, x, y, px, color, then) {
-  const key = JSON.stringify([text, x, y, px, color]);
-  const had = layers.get(key);
-  if (had !== undefined) return had === "asked" ? null : had;
-  layers.set(key, "asked");
-  while (layers.size > MOST_LAYERS) layers.delete(layers.keys().next().value);
-  window.__wordsAsked = (window.__wordsAsked ?? 0) + 1;
-  const asked = performance.now();
-  invoke("photos", { action: { do: "textLayer", text, x, y, px } }).then((l) => {
-    window.__wordsMs = performance.now() - asked;
-    window.__wordsRenderMs = (l.renderUs ?? 0) / 1000;
-    const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
-    const cover = Uint8Array.from(atob(l.cover), (c) => c.charCodeAt(0));
-    let made = null;
-    if (l.width && l.height) {
-      const d = new ImageData(l.width, l.height);
-      for (let i = 0; i < cover.length; i++) { d.data[4 * i] = r; d.data[4 * i + 1] = g; d.data[4 * i + 2] = b; d.data[4 * i + 3] = cover[i]; }
-      const canvas = el("canvas", { width: l.width, height: l.height });
-      canvas.getContext("2d").putImageData(d, 0, 0);
-      made = { canvas, left: l.left, top: l.top };
-    }
-    layers.set(key, made);
-    then();
-  }).catch((e) => { layers.delete(key); fail(e); }).finally(() => { window.__wordsDrawn = (window.__wordsDrawn ?? 0) + 1; });
-  return null;
-}
+// the room left around the photo, on the page
+const EDGE = 16;
+const PER_DEGREE = 8; // the angle dial's pixels to a degree
 
-// Editing: rotate, crop and straighten, the four adjustments and markup,
-// kept as a recipe; the original is never touched. Every step can be undone,
-// "Revert to original" too, and nothing is kept until Save.
 export const photoEdit = {
   frame: "app",
   service: "Photos",
   render(p) {
     nowIn(p.view === "hidden");
-    photoEdit.leave = leftHidden;
-    let recipe = plain(), history = steps(recipe);
-    const done = () => history.push(recipe);
-    const holder = el("div", { className: "ph-edit-img" });
-    ready().then(() => decoded(screenUrl(p.id))).then((i) => { if (i) { i.alt = ""; holder.replaceChildren(i); drawMarks(); } });
-    // what was saved of its edits, to go on from or to undo
-    ready().then(() => invoke("photos", { action: { do: "details", id: p.id } })).then((d) => {
-      history = steps({ ...plain(), ...(d.edits ?? {}) });
-      to(structuredClone({ ...plain(), ...(d.edits ?? {}) }));
-      panel.inert = false;
-    }, fail);
-    // markup is drawn on a canvas over the picture, from the recipe
-    const svg = el("canvas", { className: "ph-mark" });
-    const canvas = el("div", { className: "ph-edit-stage" }, holder, svg);
-    const look = () => {
-      holder.style.filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
-      canvas.style.transform = `rotate(${recipe.turns * 90 + recipe.straighten}deg) scaleX(${recipe.flip ? -1 : 1})`;
+    let recipe = plain(), saved = plain(), history = steps(recipe);
+    let src = null; // the original upright, its size
+    let part = "Rotate", sharp = null, asked = false, over = false;
+
+    const act = (label, ic, f, key) => iconButton(label, ic, f, { key });
+    const pieces = el("div", { className: "ph-deep" });
+    const picture = el("div", { className: "ph-ed-src" });
+    const frame = el("div", { className: "ph-ed-frame" }, picture, el("div", { className: "ph-ed-grid" }));
+    const canvas = el("canvas", { className: "ph-mark" });
+    const waits = el("div", { className: "ph-ed-waits", role: "status" });
+    const stage = el("div", { className: "ph-ed-stage" }, frame, canvas, waits);
+    const strip = el("div", { className: "ph-ed-strip" });
+
+    const ed = {
+      stage, id: p.id,
+      get recipe() { return recipe; },
+      get src() { return src; },
+      // its corner on a whole pixel of the screen, so marks are drawn sharp
+      get box() { const v = eye.view, px = (n) => Math.round(n * devicePixelRatio) / devicePixelRatio; return { x: px(v.x), y: px(v.y), w: eye.pic.w * v.s, h: eye.pic.h * v.s }; },
+      // a place on the page, in fractions of the edited picture
+      at(e) { const r = stage.getBoundingClientRect(); return placeIn(ed.box, e.clientX - r.left, e.clientY - r.top); },
+      paint: () => paint(),
+      marking: () => part === "Markup" && !space && Boolean(src),
+      // a step done: it can be undone from here
+      done() { history.push(recipe); buttons(); },
+      waits(text) { waits.textContent = text; },
+      wrong: (e) => fail(e),
     };
-    const sliders = [];
-    const slider = (label, key, min = -100, max = 100) => {
-      const times = key === "straighten" ? 1 : 100;
-      const input = el("input", { type: "range", min, max, value: 0, oninput: () => { recipe[key] = Number(input.value) / times; look(); }, onchange: done });
-      sliders.push(() => { input.value = String(recipe[key] * times); });
-      return el("label", { className: "ph-slider" }, el("span", { text: label }), input);
+    const marks = markup(ed);
+
+    // the strip's own place, so it never covers the photo as it is fitted
+    const under = () => (strip.childNodes.length ? stage.getBoundingClientRect().bottom - strip.getBoundingClientRect().top + 12 : 92);
+    let space = false;
+    const eye = look(stage, {
+      twice: false,
+      room: () => ({ l: EDGE, t: EDGE, r: EDGE, b: under() }),
+      mine: (e) => e.button === 1 || space || part !== "Markup" || marks.idle(e),
+      drawn: () => draw(),
+    });
+    stage.addEventListener("dblclick", (e) => { if (part !== "Markup") eye.toggle(eye.point(e)); });
+
+    const fit = () => {
+      if (!src) return;
+      eye.resize((box) => fitted(box, left(src, recipe)));
     };
-    // another step of what was done, shown everywhere
-    const to = (r) => { if (!r) return; recipe = r; for (const s of sliders) s(); look(); drawMarks(); };
-    let tool = "pen", colour = "#E0A21B", drawing = null;
-    const words = el("input", { type: "text", className: "ph-input", placeholder: "Text to place", ariaLabel: "Text to place" });
-    const tools = el("div", { className: "ph-tools" }, ...["pen", "highlighter", "arrow", "rect", "ellipse", "text"].map((t) =>
-      el("button", { type: "button", className: "ph-btn", text: t === "rect" ? "Rectangle" : t[0].toUpperCase() + t.slice(1), onclick: () => { tool = t; } })));
-    const colours = el("div", { className: "ph-colours" }, ...["#E0A21B", "#B3401F", "#FFFFFF", "#1A1F1C", "#1D5C42", "#1D4470"].map((c) =>
-      el("button", { type: "button", ariaLabel: `Colour ${c}`, style: `background:${c}`, onclick: () => { colour = c; } })));
-    const at = (e) => { const r = svg.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
-    const drawMarks = () => {
-      const r = svg.getBoundingClientRect();
-      svg.width = Math.max(1, Math.round(r.width * devicePixelRatio));
-      svg.height = Math.max(1, Math.round(r.height * devicePixelRatio));
-      const g = svg.getContext("2d");
-      const W = svg.width, H = svg.height;
-      for (const m of recipe.markup) {
-        g.strokeStyle = g.fillStyle = m.color;
-        g.lineWidth = (m.width ?? 0.01) * W;
-        g.lineCap = g.lineJoin = "round";
-        g.globalAlpha = m.highlighter ? 0.45 : 1;
-        g.beginPath();
-        if (m.kind === "pen") { m.points.forEach((p, i) => (i ? g.lineTo(p.x * W, p.y * H) : g.moveTo(p.x * W, p.y * H))); g.stroke(); }
-        else if (m.kind === "arrow") {
-          const [x1, y1, x2, y2] = [m.from.x * W, m.from.y * H, m.to.x * W, m.to.y * H];
-          const a = Math.atan2(y2 - y1, x2 - x1), h = g.lineWidth * 4;
-          g.moveTo(x1, y1); g.lineTo(x2, y2);
-          g.moveTo(x2 - h * Math.cos(a - 0.5), y2 - h * Math.sin(a - 0.5)); g.lineTo(x2, y2); g.lineTo(x2 - h * Math.cos(a + 0.5), y2 - h * Math.sin(a + 0.5));
-          g.stroke();
-        } else if (m.kind === "rect") { g.strokeRect(m.rect.x * W, m.rect.y * H, m.rect.w * W, m.rect.h * H); }
-        else if (m.kind === "ellipse") { g.ellipse((m.rect.x + m.rect.w / 2) * W, (m.rect.y + m.rect.h / 2) * H, m.rect.w * W / 2, m.rect.h * H / 2, 0, 0, 2 * Math.PI); g.stroke(); }
-        else {
-          // drawn by this device as its export draws them, laid on when ready
-          const l = wordsLayer(m.text, m.at.x * W, m.at.y * H, m.size * W, m.color, drawMarks);
-          if (l) g.drawImage(l.canvas, l.left, l.top);
-        }
+    function paint() {
+      if (!src) return;
+      const to = left(src, recipe), was = eye.original;
+      // another shape is fitted anew; the same one stays where it is looked at
+      if (Math.abs(to.w - was.w) + Math.abs(to.h - was.h) > 1e-6) eye.show(fitted(eye.box(), to), to); else draw();
+    }
+    function draw() {
+      if (!src || over) return;
+      const b = ed.box, k = b.w / left(src, recipe).w;
+      frame.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
+      picture.style.width = `${src.w * k}px`;
+      picture.style.height = `${src.h * k}px`;
+      picture.style.transform = css(src, recipe, k);
+      picture.style.filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
+      picture.classList.toggle("pixels", k * devicePixelRatio >= 2);
+      closer(b, k);
+      const [w, h] = [stage.clientWidth, stage.clientHeight];
+      const [pw, ph] = [Math.round(w * devicePixelRatio), Math.round(h * devicePixelRatio)];
+      if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
+      const g = canvas.getContext("2d");
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, pw, ph);
+      marks.draw(g, { x: b.x * devicePixelRatio, y: b.y * devicePixelRatio, w: b.w * devicePixelRatio, h: b.h * devicePixelRatio });
+    }
+    // zoomed in: the original's own pixels, as in the viewer
+    function closer(b, k) {
+      pieces.hidden = eye.view.s === 1;
+      if (pieces.hidden) return;
+      if (!asked) {
+        asked = true;
+        const late = setTimeout(() => ed.waits("Loading the original"), 150);
+        invoke("photos", { action: { do: "deep", id: p.id } }).then((d) => {
+          if (over || Math.abs(d.width / d.height - src.w / src.h) > 0.01) return;
+          sharp = { d: deep(pieces, (level, c, r) => deepUrl(p.id, level, c, r)), size: { w: d.width, h: d.height } };
+          draw();
+        }, () => { /* no original this device can draw: the screen's picture stays */ }).finally(() => { clearTimeout(late); ed.waits(""); });
       }
-      g.globalAlpha = 1;
+      if (!sharp) return;
+      // what of the original is in sight, as if it stood unturned
+      const [w, h] = [stage.clientWidth, stage.clientHeight];
+      const seen = [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => toSource({ x: Math.min(1, Math.max(0, (x - b.x) / b.w)), y: Math.min(1, Math.max(0, (y - b.y) / b.h)) }, src, recipe));
+      const [x0, x1] = [Math.min(...seen.map((q) => q.x)), Math.max(...seen.map((q) => q.x))];
+      const [y0, y1] = [Math.min(...seen.map((q) => q.y)), Math.max(...seen.map((q) => q.y))];
+      const pic = { w: src.w * k, h: src.h * k };
+      sharp.d.show({ s: 1, x: -x0 * pic.w, y: -y0 * pic.h }, { w: Math.max(1, (x1 - x0) * pic.w), h: Math.max(1, (y1 - y0) * pic.h) }, pic, sharp.size);
+    }
+
+    // turned, flipped or straightened: the marks go with the photo
+    const turnTo = (next, from = recipe) => {
+      const to = { ...recipe, ...next };
+      to.markup = carried(from.markup, src, from, to);
+      recipe = to;
+      paint();
+      controls();
     };
-    svg.addEventListener("pointerdown", (e) => {
-      const a = at(e);
-      if (tool === "text") { const text = words.value.trim(); if (text) { recipe.markup.push({ kind: "text", at: a, text, color: colour, size: 0.05 }); done(); drawMarks(); } else words.focus(); return; }
-      drawing = tool === "pen" || tool === "highlighter" ? { kind: "pen", points: [a], color: colour, width: tool === "highlighter" ? 0.03 : 0.008, highlighter: tool === "highlighter" }
-        : tool === "arrow" ? { kind: "arrow", from: a, to: a, color: colour, width: 0.008 } : { kind: tool, rect: { x: a.x, y: a.y, w: 0.001, h: 0.001 }, color: colour, width: 0.008, start: a };
-      recipe.markup.push(drawing);
-      svg.setPointerCapture(e.pointerId);
-    });
-    svg.addEventListener("pointermove", (e) => {
-      if (!drawing) return;
-      const a = at(e);
-      if (drawing.kind === "pen") drawing.points.push(a);
-      else if (drawing.kind === "arrow") drawing.to = a;
-      else { const s = drawing.start; drawing.rect = { x: Math.min(s.x, a.x), y: Math.min(s.y, a.y), w: Math.max(0.001, Math.abs(a.x - s.x)), h: Math.max(0.001, Math.abs(a.y - s.y)) }; }
-      drawMarks();
-    });
-    svg.addEventListener("pointerup", () => { if (!drawing) return; delete drawing.start; drawing = null; done(); });
-    const keep = async () => {
-      const r = { ...recipe, markup: recipe.markup.map(({ start, ...m }) => m) };
+    const quarter = (way) => { turnTo({ turns: (recipe.turns + way + 4) % 4 }); ed.done(); };
+
+    // the free angle: a dial dragged under its needle, or typed
+    function angle() {
+      const number = el("input", { type: "number", min: -45, max: 45, step: 0.5, value: String(recipe.straighten), ariaLabel: "Angle in degrees",
+        onchange: () => { turnTo({ straighten: Math.min(45, Math.max(-45, Number(number.value) || 0)) }); ed.done(); } });
+      const dial = el("div", { className: "ph-dial", tabIndex: 0, role: "slider", ariaLabel: "Angle", ariaValueMin: "-45", ariaValueMax: "45" }, el("i"));
+      const show = () => { dial.style.setProperty("--at", `${-recipe.straighten * PER_DEGREE}px`); dial.ariaValueNow = String(recipe.straighten); dial.ariaValueText = `${recipe.straighten}°`; number.value = String(recipe.straighten); };
+      const set = (v, from) => {
+        const to = { ...recipe, straighten: Math.min(45, Math.max(-45, Math.round(v * 2) / 2)) };
+        to.markup = carried(from.markup, src, from, to);
+        recipe = to;
+        paint();
+        show();
+      };
+      let from = null;
+      dial.addEventListener("pointerdown", (e) => { from = { x: e.clientX, recipe }; dial.setPointerCapture(e.pointerId); stage.classList.add("turning"); });
+      dial.addEventListener("pointermove", (e) => { if (from) set(from.recipe.straighten - (e.clientX - from.x) / PER_DEGREE, from.recipe); });
+      const end = () => { if (!from) return; from = null; stage.classList.remove("turning"); ed.done(); };
+      dial.addEventListener("pointerup", end);
+      dial.addEventListener("pointercancel", end);
+      let resting = 0;
+      dial.addEventListener("keydown", (e) => {
+        const by = { ArrowLeft: -0.5, ArrowRight: 0.5, PageDown: -5, PageUp: 5 }[e.key];
+        if (!by && e.key !== "Home") return;
+        e.preventDefault();
+        set(by ? recipe.straighten + by : 0, recipe);
+        stage.classList.add("turning");
+        clearTimeout(resting);
+        resting = setTimeout(() => { stage.classList.remove("turning"); ed.done(); }, 500);
+      });
+      show();
+      return el("div", { className: "ph-angle" }, el("span", { text: "Angle" }), dial, el("label", {}, number, "°"));
+    }
+    const slider = (label, key) => {
+      const out = el("output", { text: String(Math.round(recipe[key] * 100)) });
+      return el("label", { className: "ph-slider" }, el("span", { text: label }), out,
+        el("input", { type: "range", min: -100, max: 100, value: String(recipe[key] * 100), ariaLabel: label,
+          oninput: (e) => { recipe = { ...recipe, [key]: e.target.value / 100 }; out.textContent = e.target.value; draw(); }, onchange: () => ed.done() }));
+    };
+    function controls() {
+      stage.classList.toggle("marking", part === "Markup");
+      if (part === "Rotate") {
+        // the dial stays where it is while it is in hand
+        if (stage.classList.contains("turning")) return;
+        strip.replaceChildren(act("Turn left", "turn-left", () => quarter(-1)), act("Turn right", "turn-right", () => quarter(1)),
+          act("Flip", "flip", () => { turnTo({ flip: !recipe.flip, turns: (4 - recipe.turns) % 4, straighten: -recipe.straighten }); ed.done(); }), el("i", { className: "ph-ed-line" }), angle());
+      } else if (part === "Adjust") strip.replaceChildren(slider("Brightness", "brightness"), slider("Contrast", "contrast"), slider("Warmth", "warmth"), slider("Saturation", "saturation"));
+      else strip.replaceChildren(marks.tools);
+      fit();
+    }
+
+    // where the person is in what they did
+    const to = (r) => { if (!r) return; recipe = r; marks.let(); paint(); controls(); buttons(); };
+    const undo = act("Undo", "undo", () => to(history.undo()), "Ctrl+Z"), redo = act("Redo", "redo", () => to(history.redo()), "Ctrl+Shift+Z");
+    const revert = el("c-button", { label: "Revert to original", variant: "secondary", size: "tiny", onclick: () => { recipe = plain(); marks.let(); paint(); controls(); ed.done(); } });
+    const save = el("c-button", { label: "Save", size: "tiny", onclick: () => keep() });
+    function buttons() {
+      undo.disabled = !history.canUndo;
+      redo.disabled = !history.canRedo;
+      revert.disabled = !src || same(recipe, plain());
+      save.disabled = !src || same(recipe, saved);
+    }
+    const back = () => go("photo", { id: p.id, view: p.view, month: p.month });
+    async function keep() {
+      marks.let();
+      save.disabled = true;
       // nothing left of the edits: the photo has none, on every device
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(r, plain()) ? null : r } }); forgetMonths(); toast("Saved"); go("photo", { id: p.id, view: p.view, month: p.month }); } catch (e) { fail(e); }
+      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(recipe, plain()) ? null : recipe } }); } catch (e) { buttons(); fail(e); return; }
+      forgetMonths();
+      toast("Saved");
+      back();
+    }
+    const parts = el("div", { className: "ph-ed-parts", role: "tablist" }, ...["Rotate", "Adjust", "Markup"].map((name) =>
+      el("button", { type: "button", role: "tab", text: name, ariaSelected: String(name === part), onclick: (e) => {
+        part = name;
+        marks.let();
+        for (const b of parts.children) b.ariaSelected = String(b === e.currentTarget);
+        controls();
+        draw();
+      } })));
+
+    const keys = (e) => {
+      if (e.key === " " && !e.target.closest?.("button, input, textarea")) { space = e.type === "keydown"; stage.classList.toggle("moving", space); e.preventDefault(); return; }
+      if (e.type === "keyup" || e.target.closest?.("textarea, input:not([type=range])")) return;
+      const k = e.key.toLowerCase();
+      const hit = (f) => { e.preventDefault(); f(); };
+      if (e.ctrlKey || e.metaKey) {
+        if (k === "z") hit(() => to(e.shiftKey ? history.redo() : history.undo()));
+        else if (k === "y") hit(() => to(history.redo()));
+        else if (k === "s") hit(() => { if (!save.disabled) keep(); });
+        return;
+      }
+      if (part === "Markup" && marks.key(e)) { e.preventDefault(); return; }
+      if (k === "+" || k === "=") hit(() => eye.by(1.5));
+      else if (k === "-") hit(() => eye.by(1 / 1.5));
+      else if (k === "0") hit(() => eye.fit());
     };
-    const revert = el("button", { type: "button", className: "ph-btn", text: "Revert to original", onclick: () => { to(plain()); done(); } });
-    const save = el("button", { type: "button", className: "ph-btn primary", text: "Save", onclick: keep });
-    // still until the saved edits are in
-    const panel = el("aside", { className: "ph-edit-panel", inert: true },
-      el("h2", { text: "Crop and rotate" }),
-      el("div", { className: "ph-tools" }, el("button", { type: "button", className: "ph-btn", text: "Rotate", onclick: () => { recipe.turns = (recipe.turns + 1) % 4; done(); look(); } }),
-        el("button", { type: "button", className: "ph-btn", text: "Flip", onclick: () => { recipe.flip = !recipe.flip; done(); look(); } })),
-      slider("Straighten", "straighten", -45, 45),
-      el("h2", { text: "Adjust" }), slider("Brightness", "brightness"), slider("Contrast", "contrast"), slider("Warmth", "warmth"), slider("Saturation", "saturation"),
-      el("h2", { text: "Markup" }), tools, words, colours,
-      el("button", { type: "button", className: "ph-btn", text: "Undo", onclick: () => to(history.undo()) }),
-      el("span", { className: "grow" }),
-      revert, save);
-    return el("div", { className: "ph-edit" }, el("div", { className: "ph-edit-left" }, canvas), panel);
+    document.addEventListener("keydown", keys);
+    document.addEventListener("keyup", keys);
+    const seen = new ResizeObserver(fit);
+    seen.observe(stage);
+    photoEdit.leave = () => {
+      over = true;
+      document.removeEventListener("keydown", keys);
+      document.removeEventListener("keyup", keys);
+      seen.disconnect();
+      marks.leave();
+      sharp?.d.clear();
+      // the eyedropper reads the original too
+      if (src) invoke("photos", { action: { do: "deepDone", id: p.id } }).catch(() => {});
+      leftHidden();
+    };
+
+    // the photo and what was saved of its edits, both from this device
+    ready().then(() => Promise.all([decoded(screenUrl(p.id)), invoke("photos", { action: { do: "details", id: p.id } })])).then(([img, d]) => {
+      if (over) return;
+      if (!img) { ed.waits("This photo has no picture on this device yet"); return; }
+      const shape = { w: img.naturalWidth, h: img.naturalHeight };
+      src = Math.abs(d.width / d.height - shape.w / shape.h) < 0.01 ? { w: d.width, h: d.height } : shape;
+      saved = { ...plain(), ...(d.edits ?? {}) };
+      recipe = structuredClone(saved);
+      history = steps(recipe);
+      img.alt = "";
+      img.draggable = false;
+      picture.replaceChildren(img, pieces);
+      fit();
+      paint();
+      controls();
+      buttons();
+    }, fail);
+    buttons();
+    return el("div", { className: "ph-edit" },
+      el("div", { className: "ph-ed-top" }, act("Close", "x", back), parts, el("span", { className: "grow" }), undo, redo, revert, save), stage, strip);
   },
 };

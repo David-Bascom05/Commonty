@@ -1511,9 +1511,11 @@ fn desktop() -> Vec<Step> {
         // a file this window cannot play says so and offers the original
         s("VideoCannot", "import('./app.js').then((m) => m.go('photo', { view: 'timeline', id: '0'.repeat(60) + 'ffff', month: 202512, media: 1 }))", "=[...document.querySelectorAll('.ph-cannot button')].some((b) => b.textContent === 'Download') && document.querySelector('.ph-cannot p').textContent === \"This video can't play here yet.\""),
         s("VideoBack", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => __w.click('.ph-tile'), 600)", ".ph-stage img"),
-        s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-edit-img') && [...document.querySelectorAll('.ph-tools .ph-btn')].some((b) => b.textContent === 'Arrow')"),
-        // turned, reverted where it stands, and that undone, still in the editor
-        s("PhotoRevert", "(async () => { const turned = () => document.querySelector('.ph-edit-stage').style.transform.match(/-?[\\d.]+/)?.[0] ?? '0'; const seen = [turned()]; for (const name of ['Rotate', 'Revert to original', 'Undo', 'Undo']) { __w.click('.ph-edit-panel .ph-btn', name); await new Promise((done) => setTimeout(done, 50)); seen.push(turned()); } window.__reverted = seen.join(); })()", "=(window.__note = `turned: ${window.__reverted}`) && window.__reverted === '0,90,0,90,0' && document.querySelector('.ph-edit-img img')"),
+        s("PhotoEdit", "__w.click('.ph-act[aria-label=Edit]')", "=document.querySelector('.ph-ed-src > img') && document.querySelector('.ph-dial') && document.querySelector('.ph-act[aria-label=\"Turn right\"]')"),
+        // turned a quarter, reverted where it stands, and that undone too
+        s("PhotoRevert", "(async () => { const frame = document.querySelector('.ph-ed-frame'), wide = () => frame.offsetWidth > frame.offsetHeight; const seen = [wide()]; for (const press of [() => __w.click('.ph-act[aria-label=\"Turn right\"]'), () => __w.click('.ph-ed-top c-button button', 'Revert to original'), () => __w.click('.ph-act[aria-label=Undo]'), () => __w.click('.ph-act[aria-label=Undo]')]) { press(); await new Promise((done) => setTimeout(done, 50)); seen.push(wide()); } window.__reverted = seen.join(); })()", "=(window.__note = `wide: ${window.__reverted}`) && window.__reverted === 'true,false,true,false,true' && document.querySelector('.ph-ed-src > img') && document.querySelector('.ph-act[aria-label=Undo]').disabled"),
+        // the eyedropper's glass, and the colour it took
+        s("PhotoDropper", "(async () => { __w.click('.ph-ed-parts button', 'Markup'); __w.click('.ph-mk .ph-act'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect(); const to = (type) => document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent(type, { clientX: r.left + r.width * 0.3, clientY: r.top + r.height * 0.4, pointerId: 1, pointerType: 'mouse', bubbles: true })); to('pointermove'); while (!/^#/.test(document.querySelector('.ph-lens span').textContent)) await new Promise((done) => setTimeout(done, 10)); window.__glass = document.querySelector('.ph-lens span').textContent; to('pointerdown'); to('pointerup'); })()", "=/^#[0-9A-F]{6}$/.test(window.__glass ?? '') && !document.querySelector('.ph-lens') && document.querySelector('.ph-mk [aria-pressed=true][aria-label^=Colour]')?.value === window.__glass"),
         // words placed in the editor export as the editor drew them: its own
         // canvas (over white) against the device's export of the saved recipe
         // (photos-render's `edited`, on a white picture of the same size).
@@ -1525,17 +1527,19 @@ fn desktop() -> Vec<Step> {
         // software. The steps between wait on what they need (the words
         // drawn, the save made), never on a set time
         s("PhotoEditText", "(async () => { window.__textDiff = null;\
-            document.querySelector('.ph-edit-panel .ph-input').value = 'Lake house, AVA 2025';\
-            __w.click('.ph-tools .ph-btn', 'Text');\
-            const mark = document.querySelector('.ph-mark'); const r = mark.getBoundingClientRect();\
-            mark.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.08, clientY: r.top + r.height * 0.55, pointerId: 1, bubbles: true }));\
+            document.querySelector('.ph-mk .ph-input').value = 'Lake house, AVA 2025';\
+            __w.click('.ph-mk .ph-btn', 'Text');\
+            document.querySelector('.ph-mk > button[aria-label^=Colour]').click();\
+            const mark = document.querySelector('.ph-mark'); const r = document.querySelector('.ph-ed-frame').getBoundingClientRect();\
+            const [bx, by] = [r.left - mark.getBoundingClientRect().left, r.top - mark.getBoundingClientRect().top].map((n) => Math.round(n * devicePixelRatio));\
+            document.querySelector('.ph-ed-stage').dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.08, clientY: r.top + r.height * 0.55, pointerId: 1, pointerType: 'mouse', bubbles: true }));\
             while ((window.__wordsDrawn ?? 0) < (window.__wordsAsked ?? 0)) await new Promise((done) => setTimeout(done, 10));\
-            const [W, H] = [mark.width, mark.height];\
+            const [W, H] = [r.width, r.height].map((n) => Math.round(n * devicePixelRatio));\
             const over = (draw) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); draw(g); return c; };\
             const png = (c) => c.toDataURL('image/png').split(',')[1];\
-            const reference = over((g) => g.drawImage(mark, 0, 0));\
-            __w.click('.ph-edit-panel .ph-btn', 'Save');\
-            while (document.querySelector('.ph-edit-panel')) await new Promise((done) => setTimeout(done, 10));\
+            const reference = over((g) => g.drawImage(mark, -bx, -by));\
+            __w.click('.ph-ed-top c-button button', 'Save');\
+            while (document.querySelector('.ph-edit')) await new Promise((done) => setTimeout(done, 10));\
             const got = await window.__TAURI__.core.invoke('photos', { action: { do: 'walkTextExport', original: png(over(() => {})), reference: png(reference) } });\
             const bytes = Uint8Array.from(atob(got.export), (c) => c.charCodeAt(0));\
             const made = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));\
@@ -2491,6 +2495,12 @@ fn photos(action: &Value) -> Result<Value, String> {
             Ok(json!({ "ok": true }))
         }
         "deep" => walk_deep().map(|d| { let (width, height) = d.size(); json!({ "width": width, "height": height }) }),
+        "pixels" => {
+            use base64::Engine;
+            let (d, n) = (walk_deep()?, |k: &str| action[k].as_u64().unwrap_or(0) as u32);
+            let ((width, height), (w, h, rgb)) = (d.size(), d.pixels(n("x"), n("y"))?);
+            Ok(json!({ "width": width, "height": height, "w": w, "h": h, "rgb": base64::engine::general_purpose::STANDARD.encode(rgb) }))
+        }
         // the editor's save, kept for the export below
         "edit" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
