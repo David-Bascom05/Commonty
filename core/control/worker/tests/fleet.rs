@@ -313,7 +313,8 @@ fn own_as(engine: &mut Engine, signer: &SigningKey, by: &SigningKey, device: &Si
     let reply = engine.client(&config, &req, Some((&st, count)), &format!("home-own-{}", req.nonce), now(), signer)?;
     let challenge: commonty_control_worker::authority::Challenge = serde_json::from_str(&reply.payload).unwrap();
     let v: serde_json::Value = serde_json::from_str(&payload).unwrap();
-    let box_key = v.as_str().map(str::to_string).or_else(|| v["box_key"].as_str().map(str::to_string)).unwrap();
+    // the box it names: the payload itself, its box_key, or a pair's first
+    let box_key = v.as_str().or_else(|| v["box_key"].as_str()).or_else(|| v[0].as_str()).unwrap().to_string();
     let account = hex::encode(account);
     let bytes = commonty_control_worker::owner::proof_bytes(&config.fleet, &box_key, &subject, &account, &challenge.nonce);
     let proven = commonty_control_worker::owner::Proven {
@@ -353,6 +354,19 @@ fn the_app_learns_the_admins_keys_with_the_box_and_the_owner_sees_only_its_own_b
         serde_json::to_string(&hexkey(71)).unwrap(), &w).unwrap()).unwrap();
     assert_eq!(status["lifecycle"], "Active");
     assert_eq!(status["seen"], 0);
+    assert_eq!(status["on_battery"], false);
+    // what the box says of its power is its owner's to see
+    engine.state.nodes.insert(71, commonty_control_worker::scheduler::Node {
+        id: 71, epoch: 1, key: hexkey(71), name: "home71".into(), endpoint: None, origins: Default::default(),
+        legacy_home: Default::default(), architecture: "x86_64".into(), capabilities: vec![], capacity: commonty_control_worker::protocol::ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] },
+        headroom: commonty_control_worker::protocol::ResourceRequest { cpu_millis: 1, memory_bytes: 1, scratch_bytes: 1, named: vec![] },
+        installed: Default::default(), release: hex::encode([9; 32]), release_counter: 1, lifecycle: commonty_control_worker::scheduler::Lifecycle::Active, sequence: 0, seen: 0,
+        admission_backoff: 0, observed: Default::default(), report_minute: 0, reports: 0,
+    });
+    engine.on_battery.insert(71, Some(40));
+    let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 71), "box-status",
+        serde_json::to_string(&hexkey(71)).unwrap(), &w).unwrap()).unwrap();
+    assert_eq!((&status["on_battery"], &status["battery_percent"]), (&json!(true), &json!(40)));
     // another key, even the member's own device, learns nothing of it
     assert!(own(&mut engine, &signer, &key(4), "box-status", serde_json::to_string(&hexkey(71)).unwrap(), &w).is_err());
     assert!(own(&mut engine, &signer, &key(60 + 71), "box-status", serde_json::to_string(&hexkey(70)).unwrap(), &w).is_err());
@@ -628,6 +642,16 @@ fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
     // reported, it no longer waits
     let waiting: Vec<JobNotice> = serde_json::from_str(&ask(&mut engine, &signer, &key(90), "job-take", "null".into(), None, &w.fleet).unwrap()).unwrap();
     assert!(waiting.is_empty());
+    // only the box's owner stops a job: a stopped one is never taken, and a
+    // claimed box is told to end it
+    let stop = |e: &mut Engine, by: u8, job: u8| own(e, &signer, &key(by), "job-stop", serde_json::to_string(&(hexkey(90), hex::encode([job; 32]))).unwrap(), &w);
+    send(&mut engine, 60 + 90, &notice(8, 90)).unwrap();
+    assert!(stop(&mut engine, 60 + 91, 8).is_err());
+    assert!(stop(&mut engine, 4, 8).is_err());
+    stop(&mut engine, 60 + 90, 8).unwrap();
+    let took: serde_json::Value = serde_json::from_str(&ask(&mut engine, &signer, &key(90), "job-take", "\"public\"".into(), None, &w.fleet).unwrap()).unwrap();
+    assert_eq!(took["private"].as_array().unwrap().len(), 0);
+    assert_eq!(took["stop"], serde_json::json!([hex::encode([8u8; 32])]));
     // bounded: sixteen waiting at most
     for j in 10..26u8 {
         send(&mut engine, 60 + 90, &notice(j, 90)).unwrap();

@@ -132,6 +132,44 @@ impl Ranker for Nearest {
 /// How long a caller keeps asking a busy box before giving up on this route.
 const BUSY_RETRY: Duration = Duration::from_secs(60);
 
+// What a refusal's two times say of this computer's clock: off by so much
+// when no request signed about then was accepted
+#[derive(Default)]
+struct Clock {
+    accepted: u64,
+    off: Option<i64>,
+}
+
+static CLOCK: Mutex<Clock> = Mutex::new(Clock { accepted: 0, off: None });
+
+/// Seconds the right time is ahead of this computer's, while boxes and the
+/// relay refuse what it signs for that
+pub fn clock_off() -> Option<i64> {
+    CLOCK.lock().unwrap_or_else(|e| e.into_inner()).off()
+}
+
+impl Clock {
+    // `why`: "stale request: signed S, the box's (or relay's) clock T"
+    fn refused(&mut self, why: &str) {
+        let Some(rest) = why.strip_prefix("stale request: signed ") else { return };
+        let number = |s: &str| s.trim().parse::<u64>().ok();
+        let Some((signed, theirs)) = rest.split_once(", ") else { return };
+        let (Some(signed), Some(theirs)) = (number(signed), theirs.rsplit(' ').next().and_then(number)) else { return };
+        if signed.abs_diff(theirs) > crate::server::SKEW && signed.abs_diff(self.accepted) > crate::server::SKEW {
+            self.off = Some(theirs as i64 - signed as i64);
+        }
+    }
+
+    fn accepted(&mut self, signed: u64) {
+        self.accepted = signed;
+        self.off = None;
+    }
+
+    fn off(&self) -> Option<i64> {
+        self.off
+    }
+}
+
 pub struct RemoteStore {
     pub key: Key,
     signer: Arc<dyn KeySigner>,
@@ -151,6 +189,7 @@ pub struct RemoteStore {
     // nobody), and how urgent its requests are (relay_budget.rs)
     budget: Option<Arc<RelayBudget>>,
     urgency: Urgency,
+    clock: &'static Mutex<Clock>,
     // when the routes before a preferred relay were last tried again
     probed: AtomicU64,
     // when the last of the routes but the relay failed to answer
@@ -158,6 +197,8 @@ pub struct RemoteStore {
     // how long this box is left alone through the relay after the relay
     // refused or failed for it alone (its mailbox spent, not connected)
     box_backoff: crate::backoff::Backoff,
+    // when its holds were last cleared on a guess (ask_again_hourly)
+    guessed: AtomicU64,
 }
 
 // a relay preferred since the last answer: the routes before it are tried
@@ -199,9 +240,11 @@ impl RemoteStore {
             link: None,
             budget: None,
             urgency: crate::relay_budget::default_urgency(),
+            clock: &CLOCK,
             probed: AtomicU64::new(0),
             unreached: AtomicU64::new(0),
             box_backoff: crate::backoff::Backoff::new(),
+            guessed: AtomicU64::new(0),
         }
     }
 
@@ -304,10 +347,10 @@ impl RemoteStore {
     fn turn(&self, at: usize) -> io::Result<()> {
         let Some(route @ Route::Relay(_)) = self.routes.get(at) else { return Ok(()) };
         let Some(b) = self.budget_for(&route.url(&self.key)) else { return Ok(()) };
-        if let Some(wait) = self.box_backoff.waiting(now()) {
-            return Err(crate::relay_budget::refusal(wait));
-        }
-        while let Err(wait) = b.take(crate::relay_budget::effective(self.urgency), now()) {
+        // this box's own pause is waited out as the budget's minute is
+        while let Some(wait) = self.box_backoff.waiting(now())
+            .or_else(|| b.take(crate::relay_budget::effective(self.urgency), now()).err())
+        {
             if !crate::relay_budget::wait_out(wait) {
                 return Err(crate::relay_budget::refusal(wait));
             }
@@ -317,11 +360,17 @@ impl RemoteStore {
 
     // `req` at its turn on route `at`: the id it went under, when, the answer
     fn sign_and_send(&self, at: usize, req: &mut Request, time: Option<u64>) -> io::Result<([u8; 32], Instant, Vec<u8>)> {
-        self.turn(at)?;
-        let frame = req.seal(self.signer.as_ref(), time.map_or_else(now, |t| t.max(now()))).map_err(other)?;
-        let id = request_id(&frame).map_err(other)?;
-        let sent = Instant::now();
-        Ok((id, sent, self.send(at, &frame)?))
+        loop {
+            self.turn(at)?;
+            let frame = req.seal(self.signer.as_ref(), time.map_or_else(now, |t| t.max(now()))).map_err(other)?;
+            let id = request_id(&frame).map_err(other)?;
+            let sent = Instant::now();
+            match self.send(at, &frame) {
+                // refused by the Worker, not taken: its next turn, or none
+                Err(e) if matches!(self.routes[at], Route::Relay(_)) && commonty_storage::boxes::not_asked(&e) => {}
+                r => return Ok((id, sent, r?)),
+            }
+        }
     }
 
     // Through the Cloudflare relay, a frame whose turn it is; a refusal or
@@ -371,6 +420,7 @@ impl RemoteStore {
             .read_to_vec()
             .map_err(other)?;
         if status != 200 {
+            self.clock.lock().unwrap_or_else(|e| e.into_inner()).refused(&String::from_utf8_lossy(&body));
             return Err(io::Error::new(
                 io::ErrorKind::NotConnected,
                 format!(
@@ -460,6 +510,12 @@ impl RemoteStore {
                 Ok((id, went, bytes)) => match Answer::open(&bytes, &self.key, &id) {
                     Ok(a) => {
                         self.preferred.store(at, Ordering::Relaxed);
+                        let mut clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
+                        match a.status {
+                            Status::Stale => clock.refused(&String::from_utf8_lossy(&a.body)),
+                            _ => clock.accepted(req.time),
+                        }
+                        drop(clock);
                         // only small exchanges say how far the box is
                         if let (true, true, Some((place, l))) =
                             (small, a.body.len() < 64 * 1024, &self.latency)
@@ -554,6 +610,18 @@ fn answered(name: &str, ans: Answer) -> io::Error {
 }
 
 impl PieceStore for RemoteStore {
+    fn ask_again(&self) {
+        self.unreached.store(0, Ordering::Relaxed);
+        self.box_backoff.ok();
+    }
+
+    fn ask_again_hourly(&self) {
+        let (t, last) = (now(), self.guessed.load(Ordering::Relaxed));
+        if t.saturating_sub(last) >= 3600 && self.guessed.compare_exchange(last, t, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            self.ask_again();
+        }
+    }
+
     fn protection_receipt(&self,namespace:&str)->io::Result<Vec<u8>>{self.ok(Op::ProtectionReceipt,&format!("{namespace}recovery/policy"),0,0,vec![])}
     fn shared_challenge(&self, namespace: &str) -> io::Result<[u8;32]> {
         self.ok(Op::SharedChallenge, &format!("{namespace}recovery/challenge"), 0, 0, vec![])?.try_into().map_err(|_|hostile("invalid shared retention challenge"))
@@ -1022,5 +1090,76 @@ mod tests {
             }
             assert_eq!(dialed.load(Ordering::SeqCst), dials, "{urgency:?}");
         }
+    }
+
+    // the other routes are not left out for their five minutes once something
+    // says the box may be back
+    #[test]
+    fn a_box_to_be_asked_again_is_dialled_on_every_route() {
+        use crate::relay_budget::{Caps, RelayBudget};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let direct = Route::Direct(format!("http://{}", l.local_addr().unwrap()));
+        let dialed = Arc::new(AtomicUsize::new(0));
+        let count = dialed.clone();
+        std::thread::spawn(move || l.incoming().flatten().for_each(|_| { count.fetch_add(1, Ordering::SeqCst); }));
+        let signer: Arc<dyn KeySigner> = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
+        let spent = Arc::new(RelayBudget::new(Caps { minute: 0, day: 0 }));
+        let s = RemoteStore::new([0xaa; 32], signer, vec![direct, Route::Relay("http://127.0.0.1:1".into())])
+            .with_budget(spent).urgency(Urgency::Background);
+        assert!(s.free().is_err() && s.free().is_err());
+        assert_eq!(dialed.load(Ordering::SeqCst), 1);
+        s.ask_again_hourly();
+        assert!(s.free().is_err());
+        assert_eq!(dialed.load(Ordering::SeqCst), 2);
+        // and on a guess not again within the hour
+        for _ in 0..3 {
+            s.ask_again_hourly();
+            assert!(s.free().is_err());
+        }
+        assert_eq!(dialed.load(Ordering::SeqCst), 2);
+        s.ask_again();
+        assert!(s.free().is_err());
+        assert_eq!(dialed.load(Ordering::SeqCst), 3);
+    }
+
+    // A computer whose clock is wrong is refused everywhere; one box with a
+    // wrong clock of its own is not, and is nothing to say of the computer
+    #[test]
+    fn a_wrong_clock_is_told_from_a_refusals_two_times() {
+        let mut c = Clock::default();
+        let words = |signed: u64, clock: u64, whose: &str| format!("stale request: signed {signed}, the {whose}'s clock {clock}");
+        assert_eq!(c.off(), None);
+        c.refused("stale request: repeated");
+        c.refused(&words(1000, 1010, "box"));
+        assert_eq!(c.off(), None, "within what a box allows");
+        c.refused(&words(1000, 4600, "relay"));
+        assert_eq!(c.off(), Some(3600));
+        c.accepted(4605);
+        assert_eq!(c.off(), None, "set right");
+        c.refused(&words(4610, 1010, "box"));
+        assert_eq!(c.off(), None, "another took what was signed just now: that box's clock");
+        c.refused(&words(9000, 1800, "box"));
+        assert_eq!(c.off(), Some(-7200));
+    }
+
+    // the relay's words reach the clock through a call
+    #[test]
+    fn a_stale_refusal_from_the_relay_is_noted() {
+        use std::io::{Read, Write};
+        let r = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay = Route::Relay(format!("http://{}", r.local_addr().unwrap()));
+        std::thread::spawn(move || {
+            for mut s in r.incoming().flatten() {
+                let _ = s.read(&mut [0; 65536]);
+                let body = format!("stale request: signed {}, the relay's clock {}", now(), now() + 3600);
+                let _ = write!(s, "HTTP/1.1 403 Forbidden\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let signer: Arc<dyn KeySigner> = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
+        let clock: &'static Mutex<Clock> = Box::leak(Box::default());
+        let mut s = RemoteStore::new([0xaa; 32], signer, vec![relay]);
+        s.clock = clock;
+        assert!(s.free().is_err());
+        assert!(clock.lock().unwrap().off().is_some_and(|off| off.abs_diff(3600) <= 1));
     }
 }

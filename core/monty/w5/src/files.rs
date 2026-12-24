@@ -3,8 +3,8 @@
 //! file's viewer. Trash, restore and sharing are not in the app yet
 //! (files-drive.md is in flux): no place or action is published for them
 //! until they are.
-use crate::phrasings::{p, Phrasing};
-use crate::{action, control, item, place};
+use commonty_monty_api::phrasings::{p, Phrasing};
+use commonty_monty_api::rows::{action, control, item, place};
 use commonty_monty_api::manifest::{Effect, Manifest, Param, ParamType, Routine, Step, WaitEvent};
 use commonty_monty_api::state::{AppState, FieldSpec, ItemRef, Origin, Share, StateSchema};
 use commonty_monty_api::{IndexItem, IndexProvider, IndexSpec, MontyApp};

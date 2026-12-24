@@ -41,7 +41,9 @@ with subtest("what happens without the mend: the pool stays suspended with its d
         "systemctl daemon-reload",
     )
     # nor a run that began before
-    box.wait_until_succeeds("! systemctl is-active commonty-disk-back.service | grep -qx activating")
+    # (not a pipe into grep: the test's shell has pipefail, and is-active fails for
+    # "activating", so that would pass at once)
+    box.wait_until_succeeds('test "$(systemctl is-active commonty-disk-back.service)" != activating')
     unplug(0)
     poke()
     plug(1)
@@ -80,6 +82,8 @@ with subtest("a disk that is there and does not answer is reported, and holds no
     )[1])
     assert status == 0, f"the service did not finish: {status}"
     box.succeed("grep -q 'a restart of the box brings it back' /var/lib/commonty/disk-back/data0.note")
+    # whether zed happens to be stuck or not, it cannot hold the shutdown long
+    assert box.succeed("systemctl show -p TimeoutStopUSec --value zfs-zed.service").strip() == "5s"
     started = time.monotonic()
     box.shutdown()
     took = time.monotonic() - started

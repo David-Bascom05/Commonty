@@ -604,6 +604,18 @@ impl Client {
     // place with neither is down for protection; the region is the Worker's
     // signed word, unknown if it has none
     pub(super) fn protection_places(&self) -> Result<Vec<Place>, Error> {
+        Ok(self.protection_homes()?.into_iter().map(|mut p| {
+            let space=self.stores.get(&p.id).and_then(|s|s.space().ok());
+            p.free=space.map_or(0,|s|s.0);
+            p.up&=space.is_some();
+            p
+        }).collect())
+    }
+
+    /// The same without asking any box for its room (`up`: its home is
+    /// known): from memory and this device's files, so it can run while the
+    /// client is held
+    pub(super) fn protection_homes(&self) -> Result<Vec<Place>, Error> {
         let mut pins = self.home_pins()?;
         if self.worker_key.is_some() {
             let located = self.located();
@@ -620,8 +632,7 @@ impl Client {
         let all = self.cat.boxes.iter().map(|b|(b.place,b.place))
             .chain(self.disk_places.iter().copied());
         Ok(all.map(|(id,base)| {
-            let space=self.stores.get(&id).and_then(|s|s.space().ok());
-            let mut p=Place{id,box_id:base,region:0,home:0,free:space.map_or(0,|s|s.0),up:space.is_some()};
+            let mut p=Place{id,box_id:base,region:0,home:0,free:0,up:true};
             match pins.homes.get(&base) {
                 Some((region, home)) if !region.is_empty() && !home.is_empty() && home != locate::UNKNOWN => {
                     p.region = hash64(region);
@@ -898,7 +909,7 @@ impl Client {
         for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
             let refs = snapshot.catalog.manifests.get(&v.content).ok_or(Error::Corrupt("recovery manifest missing"))?;
             if refs.iter().try_fold(0u64, |n, r| n.checked_add(r.len)) != Some(v.size) { return Err(Error::Corrupt("recovery manifest length")); }
-            for r in refs {
+            for r in refs.iter() {
                 let loc = snapshot.catalog.chunks.get(&r.id).ok_or(Error::Corrupt("recovery chunk missing"))?;
                 needed.insert(loc.bundle);
             }
@@ -968,10 +979,10 @@ impl Client {
             p.up &= self.stores.get(&p.id).is_some_and(|s| s.retention_capability().unwrap_or(false));
         }
         // where an earlier part of this move already put them
-        for (id, rec) in &mut snapshot.catalog.bundles {
+        for (id, rec) in snapshot.catalog.bundles.clone().iter() {
             let Some(now) = self.cat.bundles.get(id).and_then(|b| b.stripe.as_ref()) else { continue };
             if rec.stripe.as_ref().is_some_and(|old| old.fingerprints == now.fingerprints && old.rev < now.rev) {
-                rec.stripe = Some(now.clone());
+                snapshot.catalog.bundles.insert(*id, BundleRec { stripe: Some(now.clone()), ..rec.clone() });
             }
         }
         let checked = self.check_recovery(snapshot, &eligible, true,true)?;
@@ -1098,7 +1109,7 @@ impl Client {
         let mut restored_bundle=None;
         for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
             let mut hash=blake3::Hasher::new();hash.update(&v.content);hash.update(&v.size.to_le_bytes());hash.update(&snapshot.ring.encode());
-            if let Some(refs)=snapshot.catalog.manifests.get(&v.content) {for r in refs {
+            if let Some(refs)=snapshot.catalog.manifests.get(&v.content) {for r in refs.iter() {
                 hash.update(&r.id);hash.update(&r.len.to_le_bytes());
                 if let Some(loc)=snapshot.catalog.chunks.get(&r.id){hash.update(format!("{loc:?}").as_bytes());}
             }}
@@ -1299,6 +1310,7 @@ impl Client {
     }
     pub fn commit_recovery(&mut self) -> Result<ProtectionStatus, Error> {
         if !crate::protection::ON || self.account.links.is_empty(){return Ok(self.protection_status());}
+        self.first_tries_gone();
         // the account says so before anything is hashed or staged, so this
         // commit carries the marked account and the next rereads nothing
         self.mark_when_protecting()?;
@@ -1498,7 +1510,7 @@ impl Client {
                 let Some(version)=snapshot.catalog.index.versions.iter().find(|v|v.id==*id)else{continue};
                 let refs=snapshot.catalog.manifests.get(&version.content).ok_or(Error::Corrupt("sample manifest"))?;
                 let mut identity=blake3::Hasher::new();identity.update(&version.content);identity.update(&version.size.to_le_bytes());
-                for r in refs {identity.update(&r.id);identity.update(&r.len.to_le_bytes());}
+                for r in refs.iter() {identity.update(&r.id);identity.update(&r.len.to_le_bytes());}
                 let fingerprint=identity.finalize().to_hex().to_string();
                 if cursor.fingerprint!=fingerprint {cursor.chunk=0;cursor.fingerprint=fingerprint;cached=None;}
                 if cursor.chunk>refs.len(){cursor.chunk=0;}

@@ -16,6 +16,12 @@ on:
         description: the commit the change is measured against (the merge queue's runs)
         required: false
         default: ""
+      # not part of a release's full run: it fails until every guarantee is mapped
+      readiness:
+        description: fail while a storage guarantee is still incomplete
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -84,9 +90,10 @@ jobs:
       # Feedback can be reviewed while final implementation checks are pending.
       # A manually requested readiness check must expose that incompleteness
       # as failure, not turn a green feedback run into a protection claim.
-      # The merge queue's dispatches (with a base) are not that request.
+      # The merge queue's runs and the release gate's full run are not that
+      # request: the step above lists the gaps in every run.
       - name: Require complete coverage for requested readiness validation
-        if: github.event_name == 'workflow_dispatch' && inputs.base == ''
+        if: github.event_name == 'workflow_dispatch' && inputs.base == '' && inputs.readiness
         run: python3 .github/storage/coverage.py --require-complete
 
   # skipped in a queue run that does not touch storage; a dispatch by hand
@@ -151,8 +158,8 @@ jobs:
       - name: Records tests and budgets
         timeout-minutes: 30
         run: cargo test --release --locked -p commonty-records -p commonty-records-store -p commonty-records-sim
-      # Git is the storage's caller that counts on what a box keeps and drops:
-      # its test drives stock git over this storage, in both builds
+      # Git is a caller of the storage that counts on what a box keeps and drops:
+      # its tests drive it, stock git included, in both builds
       - name: Git over this storage
         env:
           FEATURES: ${{ matrix.protection && '--features commonty-storage/home-loss-protection' || '' }}
@@ -161,7 +168,7 @@ jobs:
           # shellcheck disable=SC2086
           cargo build --locked -p commonty-git --bins $FEATURES
           # shellcheck disable=SC2086
-          cargo test --locked -p commonty-git-testing --test e2e $FEATURES
+          cargo test --locked -p commonty-git -p commonty-git-testing $FEATURES
       # 1,000,000 accounted entries, and the protection's 1,000,000 pins where
       # it is on, peak heap and time bounded
       - name: Storage scale tests

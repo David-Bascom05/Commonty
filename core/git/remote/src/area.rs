@@ -316,8 +316,11 @@ impl Public {
     }
 
     pub fn of(c: &dyn Storage, repo: &str) -> Public {
+        // a box still holding a deleted repository of this name is left out
+        let removing = crate::repo::not_removed(c, repo);
         let (stores, names): (Vec<_>, Vec<_>) = c.boxes()
             .iter()
+            .filter(|b| !removing.contains(&b.place))
             .filter_map(|b| c.store(b.place).cloned().map(|s| (s, b.name.clone())))
             .unzip();
         let mut p = Public::new(stores, repo);

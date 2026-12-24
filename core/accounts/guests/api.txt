@@ -59,8 +59,36 @@ crate: pub fn things_of(s: &Guests, guest: &Key) -> Vec<String>
 crate: pub fn tidy(s: &mut Guests, f: &dyn Facts, now: u64)
 crate: pub fn valid_name(n: &str) -> bool
 crate: pub fn valid_thing(t: &str) -> bool
+crate: pub mod access
 crate: pub trait Facts
 crate: pub trait Facts :: fn is_guest(&self, k: &Key) -> bool
 crate: pub trait Facts :: fn is_member(&self, k: &Key) -> bool
 crate: pub trait Facts :: fn manages(&self, k: &Key, thing: &str) -> bool
 crate: pub type Key = [u8; 32]
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AccountKind
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AccountKind :: Guest
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AccountKind :: Organisation
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AccountKind :: Person
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: ChipIn
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Console
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Delete
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Invite
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Join
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: KickBan
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Logs
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Mods
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Secrets
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: SeeChipIns
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Settings
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: StartStop
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Wake
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Action :: Worlds
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place :: Guest
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place :: Manager
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place :: Nobody
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place :: Owner
+crate::access: #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)] pub enum Place :: Player
+crate::access: pub fn may(place: Place, action: Action) -> bool
+crate::access: pub fn place(kind: AccountKind, is_owner: bool, manages: bool, invited: bool) -> Place

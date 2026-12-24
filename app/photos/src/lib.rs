@@ -6,6 +6,8 @@
 mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_album;
+#[cfg(all(test, unix))]
+mod e2e_used;
 pub mod map;
 pub mod photos;
 pub mod photos_agent;
