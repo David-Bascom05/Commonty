@@ -35,7 +35,7 @@ impl Client {
             Base::Head => self.head_of(path).map(|v| v.id),
             // only a version of this very path: a base from elsewhere would
             // end another file's head
-            Base::On(Some(b)) => self.cat.index.versions[self.path_range(path)]
+            Base::On(Some(b)) => self.cat.index.versions.of_path(path.as_bytes())
                 .iter()
                 .any(|v| v.id == b)
                 .then_some(b),
@@ -52,7 +52,7 @@ impl Client {
         if matches!(base, Base::Head) {
             return None;
         }
-        let all = &self.cat.index.versions[self.path_range(path)];
+        let all = self.cat.index.versions.of_path(path.as_bytes());
         let gone = &self.cat.index.forgotten;
         let mut like = all
             .iter()

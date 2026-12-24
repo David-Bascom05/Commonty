@@ -51,6 +51,17 @@ fn photos_answer_only_unlocked_and_hidden_ones_ask_again() {
     let token = ask(serde_json::json!({ "do": "session" })).unwrap()["token"].as_str().unwrap().to_string();
     let pic = |size: &str, i: &str| laptop.photo_bytes(&format!("/{token}/{size}/{i}"));
     assert_eq!(ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"], 2);
+    // Files, or anything else that is not Photos, changes one of its files:
+    // Photos shows it without being asked to read again
+    let third = laptop.photos_add(vec![("third.jpg".into(), jpeg(120), 1_700_000_200)]).unwrap()[0]["id"].as_str().unwrap().to_string();
+    let count = || ask(serde_json::json!({ "do": "summary" })).unwrap()[0]["count"].clone();
+    assert_eq!(count(), 3);
+    laptop.with_client_mut(|c| c.delete(&format!("photos/e/{third}")).map_err(|e| e.to_string())).unwrap();
+    let t = std::time::Instant::now();
+    while count() != 2 {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "Photos was not told");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let (bytes, kind, keep) = pic("g", &id).unwrap();
     assert!(bytes.starts_with(&[0xff, 0xd8]) && kind == "image/jpeg" && keep);
     // fitted to the viewer: asked ahead, then opened at that size

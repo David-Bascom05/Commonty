@@ -332,7 +332,7 @@ impl MailExt for Device {
         let me = self.bound().map(|b| b.username).unwrap_or_default();
         let domain = self.cfg.domain.clone();
         let last = last_list(self, &account);
-        self.with_client_mut(|c| {
+        self.by("mail").with_client_mut(|c| {
             // a list not readable yet is left alone: what comes in meanwhile
             // is held on this device and its box copy kept
             let written = lists::settle(c).and_then(|()| {

@@ -898,7 +898,7 @@ impl Client {
         for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
             let refs = snapshot.catalog.manifests.get(&v.content).ok_or(Error::Corrupt("recovery manifest missing"))?;
             if refs.iter().try_fold(0u64, |n, r| n.checked_add(r.len)) != Some(v.size) { return Err(Error::Corrupt("recovery manifest length")); }
-            for r in refs {
+            for r in refs.iter() {
                 let loc = snapshot.catalog.chunks.get(&r.id).ok_or(Error::Corrupt("recovery chunk missing"))?;
                 needed.insert(loc.bundle);
             }
@@ -968,10 +968,10 @@ impl Client {
             p.up &= self.stores.get(&p.id).is_some_and(|s| s.retention_capability().unwrap_or(false));
         }
         // where an earlier part of this move already put them
-        for (id, rec) in &mut snapshot.catalog.bundles {
+        for (id, rec) in snapshot.catalog.bundles.clone().iter() {
             let Some(now) = self.cat.bundles.get(id).and_then(|b| b.stripe.as_ref()) else { continue };
             if rec.stripe.as_ref().is_some_and(|old| old.fingerprints == now.fingerprints && old.rev < now.rev) {
-                rec.stripe = Some(now.clone());
+                snapshot.catalog.bundles.insert(*id, BundleRec { stripe: Some(now.clone()), ..rec.clone() });
             }
         }
         let checked = self.check_recovery(snapshot, &eligible, true,true)?;
@@ -1098,7 +1098,7 @@ impl Client {
         let mut restored_bundle=None;
         for v in snapshot.catalog.index.versions.iter().filter(|v| !v.deleted) {
             let mut hash=blake3::Hasher::new();hash.update(&v.content);hash.update(&v.size.to_le_bytes());hash.update(&snapshot.ring.encode());
-            if let Some(refs)=snapshot.catalog.manifests.get(&v.content) {for r in refs {
+            if let Some(refs)=snapshot.catalog.manifests.get(&v.content) {for r in refs.iter() {
                 hash.update(&r.id);hash.update(&r.len.to_le_bytes());
                 if let Some(loc)=snapshot.catalog.chunks.get(&r.id){hash.update(format!("{loc:?}").as_bytes());}
             }}
@@ -1498,7 +1498,7 @@ impl Client {
                 let Some(version)=snapshot.catalog.index.versions.iter().find(|v|v.id==*id)else{continue};
                 let refs=snapshot.catalog.manifests.get(&version.content).ok_or(Error::Corrupt("sample manifest"))?;
                 let mut identity=blake3::Hasher::new();identity.update(&version.content);identity.update(&version.size.to_le_bytes());
-                for r in refs {identity.update(&r.id);identity.update(&r.len.to_le_bytes());}
+                for r in refs.iter() {identity.update(&r.id);identity.update(&r.len.to_le_bytes());}
                 let fingerprint=identity.finalize().to_hex().to_string();
                 if cursor.fingerprint!=fingerprint {cursor.chunk=0;cursor.fingerprint=fingerprint;cached=None;}
                 if cursor.chunk>refs.len(){cursor.chunk=0;}

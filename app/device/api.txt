@@ -199,12 +199,18 @@ crate::crash::native: pub fn install(_: &std::path::Path, _: Vec<u8>)
 crate::crash::native: pub fn install(dir: &Path, head: Vec<u8>)
 crate::crash::native: pub fn module() -> Option<(usize, usize)>
 crate::device: #[derive(Clone)] pub struct Device(Arc<Parts>)
+crate::device: impl By<'_>
+crate::device: impl By<'_> :: pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::device: impl By<'_> :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
+crate::device: impl By<'_> :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
+crate::device: impl By<'_> :: pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device
 crate::device: impl Device :: #[cfg(any(test, feature = "testing"))] pub fn unlock(&self, pin: Option<&str>) -> Result<(), String>
 crate::device: impl Device :: #[cfg(not(target_os = "android"))] pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String>
 crate::device: impl Device :: #[cfg(target_os = "android")] pub fn is_unlocked(&self) -> bool
 crate::device: impl Device :: pub fn activity(&self)
 crate::device: impl Device :: pub fn after_unlock(&self)
+crate::device: impl Device :: pub fn by(&self, app: &'static str) -> By<'_>
 crate::device: impl Device :: pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String>
 crate::device: impl Device :: pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String>
 crate::device: impl Device :: pub fn check_online(&self) -> Option<bool>
@@ -259,6 +265,7 @@ crate::device: pub const STORAGE: &str
 crate::device: pub fn leftover_keys(storage: &Path) -> Vec<String>
 crate::device: pub fn move_storage(dir: &Path)
 crate::device: pub fn now() -> u64
+crate::device: pub struct By<'a>
 crate::device: pub struct Inner
 crate::device: pub struct Inner :: pub client: Option<Client>
 crate::device: pub struct Inner :: pub lock: Lock

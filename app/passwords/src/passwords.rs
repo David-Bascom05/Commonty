@@ -244,7 +244,7 @@ impl Store for DeviceStore {
             todo.push((path(name)?, bytes.as_deref()));
         }
         self.with(|d| {
-            d.with_client_lent(|c| {
+            d.by("passwords").with_client_lent(|c| {
                 for (path, bytes) in &todo {
                     match bytes {
                         Some(b) => {

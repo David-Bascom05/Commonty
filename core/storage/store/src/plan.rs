@@ -208,13 +208,8 @@ impl Client {
         let ctx = self.plan_ctx();
         let mut stripes = HashMap::new();
         let mut out = Plans::default();
-        let idx = &self.cat.index;
-        for e in listing(idx) {
-            if e.conflict {
-                continue;
-            }
-            let v = &idx.versions[e.at as usize];
-            if v.deleted || !prefixes.iter().any(|p| v.path.starts_with(p.as_bytes())) {
+        for (v, conflict) in self.cat.index.listing(&BTreeSet::new()) {
+            if conflict || v.deleted || !prefixes.iter().any(|p| v.path.starts_with(p.as_bytes())) {
                 continue;
             }
             if let Ok(p) = self.file_plan(v, &ctx, &mut stripes) {

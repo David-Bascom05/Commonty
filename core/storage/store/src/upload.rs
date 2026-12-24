@@ -356,9 +356,9 @@ impl Client {
         let _ = p.sending.set(Sending::begin(p.rec.id));
         // one note a piece, an earlier attempt's of the same place with it:
         // `finish_upload` looks for them
-        self.cat.strays_mut().retain(|x| !p.wrote(x));
+        self.cat.strays.retain(|x| !p.wrote(x));
         for (i, &place) in p.chosen.iter().enumerate() {
-            self.cat.strays_mut().push(Stray { bundle: p.rec.id, k: p.k as u32, m: p.m as u32, piece: i as u32, place });
+            self.cat.strays.push(Stray { bundle: p.rec.id, k: p.k as u32, m: p.m as u32, piece: i as u32, place });
         }
         self.save()?;
         Ok(true)
@@ -382,7 +382,7 @@ impl Client {
         if p.keep.is_some() {
             self.commit_again()?;
         }
-        self.cat.strays_mut().retain(|x| !p.wrote(x));
+        self.cat.strays.retain(|x| !p.wrote(x));
         if let Some(mut kept) = kept {
             kept.0 = None;
         }
@@ -394,12 +394,12 @@ impl Client {
                 rec.stripe = Some(p.st);
                 rec.state = BundleState::Stored;
                 for (cid, loc) in chunks {
-                    self.cat.put_chunk(cid, loc);
+                    self.cat.chunks.insert(cid, loc);
                 }
-                self.cat.put_bundle(rec);
+                self.cat.bundles.insert(id, rec);
             }
             None => {
-                if let Some(r) = self.cat.bundle_mut(&id) {
+                if let Some(r) = self.cat.bundles.get_mut(&id) {
                     r.stripe = Some(p.st);
                     r.state = BundleState::Stored;
                 }

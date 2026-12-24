@@ -588,7 +588,7 @@ fn a_move_that_ends_early_is_committed_by_the_next_flush() {
     a.put("film", &body).unwrap();
     a.seal_open().unwrap();
     let (gen, naming) = (a.ring().current().1.data, *a.ring().naming());
-    for (b, rec) in a.cat.bundles.clone() {
+    for (&b, rec) in &a.cat.bundles.clone() {
         let file = dir.path().join("laptop/cache").join(hex(&b));
         let (old, mut new) = (std::fs::read(&file).unwrap(), Vec::new());
         for (n, r) in rec.chunks.iter().enumerate() {

@@ -1677,16 +1677,17 @@ impl Device {
     /// has it (a sync hands it back between its steps), then BUSY. Reads
     /// after it see it (reads.rs: a new copy)
     pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        self.client_change(Some(crate::reads::WRITE_WAIT), f)
+        self.client_change(Some(crate::reads::WRITE_WAIT), None, f)
     }
 
     /// The same for the device's own background work (the uploader, an
     /// import), which waits as long as a sync takes
     pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
-        self.client_change(None, f)
+        self.client_change(None, None, f)
     }
 
-    fn client_change<T>(&self, wait: Option<std::time::Duration>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+    // `by`: the app that changes something, if it said so
+    pub(crate) fn client_change<T>(&self, wait: Option<std::time::Duration>, by: Option<&'static str>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         let mut inner = self.client_inner(wait)?;
         let unlocked = inner.lock.is_unlocked();
         let epoch = inner.lock.epoch();
@@ -1704,7 +1705,7 @@ impl Device {
         }
         let changed = inner.client.as_mut().map(|c| std::mem::take(&mut c.changed_in)).unwrap_or_default();
         drop(inner);
-        self.changed_here(changed.iter());
+        self.changed_here(by, changed.iter());
         out
     }
 
