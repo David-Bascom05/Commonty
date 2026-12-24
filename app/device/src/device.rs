@@ -28,6 +28,19 @@ pub fn now() -> u64 {
 }
 
 
+// when this device last took in what the others wrote (`view_age`)
+const TAKEN_IN: &str = "taken-in-at";
+const VIEW_UNKNOWN: u64 = 24 * 60 * 60;
+
+// A device from before that was kept: when a box last answered, as its
+// catalog says. Another device may have said so, by its own clock, so no later
+// than this one last wrote its catalog
+fn last_seen(view: &Client) -> Option<u64> {
+    let seen = view.cat.seen.values().max().copied()?;
+    let wrote = view.catalog_written()?;
+    Some(seen.min(wrote))
+}
+
 /// The most a sync spends uploading before it lets the client go
 pub const FLUSH_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -37,8 +50,12 @@ pub struct Inner {
     pub lock: Lock,
     pub client: Option<Client>,
     settings: Settings,
-    // when the client last synced, and the network it was on then
+    // when the client last synced, and the network it was on then; 0 for a
+    // sync that is due
     pub synced: u64,
+    // the last sync that took in what the others wrote (`view_age`): when it
+    // began, by this device's clock; 0 when not read from the disk yet
+    pub(crate) heard: u64,
     // whether that one ended well
     network: Option<String>,
     // files attached to the message being written, as the person picked them
@@ -375,6 +392,7 @@ impl Device {
                 client: None,
                 settings,
                 synced: 0,
+                heard: 0,
                 network: None,
                 draft: Vec::new(),
                 seen: seen.clone(),
@@ -636,6 +654,7 @@ impl Device {
         client.flush_budget = Some(FLUSH_BUDGET);
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         inner.client = Some(client);
+        inner.heard = 0;
         // a sync is due at once, behind Home
         inner.synced = 0;
         let epoch = inner.lock.epoch();
@@ -1004,6 +1023,7 @@ impl Device {
         steps.done("boxes tried");
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
         self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
+        let asked = now();
         let took = self.client_away(wait, |client| {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
@@ -1016,7 +1036,14 @@ impl Device {
         let mut whole = false;
         match took {
             Ok(t) => match self.client_away(wait, |client| client.sync_finish(t)) {
-                Some(Ok(done)) => whole = done.whole,
+                Some(Ok(done)) => {
+                    whole = done.whole;
+                    if done.took_in() && !self.giving.left_calls() {
+                        self.took_in(asked);
+                    } else {
+                        eprintln!("sync: {} of {} boxes listed, {} catalogs not read", done.listed, done.boxes, done.unread);
+                    }
+                }
                 Some(Err(e)) => eprintln!("sync: {e}"),
                 None => {}
             },
@@ -1316,6 +1343,31 @@ impl Device {
             }
         }
         true
+    }
+
+    // Kept beside the catalog it is about, after that one was saved: never
+    // newer than what is on the disk
+    fn took_in(&self, asked: u64) {
+        let Ok(view) = self.read_copy() else { return };
+        self.inner().heard = asked;
+        if let Err(e) = commonty_storage::boxes::atomic_write(view.dir(), TAKEN_IN, asked.to_string().as_bytes(), None) {
+            eprintln!("sync: when it was is not kept: {e}");
+        }
+    }
+
+    /// Seconds since this device last took in what the others wrote, in this
+    /// sitting or before it, by its own clock and its own syncs; None when it
+    /// never did. A sync that is due changes nothing of it. When that is not
+    /// known (a clock set back), as long as a change may still be made on
+    pub fn view_age(&self) -> Option<u64> {
+        let kept = self.inner().heard;
+        let at = if kept > 0 { kept } else {
+            let view = self.read_copy().ok()?;
+            let at = std::fs::read_to_string(view.dir().join(TAKEN_IN)).ok().and_then(|t| t.trim().parse().ok()).or_else(|| last_seen(&view))?;
+            self.inner().heard = at;
+            at
+        };
+        Some(now().checked_sub(at).unwrap_or(VIEW_UNKNOWN))
     }
 
     /// The next look of the sync loop syncs
@@ -3485,6 +3537,63 @@ pub(crate) mod tests {
         change.join().unwrap().unwrap();
         assert_eq!(d.get_file("after.txt").unwrap(), b"y");
         next_step.join().unwrap();
+    }
+
+    // How old this device's view is: by its own syncs, from the moment one
+    // began to ask, and only by one that took in what the boxes gave
+    #[test]
+    fn the_views_age_is_of_this_devices_own_syncs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = crate::testing::alone(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        assert_eq!(d.view_age(), None, "it never synced");
+        drop(d);
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        assert!(d.view_age().unwrap() < 60);
+        let file = d.read_copy().unwrap().dir().join(TAKEN_IN);
+        let old = now() - 3 * 3600;
+        let set = |at: u64| {
+            fs::write(&file, at.to_string()).unwrap();
+            d.inner().heard = 0;
+        };
+        set(old);
+        // one that is due, and one a box gave no list in
+        d.sync_soon();
+        slow.refuse(Some("index/"));
+        assert!(!d.sync_whole().unwrap());
+        assert!(d.view_age().unwrap() >= 3 * 3600, "no box gave its list");
+        slow.refuse(None);
+        crate::testing::until_whole(&d);
+        assert!(d.view_age().unwrap() < 60);
+        assert!(fs::read_to_string(&file).unwrap().parse::<u64>().unwrap() > old);
+        // a clock set back: not known, and no reason to keep a change waiting
+        set(now() + 9999);
+        assert_eq!(d.view_age(), Some(VIEW_UNKNOWN));
+    }
+
+    // The first start of a version that keeps the time, on a device that
+    // synced with one that did not, before any sync of its own
+    #[test]
+    fn a_device_that_synced_before_the_time_was_kept_goes_by_its_catalog() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        let dir = d.read_copy().unwrap().dir().to_path_buf();
+        // another device's clock, a day ahead, came in with its catalog
+        d.with_client_mut(|c| {
+            let ahead = c.now() + 86_400;
+            c.cat.seen.insert(77, ahead);
+            c.put("a.txt", b"a").map(|_| ()).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        slow.hold();
+        drop(d);
+        fs::remove_file(dir.join(TAKEN_IN)).unwrap();
+        let d = crate::testing::again(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        assert!(d.view_age().unwrap() < 60);
+        assert!(!dir.join(TAKEN_IN).exists(), "said by a sync that took something in");
+        slow.release();
     }
 
     // A box that took the connection and says nothing: whatever call the

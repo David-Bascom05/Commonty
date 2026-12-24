@@ -170,6 +170,19 @@ pub struct SyncReport {
     // list, and every other device's catalog listed there was read or already
     // known
     pub whole: bool,
+    // boxes of the account, those that gave their list, and the account's
+    // devices whose catalog a list named and no box gave readable
+    pub boxes: usize,
+    pub listed: usize,
+    pub unread: usize,
+}
+
+impl SyncReport {
+    /// Whether this device now has what the others wrote, as far as the boxes
+    /// that answered tell: at least one did, and every catalog named was read
+    pub fn took_in(&self) -> bool {
+        self.listed > 0 && self.unread == 0
+    }
 }
 
 /// What a sync took in, still to save and tell (`sync_finish`): the lists
@@ -2778,6 +2791,13 @@ impl Client {
         }
         self.writes.note();
         Ok(())
+    }
+
+    /// When this device last wrote its catalog, by the disk
+    pub fn catalog_written(&self) -> Option<u64> {
+        ["catalog", "log"].iter()
+            .filter_map(|f| fs::metadata(self.dir.join(f)).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs()).max()
     }
 
     /// Where saves are noted (writes.rs): what the app's sender waits on
@@ -5614,6 +5634,9 @@ impl Client {
         // A box's list is not trusted: a name that is not a device's catalog
         // is passed over
         let mut theirs: HashMap<u64, Catalog> = HashMap::new();
+        // devices whose catalog a box named and did not give readable, and
+        // those known or read from one
+        let (mut missed, mut had) = (HashSet::new(), HashSet::new());
         // those of devices taken off the account: each box's own, since one
         // may hold more than another (last_word.rs)
         let (mut last, mut left) = (Vec::new(), Vec::new());
@@ -5646,17 +5669,21 @@ impl Client {
                 let mark = marks.get(dev).copied();
                 let known = id.and_then(|d| self.taken.get(&d));
                 if mark.is_some() && known.map(String::as_str) == mark {
+                    had.extend(id);
                     continue;
                 }
                 let Ok(sealed) = s.get(name) else {
+                    missed.extend(id);
                     whole = false;
                     continue;
                 };
                 let Some(c) = self.open_catalog(name, &sealed) else {
                     // a device's of the account: what it says is not known
+                    missed.extend(id);
                     whole &= id.is_none_or(|d| self.cat.retired.contains(&d) || !self.account.devices().iter().any(|m| m.id == d));
                     continue;
                 };
+                had.extend(id);
                 // moving a chunk or marking a bundle is a save of the catalog
                 // that numbers no version
                 let old = theirs.get(&c.device);
@@ -5727,6 +5754,10 @@ impl Client {
         // every box this device knows by now, those just learned included; one
         // taken off the account does not count
         report.whole = whole && self.cat.boxes.iter().all(|b| listed.contains_key(&b.place) || self.drained.contains_key(&b.place));
+        report.boxes = self.cat.boxes.iter().filter(|b| !self.drained.contains_key(&b.place)).count();
+        report.listed = listed.len();
+        // a name a box made up is no device's
+        report.unread = missed.difference(&had).filter(|d| !self.cat.retired.contains(d) && self.account.devices().iter().any(|m| m.id == **d)).count();
         let me = self.cat.device;
         let name = self.cat.device_name.clone();
         self.cat.devices.insert(me, name);

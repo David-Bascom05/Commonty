@@ -248,6 +248,7 @@ crate::device: impl Device :: pub fn unlock_now(&self, pin: Option<&str>, standi
 crate::device: impl Device :: pub fn unlocked_here(&self) -> Result<(), String>
 crate::device: impl Device :: pub fn unlocked_now(&self) -> Result<(), String>
 crate::device: impl Device :: pub fn view(&self, name: &str) -> Result<View, String>
+crate::device: impl Device :: pub fn view_age(&self) -> Option<u64>
 crate::device: impl Device :: pub fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T>
 crate::device: impl Device :: pub fn with_client_home<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String>
@@ -425,6 +426,7 @@ crate::net: #[derive(Default)] pub struct Net
 crate::net: #[derive(Default)] pub struct Net :: pub tell_first_ms: std::sync::atomic::AtomicU64
 crate::net: impl Giving
 crate::net: impl Giving :: pub fn gave_way(&self) -> bool
+crate::net: impl Giving :: pub fn left_calls(&self) -> bool
 crate::net: impl Giving :: pub fn wait_begins(&self)
 crate::net: impl Giving :: pub fn wait_ends(&self)
 crate::net: impl Giving :: pub fn within<T>(self: &Arc<Self>, f: impl FnOnce() -> T) -> T

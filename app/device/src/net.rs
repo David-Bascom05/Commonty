@@ -84,6 +84,10 @@ impl Giving {
         let most = if self.row.load(std::sync::atomic::Ordering::SeqCst) >= ROW { HURRIED } else { Duration::ZERO };
         since.is_some_and(|t| t.elapsed() >= most)
     }
+    /// Whether a call was left since `gave_way` was last asked
+    pub fn left_calls(&self) -> bool {
+        self.gave.load(std::sync::atomic::Ordering::SeqCst)
+    }
     /// Whether a call was left for someone since this was last asked: the
     /// pass is not whole, and is to go on. Asked once as each pass ends
     pub fn gave_way(&self) -> bool {

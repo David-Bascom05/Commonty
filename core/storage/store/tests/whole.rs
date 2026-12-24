@@ -63,3 +63,40 @@ fn a_device_s_catalog_that_does_not_open_makes_a_sync_not_whole() {
     assert!(a.sync().unwrap().whole);
     assert_eq!(a.get("beans.txt").unwrap(), b"beans");
 }
+
+/// What a sync says it took in: as far as the boxes that answered tell
+#[test]
+fn a_sync_tells_what_it_took_in() {
+    let tmp = TempDir::new().unwrap();
+    let (first, other) = (Arc::new(MemStore::new(1 << 30)), Arc::new(MemStore::new(1 << 30)));
+    let (mut a, mut p) = two(&tmp, &first);
+    attach(&mut p, 2, &other);
+    p.put("beans.txt", b"beans").unwrap();
+    p.sync().unwrap();
+    // one of two boxes: what it says was read
+    let r = a.sync().unwrap();
+    assert!(r.took_in());
+    assert_eq!((r.boxes, r.listed, r.unread), (2, 1, 0));
+    attach(&mut a, 2, &other);
+    // a catalog one box does not give readable, and the other does
+    let theirs = format!("index/{:016x}", p.cat.device);
+    p.put("peas.txt", b"peas").unwrap();
+    p.sync().unwrap();
+    first.put(&theirs, b"something else").unwrap();
+    first.put("index/00000000000000ff", b"made up").unwrap();
+    let r = a.sync().unwrap();
+    assert!(r.took_in());
+    assert_eq!(a.get("peas.txt").unwrap(), b"peas");
+    // and none does
+    p.put("corn.txt", b"corn").unwrap();
+    p.sync().unwrap();
+    first.put(&theirs, b"something else").unwrap();
+    other.put(&theirs, b"something else").unwrap();
+    let r = a.sync().unwrap();
+    assert!(!r.took_in());
+    assert_eq!((r.listed, r.unread), (2, 1));
+    // no box gives a list
+    first.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+    other.offline.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(!a.sync().unwrap().took_in());
+}

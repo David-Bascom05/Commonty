@@ -23,6 +23,8 @@ fn an_album_is_made_while_a_sync_waits_for_a_box() {
     assert!(shown(&d), "not on the screen at once");
     slow.release();
     sync.join().unwrap();
+    // it gave way, and another is due: nothing is refused for that
+    d.photos(&json!({ "do": "albumNew", "album": "1123456789abcdef0123456789abcdef", "name": "Autumn" })).unwrap();
     // the app stopped before any box heard of it
     drop(d);
     let d = again(tmp.path());
