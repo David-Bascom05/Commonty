@@ -31,6 +31,14 @@ fn own_network() {
     });
 }
 
+/// Run inside a box's network: its own 127.0.0.1:PORT handed to the host's.
+/// A box speaks to the users service over https, or to its own machine
+/// (accounts/client, safe_url): with the host's plain address it refuses
+/// every shared file, so the service is given to it on its own loopback
+const FORWARD: &str = "const net = require(\"net\"); const [port, host, ready] = process.argv.slice(1); \
+    net.createServer((a) => { const b = net.connect(+port, host); a.pipe(b).pipe(a); \
+    a.on(\"error\", () => b.destroy()); b.on(\"error\", () => a.destroy()); }).listen(+port, \"127.0.0.1\", () => require(\"fs\").writeFileSync(ready, \"\"));";
+
 /// The fleet's key at the users service: no one's
 const FLEET: [u8; 32] = [5; 32];
 const STORAGE_SEED: [u8; 32] = [94; 32];
@@ -88,7 +96,7 @@ pub struct World {
     pub boxes: Vec<Boxed>,
     pub first_invite: String,
     host: String,
-    users_for_boxes: String,
+    users_port: u16,
     _services: Vec<Kill>,
     _users: Arc<Mutex<Service>>,
     // last, so the boxes and services are gone before the network is:
@@ -188,7 +196,6 @@ impl World {
         // (the command takes plain HTTP nowhere else)
         let users = serve_at("0.0.0.0:0", service.clone()).expect("the users service listens").port();
         let users_url = format!("http://127.0.0.1:{users}");
-        let users_for_boxes = format!("http://{host}:{users}");
 
         // the mail service
         let notices = dir.join("notices");
@@ -246,7 +253,7 @@ impl World {
             boxes: Vec::new(),
             first_invite,
             host,
-            users_for_boxes,
+            users_port: users,
             _services: vec![mail, storage_node],
             _users: service,
             dir,
@@ -263,13 +270,13 @@ impl World {
         let dir = self.dir.clone();
         let storage_hex = self.storage_key.clone();
         let names_hex = self.names_key.clone();
-        let users_for_boxes = self.users_for_boxes.clone();
+        let users_port = self.users_port;
         let admin_public = self.admin_public.clone();
         let mail_url = self.mail_url.clone();
         let storage_url = format!("http://{host}:{}", 21000 + u16::from(n));
         let mut boxes = Vec::new();
         for (i, name) in BOX_NAMES.into_iter().enumerate() {
-            boxes.push(start_box(&dir, n, i, name, &storage_url, &storage_hex, &users_for_boxes, &names_hex, &admin_public, &mail_url));
+            boxes.push(start_box(&dir, n, i, name, &storage_url, &storage_hex, users_port, &names_hex, &admin_public, &mail_url));
         }
         let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(5))).build().into();
         until("all three boxes known to the storage service", Duration::from_secs(40), || {
@@ -408,7 +415,7 @@ fn storage_service(dir: &Path, n: u8, host: &str, storage: &SigningKey, names_he
 #[allow(clippy::too_many_arguments)]
 // Each box's disk is its own and empty: a box takes nothing past 90% full
 // (FILL_LIMIT_PERCENT), and the machine's own disk may be fuller than that
-fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, storage_key: &str, users: &str, names_key: &str, admin_public: &str, mail: &str) -> Boxed {
+fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, storage_key: &str, users_port: u16, names_key: &str, admin_public: &str, mail: &str) -> Boxed {
     let netns = format!("cw{n}{name}");
     let veth = format!("cw{n}{name}h");
     let ip = format!("10.77.{n}.{}", 11 + i);
@@ -417,6 +424,8 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
          ip link set {veth} master cwbr{n} up && ip -n {netns} addr add {ip}/24 dev eth0 && \
          ip -n {netns} link set eth0 up && ip -n {netns} link set lo up && ip -n {netns} route add default via 10.77.{n}.1"
     ));
+    let users = format!("http://127.0.0.1:{users_port}");
+    let node = std::env::var_os("NODE").map(PathBuf::from).unwrap_or_else(|| "node".into());
     let at = dir.join(format!("box-{name}"));
     fs::create_dir_all(at.join("data")).unwrap();
     // how the mail box finds the store, as os/services/storage writes it: the
@@ -477,6 +486,8 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
         "mount -t tmpfs tmpfs /run && mkdir -p /run/commonty-feed && \
          mount -t tmpfs -o size=2g tmpfs '{data}' && \
          mount -t tmpfs tmpfs /etc/commonty-storage && cp '{mapping}' /etc/commonty-storage/retention.json && \
+         {{ '{node}' -e '{FORWARD}' {users_port} 10.77.{n}.1 /run/users-ready & }} && \
+         while [ ! -e /run/users-ready ]; do sleep 0.05; done && \
          '{retention}' --config '{config}' prepare && \
          {{ '{retention}' --config '{config}' serve & }} && \
          while [ ! -S '{socket}' ]; do sleep 0.05; done && \
@@ -490,6 +501,7 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
         mapping = mapping.display(),
         data = at.join("data").display(),
         socket = at.join("retention.sock").display(),
+        node = node.display(),
     );
     File::create(&logs).unwrap();
     let process = run_box(&netns, &script, &logs);

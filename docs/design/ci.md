@@ -1830,8 +1830,9 @@ once. Those of one person's two devices are one household's and take turns;
 others have members of their own, most signed up before the boxes started.
 The boxes are started again once all three are on the fleet's list, as boxes
 that have been up: a box asks for the list as it comes up and then hourly,
-and refuses those it has not heard of. The story that takes a box away runs
-last.
+and refuses those it has not heard of. Each box is given the users service on
+its own loopback, forwarded to the host's: a box speaks to it over https or to
+itself alone. The story that takes a box away runs last.
 
 **Marks.** A story that fails today says what failing looks like (`red`,
 tests/stories.rs). A marked story that passes, or fails some other way, fails

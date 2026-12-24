@@ -307,8 +307,7 @@ const AT_ONCE: &[Story] = &[
     Story { name: "a sign-up with its first request refused still stores the account", red: None, run: refused_sign_up },
     // a box's mail program looks for new members every 5 minutes (LOG_EVERY)
     Story { name: "mail from outside reaches a new member", red: Some("the mail is in mia's inbox"), run: mail },
-    // no box accepts the shared manifest; why is not known
-    Story { name: "a shared file reaches a second account", red: Some("ben reads the shared file"), run: shared },
+    Story { name: "a shared file reaches a second account", red: None, run: shared },
     Story { name: "a save survives quitting right after it", red: None, run: quit },
     // this build leaves home-loss protection out (storage's protection.rs)
     Story { name: "saved files are safe against losing a home", red: Some("the app holds the files safe against losing a home"), run: home_safe },
