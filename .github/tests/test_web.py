@@ -13,6 +13,10 @@ class Web(unittest.TestCase):
         r = subprocess.run(["node", "--test", "tests/movies/player.test.mjs"], cwd=ROOT, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_markdown_from_anyone(self):
+        r = subprocess.run(["node", "--test", "tests/web/markdown.test.mjs"], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
