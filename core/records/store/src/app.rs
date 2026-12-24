@@ -27,7 +27,7 @@ use commonty_records::view::{self, Declared, Record, View};
 use commonty_records::{Cells, Kind, LogId, Op, RecordId, Seal};
 use commonty_storage::boxes::PieceStore;
 use std::collections::BTreeSet;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -492,6 +492,48 @@ mod copy {
 
     const FILE: &str = "view";
 
+    /// The image at the head of the file, behind its length. Opened for each
+    /// read, so that no file is held while another takes its place
+    struct FileImage {
+        path: PathBuf,
+        from: u64,
+        len: usize,
+    }
+
+    impl FileImage {
+        fn open(path: &Path) -> Option<FileImage> {
+            let mut head = Vec::new();
+            std::fs::File::open(path).ok()?.take(10).read_to_end(&mut head).ok()?;
+            let mut r = Reader(&head);
+            let len = usize::try_from(r.varint()?).ok()?;
+            let from = (head.len() - r.0.len()) as u64;
+            (std::fs::metadata(path).ok()?.len() >= from.checked_add(len as u64)?).then(|| FileImage { path: path.to_path_buf(), from, len })
+        }
+
+        /// What follows the image
+        fn after(&self) -> Option<Vec<u8>> {
+            let mut file = std::fs::File::open(&self.path).ok()?;
+            file.seek(SeekFrom::Start(self.from + self.len as u64)).ok()?;
+            let mut out = Vec::new();
+            file.read_to_end(&mut out).ok()?;
+            Some(out)
+        }
+    }
+
+    impl view::Image for FileImage {
+        fn size(&self) -> usize {
+            self.len
+        }
+        fn read(&self, at: usize, len: usize) -> Option<Vec<u8>> {
+            (at.checked_add(len)? <= self.len).then_some(())?;
+            let mut file = std::fs::File::open(&self.path).ok()?;
+            file.seek(SeekFrom::Start(self.from + at as u64)).ok()?;
+            let mut out = vec![0; len];
+            file.read_exact(&mut out).ok()?;
+            Some(out)
+        }
+    }
+
     /// What the copy must match: the journal and the access chain as they are,
     /// and the indexes the app declares
     fn stamp(dir: &Path, declared: &Declared) -> Option<Vec<u8>> {
@@ -535,9 +577,10 @@ mod copy {
 
     /// The copy kept in `dir`, if it says what the journal does
     pub(super) fn read(dir: &Path, keys: &Keys, declared: &Declared) -> Option<(LogId, View<Local>)> {
-        let file = commonty_storage::kept::read(&dir.join(FILE)).ok()??;
-        let mut r = Reader(&file);
-        let mut view = View::open(r.bytes()?.to_vec(), declared.clone(), Local(keys.clone()))?;
+        let image = FileImage::open(&dir.join(FILE))?;
+        let changes = image.after()?;
+        let mut r = Reader(&changes);
+        let mut view = View::open(image, declared.clone(), Local(keys.clone()))?;
         let text = |b: &[u8]| String::from_utf8(b.to_vec()).ok();
         let mut last = None;
         while !r.done() {
@@ -571,12 +614,20 @@ mod copy {
         let image = view::build(store.replica.cells(), declared, &Local(keys.clone()));
         let mut file = Writer::default();
         file.bytes(&image);
+        let mut kept = false;
         if let Some(stamp) = entry(keys, dir, declared, store.log(), &[]) {
             file.raw(&stamp);
             // a copy not kept only makes the next open slower
-            let _ = commonty_storage::boxes::atomic_write(dir, FILE, &file.0, None);
+            kept = commonty_storage::boxes::atomic_write(dir, FILE, &file.0, None).is_ok();
         }
-        View::open(image, declared.clone(), Local(keys.clone())).ok_or(Error::Keys)
+        drop(file);
+        // read from the file from here on, and from memory only if none was kept
+        let from_file = kept.then(|| FileImage::open(&dir.join(FILE))).flatten();
+        match from_file {
+            Some(from_file) => View::open(from_file, declared.clone(), Local(keys.clone())),
+            None => View::open(image, declared.clone(), Local(keys.clone())),
+        }
+        .ok_or(Error::Keys)
     }
 
     /// Keeps the changed records after the image, not synced: a lost entry

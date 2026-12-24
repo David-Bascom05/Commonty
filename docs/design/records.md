@@ -196,7 +196,8 @@ name and which are made again if lost. The next checkpoint is those pages with
 the changes put in, the same list another device builds from scratch. A page
 file lost or damaged is never read as less: the store refuses to open, or to
 confirm a write, and [`Db::recover`] takes the checkpoint from a box again. The
-read copy the app sees is still in memory.
+read copy the app sees is a file too, read a sealed page at a time, at most
+8 MB of them kept opened.
 
 1. A device writes a checkpoint.
 2. Each other open writer folds the same batches, compares, and puts its
@@ -267,8 +268,8 @@ Reads never ask a box. The device keeps its own sealed copy:
 - an append-only local log, sealed entry by entry, synced before a write is
   confirmed;
 - tables in pages of about 4,096 records, held in columns (ids, stamps, value
-  offsets, value bytes), each column of each page sealed by itself and mapped,
-  so a scan of one field unseals one column (read whole today, not mapped);
+  offsets, value bytes), each column of each page sealed by itself and read from
+  the file when looked at, so a scan of one field unseals one column;
 - declared indexes as sorted pages of `(value, id)`, comparing bytes;
 - one word index: words for spaced scripts, pairs of characters for Chinese,
   Japanese and Korean, so it needs no dictionary;

@@ -50,6 +50,8 @@ crate::app: pub struct Db
 crate::app: pub struct Edit<'a>
 crate::app: pub trait Single: Copy
 crate::app: pub trait Single: Copy :: fn spec(self) -> (&'static str, Kind)
+crate::app::copy: impl FileImage
+crate::app::copy: impl view::Image for FileImage
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub access: Access
 crate::chain: #[derive(Clone, Debug, Default)] pub struct Chain :: pub aside: std::collections::BTreeSet<LogId>
