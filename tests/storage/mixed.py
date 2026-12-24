@@ -81,6 +81,99 @@ def pieces(name):
     return set(out.split())
 
 
+# What each box's disk holds, listed there every second, whether its service is
+# on or not: what a box may let go of is not its own list's to say but the
+# stripe's (kept_whole)
+SEEN = "/run/pieces-seen"
+Listing = tuple[float, frozenset[str]]
+listings: dict[str, list[Listing]] = {n: [] for n in named}
+clock: dict[str, float] = {}
+
+
+def watch():
+    for n, m in named.items():
+        m.succeed(
+            f"echo 'while :; do echo $(date +%s.%N) $(cd /data/storage/o/{owner} && find pieces -type f) .; sleep 1; done > {SEEN} 2>/dev/null' > {SEEN}.sh",
+            f"systemd-run --unit=pieces-seen --setenv=PATH=$PATH bash {SEEN}.sh",
+        )
+        clock[n] = time.time() - float(m.succeed("date +%s.%N"))
+
+
+def look():
+    for n, m in named.items():
+        for line in m.succeed(f"tail -n +{len(listings[n]) + 1} {SEEN}").splitlines():
+            at, *names = line.split()
+            # the last line may be half written
+            if names[-1:] == ["."]:
+                listings[n].append((float(at) + clock[n], frozenset(names[:-1])))
+
+
+def pieces_of(name):
+    stripe = name.rsplit(".", 1)[0]
+    k, m = stripe.rsplit(".", 1)[1].split("-")
+    return [f"{stripe}.{i}" for i in range(int(k) + int(m))]
+
+
+# When each piece may have been on a disk of `ls`: from the last listing without
+# it to the next one without it
+def spans(ls: list[Listing], name: str) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    since: float | None = None
+    before = ls[0][0]
+    for t, held in ls:
+        if name in held:
+            since = before if since is None else since
+        else:
+            if since is not None:
+                out.append((since, t))
+                since = None
+            before = t
+    return out if since is None else [*out, (since, float("inf"))]
+
+
+# The pieces of stripes once whole that were on no disk for a time, each with
+# when. Boxes are not listed at one moment, and a piece that moves is put down
+# before it is let go: only between two listings of each box that both lack it
+# is it surely not there
+def gone(seen: dict[str, list[Listing]]) -> dict[str, float]:
+    end = min(ls[-1][0] for ls in seen.values())
+    names = {p for ls in seen.values() for _, held in ls for p in held}
+    at = {p: sorted(x for ls in seen.values() for x in spans(ls, p)) for p in names}
+    out: dict[str, float] = {}
+    for name in names:
+        if not all(p in at for p in pieces_of(name)):
+            continue
+        # sure of it since each of the stripe's pieces was listed
+        there = max(min(t for ls in seen.values() for t, held in ls if p in held) for p in pieces_of(name))
+        for a, b in at[name]:
+            if a > there:
+                break
+            there = max(there, b)
+        if there < end:
+            out[name] = there
+    return out
+
+
+# a box for each piece of each stripe
+def apart(held: dict[str, frozenset[str]]) -> bool:
+    def fits(names: list[str], used: frozenset[str]) -> bool:
+        return not names or any(fits(names[1:], used | {b}) for b, on in held.items() if names[0] in on and b not in used)
+
+    return all(fits(pieces_of(p), frozenset()) for on in held.values() for p in on)
+
+
+def now_apart():
+    look()
+    return apart({n: ls[-1][1] for n, ls in listings.items()})
+
+
+def kept_whole(when):
+    look()
+    lost = gone(listings)
+    assert not lost, (when, {p: time.strftime("%H:%M:%S", time.gmtime(t)) for p, t in lost.items()})
+    until(f"each piece on a box of its own {when}", now_apart)
+
+
 def leases():
     return json.loads(laptop.succeed(f"commonty-storage fleet status --worker {relay}"))["leases"]
 
@@ -176,6 +269,7 @@ def lost_in_turn(worker, kinds, which=None):
         did |= lose("b1", worker)
         until("quiet again", settled)
     assert did >= kinds, (worker, did)
+    kept_whole(f"under the {worker} Worker")
     all_read()
     minutes = (time.time() - at) / 60 + 1
     for n, b in boxes.items():
@@ -198,6 +292,7 @@ for name, m in named.items():
     m.succeed("systemctl start commonty-storage")
     m.wait_for_open_port(7480)
 cloud.wait_until_succeeds("test $(journalctl -u storage-worker | grep -c 'connected ') -ge 4", timeout=120)
+watch()
 
 
 # the four joined one after another, so the first read a list without the
@@ -235,12 +330,13 @@ with subtest("this Worker, deployed first: boxes of both releases repair"):
 
 for name in ("b2", "a1"):
     with subtest(f"{name} takes this release in place: nothing it held is lost"):
-        held = pieces(name)
+        kept_whole(f"before {name} is updated")
         out = named[name].execute("/etc/next/bin/switch-to-configuration test 2>&1")[1]
         named[name].succeed("systemctl start commonty-storage")
         named[name].wait_for_open_port(7480)
         assert "commonty-retention" in named[name].succeed("systemctl list-units --no-legend 'commonty-*'"), out
         older.discard(name)
-        assert held <= pieces(name), held - pieces(name)
         until("quiet after the update", settled)
+        # a copy that went from this box has its piece on another
+        kept_whole(f"after {name} is updated")
         lost_in_turn("new", {"new"} | ({"old"} if older else set()), which=["b1", name])

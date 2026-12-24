@@ -99,7 +99,7 @@ impl PagesExt for Device {
         self.unlocked_here()?;
         let s = self.this_sitting().ok_or("locked")?;
         while !s.memory(|d: &mut Docs| {
-            if d.0.is_none() { d.0 = self.with_client_away(|c| open_with(self.dir.join("pages"), c)); }
+            if d.0.is_none() { d.0 = self.with_client_away_soon(|c| open_with(self.dir.join("pages"), c)).ok().flatten(); }
             d.0.is_some()
         }).ok_or("locked")? {
             if begun.elapsed() > OPEN_WAIT { return Err("Pages is busy, try again".into()); }
@@ -115,13 +115,13 @@ impl PagesExt for Device {
                 let prefs = json!({ "resume": o.pages.prefs.resume, "shortcuts": o.pages.prefs.shortcuts }).to_string();
                 let is_prefs = action["do"] == "prefs";
                 let (pages, dir, seal) = (&mut o.pages, &o.dir, o.seal);
-                let saved = self.with_client_away(|c| {
+                let saved = self.with_client_away_soon(|c| {
                     let mut b = Boxes { client: c, dir, seal };
                     if is_prefs { b.put(PREFS, prefs.as_bytes())?; }
                     pages.flush_if_due(&mut b, now_ms(), false)?;
                     b.client.save().map_err(|e| e.to_string())
                 });
-                match saved {
+                match saved.ok().flatten() {
                     Some(Err(e)) => eprintln!("pages: kept here, saved at the next sync: {e}"),
                     None => eprintln!("pages: kept here, saved at the next sync"),
                     Some(Ok(())) => {}
