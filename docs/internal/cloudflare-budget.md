@@ -380,6 +380,11 @@ Photos library browsed from a phone on mobile data is thousands a day. Since
 2026-12-20 it is capped (Per path caps): a device away with no box relay to
 go through gets 100 frames a day and then waits for midnight.
 
+App 0.14 does not hold itself to that yet: the storage Worker's caps are off
+(`fleet/workers.json`, `RELAY_SCALE`), and the app's are 300 a minute and
+5,000 a day (`relay_budget.rs`, `DEVICE_FOR_NOW`), enough to stop a loop.
+Both go back before the fleet grows: the worst day above counts on them.
+
 ## The rules
 
 - No timers where an event will do. A box learns of mail on a hibernating
