@@ -67,4 +67,4 @@ testing = ["dep:tempfile", "dep:commonty-mail-box"]
 commonty-mail-box = { path = "../../core/mail/box" }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "macros", "test-util"] }
