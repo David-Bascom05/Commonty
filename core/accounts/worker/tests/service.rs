@@ -4269,6 +4269,8 @@ fn a_change_is_placed_no_further_back_than_allowed() {
     let back = far + 1;
     refused(w.post("/v1/access", at_place(back, recs[back - 1].at - 1, 1)), "Time");
     w.post("/v1/access", at_place(recs.len(), recs.last().unwrap().at, 1)).unwrap();
+}
+
 // Key lists and public buckets ordered (ordered.rs): a device of the account
 // orders each next one; whoever knows the list's id reads it with a nonce,
 // signed by the names key
