@@ -322,6 +322,10 @@ Three devices for 60 steps agree on 1,500 seeds for each of: refused calls,
 lost answers, crashes, wrong clocks and syncs midway. With boxes harmed they
 differ, because the mirror wipes a box and the real boxes are only off.
 
+10,000 walks of up to 200 steps with three devices take about 90 s on 4 cores,
+and the rate rises with the cores (3.8 times from 1 to 4). Run by hand:
+`cargo test --release -p commonty-storage-sim --test speed -- --ignored --nocapture`.
+
 ## Harmed boxes
 
 `src/boxes.rs` runs the real client against three directory boxes (two data

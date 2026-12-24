@@ -1,8 +1,10 @@
 //! What years of traffic cost is held in counts, which are the same on any
 //! machine; how fast they are simulated is printed and has no limit. Meant
 //! for a release build (the storage workflow runs it so).
-use commonty_sim::measure;
-use commonty_storage_sim::{Config, Storage, OPS_PER_YEAR};
+use commonty_sim::{measure, run_many};
+use commonty_storage_sim::{Config, Faults, Storage, OPS_PER_YEAR};
+use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 /// Per simulated year of a household, over these seeds. Above: the drive or
 /// the simulator does more work for the same traffic. Well below: something
@@ -47,4 +49,25 @@ fn a_year_of_traffic_costs_what_it_did() {
         }
     }
     assert!(moved.is_empty(), "the cost of a year moved: {}", moved.join("; "));
+}
+
+/// Three devices on the real client, by hand:
+/// `cargo test --release -p commonty-storage-sim --test speed -- --ignored --nocapture`.
+/// Prints the time and how the walks ended, each kind with its lowest seed.
+/// The drive's known faults are among them, so nothing is asserted: the gate
+/// holds these walks to the mirror
+#[test]
+#[ignore = "by hand: ten thousand walks on the real client"]
+fn ten_thousand_walks_on_the_real_client() {
+    let faults = Faults { boxes: false, ..Faults::ALL };
+    let model = Storage { cfg: Config { faults, ..Default::default() }, real: true, keep_all: true, together: true, ..Default::default() };
+    let ended: Mutex<BTreeMap<String, (u64, u64)>> = Mutex::default();
+    let began = std::time::Instant::now();
+    run_many(&model, 0..10_000, |seed, o| {
+        let mut ended = ended.lock().unwrap_or_else(|e| e.into_inner());
+        let e = ended.entry(format!("{:?}", o.kind())).or_insert((0, seed));
+        *e = (e.0 + 1, e.1.min(seed));
+    });
+    println!("10,000 walks of up to 200 steps in {:.0} s on {} threads", began.elapsed().as_secs_f64(), std::thread::available_parallelism().map_or(1, |n| n.get()));
+    println!("how they ended (walks, lowest seed): {:?}", ended.into_inner().unwrap_or_else(|e| e.into_inner()));
 }
