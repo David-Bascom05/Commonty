@@ -308,7 +308,7 @@ pub fn calls() -> Vec<(&'static str, Value)> {
         ("photos", &[
             "session", "open", "month", "ahead", "summary", "details", "places", "textLayer", "mapStatus", "mapCopyright", "add", "download",
             "openHidden", "closeHidden", "favourite", "hide", "trash", "restore", "caption", "edit", "trashDays", "emptyTrash", "albums",
-            "albumNew", "albumAdd", "albumRemove", "albumDelete", "album", "albumEdit", "albumOrder", "backupView", "backupRemove", "backupAdd", "backupNow", "importState",
+            "albumNew", "albumAdd", "albumRemove", "albumDelete", "album", "albumEdit", "albumOrder", "albumRestore", "backupView", "backupRemove", "backupAdd", "backupNow", "importState",
             "importClear", "importPick", "importStart", "sharedList", "sharedOpen", "sharedRefresh", "sharedSync", "sharedNew",
             "sharedAdd", "sharedRemove", "sharedMembers", "sharedInvite", "sharedUninvite",
         ]),

@@ -1149,6 +1149,21 @@ impl Photos {
         self.save()
     }
 
+    /// An album and its details as they are, to be put back after a delete.
+    pub fn album_kept(&self, album: &str) -> Option<(core::Album, core::Details)> {
+        Some((self.lib.albums.get(album)?.clone(), self.lib.details.get(album).cloned().unwrap_or_default()))
+    }
+
+    /// An album deleted a moment ago, back as it was.
+    pub fn album_restore(&mut self, b: &dyn Blobs, album: &str, (was, details): (core::Album, core::Details)) -> Result<(), String> {
+        self.album(b, album, |l| {
+            l.albums.insert(album.to_string(), was);
+            Ok(())
+        })?;
+        if details != core::Details::default() { self.album_details(b, album, |d| *d = details)?; }
+        Ok(())
+    }
+
     /// An album's description, cover and kind of order.
     pub fn album_details(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut core::Details)) -> Result<(), String> {
         if !self.lib.albums.contains_key(album) { return Err("no such album".into()); }

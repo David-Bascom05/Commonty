@@ -40,7 +40,10 @@ struct Opened {
     lib: Arc<RwLock<Photos>>,
     token: String,
     fitted: Arc<Fitted>,
+    // albums deleted in this sitting, so a delete can be taken back
+    deleted: Arc<Mutex<Deleted>>,
 }
+type Deleted = std::collections::BTreeMap<String, (commonty_photos_core::library::Album, commonty_photos_core::library::Details)>;
 // fitted pictures this device keeps in memory
 const MOST_FITTED: usize = 64 << 20;
 #[derive(Default)]
@@ -356,7 +359,7 @@ fn opened(device: &Device) -> Result<Opened, String> {
         let read = lib.read().unwrap_or_else(|e| e.into_inner());
         read.screen_local(&i, size)
     }));
-    let o = Opened { lib: p, token, fitted };
+    let o = Opened { lib: p, token, fitted, deleted: Default::default() };
     s.memory(|m: &mut Open| m.0 = Some(o.clone())).ok_or("locked")?;
     Ok(o)
 }
@@ -667,6 +670,7 @@ impl PhotosExt for Device {
                 _ => Ok(json!(lib.albums_shown(shown).iter().map(|(k, name, items)| album_card(&lib, k, name, items, shown)).collect::<Vec<_>>())),
             };
         }
+        let opened = opened(self)?;
         let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
         let ids = checked(&lib, action, shown)?;
         match what {
@@ -696,8 +700,16 @@ impl PhotosExt for Device {
                 Ok(json!({ "ok": true }))
             }
             "emptyTrash" => Ok(json!({ "gone": lib.purge(&b, commonty_app_device::device::now() as i64, true, shown)? })),
+            // what a delete took, back (kept while this sitting lasts)
+            "albumRestore" => {
+                let album = album_id(action)?;
+                let was = opened.deleted.lock().unwrap_or_else(|e| e.into_inner()).remove(&album).ok_or("that album is gone")?;
+                lib.album_restore(&b, &album, was)?;
+                Ok(json!({ "ok": true }))
+            }
             "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" | "albumOrder" => {
                 let album = album_id(action)?;
+                let was = (what == "albumDelete").then(|| lib.album_kept(&album)).flatten();
                 let entries = ids.clone();
                 let name = action["name"].as_str().unwrap_or("").to_string();
                 let now = commonty_app_device::device::now() as i64;
@@ -709,6 +721,7 @@ impl PhotosExt for Device {
                     _ => { l.albums.remove(&album); Ok(()) }
                 })?;
                 if what == "albumOrder" { lib.album_details(&b, &album, |d| d.by_hand = true)?; }
+                if let Some(was) = was { opened.deleted.lock().unwrap_or_else(|e| e.into_inner()).insert(album, was); }
                 Ok(json!({ "ok": true }))
             }
             // its name, description, cover and kind of order: what is given
