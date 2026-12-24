@@ -3199,14 +3199,38 @@ impl Client {
     // it deleted with the stripe's records there. A piece that cannot move
     // (the box away, no room elsewhere, a copy that does not check out) stays
     // where it is: nothing is deleted that is not whole somewhere else.
+    //
+    // A box that does not answer is asked once, not for each stripe, and
+    // left out of the pass: it counts as holding what the records say, and
+    // hears of the new ones from the other boxes when it is back (repair).
     pub fn drain(&mut self, place: u64) -> Result<Drain, Error> {
+        // asked once: each box's free space, as placement weighs it
+        let places = self.places();
+        let up = |p: &u64| places.iter().any(|x| x.id == *p && x.up);
+        let from = self.stores.get(&place).cloned().map(|s| (s, up(&place)));
+        let silent: Vec<u64> = self.stores.keys().copied().filter(|p| *p != place && !up(p)).collect();
+        let silent: Vec<_> = silent.into_iter().filter_map(|p| self.stores.remove_entry(&p)).collect();
+        let out = self.drain_reached(place, from, places);
+        self.stores.extend(silent);
+        out
+    }
+
+    fn drain_reached(&mut self, place: u64, from: Option<(Arc<dyn PieceStore>, bool)>, places: Vec<Place>) -> Result<Drain, Error> {
         let mut out = Drain::default();
-        let Some(from) = self.stores.get(&place).cloned() else {
+        let Some((from, answers)) = from else {
             out.waiting = self.held_at(place);
             return Ok(out);
         };
-        // asked once: each box's free space, as placement weighs it
-        let places = self.without_drained(self.places());
+        if !answers {
+            self.stores.remove(&place);
+        }
+        let done = self.drain_from(place, answers.then_some(from.as_ref()), places, &mut out);
+        self.stores.insert(place, from);
+        done.map(|()| out)
+    }
+
+    fn drain_from(&mut self, place: u64, from: Option<&dyn PieceStore>, places: Vec<Place>, out: &mut Drain) -> Result<(), Error> {
+        let places = self.without_drained(places);
         let ids: Vec<Hash> = self.cat.bundles.keys().copied().collect();
         for id in ids {
             let Some(known) = self.cat.bundles.get(&id).and_then(|b| b.stripe.clone()) else {
@@ -3216,6 +3240,7 @@ impl Client {
             if !known.holders.iter().any(|h| h.place == place) {
                 continue;
             }
+            self.may_move()?;
             let mut st = self.freshest_stripe(&known);
             if !st.holders.iter().any(|h| h.place == place) {
                 continue;
@@ -3231,19 +3256,26 @@ impl Client {
             let keep = self.last_keep(&st).0;
             for i in at_place {
                 // already whole elsewhere: nothing to copy
-                let elsewhere = st.holders.iter().chain(&added).any(|h| {
+                let elsewhere = st.holders.iter().chain(&added).find(|h| {
                     h.piece == i
                         && h.place != place
                         && self.stores.get(&h.place).is_some_and(|s| {
                             repair::good_piece(s.as_ref(), &st, i as u32).is_some()
                         })
                 });
-                if elsewhere {
+                // and what can be reached still sits on a box for each piece
+                // without this one: a box may hold two (repair::run_box_names),
+                // its second only until this copy moves
+                if elsewhere.is_some_and(|e| {
+                    // nothing to ask when that box is listed for this piece alone
+                    !st.holders.iter().chain(&added).any(|h| h.place == e.place && h.piece != i)
+                        || self.apart_without(&st, &added, place)
+                }) {
                     continue;
                 }
                 let name = piece_name(&st.bundle, st.k, st.m, i as u32);
-                let file = match from.get(&name) {
-                    Ok(f) if repair::good_piece(from.as_ref(), &st, i as u32).is_some() => f,
+                let file = match from.map(|s| (s, s.get(&name))) {
+                    Some((s, Ok(f))) if repair::good_piece(s, &st, i as u32).is_some() => f,
                     _ => {
                         out.waiting += 1;
                         moved_all = false;
@@ -3302,6 +3334,13 @@ impl Client {
                 });
                 out.moved += 1;
             }
+            // the boxes that will hold the new record have the file without it
+            let told: BTreeSet<u64> = st.holders.iter().chain(&added)
+                .filter(|h| h.place != place && self.stores.contains_key(&h.place)).map(|h| h.piece).collect();
+            if moved_all && told.len() < st.k as usize {
+                out.waiting += 1;
+                moved_all = false;
+            }
             if !moved_all {
                 // what was copied stays listed beside the old copy
                 if !added.is_empty() {
@@ -3323,22 +3362,51 @@ impl Client {
                 .unwrap_or_else(|| vec![0; st.n() as usize]);
             self.put_keep(&st, &st.holders.clone(), top.saturating_add(1), seen);
             self.set_stripe(&id, st.clone());
+            let Some(from) = from else { continue };
             for i in 0..st.n() {
                 let _ = from.delete(&piece_name(&st.bundle, st.k, st.m, i));
             }
             let _ = from.delete(&stripe_name(&st.bundle, st.k, st.m));
             let _ = from.delete(&keep_name(&st.bundle, st.k, st.m));
         }
-        self.drop_strays(place, from.as_ref());
+        if let Some(from) = from {
+            self.may_move()?;
+            self.drop_strays(place, from);
+        }
         self.save()?;
-        Ok(out)
+        Ok(())
+    }
+
+    // The newer client moves the files off a box too: two at one stripe would
+    // each write a record of their own
+    fn may_move(&self) -> Result<(), Error> {
+        if self.replaced() {
+            return Err(Error::Refused("the folder was opened again since: a newer client moves the files".into()));
+        }
+        Ok(())
+    }
+
+    // whether the pieces of `st` that are there sit on different disks,
+    // `place` left out; not known (false) when a box does not say
+    fn apart_without(&self, st: &Stripe, added: &[Holder], place: u64) -> bool {
+        let mut choices = vec![Vec::new(); st.n() as usize];
+        for h in st.holders.iter().chain(added).filter(|h| h.place != place) {
+            let (Some(s), Some(c)) = (self.stores.get(&h.place), choices.get_mut(h.piece as usize)) else { continue };
+            match s.exists(&piece_name(&st.bundle, st.k, st.m, h.piece as u32)) {
+                Ok(true) => c.push(h.place),
+                Ok(false) => {}
+                Err(_) => return false,
+            }
+        }
+        choices.retain(|c| !c.is_empty());
+        repair::distinct_places(&choices)
     }
 
     // Copies on a drained box the catalog does not put there, so the loop
     // above never sees them: a rebuild onto it the catalog has not heard of
     // is learnt from the records, for the next drain; a copy no record lists
     // (a rebuild whose commit failed) goes once its piece is whole on a box
-    // the stripe lists, else it stays.
+    // the stripe lists and the pieces sit apart without it, else it stays.
     fn drop_strays(&mut self, place: u64, from: &dyn PieceStore) {
         let Ok(names) = from.list("pieces/") else {
             return;
@@ -3372,7 +3440,7 @@ impl Client {
                             repair::good_piece(s.as_ref(), &st, i).is_some()
                         })
                 });
-                if whole {
+                if whole && self.apart_without(&st, &[], place) {
                     let _ = from.delete(&piece_name(&st.bundle, st.k, st.m, i));
                 }
             }
