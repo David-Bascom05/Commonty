@@ -143,9 +143,9 @@ pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, con
             Ok(Reply::Json(card(local, &m)))
         }),
         Request::GitDelete { repo } => run(with, |c| {
-            let waiting = repo::delete(c, &repo)?;
+            let deleted = repo::delete(c, &repo)?;
             commonty_git_view::search::Index::forget(&local.username, &repo, &local.dir.join("index"));
-            Ok(Reply::Json(json!({ "waiting": waiting, "boxes": c.boxes().len() })))
+            Ok(Reply::Json(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished })))
         }),
         // what branch protection reads of one commit's checks
         Request::GitChecks { repo, commit } => run(with, |c| {

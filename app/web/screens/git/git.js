@@ -1327,7 +1327,9 @@ function settings(p, host, root) {
       gone.disabled = true;
       try {
         const r = await host.data.remove(p.repo);
-        host.toast(r && r.waiting ? `${full} is no longer listed. ${r.waiting} of ${r.boxes} boxes have not answered yet: each removes it when it does.` : `Deleted ${full}`);
+        const left = [r?.waiting && `${r.waiting} of ${r.boxes} boxes have not answered yet: each removes it when it does.`,
+          r?.finished === false && "Removing it is not finished: it goes on at your next look."].filter(Boolean).join(" ");
+        host.toast(left ? `${full} is no longer listed. ${left}` : `Deleted ${full}`);
         host.go(to.home());
       }
       catch (e) { host.fail(e); gone.disabled = false; }

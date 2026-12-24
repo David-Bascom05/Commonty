@@ -6,7 +6,9 @@ use commonty_agent::proto::{Request, Service};
 use commonty_git_testing::{MemoryOrder, TestAgent};
 use commonty_storage::boxes::{DirStore, PieceStore};
 use commonty_storage::catalog::BoxRec;
-use commonty_storage::client::{finish_join, request_join, Client};
+use commonty_storage::client::{finish_join, request_join, Client, Listed};
+use commonty_git::storage::Storage;
+use commonty_storage::keys::{DeviceKey, Key, Signers};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::Arc;
@@ -219,7 +221,7 @@ fn a_box_away_at_the_delete_removes_the_repository_when_it_is_back() {
     assert!(!holds(&w, "box2", &needle) && !holds(&w, "box1", &needle));
     let mut c = commonty_git_testing::open(&w.p("desktop")).unwrap();
     c.sync().unwrap();
-    assert!(c.list().iter().any(|l| l.path == "git/.deleted/garden/gone"), "every box confirmed");
+    assert!(c.list().iter().any(|l| l.path == "git/.deleted/garden/gone-16777216"), "every box confirmed");
 }
 
 #[test]
@@ -245,4 +247,181 @@ fn a_repository_of_a_deleted_name_is_not_touched_by_the_delete_still_waiting() {
     w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", URL, "c"]);
     assert_eq!(w.git("desktop", "c", &["rev-parse", "HEAD"]).trim(), head);
     assert_eq!(w.git("desktop", "c", &["rev-list", "--count", "HEAD"]).trim(), "1");
+}
+
+// the owner's device, stopping at its nth write to storage and after, or
+// unable to read what it lists of the orders (its boxes away)
+struct Stops {
+    c: Client,
+    left: usize,
+    blind: bool,
+}
+
+impl Stops {
+    fn step(&mut self) -> Result<(), String> {
+        self.left = self.left.checked_sub(1).ok_or("stopped")?;
+        Ok(())
+    }
+}
+
+impl Storage for Stops {
+    fn owner(&self) -> Key { self.c.owner() }
+    fn signers(&self) -> Signers { self.c.signers() }
+    fn device_key(&self) -> Arc<dyn DeviceKey> { self.c.device_key() }
+    fn dir(&self) -> &Path { self.c.dir() }
+    fn boxes(&self) -> &[BoxRec] { Storage::boxes(&self.c) }
+    fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> { self.c.store(place) }
+    fn list(&self) -> Vec<Listed> { self.c.list() }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        if self.blind && name.starts_with("git/.deleted/") {
+            return Err("no box answers".into());
+        }
+        Storage::get(&self.c, name)
+    }
+    fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> {
+        self.step()?;
+        Storage::put(&mut self.c, name, data)
+    }
+    fn delete(&mut self, name: &str) -> Result<(), String> {
+        self.step()?;
+        Storage::delete(&mut self.c, name)
+    }
+    fn sync(&mut self) -> Result<(), String> { Storage::sync(&mut self.c) }
+    fn put_reader(&mut self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
+        self.step()?;
+        Storage::put_reader(&mut self.c, name, r)
+    }
+    fn reader(&self, name: &str) -> Result<Box<dyn std::io::Read + '_>, String> { Storage::reader(&self.c, name) }
+    fn on_boxes(&self, prefix: &str) -> bool { self.c.on_boxes(prefix) }
+}
+
+// a private garden with one commit, known to two devices
+fn private_garden(w: &World) {
+    std::fs::create_dir_all(w.p("home")).unwrap();
+    first_device(w, "laptop");
+    joined_device(w, "desktop", "laptop");
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "a"]);
+    w.commit("laptop", "a", "README.md", b"# Garden\n");
+    w.git("laptop", "a", &["remote", "add", "origin", URL]);
+    w.git("laptop", "a", &["push", "-q", "origin", "main"]);
+}
+
+fn synced(w: &World, device: &str) -> Client {
+    let mut c = commonty_git_testing::open(&w.p(device)).unwrap();
+    c.sync().unwrap();
+    c
+}
+
+#[test]
+fn an_order_that_cannot_be_read_still_counts() {
+    let order = Arc::new(MemoryOrder::default());
+    let w = World::new();
+    garden(&w, &order);
+    w.away("box2");
+    w.ask("laptop", Request::GitDelete { repo: "garden".into() }).unwrap();
+    w.back("box2");
+    let mut s = Stops { c: synced(&w, "desktop"), left: usize::MAX, blind: true };
+    assert!(commonty_git::repo::list(&mut s).is_empty());
+}
+
+#[test]
+fn a_box_that_has_not_removed_the_old_one_takes_nothing_of_the_new() {
+    let order = Arc::new(MemoryOrder::default());
+    let w = World::new();
+    garden(&w, &order);
+    w.away("box2");
+    w.ask("laptop", Request::GitDelete { repo: "garden".into() }).unwrap();
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "n"]);
+    let peas = noise(48 * 1024, 7);
+    let head = w.commit("laptop", "n", "peas.bin", &peas);
+    w.git("laptop", "n", &["remote", "add", "origin", URL]);
+    w.git("laptop", "n", &["push", "-q", "origin", "main"]);
+    w.ask("laptop", Request::GitPublic { repo: "garden".into() }).unwrap();
+    // box2 back, and written to before anything has cleaned it
+    w.back("box2");
+    w.repair("laptop", "garden");
+    assert!(!holds(&w, "box2", &peas[1000..1064]));
+    // cleaned with box1 away, then pushed to it alone, and box1 back
+    w.away("box1");
+    listed(&w, "laptop");
+    w.back("box1");
+    listed(&w, "laptop");
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", URL, "c"]);
+    assert_eq!(w.git("desktop", "c", &["rev-parse", "HEAD"]).trim(), head);
+}
+
+#[test]
+fn a_delete_stopped_after_any_write_is_finished_later() {
+    for left in 0.. {
+        let w = World::new();
+        private_garden(&w);
+        let mut s = Stops { c: synced(&w, "laptop"), left, blind: false };
+        let done = commonty_git::repo::delete(&mut s, "garden").is_ok();
+        let complete = s.left > 0;
+        let mut c = s.c;
+        if !done {
+            // nothing written: the repository is as it was
+            assert!(c.list().iter().any(|l| l.path.starts_with("git/garden/tips/")), "failed after removing files, at {left}");
+            assert_eq!(commonty_git::repo::list(&mut c).len(), 1, "unlisted but failed, at {left}");
+            continue;
+        }
+        commonty_git::repo::finish_deletes(&mut c);
+        let rest: Vec<String> = c.list().into_iter().map(|l| l.path).filter(|p| p.starts_with("git/garden/")).collect();
+        assert!(rest.is_empty(), "left at {left}: {rest:?}");
+        assert!(commonty_git::repo::list(&mut c).is_empty());
+        if complete {
+            break;
+        }
+    }
+}
+
+#[test]
+fn changes_made_offline_before_a_delete_do_not_bring_it_back() {
+    let w = World::new();
+    private_garden(&w);
+    drop(synced(&w, "desktop"));
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", URL, "b"]);
+    // the desktop, offline, changes it twice; the laptop, not knowing, deletes
+    w.ask("desktop", Request::GitDescribe { repo: "garden".into(), description: Some("zero".into()), topics: None, default_branch: None }).unwrap();
+    w.away("box1");
+    w.away("box2");
+    for text in ["one", "two"] {
+        w.ask("desktop", Request::GitDescribe { repo: "garden".into(), description: Some(text.into()), topics: None, default_branch: None }).unwrap();
+    }
+    w.back("box1");
+    w.back("box2");
+    w.ask("laptop", Request::GitDelete { repo: "garden".into() }).unwrap();
+    drop(synced(&w, "desktop"));
+    drop(synced(&w, "laptop"));
+    for device in ["laptop", "desktop"] {
+        assert!(!listed(&w, device).contains("garden"), "{device}");
+    }
+}
+
+// what a device saved offline, not knowing of the delete, may be its only copy
+#[test]
+fn a_push_saved_offline_before_a_delete_is_kept_aside() {
+    let w = World::new();
+    private_garden(&w);
+    drop(synced(&w, "desktop"));
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", URL, "b"]);
+    w.ask("laptop", Request::GitDelete { repo: "garden".into() }).unwrap();
+    // the desktop, offline, saves a push
+    w.away("box1");
+    w.away("box2");
+    w.commit("desktop", "b", "beans.txt", b"beans\n");
+    let out = w.run("desktop", &w.tmp.path().join("b"), "git", &["push", "-q", "origin", "main"]);
+    let (saved, said) = (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned());
+    w.back("box1");
+    w.back("box2");
+    let mut c = synced(&w, "desktop");
+    let tips = |c: &Client| c.list().into_iter().filter(|l| l.path.starts_with("git/garden/tips/")).count();
+    let before = tips(&c);
+    println!("offline push saved: {saved} {said}; tips {before}");
+    commonty_git::repo::finish_deletes(&mut c);
+    assert!(commonty_git::repo::list(&mut c).is_empty());
+    assert_eq!(tips(&c), 0);
+    let left = c.list().into_iter().filter(|l| l.path.starts_with("git/.deleted/garden/left-") && l.path.contains("/tips/")).count();
+    assert_eq!(left, before);
+    assert!(!saved || before > 0);
 }

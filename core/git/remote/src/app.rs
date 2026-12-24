@@ -1134,9 +1134,9 @@ impl Local {
             }
             Action::Delete { repo } => {
                 self.forget(&repo);
-                let waiting = repo::delete(c, &repo)?;
+                let deleted = repo::delete(c, &repo)?;
                 Index::forget(&self.username, &repo, &self.dir.join("index"));
-                Ok(json!({ "waiting": waiting, "boxes": c.boxes().len() }))
+                Ok(json!({ "waiting": deleted.waiting, "boxes": c.boxes().len(), "finished": deleted.finished }))
             }
             Action::NewBranch { repo, name, from } => self.branch(c, &repo, &name, Some(&from)),
             Action::DeleteBranch { repo, name } => self.branch(c, &repo, &name, None),

@@ -109,18 +109,24 @@ leave the boxes once the encrypted copy is safe.
 ### Deleting
 
 - The order is written in storage, so every device of the owner has it,
-  before anything is removed: `git/.deleted/<repo>/order`, a number past the
-  repository's last record. A public repository's record is first ordered
-  private with the users service, as going private orders it, so no device
-  writes it in the clear from then on.
-- Each box's public files of it are deleted and the versions it keeps purged.
-  `done-<box>` notes a box that did. Until every box has, each git request and
-  each look at a repository tries the rest, from any of the owner's devices,
-  and the app says how many have not answered.
+  before anything is removed, and said by names alone, so it counts where no
+  file can be read: `git/.deleted/<repo>/order-<number>`. The number is the
+  next multiple of 2^24 past the repository's last record. A public
+  repository's record is first ordered private with the users service, as
+  going private orders it, so no device writes it in the clear from then on.
+- Each box's public files of it are deleted and the versions it keeps purged,
+  and `done-<number>-<box>` notes a box that did. Until then nothing of the
+  name is read from or written to that box, so whatever it holds is the
+  deleted repository's. Each git request and each look at a repository tries
+  the rest, from any of the owner's devices, and the app says how many boxes
+  have not answered, or that removing it is not finished.
+- Its encrypted files are removed once. What turns up after that was saved on
+  a device that had not heard: its records are moved to
+  `git/.deleted/<repo>/left-<number>/`, packs and large files stay.
 - The order stays. A record numbered below it, on a box or in a device's own
-  copy, is not the repository, and a device drops such a copy. A repository
-  made again under the name is numbered past it; a box that answers late then
-  loses only what the boxes already done do not hold.
+  copy, is not the repository, and a device drops such a copy: every push it
+  accepted is in storage. A repository made again under the name is numbered
+  past the order.
 - A private repository leaves the list and can no longer be opened; its
   earlier versions stay on the boxes, encrypted.
 
