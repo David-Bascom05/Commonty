@@ -298,6 +298,31 @@ fn many_members_a_box_fails_with_do_not_keep_it_from_those_after_them() {
     assert_eq!(left(&worlds), 0);
 }
 
+// The same for no answer at all: a box that hangs on what one member has for
+// it, and answers everything else
+#[test]
+fn a_box_that_does_not_answer_for_some_members_takes_the_others() {
+    let keys = members(10);
+    let mut late = Vec::new();
+    for (first, n) in (0..10).flat_map(|f| (1..=6).map(move |n| (f, n))) {
+        let mut worlds: Vec<World> = keys.iter().map(|k| world_of(k.clone(), 2)).collect();
+        for i in 0..n {
+            worlds[(first + i) % 10].other.mood.store(3, SeqCst);
+        }
+        let mut again = Again::default();
+        for r in 0..96 {
+            round(&mut worlds, &mut again, T0 + r * 900);
+            if n == 1 && r == 1 && left(&worlds) > 0 {
+                late.push(format!("member {first}, after a quarter of an hour: {}", left(&worlds)));
+            }
+        }
+        if left(&worlds) > 0 {
+            late.push(format!("{n} from {first} on, after a day: {}", left(&worlds)));
+        }
+    }
+    assert!(late.is_empty(), "{late:?}");
+}
+
 // Two boxes, each failing with a run of the 34 members; which runs, and for
 // each how many hours until both had every record they take (a day at most)
 fn two_boxes(keys: &[Keys], runs: [(usize, usize); 2]) -> Option<u64> {
@@ -344,11 +369,13 @@ fn two_boxes_that_fail_with_different_members_both_take_all_the_others() {
 
 #[test]
 fn a_box_that_fails_for_every_member_is_asked_little() {
-    let mut worlds: Vec<World> = (0..100).map(|_| world(20)).collect();
-    for w in &worlds {
-        w.other.mood.store(4, SeqCst);
+    for mood in [3, 4] {
+        let mut worlds: Vec<World> = (0..100).map(|_| world(20)).collect();
+        for w in &worlds {
+            w.other.mood.store(mood, SeqCst);
+        }
+        let mut again = Again::default();
+        let asked: usize = (0..96).map(|r| round(&mut worlds, &mut again, T0 + r * 900)).sum();
+        assert!(asked <= 80, "{asked} questions a day");
     }
-    let mut again = Again::default();
-    let asked: usize = (0..96).map(|r| round(&mut worlds, &mut again, T0 + r * 900)).sum();
-    assert!(asked <= 80, "{asked} questions a day");
 }

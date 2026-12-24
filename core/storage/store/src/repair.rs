@@ -1626,8 +1626,8 @@ pub struct Again {
     // boxes that did not answer, or failed for several members in a row
     boxes: BTreeMap<u64, Wait>,
     in_a_row: BTreeMap<u64, u32>,
-    // the last of those members, for each such box: it is asked for the ones
-    // after, and from the first on once the round has passed the last
+    // the last member it was so with, for each such box: it is asked for
+    // the ones after, and from the first on once the round has passed the last
     tried: BTreeMap<u64, Hash>,
     // boxes that took no record of this owner: the others' are given to
     // them, and the next try begins after the one refused
@@ -1672,10 +1672,16 @@ pub fn deliver(
     let mut given = BTreeSet::new();
     // the boxes left for this round, and whether for want of frames
     let mut passed: BTreeMap<u64, bool> = BTreeMap::new();
+    // boxes that answer again: the notes passed over for that go after all
+    let (mut answers, mut second) = (BTreeSet::new(), false);
     let mut after = again.at.take().filter(|(o, _)| *o == owner.owner).map_or(String::new(), |(_, n)| n);
     while let Ok(page) = mine.list_page(NOTES, &after, 512) {
         if page.is_empty() {
-            break;
+            if second || answers.is_empty() {
+                break;
+            }
+            (second, after) = (true, String::new());
+            continue;
         }
         for note in page {
             if over() {
@@ -1685,6 +1691,9 @@ pub fn deliver(
             }
             after = note.clone();
             let Some((place, rest)) = note.strip_prefix(NOTES).and_then(|n| n.split_once('/')).and_then(|(p, r)| Some((p.parse::<u64>().ok()?, r))) else { continue };
+            if second && !answers.contains(&place) {
+                continue;
+            }
             if gone(place) {
                 let _ = mine.delete(&note);
                 continue;
@@ -1728,7 +1737,9 @@ pub fn deliver(
                     let _ = mine.delete(&note);
                     again.boxes.remove(&place);
                     again.in_a_row.remove(&place);
-                    again.refused.remove(&of);
+                    if again.refused.remove(&of).is_some_and(|(_, n)| !n.is_empty()) {
+                        answers.insert(place);
+                    }
                     report.records_sent += 1;
                 }
                 Err(e) => {
@@ -1737,19 +1748,19 @@ pub fn deliver(
                     if unasked {
                         report.put_off += 1;
                     } else {
-                        let was = again.boxes.get(&place).copied();
-                        if said_no(&e) {
+                        if !crate::round::is_over(&e) {
+                            let was = again.boxes.get(&place).copied();
                             let wait = longer(refused.map(|r| r.0), now, AGAIN.1);
                             again.refused.insert(of, (wait, note));
+                            // no answer is asked after once, but it may be this
+                            // record the box hangs on: the next try is another's
                             let n = again.in_a_row.entry(place).or_default();
-                            *n += 1;
+                            *n += if said_no(&e) { 1 } else { IN_A_ROW };
                             if *n >= IN_A_ROW {
                                 again.boxes.insert(place, longer(was, now, FAULTY_MOST));
                                 again.in_a_row.remove(&place);
                                 again.tried.insert(place, owner.owner);
                             }
-                        } else if !crate::round::is_over(&e) {
-                            again.boxes.insert(place, longer(was, now, AGAIN.1));
                         }
                         report.waiting += 1;
                     }
