@@ -386,3 +386,36 @@ fn history_lists_changes_and_shows_the_page_as_it_was() {
     assert!(a.take().unwrap().is_some());
     assert!(a.blocks_at(&Version { peer: 1, counter: 9999, at: 0 }).is_err() || a.blocks_at(&Version { peer: 1, counter: 9999, at: 0 }).is_ok());
 }
+
+// a clock that went back between two changes of one device: what comes back
+// after it is still a change like any other
+#[test]
+fn a_block_comes_back_after_the_clock_went_back() {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    let (one, two) = (a.add_block(None, 0, "text").unwrap(), a.add_block(None, 1, "text").unwrap());
+    a.splice(&one, 0, 0, "one").unwrap();
+    a.splice(&two, 0, 0, "two").unwrap();
+    let mut b = Doc::load(ID, &dev(2), &a.snapshot().unwrap()).unwrap();
+    b.splice(&two, 3, 0, "XY").unwrap();
+    a.delete_block(&two).unwrap();
+    let since = a.version();
+    a.import(&b.missing_since(&since).unwrap()).unwrap();
+    // this device writes on with its clock a minute ahead, then the clock is put right
+    let raw = loro::LoroDoc::new();
+    raw.import(&a.snapshot().unwrap()).unwrap();
+    raw.set_peer_id(a.peer()).unwrap();
+    let ahead = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 60;
+    raw.set_next_commit_timestamp(ahead);
+    raw.get_map("meta").insert("k", 1).unwrap();
+    raw.commit();
+    let mut a = Doc::load(ID, &dev(1), &raw.export(loro::ExportMode::Snapshot).unwrap()).unwrap();
+    assert!(a.give_back(&since).unwrap());
+    a.splice(&one, 3, 0, "!").unwrap();
+    b.import(&a.missing_since(&b.version()).unwrap()).unwrap();
+    for d in [&a, &b] {
+        assert_eq!(d.blocks().iter().map(|b| b.text.iter().map(|s| s.text.as_str()).collect::<String>()).collect::<Vec<_>>(), ["one!", "XY"]);
+        let own: Vec<_> = d.history().unwrap().into_iter().filter(|v| v.peer == a.peer()).collect();
+        assert!(own.iter().all(|x| own.iter().all(|y| x.counter < y.counter || x.at >= y.at)), "{own:?}");
+    }
+    assert_eq!(a.state_hash(), b.state_hash());
+}

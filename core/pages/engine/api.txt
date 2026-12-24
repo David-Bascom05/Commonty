@@ -43,6 +43,7 @@ crate: impl Doc :: pub fn delete_page(&mut self, id: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn delete_row(&mut self, row: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn entries(&self, map: &str) -> BTreeMap<String, serde_json::Value>
 crate: impl Doc :: pub fn follow(&mut self, other: &Doc) -> Result<bool, Error>
+crate: impl Doc :: pub fn give_back(&mut self, since: &[u8]) -> Result<bool, Error>
 crate: impl Doc :: pub fn history(&self) -> Result<Vec<Version>, Error>
 crate: impl Doc :: pub fn holds(&self, bytes: &[u8]) -> Result<bool, Error>
 crate: impl Doc :: pub fn id(&self) -> DocId

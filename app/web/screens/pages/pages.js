@@ -129,6 +129,8 @@ async function take() {
   if (!data || !v.title.isConnected) return;
   if (composing || edits.made() !== made || JSON.stringify(cursor()) !== JSON.stringify(at)) { takeLater(); return; }
   drawTaken(v, data);
+  // more of it once the window has moved on from the older drawing
+  if (data.more) takeLater();
 }
 
 // `paint` puts `now` where `was` stood; the cursor keeps its place in the text
@@ -1027,6 +1029,7 @@ export const pages = {
         } while (edits.made() !== made); // something was still sent meanwhile: read with it
         if (!wrap.isConnected) return;
         main.replaceChildren(pageView(page, data, spaces));
+        if (data.more) takeLater();
         if (p.focus) main.querySelector(".ptitle").focus();
       });
     }).catch((e) => {
