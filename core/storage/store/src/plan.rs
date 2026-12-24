@@ -21,6 +21,7 @@ fn wipe(k: &mut Key) {
 struct Ctx {
     naming: Key,
     cache: PathBuf,
+    renamed: crate::client::Renamed,
     reader: crate::shared::RefReader,
 }
 
@@ -136,7 +137,7 @@ impl FilePlan {
 
     fn cached(&self, c: &PlanChunk) -> Option<Vec<u8>> {
         use std::io::{Read, Seek, SeekFrom};
-        let mut f = File::open(self.ctx.cache.join(hex(&c.bundle))).ok()?;
+        let mut f = crate::client::cached_file(&self.ctx.cache, &self.ctx.renamed, &c.bundle).ok()?;
         if f.metadata().ok()?.len() < c.offset.saturating_add(c.sealed as u64) {
             return None;
         }
@@ -152,6 +153,7 @@ impl Client {
         Arc::new(Ctx {
             naming: *self.ring.naming(),
             cache: self.dir.join("cache"),
+            renamed: self.renamed.clone(),
             reader: crate::shared::RefReader::new(self.signers().owner, self.stores.clone()),
         })
     }

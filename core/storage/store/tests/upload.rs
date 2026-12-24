@@ -984,6 +984,37 @@ fn a_file_of_no_bundle_stays_unless_it_is_a_second_copy() {
     reads_all(&c);
 }
 
+// A read copy and a read plan made before a bundle got its name, and used
+// afterwards: the files are read from here, with no box
+#[test]
+fn a_read_begun_before_a_bundle_got_its_name_goes_on() {
+    for no_links in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let mut c = four_waiting(&dir.path().join("dev"));
+        let faults = Arc::new(commonty_storage::boxes::Faults::default());
+        faults.no_links.store(no_links, std::sync::atomic::Ordering::SeqCst);
+        c.faults = Some(faults);
+        let copy = c.read_copy();
+        let plans: Vec<_> = c.list().iter().map(|l| (l.name.clone(), c.plan(&l.name).unwrap())).collect();
+        let before: Vec<_> = c.cat.bundles.keys().copied().collect();
+        attach_all(&mut c, &(0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect::<Vec<_>>());
+        // a box refuses one under its new name: it gets another
+        let p = c.take_upload().unwrap().prepare().unwrap();
+        let refused = p.bundle();
+        assert!(!before.contains(&refused));
+        c.upload_failed(&p, &std::io::Error::other(commonty_storage::stripe::OTHER_PIECE).into()).unwrap();
+        drop(p);
+        assert!(!c.cat.bundles.contains_key(&refused));
+        reads_all(&copy);
+        c.sync().unwrap();
+        assert!(before.iter().all(|b| !c.cat.bundles.contains_key(b)), "each has a new name");
+        reads_all(&copy);
+        for (name, plan) in plans {
+            assert_eq!(plan.range(0, u64::MAX).unwrap(), c.get(&name).unwrap());
+        }
+    }
+}
+
 // Another device told of a file while its bundle is still being filled reads
 // it once the bundle is on the boxes
 #[test]

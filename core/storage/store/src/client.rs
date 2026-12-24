@@ -334,6 +334,41 @@ impl FleetConfig {
     }
 }
 
+/// A bundle's new name by the one it had
+pub(crate) type Renamed = Arc<Mutex<HashMap<Hash, Hash>>>;
+
+// A bundle's file in `cache`, under the name it got since if it has one: a
+// box may have refused that one, and the next
+pub(crate) fn cached_file(cache: &Path, renamed: &Renamed, bundle: &Hash) -> std::io::Result<File> {
+    let mut name = *bundle;
+    loop {
+        match File::open(cache.join(hex(&name))) {
+            Ok(f) => return Ok(f),
+            // each name is new when it is given: the list ends
+            Err(e) => match renamed.lock().unwrap_or_else(|e| e.into_inner()).get(&name) {
+                Some(new) => name = *new,
+                None => return Err(e),
+            },
+        }
+    }
+}
+
+// Whether two files hold the same: read only as far as they do
+fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    let (mut x, mut y) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+    loop {
+        let n = a.read(&mut x)?;
+        if n == 0 {
+            return Ok(b.read(&mut y)? == 0);
+        }
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+    }
+}
+
 pub struct Client {
     // told of every save (writes.rs); shared with read copies
     writes: Arc<crate::writes::Writes>,
@@ -341,6 +376,9 @@ pub struct Client {
     // until a sync takes something in or other boxes answer; and the boxes
     // that answered the last one. Shared with the read copies
     in_vain: Arc<Mutex<HashSet<Hash>>>,
+    // the names bundles got here before they were sent, by the ones they had:
+    // a read begun before finds the file. Shared with read copies and plans
+    renamed: Renamed,
     // bundles this client made and no box was told of: no other device
     // writes pieces of them yet (clean_strays). Not kept on the disk: one
     // from an earlier start may have been told of since
@@ -350,7 +388,7 @@ pub struct Client {
     // the names waiting bundles get when it is their turn, by the ones they have
     next_name: HashMap<Hash, Hash>,
     // files of names given up, to go once the catalog on the disk has the new
-    old_files: Vec<Hash>,
+    old_files: Vec<(Hash, Hash)>,
     // what the boxes listed when old pieces last had to wait (drop_migrated)
     looked: BTreeSet<String>,
     reached: Vec<u64>,
@@ -950,6 +988,7 @@ impl Client {
         Client {
             writes: Default::default(),
             in_vain: Default::default(),
+            renamed: Default::default(),
             untold: Default::default(),
             own_name: Default::default(),
             next_name: Default::default(),
@@ -2567,6 +2606,7 @@ impl Client {
         Client {
             writes: self.writes.clone(),
             in_vain: self.in_vain.clone(),
+            renamed: self.renamed.clone(),
             untold: Default::default(),
             own_name: Default::default(),
             next_name: Default::default(),
@@ -2960,10 +3000,12 @@ impl Client {
         self.next_name.remove(id);
         self.own_name.insert(new);
         self.cat.strays.retain(|x| x.bundle != *id);
-        self.old_files.push(*id);
+        self.old_files.push((*id, new));
         self.unsaved = true;
         self.save()?;
-        for old in std::mem::take(&mut self.old_files) {
+        for (old, new) in std::mem::take(&mut self.old_files) {
+            // told before the file goes: a read that misses it looks here
+            self.renamed.lock().unwrap_or_else(|e| e.into_inner()).insert(old, new);
             let _ = self.dir.remove(self.cache_path(&old));
         }
         Ok(new)
@@ -2975,17 +3017,24 @@ impl Client {
     fn drop_second_files(&self) {
         let Ok(dir) = fs::read_dir(self.dir.join("cache")) else { return };
         let known: HashSet<String> = self.cat.bundles.keys().map(|b| hex(b)).collect();
-        for e in dir.flatten() {
-            let Ok(name) = e.file_name().into_string() else { continue };
-            if name.len() != 64 || known.contains(&name) {
-                continue;
+        let unknown: Vec<(PathBuf, String, u64)> = dir
+            .flatten()
+            .filter_map(|e| Some((e.path(), e.file_name().into_string().ok()?, e.metadata().ok()?.len())))
+            .filter(|(_, name, len)| name.len() == 64 && *len > 0 && !known.contains(name))
+            .collect();
+        if unknown.is_empty() {
+            return;
+        }
+        let used: HashSet<String> = self.cat.chunks.values().map(|l| l.bundle).collect::<HashSet<Hash>>().iter().map(|b| hex(b)).collect();
+        let mut by_len: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+        for p in self.cat.bundles.keys().map(|b| self.cache_path(b)) {
+            if let Ok(m) = fs::metadata(&p) {
+                by_len.entry(m.len()).or_default().push(p);
             }
-            let Ok(len) = e.metadata().map(|m| m.len()) else { continue };
-            let same = self.cat.bundles.keys().map(|b| self.cache_path(b))
-                .filter(|p| len > 0 && fs::metadata(p).is_ok_and(|m| m.len() == len))
-                .any(|p| matches!((fs::read(p), fs::read(e.path())), (Ok(a), Ok(b)) if a == b));
-            if same && !self.cat.chunks.values().any(|l| hex(&l.bundle) == name) {
-                let _ = self.dir.remove(e.path());
+        }
+        for (path, name, len) in unknown {
+            if !used.contains(&name) && by_len.get(&len).is_some_and(|like| like.iter().any(|p| same_bytes(p, &path).unwrap_or(false))) {
+                let _ = self.dir.remove(path);
             }
         }
     }
@@ -3017,6 +3066,11 @@ impl Client {
             atomic_write(&self.dir, &format!("cache/{}", hex(new)), bytes, self.faults.as_deref())?;
         }
         Ok(())
+    }
+
+    // a bundle's file, for a read
+    fn cached_file(&self, bundle: &Hash) -> std::io::Result<File> {
+        cached_file(&self.dir.join("cache"), &self.renamed, bundle)
     }
 
     fn cache_path(&self, bundle: &Hash) -> PathBuf {
@@ -3798,7 +3852,7 @@ impl Client {
 
     // a chunk's sealed bytes from this device's bundle file, if they are that chunk
     fn sealed_here(&self, id: &Hash, loc: &ChunkLoc) -> Option<Vec<u8>> {
-        let mut f = File::open(self.cache_path(&loc.bundle)).ok()?;
+        let mut f = self.cached_file(&loc.bundle).ok()?;
         f.seek(SeekFrom::Start(loc.offset)).ok()?;
         let mut sealed = vec![0u8; loc.sealed as usize];
         f.read_exact(&mut sealed).ok()?;
@@ -4341,7 +4395,7 @@ impl Client {
             return true;
         }
         let Some(loc) = self.cat.chunks.get(&r.id) else { return false };
-        fs::metadata(self.cache_path(&loc.bundle)).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
+        self.cached_file(&loc.bundle).and_then(|f| f.metadata()).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
     }
 
     // the kept chunks over their bound: the least recently read go
@@ -4402,7 +4456,7 @@ impl Client {
             None => &self.ring.gen(gen)?.data,
         };
         #[cfg(unix)]
-        if let Ok(f) = File::open(self.cache_path(&loc.bundle)) {
+        if let Ok(f) = self.cached_file(&loc.bundle) {
             use std::os::unix::fs::FileExt;
             if f.metadata()?.len() >= loc.offset.saturating_add(loc.sealed as u64) {
                 let mut sealed = vec![0u8; loc.sealed as usize];
@@ -4515,8 +4569,7 @@ impl Client {
             .bundles
             .get(bundle)
             .ok_or_else(|| Error::NotUploaded(hex(bundle)[..12].to_string()))?;
-        let cache = self.cache_path(bundle);
-        if let Ok(mut f) = File::open(&cache) {
+        if let Ok(mut f) = self.cached_file(bundle) {
             if f.metadata()?.len() >= offset.saturating_add(len) {
                 f.seek(SeekFrom::Start(offset))?;
                 let mut out = vec![0u8; len as usize];
@@ -4538,7 +4591,7 @@ impl Client {
         // A waiter rechecks the cache after the first reader finished. Locks
         // contain no payload and have a fixed count, including for hostile IDs.
         let _rebuild = REBUILD_LOCKS[bundle[0] as usize % REBUILD_LOCKS.len()].lock().unwrap();
-        if let Ok(mut f) = File::open(&cache) {
+        if let Ok(mut f) = self.cached_file(bundle) {
             if f.metadata()?.len() >= offset.checked_add(len).ok_or(Error::Corrupt("chunk range overflow"))? {
                 f.seek(SeekFrom::Start(offset))?;
                 let mut out = vec![0; len as usize];
