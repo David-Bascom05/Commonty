@@ -6,6 +6,7 @@
 
 import { el } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
+import "../../kit/select.js";
 
 export function ciData(call, wrote) {
   return {
@@ -89,10 +90,8 @@ function secretsCard(p, host) {
 }
 
 function onFailureCard(p, host) {
-  const select = el("select", { ariaLabel: "When a job fails", disabled: true },
-    el("option", { value: "default", text: "Finish the others; stop them in the merge queue" }),
-    el("option", { value: "finish", text: "Finish the others" }),
-    el("option", { value: "stop", text: "Stop the others" }));
+  const select = el("c-select", { label: "When a job fails", bare: true, disabled: true, options: [
+    { value: "default", label: "Finish the others; stop them in the merge queue" }, { value: "finish", label: "Finish the others" }, { value: "stop", label: "Stop the others" }] });
   let kept = "default";
   select.addEventListener("change", async () => {
     select.disabled = true;
