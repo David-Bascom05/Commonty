@@ -387,6 +387,13 @@ Risks, and what meets them:
 - A new device reads the newest snapshot and the updates after it. Phones
   read a snapshot without history (Loro's shallow snapshot) unless the
   person opens page history.
+- Words written in a block that another device deleted, or joined to
+  another, before it had seen them come back: the block with only those
+  words, where it was. Each device works that out from the document when the
+  page is first read after a start, an unlock or a join, and all come to the
+  same block. Its limit: of a page over 4 MB storage holds a copy without
+  the older history, and a device with only that copy leaves the block
+  deleted until one with the whole history has brought it back.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,

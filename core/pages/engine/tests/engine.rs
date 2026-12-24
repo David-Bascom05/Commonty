@@ -409,7 +409,7 @@ fn a_block_comes_back_after_the_clock_went_back() {
     raw.get_map("meta").insert("k", 1).unwrap();
     raw.commit();
     let mut a = Doc::load(ID, &dev(1), &raw.export(loro::ExportMode::Snapshot).unwrap()).unwrap();
-    assert!(a.give_back(&since).unwrap());
+    assert!(a.give_back().unwrap());
     a.splice(&one, 3, 0, "!").unwrap();
     b.import(&a.missing_since(&b.version()).unwrap()).unwrap();
     for d in [&a, &b] {
@@ -418,4 +418,78 @@ fn a_block_comes_back_after_the_clock_went_back() {
         assert!(own.iter().all(|x| own.iter().all(|y| x.counter < y.counter || x.at >= y.at)), "{own:?}");
     }
     assert_eq!(a.state_hash(), b.state_hash());
+}
+
+// what a kept document says of a deleted block: read from the disk again, by
+// this device or another, the words come back all the same
+#[test]
+fn a_kept_document_gives_back_what_no_deletion_had_seen() {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    let (one, two) = (a.add_block(None, 0, "text").unwrap(), a.add_block(None, 1, "text").unwrap());
+    a.splice(&one, 0, 0, "one").unwrap();
+    a.splice(&two, 0, 0, "two").unwrap();
+    let mut b = Doc::load(ID, &dev(2), &a.snapshot().unwrap()).unwrap();
+    b.splice(&two, 3, 0, "XY").unwrap();
+    a.delete_block(&two).unwrap();
+    a.import(&b.missing_since(&a.version()).unwrap()).unwrap();
+    let texts = |d: &Doc| d.blocks().iter().map(|b| b.text.iter().map(|s| s.text.as_str()).collect::<String>()).collect::<Vec<_>>();
+    let mut said = vec![];
+    for (how, bytes) in [("snapshot", a.snapshot().unwrap()), ("shallow", a.shallow().unwrap())] {
+        for d in [1, 2] {
+            let mut c = Doc::load(ID, &dev(d), &bytes).unwrap();
+            let r = c.give_back();
+            said.push(format!("{how}, device {d}: {r:?} {:?}", texts(&c)));
+        }
+    }
+    assert!(said.iter().all(|s| s.contains("Ok(true) [\"one\", \"XY\"]")), "{said:#?}");
+}
+
+// a shortened copy that begins after the deletion opens as it is, and takes the
+// words from a device that has the whole history
+#[test]
+fn a_shortened_copy_takes_what_another_device_gives_back() {
+    let mut a = Doc::new(ID, &dev(1)).unwrap();
+    let (one, two) = (a.add_block(None, 0, "text").unwrap(), a.add_block(None, 1, "text").unwrap());
+    a.splice(&one, 0, 0, "one").unwrap();
+    a.splice(&two, 0, 0, "two").unwrap();
+    let mut b = Doc::load(ID, &dev(2), &a.snapshot().unwrap()).unwrap();
+    b.splice(&two, 3, 0, "XY").unwrap();
+    a.delete_block(&two).unwrap();
+    a.import(&b.missing_since(&a.version()).unwrap()).unwrap();
+    a.splice(&one, 3, 0, "!").unwrap();
+    let texts = |d: &Doc| d.blocks().iter().map(|b| b.text.iter().map(|s| s.text.as_str()).collect::<String>()).collect::<Vec<_>>();
+    let mut c = Doc::load(ID, &dev(3), &a.shallow().unwrap()).unwrap();
+    assert!(!c.give_back().unwrap());
+    assert_eq!(texts(&c), ["one!"]);
+    assert!(a.give_back().unwrap());
+    c.import(&a.missing_since(&c.version()).unwrap()).unwrap();
+    assert!(!c.give_back().unwrap());
+    assert_eq!(texts(&c), ["one!", "XY"]);
+}
+
+// run by hand: what the look over a whole page costs
+#[test]
+#[ignore]
+fn cost_of_the_look() {
+    for blocks in [10, 1_000, 10_000] {
+        for gone in [blocks / 10, blocks] {
+            let mut a = Doc::new(ID, &dev(1)).unwrap();
+            let line = "a line of forty letters, as people write";
+            let ids: Vec<String> = (0..blocks + gone).map(|i| { let b = a.add_block(None, i, "text").unwrap(); a.splice(&b, 0, 0, line).unwrap(); b }).collect();
+            for b in ids.iter().step_by((blocks + gone) / gone).take(gone) { a.delete_block(b).unwrap(); }
+            let bytes = a.snapshot().unwrap();
+            let t = std::time::Instant::now();
+            let mut c = Doc::load(ID, &dev(2), &bytes).unwrap();
+            let load = t.elapsed();
+            let t = std::time::Instant::now();
+            let n = c.blocks().len();
+            let read = t.elapsed();
+            let t = std::time::Instant::now();
+            let r = c.give_back().unwrap();
+            let first = t.elapsed();
+            let t = std::time::Instant::now();
+            c.give_back().unwrap();
+            println!("COST {n} blocks, {gone} deleted: load {load:?}, read {read:?}, look {first:?}, again {:?} ({r})", t.elapsed());
+        }
+    }
 }

@@ -7,11 +7,11 @@
 use commonty_pages_core::formula::Value;
 use commonty_pages_core::update::{peer_id, DeviceKey, DocId, MAX_UPDATE};
 use loro::{
-    Container, ContainerTrait, ExportMode, Frontiers, IdSpan, ID, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId, UndoManager,
+    Container, ExportMode, Frontiers, IdSpan, ID, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId, UndoManager,
     ValueOrContainer, VersionVector,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -404,22 +404,16 @@ impl Doc {
     }
 
     /// A block deleted (or joined to another) on one device while another wrote
-    /// in it: what the deletion had not seen comes back, in that block, where it
-    /// was. Asked of the blocks touched after version `since`. Every device with
-    /// both sides makes the same of it: it is the same block, and the letters
-    /// the deletion had seen go from it. Whether anything was changed
-    pub fn give_back(&mut self, since: &[u8]) -> Result<bool, Error> {
+    /// in it: what no deletion had seen comes back, in that block, where it was.
+    /// Worked out from the document alone, so whoever has both sides makes the
+    /// same of it, whenever that is: it is the same block, and the letters a
+    /// deletion had seen go from it. Whether anything was changed
+    pub fn give_back(&mut self) -> Result<bool, Error> {
         self.commit();
-        let before = VersionVector::decode(since).map_err(corrupt)?;
-        let mut wrote = HashSet::new();
-        for (&peer, &end) in self.doc.oplog_vv().iter() {
-            let from = before.get(&peer).copied().unwrap_or(0);
-            if end > from { wrote.extend(self.doc.get_changed_containers_in(ID::new(peer, from), (end - from) as usize)); }
-        }
         let t = self.blocks_tree();
         let own = self.own_counter();
         let mut past: Option<(ID, LoroDoc)> = None;
-        for n in if wrote.is_empty() { vec![] } else { t.nodes() } {
+        for n in t.nodes() {
             let gone = t.is_node_deleted(&n).unwrap_or(false);
             // what was deleted: the block, or one it is in
             let mut top = n;
@@ -428,10 +422,11 @@ impl Doc {
             let meta = t.get_meta(n).map_err(corrupt)?;
             let Some(ValueOrContainer::Container(Container::Text(text))) = meta.get("text") else { continue };
             // one there again matters only when a deletion crossed with its coming back
-            if before.includes_id(last) && !(gone && wrote.contains(&text.id())) || !gone && meta.get("back").is_none() { continue; }
+            if !gone && meta.get("back").is_none() { continue; }
             let letters: Vec<Option<ID>> = (0..text.len_unicode()).map(|i| text.get_cursor(i, Default::default()).and_then(|c| c.id)).collect();
             // the letters a deletion had seen; whoever brought the block back had seen more
-            let at = self.at(last)?;
+            // (a shortened copy may not say: a device with the whole history does)
+            let Ok(at) = self.at(last) else { continue };
             let mut seen = if gone { at.clone() } else { VersionVector::default() };
             let unseen = |seen: &VersionVector| letters.iter().any(|l| l.is_some_and(|l| !seen.includes_id(l)));
             if gone && !unseen(&seen) { continue; }

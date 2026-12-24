@@ -34,8 +34,9 @@ pub struct Pages {
     spaces: Vec<(String, String)>,
     // what the window has drawn, by page, the oldest it may still edit first
     views: HashMap<DocId, Vec<View>>,
-    // pages where a deletion may have crossed with writing, and since which version
-    pub(crate) crossed: HashMap<DocId, Vec<u8>>,
+    // whether a page was looked over for words a deletion had not seen since
+    // changes last joined in it; none said of one not read since the start
+    pub(crate) looked: HashMap<DocId, bool>,
     // the window's blocks whose text went into a block of its own, until it reads the page
     placed: HashMap<(DocId, String), String>,
     pub prefs: Prefs,
@@ -118,7 +119,7 @@ struct View {
 
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
-        Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), crossed: HashMap::new(), placed: HashMap::new(),
+        Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
             prefs: Prefs::default(), last: None, touched: vec![], sync: Syncing::default() }
     }
 
@@ -245,7 +246,7 @@ impl Pages {
         if let Some(v) = self.views.get_mut(&id) { v.retain(|v| on == Some(v.n)); }
         // the window may still edit the older drawing: what comes back is for its next read
         self.placed.retain(|(p, _), _| *p != id);
-        let more = self.crossed.contains_key(&id) && !self.at_newest(&id);
+        let more = self.looked.get(&id) != Some(&true) && !self.at_newest(&id);
         if !more { self.give_back(&id)?; }
         let mut out = self.read(page)?;
         if more { out["more"] = json!(true); }
@@ -268,8 +269,9 @@ impl Pages {
 
     // What was written in a block while another device deleted it comes back
     fn give_back(&mut self, id: &DocId) -> Result<(), String> {
-        let (Some(since), Some(doc)) = (self.crossed.remove(id), self.pages.get_mut(id)) else { return Ok(()) };
-        if doc.give_back(&since).map_err(err)? { self.touched.push(*id); }
+        let Some(doc) = self.pages.get_mut(id).filter(|_| self.looked.get(id) != Some(&true)) else { return Ok(()) };
+        if doc.give_back().map_err(err)? { self.touched.push(*id); }
+        self.looked.insert(*id, true);
         Ok(())
     }
 
@@ -278,7 +280,7 @@ impl Pages {
 
     /// The same for every page the window edits as it is, or not at all
     pub(crate) fn give_all_back(&mut self) -> Result<(), String> {
-        let ids: Vec<DocId> = self.crossed.keys().filter(|id| self.at_newest(id)).copied().collect();
+        let ids: Vec<DocId> = self.looked.iter().filter(|(id, l)| !**l && self.at_newest(id)).map(|(id, _)| id).copied().collect();
         ids.iter().try_for_each(|id| self.give_back(id))
     }
 
@@ -304,6 +306,7 @@ impl Pages {
         done?;
         let came = other.pages[&id].missing_since(&self.pages[&id].version()).map_err(err)?;
         self.part(&id)?;
+        self.looked.insert(id, false);
         self.page_doc(page)?.import(&came).map_err(err)
     }
 
@@ -332,7 +335,7 @@ impl Pages {
         let view = self.pages.insert(id, doc).ok_or("no such page")?;
         let main = self.pages.get_mut(&id).ok_or("no such page")?;
         // the person may have deleted what came since, or written where another device deleted
-        self.crossed.entry(id).or_insert(main.version());
+        self.looked.insert(id, false);
         let mut same = main.follow(&view).map_err(err)?;
         let views = self.views.entry(id).or_default();
         for v in views.iter_mut().skip(1) { if let Some(d) = &mut v.doc { same &= d.follow(&view).map_err(err)?; } }
@@ -1493,6 +1496,37 @@ pub(crate) mod tests {
                     assert_eq!(p[i].push(&mut m[i]).unwrap(), 0, "nothing more to do on {i}");
                     assert_eq!(texts(&mut p[i], &page), want, "join {join}, third {third}, on {i}");
                     assert!(p[i].problems().is_empty(), "{:?}", p[i].problems());
+                }
+            }
+        }
+    }
+
+    // Both have joined the two sides while a window still edits an older drawing,
+    // and then every device locks or ends: the first read after it, with no
+    // box in reach, brings the words back all the same, and once
+    #[test]
+    fn what_was_written_comes_back_after_a_lock_or_a_crash_everywhere() {
+        for join in [true, false] {
+            for lock in [true, false] {
+                let (mut m, mut p, page, ids) = three();
+                writes(&mut p[1], &page, &ids[1], "twoXY");
+                p[1].push(&mut m[1]).unwrap();
+                takes_away(&mut p[0], &page, &ids, join);
+                p[0].push(&mut m[0]).unwrap();
+                for i in 0..3 {
+                    drawn(&mut p[i], &page, None);
+                    p[i].pull(&m[i]).unwrap();
+                    p[i].save(&mut m[i], lock).unwrap();
+                    p[i] = Pages::new(m[i].device());
+                    assert!(p[i].restore(&m[i]).unwrap());
+                }
+                let want = if join { "onetwo|XY|three" } else { "one|XY|three" };
+                for (i, p) in p.iter_mut().enumerate() { drawn(p, &page, None); assert_eq!(texts(p, &page), want, "join {join}, lock {lock}, on {i}"); }
+                for _ in 0..3 { for i in 0..3 { p[i].push(&mut m[i]).unwrap(); p[i].pull(&m[i]).unwrap(); } }
+                for i in 0..3 {
+                    drawn(&mut p[i], &page, None);
+                    assert_eq!(p[i].push(&mut m[i]).unwrap(), 0, "nothing more to do on {i}");
+                    assert_eq!(texts(&mut p[i], &page), want, "once, join {join}, lock {lock}, on {i}");
                 }
             }
         }
