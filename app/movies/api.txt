@@ -8,8 +8,8 @@ crate: pub mod movies_cast_auth
 crate: pub mod movies_convert
 crate: pub mod prelude
 crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn close_libraries(device: &Device)
-crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn keys_kept(dir: &std::path::Path) -> bool
-crate::movies: #[cfg(not(target_os = "android"))] pub fn dropped(paths: Vec<PathBuf>)
+crate::movies: #[cfg(all(any(test, feature = "testing"), unix))] pub fn keys_kept(device: &Device) -> bool
+crate::movies: #[cfg(not(target_os = "android"))] pub fn dropped(device: &Device, paths: Vec<PathBuf>)
 crate::movies: #[derive(Default)] pub struct Importing
 crate::movies: impl Blobs for InShared<'_, '_>
 crate::movies: impl Blobs for Lazy<'_>
@@ -20,13 +20,13 @@ crate::movies: impl LocalFile
 crate::movies: impl LocalFile :: pub fn open(p: &std::path::Path) -> Option<LocalFile>
 crate::movies: impl LocalFile :: pub fn try_clone(&self) -> Option<LocalFile>
 crate::movies: impl MoviesExt for Device
+crate::movies: impl OfSitting for Mem
 crate::movies: impl commonty_movies_core::probe::At for LocalFile
 crate::movies: impl<R: std::io::Read> std::io::Read for Counted<R>
 crate::movies: pub fn copy_of(tracks: &[library::Track], how: &str) -> Option<(commonty_movies_convert::plan::Copy, String)>
 crate::movies: pub fn family(record: &str) -> Result<Namespace, String>
-crate::movies: pub fn forget(device: &Device, ended: u64)
-crate::movies: pub fn forget_keys(dir: &std::path::Path, ended: u64)
-crate::movies: pub fn keep_keys(dir: &std::path::Path, c: &commonty_storage::client::Client, epoch: u64)
+crate::movies: pub fn forget()
+crate::movies: pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client)
 crate::movies: pub fn recap(device: &Device)
 crate::movies: pub fn recent_held(device: &Device) -> u64
 crate::movies: pub struct LocalFile(std::fs::File, u64)
@@ -43,7 +43,6 @@ crate::movies: pub trait MoviesExt :: fn movie_range(&self, video: &str, at: u64
 crate::movies: pub trait MoviesExt :: fn movie_stored(&self, video: &str) -> Result<(String, u64, u64, String), String>
 crate::movies: pub trait MoviesExt :: fn movies(&self, action: &Value) -> Result<Value, String>
 crate::movies: pub trait MoviesExt :: fn movies_download(&self, action: &Value)
-crate::movies: pub trait MoviesExt :: fn movies_import_note(&self, f: impl FnOnce(&mut Importing))
 crate::movies: pub trait MoviesExt :: fn movies_import_run(&self, action: &Value) -> Result<(), String>
 crate::movies: pub trait MoviesExt :: fn movies_import_state(&self) -> Value
 crate::movies: pub trait MoviesExt :: fn movies_lookup(&self, action: &Value)
@@ -127,6 +126,7 @@ crate::movies_cast: impl Pairings :: pub fn pin(m: &Mutex<Pairings>, r: &Receive
 crate::movies_cast: impl Pairings :: pub fn start(m: &Mutex<Pairings>, r: &Receiver) -> Result<(), String>
 crate::movies_cast: impl Receiver
 crate::movies_cast: impl Receiver :: pub fn id(&self) -> String
+crate::movies_cast: impl commonty_app_device::sitting::OfSitting for Found
 crate::movies_cast: impl rustls::client::danger::ServerCertVerifier for AnyCert
 crate::movies_cast: pub fn airplay_play(tv: &mut airplay::Proven, session: &str, url: &str, from: f64, total_secs: f64) -> Result<(), String>
 crate::movies_cast: pub fn airplay_session(mut tv: airplay::Proven, session: &str, from: f64, orders: mpsc::Receiver<Order>, state: Arc<Mutex<State>>) -> Result<(), String>
@@ -161,19 +161,26 @@ crate::movies_cast_auth: pub fn field_bytes(out: &mut Vec<u8>, n: u8, b: &[u8])
 crate::movies_cast_auth: pub fn fields(m: &[u8]) -> Option<Vec<(u64, Pb<'_>)>>
 crate::movies_cast_auth: pub fn varint(out: &mut Vec<u8>, mut v: u64)
 crate::movies_convert: #[derive(Default)] pub struct Pieces
+crate::movies_convert: #[derive(Default)] pub struct Sessions(HashMap<String, Running>)
 crate::movies_convert: impl Drop for Running
 crate::movies_convert: impl MoviesConvertExt for Device
+crate::movies_convert: impl OfSitting for Sessions
+crate::movies_convert: impl Running
+crate::movies_convert: impl Running :: pub fn new(pieces: Shared, stop: Stop) -> Running
+crate::movies_convert: impl Sessions
+crate::movies_convert: impl Sessions :: pub fn end(&mut self, id: &str)
+crate::movies_convert: impl Sessions :: pub fn keep(&mut self, mut begun: Running) -> Result<String, String>
+crate::movies_convert: impl Sessions :: pub fn pieces(&self, id: &str) -> Result<Shared, String>
 crate::movies_convert: pub const NOT_YET: &str
 crate::movies_convert: pub enum Stop
 crate::movies_convert: pub enum Stop :: Box(tokio::task::AbortHandle)
 crate::movies_convert: pub enum Stop :: Here { child: Arc<Mutex<Option<std::process::Child>>>, _serve: serve::Session }
 crate::movies_convert: pub fn boxes_changed()
 crate::movies_convert: pub fn convert_here(total: u64, container: &str, read: serve::Ranges, target: Target, from: f64, copy: plan::Copy, burn: Option<u32>) -> Result<(Shared, Stop), String>
-crate::movies_convert: pub fn end_session(id: &str)
 crate::movies_convert: pub fn forget()
-crate::movies_convert: pub fn keep_session(pieces: Shared, stop: Stop) -> Result<String, String>
-crate::movies_convert: pub fn piece(session: &str, n: usize) -> Result<Vec<u8>, String>
+crate::movies_convert: pub fn piece_of(pieces: &Shared, n: usize) -> Result<Vec<u8>, String>
 crate::movies_convert: pub fn still_of(f: &crate::movies::LocalFile, container: &str, duration_ms: u64) -> Option<Vec<u8>>
+crate::movies_convert: pub struct Running
 crate::movies_convert: pub trait MoviesConvertExt
 crate::movies_convert: pub trait MoviesConvertExt :: fn fresh_box_places(&self) -> Result<Vec<u64>, String>
 crate::movies_convert: pub trait MoviesConvertExt :: fn movie_convert(&self, app: &tauri::AppHandle, action: &Value) -> Result<Value, String>

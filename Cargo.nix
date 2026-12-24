@@ -5067,7 +5067,10 @@ rec {
             features = [ "rt-multi-thread" ];
           }
         ];
-
+        features = {
+          "home-loss-protection" = [ "commonty-storage/home-loss-protection" ];
+        };
+        resolvedDefaultFeatures = [ "home-loss-protection" ];
       };
       "commonty-accounts-mail-test" = rec {
         crateName = "commonty-accounts-mail-test";
@@ -6312,9 +6315,10 @@ rec {
           }
         ];
         features = {
+          "home-loss-protection" = [ "commonty-storage/home-loss-protection" "commonty-accounts-keys/home-loss-protection" "commonty-storage-net/home-loss-protection" ];
           "testing" = [ "dep:tempfile" "dep:commonty-mail-box" ];
         };
-        resolvedDefaultFeatures = [ "testing" ];
+        resolvedDefaultFeatures = [ "home-loss-protection" "testing" ];
       };
       "commonty-app-games" = rec {
         crateName = "commonty-app-games";
@@ -9937,7 +9941,9 @@ rec {
             packageId = "tempfile";
           }
         ];
-
+        features = {
+        };
+        resolvedDefaultFeatures = [ "home-loss-protection" ];
       };
       "commonty-storage-core" = rec {
         crateName = "commonty-storage-core";
@@ -10145,7 +10151,10 @@ rec {
             features = [ "test-util" ];
           }
         ];
-
+        features = {
+          "home-loss-protection" = [ "commonty-storage/home-loss-protection" ];
+        };
+        resolvedDefaultFeatures = [ "home-loss-protection" ];
       };
       "commonty-transport" = rec {
         crateName = "commonty-transport";

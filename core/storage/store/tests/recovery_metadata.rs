@@ -1,6 +1,7 @@
 use commonty_storage::{Client,keys::Keys,recovery::{self,Envelope},boxes::{MemStore,PieceStore}};
 use std::{collections::BTreeMap,sync::Arc};
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn chunked_catalog_authenticates_order_and_requires_every_chunk() {
     let dir=tempfile::tempdir().unwrap();let (mut client,secret)=Client::init(dir.path(),"chunks").unwrap();
@@ -40,6 +41,7 @@ fn chunked_catalog_authenticates_order_and_requires_every_chunk() {
     assert!(Envelope::open_recovery(&root,&key).is_err());
 }
 
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn large_catalog_is_admitted_with_chunk_pins_on_independent_homes() {
     let dir=tempfile::tempdir().unwrap();let (mut client,secret)=Client::init(dir.path(),"chunks").unwrap();
@@ -74,6 +76,7 @@ fn streaming_catalog_hash_preserves_existing_acknowledgement_identity() {
 }
 
 // a refused admission leaves none of the pages it staged
+#[cfg_attr(not(feature = "home-loss-protection"), ignore = "home-loss protection is off in this build (src/protection.rs)")]
 #[test]
 fn a_rejected_admission_leaves_no_pages() {
     let dir=tempfile::tempdir().unwrap();let (client,_)=Client::init(dir.path(),"refused").unwrap();

@@ -21,7 +21,8 @@ use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 use std::collections::HashMap;
-use std::sync::{Condvar, Mutex, OnceLock};
+use commonty_app_device::sitting::{OfSitting, Sitting};
+use std::sync::{Arc, Condvar, Mutex};
 
 type Key = [u8; 32];
 
@@ -101,15 +102,18 @@ impl Originals {
     }
 }
 
-pub fn originals() -> &'static Originals {
-    static O: OnceLock<Originals> = OnceLock::new();
-    O.get_or_init(Originals::default)
+#[derive(Default)]
+struct Counts(Arc<Originals>);
+impl OfSitting for Counts {
+    const APP: &'static str = "photos";
+}
+impl Drop for Counts {
+    // what waits for an answer waits no more
+    fn drop(&mut self) { self.0.clear(); }
 }
 
-/// The app locked: every count starts again
-pub fn forget() {
-    originals().clear();
-}
+/// The counts of a sitting: each starts again after a lock
+pub fn originals(s: &Sitting) -> Option<Arc<Originals>> { s.memory(|c: &mut Counts| c.0.clone()) }
 
 fn id_of(s: &str) -> Result<Key, String> {
     commonty_photos_core::fingerprint::parse(s).ok_or_else(|| "not a photo's id".into())
@@ -215,6 +219,7 @@ impl PhotosAgentExt for Device {
     fn photos_agent_served(&self, req: Request, program: &str, grant: &Grant, input: Option<&Path>,
         confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         self.photos_unlocked()?;
+        let s = self.this_sitting().ok_or("locked")?;
         let p = library_of(self)?;
         let b = Store(self);
         let now = commonty_app_device::device::now() as i64;
@@ -237,7 +242,7 @@ impl PhotosAgentExt for Device {
                 // each thousand originals more in a sitting asks first, before
                 // the library is held (others wait on the question meanwhile)
                 if matches!(what.as_str(), "original" | "edited") {
-                    originals().take(program, ASK_EVERY, confirm)?;
+                    originals(&s).ok_or("locked")?.take(program, ASK_EVERY, confirm)?;
                 }
                 let lib = p.read().unwrap_or_else(|e| e.into_inner());
                 let item = reached(&lib, grant, &i).ok_or("no such photo")?;

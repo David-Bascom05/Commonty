@@ -1,0 +1,43 @@
+# apt packages for a job, the .deb files kept from an earlier run of main
+# (docs/design/ci.md, apt). One cache for the app's Linux jobs: the job with
+# the longest list saves it, a week's and an image's at a time.
+#   uses: ./.github/actions/apt
+#   with: { packages: "...", save: "true" }    # save: one job only, on main
+name: apt
+description: installs apt packages from a kept cache, each file checked against the signed index
+inputs:
+  packages:
+    description: the packages, separated by spaces
+    required: true
+  save:
+    description: on main, keep what was fetched
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      run: |
+        week=$(date -u +%G%V)
+        list=$(printf '%s %s' "${LINUX_DEPS:-}" "${LINUX_MEDIA:-}" | sha256sum | cut -c1-8)
+        echo "prefix=apt-$ImageOS-$RUNNER_ARCH-" >> "$GITHUB_OUTPUT"
+        echo "key=apt-$ImageOS-$RUNNER_ARCH-$ImageVersion-$week-$list" >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/apt-debs
+        key: ${{ steps.key.outputs.key }}
+        # an older week's files still serve: each is checked before use
+        restore-keys: ${{ steps.key.outputs.prefix }}
+    - shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        APT_CACHE: ${{ runner.temp }}/apt-debs
+      run: |
+        # shellcheck disable=SC2086 # one package per word
+        bash "$GITHUB_WORKSPACE/.github/apt-install.sh" $PACKAGES
+    - if: inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/apt-debs
+        key: ${{ steps.key.outputs.key }}
