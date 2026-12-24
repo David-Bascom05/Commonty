@@ -20,6 +20,11 @@ use std::time::{Duration, Instant};
 
 // how far a request's clock may be from the box's, and how long its nonce is kept
 pub const SKEW: u64 = 120;
+
+// a refusal for the time a request was signed at: the app reads both back
+pub(crate) fn stale_words(signed: u64, clock: u64) -> String {
+    format!("stale request: signed {signed}, the box's clock {clock}")
+}
 // a Stale answer to a request signed before the box started: this, then the
 // second it started
 pub const STARTED: &str = "signed before this box started at ";
@@ -637,7 +642,7 @@ impl PieceServer {
         let mut seen = self.nonces.lock().unwrap_or_else(|e| e.into_inner());
         let t = clock();
         if req.time.abs_diff(t) > SKEW {
-            return Some(format!("stale request: signed {}, the box's clock {t}", req.time));
+            return Some(stale_words(req.time, t));
         }
         let started = self.started.load(std::sync::atomic::Ordering::Relaxed);
         if req.time <= started {

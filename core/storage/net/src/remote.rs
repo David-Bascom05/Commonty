@@ -1130,8 +1130,8 @@ mod tests {
         assert_eq!(c.off(), None, "set right");
         c.refused(&words(4610, 1010, "box"));
         assert_eq!(c.off(), None, "another took what was signed just now: that box's clock");
-        c.refused(&words(9000, 1800, "box"));
-        assert_eq!(c.off(), Some(-7200));
+        c.refused(&crate::server::stale_words(9000, 1800));
+        assert_eq!(c.off(), Some(-7200), "as a box says it");
     }
 
     // the relay's words reach the clock through a call
