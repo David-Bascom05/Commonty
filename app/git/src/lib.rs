@@ -9,6 +9,7 @@ mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
 pub mod git;
+pub mod keys;
 pub mod gitworld;
 
 use commonty_app_device::device::Device;

@@ -47,3 +47,4 @@
 .buckets form, .buckets .bucket-made { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .buckets form c-button { align-self: flex-start; }
 .bucket-line { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: 600; }
+.switch-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

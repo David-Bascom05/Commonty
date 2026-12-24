@@ -138,7 +138,7 @@ service! {
     /// and a check or an approval is for one. A review that does not approve is
     /// a comment.
     Repository = "repo", thing "repository", access Some(Service::Git),
-    places [Device, OwnBox], served false,
+    places [Device, OwnBox], served true,
     {
         Fetch = "fetch", "Clone and fetch", Read, Thing, writes false, stores false, risky false;
         Comment = "comment", "Comment", Comment, Thing, writes true, stores false, risky false;

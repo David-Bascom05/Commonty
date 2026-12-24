@@ -1645,10 +1645,13 @@ version = "0.1.0"
 dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-limited",
+ "commonty-agent",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-ci-workflow",
  "commonty-git",
+ "commonty-git-keys",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -2201,6 +2204,26 @@ name = "commonty-git-core"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "commonty-git-keys"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "commonty-accounts-limited",
+ "commonty-agent",
+ "commonty-git",
+ "commonty-git-core",
+ "commonty-git-testing",
+ "commonty-storage",
+ "flate2",
+ "futures-util",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

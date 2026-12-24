@@ -35,12 +35,16 @@ let
         "commonty-git-box"
         "commonty-git-monty"
         "commonty-git-testing"
+        "commonty-git-keys"
         "commonty-agent"
       ]
       (rust.workspace {
         commonty-git-core = crate ./core [ ./core/tests ];
         commonty-git = crate ./remote [ ./remote/tests ];
         commonty-git-testing = crate ./testing [ ./testing/tests ];
+        commonty-git-keys = crate ./keys [ ./keys/tests ];
+        commonty-accounts-limited = crate ../accounts/limited [ ];
+        commonty-accounts-core = crate ../accounts/core [ ];
         commonty-agent = crate ../../app/agent [ ];
         commonty-git-view = crate ./view [ ./view/tests ];
         commonty-git-box = crate ./box [ ./box/tests ];
@@ -80,6 +84,11 @@ if runTests then
       # agent (testing/, never in a build for members)
       name = "commonty-git-testing";
       path = withGit members.commonty-git-testing [ device ];
+    }
+    {
+      # stock git over HTTP with a limited key (keys/, the app serves it)
+      name = "commonty-git-keys";
+      path = withGit members.commonty-git-keys [ ];
     }
     {
       # the agent's requests, frames, socket, program choice, limits, install

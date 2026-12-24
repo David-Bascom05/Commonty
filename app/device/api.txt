@@ -222,6 +222,7 @@ crate::device: impl Device :: pub fn check_online(&self) -> Option<bool>
 crate::device: impl Device :: pub fn client_inner(&self, wait: Option<std::time::Duration>) -> Result<std::sync::MutexGuard<'_, Inner>, String>
 crate::device: impl Device :: pub fn file_exists(&self, name: &str) -> Result<bool, String>
 crate::device: impl Device :: pub fn get_file(&self, name: &str) -> Result<Vec<u8>, String>
+crate::device: impl Device :: pub fn git_address(&self) -> std::sync::MutexGuard<'_, Option<Served>>
 crate::device: impl Device :: pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner>
 crate::device: impl Device :: pub fn keep_apps(&self, apps: commonty_app_core::apps::Choices) -> Result<(), String>
 crate::device: impl Device :: pub fn keep_order(&self, order: commonty_app_core::apps::Order) -> Result<(), String>
@@ -304,6 +305,7 @@ crate::device: pub struct Parts :: pub store: Box<dyn KeyStore>
 crate::device: pub struct Parts :: pub users: Mutex<Option<Arc<Users>>>
 crate::device: pub struct Parts :: pub views: crate::reads::Views
 crate::device: pub type Replacing = (Keys, Keys, u64, Vec<u8>)
+crate::device: pub type Served = (std::net::SocketAddr, Box<dyn Send>)
 crate::devkey: impl DeviceKey for HeldKey
 crate::devkey: impl HeldKey
 crate::devkey: impl HeldKey :: pub fn load(store: &dyn KeyStore, pin: Option<&str>) -> Result<HeldKey, String>

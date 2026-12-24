@@ -12,6 +12,9 @@ commonty-app-device = { path = "../device" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-git = { path = "../../core/git/remote" }
+commonty-git-keys = { path = "../../core/git/keys" }
+commonty-accounts-limited = { path = "../../core/accounts/limited" }
+commonty-agent = { path = "../agent" }
 commonty-storage = { path = "../../core/storage/store" }
 ed25519-dalek = "2"
 getrandom = "0.2"

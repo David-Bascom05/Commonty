@@ -3,7 +3,6 @@
 "use strict";
 const allowed = new Set([
   "status",
-  "buckets",
   "list_things",
   "open_thing",
   "unlock",
@@ -37,6 +36,8 @@ const allowed = new Set([
   "network",
   "computers",
   "crash",
+  "buckets",
+  "git_keys",
   "passwords",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {
