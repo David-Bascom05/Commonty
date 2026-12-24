@@ -1,14 +1,19 @@
 # A release's data folder
 
 `0.N` here is what app-v0.N wrote when someone signed up, read by
-`src/e2e_upgrade.rs`. When a release is tagged, add its folder and remove the
-oldest.
+`src/e2e_upgrade.rs`. When a release is tagged, add its folder; none is
+removed, since someone may still update from it (raise the range the test
+names).
+
+`back.sh` runs the same test and then has 0.13 (built from its tag, with
+`open.rs`) open each folder again after this build has used it.
 
 In a worktree of the tag, append this test to the end-to-end tests
 (`app/device/src/e2e.rs`; before 0.14, `app/tauri/src/e2e.rs`), then run
 `cargo build -p commonty` and
 `DATA_OUT=<here>/0.N cargo test write_data_folder`. Where sign-up has changed
-since, make the account as that release's own first test does.
+since, make the account as that release's own first test does (before 0.11,
+`SignIn::Create { pin: pin() }` alone: no recovery key is typed back).
 
 ```rust
 #[test]
