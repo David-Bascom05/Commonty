@@ -572,8 +572,12 @@ fn a_damaged_copy_a_commitment_pins_leaves_the_record_and_is_rebuilt() {
     }
     let report = w.repair_report(&(0..4).collect::<Vec<_>>(), false);
     assert!(report.bad_pieces >= names.len(), "{report:?}");
-    // the store kept the damaged bytes: a commitment pins them
-    assert!(names.iter().all(|n| w.boxes[bad].store.exists(n).unwrap()), "nothing pinned: the test proves nothing");
+    // the store kept the damaged bytes: a commitment pins them. Without
+    // home-loss protection (commonty_storage::protection) nothing pins a copy:
+    // the damaged one is dropped, and the piece rebuilt here or elsewhere
+    if commonty_storage::protection::ON {
+        assert!(names.iter().all(|n| w.boxes[bad].store.exists(n).unwrap()), "nothing pinned: the test proves nothing");
+    }
     let place = commonty_storage_net::config::place_id(&w.boxes[bad].key.verifying_key().to_bytes());
     // the newest record of each stripe (an old one may stay pinned beside the damaged copy)
     let mut newest: std::collections::BTreeMap<String, Stripe> = Default::default();
