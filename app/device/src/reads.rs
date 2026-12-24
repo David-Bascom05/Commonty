@@ -32,6 +32,7 @@ pub const KEPT: &[&str] = &[
     "movies/state",
     "movies/trash",
     "movies/prefs",
+    "projects/",
 ];
 
 /// The files a save may leave in the inbox while a sync has the client:
@@ -56,6 +57,8 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         vec!["mail"]
     } else if name.starts_with("git/") {
         vec!["git"]
+    } else if name.starts_with("projects/") {
+        vec!["projects"]
     } else if name.starts_with(commonty_app_core::apps::FOLDER) {
         vec!["home", "settings"]
     } else {

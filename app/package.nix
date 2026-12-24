@@ -131,6 +131,8 @@ let
       "-p"
       "commonty-app-pages"
       "-p"
+      "commonty-app-projects"
+      "-p"
       "commonty-app-mail"
       "-p"
       "commonty-app-git"

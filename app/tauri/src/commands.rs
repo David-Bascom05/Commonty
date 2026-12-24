@@ -860,6 +860,19 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
     }
 }
 
+/// Projects (docs/design/projects.md): lists, boards, issues, triage,
+/// cycles, projects and the roadmap, from the device's copy, kept by core's
+/// saves (app/projects)
+#[tauri::command(async)]
+pub fn projects(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    match action["do"].as_str() {
+        Some("save") => crate::projects::save(&app, &device, &action["action"]),
+        Some("importApi") => commonty_app_projects::import_api(&device, &action),
+        _ => commonty_app_projects::handle(&device, &action),
+    }
+}
+
 #[cfg(test)]
 mod registered {
     // a command in COMMANDS the handler list in lib.rs lacks fails in the window only

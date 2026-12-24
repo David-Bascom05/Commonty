@@ -1,0 +1,28 @@
+[package]
+name = "commonty-app-projects"
+description = "The app's Projects (docs/design/projects.md): a person's teams on this device, kept by core's saves"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version = "1.92"
+
+[dependencies]
+commonty-app-device = { path = "../device" }
+commonty-projects = { path = "../../core/projects" }
+commonty-storage = { path = "../../core/storage/store" }
+getrandom = "0.2"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+zeroize = "1"
+
+[dev-dependencies]
+commonty-app-device = { path = "../device", features = ["testing"] }
+commonty-app-core = { path = "../core" }
+commonty-app-authn = { path = "../authn" }
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-storage-net = { path = "../../core/storage/net" }
+ed25519-dalek = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "net"] }
+tempfile = "3"

@@ -22,6 +22,7 @@
 .home-page .tile.computers { background: var(--mark); color: var(--navy-deep); }
 .home-page .tile.sites { background: var(--picked); color: var(--navy); }
 .home-page .tile.movies { background: #2E6F8E; }
+.home-page .tile.projects { background: var(--navy-2); }
 .home-page .tile.pages { background: var(--navy-deep, var(--navy)); }
 .home-page .tile.passwords { background: #5B3E96; }
 .home-page .tile .icon { width: 40px; height: 40px; }
