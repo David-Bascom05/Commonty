@@ -1335,13 +1335,13 @@ fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
         .put(&rname, &own.receipt(&lease, x, 1).encode())
         .unwrap();
     assert_eq!(seen(&mut c), 0, "a receipt the box signed itself counted");
-    // the key is kept beside the catalog
-    let reopened = Client::open(&dir.path().join("laptop")).unwrap();
-    assert_eq!(reopened.worker_key, c.worker_key);
     honest[x as usize - 1]
         .put(&rname, &worker.receipt(&lease, x, 1).encode())
         .unwrap();
     assert_eq!(seen(&mut c), 1, "the Worker's receipt did not count");
+    // the key is kept beside the catalog
+    let reopened = Client::open(&dir.path().join("laptop")).unwrap();
+    assert_eq!(reopened.worker_key, c.worker_key);
 }
 
 // A box that is up and answers for everything but one piece, refusing it with
