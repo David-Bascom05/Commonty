@@ -158,6 +158,8 @@ base64 = "0.22"
 tempfile = "3"
 # the certificate trusted from inside the app (nsstest.rs)
 commonty-loopback = { path = "../../core/loopback" }
+# a device unlocked with no account (agent.rs tests)
+commonty-app-device = { path = "../device", features = ["testing"] }
 # a fake Chromecast's certificates, made in the test (movies_cast.rs)
 rcgen = "0.14"
 rsa = "0.10"

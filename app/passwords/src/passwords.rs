@@ -597,6 +597,87 @@ mod tests {
         assert!(a.get_range("files/x/none", 0, 10).is_err());
     }
 
+    // A change told as failed is not made, then or later: whichever write of
+    // it found no room, the old password stays, through the next save and the
+    // next start, and trying again changes it with no copy beside it
+    #[test]
+    fn a_change_that_failed_never_happens() {
+        for at in 0..4 {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path().join("laptop");
+            let (c, _) = Client::init(&dir, "laptop").unwrap();
+            let s = Mine(Mutex::new(c));
+            let mut screen = Vault::load(&s).unwrap();
+            let id = screen.create(&s, login("first")).unwrap()["id"].as_str().unwrap().to_string();
+            let spare = screen.create(&s, login("spare")).unwrap()["id"].as_str().unwrap().to_string();
+            let full = Arc::new(commonty_storage::boxes::Faults::default());
+            s.c().faults = Some(full.clone());
+            full.full_after(at);
+            let changed = screen.update(&s, &id, login("changed"), None);
+            full.full_after(at);
+            let added = screen.create(&s, login("added"));
+            full.full_after(at);
+            let gone = screen.purge(&s, &spare);
+            full.disarm();
+            s.c().faults = None;
+            assert!(at > 0 || (changed.is_err() && added.is_err() && gone.is_err()), "no room, and nothing was said");
+            // what was told as made is there, what was told as failed is not
+            let mut want = vec![if changed.is_ok() { "changed" } else { "first" }];
+            if added.is_ok() { want.push("added"); }
+            if gone.is_err() { want.push("spare"); }
+            want.sort_unstable();
+            assert_eq!(shown(&s), want, "at once ({at})");
+            screen.create(&s, login("later")).unwrap();
+            want.push("later");
+            want.sort_unstable();
+            assert_eq!(shown(&s), want, "after the next save ({at})");
+            drop(s);
+            let s = Mine(Mutex::new(Client::open(&dir).unwrap()));
+            assert_eq!(shown(&s), want, "after a restart ({at})");
+            if changed.is_err() {
+                screen.update(&s, &id, login("changed"), None).unwrap();
+                let now = logins(&s);
+                assert!(now.contains_key("changed") && !now.contains_key("first"), "{at}: {now:?}");
+                assert!(now.values().all(|(_, own)| *own), "a copy beside it ({at}): {now:?}");
+            }
+        }
+    }
+
+    struct One(commonty_app_device::device::Device);
+
+    impl super::Shell for One {
+        fn device(&self, f: &mut dyn FnMut(&commonty_app_device::device::Device)) {
+            f(&self.0)
+        }
+        fn tell(&self, _: &str) {}
+        fn show(&self) {}
+    }
+
+    // An import's changes are one: whichever write finds no room, all of them
+    // are made or none, then and after the next save
+    #[test]
+    fn several_changes_are_made_together_or_not_at_all() {
+        use commonty_app_device::testing::{alone, PIN};
+        for at in 0..12 {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = alone(tmp.path());
+            d.unlock(Some(PIN)).unwrap();
+            let s = super::DeviceStore(Arc::new(One(d.clone())));
+            s.put("items/old", b"old").unwrap();
+            let held = |s: &super::DeviceStore| ["items/old", "items/a", "items/b", "items/c"].map(|n| s.get(n).is_ok());
+            let full = Arc::new(commonty_storage::boxes::Faults::default());
+            d.with_client_mut(|c| { c.faults = Some(full.clone()); Ok(()) }).unwrap();
+            full.full_after(at);
+            let done = s.apply(&[("items/a".into(), Some(b"a".to_vec())), ("items/b".into(), Some(b"b".to_vec())), ("items/old".into(), None), ("items/c".into(), Some(b"c".to_vec()))]);
+            full.disarm();
+            d.with_client_mut(|c| { c.faults = None; Ok(()) }).unwrap();
+            let want = if done.is_ok() { [false, true, true, true] } else { [true, false, false, false] };
+            assert_eq!(held(&s), want, "at once ({at}): {done:?}");
+            s.put("items/later", b"later").unwrap();
+            assert_eq!(held(&s), want, "after the next save ({at}): {done:?}");
+        }
+    }
+
     // a laptop and a phone of one account, over the same boxes
     fn two_devices(dir: &Path) -> (Mine, Mine) {
         let boxes: Vec<Arc<MemStore>> = (0..3).map(|_| Arc::new(MemStore::new(1 << 40))).collect();
