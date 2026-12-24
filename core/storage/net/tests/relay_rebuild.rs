@@ -7,7 +7,7 @@
 mod relay_world;
 use commonty_storage::boxes::PieceStore;
 use commonty_storage_net::relay_budget::{Urgency, BOOK, BOX, CHECKS};
-use commonty_storage_net::wire::now;
+use commonty_storage_net::wire::{now, skip};
 use commonty_storage_core::disks::disk_place;
 use relay_world::{world, CLOCK};
 use std::sync::atomic::Ordering;
@@ -59,4 +59,28 @@ fn a_disk_pulled_behind_the_relay_is_missed_after_a_day() {
     w.rounds(96);
     assert!(silent() >= 86_400 - 900, "{}", silent());
     assert_eq!(r.silence(w.place(1), now()), 0);
+}
+
+// A box that was gone and is heard from is asked again in the next round,
+// whatever held its questions back
+#[test]
+fn a_box_heard_from_counts_as_back_in_the_next_round() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 8);
+    w.midnight();
+    w.boxes[3].up.store(false, Ordering::SeqCst);
+    w.rounds(12);
+    let r = &w.boxes[0].repair;
+    r.peers.forget();
+    r.round();
+    assert!(r.silence(w.place(3), now()) >= 600);
+    // it is back, and its own round asks the others
+    w.boxes[3].up.store(true, Ordering::SeqCst);
+    w.boxes[3].repair.round();
+    // a minute later, with the relay frames of a new minute
+    skip(60);
+    r.round();
+    // answered in this round: a second or two at most since
+    let silent = r.silence(w.place(3), now());
+    assert!(silent < 60, "{silent}");
 }

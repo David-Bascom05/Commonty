@@ -135,6 +135,9 @@ pub trait PieceStore: Send + Sync {
     // and whether it is up; none for a store of one disk, and for a box too
     // old to say (commonty_storage_core::disks::disks_or_one)
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>>;
+    // Something says the box may be back: whatever held its questions back
+    // for not answering is forgotten, and the next one is asked
+    fn ask_again(&self) {}
     // whether the store takes account chains from a checkpoint (CTYACCT2,
     // storage.md, Checkpoints): a box says so (`FEATURE_CHECKPOINTS`), one
     // too old to read them answers without saying; an error is neither (ask
@@ -1613,6 +1616,7 @@ impl PieceStore for Scoped {
     fn space(&self) -> io::Result<(u64, u64)> {
         self.inner.space()
     }
+    fn ask_again(&self) { self.inner.ask_again() }
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
         self.inner.disks()
     }
