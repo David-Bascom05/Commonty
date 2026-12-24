@@ -84,6 +84,7 @@ crate::content::recovery: impl Content<'_>
 crate::content::recovery: impl Content<'_> :: pub fn export_recovery_roots(&self) -> Result<Vec<u8>, String>
 crate::content::recovery: impl Content<'_> :: pub fn import_recovery_roots(&mut self, bytes:&[u8]) -> Result<(), String>
 crate::content::recovery: impl Content<'_> :: pub fn maintain_recovery(&mut self) -> Result<bool, String>
+crate::content::recovery: impl Content<'_> :: pub fn remembers_recovery_roots(&self) -> bool
 crate::content::recovery: impl Content<'_> :: pub fn scrub_recovery(&mut self) -> Result<bool, String>
 crate::content::recovery: impl Content<'_> :: pub fn scrub_recovery_page(&mut self, previous:Option<&ScrubProgress>, budget:u64) -> Result<ScrubStep, String>
 crate::content::recovery: impl Content<'_> :: pub fn set_recovery_work_budget(&mut self, bytes:u64)

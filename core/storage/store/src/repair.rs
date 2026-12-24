@@ -693,6 +693,12 @@ pub trait Frames {
     fn notes(&self) -> bool {
         false
     }
+    // what another box said of a piece it is to hold, asked just now
+    fn said(&self, _place: u64, _holds: bool) {}
+    // whether the owner's account has still to go to a box in this round
+    fn owes_account(&self, _owner: &[u8; 32], _place: u64) -> bool {
+        true
+    }
 }
 
 // every box is asked, always
@@ -1092,7 +1098,7 @@ pub fn run_box_names(
     let given = std::cell::RefCell::new(BTreeSet::new());
     let give = |place: u64, s: &Arc<dyn PieceStore>| {
         if let Some(a) = &account {
-            if place != my_place && given.borrow_mut().insert(place) {
+            if place != my_place && given.borrow_mut().insert(place) && h.frames.owes_account(&owner.owner, place) {
                 let _ = s.put(ACCOUNT, a);
             }
         }
@@ -1200,7 +1206,7 @@ pub fn run_box_names(
         let mut heard: Vec<Holder> = Vec::new();
         let mut not_asked = false;
         let mut over = false;
-        let spots = h.spots;
+        let (spots, frames) = (h.spots, h.frames);
         for h in &st.holders {
             let report_for = match fleet.store(h.place) {
                 Some(s) => {
@@ -1229,6 +1235,9 @@ pub fn run_box_names(
                         }
                         Word::Over => { over = true; 0 }
                     };
+                    if h.place != my_place && matches!(present, Word::Holds | Word::Lost) {
+                        frames.said(h.place, present == Word::Holds);
+                    }
                     not_asked |= present == Word::NotAsked;
                     Seen {
                         holder: *h,
@@ -1560,6 +1569,25 @@ pub fn run_box_names(
 pub const NOTES: &str = "unsent/";
 fn note_name(place: u64, stripe: &str) -> String {
     format!("{NOTES}{place}/{}", stripe.trim_start_matches("stripes/"))
+}
+
+// "box `place` answered without a piece it was to hold, and another box rebuilt
+// it": kept on this box's own disk in the owner's space until its next round,
+// which then asks for the rest that box is to hold
+pub const EMPTIED: &str = "emptied/";
+pub fn emptied_name(place: u64) -> String {
+    format!("{EMPTIED}{place}")
+}
+
+/// The places that `new` says lost their piece since `old`: a holder gone from
+/// it, with a later copy of the piece made since, there or at another place. A
+/// box away keeps its line, and one that let a double go had the other listed
+pub fn emptied(old: &Stripe, new: &Stripe) -> BTreeSet<u64> {
+    let made = |h: &Holder| new.holders.iter().any(|n| {
+        n.piece == h.piece && n.gen > h.gen
+            && (n.place == h.place || !old.holders.iter().any(|o| (o.piece, o.place) == (n.piece, n.place)))
+    });
+    old.holders.iter().filter(|h| !new.holders.contains(h) && made(h)).map(|h| h.place).collect()
 }
 
 // this record given to a box, which has it or a newer one when this is Ok

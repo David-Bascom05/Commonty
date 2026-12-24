@@ -235,6 +235,7 @@ crate::device: impl Device :: pub fn unlocked_now(&self) -> Result<(), String>
 crate::device: impl Device :: pub fn view(&self, name: &str) -> Result<View, String>
 crate::device: impl Device :: pub fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T>
+crate::device: impl Device :: pub fn with_client_away_soon<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Result<Option<T>, String>
 crate::device: impl Device :: pub fn with_client_home<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_client_if_home<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T>
 crate::device: impl Device :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
