@@ -180,7 +180,7 @@ class Threads(unittest.TestCase):
 WRITES = {
     # can be the only copy: to be moved, these first
     "app/pages/src/pages_boxes.rs": (3, 0, "yes: the edits no box has yet (its journal and its documents), and what of them does not read, set aside"),
-    "app/pages/src/lib.rs": (0, 1, "no: a sync's step; what it does not send stays in the journal"),
+    "app/pages/src/lib.rs": (0, 2, "no: opening, and a sync's step; what it does not send stays in the journal"),
     "app/mail/src/mail.rs": (3, 1, "no: mail the boxes keep until it is in storage; the files: addresses heard again, and a file the person saves"),
     "app/mail/src/drafts.rs": (2, 0, "no: which draft is open, and which was being sent; its text is in core's saves"),
     "app/git/src/ci.rs": (4, 12, "yes: a CI job's result, until storage has it; the rest: no, records the boxes have"),
@@ -210,7 +210,7 @@ WRITES = {
     "app/photos/src/map.rs": (2, 0, "no: public map files"),
     "app/photos/src/photos_mend.rs": (2, 0, "no: what a pass tried already"),
     "core/passwords/src/icons.rs": (1, 0, "no: sites' icons"),
-    "core/git/remote/src/app.rs": (3, 0, "no: lists and copies made from the repositories"),
+    "core/git/remote/src/app.rs": (4, 0, "no: lists and copies made from the repositories, and which delete they are from"),
     "core/git/remote/src/mirrors.rs": (1, 0, "no: when a copy was last used"),
     "core/git/remote/src/area.rs": (1, 0, "no: a file fetched and checked"),
     "core/git/remote/src/lfs.rs": (1, 0, "no: a file fetched"),
