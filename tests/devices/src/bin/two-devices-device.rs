@@ -44,7 +44,28 @@ mod linux {
         }
     }
 
+    // inside a box's own network: the users service on that box's loopback.
+    // A box asks it over https, or plain http on itself only, and the one
+    // here is on another machine of the bridge
+    fn forward(port: u16, to: &str) -> ! {
+        let door = std::net::TcpListener::bind(("127.0.0.1", port)).expect("the loopback port is free");
+        for from in door.incoming().flatten() {
+            let Ok(there) = std::net::TcpStream::connect(to) else { continue };
+            for (mut a, mut b) in [(from.try_clone(), there.try_clone()), (Ok(there), Ok(from))].map(|(a, b)| (a.expect("a socket"), b.expect("a socket"))) {
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut a, &mut b);
+                    let _ = b.shutdown(std::net::Shutdown::Write);
+                });
+            }
+        }
+        unreachable!("the door stays open")
+    }
+
     pub fn main() {
+        if std::env::args().nth(1).as_deref() == Some("forward") {
+            let port = std::env::args().nth(2).and_then(|p| p.parse().ok()).expect("a port");
+            forward(port, &std::env::args().nth(3).expect("an address"));
+        }
         let config: Value = serde_json::from_str(&std::env::args().nth(1).expect("a config")).expect("the config reads");
         let text = |k: &str| config[k].as_str().unwrap_or_else(|| panic!("{k} in the config")).to_string();
         let key = |k: &str| commonty_accounts::users::hex32(&text(k)).expect("a key in hex");
@@ -162,7 +183,11 @@ mod linux {
             "org" => device.org(&serde_json::from_value(asked["action"].clone()).map_err(|e| e.to_string())?)?,
             "sharedSave" => json!(device.shared_save_file(field("record")?, field("name")?, field("text")?.as_bytes())?),
             "sharedFiles" => json!(device.shared_things(field("record")?)?.into_iter().map(|t| json!({ "name": t.name, "thing": t.namespace })).collect::<Vec<_>>()),
-            "sharedOpen" => json!(device.shared_view(field("name")?, asked["thing"].as_str())?.text),
+            // as at the window: a person is in the space they open a file of
+            "sharedOpen" => {
+                device.set_setting("space", &json!(field("record")?))?;
+                json!(device.shared_view(field("name")?, asked["thing"].as_str())?.text)
+            }
             other => return Err(format!("no such action: {other}")),
         })
     }

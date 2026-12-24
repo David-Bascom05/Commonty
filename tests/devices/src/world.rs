@@ -417,6 +417,8 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
          ip link set {veth} master cwbr{n} up && ip -n {netns} addr add {ip}/24 dev eth0 && \
          ip -n {netns} link set eth0 up && ip -n {netns} link set lo up && ip -n {netns} route add default via 10.77.{n}.1"
     ));
+    let port: u16 = users.rsplit_once(':').and_then(|(_, p)| p.parse().ok()).expect("the users service's port");
+    let near = format!("http://127.0.0.1:{port}");
     let at = dir.join(format!("box-{name}"));
     fs::create_dir_all(at.join("data")).unwrap();
     // how the mail box finds the store, as os/services/storage writes it: the
@@ -440,7 +442,7 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
             "worker_key": storage_key,
             "relay": storage,
             "retention_socket": at.join("retention.sock"),
-            "users": users,
+            "users": near,
             "users_owner": hex::encode(FLEET),
             "users_names_key": names_key,
             "admin_keys": [admin_public],
@@ -457,7 +459,7 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
         &mail_config,
         json!({
             "worker": mail, "data": at.join("data"), "key_file": key_file, "accounts_file": accounts,
-            "users": users, "users_owner": hex::encode(FLEET), "admin_keys": [admin_public],
+            "users": near, "users_owner": hex::encode(FLEET), "admin_keys": [admin_public],
         })
         .to_string(),
     )
@@ -474,7 +476,8 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
     let logs = dir.join(format!("box-{name}.log"));
     // its own /run too: the change feed's socket is a fixed path there
     let script = format!(
-        "mount -t tmpfs tmpfs /run && mkdir -p /run/commonty-feed && \
+        "'{device}' forward {port} {there} & \
+         mount -t tmpfs tmpfs /run && mkdir -p /run/commonty-feed && \
          mount -t tmpfs -o size=2g tmpfs '{data}' && \
          mount -t tmpfs tmpfs /etc/commonty-storage && cp '{mapping}' /etc/commonty-storage/retention.json && \
          '{retention}' --config '{config}' prepare && \
@@ -485,6 +488,8 @@ fn start_box(dir: &Path, n: u8, i: usize, name: &'static str, storage: &str, sto
         retention = built("commonty-retention").display(),
         mailbox = built("commonty-mail-box").display(),
         server = built("commonty-storage-box").display(),
+        device = built("two-devices-device").display(),
+        there = users.trim_start_matches("http://"),
         config = config.display(),
         mail_config = mail_config.display(),
         mapping = mapping.display(),
