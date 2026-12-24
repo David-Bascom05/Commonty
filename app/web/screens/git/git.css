@@ -449,6 +449,9 @@ c-repohead .forked a { color: var(--link); }
 .git .run-summary { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--edge); border-radius: var(--r); }
 .git .set .grow-row.ci-fails { flex-direction: column; align-items: flex-start; gap: 4px; }
 .git .ci-secrets p.note, .git .ci-fails p.note { margin: 0; }
+.git .ci-secrets .rrows .ci-of { padding-left: 16px; }
+.git .ci-secrets label.ci-check { flex-direction: row; align-items: center; gap: 8px; }
+.git .ci-secrets label.ci-check input { width: 16px; height: 16px; min-height: 0; flex: none; margin: 0; }
 
 /* Keys, and a repository's deploy keys (keys.js) */
 .git .keys, .git .keys-body, .git .key-form, .git .keys-top { display: flex; flex-direction: column; gap: 14px; }

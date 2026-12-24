@@ -552,34 +552,40 @@ group runs, one more waits and takes the place of any that waited before, and
 `cancel-in-progress` stops the running one, the new one starting once its boxes
 have stopped. A replaced run that had not started leaves no record. Groups are
 kept by the device that queues the runs, so runs raised on two devices are not
-grouped together. A job that is never sent (one with an environment, today)
-keeps its group.
+grouped together. A job that is never sent (one with OIDC, today) or waits for
+approval keeps its group.
 
 Not yet: logs of a job, or one job's re-run alone, by these commands, and use without the app unlocked. Line
 conversations have no screen.
 
-#### Environments and job tokens (proposed, not built)
+#### Environments
 
-Today a job naming an environment waits for ever, and a job gets no
-`GITHUB_TOKEN`. What follows is the plan for both.
+An environment is a record of one repository, kept and signed like its secrets,
+in the owner's private storage: a name, the branches that may deploy to it
+(patterns; `refs/tags/...` for tags; none means the default branch only), and
+whether the owner must approve each run. A secret may belong to an environment:
+a job is given it only when it names that environment and passes its rules, and
+it replaces a repository secret of the same name, as on GitHub. They are set in
+the repository's CI settings in the app.
 
-**Environments.** An environment is a record of one repository, kept and signed
-like its secrets, in the owner's private storage: a name, the branches and tags
-that may deploy to it (patterns; none means the default branch only), and
-whether a person must approve each run. A secret may belong to an environment;
-a job sees it only when it names that environment and passes its rules, and it
-narrows a repository secret of the same name, as on GitHub.
+The device that sends the job decides, before anything leaves it
+(`core/git/remote/src/environments.rs`):
 
-The device that sends the job decides, before anything leaves it:
-
-- the job's ref must match the environment's patterns, else the job fails,
-  saying why, and nothing is sent;
-- a pull request from a fork never passes;
+- the run's ref, as that device worked it out, must match the environment's
+  patterns, else the job fails, saying why, and nothing is sent;
+- no pull request's run passes, the owner's own included;
 - where approval is asked for, the job waits until the owner approves that run
-  in the app (never by a program's key);
-- it goes only to the owner's own hardware, as a job with a secret does;
-- an environment with no record gives nothing and protects nothing, and the
-  job fails rather than run as if it were guarded.
+  in the app, under Runs (no command and no program's key approves);
+- it goes only to the owner's own hardware;
+- a job naming an environment that has no record fails, rather than run as if
+  it were guarded; one whose record cannot be read waits.
+
+A renamed repository keeps its environments and their secrets; a deleted one
+loses them.
+
+#### Job tokens (proposed, not built)
+
+A job gets no `GITHUB_TOKEN` today. What follows is the plan.
 
 **The job token** is a limited key (limited-keys.md), made by the sending
 device in its one key store, for one attempt of one job:
@@ -1284,7 +1290,7 @@ none of them ran a job on a box.
 | Artifacts between a run's jobs | works | `what_a_job_uploaded_goes_to_the_jobs_after_it_until_the_run_ends` |
 | Build caches | works in storage | `releases_and_caches_in_storage` |
 | Repository secrets, held to branches and workflows | works, your boxes | `secrets_stay_the_owners_and_follow_their_repository`, `a_secret_is_held_to_its_branches_and_workflows` |
-| Environments (`release`) and their secrets | missing | such a job is not sent |
+| Environments (`release`) and their secrets | works, your boxes | `a_job_of_an_environment_is_sent_only_as_its_rules_say` |
 | A token in the job (`GITHUB_TOKEN`, `QUEUE_TOKEN`) and `permissions` | missing | a job reaches no Git or CI command; OIDC jobs are not sent either |
 | Releases with notes and files | works | `releases_and_caches_in_storage`, `core/git/box/tests/releases.rs` |
 | Release files and artifacts up to 20 GB | unknown | the code sets no cap; never tried at that size |
@@ -1295,7 +1301,7 @@ none of them ran a job on a box.
 | GitHub's HTTP API in scripts: runs and jobs (`gate.py`, `proven.py`, `full-image.py`, `core/cli` releases) | missing | `commonty git runs` and `checks` give some of it, on your computer only |
 | GitHub's HTTP API: check runs, statuses, dispatches, labels (`queue.py`), issues (`holds.py`), caches (`cache.py`) | missing | `queue.py` is replaced by the built-in queue; the rest would be rewritten |
 
-In the order they block: environments and tokens,
+In the order they block: job tokens,
 so no release; macOS; the scripts that call GitHub.
 
 ## The way in
