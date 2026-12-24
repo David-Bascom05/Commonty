@@ -712,9 +712,11 @@ crate::testing: impl Authenticator for Plugged
 crate::testing: impl Slow
 crate::testing: impl Slow :: pub fn each(&self, ms: u64)
 crate::testing: impl Slow :: pub fn hold(&self)
+crate::testing: impl Slow :: pub fn names(&self, prefix: &str) -> Vec<String>
 crate::testing: impl Slow :: pub fn on_read(&self, prefix: &str, f: impl FnOnce() + Send + 'static)
 crate::testing: impl Slow :: pub fn refuse(&self, prefix: Option<&str>)
 crate::testing: impl Slow :: pub fn release(&self)
+crate::testing: impl Slow :: pub fn take(&self, name: &str)
 crate::testing: impl Slow :: pub fn waiting(&self) -> usize
 crate::testing: impl World
 crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
