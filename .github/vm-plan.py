@@ -18,8 +18,10 @@ import threading
 CACHE = "cache.nixos.org-1:"
 # a guest whose kernel is told its processor's clock is this many kHz takes a
 # second for each 300 million ticks: ten times as many as there are, on a 3 GHz
-# machine. Every wait in it, old releases' included, is that much shorter
-FAST = "no-kvmclock tsc=reliable clocksource=tsc tsc_early_khz=300000"
+# machine. Every wait in it, old releases' included, is that much shorter. The
+# hardware clock is read at the start alone: a driver that sets the time from it
+# later puts one machine minutes behind the others
+FAST = "no-kvmclock tsc=reliable clocksource=tsc tsc_early_khz=300000 initcall_blacklist=cmos_init"
 # the releases tests' machines take 6 GB each to evaluate: one at a time
 HEAVY = threading.Lock()
 
