@@ -1,0 +1,24 @@
+import { Kit, el, icon, prop } from "./dom.js";
+import { adopt } from "./style.js";
+
+// Nothing here: `icon`, `title`, a `line` more, and what to do about it
+// (`action`, an element). `quiet`: the words alone, inside a list
+adopt("empty", `
+c-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s3); min-height: 240px; padding: var(--s6); border: 2px dashed var(--edge); border-radius: var(--r-xl); color: var(--ink-3); text-align: center; }
+c-empty.quiet { min-height: 0; padding: var(--s7) var(--s5); border: 0; }
+c-empty .icon { width: 40px; height: 40px; }
+c-empty b { font-size: var(--t-md); color: var(--ink); }
+c-empty.quiet b { font-size: var(--t); font-weight: 400; color: var(--ink-3); }
+c-empty p { margin: 0; max-width: 420px; }
+`);
+
+class Empty extends Kit {
+  build() {
+    const quiet = Boolean(this.opt("quiet", false));
+    this.classList.toggle("quiet", quiet);
+    this.append(...[this.opt("icon") && !quiet ? icon(this.opt("icon")) : null, el("b", { text: this.opt("title", "Nothing here") }),
+      this.opt("line") ? el("p", { text: this.opt("line") }) : null, this._action].filter(Boolean));
+  }
+}
+prop(Empty, "icon", "title", "line", "action", "quiet");
+customElements.define("c-empty", Empty);
