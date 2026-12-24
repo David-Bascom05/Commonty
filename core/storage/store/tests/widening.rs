@@ -271,7 +271,8 @@ fn a_second_try_on_other_boxes() {
 }
 
 // What the first try of a new file wrote goes once the file is stored another
-// way: no other device can know its bundle yet
+// way: no other device can know its bundle yet. A device started again since
+// does not know that of it, and leaves the pieces
 #[test]
 fn a_new_file_leaves_nothing_of_a_failed_try() {
     for killed in [false, true] {
@@ -295,11 +296,52 @@ fn a_new_file_leaves_nothing_of_a_failed_try() {
         }
         a.sync().unwrap();
         let held = held();
-        assert!(held.len() == 2 && held.iter().all(|n| n.contains(".1-1.")), "killed {killed}: {held:?}");
-        assert!(a.cat.strays.is_empty());
+        let count = |set: &str| held.iter().filter(|n| n.contains(set)).count();
+        let left = if killed { 2 } else { 0 };
+        assert_eq!((count(".1-1."), count(".2-1."), a.cat.strays.len() >= left), (2, left, true), "killed {killed}: {held:?}");
         let mut new = Client::create(&dir.path().join("new"), "new", Keys::from_recovery(&recovery).unwrap()).unwrap();
         attach(&mut new, &bs);
         new.sync().unwrap();
         assert_eq!(new.get("f").unwrap(), bytes());
     }
+}
+
+// The laptop's folder is put back from a copy made while a new file waited to
+// go up. It was stored since and the phone has it: the copy stores it another
+// way, and what the first try wrote stays
+#[test]
+fn a_folder_put_back_from_before_a_file_was_stored() {
+    let dir = TempDir::new().unwrap();
+    let bs: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 32))).collect();
+    let w = Arc::new(World::default());
+    let home = dir.path().join("laptop");
+    let (mut a, _) = Client::init(&home, "laptop").unwrap();
+    attach_through(&mut a, &bs, &w);
+    a.sync().unwrap();
+    let p = dir.path().join("phone");
+    let code = request_join(&p, "phone", bs[0].clone(), &rec(0)).unwrap();
+    a.approve(&code).unwrap();
+    let (mut b, _) = finish_join(&p, bs[0].clone()).unwrap();
+    attach(&mut b, &bs);
+    b.sync().unwrap();
+    w.stops.store(true, SeqCst);
+    a.put("f", &bytes()).unwrap();
+    let _ = a.sync();
+    assert!(!a.cat.strays.is_empty());
+    let older = dir.path().join("older");
+    copy(&home, &older);
+    w.stops.store(false, SeqCst);
+    a.sync().unwrap();
+    b.sync().unwrap();
+    assert_eq!(b.get("f").unwrap(), bytes());
+    drop(a);
+
+    w.full.store(true, SeqCst);
+    let mut a = Client::open(&older).unwrap();
+    attach_through(&mut a, &bs, &w);
+    let _ = a.sync();
+    let wide = bs.iter().flat_map(|b| b.list("pieces/").unwrap()).filter(|n| n.contains(".2-1.")).count();
+    let _ = b.sync();
+    let said = b.get("f").map(|d| d == bytes()).map_err(|e| e.to_string());
+    assert_eq!((wide, said), (3, Ok(true)));
 }

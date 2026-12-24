@@ -332,8 +332,9 @@ pub struct Client {
     // until a sync takes something in or other boxes answer; and the boxes
     // that answered the last one. Shared with the read copies
     in_vain: Arc<Mutex<HashSet<Hash>>>,
-    // bundles this client stored first and no box was told of: no other
-    // device writes pieces of them yet (clean_strays)
+    // bundles this client made and no box was told of: no other device
+    // writes pieces of them yet (clean_strays). Not kept on the disk: one
+    // from an earlier start may have been told of since
     untold: Mutex<HashSet<Hash>>,
     reached: Vec<u64>,
     // what another device saved and is still on its way (arrival.rs)
@@ -2876,6 +2877,7 @@ impl Client {
             loc.bundle = rec.id;
         }
         self.cat.bundles.remove(id);
+        self.made(rec.id);
         self.cat.bundles.insert(rec.id, rec);
         self.cat.strays.retain(|x| x.bundle != *id);
         self.save()?;
@@ -3633,6 +3635,7 @@ impl Client {
                 gen: cur,
             },
         );
+        self.made(id);
         Ok(id)
     }
 
@@ -5573,7 +5576,6 @@ impl Client {
             r.stripe = Some(st);
             r.state = BundleState::Stored;
         }
-        self.untold.lock().unwrap_or_else(|e| e.into_inner()).insert(*id);
         Ok(warnings)
     }
 
@@ -5932,8 +5934,18 @@ impl Client {
                 self.save()?;
             }
         }
-        self.untold.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.telling();
         Ok(())
+    }
+
+    // The catalog goes out, and names every bundle stored by now
+    fn telling(&self) {
+        let stored = |id: &Hash| self.cat.bundles.get(id).is_some_and(|b| b.state == BundleState::Stored);
+        self.untold.lock().unwrap_or_else(|e| e.into_inner()).retain(|id| !stored(id));
+    }
+
+    pub(crate) fn made(&self, id: Hash) {
+        self.untold.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
     }
 
     // This device's catalog, sealed, and its mark, on every reachable place
@@ -6083,7 +6095,7 @@ impl Client {
         if self.copy {
             return Err(Error::Refused("a read copy tells the boxes nothing".into()));
         }
-        self.untold.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.telling();
         let name = format!("index/{:016x}", self.cat.device);
         let sealed = seal(
             &self.ring.current().1.index,
