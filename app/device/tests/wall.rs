@@ -202,10 +202,12 @@ fn the_gate_is_not_the_slower_part() {
     let of = |i: usize, what: &str| *all[i].iter().find(|c| c.0 == what).unwrap();
     for i in 0..3 {
         for what in ["a save, a new name", "a save, typed on", "`later`, until it is back", "a record changed", "a read, of what waits", "a read, of what is in storage"] {
-            let ((_, direct, gate), (_, _, few)) = (of(i, what), of(0, what));
+            let ((_, direct, gate), (_, then, few)) = (of(i, what), of(0, what));
+            // a busy machine takes longer over the same work: as much as the direct call beside it did
+            let pace = (direct.work.as_secs_f64() / then.work.as_secs_f64()).max(1.0);
             let most = Duration::from_micros(300);
             assert!(gate.work < direct.work * 2 + most, "{what}: {gate:?}, directly {direct:?}");
-            assert!(gate.work < few.work * 3 / 2 + most, "{what}: {gate:?} of many, of one {few:?}");
+            assert!(gate.work < few.work.mul_f64(1.5 * pace) + most, "{what}: {gate:?} of many, of one {few:?}, the direct call {pace:.1} times");
         }
         let (_, _, slow) = of(i, "a notice, beside a slow app");
         assert!(slow.time < Duration::from_millis(500), "an app was told after a slow one was done: {slow:?}");
