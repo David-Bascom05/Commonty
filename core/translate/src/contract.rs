@@ -250,3 +250,22 @@ fn a_file_that_is_not_the_right_one_is_refused() {
     assert_eq!(file(&abc.replace('b', "c"), 3).check(&path), wrong);
     assert_eq!(file(abc, 3).check(&dir.path().join("none")), wrong);
 }
+
+#[test]
+fn abandoning_returns_at_once_and_says_nothing_more() {
+    let engine = Engine::stand_in(Plan { slow: Duration::from_millis(800), ..Plan::default() }).unwrap();
+    let events = engine.start(TALK).unwrap();
+    for _ in 0..20 {
+        engine.feed(&[0; SECOND]);
+    }
+    events.recv().unwrap();
+    let from = Instant::now();
+    engine.abandon();
+    assert!(from.elapsed() < Duration::from_millis(200), "{:?}", from.elapsed());
+    let _sent_before: Vec<_> = events.try_iter().collect();
+    assert_eq!(events.iter().count(), 0, "nothing is sent after it");
+    // the next talk waits for the line that was being worked on, and runs
+    let events = engine.start(TALK).unwrap();
+    engine.feed(&[0; SECOND]);
+    assert!(events.recv_timeout(Duration::from_secs(10)).is_ok());
+}

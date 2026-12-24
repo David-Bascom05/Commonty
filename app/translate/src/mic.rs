@@ -6,8 +6,9 @@ use crate::voice::{Out, Utterance, Voice};
 use crate::{Host, Load, Translate, LIVE};
 use commonty_app_device::android;
 use commonty_app_device::device::Device;
-use commonty_translate::pack::{File, Part};
-use commonty_translate::standin::Plan;
+use commonty_translate::pack::File;
+#[cfg(feature = "stand-in")]
+use commonty_translate::pack::Part;
 use commonty_translate::{Engine, Lang};
 use jni::objects::{JObject, JShortArray};
 use jni::sys::{jboolean, jint, jlong};
@@ -46,6 +47,10 @@ impl Host for Phone {
     }
     fn metered(&self) -> bool {
         android::metered()
+    }
+    fn pick(&self, into: &Path, files: &[File]) -> Result<bool, String> {
+        let wanted: Vec<_> = files.iter().map(|f| serde_json::json!({ "name": f.name, "size": f.size })).collect();
+        android::translate_folder(&serde_json::json!({ "into": into, "files": wanted })).map_err(plain)
     }
     fn mic_start(&self, echo: bool) -> Result<(), String> {
         android::translate_mic(if echo { "echo" } else { "on" }).map_err(plain)
@@ -104,19 +109,27 @@ pub fn translator(dir: PathBuf, device: Device) -> Translate {
 /// The translator with the phone's microphone and voice, its work begun by
 /// `behind`
 pub(crate) fn with(dir: PathBuf, behind: Behind, sitting: Box<dyn Fn() -> u64 + Send + Sync>) -> Translate {
-    // the emulator test's: the engine with scripted words and a made-up file,
-    // only in a debuggable build with `translate-test` in the app's folder
-    let test = android::debuggable() && android::files_dir().is_some_and(|d| d.join("translate-test").exists());
-    let (manifest, load): (Manifest, Load) = if test {
-        let _ = std::fs::create_dir_all(dir.join("models"));
-        let _ = std::fs::write(dir.join("models/stand-in"), b"stand-in");
-        let file = File { name: "stand-in".into(), size: 8, sha256: String::new(), part: Part::Translate, model: String::new() };
-        let load = |_: &Path| Engine::stand_in(Plan::default());
-        (Manifest { address: "https://files.invalid/".into(), files: vec![file] }, Box::new(load))
-    } else {
-        (crate::models::shipped(), Box::new(Engine::load))
-    };
+    let (test, manifest, load) = scripted(&dir).unwrap_or_else(|| (false, crate::models::shipped(), Box::new(Engine::load) as Load));
     Translate::new(dir, manifest, load, Box::new(Phone { test, behind, sitting }))
+}
+
+/// The emulator test's: the engine with scripted words and a made-up file,
+/// only in its build, debuggable, with `translate-test` in the app's folder
+#[cfg(feature = "stand-in")]
+fn scripted(dir: &Path) -> Option<(bool, Manifest, Load)> {
+    if !(android::debuggable() && android::files_dir().is_some_and(|d| d.join("translate-test").exists())) {
+        return None;
+    }
+    let _ = std::fs::create_dir_all(dir.join("models"));
+    let _ = std::fs::write(dir.join("models/stand-in"), b"stand-in");
+    let file = File { name: "stand-in".into(), size: 8, sha256: String::new(), part: Part::Translate, model: String::new() };
+    let load = |_: &Path| Engine::stand_in(commonty_translate::standin::Plan::default());
+    Some((true, Manifest { address: String::new(), files: vec![file] }, Box::new(load)))
+}
+
+#[cfg(not(feature = "stand-in"))]
+fn scripted(_: &Path) -> Option<(bool, Manifest, Load)> {
+    None
 }
 
 /// TranslateService.heard: the next of the microphone's sound

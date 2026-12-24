@@ -8,7 +8,7 @@ use crate::{pack, Lang};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::mpsc::Receiver;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// Memory that stays free for the rest of the device
 const LEFT_MB: u64 = 300;
@@ -105,9 +105,35 @@ enum State {
     Stopping,
 }
 
-pub struct Engine {
+/// Shared with the thread that waits for an abandoned talk's threads
+struct Shared {
     state: Mutex<State>,
     stopped: Condvar,
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    // until no talk is ending
+    fn ended<'a>(&self, mut state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        while matches!(&*state, State::Stopping) {
+            state = self.stopped.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+        state
+    }
+
+    // the talk's threads waited for, and the models taken back
+    fn finish(&self, running: Running) {
+        let models = running.finish();
+        *self.state() = models.map_or(State::Unloaded, State::Idle);
+        self.stopped.notify_all();
+    }
+}
+
+pub struct Engine {
+    shared: Arc<Shared>,
     free_mb: fn() -> Option<u64>,
 }
 
@@ -126,14 +152,15 @@ impl Engine {
     }
 
     pub(crate) fn of(models: Models) -> Engine {
-        Engine { state: Mutex::new(State::Idle(models)), stopped: Condvar::new(), free_mb }
+        Engine { shared: Arc::new(Shared { state: Mutex::new(State::Idle(models)), stopped: Condvar::new() }), free_mb }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        self.shared.state()
     }
 
-    /// Begins a talk. Its events end after `stop`, or after `Failed`.
+    /// Begins a talk. Its events end after `stop`, `abandon` or
+    /// `Failed`. Waits for a talk that is ending.
     pub fn start(&self, talk: Talk) -> Result<Receiver<Event>, Error> {
         if talk.theirs == talk.mine {
             return Err(Error::Languages);
@@ -142,7 +169,7 @@ impl Engine {
         if matches!(&*self.state(), State::Talking(r) if r.is_over()) {
             self.stop();
         }
-        let mut state = self.state();
+        let mut state = self.shared.ended(self.state());
         match &*state {
             State::Talking(_) | State::Stopping => return Err(Error::Busy),
             State::Unloaded => return Err(Error::NotLoaded),
@@ -177,6 +204,22 @@ impl Engine {
         drop(self.settled());
     }
 
+    /// Ends the talk without waiting: what was fed and not yet translated is
+    /// dropped, and no event comes after this returns. The line being worked
+    /// on is finished behind it, and the next `start` waits for that. The
+    /// models stay loaded.
+    pub fn abandon(&self) {
+        let mut state = self.state();
+        if !matches!(&*state, State::Talking(_)) {
+            return;
+        }
+        let State::Talking(running) = std::mem::replace(&mut *state, State::Stopping) else { return };
+        drop(state);
+        running.abandon();
+        let shared = self.shared.clone();
+        std::thread::spawn(move || shared.finish(running));
+    }
+
     /// `stop`, then gives the models' memory back. `load` makes a new engine.
     pub fn unload(&self) {
         *self.settled() = State::Unloaded;
@@ -184,20 +227,14 @@ impl Engine {
 
     /// The state with no talk on
     fn settled(&self) -> MutexGuard<'_, State> {
-        let mut state = self.state();
-        while matches!(&*state, State::Stopping) {
-            state = self.stopped.wait(state).unwrap_or_else(PoisonError::into_inner);
-        }
+        let mut state = self.shared.ended(self.state());
         if !matches!(&*state, State::Talking(_)) {
             return state;
         }
         let State::Talking(running) = std::mem::replace(&mut *state, State::Stopping) else { return state };
         drop(state);
-        let models = running.finish();
-        let mut state = self.state();
-        *state = models.map_or(State::Unloaded, State::Idle);
-        self.stopped.notify_all();
-        state
+        self.shared.finish(running);
+        self.state()
     }
 }
 

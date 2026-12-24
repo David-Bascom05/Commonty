@@ -103,6 +103,8 @@ struct Waiting {
     phrases: VecDeque<(Phrase, Instant)>,
     lost: usize,
     over: Option<Result<(), Error>>,
+    /// the talk was abandoned: nothing more is translated or said of it
+    dropped: bool,
 }
 
 type Phrases = Arc<(Mutex<Waiting>, Condvar)>;
@@ -113,6 +115,7 @@ fn lock(phrases: &Phrases) -> MutexGuard<'_, Waiting> {
 
 pub struct Running {
     pub sound: Arc<Sound>,
+    phrases: Phrases,
     ears: JoinHandle<Result<Box<dyn Recogniser>, Error>>,
     mouth: JoinHandle<Result<Box<dyn Translator>, Error>>,
 }
@@ -125,6 +128,7 @@ impl Running {
         let phrases = Phrases::default();
         let (events, receiver) = channel();
         let (s, p) = (sound.clone(), phrases.clone());
+        let kept = phrases.clone();
         let ears = std::thread::spawn(move || {
             let heard = caught(|| listen(&s, &p, models.recogniser));
             lock(&p).over = Some(heard.as_ref().map(|_| ()).map_err(Clone::clone));
@@ -137,15 +141,27 @@ impl Running {
             let said = caught(|| translate(&phrases, &events, models.translator, talk));
             if let Err(error) = &said {
                 s.abandon();
-                let _ = events.send(Event::Failed { error: error.clone(), say: error.to_string() });
+                say(&phrases, &events, Event::Failed { error: error.clone(), say: error.to_string() });
             }
             said
         });
-        (Running { sound, ears, mouth }, receiver)
+        (Running { sound, phrases: kept, ears, mouth }, receiver)
     }
 
     pub fn is_over(&self) -> bool {
         self.ears.is_finished() && self.mouth.is_finished()
+    }
+
+    /// What waits to be heard or translated is dropped, and no event is sent
+    /// after this returns. Returns at once; `finish` still has to be called
+    pub fn abandon(&self) {
+        {
+            let mut w = lock(&self.phrases);
+            w.dropped = true;
+            w.phrases.clear();
+            self.phrases.1.notify_one();
+        }
+        self.sound.abandon();
     }
 
     /// `None`: a model broke, and none is worth keeping
@@ -199,17 +215,26 @@ fn listen(
     }
 }
 
+// under the lock `abandon` takes, so nothing is sent after it
+fn say(phrases: &Phrases, events: &Sender<Event>, event: Event) {
+    let w = lock(phrases);
+    if !w.dropped {
+        // nobody reading any more is no error: the talk goes on until `stop`
+        let _ = events.send(event);
+    }
+}
+
 fn translate(phrases: &Phrases, events: &Sender<Event>, mut translator: Box<dyn Translator>, talk: Talk) -> Result<Box<dyn Translator>, Error> {
-    // nobody reading any more is no error: the talk goes on until `stop`
-    let send = |e| {
-        let _ = events.send(e);
-    };
+    let send = |e| say(phrases, events, e);
     let mut line = Line::default();
     let mut behind = false;
     loop {
         let ((phrase, fed), lost) = {
             let mut w = lock(phrases);
             loop {
+                if w.dropped {
+                    return Ok(translator);
+                }
                 if let Some(next) = w.phrases.pop_front() {
                     break (next, std::mem::take(&mut w.lost));
                 }

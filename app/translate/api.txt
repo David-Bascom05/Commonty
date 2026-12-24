@@ -40,6 +40,7 @@ crate: pub trait Host: Send + Sync :: fn memory(&self) -> Option<u64>
 crate: pub trait Host: Send + Sync :: fn metered(&self) -> bool
 crate: pub trait Host: Send + Sync :: fn mic_start(&self, echo: bool) -> Result<(), String>
 crate: pub trait Host: Send + Sync :: fn mic_stop(&self)
+crate: pub trait Host: Send + Sync :: fn pick(&self, into: &Path, files: &[commonty_translate::pack::File]) -> Result<bool, String>
 crate: pub trait Host: Send + Sync :: fn sitting(&self) -> u64
 crate: pub trait Host: Send + Sync :: fn voice(&self) -> &dyn Voice
 crate: pub type Load = Box<dyn Fn(&Path) -> Result<Engine, Error> + Send + Sync>
@@ -58,11 +59,13 @@ crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped
 crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Asked
 crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Failed(String)
 crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Metered
+crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Offline
 crate::models: #[derive(Debug, PartialEq, Eq)] pub enum Stopped :: Wrong
 crate::models: impl Fetch<'_>
 crate::models: impl Fetch<'_> :: pub fn run(&self) -> Result<(), Stopped>
 crate::models: impl Manifest
 crate::models: impl Manifest :: pub fn here(&self, dir: &Path) -> u64
+crate::models: impl Manifest :: pub fn listed(&self) -> bool
 crate::models: impl Manifest :: pub fn published(&self) -> bool
 crate::models: impl Manifest :: pub fn ready(&self, dir: &Path) -> bool
 crate::models: impl Manifest :: pub fn size(&self) -> u64
@@ -70,6 +73,7 @@ crate::models: impl Stopped
 crate::models: impl Stopped :: pub fn words(&self) -> Option<String>
 crate::models: pub const ADDRESS: &str
 crate::models: pub fn shipped() -> Manifest
+crate::models: pub fn take(manifest: &Manifest, dir: &Path) -> Result<(), String>
 crate::models: pub struct Fetch<'a>
 crate::models: pub struct Fetch<'a> :: pub cancel: &'a AtomicBool
 crate::models: pub struct Fetch<'a> :: pub dir: &'a Path

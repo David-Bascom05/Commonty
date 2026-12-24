@@ -1861,6 +1861,7 @@ dependencies = [
 name = "commonty-app-translate"
 version = "0.1.0"
 dependencies = [
+ "commonty-app-core",
  "commonty-app-device",
  "commonty-storage",
  "commonty-translate",

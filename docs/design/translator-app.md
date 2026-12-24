@@ -7,14 +7,15 @@ engine is `core/translate` (translator.md, translator-live.md); this is what
 ## The screen
 
 Its own tile on Home, until Dictation is built and it becomes one of its
-modes.
+modes. The tile is there only on a phone with 11 GB of reported memory or
+more; a computer has none until the translator works there.
 
 - **Before a talk.** Your language and theirs, with one button to swap them;
   Listen only; Speak; Start. The choices are remembered. The first time, a
   line says to tell the other person.
 - **Talking.** While a talk runs the screen is the talk's: no header and no
   bar above it, only the panes and the row between them; they are back after
-  Stop. Two panes, theirs turned to face them. Committed words are
+  Stop. Stop answers at once: what was not yet translated is dropped. Two panes, theirs turned to face them. Committed words are
   solid, what is still being heard or drafted is grey, a tap shows the
   original. Listen only has one pane. Stop, text size, Speak; once stopped,
   Save and Close.
@@ -25,6 +26,8 @@ modes.
   data is chosen; a cut download goes on from where it stopped; each file is
   checked against the pack's sha256 before it is used. Settings, Translate,
   deletes them. The address is one constant, `models::ADDRESS`, still empty.
+- **The other way in.** Choose folder takes the files from a folder the person
+  picks, and holds each to the same sha256. It needs no address.
 
 Pictures, from the walk with scripted words and two small made-up files (so
 the size shown is not the real one, about 1.2 GB): [before a talk](translate/main.png),
@@ -37,6 +40,9 @@ A foreground service of the microphone type, with its notification and Stop.
 The permission is asked at the first Start; the service starts only while the
 app is in front; the screen stays awake. A lock closes the microphone, drops
 the engine and wipes every word.
+
+A release carries no scripted words: the engine's stand-in is in the
+emulator's build alone (the `stand-in` feature).
 
 ## Speaking
 
@@ -61,7 +67,7 @@ our own voice can take its place. Off until the person turns Speak on.
 | Sound or words written to the phone | One sound buffer, wiped after use; words only in memory until Save | `contract::a_talk_shows_both_sides_and_nothing_is_written`; the emulator walk searches the app's folder |
 | Words outlive a lock | The device's lock stops the microphone, drops the engine and wipes the talk; work behind the window is the device's `behind` | `contract::a_lock_closes_the_microphone_and_leaves_no_word`; the walk; the emulator walk |
 | Work of an old unlock ending late wipes a new talk, or writes into it | The talk knows the sitting it began in | `contract::work_of_an_old_sitting_ending_late_leaves_the_new_talk_alone` |
-| A swapped or damaged model file | HTTPS only; size and sha256 before the file takes its name | `models` tests |
+| A swapped or damaged model file, downloaded or picked | HTTPS only; size and sha256 before the file takes its name | `models` tests; `contract::files_picked_from_a_folder_are_checked_before_they_count` |
 | A locked app is asked to translate or save | The command refuses | `doortest` |
 | The phone listens without the person seeing | A foreground service with its notification; started only from the front | The emulator walk |
 | The voice sends words to a server | Only voices that need no network are used | On a phone; not yet tested |
@@ -76,5 +82,3 @@ is its own.
 - Where the files are downloaded from.
 - A talk with no touch for 15 minutes is ended by the idle lock, like anything
   else in the app.
-- The engine cannot yet be told to drop what it has heard: at a lock it still
-  translates up to 30 seconds of it, and the words are thrown away.

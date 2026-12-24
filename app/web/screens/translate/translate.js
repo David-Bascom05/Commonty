@@ -39,7 +39,7 @@ async function act(action = { do: "state" }) {
   }
   if (at !== page || !at) return;
   draw();
-  if (seen?.running || seen?.models.downloading) timer = setTimeout(act, EVERY);
+  if (seen?.running || seen?.models.downloading || seen?.models.adding) timer = setTimeout(act, EVERY);
 }
 
 const button = (label, onclick, props = {}) => el("c-button", { label, onclick, ...props });
@@ -63,18 +63,26 @@ function voice(c) {
   ];
 }
 
-// the files: asked for once, their size said first
+// the files: downloaded, their size said first, or picked from a folder
 function download(m) {
-  if (!m.enoughMemory) return [el("p", { className: "tr-said", text: "This phone has too little memory to translate." })];
-  if (!m.published) return [el("p", { className: "tr-said", text: "The translation files are not available yet." })];
+  const said = (text) => el("p", { className: "tr-said", text });
+  if (!m.enoughMemory) return [said("This phone has too little memory to translate.")];
+  if (m.adding) return [said("Adding files…")];
   const part = m.size ? Math.min(100, Math.floor(100 * m.here / m.size)) : 0;
+  const problem = m.problem ? el("c-notice", { tone: "warn", text: m.problem }) : null;
+  const pick = m.listed && !m.downloading ? button("Choose folder", () => act({ do: "add" }), { variant: "secondary", full: true }) : null;
+  if (!m.published) return [said("The translation files can't be downloaded yet."), problem, pick];
+  const half = m.here > 0;
   return [
-    el("p", { className: "tr-said", text: m.downloading ? `${size(m.here)} of ${size(m.size)}` : `Translation files: ${size(m.size - m.here)} to download.` }),
+    said(m.downloading ? `${size(m.here)} of ${size(m.size)}`
+      : half ? `Translation files: ${size(m.size - m.here)} of ${size(m.size)} still to download.`
+        : `Translation files: ${size(m.size)} to download.`),
     m.downloading ? el("progress", { max: 100, value: part }) : null,
-    m.problem ? el("c-notice", { tone: "warn", text: m.problem }) : null,
+    problem,
     toggle("Use mobile data", seen.choices.mobileData, (on) => act({ do: "set", mobileData: on })),
     m.downloading ? button("Cancel", () => act({ do: "cancel" }), { variant: "secondary", full: true })
-      : button("Download", () => act({ do: "download" }), { full: true }),
+      : button(half ? "Resume" : "Download", () => act({ do: "download" }), { full: true }),
+    pick,
   ];
 }
 
@@ -92,7 +100,7 @@ function setup() {
   }, { full: true });
   return [
     el("div", { className: "tr-langs" }, who("You", c.yours),
-      el("button", { type: "button", className: "tr-swap", ariaLabel: "Swap languages", text: "⇄", onclick: () => act({ do: "set", yours: theirs }) }),
+      button("Swap", () => act({ do: "set", yours: theirs }), { variant: "quiet", size: "small", className: "tr-swap" }),
       who("Them", theirs)),
     toggle("Listen only", c.listenOnly, (on) => act({ do: "set", listenOnly: on })),
     ...voice(c),
@@ -134,11 +142,11 @@ function talk() {
   const bar = el("div", { className: "tr-bar" },
     seen.running ? button("Stop", () => act({ do: "stop" }), { variant: "danger", size: "small" })
       : button("Start", () => act({ do: "start" }), { size: "small" }),
-    el("button", { type: "button", className: "tr-size", ariaLabel: "Text size", text: "Aa", onclick: () => act({ do: "set", textSize: (c.textSize + 1) % 4 }) }),
+    button("Aa", () => act({ do: "set", textSize: (c.textSize + 1) % 4 }), { variant: "quiet", size: "small", className: "tr-size", title: "Text size" }),
     !seen.running && lines.size ? button("Save", async () => {
       try { const s = await call({ do: "save", when: when() }); toast(`Saved to Files: ${s.saved}`, "long"); } catch (e) { fail(e); }
     }, { variant: "secondary", size: "small" }) : null,
-    seen.voice.can ? el("button", { type: "button", className: "tr-speak", ariaPressed: String(c.speak), text: "Speak", onclick: () => act({ do: "set", speak: !c.speak }) }) : null,
+    seen.voice.can ? button("Speak", () => act({ do: "set", speak: !c.speak }), { variant: c.speak ? "primary" : "secondary", size: "small", className: "tr-speak" }) : null,
     seen.running ? null : button("Close", () => act({ do: "clear" }), { variant: "quiet", size: "small" }));
   return [
     c.listenOnly ? null : pane("theirs", theirs),

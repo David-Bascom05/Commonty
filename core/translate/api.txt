@@ -37,12 +37,14 @@ crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event 
 crate::engine: #[derive(Debug, Clone, PartialEq, Eq, Serialize)] pub enum Event :: Translated { line: u64, lang: Lang, solid: String, open: String}
 crate::engine: impl Drop for Engine
 crate::engine: impl Engine
+crate::engine: impl Engine :: pub fn abandon(&self)
 crate::engine: impl Engine :: pub fn feed(&self, pcm: &[i16])
 crate::engine: impl Engine :: pub fn load(folder: &Path) -> Result<Engine, Error>
 crate::engine: impl Engine :: pub fn mute(&self, on: bool)
 crate::engine: impl Engine :: pub fn start(&self, talk: Talk) -> Result<Receiver<Event>, Error>
 crate::engine: impl Engine :: pub fn stop(&self)
 crate::engine: impl Engine :: pub fn unload(&self)
+crate::engine: impl Shared
 crate::engine: impl std::error::Error for Error
 crate::engine: impl std::fmt::Display for Error
 crate::engine: pub struct Engine
@@ -111,6 +113,7 @@ crate::standin: impl Translator for Phrasebook
 crate::standin: pub const SCRIPT: [(&str, &str); 5]
 crate::talk: impl Drop for Held
 crate::talk: impl Running
+crate::talk: impl Running :: pub fn abandon(&self)
 crate::talk: impl Running :: pub fn finish(self) -> Option<Models>
 crate::talk: impl Running :: pub fn is_over(&self) -> bool
 crate::talk: impl Running :: pub fn start(models: Models, talk: Talk) -> (Running, Receiver<Event>)

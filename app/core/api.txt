@@ -38,8 +38,10 @@ crate::apps: pub const FILE: &str
 crate::apps: pub const FOLDER: &str
 crate::apps: pub const ORDER_FILE: &str
 crate::apps: pub const SKEW: u64
+crate::apps: pub const TRANSLATE_MEMORY: u64
 crate::apps: pub fn arranged(o: &Order) -> Vec<&'static str>
 crate::apps: pub fn bytes(choices: &Choices) -> Vec<u8>
+crate::apps: pub fn fits(app: &str, memory: Option<u64>) -> bool
 crate::apps: pub fn known(app: &str) -> bool
 crate::apps: pub fn merge(a: &Choices, b: &Choices) -> Choices
 crate::apps: pub fn merge_order(a: &Order, b: &Order) -> Order

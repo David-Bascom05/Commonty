@@ -31,7 +31,12 @@ fn plain(name: &str) -> bool {
 
 impl Manifest {
     pub fn published(&self) -> bool {
-        !self.address.is_empty() && !self.files.is_empty() && self.files.iter().all(|f| plain(&f.name))
+        !self.address.is_empty() && self.listed()
+    }
+
+    /// Whether there is a list to check files against
+    pub fn listed(&self) -> bool {
+        !self.files.is_empty() && self.files.iter().all(|f| plain(&f.name))
     }
 
     pub fn size(&self) -> u64 {
@@ -40,13 +45,42 @@ impl Manifest {
 
     /// Every file there, whole (each was checked before it took its name)
     pub fn ready(&self, dir: &Path) -> bool {
-        self.published() && self.files.iter().all(|f| fs::metadata(dir.join(&f.name)).is_ok_and(|m| m.len() == f.size))
+        self.listed() && self.files.iter().all(|f| fs::metadata(dir.join(&f.name)).is_ok_and(|m| m.len() == f.size))
     }
 
     /// Bytes on this device now, the cut-off download's included
     pub fn here(&self, dir: &Path) -> u64 {
         let len = |p: PathBuf| fs::metadata(p).map_or(0, |m| m.len());
         self.files.iter().map(|f| (len(dir.join(&f.name)) + len(part(dir, f))).min(f.size)).sum()
+    }
+}
+
+/// Files picked by hand, copied in as `<name>.picked`: each that is the
+/// list's own takes its name, the others are removed. An error says which
+/// files are still wanted
+pub fn take(manifest: &Manifest, dir: &Path) -> Result<(), String> {
+    let (mut damaged, mut missing) = (Vec::new(), Vec::new());
+    for file in &manifest.files {
+        let picked = dir.join(format!("{}.picked", file.name));
+        let done = dir.join(&file.name);
+        if picked.exists() {
+            if file.check(&picked).is_ok() {
+                fs::rename(&picked, &done).map_err(|e| e.to_string())?;
+                let _ = fs::remove_file(part(dir, file));
+                continue;
+            }
+            let _ = fs::remove_file(&picked);
+            damaged.push(file.name.as_str());
+        } else if !fs::metadata(&done).is_ok_and(|m| m.len() == file.size) {
+            missing.push(file.name.as_str());
+        }
+    }
+    if !damaged.is_empty() {
+        Err(format!("Not the right file: {}.", damaged.join(", ")))
+    } else if !missing.is_empty() {
+        Err(format!("Not in that folder: {}.", missing.join(", ")))
+    } else {
+        Ok(())
     }
 }
 
@@ -62,6 +96,8 @@ pub enum Stopped {
     Metered,
     /// not what the manifest says: that file's part is removed
     Wrong,
+    /// the server could not be reached, or the connection was lost
+    Offline,
     Failed(String),
 }
 
@@ -71,6 +107,7 @@ impl Stopped {
             Stopped::Asked => None,
             Stopped::Metered => Some("Waiting for Wi-Fi.".into()),
             Stopped::Wrong => Some("A downloaded file was damaged. Try again.".into()),
+            Stopped::Offline => Some("No connection. What is here is kept.".into()),
             Stopped::Failed(e) => Some(format!("Download stopped: {e}")),
         }
     }
@@ -125,7 +162,10 @@ impl Fetch<'_> {
             if have > 0 {
                 ask = ask.header("Range", format!("bytes={have}-"));
             }
-            let answer = ask.call().map_err(|e| failed(&e))?;
+            let answer = ask.call().map_err(|e| match e {
+                ureq::Error::StatusCode(_) => failed(&e),
+                _ => Stopped::Offline,
+            })?;
             // a server that sends the whole file again starts it over
             if have > 0 && answer.status() != 206 {
                 self.got.fetch_sub(have, Ordering::SeqCst);
@@ -137,9 +177,9 @@ impl Fetch<'_> {
             let mut chunk = vec![0; 64 * 1024];
             let mut looked = 0;
             while have < file.size {
-                let n = body.read(&mut chunk).map_err(|e| failed(&e))?;
+                let n = body.read(&mut chunk).map_err(|_| Stopped::Offline)?;
                 if n == 0 {
-                    return Err(Stopped::Failed("the connection closed".into()));
+                    return Err(Stopped::Offline);
                 }
                 if have + n as u64 > file.size {
                     drop(out);
@@ -240,7 +280,7 @@ mod tests {
         let (address, asked) = serve(bytes.clone(), vec![100_000], true);
         let m = manifest(&address, &bytes);
         let dir = tempfile::tempdir().unwrap();
-        assert!(matches!(run(&m, dir.path(), false), Err(Stopped::Failed(_))));
+        assert_eq!(run(&m, dir.path(), false), Err(Stopped::Offline));
         assert!(!m.ready(dir.path()));
         assert_eq!(m.here(dir.path()), 100_000);
         run(&m, dir.path(), false).unwrap();
@@ -296,5 +336,22 @@ mod tests {
         // a little over 1 GB, as the screen says before the download
         assert!((1_000_000_000..1_500_000_000).contains(&m.size()), "{}", m.size());
         assert!(!m.published() || m.address.starts_with("https://"));
+    }
+
+    #[test]
+    fn files_picked_by_hand_are_held_to_the_same_hashes() {
+        let bytes = sample();
+        let m = manifest("", &bytes);
+        let dir = tempfile::tempdir().unwrap();
+        assert!(take(&m, dir.path()).unwrap_err().starts_with("Not in that folder"));
+        let picked = dir.path().join("model.gguf.picked");
+        let mut other = bytes.clone();
+        other[0] ^= 1;
+        fs::write(&picked, &other).unwrap();
+        assert!(take(&m, dir.path()).unwrap_err().starts_with("Not the right file"));
+        assert!(!picked.exists() && !m.ready(dir.path()));
+        fs::write(&picked, &bytes).unwrap();
+        take(&m, dir.path()).unwrap();
+        assert!(m.ready(dir.path()), "no address is needed");
     }
 }

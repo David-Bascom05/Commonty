@@ -76,7 +76,8 @@ THREADS = {
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
     # it only gives the models' memory back, which takes a while
     "app/translate/src/lib.rs": (1, "no: it drops the engine the lock took"),
-    "core/translate/src/talk.rs": (2, "yes: the engine, told to stop, still translates what it had heard, and its words are dropped"),
+    "core/translate/src/talk.rs": (2, "no: abandoned at a lock, they finish the step in hand and say nothing"),
+    "core/translate/src/engine.rs": (1, "it may finish: it only waits for an abandoned talk's two threads"),
     # the lock itself ends them
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
@@ -105,6 +106,7 @@ KEEPS = {
     "app/photos/src/photos_import.rs": (["ONE"], "no: a turn, and nothing in it"),
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
     "app/photos/src/map.rs": (["W"], "no: the world map built into the app"),
+    "core/translate/src/pack.rs": (["PACK"], "no: the list of model files, built into the app"),
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),

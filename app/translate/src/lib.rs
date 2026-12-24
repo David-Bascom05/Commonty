@@ -26,9 +26,8 @@ use std::time::{Duration, Instant};
 use voice::{Out, Voice};
 use zeroize::Zeroize;
 
-/// The least memory a phone needs, as it reports it: on one sold as 12 GB
-/// the engine's 1.9 GB and the voice beside it only just fit
-pub const MEMORY: u64 = 11_000_000_000;
+/// The least memory a phone needs, as it reports it
+pub const MEMORY: u64 = commonty_app_core::apps::TRANSLATE_MEMORY;
 
 /// What the phone does for the translator
 pub trait Host: Send + Sync {
@@ -36,6 +35,9 @@ pub trait Host: Send + Sync {
     fn memory(&self) -> Option<u64>;
     /// On a network that counts what it carries
     fn metered(&self) -> bool;
+    /// The person picks a folder, and the listed files it holds are copied
+    /// into `into` as `<name>.picked`. False: they picked none
+    fn pick(&self, into: &Path, files: &[commonty_translate::pack::File]) -> Result<bool, String>;
     /// The microphone opened, asking for it the first time; its sound then
     /// goes to `Translate::hear`. `echo`: the phone will speak, so its own
     /// voice is to be taken out of what it hears. Opened already, it is only
@@ -81,6 +83,8 @@ pub const TEXT_SIZES: u8 = 4;
 #[derive(Default)]
 struct Download {
     running: AtomicBool,
+    /// picked files being copied in and checked
+    adding: AtomicBool,
     cancel: AtomicBool,
     got: AtomicU64,
     problem: Mutex<Option<String>>,
@@ -202,6 +206,7 @@ impl Translate {
             // asked: this engine is dropped with its talk
             if self.epoch.load(Ordering::SeqCst) != mine {
                 drop(talk);
+                engine.abandon();
                 self.host.mic_stop();
                 return Ok(());
             }
@@ -334,7 +339,7 @@ impl Translate {
         self.running.swap(false, Ordering::SeqCst)
     }
 
-    /// The microphone closed; what it heard is still translated, and waited for
+    /// The microphone closed, and what was not yet translated dropped, at once
     pub fn stop(&self) {
         if !self.halt() {
             return;
@@ -342,17 +347,19 @@ impl Translate {
         self.host.mic_stop();
         self.hush();
         if let Some(engine) = self.engine() {
-            engine.stop();
+            engine.abandon();
         }
         if let Some(drained) = lock(&self.drained).take() {
-            // nothing is sent: it returns when the draining is over
-            let _ = drained.recv();
+            // what was sent before is put in; nothing is sent, so it returns
+            // when that is done, or after a moment with a line still in work
+            let _ = drained.recv_timeout(Duration::from_millis(50));
         }
     }
 
     // the models' memory given back, without keeping anyone waiting
     fn unload(&self) {
         if let Some(engine) = lock(&self.engine).take() {
+            engine.abandon();
             std::thread::spawn(move || drop(engine));
         }
     }
@@ -424,6 +431,36 @@ impl Translate {
         Ok(())
     }
 
+    // the other way in: files the person has, checked as downloaded ones are
+    fn add(self: &Arc<Self>) -> Result<(), String> {
+        if !self.enough_memory() {
+            return Err("This phone has too little memory to translate.".into());
+        }
+        if self.download.running.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        self.download.adding.store(true, Ordering::SeqCst);
+        *lock(&self.download.problem) = None;
+        let done = |me: &Translate| {
+            me.download.adding.store(false, Ordering::SeqCst);
+            me.download.running.store(false, Ordering::SeqCst);
+        };
+        let began = self.aside(move |me| {
+            let dir = me.models();
+            let ended = std::fs::create_dir_all(&dir)
+                .map_err(|e| e.to_string())
+                .and_then(|()| me.host.pick(&dir, &me.manifest.files))
+                .and_then(|picked| if picked { models::take(&me.manifest, &dir) } else { Ok(()) });
+            *lock(&me.download.problem) = ended.err();
+            done(me);
+        });
+        if !began {
+            done(self);
+            return Err("locked".into());
+        }
+        Ok(())
+    }
+
     fn delete(&self) -> Result<(), String> {
         if self.running() || self.download.running.load(Ordering::SeqCst) {
             return Err("Stop first.".into());
@@ -442,6 +479,8 @@ impl Translate {
         let here = if downloading { self.download.got.load(Ordering::SeqCst) } else { self.manifest.here(&dir) };
         let models = json!({
             "published": self.manifest.published(),
+            "listed": self.manifest.listed(),
+            "adding": self.download.adding.load(Ordering::SeqCst),
             "size": self.manifest.size(),
             "here": here,
             "ready": self.manifest.ready(&dir),
@@ -522,6 +561,7 @@ impl Translate {
             }
             "voiceSettings" => self.host.voice().settings(),
             "download" => self.download()?,
+            "add" => self.add()?,
             "cancel" => self.download.cancel.store(true, Ordering::SeqCst),
             "delete" => self.delete()?,
             _ => return Err("not a translate action".into()),

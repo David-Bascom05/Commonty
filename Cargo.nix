@@ -5734,6 +5734,11 @@ rec {
           {
             name = "commonty-translate";
             packageId = "commonty-translate";
+          }
+          {
+            name = "commonty-translate";
+            packageId = "commonty-translate";
+            target = { target, features }: (!("android" == target."os" or null));
             features = [ "stand-in" ];
           }
           {
@@ -5939,7 +5944,10 @@ rec {
             features = [ "rt-multi-thread" "net" ];
           }
         ];
-
+        features = {
+          "stand-in" = [ "commonty-app-translate/stand-in" "commonty-translate/stand-in" ];
+        };
+        resolvedDefaultFeatures = [ "stand-in" ];
       };
       "commonty-app-authn" = rec {
         crateName = "commonty-app-authn";
@@ -7320,6 +7328,10 @@ rec {
         libName = "commonty_app_translate";
         dependencies = [
           {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
             name = "commonty-app-device";
             packageId = "commonty-app-device";
           }
@@ -7330,7 +7342,6 @@ rec {
           {
             name = "commonty-translate";
             packageId = "commonty-translate";
-            features = [ "stand-in" ];
           }
           {
             name = "jni";
@@ -7359,6 +7370,11 @@ rec {
         ];
         devDependencies = [
           {
+            name = "commonty-translate";
+            packageId = "commonty-translate";
+            features = [ "stand-in" ];
+          }
+          {
             name = "sha2";
             packageId = "sha2 0.10.9";
           }
@@ -7367,7 +7383,10 @@ rec {
             packageId = "tempfile";
           }
         ];
-
+        features = {
+          "stand-in" = [ "commonty-translate/stand-in" ];
+        };
+        resolvedDefaultFeatures = [ "stand-in" ];
       };
       "commonty-app-updater" = rec {
         crateName = "commonty-app-updater";

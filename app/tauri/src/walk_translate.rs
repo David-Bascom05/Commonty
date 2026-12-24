@@ -5,19 +5,23 @@ use commonty_app_translate::models::Manifest;
 use commonty_app_translate::voice::{Utterance, Voice};
 use commonty_app_translate::{Host, Translate};
 use commonty_translate::pack::{File, Part};
-use commonty_translate::standin::Plan;
 use commonty_translate::{Engine, Lang};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 // the microphone opened this many times: a thread stops once another has
 static MIC: AtomicU64 = AtomicU64::new(0);
+// the network the files come over: fine, gone, or cut off half way
+static NET: AtomicU8 = AtomicU8::new(0);
+const FINE: u8 = 0;
+const GONE: u8 = 1;
+const HALF: u8 = 2;
 // a quarter of a second of sound, every 60 ms: faster than speech
 const SOUND: usize = 3840;
 
@@ -36,6 +40,13 @@ impl Host for Phone {
     }
     fn sitting(&self) -> u64 {
         0
+    }
+    // the folder a person picks holds the right files
+    fn pick(&self, into: &Path, files: &[File]) -> Result<bool, String> {
+        for f in files {
+            std::fs::write(into.join(format!("{}.picked", f.name)), vec![0u8; f.size as usize]).map_err(|e| e.to_string())?;
+        }
+        Ok(true)
     }
     fn mic_start(&self, _: bool) -> Result<(), String> {
         let mine = MIC.fetch_add(1, Ordering::SeqCst) + 1;
@@ -92,10 +103,15 @@ fn serve() -> String {
             let mut lines = BufReader::new(read).lines();
             let Some(Ok(first)) = lines.next() else { continue };
             while lines.next().is_some_and(|l| l.is_ok_and(|l| !l.is_empty())) {}
+            let net = NET.load(Ordering::SeqCst);
+            if net == GONE {
+                continue;
+            }
             let name = first.split(['/', ' ']).nth(2).unwrap_or_default();
             let size = FILES.iter().find(|f| f.0 == name).map_or(0, |f| f.1);
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n");
-            for part in vec![0u8; size].chunks(size / 8 + 1) {
+            let sent = if net == HALF { size / 2 } else { size };
+            for part in vec![0u8; sent].chunks(size / 8 + 1) {
                 std::thread::sleep(Duration::from_millis(60));
                 if stream.write_all(part).is_err() {
                     break;
@@ -104,6 +120,16 @@ fn serve() -> String {
         }
     });
     address
+}
+
+// a phone's release build has no scripted words, and walks no translator
+#[cfg(any(not(target_os = "android"), feature = "stand-in"))]
+fn scripted() -> Result<Engine, commonty_translate::Error> {
+    Engine::stand_in(Default::default())
+}
+#[cfg(all(target_os = "android", not(feature = "stand-in")))]
+fn scripted() -> Result<Engine, commonty_translate::Error> {
+    Err(commonty_translate::Error::Unsupported)
 }
 
 static THE: OnceLock<Arc<Translate>> = OnceLock::new();
@@ -120,12 +146,17 @@ fn translator() -> &'static Arc<Translate> {
         let sha256 = |size| Sha256::digest(vec![0u8; size]).iter().map(|b| format!("{b:02x}")).collect();
         let files = FILES.iter().map(|&(name, size)| File { name: name.into(), size: size as u64, sha256: sha256(size), part: Part::Translate, model: String::new() }).collect();
         let manifest = Manifest { address: serve(), files };
-        let load = Box::new(|_: &Path| Engine::stand_in(Plan::default()));
+        let load = Box::new(|_: &Path| scripted());
         Arc::new(Translate::new(dir, manifest, load, Box::new(Phone)))
     })
 }
 
 pub fn translate(action: &Value) -> Result<Value, String> {
+    // the walk's own: what the network does next
+    if let Some(net) = action["net"].as_str() {
+        NET.store(match net { "gone" => GONE, "half" => HALF, _ => FINE }, Ordering::SeqCst);
+        return translator().handle(&serde_json::json!({ "do": "state" }));
+    }
     if action["do"] == "save" {
         return translator().save(action["when"].as_str().unwrap_or_default(), |_, _| Ok(()));
     }

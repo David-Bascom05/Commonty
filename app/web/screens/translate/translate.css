@@ -8,10 +8,7 @@
 .tr-who { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 8px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .tr-who span { font-size: 13px; color: var(--ink-3); }
 .tr-who b { font-size: 20px; }
-.tr-swap, .tr-size { width: 44px; height: 44px; flex: none; border: 1px solid var(--edge); border-radius: 22px; background: var(--paper); color: var(--navy); font: 600 16px var(--sans); cursor: pointer; }
 .tr-switch { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: 15px; }
-.tr-speak { height: 36px; flex: none; padding: 0 14px; border: 1px solid var(--edge); border-radius: 18px; background: var(--paper); color: var(--ink-2); font: 600 14px var(--sans); cursor: pointer; }
-.tr-speak[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: var(--paper); }
 
 .tr-screen.talking { max-width: none; padding: 0; gap: 0; }
 /* the other person reads there: nothing floats over their words */

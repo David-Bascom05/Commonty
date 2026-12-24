@@ -22,6 +22,8 @@ struct Phone {
     mic: AtomicBool,
     earbuds: AtomicBool,
     missing: Option<Lang>,
+    /// what the folder a person picks holds as `m`; none: they pick none
+    folder: Option<Vec<u8>>,
     said: Mutex<Vec<Utterance>>,
     sitting: std::sync::atomic::AtomicU64,
     // the voice's answers go back to the translator
@@ -36,6 +38,11 @@ impl Host for Shared {
     }
     fn metered(&self) -> bool {
         false
+    }
+    fn pick(&self, into: &Path, _: &[File]) -> Result<bool, String> {
+        let Some(bytes) = &self.0.folder else { return Ok(false) };
+        std::fs::write(into.join("m.picked"), bytes).map_err(|e| e.to_string())?;
+        Ok(true)
     }
     fn mic_start(&self, _: bool) -> Result<(), String> {
         if self.0.refuse {
@@ -343,4 +350,94 @@ fn a_language_with_no_voice_on_the_phone_is_named_and_not_spoken() {
     let (_dir, t, p) = spoken(Phone { missing: Some(Lang::Zh), ..phone() }, json!({ "do": "set", "ownSpeaker": true }));
     assert_eq!(state(&t)["voice"]["missing"], json!(["zh"]));
     assert!(p.said.lock().unwrap().iter().all(|u| u.lang == Lang::En));
+}
+
+// the models' state once nothing is being fetched or added
+fn settled(t: &Arc<Translate>) -> Value {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let m = state(t)["models"].clone();
+        if m["downloading"] == false {
+            return m;
+        }
+        assert!(Instant::now() < end, "never over");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn not_downloaded_half_downloaded_and_offline_are_each_said() {
+    let dir = tempfile::tempdir().unwrap();
+    // a port on this machine with nothing behind it
+    let mut gone = manifest();
+    gone.address = "http://127.0.0.1:1/".into();
+    let load = Box::new(|_: &Path| Engine::stand_in(Plan::default()));
+    let t = Arc::new(Translate::new(dir.path().into(), gone, load, Box::new(Shared(Arc::new(phone())))));
+    let m = state(&t)["models"].clone();
+    assert_eq!((&m["here"], &m["ready"], &m["problem"]), (&json!(0), &json!(false), &json!(null)));
+    std::fs::create_dir_all(dir.path().join("models")).unwrap();
+    std::fs::write(dir.path().join("models/m.part"), b"ab").unwrap();
+    assert_eq!(state(&t)["models"]["here"], 2);
+    assert!(t.start().unwrap_err().contains("Download"));
+    ask(&t, json!({ "do": "download" }));
+    let m = settled(&t);
+    assert_eq!(m["problem"], "No connection. What is here is kept.");
+    assert_eq!(m["here"], 2);
+}
+
+#[test]
+fn files_picked_from_a_folder_are_checked_before_they_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut list = manifest();
+    list.address = String::new();
+    // sha256 of "abc"
+    list.files[0].sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into();
+    for (holds, ready, problem) in [(None, false, json!(null)), (Some(b"abd".to_vec()), false, json!("Not the right file: m.")), (Some(b"abc".to_vec()), true, json!(null))] {
+        let load = Box::new(|_: &Path| Engine::stand_in(Plan::default()));
+        let t = Arc::new(Translate::new(dir.path().into(), list.clone(), load, Box::new(Shared(Arc::new(Phone { folder: holds, ..phone() })))));
+        ask(&t, json!({ "do": "add" }));
+        let m = settled(&t);
+        assert_eq!((&m["ready"], &m["problem"]), (&json!(ready), &problem));
+    }
+}
+
+#[test]
+fn stop_answers_at_once_and_drops_what_was_not_yet_translated() {
+    let dir = tempfile::tempdir().unwrap();
+    with_files(dir.path());
+    let (t, p) = translator(dir.path(), Plan { slow: Duration::from_secs(1), ..Plan::default() }, phone());
+    t.start().unwrap();
+    for _ in 0..80 {
+        t.hear(&[0; 3840]);
+    }
+    hear_until(&t, "a line", || !lines(&t).is_empty());
+    let from = Instant::now();
+    t.stop();
+    assert!(from.elapsed() < Duration::from_millis(200), "{:?}", from.elapsed());
+    assert!(!p.mic.load(Ordering::SeqCst) && !t.running());
+    std::thread::sleep(Duration::from_millis(100));
+    let kept = lines(&t);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(lines(&t), kept, "nothing more comes");
+    t.start().unwrap();
+    hear_lines(&t, 1);
+}
+
+// the engine's own list and its own load: with no native libraries here it
+// refuses, as a phone it cannot run on would
+#[test]
+fn the_real_engine_refusing_to_load_is_said_in_plain_words() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("models")).unwrap();
+    let mut list = commonty_app_translate::models::shipped();
+    for f in &list.files {
+        std::fs::File::create(dir.path().join("models").join(&f.name)).unwrap().set_len(f.size).unwrap();
+    }
+    list.address = String::new();
+    let p = Arc::new(phone());
+    let t = Arc::new(Translate::new(dir.path().into(), list, Box::new(Engine::load), Box::new(Shared(p.clone()))));
+    assert_eq!(state(&t)["models"]["ready"], true);
+    let said = t.start().unwrap_err();
+    assert!(said == "This device can't run the translator." || said.starts_with("Not enough free memory"), "{said}");
+    assert!(!t.running() && !p.mic.load(Ordering::SeqCst));
 }

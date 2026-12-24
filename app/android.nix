@@ -188,6 +188,8 @@ let
       # built only once this is: the emulator's system image unpacks into the
       # same build space, and the two at once outgrow it
       after ? null,
+      # the translator's scripted words, for the emulator test's build alone
+      standIn ? false,
     }:
     let
       target = targets.${abi};
@@ -217,7 +219,7 @@ let
           if lint then
             "cargo clippy --offline --frozen --no-deps --target ${target} -p commonty-app -p commonty-app-keystore -p commonty-app-authn -p commonty-app-core --lib -- -D warnings"
           else
-            "cargo rustc --offline --frozen --profile app --target ${target} -p commonty-app --lib --crate-type cdylib"
+            "cargo rustc --offline --frozen --profile app --target ${target} -p commonty-app --lib --crate-type cdylib${lib.optionalString standIn " --features stand-in"}"
         }
         runHook postBuild
       '';
@@ -307,7 +309,7 @@ let
         cp ${kotlin}/generated/*.kt app/src/main/java/org/commonty/app/generated/
         cp ${kotlin}/generated/proguard-wry.pro ${kotlin}/proguard-tauri.pro app/
         ${lib.concatMapStrings (abi: ''
-          cp -r ${rustLib abi { inherit after; }}/${abi} app/src/main/jniLibs/
+          cp -r ${rustLib abi { inherit after; standIn = abi == "x86_64"; }}/${abi} app/src/main/jniLibs/
         '') abis}
         ${
           # the translator runs on a phone's GPU; an emulator has none, and says so

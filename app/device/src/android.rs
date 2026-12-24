@@ -265,6 +265,12 @@ pub fn translate_mic(mode: &str) -> Result<(), String> {
     call("translateMic", mode).map(|_| ())
 }
 
+/// The person picks a folder; the files named in {"into", "files"} that it
+/// holds are copied into `into` as `<name>.picked`. False: nothing was picked
+pub fn translate_folder(wanted: &Value) -> Result<bool, String> {
+    Ok(call("translateFolder", &wanted.to_string())?["picked"] == true)
+}
+
 /// The translator's voice: {"earbuds", "missing": languages with no voice
 /// that works without the network}
 pub fn voice_state() -> Result<Value, String> {

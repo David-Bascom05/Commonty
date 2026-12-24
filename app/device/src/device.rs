@@ -509,7 +509,7 @@ impl Device {
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::shared::ORGANISATIONS,
             developer: cfg!(desktop),
-            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().map(|a| a.to_string()).collect() },
+            apps: if guest { vec!["games".into()] } else { commonty_app_core::apps::BUILT.iter().filter(|a| commonty_app_core::apps::fits(a, phone_memory())).map(|a| a.to_string()).collect() },
             guest,
             uploads: if unlocked { self.sender.status() } else { Default::default() },
             lock_previews: cfg!(target_os = "android"),
@@ -4033,4 +4033,15 @@ pub(crate) mod tests {
             std::thread::sleep(std::time::Duration::from_millis(200));
         }
     }
+}
+
+// all this phone's memory, asked once; no question on a computer
+fn phone_memory() -> Option<u64> {
+    #[cfg(target_os = "android")]
+    {
+        static MEMORY: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+        *MEMORY.get_or_init(crate::android::memory)
+    }
+    #[cfg(not(target_os = "android"))]
+    None
 }

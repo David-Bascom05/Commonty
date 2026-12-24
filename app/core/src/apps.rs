@@ -18,6 +18,15 @@ pub const BUILT: &[&str] = &[
 ];
 
 
+/// The least memory the translator needs, as a phone reports it: on one sold
+/// as 12 GB the engine's 1.9 GB and the voice beside it only just fit
+pub const TRANSLATE_MEMORY: u64 = 11_000_000_000;
+
+/// Whether a phone with this much memory, if it says, is offered `app`
+pub fn fits(app: &str, memory: Option<u64>) -> bool {
+    app != "translate" || memory.is_none_or(|m| m >= TRANSLATE_MEMORY)
+}
+
 /// Where the choice is kept in the account's storage (Files hides the folder)
 pub const FILE: &str = ".commonty/apps";
 pub const FOLDER: &str = ".commonty/";
@@ -186,5 +195,12 @@ mod tests {
         assert_eq!(far["git"].at, 1000 + SKEW);
         let later: Choices = [("git".into(), c(true, 1000 + SKEW + 1))].into();
         assert!(on(&merge(&far, &later), "git"));
+    }
+
+    #[test]
+    fn translate_is_offered_only_where_it_fits() {
+        assert!(fits("translate", Some(TRANSLATE_MEMORY)) && fits("translate", None));
+        assert!(!fits("translate", Some(8_000_000_000)));
+        assert!(fits("mail", Some(1)));
     }
 }

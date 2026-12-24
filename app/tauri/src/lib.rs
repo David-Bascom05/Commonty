@@ -49,6 +49,7 @@ pub(crate) use commonty_app_updater::updater;
 use services::prelude::*;
 
 use commonty_app_core::lock::Why;
+#[cfg(desktop)]
 use commonty_app_device::buckets;
 use device::Device;
 use std::sync::Arc;

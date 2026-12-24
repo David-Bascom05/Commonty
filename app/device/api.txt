@@ -116,6 +116,7 @@ crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), 
 crate::android: pub fn scan(prompt: &str) -> Result<String, String>
 crate::android: pub fn test_fleet() -> Option<String>
 crate::android: pub fn testing() -> bool
+crate::android: pub fn translate_folder(wanted: &Value) -> Result<bool, String>
 crate::android: pub fn translate_mic(mode: &str) -> Result<(), String>
 crate::android: pub fn unlocked(now: bool)
 crate::android: pub fn voice_hush()

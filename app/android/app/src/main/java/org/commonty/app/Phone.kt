@@ -4,6 +4,7 @@
 // The window never reaches these: Rust calls them for its own commands.
 package org.commonty.app
 
+import android.provider.DocumentsContract
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -392,6 +393,46 @@ object Phone {
             ContextCompat.startForegroundService(context, service)
             MainActivity.activity()?.let { a -> a.runOnUiThread { awake(a, true) } }
             ok()
+        } catch (e: Exception) {
+            failure(e.message)
+        }
+    }
+
+    // The translator's files picked by hand: of the folder the person picks,
+    // each listed name is copied into the app's folder as `<name>.picked`, no
+    // further than its listed size (and one byte, so a longer one is seen).
+    // Rust checks each hash before it counts
+    @JvmStatic
+    fun translateFolder(context: Context, wanted: String): String {
+        val ask = JSONObject(wanted)
+        val into = java.io.File(ask.getString("into"))
+        val files = ask.getJSONArray("files")
+        val sizes = (0 until files.length()).associate { i -> files.getJSONObject(i).let { it.getString("name") to it.getLong("size") } }
+        val tree = ask(ActivityResultContracts.OpenDocumentTree(), null as android.net.Uri?).getOrElse { return failure(it.message) }
+            ?: return JSONObject().put("picked", false).toString()
+        return try {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            context.contentResolver.query(children, columns, null, null, null)?.use { found ->
+                while (found.moveToNext()) {
+                    val name = found.getString(1)
+                    val size = sizes[name] ?: continue
+                    val from = DocumentsContract.buildDocumentUriUsingTree(tree, found.getString(0))
+                    context.contentResolver.openInputStream(from)?.use { input ->
+                        java.io.File(into, "$name.picked").outputStream().use { out ->
+                            val part = ByteArray(1 shl 20)
+                            var left = size + 1
+                            while (left > 0) {
+                                val n = input.read(part, 0, minOf(left, part.size.toLong()).toInt())
+                                if (n < 0) break
+                                out.write(part, 0, n)
+                                left -= n
+                            }
+                        }
+                    }
+                }
+            }
+            JSONObject().put("picked", true).toString()
         } catch (e: Exception) {
             failure(e.message)
         }
