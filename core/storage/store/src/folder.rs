@@ -1,37 +1,122 @@
 //! One program at a time works on a folder. Whoever opens it to write holds the
 //! system's lock on the file `lock` in it until it closes the folder: the lock
 //! goes with the process however it ends, so nothing is left to clear away.
-//! One program may open its own folder more than once. On a disk that takes no
-//! locks the folder opens all the same, and a line says so.
+//! One program may open its own folder more than once: only the newest opening
+//! writes in it (`Turn`). On a disk that takes no locks the folder opens all
+//! the same, and a line says so.
 
+use crate::boxes::Faults;
 use crate::Error;
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::ops::Deref;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 const LOCK: &str = "lock";
 // which program has it, beside the lock: a locked file is not readable on Windows
 const WHO: &str = "lock.who";
 
-// this process's folders: the locked file, and how many holds there are on it
-static HELD: LazyLock<Mutex<HashMap<PathBuf, (File, usize)>>> = LazyLock::new(Default::default);
+// this process's folders: the locked file, how many holds there are on it, and
+// the number of the newest
+type Held = HashMap<PathBuf, (File, usize, Arc<Mutex<u64>>)>;
+static HELD: LazyLock<Mutex<Held>> = LazyLock::new(Default::default);
 
-fn held() -> MutexGuard<'static, HashMap<PathBuf, (File, usize)>> {
+fn held() -> MutexGuard<'static, Held> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A hold on a folder; the folder is free again when the last one is dropped.
-pub struct Folder(PathBuf);
+pub struct Folder(PathBuf, Turn);
 
-/// The folder for this program, or who has it. The folder must be there.
+/// Whose turn it is to write in a folder: the newest opening's. An app's lock
+/// does not wait for a sync under way, so the next unlock may open the folder
+/// while the client before is still at work. That one writes nothing more: what
+/// it holds is older than what the new one read and has saved since. A write
+/// under way when the folder is opened again ends first, so it is read
+#[derive(Clone, Default)]
+pub struct Turn {
+    newest: Arc<Mutex<u64>>,
+    mine: u64,
+}
+
+impl Turn {
+    fn next(newest: Arc<Mutex<u64>>) -> Turn {
+        let mine = {
+            let mut n = newest.lock().unwrap_or_else(|e| e.into_inner());
+            *n += 1;
+            *n
+        };
+        Turn { newest, mine }
+    }
+
+    /// Held for one write, never across a call that writes too; refused once
+    /// the folder was opened again
+    pub fn take(&self) -> io::Result<MutexGuard<'_, u64>> {
+        let newest = self.newest.lock().unwrap_or_else(|e| e.into_inner());
+        if *newest != self.mine {
+            return Err(io::Error::other("the folder was opened again since: nothing more is written from before"));
+        }
+        Ok(newest)
+    }
+}
+
+/// A client's folder, and its turn to write there
+#[derive(Clone)]
+pub(crate) struct Dir {
+    path: PathBuf,
+    turn: Turn,
+}
+
+impl Dir {
+    /// One nobody else has open yet (`held`)
+    pub(crate) fn new(path: &Path) -> Dir {
+        Dir { path: path.to_path_buf(), turn: Turn::default() }
+    }
+
+    pub(crate) fn held(&mut self, by: &Folder) {
+        self.turn = by.1.clone();
+    }
+
+    pub(crate) fn turn(&self) -> Turn {
+        self.turn.clone()
+    }
+
+    pub(crate) fn writing(&self) -> io::Result<MutexGuard<'_, u64>> {
+        self.turn.take()
+    }
+
+    pub(crate) fn remove(&self, file: impl AsRef<Path>) -> io::Result<()> {
+        let _turn = self.writing()?;
+        fs::remove_file(file)
+    }
+}
+
+impl Deref for Dir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// `boxes::atomic_write` into a client's folder, while it is its turn
+pub(crate) fn atomic_write(dir: &Dir, name: &str, bytes: &[u8], faults: Option<&Faults>) -> io::Result<()> {
+    let _turn = dir.writing()?;
+    crate::boxes::atomic_write(dir, name, bytes, faults)
+}
+
+/// The folder for this program, or who has it. The folder must be there. The
+/// clients that had it open before write nothing in it from here on
 pub fn hold(dir: &Path) -> Result<Folder, Error> {
     let dir = fs::canonicalize(dir)?;
     let mut held = held();
-    if let Some((_, holds)) = held.get_mut(&dir) {
+    if let Some((_, holds, newest)) = held.get_mut(&dir) {
         *holds += 1;
-        return Ok(Folder(dir));
+        let newest = newest.clone();
+        // a write under way is waited for, and no other folder waits with it
+        drop(held);
+        return Ok(Folder(dir, Turn::next(newest)));
     }
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -45,8 +130,10 @@ pub fn hold(dir: &Path) -> Result<Folder, Error> {
     let program = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
     // only for the message above: a folder is not refused over it
     let _ = fs::write(dir.join(WHO), format!("{} (process {})", program.unwrap_or_else(|| "a program".into()), std::process::id()));
-    held.insert(dir.clone(), (file, 1));
-    Ok(Folder(dir))
+    let newest = Arc::default();
+    held.insert(dir.clone(), (file, 1, Arc::clone(&newest)));
+    drop(held);
+    Ok(Folder(dir, Turn::next(newest)))
 }
 
 // only another process's lock refuses a folder: a disk that takes none (some
@@ -69,12 +156,12 @@ pub fn holder(dir: &Path) -> Option<u32> {
 impl Drop for Folder {
     fn drop(&mut self) {
         let mut held = held();
-        if let Some((_, holds)) = held.get_mut(&self.0) {
+        if let Some((_, holds, _)) = held.get_mut(&self.0) {
             *holds -= 1;
             if *holds == 0 {
                 // let go and closed under the map's lock: the next hold finds
                 // it free
-                if let Some((file, _)) = held.remove(&self.0) {
+                if let Some((file, ..)) = held.remove(&self.0) {
                     unlock(&file);
                 }
             }
@@ -128,7 +215,6 @@ fn try_lock(file: &File) -> io::Result<bool> {
 mod tests {
     use super::*;
     use crate::keys::{DeviceKey, FileDeviceKey, Key, KeySigner};
-    use std::sync::Arc;
 
     // a part of a client that asks, as it goes, whether the folder is still held
     struct Asks(FileDeviceKey, PathBuf, Arc<Mutex<Vec<bool>>>);
@@ -169,6 +255,29 @@ mod tests {
         drop(crate::Client::create_with(&dir, "laptop", keys, key).unwrap());
         assert_eq!(*held.lock().unwrap(), [true]);
         assert!(try_lock(&File::open(dir.join(LOCK)).unwrap()).unwrap(), "free once the client is gone");
+    }
+
+    #[test]
+    fn opening_a_folder_again_waits_for_a_write_under_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = hold(tmp.path()).unwrap();
+        let mut dir = Dir::new(tmp.path());
+        dir.held(&first);
+        let write = dir.writing().unwrap();
+        std::thread::scope(|s| {
+            let again = s.spawn(|| hold(tmp.path()).map(|_| std::fs::read(tmp.path().join("file")).unwrap()));
+            // the other opening is counted, and waits
+            let at = fs::canonicalize(tmp.path()).unwrap();
+            while held().get(&at).unwrap().1 < 2 {
+                std::thread::yield_now();
+            }
+            std::fs::write(tmp.path().join("file"), b"whole").unwrap();
+            assert!(!again.is_finished());
+            drop(write);
+            assert_eq!(again.join().unwrap().unwrap(), b"whole");
+        });
+        assert!(dir.writing().is_err() && atomic_write(&dir, "file", b"old", None).is_err());
+        assert_eq!(std::fs::read(tmp.path().join("file")).unwrap(), b"whole");
     }
 
     #[test]
