@@ -693,6 +693,19 @@ fn app_view(k: &AppKey) -> Value {
     json!({ "id": k.id, "name": k.name, "limit": k.limit, "dailyCap": k.daily_cap, "made": k.made, "lastUsed": k.last_used, "lastProgram": k.last_program })
 }
 
+/// The Run tool of a local session: Linux's sandbox, or on a system that has none a tool that
+/// refuses every command and says so
+#[cfg(target_os = "linux")]
+fn run_tools(root: std::path::PathBuf) -> Box<dyn commonty_ai_agent::Tools + Send> {
+    use commonty_ai_agent::sandbox::{Files, Network, ProcessSandbox};
+    Box::new(commonty_ai_agent::runtool::RunTools { sandbox: ProcessSandbox { folder: root, seconds: 120, memory: 2 << 30, network: Network::Cut, files: Files::Confined, path: "/usr/bin:/bin".into() } })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_tools(_: std::path::PathBuf) -> Box<dyn commonty_ai_agent::Tools + Send> {
+    Box::new(commonty_ai_agent::runtool::RunTools { sandbox: commonty_ai_agent::runtool::NoSandbox })
+}
+
 #[cfg(test)]
 mod tests {
     /// The agent's AI requests (app/agent, the device's core, which does not know the AI app) and the
@@ -718,17 +731,4 @@ mod tests {
             assert!(commonty_ai::sdk::parse(&again).is_ok(), "{c}");
         }
     }
-}
-
-/// The Run tool of a local session: Linux's sandbox, or on a system that has none a tool that
-/// refuses every command and says so
-#[cfg(target_os = "linux")]
-fn run_tools(root: std::path::PathBuf) -> Box<dyn commonty_ai_agent::Tools + Send> {
-    use commonty_ai_agent::sandbox::{Files, Network, ProcessSandbox};
-    Box::new(commonty_ai_agent::runtool::RunTools { sandbox: ProcessSandbox { folder: root, seconds: 120, memory: 2 << 30, network: Network::Cut, files: Files::Confined, path: "/usr/bin:/bin".into() } })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn run_tools(_: std::path::PathBuf) -> Box<dyn commonty_ai_agent::Tools + Send> {
-    Box::new(commonty_ai_agent::runtool::RunTools { sandbox: commonty_ai_agent::runtool::NoSandbox })
 }
