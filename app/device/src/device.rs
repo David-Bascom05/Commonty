@@ -218,7 +218,8 @@ pub struct Parts {
     // Status::homes_short as the last sync found it; 0 for nothing to say
     homes_short: std::sync::atomic::AtomicUsize,
     // keep records are being signed beside the client
-    // the sitting whose keep records are being signed; 0: none
+    // the sitting whose keep records are being signed, and one more: they
+    // are counted from 0; 0: none
     keeping: std::sync::atomic::AtomicU64,
     // Status's files not on the boxes and saves not read, refreshed where
     // they change (note_lost, note_unread): status() answers from memory,
@@ -1086,6 +1087,7 @@ impl Device {
         let (Ok(view), Some(sitting)) = (self.read_copy(), self.session()) else { return };
         // one of a sitting that ended signs nothing more, whatever box it
         // still waits for: it holds up no other
+        let sitting = sitting + 1;
         if self.keeping.swap(sitting, SeqCst) == sitting {
             return;
         }
@@ -1117,6 +1119,9 @@ impl Device {
             });
             due.save();
             eprintln!("keep records: {} of {} due done, {} signed, {} ms", due.done(), due.due(), due.signed(), began.elapsed().as_millis());
+            if due.waiting() > 0 {
+                eprintln!("keep records: a box keeps another record of {} stripes, tried again within the hour", due.waiting());
+            }
         });
     }
 
@@ -3578,6 +3583,56 @@ pub(crate) mod tests {
         // a clock set back: not known, and no reason to keep a change waiting
         set(now() + 9999);
         assert_eq!(d.view_age(), Some(VIEW_UNKNOWN));
+    }
+
+    // An app start on the marks an earlier version left, and never a lock: the
+    // first sync's pass signs what is due, and the next finds nothing
+    #[test]
+    fn the_first_sync_after_a_start_does_the_keep_records() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        d.with_client_mut(|c| c.put("a.txt", b"a").map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        crate::testing::until_whole(&d);
+        let marks = d.read_copy().unwrap().dir().join("keeps-signed");
+        drop(d);
+        let d = crate::testing::again(tmp.path());
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        assert_eq!(d.session(), Some(0), "the first sitting");
+        let reach = std::sync::Arc::new(crate::net::Reach::new(slow.clone()));
+        d.with_client_mut(|c| {
+            c.attach(crate::testing::PLACE, "r", "h", "box", reach);
+            Ok(())
+        })
+        .unwrap();
+        // the start's own sync, before the box was there, may have a pass on
+        let ended = |d: &Device| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while d.keeping.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+                assert!(std::time::Instant::now() < until, "the pass did not end");
+                std::thread::yield_now();
+            }
+        };
+        let due = |d: &Device| d.read_copy().unwrap().keeps_due().due();
+        ended(&d);
+        for n in slow.names("keep/") {
+            slow.take(&n);
+        }
+        let of = |st: &commonty_storage::stripe::Stripe| format!("{} {}\n", commonty_storage::stripe::keep_name(&st.bundle, st.k, st.m), "ab".repeat(16));
+        let old: String = d.with_client(|c| Ok(c.cat.bundles.values().filter_map(|b| b.stripe.as_ref()).map(of).collect())).unwrap();
+        fs::write(&marks, format!("1000000\n1 2 3 @00\n{old}")).unwrap();
+        assert!(due(&d) > 0);
+        crate::testing::until_whole(&d);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while due(&d) > 0 {
+            assert!(std::time::Instant::now() < until, "no pass ran");
+            std::thread::yield_now();
+        }
+        ended(&d);
+        assert!(!slow.names("keep/").is_empty(), "nothing was signed");
+        let was = fs::read(&marks).unwrap();
+        crate::testing::until_whole(&d);
+        ended(&d);
+        assert_eq!((due(&d), fs::read(&marks).unwrap() == was), (0, true));
     }
 
     // A pass over the keep records that a lock ends while a box holds up its

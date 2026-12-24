@@ -302,6 +302,14 @@ impl Slow {
     pub fn each(&self, ms: u64) {
         self.each.store(ms, std::sync::atomic::Ordering::SeqCst);
     }
+    /// The names of its files that begin so
+    pub fn names(&self, prefix: &str) -> Vec<String> {
+        self.files.lock().unwrap().keys().filter(|n| n.starts_with(prefix)).cloned().collect()
+    }
+    /// A file gone from it
+    pub fn take(&self, name: &str) {
+        self.files.lock().unwrap().remove(name);
+    }
     /// No list of names that begin so from now on; none: every list again
     pub fn refuse(&self, prefix: Option<&str>) {
         *self.refuses.lock().unwrap() = prefix.map(str::to_string);
