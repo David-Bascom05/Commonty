@@ -98,7 +98,11 @@ pub fn observe(root: &Path, box_key: &str) -> Observed {
     android.sort();
     android.dedup();
     android.truncate(8);
+    let battery = commonty_power::on_battery(&at("/sys/class/power_supply"));
     Observed {
+        on_battery: battery.is_some(),
+        // in steps of 5: each change is a write at the controller
+        battery_percent: battery.and_then(|b| b.percent).map(|p| p / 5 * 5),
         kvm: at("/sys/class/misc/kvm").exists() || at("/sys/module/kvm").exists(),
         gpus,
         msdm,
@@ -167,6 +171,15 @@ mod tests {
         let o = observe(&dir, "k");
         o.validate().unwrap();
         assert_eq!(o.compute_behind, vec!["0123456789abcdef", "fedcba9876543210"]);
+        assert!(!o.on_battery && !serde_json::to_string(&o).unwrap().contains("battery"));
+        write(&dir, "sys/class/power_supply/BAT0/type", "Battery\n");
+        write(&dir, "sys/class/power_supply/BAT0/capacity", "43\n");
+        write(&dir, "sys/class/power_supply/AC/type", "Mains\n");
+        write(&dir, "sys/class/power_supply/AC/online", "0\n");
+        let o = observe(&dir, "k");
+        o.validate().unwrap();
+        assert!(o.on_battery);
+        assert_eq!(o.battery_percent, Some(40));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

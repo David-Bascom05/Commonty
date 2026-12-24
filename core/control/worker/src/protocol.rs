@@ -75,6 +75,13 @@ pub struct Observed {
     /// its running computers whose image has a newer version on it, sorted
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub compute_behind: Vec<String>,
+    /// it has a battery and no mains, for its owner's app. Said only then, so
+    /// a controller that does not know the fields takes every other report
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_battery: bool,
+    /// what the battery has left then, where the kernel says
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub battery_percent: Option<u8>,
 }
 
 /// One image's build on a box, as the box says: shown to its owner, and

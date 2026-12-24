@@ -568,8 +568,10 @@ mod tests {
         b.supply(KEY, Some(serde_json::to_string(&old).unwrap()));
         assert_eq!(b.ready().unwrap_err(), (vec![], true));
         let i = Invite { token: [0x22; 32], thing: "game:x".into(), by: [1; 32], expires: 9 };
-        let grants: Vec<Grant> = (0..500u32)
+        // (two guests on one thing among them)
+        let grants: Vec<Grant> = (0..499u32)
             .map(|n| Grant { guest: [(n % 250) as u8; 32], thing: format!("game:x{n}"), by: [1; 32], at: 1 })
+            .chain([Grant { guest: [251; 32], thing: "game:x0".into(), by: [1; 32], at: 1 }])
             .collect();
         let mut rows = vec![(invite_row(&i), json(&stored_invite(&i)).unwrap())];
         rows.extend(grants.iter().map(|x| (grant_row(x), json(&stored_grant(x)).unwrap())));
@@ -614,6 +616,8 @@ mod tests {
             g.grants.push(Grant { guest: k, thing: format!("game:{n:064x}:server"), by: [1; 32], at: 1 });
         }
         assert!(kept_bytes(&g) >= MOST_KEPT_BYTES);
+        // about two and a half times the text, not more
+        assert!(kept_bytes(&g) < serde_json::to_string(&ledger(0, &g)).unwrap().len() * 3);
         assert!(waits_for_room(&Action::Accept { token: [9; 32], name: "x".into(), proof: [0; 64] }, &g));
         for a in [
             Action::Invite { thing: "game:x".into(), token: [9; 32] },
