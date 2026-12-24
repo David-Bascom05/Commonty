@@ -7,7 +7,7 @@ use crate::checkpoint::{count, Checkpoint, Frontier, Head};
 use crate::codec::{Reader, Writer};
 use crate::disk::{entries, frame, salvage, Disk};
 use crate::state::{Cells, Key, DELETED};
-use crate::{hash, Access, Hash, LogId, Seal};
+use crate::{hash, Access, Hash, ListKeys, LogId, Seal};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::collections::{BTreeMap, BTreeSet};
@@ -169,7 +169,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let id = hash(manifest);
         let base = Base { id: Some(id), checkpoint, acks };
         // checked first: nothing is fetched for one that would not be taken
-        if base.id == self.base.id || base.checkpoint.id() != id || !self.ahead_of_base(&base.checkpoint.frontier) || !self.agreed(&base) {
+        if !self.would_take(head) {
             return false;
         }
         if !base.checkpoint.root.is_empty() && !checkpoint::gather(&base.checkpoint.root, &self.seal.list_keys(), &*self.pages, Some(&mut page)) {
@@ -179,11 +179,21 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         true
     }
 
-    /// The names of the pages under a [`Replica::settled_head`], taking those
-    /// not held from `page`
-    pub fn pages_under(&self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<BTreeSet<Hash>> {
+    /// Whether [`Replica::start_from_head`] would take `head`, its pages aside
+    pub fn would_take(&self, head: &[u8]) -> bool {
+        let Some((acks, manifest)) = read_acks(head) else { return false };
+        let Some(checkpoint) = Checkpoint::decode_manifest(manifest) else { return false };
+        let id = hash(manifest);
+        let base = Base { id: Some(id), checkpoint, acks };
+        base.id != self.base.id && base.checkpoint.id() == id && self.ahead_of_base(&base.checkpoint.frontier) && self.agreed(&base)
+    }
+
+    /// What [`checkpoint::gather`] and [`checkpoint::page_names`] read the
+    /// list of a [`Replica::settled_head`] with, for one who must not hold this
+    /// while its pages are fetched
+    pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)> {
         let checkpoint = Checkpoint::decode_manifest(read_acks(head)?.1)?;
-        checkpoint::page_names(&checkpoint.root, &self.seal.list_keys(), &*self.pages, Some(&mut page))
+        (!checkpoint.root.is_empty()).then(|| (checkpoint.root, self.seal.list_keys(), self.pages.clone()))
     }
 
     /// The names of the pages of a checkpoint held here

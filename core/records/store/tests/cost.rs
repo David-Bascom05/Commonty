@@ -176,7 +176,7 @@ fn run(n: usize) {
     mem("closed");
     let t = Instant::now(); let one = open(1); assert!(!one.list(&MAIL, 50).is_empty());
     within("open and list", b.took("open, first list", t), [0, 0, 0]);
-    one.store().unwrap(); b.took("open, first edit possible", t);
+    drop(one.store().unwrap()); b.took("open, first edit possible", t);
     mem("opened");
     let mut three = { drop(one); open(3) };
     let t = Instant::now(); three.sync(&boxes).unwrap(); b.took("a new device's first sync", t);

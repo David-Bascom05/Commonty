@@ -23,9 +23,11 @@ crate::app: impl Db :: pub fn members(&self, table: &Table, id: RecordId, set: S
 crate::app: impl Db :: pub fn not_on_boxes(&self) -> usize
 crate::app: impl Db :: pub fn open(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<Db, Error>
 crate::app: impl Db :: pub fn recover(dir: &Path, keys: Keys, accepts: Accepts, indexes: Indexes) -> Result<(Db, Recovered), Error>
+crate::app: impl Db :: pub fn refresh(&mut self) -> Result<(), Error>
 crate::app: impl Db :: pub fn search(&self, table: &Table, text: &str) -> Vec<RecordId>
-crate::app: impl Db :: pub fn store(&self) -> Result<&Store, Error>
+crate::app: impl Db :: pub fn store(&self) -> Result<MutexGuard<'_, Store>, Error>
 crate::app: impl Db :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::app: impl Db :: pub fn syncer(&self) -> Result<Syncer, Error>
 crate::app: impl Db :: pub fn text(&self, table: &Table, id: RecordId, field: impl Single) -> Option<String>
 crate::app: impl Db :: pub fn total(&self, table: &Table, id: RecordId, counter: Counter) -> u64
 crate::app: impl Db :: pub fn unsent(&self) -> Vec<crate::rejoin::Unsent>
@@ -42,12 +44,17 @@ crate::app: impl Edit<'_> :: pub fn restore(&mut self, id: RecordId)
 crate::app: impl Indexes
 crate::app: impl Indexes :: pub fn by_value(mut self, table: &Table, field: impl Single) -> Indexes
 crate::app: impl Indexes :: pub fn words(mut self, table: &Table, field: impl Single) -> Indexes
+crate::app: impl Mark
 crate::app: impl Seal for Local
+crate::app: impl Syncer
+crate::app: impl Syncer :: pub fn checkpoint(&self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::app: impl Syncer :: pub fn sync(&self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::app: impl Table
 crate::app: impl Table :: pub const fn new(name: &'static str, version: u64) -> Table
 crate::app: pub fn position(after: &[u8], before: &[u8]) -> Vec<u8>
 crate::app: pub struct Db
 crate::app: pub struct Edit<'a>
+crate::app: pub struct Syncer
 crate::app: pub trait Single: Copy
 crate::app: pub trait Single: Copy :: fn spec(self) -> (&'static str, Kind)
 crate::app::copy: impl FileImage
@@ -108,6 +115,7 @@ crate::rejoin: impl Store
 crate::rejoin: impl Store :: pub fn dismiss_unsent(&mut self) -> Result<(), Error>
 crate::rejoin: impl Store :: pub fn recover(dir: &Path, keys: Keys, accepts: Accepts) -> Result<(Store, Recovered), Error>
 crate::rejoin: impl Store :: pub fn unsent(&self) -> Vec<Unsent>
+crate::rejoin: impl Syncing<'_>
 crate::rejoin: pub const AWAY_MS: u64
 crate::seal: #[derive(Clone)] pub struct Keys
 crate::seal: #[derive(Clone)] pub struct Keys :: pub device: Arc<dyn KeySigner>
@@ -153,9 +161,18 @@ crate::store: impl Store :: pub fn remove(&mut self, boxes: &[&dyn PieceStore], 
 crate::store: impl Store :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::store: impl Store :: pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error>
 crate::store: impl Store :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<(), Error>
+crate::store: impl Syncing<'_>
+crate::store: impl Syncing<'_> :: pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::store: impl Syncing<'_> :: pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error>
+crate::store: impl Syncing<'_> :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
+crate::store: impl Syncing<'_> :: pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error>
 crate::store: impl std::error::Error for Error
 crate::store: impl std::fmt::Display for Error
 crate::store: pub struct Store
 crate::store: pub struct Store :: pub logs: Option<Box<dyn FnMut() -> LogId + Send>>
 crate::store: pub struct Store :: pub replica: Replica<Journal, Keys>
 crate::store: pub type Accepts = Box<dyn Fn(&[u8; 32]) -> Standing + Send + Sync>
+crate::syncing: impl Deref for Syncing<'_>
+crate::syncing: impl DerefMut for Syncing<'_>
+crate::syncing: impl Drop for Syncing<'_>
+crate::syncing: impl<'a> Syncing<'a>

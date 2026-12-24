@@ -377,6 +377,13 @@ old file is still written until all of a person's devices have updated. An
 app's own tie rule (Movies: restored beats moved to Trash) has to be kept by
 how it types the field, and is checked when that app moves.
 
+**No app waits for a sync.** `db.syncer()` gives a handle another thread syncs
+with. It lets the store go around every call to a box, so the app reads and
+writes while the network is waited for, and waits at most for the store's own
+work; `db.refresh()` then shows what arrived. Joining again with a new log is
+the one step kept whole, box calls and all, so that nothing is written into a
+log being left. `db.sync()` is the same with the caller waiting.
+
 ## What we took from others
 
 Ideas only; no code copied.
