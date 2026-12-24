@@ -11,6 +11,7 @@
 //! from memory here until the client takes them in. A lock revokes every
 //! copy of the sitting: one still held by a read under way decrypts nothing
 //! more, and its keys are wiped when the last holder lets it go.
+use crate::beside::Pending;
 use commonty_storage::client::Client;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -88,8 +89,8 @@ pub struct Views {
 struct State {
     // the newest read copy, and the sitting it was made in
     view: Option<(u64, Arc<Client>)>,
-    // files saved into the inbox while the client was out, by name
-    written: HashMap<String, Arc<Vec<u8>>>,
+    // files changed while the client was out, by name (beside.rs)
+    written: HashMap<String, Pending>,
     // the sitting's revocation, shared by every copy made in it: set at the
     // lock, so a copy still held by a read under way or the refresh opens
     // nothing more (storage's `Client::revoked`)
@@ -124,13 +125,17 @@ impl Views {
         guard(&self.inner).view.as_ref().filter(|(e, _)| *e == epoch).map(|(_, c)| c.clone())
     }
 
-    /// A file saved into the inbox while the client is out: read back from here
-    pub fn wrote(&self, name: &str, bytes: Vec<u8>) {
-        guard(&self.inner).written.insert(name.to_string(), Arc::new(bytes));
+    /// A file changed while the client is out: read back from here
+    pub fn keep(&self, name: &str, pending: Pending) {
+        guard(&self.inner).written.insert(name.to_string(), pending);
     }
 
-    pub fn written(&self, name: &str) -> Option<Arc<Vec<u8>>> {
+    pub fn pending(&self, name: &str) -> Option<Pending> {
         guard(&self.inner).written.get(name).cloned()
+    }
+
+    pub fn pending_under(&self, prefix: &str) -> Vec<(String, Pending)> {
+        guard(&self.inner).written.iter().filter(|(n, _)| n.starts_with(prefix)).map(|(n, p)| (n.clone(), p.clone())).collect()
     }
 
     pub fn any_written(&self) -> bool {

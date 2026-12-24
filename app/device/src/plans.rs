@@ -103,7 +103,8 @@ pub fn safe(dir: PathBuf) -> Arc<dyn Fn(&str) -> bool + Send + Sync> {
 pub fn read(device: &Device, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> {
     device.session().ok_or("locked")?;
     // saved while a sync had the client, not taken in yet (reads.rs)
-    if let Some(b) = device.views.written(name) {
+    if let Some(pending) = device.views.pending(name) {
+        let b = pending.data.ok_or_else(|| commonty_storage::Error::NotFound(name.to_string()).to_string())?;
         let from = (offset as usize).min(b.len());
         let to = from.saturating_add(len.min(usize::MAX as u64) as usize).min(b.len());
         return Ok(b[from..to].to_vec());

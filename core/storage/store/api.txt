@@ -984,14 +984,24 @@ crate::homes: pub fn message(kind: Kind, observer: &Key, a: &Key, b: Option<&Key
 crate::homes: pub fn newest(statements: impl IntoIterator<Item = Statement>, t: u64, most: usize) -> Vec<Statement>
 crate::homes: pub fn place(copy: &[u8; 32], want: usize, homes: &BTreeMap<Key, String>, fits: &dyn Fn(&Key) -> bool) -> Vec<Key>
 crate::homes: pub type Key = [u8; 32]
+crate::inbox: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change
+crate::inbox: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub base: Option<VersionId>
+crate::inbox: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub data: Option<Vec<u8>>
+crate::inbox: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub over: Vec<VersionId>
+crate::inbox: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Change :: pub path: String
 crate::inbox: pub const INBOX: &str
 crate::inbox: pub const INBOX_HELD: &str
 crate::inbox: pub const INBOX_KEY: &str
+crate::inbox: pub enum Item
+crate::inbox: pub enum Item :: Change(Change)
+crate::inbox: pub enum Item :: File(String, Vec<u8>)
 crate::inbox: pub fn encode_key(gen: u64, public: &Key) -> Vec<u8>
 crate::inbox: pub fn is_held(name: &str) -> bool
 crate::inbox: pub fn items(dir: &Path) -> Result<Vec<String>, Error>
 crate::inbox: pub fn locked_key(dir: &Path) -> Result<(u64, Key), Error>
-crate::inbox: pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Vec<u8>), Error>
+crate::inbox: pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<Item, Error>
+crate::inbox: pub fn remove(dir: &Path, name: &str) -> Result<(), Error>
+crate::inbox: pub fn save_change(dir: &Path, change: &Change, now: u64) -> Result<String, Error>
 crate::inbox: pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error>
 crate::inbox: pub fn saved_at(name: &str) -> u64
 crate::inbox: pub fn unread(dir: &Path) -> Option<(usize, u64)>
@@ -1101,6 +1111,7 @@ crate::locate: pub type Key = [u8; 32]
 crate::merged: impl History
 crate::merged: impl<T> Merged<T>
 crate::merged: impl<T> Merged<T> :: pub fn conflicted(&self) -> bool
+crate::merged: pub fn propose(c: &Client, path: &str, join: Join, change: &mut Change) -> Result<Proposed, String>
 crate::merged: pub fn read<T: Mergeable>(c: &Client, path: &str) -> Result<Merged<T>, Error>
 crate::merged: pub fn settle<T: Mergeable>(c: &mut Client, path: &str) -> Result<bool, Error>
 crate::merged: pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
@@ -1108,6 +1119,11 @@ crate::merged: pub fn write<T: Mergeable>(c: &mut Client, path: &str, read: &Mer
 crate::merged: pub struct Merged<T>
 crate::merged: pub struct Merged<T> :: pub unread: usize
 crate::merged: pub struct Merged<T> :: pub value: Option<T>
+crate::merged: pub struct Proposed
+crate::merged: pub struct Proposed :: pub base: Option<VersionId>
+crate::merged: pub struct Proposed :: pub over: Vec<VersionId>
+crate::merged: pub struct Proposed :: pub value: Option<Vec<u8>>
+crate::merged: pub struct Proposed :: pub write: bool
 crate::merged: pub trait Mergeable: Sized + Clone
 crate::merged: pub trait Mergeable: Sized + Clone :: fn decode(bytes: &[u8]) -> Option<Self>
 crate::merged: pub trait Mergeable: Sized + Clone :: fn encode(&self) -> Vec<u8>

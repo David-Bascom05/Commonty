@@ -126,32 +126,25 @@ struct Store<'a>(&'a Device);
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
-    // a small file by Device::save_file (plain screen state into the inbox
-    // while a sync runs, anything else into the client), larger ones as the
-    // uploader does
+    // kept at once whatever has the client (the device's beside.rs); larger
+    // files as the uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.0.by("movies").save_file(name, bytes);
+            return self.0.by("movies").put_beside(name, bytes);
         }
         self.0.by("movies").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("movies").with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+        self.0.by("movies").delete_beside(name)
     }
-    // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.by("movies").with_client_mut(|c| {
-            let now = merged::update(c, name, join, change)?;
-            c.save().map_err(|e| e.to_string())?;
-            Ok(now)
-        })
+        self.0.by("movies").update_beside(name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
-            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
+        self.0.by("movies").files_under(prefix)
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);

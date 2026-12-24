@@ -134,6 +134,25 @@ pub type Change<'a> = dyn FnMut(Option<&[u8]>) -> Result<Option<Vec<u8>>, String
 /// it. Folded copies are written even when `change` leaves the record. The
 /// record as it now is; one that cannot be read is an error, left as it is
 pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
+    let made = propose(c, path, join, change)?;
+    if let (true, Some(bytes)) = (made.write, made.value.as_ref()) {
+        c.put_over(path, bytes, made.base, &made.over).map_err(|e| e.to_string())?;
+    }
+    Ok(made.value)
+}
+
+/// What `update` would do, with nothing written: for a client that is away,
+/// on its read copy
+pub struct Proposed {
+    /// the record as it then is
+    pub value: Option<Vec<u8>>,
+    /// whether that is to be written
+    pub write: bool,
+    pub base: Option<VersionId>,
+    pub over: Vec<VersionId>,
+}
+
+pub fn propose(c: &Client, path: &str, join: Join, change: &mut Change) -> Result<Proposed, String> {
     let rules = Rules {
         decode: &|b: &[u8]| join(None, b, b).map(|_| b.to_vec()),
         merge: &|base: Option<&Vec<u8>>, a: &Vec<u8>, b: &Vec<u8>| join(base.map(Vec::as_slice), a, b).unwrap_or_else(|| a.clone()),
@@ -141,11 +160,9 @@ pub fn update(c: &mut Client, path: &str, join: Join, change: &mut Change) -> Re
     let r = read_by(c, path, &rules).map_err(|e| e.to_string())?;
     let new = change(r.value.as_deref())?;
     let changed = new.is_some() && new != r.value;
-    let now = new.or_else(|| r.value.clone());
-    if let Some(bytes) = now.as_ref().filter(|_| changed || r.conflicted()) {
-        c.put_over(path, bytes, r.base, &r.over).map_err(|e| e.to_string())?;
-    }
-    Ok(now)
+    let value = new.or_else(|| r.value.clone());
+    let write = value.is_some() && (changed || r.conflicted());
+    Ok(Proposed { value, write, base: r.base, over: r.over })
 }
 
 fn load<T>(c: &Client, v: &Version, rules: &Rules<T>) -> Result<T, Error> {

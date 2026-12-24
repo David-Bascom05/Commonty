@@ -14,6 +14,7 @@ use crate::codec::{Reader, Writer};
 use crate::crypto::random_bytes;
 use crate::keys::{seal_to, Key, Ring};
 use crate::Error;
+use commonty_storage_core::index::VersionId;
 use commonty_storage_core::inbox::{seal_gen, takes};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,28 @@ pub const INBOX_HELD: &str = "inbox-held";
 pub const INBOX_KEY: &str = "inbox-key";
 const KEY_MAGIC: &[u8; 8] = b"CTYINBK1";
 const ITEM_MAGIC: &[u8; 8] = b"CTYINBX1";
+// a change made while the client was away: a build before this one does not
+// open it, and holds it
+const CHANGE_MAGIC: &[u8; 8] = b"CTYINBX2";
+
+/// A file as it was made to be while this device's client was away: what it
+/// was made from, so that it goes on that and beside anything since
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub path: String,
+    /// none: deleted
+    pub data: Option<Vec<u8>>,
+    /// the version it was made from (none: there was no file)
+    pub base: Option<VersionId>,
+    /// the conflict copies it takes in
+    pub over: Vec<VersionId>,
+}
+
+/// What an item holds
+pub enum Item {
+    File(String, Vec<u8>),
+    Change(Change),
+}
 
 pub fn encode_key(gen: u64, public: &Key) -> Vec<u8> {
     let mut w = Writer::default();
@@ -67,14 +90,43 @@ pub fn locked_key(dir: &Path) -> Result<(u64, Key), Error> {
 // second, then by a number counted up within it. The clock set back changes
 // no order: a save is never named before one already waiting.
 pub fn save_locked(dir: &Path, path: &str, data: &[u8], now: u64) -> Result<String, Error> {
-    let (gen, public) = locked_key(dir)?;
     let mut plain = Writer::default();
     plain.str(path);
     plain.bytes(data);
+    keep(dir, ITEM_MAGIC, &plain.buf, now)
+}
+
+/// A change kept, sealed, until the client takes it in; the item's name
+pub fn save_change(dir: &Path, change: &Change, now: u64) -> Result<String, Error> {
+    let version = |w: &mut Writer, v: &VersionId| {
+        w.u64(v.device);
+        w.u64(v.seq);
+    };
+    let mut plain = Writer::default();
+    plain.str(&change.path);
+    plain.u8(u8::from(change.data.is_some()));
+    plain.bytes(change.data.as_deref().unwrap_or_default());
+    plain.u8(u8::from(change.base.is_some()));
+    change.base.iter().for_each(|b| version(&mut plain, b));
+    plain.u64(change.over.len() as u64);
+    change.over.iter().for_each(|o| version(&mut plain, o));
+    keep(dir, CHANGE_MAGIC, &plain.buf, now)
+}
+
+/// An item a later one has taken the place of
+pub fn remove(dir: &Path, name: &str) -> Result<(), Error> {
+    match fs::remove_file(at(dir, name)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
+}
+
+fn keep(dir: &Path, magic: &[u8; 8], plain: &[u8], now: u64) -> Result<String, Error> {
+    let (gen, public) = locked_key(dir)?;
     let mut w = Writer::default();
-    w.raw(ITEM_MAGIC);
+    w.raw(magic);
     w.u64(gen);
-    w.raw(&seal_to(&public, &plain.buf)?);
+    w.raw(&seal_to(&public, plain)?);
     let (at, seq) = next_in_order(&items(dir)?, now);
     // two programs saving at once may count the same: never one name for both
     let tail: [u8; 8] = random_bytes()?;
@@ -171,10 +223,11 @@ pub fn unread_read(dir: &Path) -> Result<Option<(usize, u64)>, Error> {
     Ok(at.iter().min().map(|oldest| (at.len(), *oldest)))
 }
 
-// One item opened: its path and bytes
-pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Vec<u8>), Error> {
+// One item opened
+pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<Item, Error> {
     let mut r = Reader::new(sealed);
-    if r.raw(8)? != ITEM_MAGIC {
+    let magic = r.raw(8)?;
+    if magic != ITEM_MAGIC && magic != CHANGE_MAGIC {
         return Err(Error::Corrupt("inbox item"));
     }
     let gen = r.u64()?;
@@ -186,9 +239,18 @@ pub fn open_item(ring: &Ring, sealed: &[u8]) -> Result<(String, Vec<u8>), Error>
     let plain = ring.gen(gen)?.inbox_open(r.rest())?;
     let mut p = Reader::new(&plain);
     let path = p.string()?;
-    let data = p.bytes()?.to_vec();
+    let item = if magic == ITEM_MAGIC {
+        Item::File(path, p.bytes()?.to_vec())
+    } else {
+        let version = |p: &mut Reader| Ok::<_, Error>(VersionId { device: p.u64()?, seq: p.u64()? });
+        let there = p.u8()? != 0;
+        let data = p.bytes()?.to_vec();
+        let base = if p.u8()? != 0 { Some(version(&mut p)?) } else { None };
+        let over = (0..p.u64()?).map(|_| version(&mut p)).collect::<Result<_, _>>()?;
+        Item::Change(Change { path, data: there.then_some(data), base, over })
+    };
     if !p.done() {
         return Err(Error::Corrupt("inbox item"));
     }
-    Ok((path, data))
+    Ok(item)
 }

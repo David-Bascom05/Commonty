@@ -128,6 +128,12 @@ crate::ask_pace: pub const LIST_BUSY_EVERY: u64
 crate::ask_pace: pub const LIST_EVERY: u64
 crate::ask_pace: pub const LIST_MOST_WAIT: u64
 crate::ask_pace: pub fn openssh_public(key: &[u8; 32]) -> String
+crate::beside: #[derive(Clone)] pub struct Pending
+crate::beside: #[derive(Clone)] pub struct Pending :: pub data: Option<Arc<Vec<u8>>>
+crate::beside: impl Device
+crate::beside: impl Pending
+crate::beside: impl Pending :: pub fn saved(data: Vec<u8>, item: String) -> Pending
+crate::beside: impl Pending :: pub fn stamp(&self) -> String
 crate::boxes: impl Device
 crate::boxes: impl Device :: pub fn add_box(&self, id: &str) -> Result<BoxView, String>
 crate::boxes: impl Device :: pub fn leaving_boxes(&self) -> Result<Vec<BoxView>, String>
@@ -225,11 +231,16 @@ crate::crash::native: pub fn install(dir: &Path, head: Vec<u8>)
 crate::crash::native: pub fn module() -> Option<(usize, usize)>
 crate::device: #[derive(Clone)] pub struct Device(Arc<Parts>)
 crate::device: impl By<'_>
+crate::device: impl By<'_> :: pub fn delete_beside(&self, name: &str) -> Result<(), String>
+crate::device: impl By<'_> :: pub fn files_under(&self, prefix: &str) -> Result<Vec<(String, String)>, String>
+crate::device: impl By<'_> :: pub fn put_beside(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::device: impl By<'_> :: pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::device: impl By<'_> :: pub fn update_beside(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String>
 crate::device: impl By<'_> :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl By<'_> :: pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device
+crate::device: impl Device :: #[cfg(any(test, feature = "testing"))] pub fn changes_waiting(&self) -> bool
 crate::device: impl Device :: #[cfg(any(test, feature = "testing"))] pub fn unlock(&self, pin: Option<&str>) -> Result<(), String>
 crate::device: impl Device :: #[cfg(not(target_os = "android"))] pub fn export_to(&self, dir: &std::path::Path) -> Result<(std::path::PathBuf, usize), String>
 crate::device: impl Device :: #[cfg(target_os = "android")] pub fn is_unlocked(&self) -> bool
@@ -560,10 +571,11 @@ crate::reads: impl Views
 crate::reads: impl Views :: pub fn any_written(&self) -> bool
 crate::reads: impl Views :: pub fn changed(&self, c: &Client, epoch: u64)
 crate::reads: impl Views :: pub fn forget(&self)
+crate::reads: impl Views :: pub fn keep(&self, name: &str, pending: Pending)
+crate::reads: impl Views :: pub fn pending(&self, name: &str) -> Option<Pending>
+crate::reads: impl Views :: pub fn pending_under(&self, prefix: &str) -> Vec<(String, Pending)>
 crate::reads: impl Views :: pub fn take(&self, epoch: u64) -> Option<Arc<Client>>
 crate::reads: impl Views :: pub fn taken_in(&self)
-crate::reads: impl Views :: pub fn written(&self, name: &str) -> Option<Arc<Vec<u8>>>
-crate::reads: impl Views :: pub fn wrote(&self, name: &str, bytes: Vec<u8>)
 crate::reads: pub const DEFERRABLE: &[&str]
 crate::reads: pub const KEPT: &[&str]
 crate::reads: pub const MAIL_FILTER: &str

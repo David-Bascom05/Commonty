@@ -58,6 +58,13 @@ pub struct Inner {
     writers: usize,
 }
 
+impl Inner {
+    /// The client is out, at work on the network or lent
+    pub(crate) fn is_away(&self) -> bool {
+        self.away
+    }
+}
+
 /// a recovery key being replaced: the current one, the new one, when it was
 /// shown, and the groups of it to type back
 pub type Replacing = (Keys, Keys, u64, Vec<u8>);
@@ -160,6 +167,8 @@ pub struct Parts {
     /// the account may save new content, as last checked (an unlock, a
     /// sync): what the inbox is taken in by when the client comes back
     content_ok: std::sync::atomic::AtomicBool,
+    // the account was found not to allow changes (unset before it is asked)
+    content_refused: std::sync::atomic::AtomicBool,
     /// the private networks: their records, router and interfaces (privnet.rs)
     pub privnet: crate::privnet::Privnet,
     /// signing in another way to set this device up again (a forgotten PIN,
@@ -208,6 +217,25 @@ pub struct By<'a> {
 }
 
 impl By<'_> {
+    /// A file kept at once, whatever has the client (beside.rs)
+    pub fn put_beside(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.device.put_beside(Some(self.app), name, bytes)
+    }
+
+    /// The same for a delete
+    pub fn delete_beside(&self, name: &str) -> Result<(), String> {
+        self.device.delete_beside(Some(self.app), name)
+    }
+
+    /// The same for one record every device writes (storage's merged.rs)
+    pub fn update_beside(&self, name: &str, join: commonty_storage::merged::Join, change: &mut commonty_storage::merged::Change) -> Result<Option<Vec<u8>>, String> {
+        self.device.update_beside(Some(self.app), name, join, change)
+    }
+
+    pub fn files_under(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
+        self.device.files_under(prefix)
+    }
+
     pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         self.device.client_change(Some(crate::reads::WRITE_WAIT), Some(self.app), f)
     }
@@ -392,6 +420,7 @@ impl Device {
             lost: Default::default(),
             views: Default::default(),
             content_ok: Default::default(),
+            content_refused: Default::default(),
             changed: Default::default(),
             telling: Default::default(),
             privnet: Default::default(),
@@ -560,7 +589,7 @@ impl Device {
     /// Whether uploads are allowed, asked again once the users service answers
     pub(crate) fn content_allowed_again(&self) {
         let allowed = self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok();
-        self.content_ok.store(allowed, std::sync::atomic::Ordering::SeqCst);
+        self.content_allows(allowed);
     }
 
     /// What an unlock waits for, and nothing on the boxes: the device key
@@ -648,7 +677,7 @@ impl Device {
         let probed = began.elapsed().as_millis();
         let network = crate::net::network_now();
         let content = self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_ok();
-        self.content_ok.store(content, std::sync::atomic::Ordering::SeqCst);
+        self.content_allows(content);
         // in steps, the client back between them: a change the window asks
         // for waits for one step at most, never the whole of it (reads
         // never wait at all: reads.rs)
@@ -804,7 +833,7 @@ impl Device {
     // The client back from the network, the state held: what was saved into
     // the inbox meanwhile taken in, and its copy for reads from now on
     fn came_back(&self, client: &mut Client, epoch: u64) {
-        if self.views.any_written() && self.content_ok.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.views.any_written() && self.may_change() {
             match client.take_inbox() {
                 Ok(_) => self.views.taken_in(),
                 Err(e) => eprintln!("saved while syncing, not taken in yet: {e}"),
@@ -814,6 +843,37 @@ impl Device {
             client.changed_in.clear();
         }
         self.views.changed(client, epoch);
+    }
+
+    fn content_allows(&self, allowed: bool) {
+        use std::sync::atomic::Ordering;
+        self.content_ok.store(allowed, Ordering::SeqCst);
+        self.content_refused.store(!allowed, Ordering::SeqCst);
+    }
+
+    /// False once the account was found not to let this device change files
+    pub(crate) fn may_change(&self) -> bool {
+        !self.content_refused.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The state held, unlocked and for a caller that may act
+    pub(crate) fn unlocked_inner(&self) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
+        if self.locking.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            return Err("locked".into());
+        }
+        let mut inner = self.inner();
+        let why = inner.lock.tick(now());
+        self.locked_now(&mut inner, why);
+        if !inner.lock.is_unlocked() || !commonty_agent::server::request_authorized() {
+            return Err("locked".into());
+        }
+        Ok(inner)
+    }
+
+    /// Changes kept here that the client has not taken in yet
+    #[cfg(any(test, feature = "testing"))]
+    pub fn changes_waiting(&self) -> bool {
+        self.views.any_written()
     }
 
     /// Unlocked now, without waiting for the client while it is out on
@@ -1006,7 +1066,7 @@ impl Device {
     fn sync_steps_inner(&self, wait: bool) -> Option<Result<(), String>> {
         self.net.probe();
         let reading_only = self.bound().is_some() && self.require_account_purpose(commonty_accounts_core::policy::Purpose::ContentWrite).is_err();
-        self.content_ok.store(!reading_only, std::sync::atomic::Ordering::SeqCst);
+        self.content_allows(!reading_only);
         let took = self.client_away(wait, |client| {
             if self.bound().is_some() {
                 client.set_reading_only(reading_only);
@@ -1504,8 +1564,8 @@ impl Device {
     /// others from the nearest box), waited for at most READ_DEADLINE
     pub fn get_file(&self, name: &str) -> Result<Vec<u8>, String> {
         let c = self.read_copy()?;
-        if let Some(b) = self.views.written(name) {
-            return Ok(b.as_ref().clone());
+        if let Some(p) = self.views.pending(name) {
+            return p.data.map(|b| b.as_ref().clone()).ok_or_else(|| commonty_storage::Error::NotFound(name.to_string()).to_string());
         }
         // on this device: read here, no thread and no deadline to wait out
         if c.is_here(name) {
@@ -1518,8 +1578,8 @@ impl Device {
     /// Whether `name` is a file now, as `get_file` would read it (None: not found)
     pub fn file_exists(&self, name: &str) -> Result<bool, String> {
         let c = self.read_copy()?;
-        if self.views.written(name).is_some() {
-            return Ok(true);
+        if let Some(p) = self.views.pending(name) {
+            return Ok(p.data.is_some());
         }
         match c.resolve(name) {
             Ok(_) => Ok(true),
@@ -1537,16 +1597,7 @@ impl Device {
     }
 
     fn save_file_by(&self, by: Option<&'static str>, name: &str, bytes: &[u8]) -> Result<(), String> {
-        use std::sync::atomic::Ordering;
-        if self.locking.load(Ordering::SeqCst) > 0 {
-            return Err("locked".into());
-        }
-        let mut inner = self.inner();
-        let why = inner.lock.tick(now());
-        self.locked_now(&mut inner, why);
-        if !inner.lock.is_unlocked() || !commonty_agent::server::request_authorized() {
-            return Err("locked".into());
-        }
+        let mut inner = self.unlocked_inner()?;
         let epoch = inner.lock.epoch();
         if let Some(c) = inner.client.as_mut() {
             // on the disk with it, in the log: the whole catalog is not written
@@ -1569,8 +1620,7 @@ impl Device {
         }
         let saved = inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string());
         self.note_unread();
-        saved?;
-        self.views.wrote(name, bytes.to_vec());
+        self.views.keep(name, crate::beside::Pending::saved(bytes.to_vec(), saved?));
         drop(inner);
         self.changed_here(by, [name].iter());
         Ok(())
@@ -3480,7 +3530,7 @@ pub(crate) mod tests {
         assert_eq!(d.save_file(counter, b"2"), Err(BUSY.into()), "refused, not deferred");
         assert!(began.elapsed() >= crate::reads::WRITE_WAIT);
         assert!(inbox::items(&d.storage_dir()).unwrap().is_empty(), "nothing in the inbox");
-        assert!(d.views.written(counter).is_none());
+        assert!(d.views.pending(counter).is_none());
         // once the sync's step is over it goes straight into the catalog, saved
         let syncing = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(200));

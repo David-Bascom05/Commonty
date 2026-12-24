@@ -1087,21 +1087,28 @@ impl Client {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 r => r.map_err(Error::from),
             };
-            let taken = match sealed.and_then(|b| inbox::open_item(&self.ring, &b)).and_then(|(path, data)| Ok((clean_path(&path)?, data))) {
-                Ok((path, data)) => {
-                    // a held one is out of its turn: what was saved there
-                    // since stays the current one, and this goes beside it,
-                    // dated when it was made (the newest date has the name)
-                    let made = inbox::saved_at(&name);
-                    let base = match self.heads_of(&path).first() {
-                        Some(h) if inbox::is_held(&name) && h.time >= made => Base::Late(made.min(h.time.saturating_sub(1))),
-                        _ => Base::Head,
-                    };
-                    match self.put_at(path, &data, base) {
-                        Err(Error::Io(e)) => return Err(e.into()),
-                        done => done,
+            let taken = match sealed.and_then(|b| inbox::open_item(&self.ring, &b)) {
+                Ok(inbox::Item::File(path, data)) => match clean_path(&path) {
+                    Ok(path) => {
+                        // a held one is out of its turn: what was saved there
+                        // since stays the current one, and this goes beside it,
+                        // dated when it was made (the newest date has the name)
+                        let made = inbox::saved_at(&name);
+                        let base = match self.heads_of(&path).first() {
+                            Some(h) if inbox::is_held(&name) && h.time >= made => Base::Late(made.min(h.time.saturating_sub(1))),
+                            _ => Base::Head,
+                        };
+                        match self.put_at(path, &data, base) {
+                            Err(Error::Io(e)) => return Err(e.into()),
+                            done => done.map(drop),
+                        }
                     }
-                }
+                    Err(e) => Err(e),
+                },
+                Ok(inbox::Item::Change(change)) => match self.take_change(change) {
+                    Err(Error::Io(e)) => return Err(e.into()),
+                    done => done,
+                },
                 Err(e) => Err(e),
             };
             match taken {
@@ -1122,6 +1129,26 @@ impl Client {
             }
         }
         Ok(n)
+    }
+
+    // a change made while this client was away: on what it was made from
+    // where that is still the file, else beside what came since, for the
+    // app's own join. A delete takes only the version it saw
+    fn take_change(&mut self, change: inbox::Change) -> Result<(), Error> {
+        let path = clean_path(&change.path)?;
+        let Some(data) = change.data else {
+            if let Some(base) = change.base {
+                self.delete_version(&path, base)?;
+            }
+            return Ok(());
+        };
+        let live: Vec<VersionId> = self.heads_of(&path).iter().map(|v| v.id).collect();
+        let over: Vec<VersionId> = change.over.into_iter().filter(|o| live.contains(o) && Some(*o) != change.base).collect();
+        if live.first().copied() == change.base {
+            self.put_over(&path, &data, change.base, &over).map(drop)
+        } else {
+            self.put_on(&path, &data, change.base).map(drop)
+        }
     }
 
     // boxes reachable as directories here, one another device added too. One
