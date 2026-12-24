@@ -168,7 +168,7 @@ function drawTaken({ mirror, title, icon: field }, data) {
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
   if (field !== document.activeElement) field.value = data.icon ?? "";
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
-  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo]);
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, CARDS.includes(b.type) && Boolean(b.text)]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans]);
   const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
   // the block with the cursor, where it stands once the rest is redrawn
@@ -215,7 +215,7 @@ function cellInput(page, col, row, state) {
     row.cells[col.id] = value;
     cells.made++;
     cells.under++;
-    const kept = keep(value, text || `${col.name} emptied`).finally(() => { cells.under--; });
+    const kept = keep(value, text || `${col.name} emptied`).finally(() => { if (!--cells.under) cells.saved = null; });
     cells.saved = Promise.all([cells.saved, kept]);
     return kept;
   };
@@ -311,7 +311,8 @@ async function databaseView(page, spaces, wrap) {
         onclick: () => { state.mode = m; draw(); } }, t)));
     area.replaceChildren(
       board ?? el("div", { className: "dbscroll" }, el("table", { className: "dbtable" }, el("thead", {}, head), el("tbody", {}, ...body))),
-      ...(d.rows.length ? [] : [el("div", { className: "empty", text: state.find ? "No row matches" : "No rows yet" })]));
+      ...(d.rows.length ? [] : [el("div", { className: "empty", text: state.find ? "No row matches" : "No rows yet" })]),
+      ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: () => deletedInTable(page, draw) }, icon("trash", 14), "Deleted")] : []));
   };
   // the bar is not drawn again: the search field keeps the focus while it finds
   holder.append(
@@ -470,6 +471,8 @@ const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared wi
 let tree = [];
 // what the app could not take from another device's objects, said under the tree
 let problems = [];
+// how many deleted pages each section has
+let deleted = {};
 let shortcuts = true;
 let open = new Set();
 
@@ -537,7 +540,8 @@ function sidebar(page, spaces) {
               el("button", { type: "button", className: "ptadd shown", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
           el("div", { role: "tree", ariaLabel: title },
-            ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" })]))));
+            ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" })])),
+          deleted[section] ? el("button", { type: "button", className: "plain-btn", onclick: () => deletedPages(section) }, icon("trash", 14), "Deleted") : null));
       }
     }
     const said = problems.length ? [el("details", { className: "psaid" },
@@ -605,7 +609,8 @@ async function historyPopup(page) {
         restore.disabled = false;
         for (const b of list.children) b.ariaPressed = "false";
         here.ariaPressed = "true";
-        preview.replaceChildren(...(r.blocks.length ? r.blocks.map((b) => el("p", { className: `hblock ${b.type}`, text: b.type === "divider" ? "———" : (b.text || " ") })) : [el("div", { className: "empty", text: "The page was empty" })]));
+        preview.replaceChildren(...(r.blocks.length ? r.blocks.flatMap((b) => [...(b.type === "divider" ? [el("p", { className: "hblock divider", text: "———" })] : []),
+          ...(b.type !== "divider" || b.text ? [el("p", { className: `hblock ${b.type === "divider" ? "text" : b.type}`, text: b.text || " " })] : [])]) : [el("div", { className: "empty", text: "The page was empty" })]));
       } catch (e) { fail(e); }
     } }, el("b", { text: new Date(v.at * 1000).toLocaleString() }), el("span", { text: `${v.count} edit${v.count === 1 ? "" : "s"}${i === 0 ? " · now" : ""}` })))
     : [el("div", { className: "empty", text: "No history yet" })]));
@@ -656,6 +661,36 @@ function deletePage(page) {
     } });
 }
 
+// what was deleted, each with its way back: { icon, title, more, back }
+function goneList(title, list) {
+  const p = popup({ title, className: "pages-pop small", body: el("div", { className: "pgone" }, ...list.map((g) => el("div", { className: "pgonerow" }, g.icon,
+    el("span", { className: "what" }, el("b", { text: g.title || "Untitled" }), g.more ? el("span", { text: g.more }) : null),
+    el("button", { type: "button", className: "c-btn quiet", text: "Put back", ariaLabel: `Put back ${g.title || "Untitled"}`, onclick: async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { await g.back(); } catch (err) { b.disabled = false; fail(err); return; }
+      p.close();
+    } })))) });
+}
+async function deletedPages(section) {
+  try {
+    const { pages: list } = await ask({ do: "deleted", section });
+    goneList("Deleted pages", list.map((g) => ({ title: g.title,
+      icon: g.icon ? el("span", { className: "emoji", text: g.icon, ariaHidden: "true" }) : icon(g.kind === "database" ? "all" : "file", 16),
+      more: [new Date(g.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }), g.inside ? `${g.inside} page${g.inside === 1 ? "" : "s"} inside` : ""].filter(Boolean).join(" · "),
+      back: async () => { await ask({ do: "put_back", page: g.id }); go("pages", { page: g.id }); } })));
+  } catch (e) { fail(e); }
+}
+async function deletedInTable(page, redraw) {
+  try {
+    const d = await ask({ do: "db_deleted", page });
+    const back = (edit) => async () => { await ask({ do: "db_edit", page, edits: [edit] }); redraw(); };
+    goneList("Deleted in this table", [
+      ...d.columns.map((c) => ({ title: c.name, more: "Column", icon: icon("all", 16), back: back({ do: "put_back_column", column: c.id }) })),
+      ...d.rows.map((r) => ({ title: r.name, more: "Row", icon: icon("file", 16), back: back({ do: "put_back_row", row: r.id }) }))]);
+  } catch (e) { fail(e); }
+}
+
 // a Markdown file made into a new page
 function importer(section) {
   const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,text/markdown,text/plain", hidden: true, ariaLabel: "Markdown file",
@@ -700,7 +735,27 @@ function importer(section) {
 
 // ---- the page's blocks ----
 
+// Kinds without a text of their own. One has words all the same where another
+// device wrote in the line it was made of: they stand under it, and are typed
+// on there
+const CARDS = ["divider", "photo", "file"];
 function blockEl(b, mirror, index, focusAt) {
+  const row = rowEl(b, mirror, index, focusAt);
+  if (!CARDS.includes(b.type) || !b.text) return row;
+  delete row.dataset.id;
+  return el("div", { className: "blk cardwords", dataset: { id: b.id } }, row, textEl(b, mirror, focusAt));
+}
+function textEl(b, mirror, focusAt) {
+  const kind = CARDS.includes(b.type) ? "text" : b.type;
+  const text = el("div", { className: `txt ${kind}`, contentEditable: "plaintext-only", spellcheck: true,
+    role: "textbox", ariaLabel: KINDS.find((k) => k.type === kind)?.label ?? "Text", ariaMultiline: "true",
+    dataset: { placeholder: b.type === "text" ? "Type / for commands" : "" } });
+  paintText(text, b);
+  text.addEventListener("input", () => onInput(b, text, mirror));
+  text.addEventListener("keydown", (e) => onKey(e, b, text, mirror, focusAt));
+  return text;
+}
+function rowEl(b, mirror, index, focusAt) {
   if (b.type === "photo") {
     // the picture is made once the photos' address is known (a page's code never assigns `.src`)
     const holder = el("span", { className: "pphotoslot" });
@@ -727,19 +782,12 @@ function blockEl(b, mirror, index, focusAt) {
       } }, icon("x", 12)));
   }
   if (b.type === "divider") return el("hr", { className: "blk divider", dataset: { id: b.id }, tabIndex: 0 });
-  const text = el("div", { className: `txt ${b.type}`, contentEditable: "plaintext-only", spellcheck: true,
-    role: "textbox", ariaLabel: KINDS.find((k) => k.type === b.type)?.label ?? "Text", ariaMultiline: "true",
-    dataset: { placeholder: b.type === "text" ? "Type / for commands" : "" } });
-  paintText(text, b);
   const mark = b.type === "bullet" ? el("span", { className: "mark", text: "•", ariaHidden: "true" })
     : b.type === "number" ? el("span", { className: "mark", text: `${numberAt(mirror, index)}.`, ariaHidden: "true" })
       : b.type === "todo" ? el("input", { type: "checkbox", className: "tick", checked: Boolean(b.checked), ariaLabel: "Done",
         onchange: (e) => { b.checked = e.target.checked; send({ do: "set_prop", block: b.id, key: "checked", value: b.checked }); } })
         : null;
-  const row = el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, text);
-  text.addEventListener("input", () => onInput(b, text, mirror, row));
-  text.addEventListener("keydown", (e) => onKey(e, b, text, mirror, focusAt));
-  return row;
+  return el("div", { className: `blk ${b.type}`, dataset: { id: b.id } }, mark, textEl(b, mirror, focusAt));
 }
 
 // a block's text, its marked runs as elements (the mark's name a class)
@@ -814,7 +862,7 @@ function sendText(b, text) {
   b.text = text;
 }
 
-function onInput(b, text, mirror, row) {
+function onInput(b, text, mirror) {
   let value = plain(text);
   const s = b.type === "text" && shortcuts ? shortcut(value) : null;
   if (s) {
@@ -827,7 +875,7 @@ function onInput(b, text, mirror, row) {
   }
   b.spans = undefined;
   sendText(b, value);
-  if (b.type !== "code" && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
+  if (b.type !== "code" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
   else closeSlash();
 }
 
@@ -844,11 +892,14 @@ function onKey(e, b, text, mirror, focusAt) {
   const i = mirror.blocks.indexOf(b);
   if ((e.ctrlKey || e.metaKey) && !e.altKey) { toggleMark(e, b, text, mirror); return; }
   if (menu && ["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) { menuKey(e); return; }
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  const card = CARDS.includes(b.type);
+  const back = e.key === "Backspace" && caret(text) === 0 && !getSelection().toString();
+  // under a card, Backspace at their start makes a line of the words
+  if ((e.key === "Enter" && !e.shiftKey && !e.isComposing) || (back && card)) {
     e.preventDefault();
     const at = caret(text);
     // an empty list item or quote ends the list
-    if (!b.text && b.type !== "text" && b.type !== "code") {
+    if (!b.text && !card && b.type !== "text" && b.type !== "code") {
       b.type = "text";
       send({ do: "set_type", block: b.id, type: "text" });
       redrawBlocks(mirror, b.id, 0);
@@ -862,13 +913,13 @@ function onKey(e, b, text, mirror, focusAt) {
     mirror.blocks.splice(i + 1, 0, nb);
     send({ do: "split", block: b.id, at, new: nb.id, type });
     redrawBlocks(mirror, nb.id, 0);
-  } else if (e.key === "Backspace" && caret(text) === 0 && !getSelection().toString()) {
+  } else if (back) {
     if (b.type !== "text") {
       e.preventDefault();
       b.type = "text";
       send({ do: "set_type", block: b.id, type: "text" });
       redrawBlocks(mirror, b.id, 0);
-    } else if (i > 0 && !["divider", "photo", "file"].includes(mirror.blocks[i - 1].type)) { // (they show no text)
+    } else if (i > 0 && !CARDS.includes(mirror.blocks[i - 1].type)) {
       e.preventDefault();
       const prev = mirror.blocks[i - 1];
       const at = (prev.text ?? "").length;
@@ -1041,6 +1092,7 @@ function hear(o) {
   // a shared space shows only its own pages; the person's own are not in it
   tree = currentSpace()?.id ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
   problems = o.problems ?? [];
+  deleted = o.deleted ?? {};
   if (o.said) fail(o.said);
   held = o.behind ?? null;
   drawHeld();

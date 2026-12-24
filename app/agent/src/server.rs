@@ -794,6 +794,10 @@ impl Server {
     }
 }
 
+#[cfg(all(test, unix))]
+#[path = "fuzz.rs"]
+mod fuzz;
+
 #[cfg(test)]
 mod tests {
     use super::*;

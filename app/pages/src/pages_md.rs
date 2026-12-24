@@ -31,6 +31,8 @@ pub fn export_markdown(title: &str, blocks: &[Value]) -> String {
             "todo" => format!("- [{}] {text}", if b["checked"].as_bool().unwrap_or(false) { "x" } else { " " }),
             "quote" => text.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n"),
             "code" => format!("```\n{}\n```", text.replace("```", "``\u{200b}`")),
+            // words another device wrote in the line it was made of
+            "divider" if !text.is_empty() => format!("---\n\n{text}"),
             "divider" => "---".to_string(),
             _ => text.to_string(),
         };
@@ -84,6 +86,7 @@ pub fn export_html(title: &str, blocks: &[Value]) -> String {
             "todo" => format!("<li>{} {text}</li>\n", if b["checked"].as_bool().unwrap_or(false) { "&#9745;" } else { "&#9744;" }),
             "quote" => format!("<blockquote>{text}</blockquote>\n"),
             "code" => format!("<pre>{text}</pre>\n"),
+            "divider" if !text.is_empty() => format!("<hr>\n<p>{text}</p>\n"),
             "divider" => "<hr>\n".to_string(),
             _ => format!("<p>{text}</p>\n"),
         });
@@ -296,6 +299,15 @@ mod tests {
     use super::*;
 
     fn b(kind: &str, text: &str) -> Value { json!({ "type": kind, "text": text }) }
+
+    #[test]
+    fn words_behind_a_divider_are_exported_after_it() {
+        let blocks = [json!({ "type": "divider", "text": "" }), json!({ "type": "divider", "text": "a <word>" })];
+        assert_eq!(export_markdown("T", &blocks), "# T\n\n---\n\n---\n\na <word>\n");
+        assert!(export_html("T", &blocks).contains("<hr>\n<hr>\n<p>a &lt;word&gt;</p>\n"));
+        let (_, back) = import_markdown(&export_markdown("T", &blocks)).unwrap();
+        assert_eq!(back.iter().map(|b| b["text"].as_str().unwrap()).collect::<Vec<_>>(), ["", "", "a <word>"]);
+    }
 
     #[test]
     fn markdown_round_trips() {

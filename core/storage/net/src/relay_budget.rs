@@ -35,6 +35,11 @@ pub struct Caps {
 pub const BOX: Caps = Caps { minute: 10, day: 200 };
 // a member's device, away from its boxes with no box relay to go through
 pub const DEVICE: Caps = Caps { minute: 10, day: 100 };
+// the same while the storage Worker's own relay caps are off
+// (fleet/workers.json, RELAY_SCALE): only against a fault that loops. DEVICE
+// is for a fleet of 100 members and would end a phone's day away from home
+// after a few files; back to it together with RELAY_SCALE
+pub const DEVICE_FOR_NOW: Caps = Caps { minute: 300, day: 5000 };
 // any node while the fleet is quiet, urgent requests only
 pub const QUIET: Caps = Caps { minute: 2, day: 30 };
 // of a box's, what only the reach book's asks may use: the book is what takes
@@ -290,10 +295,15 @@ pub fn init(caps: Caps) {
 // device's are what a person waits on (its sync runs as `background`), a
 // box's are repair
 pub fn default_urgency() -> Urgency {
-    if global().caps() == DEVICE {
-        Urgency::Urgent
-    } else {
+    urgency_of(global().caps())
+}
+
+// BOX is what a process has that never said it is a device (global)
+fn urgency_of(caps: Caps) -> Urgency {
+    if caps == BOX {
         Urgency::Background
+    } else {
+        Urgency::Urgent
     }
 }
 
@@ -343,6 +353,13 @@ mod tests {
     use super::*;
 
     const T: u64 = 1_800_000_000 / 86_400 * 86_400 + 3_600;
+
+    #[test]
+    fn a_device_s_requests_are_urgent_whatever_its_caps() {
+        assert_eq!(urgency_of(DEVICE), Urgency::Urgent);
+        assert_eq!(urgency_of(DEVICE_FOR_NOW), Urgency::Urgent);
+        assert_eq!(urgency_of(BOX), Urgency::Background);
+    }
 
     #[test]
     fn a_minute_and_a_day_are_capped() {

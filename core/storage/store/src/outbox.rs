@@ -17,7 +17,8 @@ impl Staged {
 // the names of staged sources ("s:<id>") and queued intents ("i:<name>"),
 // with where reclamation and uploads left off: a cache of the directories
 fn index(base:&Path)->Result<crate::paged_set::PagedSet,Error>{crate::paged_set::PagedSet::open(&base.join("index")).map_err(index_error)}
-fn index_error(error:std::io::Error)->Error{Error::Refused(format!("queued source index: {error}"))}
+// the kind kept: a full disk's is told apart from a refusal
+fn index_error(error:std::io::Error)->Error{Error::Io(std::io::Error::new(error.kind(),format!("queued source index: {error}")))}
 // the first entry after the position, or from the start again
 fn next_from(db:&crate::paged_set::PagedSet,prefix:&str,position:&str)->Result<Option<String>,Error>{
     let after=db.position(position);

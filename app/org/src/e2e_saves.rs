@@ -21,6 +21,10 @@ use std::sync::Arc;
 use zeroize::Zeroizing;
 
 fn a_shared_save_on(kind: Kind) {
+    a_shared_save_on_then(kind, |_, _| {});
+}
+
+fn a_shared_save_on_then(kind: Kind, then: impl FnOnce(&Device, &str)) {
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let owner_key = [5; 32];
@@ -100,6 +104,22 @@ fn a_shared_save_on(kind: Kind) {
         let said: serde_json::Value = serde_json::from_slice(&std::fs::read(list).unwrap()).unwrap();
         assert!(said["roots"].as_array().is_some_and(|r| !r.is_empty()), "an empty list kept: {}", list.display());
     }
+    then(&ann, &id);
+}
+
+// Files still waiting to be sent (saved offline, or refused at the time) go
+// with the next save, and that save's own file with them: not one a turn
+#[test]
+fn a_save_sends_what_waits_and_itself() {
+    a_shared_save_on_then(Kind::Plain, |ann, id| {
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            ann.queue_shared_file(id, name, b"waited").unwrap();
+        }
+        ann.shared_save_file(id, "now.txt", b"saved now").unwrap();
+        let mut names: Vec<_> = ann.shared_things(id).unwrap().into_iter().map(|t| t.name).collect();
+        names.sort();
+        assert_eq!(names, ["a.txt", "b.txt", "c.txt", "now.txt", "plan.txt"]);
+    });
 }
 
 fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
