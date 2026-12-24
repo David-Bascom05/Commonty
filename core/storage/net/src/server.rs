@@ -129,6 +129,29 @@ pub enum Role {
     Stranger,
 }
 
+// A stripe in an owner's space, at one box (every disk of it answers here)
+type Arriving = (Key, Key, Hash, u32, u32);
+// how long a rebuilt piece may be unknown to the other boxes: a round of
+// theirs, and the time the one that sent it takes to finish its own
+const UNHEARD_FOR: u64 = 20 * 60;
+// the piece last taken of each stripe: which, from which box, when
+static ARRIVED: Mutex<std::collections::BTreeMap<Arriving, (u32, Key, u64)>> = Mutex::new(std::collections::BTreeMap::new());
+
+// Whether piece `index` from box `from` may come: not beside another piece of
+// its stripe that another box sent just now. Noted before the piece is
+// written, so of two that come together one is refused
+fn arrives(set: Arriving, index: u32, from: Key, t: u64) -> bool {
+    let mut all = ARRIVED.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, (_, _, at)| t.saturating_sub(*at) < UNHEARD_FOR);
+    match all.get(&set) {
+        Some((i, by, _)) if *i != index && *by != from => false,
+        _ => {
+            all.insert(set, (index, from, t));
+            true
+        }
+    }
+}
+
 // A box keeps any owner's encrypted pieces and signed records, each owner's
 // under its own prefix ("o/<owner>/", boxes::owner_prefix). It is set up with
 // no owner: it learns an owner's key from the owner's account record, which
@@ -1054,7 +1077,7 @@ impl PieceServer {
                 }
                 s.put(&req.name, &req.body).map(|_| vec![])
             }
-            Op::Put => return self.put_from_box(owner, &req.name, inner, &req.body),
+            Op::Put => return self.put_from_box(req.from, owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
             Op::Binding | Op::Reach | Op::Home | Op::Place => return Answer::status(Status::Bad, "answered above"),
         };
@@ -1282,7 +1305,7 @@ impl PieceServer {
         false
     }
 
-    fn put_from_box(&self, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
+    fn put_from_box(&self, from: Key, owner: Option<Key>, name: &str, inner: &str, body: &[u8]) -> Answer {
         let Some(owner) = owner else {
             return Answer::status(Status::Refused, "not in an owner's space");
         };
@@ -1293,8 +1316,21 @@ impl PieceServer {
             if (h.bundle, h.k, h.m, h.index) != (bundle, k, m, index) {
                 return Answer::status(Status::Refused, "piece filed under another name");
             }
-            let r = match self.record(&owner, &bundle, k, m) {
-                Some(st) if st.fingerprints.get(index as usize) == Some(&fp) => {
+            // One piece of a stripe a disk, but for a disk that holds only
+            // doubles (repair.rs, `crowded`); and of two boxes that send two
+            // pieces, the second waits until it may have heard of the first.
+            // A box told no picks again in its next round
+            let set = (self.me, owner, bundle, k, m);
+            let fits = |st: &Stripe| st.fingerprints.get(index as usize) == Some(&fp);
+            let held = self.record(&owner, &bundle, k, m);
+            let on = |i: u32| held.iter().flat_map(|st| &st.holders).filter(move |h| h.piece == i as u64).count();
+            let other = |i: u32| i != index && on(i) < 2
+                && self.store.exists(&format!("{}{}", owner_prefix(&owner), piece_name(&bundle, k, m, i))).unwrap_or(true);
+            if held.as_ref().is_none_or(fits) && ((0..k + m).any(other) || !arrives(set, index, from, now())) {
+                return Answer::status(Status::Refused, "this box takes another piece of that stripe");
+            }
+            let r = match held {
+                Some(st) if fits(&st) => {
                     self.store.put(name, body)
                 }
                 Some(_) => return Answer::status(Status::Refused, "not the owner's piece"),
@@ -1310,7 +1346,10 @@ impl PieceServer {
             };
             return match r {
                 Ok(()) => Answer::ok(vec![]),
-                Err(e) => io_answer(e),
+                Err(e) => {
+                    ARRIVED.lock().unwrap_or_else(|e| e.into_inner()).remove(&set);
+                    io_answer(e)
+                }
             };
         }
         if let Some(named) = parse_stripe_name(inner) {
@@ -1647,7 +1686,7 @@ mod staged_tests {
         let owner = [3; 32];
         let (body, _) = piece::make(&[7; 32], i, 2, 1, &vec![i as u8; 4096]);
         let inner = piece_name(&[7; 32], 2, 1, i);
-        s.put_from_box(Some(owner), &format!("{}{inner}", owner_prefix(&owner)), &inner, &body).status
+        s.put_from_box([9; 32], Some(owner), &format!("{}{inner}", owner_prefix(&owner)), &inner, &body).status
     }
     fn server(dir: &std::path::Path) -> PieceServer {
         let store = Arc::new(DirStore::create_local(dir).unwrap());
