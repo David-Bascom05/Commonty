@@ -92,6 +92,7 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub fingerprint: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub holding: Option<Holding>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub joining: Option<Joining>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub missing: Vec<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub pending: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Step :: pub recovery: Option<String>
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct UnreadSaves

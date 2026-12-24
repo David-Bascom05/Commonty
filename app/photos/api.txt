@@ -7,6 +7,7 @@ crate: pub mod photos
 crate: pub mod photos_agent
 crate: pub mod photos_albums
 crate: pub mod photos_backup
+crate: pub mod photos_download
 crate: pub mod photos_fit
 crate: pub mod photos_import
 crate: pub mod photos_mend
@@ -101,6 +102,7 @@ crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_cache_get(&self, na
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_cache_put(&self, name: &str, v: &Value) -> Result<(), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_card(&self, v: &Value) -> Value
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_change(&self, ns: &Namespace, adding: bool, ids: &[Key]) -> Result<(), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_download(&self, ns: &Namespace, own: &dyn Fn(&Key) -> Option<(String, std::path::PathBuf)>, out: &mut commonty_app_device::download::Out) -> Result<(), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_entry(&self, ns: &Namespace, id: &Key) -> Result<(Shared, Vec<BoxStore>), String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_members(&self, ns: &Namespace) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_refresh(&self) -> Result<Value, String>
@@ -120,6 +122,7 @@ crate::photos_backup: pub trait PhotosBackupExt :: fn backup_state(&self) -> Res
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_pass(&self, now: i64)
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_remove(&self, at: usize) -> Result<Value, String>
 crate::photos_backup: pub trait PhotosBackupExt :: fn photos_backup_view(&self) -> Result<Value, String>
+crate::photos_download: pub fn download(device: &Device, out: &mut Out)
 crate::photos_fit: impl Fitted
 crate::photos_fit: impl Fitted :: pub fn ahead(self: &Arc<Self>, ids: &[String], size: Option<(u32, u32)>)
 crate::photos_fit: impl Fitted :: pub fn close(&self)

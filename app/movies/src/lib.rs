@@ -33,6 +33,9 @@ impl Service for Movies {
     fn held(&self, device: &Device) -> u64 {
         movies::recent_held(device)
     }
+    fn download(&self, device: &Device, out: &mut commonty_app_device::download::Out) {
+        movies::download(device, out);
+    }
     fn boxes_changed(&self) {
         movies_convert::boxes_changed();
     }

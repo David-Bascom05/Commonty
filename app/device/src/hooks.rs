@@ -80,6 +80,10 @@ pub trait Service: Sync + Send {
     fn update_ready(&self) -> Option<String> {
         None
     }
+    /// "Download everything": what the service keeps in another form than it
+    /// was given, written as it was given (download.rs). The files it does
+    /// not name are written as they are stored
+    fn download(&self, _device: &Device, _out: &mut crate::download::Out) {}
 }
 
 /// One of the account's boxes, as `Service::boxes_known` hears of it
@@ -538,6 +542,16 @@ pub fn users_ready(device: &Device) {
 
 pub fn after_sync(device: &Device) {
     tell_sitting(device, SYNC, "after_sync", WAIT_BEHIND, |s, d| s.after_sync(d));
+}
+
+/// Each service in turn, on this thread and for as long as it takes: the
+/// person waits for it. One that panics is said to be missing
+pub fn download(device: &Device, out: &mut crate::download::Out) {
+    for (name, s) in services() {
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.download(device, out))).is_err() {
+            out.missing(name, "Commonty failed while saving it; what follows is as it is stored");
+        }
+    }
 }
 
 pub fn after_unlock(device: &Device) {

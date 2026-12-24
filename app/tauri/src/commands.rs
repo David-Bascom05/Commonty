@@ -123,12 +123,7 @@ pub fn manage(app: tauri::AppHandle, device: State<'_, Device>, action: Manage) 
             let Some(dir) = app.dialog().file().set_title("Where to save everything").blocking_pick_folder() else {
                 return Ok(Step::default());
             };
-            let (to, files) = device.export_to(&dir.into_path().map_err(|e| e.to_string())?)?;
-            return Ok(Step {
-                done: true,
-                pending: Some(format!("{files} file{} saved in {}", if files == 1 { "" } else { "s" }, to.display())),
-                ..Step::default()
-            });
+            return device.download_everything(&dir.into_path().map_err(|e| e.to_string())?).map(|d| d.said());
         }
         #[cfg(target_os = "android")]
         {

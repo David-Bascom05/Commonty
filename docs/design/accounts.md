@@ -813,6 +813,31 @@ the app's Settings, Account).
   days past when it first saw the close, and each box purges only once
   signed time is 90 days past its note. Signed in to a closed account, the app shows only "Your
   account is closed", with Restore and Download everything.
+- Download everything (`app/device/src/download.rs`) asks the boxes for
+  what other devices saved, then writes into a new folder:
+  - Every original as it was given, byte for byte (each is checked against
+    its hash), under its own name and date: photos in a folder of their
+    album or their month (Hidden, Trash and each shared album have their
+    own), an edited picture beside its original, films in a folder of their
+    title. Photos and Movies write their own (`Service::download`).
+  - Every other file under its own path and date, as it is stored: Pages'
+    documents and Git's packs in Commonty's own formats. What is saved or
+    typed on this device and not on the boxes yet is in it too.
+  - A name some disk refuses under a safe one, and files of the same name
+    each with a number. Nothing is written over, and nothing half written
+    stays.
+  - A file that cannot be read or written stops none of the others. It is
+    listed, with why, on the screen and in "What is missing.txt", and so is
+    anything the app could not look at (a shared album, what other devices
+    saved while no box answered). Only a download with nothing missing says
+    it is done. One stopped halfway leaves "This download did not
+    finish.txt" in its folder.
+  - A shared album needs keys that a device signed in after the close is not
+    given: there it is listed as missing, and a device that has shown it
+    before saves it. An organisation's other files are the organisation's,
+    and are not in it.
+  - Nothing is noted of a download anywhere: the account stays closed, can
+    be downloaded again and is erased at the same time either way.
 - At expiry the account leaves the members (its names stay held, as a
   removed account's) and its ways are dropped. The users Worker erases what
   it keeps about it: its outside addresses (after one last notice, "Your
@@ -1097,7 +1122,8 @@ Built:
   screen and Download everything. Tested in the rules, at the users Worker
   (`only_the_recovery_key_closes...`, `after_ninety_days...`,
   `an_early_expiry_breaks_the_log`), on the boxes (`closed.rs`) and end to
-  end (`app/tauri/src/e2e_close.rs`). Not proved in Lean.
+  end (`app/device/src/e2e_close.rs`; the download with photos and a shared
+  album, `app/photos/src/e2e_download.rs`). Not proved in Lean.
 - Proofs of items 1, 2, 3, 7 and 8, and of the sign-in rules: a held name is
   never taken by another while held and no hold outlives 30 minutes, a key
   speaks for one account, a revoked way never speaks again, the invite's key

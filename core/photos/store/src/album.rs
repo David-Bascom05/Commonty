@@ -285,6 +285,18 @@ pub fn read(e: &Shared, which: Which, reader: &RefReader) -> Result<Vec<u8>, Str
     }
 }
 
+/// The original's first bytes (`library::first_bytes`).
+pub fn first_bytes(e: &Shared, reader: &RefReader) -> Result<[u8; 16], String> {
+    let file = hex::decode(&e.original).map_err(|e| e.to_string()).and_then(|b| shared::decode(&b).map_err(|e| e.to_string()))?;
+    crate::library::first_bytes(&mut |at, len| reader.range(&file, at, len).map_err(|e| e.to_string()))
+}
+
+/// The original written to `out` as it was taken, read in parts.
+pub fn original_to(e: &Shared, reader: &RefReader, out: &mut dyn std::io::Write) -> Result<(), String> {
+    let file = hex::decode(&e.original).map_err(|e| e.to_string()).and_then(|b| shared::decode(&b).map_err(|e| e.to_string()))?;
+    kept::restore_to(&mut |at, len| reader.range(&file, at, len).map_err(|e| e.to_string()), &CODECS, out)
+}
+
 /// A shared video as it plays (photos.md, Browsing: by ranges): its
 /// original's chunks, where the playable file starts in the kept form (a
 /// streamable kept form is itself playable), and that file's length.

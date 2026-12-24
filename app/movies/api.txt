@@ -24,6 +24,7 @@ crate::movies: impl OfSitting for Mem
 crate::movies: impl commonty_movies_core::probe::At for LocalFile
 crate::movies: impl<R: std::io::Read> std::io::Read for Counted<R>
 crate::movies: pub fn copy_of(tracks: &[library::Track], how: &str) -> Option<(commonty_movies_convert::plan::Copy, String)>
+crate::movies: pub fn download(device: &Device, out: &mut commonty_app_device::download::Out)
 crate::movies: pub fn family(record: &str) -> Result<Namespace, String>
 crate::movies: pub fn forget()
 crate::movies: pub fn keep_keys(sitting: &Sitting, c: &commonty_storage::client::Client)

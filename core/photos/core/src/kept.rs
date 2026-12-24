@@ -137,6 +137,62 @@ pub fn restore(kept: &[u8], codecs: &[&dyn Codec]) -> Result<Vec<u8>, String> {
     Ok(original)
 }
 
+/// What reads a kept form by range: from a place in it, so much of it, less
+/// only at its end.
+pub type Range<'a> = &'a mut dyn FnMut(u64, u64) -> Result<Vec<u8>, String>;
+
+// read at a time when an original is rebuilt in parts
+const PART: u64 = 4 << 20;
+
+/// The original written to `out`, byte for byte, read in parts where its
+/// form allows (a long video is never held whole), or an error: `out` then
+/// holds nothing to keep.
+pub fn restore_to(read: Range, codecs: &[&dyn Codec], out: &mut dyn std::io::Write) -> Result<(), String> {
+    let top = read(0, HEAD as u64)?;
+    let (id, len) = head(&top)?;
+    let mut to = Hashed { out, hash: blake3::Hasher::new(), len: 0 };
+    if id == STORED {
+        to.copy(read, HEAD as u64, len)?;
+    } else if id == crate::mp4::ID {
+        crate::mp4::restore_parts(&mut |at, n| read(HEAD as u64 + at, n), len, &mut to)?;
+    } else {
+        // a codec that works on the whole
+        let mut kept = top.clone();
+        loop {
+            let part = read(kept.len() as u64, PART)?;
+            kept.extend_from_slice(&part);
+            if (part.len() as u64) < PART { break; }
+        }
+        to.put(&restore(&kept, codecs)?)?;
+    }
+    if to.len != len || to.hash.finalize().as_bytes() != &top[13..45] {
+        return Err("the kept photo does not rebuild its original".into());
+    }
+    Ok(())
+}
+
+/// Where a rebuilt original goes, hashed on its way.
+pub struct Hashed<'a> { out: &'a mut dyn std::io::Write, hash: blake3::Hasher, len: u64 }
+
+impl Hashed<'_> {
+    pub fn put(&mut self, b: &[u8]) -> Result<(), String> {
+        self.hash.update(b);
+        self.len += b.len() as u64;
+        self.out.write_all(b).map_err(|e| e.to_string())
+    }
+    /// `len` bytes from `at`, all of them or an error.
+    pub fn copy(&mut self, read: Range, at: u64, len: u64) -> Result<(), String> {
+        let mut done = 0;
+        while done < len {
+            let b = read(at + done, PART.min(len - done))?;
+            if b.is_empty() { return Err("the kept photo is cut short".into()); }
+            done += b.len() as u64;
+            self.put(&b)?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

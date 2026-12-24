@@ -80,6 +80,7 @@ crate: impl commonty_movies_core::probe::At for StoredFile<'_>
 crate: pub const LAG: i64
 crate: pub const MOST_READ: u64
 crate: pub const OPENING: u64
+crate: pub const ORIGINALS: &str
 crate: pub const PART: u64
 crate: pub const RECENT: u64
 crate: pub const TRASH_DAYS: u32
@@ -87,6 +88,7 @@ crate: pub enum Range
 crate: pub enum Range :: Here(Vec<u8>, u64)
 crate: pub enum Range :: Stored { name: String, at: u64, len: u64, total: u64 }
 crate: pub fn art_name(name: &str) -> String
+crate: pub fn original_to(b: &dyn Blobs, content: &str, out: &mut dyn std::io::Write) -> Result<(), String>
 crate: pub struct Adding
 crate: pub struct Adding :: pub container: String
 crate: pub struct Adding :: pub duration_ms: u64

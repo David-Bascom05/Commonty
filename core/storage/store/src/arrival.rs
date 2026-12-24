@@ -41,6 +41,14 @@ impl Client {
             })
     }
 
+    /// How many files have a newest version that is still on its way: `list`
+    /// has the one before it, or nothing
+    pub fn on_their_way(&self) -> usize {
+        let versions = &self.cat.index.versions;
+        let replaced: BTreeSet<VersionId> = versions.iter().filter_map(|v| v.parent).collect();
+        versions.iter().filter(|v| !replaced.contains(&v.id) && !self.arrived(v)).count()
+    }
+
     // After the catalog took in another's: which versions are on their way
     pub(super) fn find_coming(&mut self) {
         let versions = &self.cat.index.versions;

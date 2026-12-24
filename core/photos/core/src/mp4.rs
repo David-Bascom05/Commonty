@@ -232,6 +232,42 @@ pub fn unshift(moov: &mut [u8], ml: u64) -> bool {
     i64::try_from(ml).ok().and_then(|d| shift(moov, -d)).is_some()
 }
 
+/// `Faststart::restore` read and written in parts: `read` a range of the kept
+/// body, the original's length `len`. The index alone is held.
+pub fn restore_parts(read: crate::kept::Range, len: u64, out: &mut crate::kept::Hashed) -> Result<(), String> {
+    let bad = || "a damaged streamable video".to_string();
+    let num = |b: &[u8]| b.try_into().map(u64::from_be_bytes).map_err(|_| bad());
+    let ms = num(&read(0, 8)?)?;
+    // the playable file starts 8 bytes in
+    let mut at = 0u64;
+    let mut found = None;
+    for _ in 0..MOST_BOXES {
+        if at >= len { break; }
+        let h = read(8 + at, 16.min(len - at))?;
+        let n = match h.get(..4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes).ok_or_else(bad)? {
+            0 => len - at,
+            1 => num(h.get(8..16).ok_or_else(bad)?)?,
+            n => u64::from(n),
+        };
+        if n < 8 || at.checked_add(n).is_none_or(|end| end > len) { return Err(bad()); }
+        if h.get(4..8) == Some(b"moov") { found = Some((at, n)); break; }
+        at += n;
+    }
+    let (s, l) = found.filter(|(_, l)| *l <= 256 << 20).ok_or_else(bad)?;
+    if ms < s || ms > len - l { return Err(bad()); }
+    let mut moov = Vec::new();
+    while (moov.len() as u64) < l {
+        let b = read(8 + s + moov.len() as u64, l - moov.len() as u64)?;
+        if b.is_empty() { return Err(bad()); }
+        moov.extend_from_slice(&b);
+    }
+    if !unshift(&mut moov, l) { return Err(bad()); }
+    out.copy(read, 8, s)?;
+    out.copy(read, 8 + s + l, ms - s)?;
+    out.put(&moov)?;
+    out.copy(read, 8 + ms + l, len - l - ms)
+}
+
 pub struct Faststart;
 
 impl Codec for Faststart {
@@ -287,6 +323,15 @@ pub(crate) mod tests {
         let whole = crate::kept::keep_streamable(&v, &Faststart);
         assert_eq!(&whole[crate::kept::HEAD..], &body[..]);
         assert_eq!(restore(&whole, &[&Faststart]).unwrap(), v);
+        // and in parts, however small, as it is whole
+        for most in [64usize, 100, 1000] {
+            let mut parts = Vec::new();
+            crate::kept::restore_to(&mut |at, n| Ok(whole.iter().skip(at as usize).take((n as usize).min(most)).copied().collect()), &[&Faststart], &mut parts).unwrap();
+            assert!(parts == v);
+        }
+        let mut hurt = whole.clone();
+        *hurt.last_mut().unwrap() ^= 1;
+        assert!(crate::kept::restore_to(&mut |at, n| Ok(hurt.iter().skip(at as usize).take(n as usize).copied().collect()), &[&Faststart], &mut Vec::new()).is_err());
         assert_eq!(s.duration_ms, duration_ms(&v));
         // one already streamable, or cut short, is kept as it came
         let fast = Faststart.shrink(&v).unwrap();

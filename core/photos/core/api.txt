@@ -80,20 +80,26 @@ crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Raf
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: RawTiff
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Video
 crate::kept: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Webp
+crate::kept: impl Hashed<'_>
+crate::kept: impl Hashed<'_> :: pub fn copy(&mut self, read: Range, at: u64, len: u64) -> Result<(), String>
+crate::kept: impl Hashed<'_> :: pub fn put(&mut self, b: &[u8]) -> Result<(), String>
 crate::kept: pub const HEAD: usize
 crate::kept: pub const STORED: u8
 crate::kept: pub fn head(kept: &[u8]) -> Result<(u8, u64), String>
 crate::kept: pub fn keep(original: &[u8], codecs: &[&dyn Codec]) -> Vec<u8>
 crate::kept: pub fn keep_streamable(original: &[u8], codec: &dyn Codec) -> Vec<u8>
 crate::kept: pub fn restore(kept: &[u8], codecs: &[&dyn Codec]) -> Result<Vec<u8>, String>
+crate::kept: pub fn restore_to(read: Range, codecs: &[&dyn Codec], out: &mut dyn std::io::Write) -> Result<(), String>
 crate::kept: pub fn sniff(b: &[u8]) -> Kind
 crate::kept: pub fn stored_head(len: u64, hash: &[u8; 32]) -> Vec<u8>
 crate::kept: pub fn streamed_head(codec: u8, len: u64, hash: &[u8; 32]) -> Vec<u8>
+crate::kept: pub struct Hashed<'a>
 crate::kept: pub trait Codec: Send + Sync
 crate::kept: pub trait Codec: Send + Sync :: fn id(&self) -> u8
 crate::kept: pub trait Codec: Send + Sync :: fn kind(&self) -> Kind
 crate::kept: pub trait Codec: Send + Sync :: fn restore(&self, shrunk: &[u8]) -> Result<Vec<u8>, String>
 crate::kept: pub trait Codec: Send + Sync :: fn shrink(&self, original: &[u8]) -> Option<Vec<u8>>
+crate::kept: pub type Range<'a> = &'a mut dyn FnMut(u64, u64) -> Result<Vec<u8>, String>
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Favourites
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum View :: Hidden
@@ -178,6 +184,7 @@ crate::mp4: pub fn duration_ms(b: &[u8]) -> Option<u64>
 crate::mp4: pub fn moov_created(b: &[u8]) -> Option<i64>
 crate::mp4: pub fn moov_duration_ms(b: &[u8]) -> Option<u64>
 crate::mp4: pub fn playable_at(codec: u8) -> u64
+crate::mp4: pub fn restore_parts(read: crate::kept::Range, len: u64, out: &mut crate::kept::Hashed) -> Result<(), String>
 crate::mp4: pub fn streamable(b: &[u8]) -> bool
 crate::mp4: pub fn streamed(r: &mut(impl std::io::Read + std::io::Seek), len: u64) -> Option<Streamed>
 crate::mp4: pub fn unshift(moov: &mut[u8], ml: u64) -> bool

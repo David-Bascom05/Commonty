@@ -28,8 +28,10 @@ crate::album: impl Video :: pub fn range(&self, reader: &RefReader, start: u64, 
 crate::album: pub fn add(space: &mut dyn Space, library: Library, items: &[&Item], tiles: Tiles, shared_of: SharedOf) -> Result<(), String>
 crate::album: pub fn entries(space: &dyn Space) -> Vec<Shared>
 crate::album: pub fn files(item: &Item) -> [String; 3]
+crate::album: pub fn first_bytes(e: &Shared, reader: &RefReader) -> Result<[u8; 16], String>
 crate::album: pub fn make_thing(maker: &[u8; 32], nonce: [u8; 32]) -> ([u8; 32], [u8; 32])
 crate::album: pub fn name(space: &dyn Space, thing: &[u8; 32], may_manage: &dyn Fn(&[u8; 32]) -> bool) -> Option<String>
+crate::album: pub fn original_to(e: &Shared, reader: &RefReader, out: &mut dyn std::io::Write) -> Result<(), String>
 crate::album: pub fn put_name(space: &mut dyn Space, name: &str, nonce: Option<[u8; 32]>) -> Result<(), String>
 crate::album: pub fn read(e: &Shared, which: Which, reader: &RefReader) -> Result<Vec<u8>, String>
 crate::album: pub fn refresh(space: &mut dyn Space, library: Library, shared_of: SharedOf) -> Result<(), String>
@@ -139,6 +141,7 @@ crate::library: impl Photos :: pub fn month(&self, view: View, month: u32, open:
 crate::library: impl Photos :: pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String>
 crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String>
 crate::library: impl Photos :: pub fn original(&self, b: &dyn Blobs, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
+crate::library: impl Photos :: pub fn original_to(b: &dyn Blobs, content: &str, out: &mut dyn std::io::Write) -> Result<(), String>
 crate::library: impl Photos :: pub fn own_date(&self, b: &dyn Blobs, id: &[u8; 32]) -> Result<Option<(i64, Option<i16>)>, String>
 crate::library: impl Photos :: pub fn pictureless(&self) -> Vec<[u8; 32]>
 crate::library: impl Photos :: pub fn place(&self, b: &dyn Blobs, m: &mut Made) -> Result<Placed, String>
@@ -179,6 +182,7 @@ crate::library: pub const MOST_READ: u64
 crate::library: pub const OPENING_MS: u64
 crate::library: pub const RECENT: u64
 crate::library: pub const WEEK: i64
+crate::library: pub fn first_bytes(read: kept::Range) -> Result<[u8; 16], String>
 crate::library: pub fn head_len(total: u64, duration_ms: u64) -> u64
 crate::library: pub fn import_pool() -> &'static rayon::ThreadPool
 crate::library: pub fn make(fp_key: &[u8; 32], mut up: Upload) -> Made<'static>

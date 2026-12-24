@@ -185,6 +185,12 @@ pub enum Kind {
 /// gating shared spaces by the users service at `gate`; its spec
 #[cfg(unix)]
 pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Key, gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String {
+    serve_box_for(rt, dir, kind, &[owner], gate, key)
+}
+
+/// The same box, taking several accounts
+#[cfg(unix)]
+pub fn serve_box_for(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owners: &[Key], gate: commonty_storage_net::shared::SharedGate, key: ed25519_dalek::SigningKey) -> String {
     use commonty_storage::boxes::DirStore;
     use commonty_storage_net::remote::{spec, Route};
     use std::sync::Arc;
@@ -201,7 +207,7 @@ pub fn serve_box(rt: &tokio::runtime::Runtime, dir: &Path, kind: Kind, owner: Ke
         }
         Kind::Plain | Kind::V046 => DirStore::create(dir).unwrap(),
     };
-    let server = Arc::new(commonty_storage_net::server::PieceServer::new(Arc::new(store), key.clone(), &[owner], &[], &[], 1 << 30).with_shared(Arc::new(gate)));
+    let server = Arc::new(commonty_storage_net::server::PieceServer::new(Arc::new(store), key.clone(), owners, &[], &[], 1 << 30).with_shared(Arc::new(gate)));
     let server: Arc<dyn commonty_storage_net::disks::Handle> = if old { Arc::new(OldBox(server)) } else { server };
     let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
     let addr = listener.local_addr().unwrap();

@@ -14,6 +14,7 @@ pub mod control;
 pub mod crash;
 pub mod device;
 pub mod devkey;
+pub mod download;
 pub mod feed;
 pub mod guest_words;
 pub mod gitlocal;
