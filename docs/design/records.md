@@ -9,7 +9,7 @@ app instead of each making its own. Approved by David, 2026-12-22.
 released versions lose changes when two devices write. Each small write costs
 storage about 444 bytes for ever, with a ceiling near 75,000 writes an account.
 
-**What an app sees.** Tables of records. A record has a random id and named
+**What an app sees.** Tables of records. A record has an id and named
 fields. Two devices changing different fields both win. The same field changed
 on two devices apart: one value wins everywhere (or both are kept, for
 passwords). Sets, counters and ordered lists work as you would expect.
@@ -74,7 +74,8 @@ exist.
 
 ### Records and fields
 
-A record is `(table, id)`; an id is 128 random bits. A **cell** is
+A record is `(table, id)`; an id is 16 bytes, the milliseconds it was made
+and then 10 random ones, so that records made together stand together. A **cell** is
 `(table, id, field, member)`: `member` is empty except for sets and counters.
 Every write is to one cell and carries its own merge kind, so a device that
 does not know a field still merges it and passes it on byte for byte.

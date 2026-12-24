@@ -144,11 +144,17 @@ pub struct Edit<'a> {
 }
 
 impl Edit<'_> {
+    /// An id that sorts by when it was made: the milliseconds, then 10 random
+    /// bytes. Records made together stand together, so writing them changes
+    /// few pages.
     pub fn new_record(&mut self) -> RecordId {
-        commonty_storage::crypto::random_bytes::<16>().unwrap_or_else(|_| {
+        let mut id = commonty_storage::crypto::random_bytes::<16>().unwrap_or_else(|_| {
             self.failed = true;
             [0; 16]
-        })
+        });
+        let ms = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as u64);
+        id[..6].copy_from_slice(&ms.to_be_bytes()[2..]);
+        id
     }
 
     fn push(&mut self, id: RecordId, field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) {

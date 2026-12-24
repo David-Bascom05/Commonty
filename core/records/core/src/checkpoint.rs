@@ -40,7 +40,8 @@ pub struct Checkpoint {
 }
 
 fn ends_page(record: &[u8; 16]) -> bool {
-    u16::from_le_bytes([record[0], record[1]]) % PAGE_RECORDS == 0
+    // its last bytes: an id begins with the time it was made
+    u16::from_le_bytes([record[14], record[15]]) % PAGE_RECORDS == 0
 }
 
 pub fn pages(cells: &Cells) -> Vec<Vec<u8>> {

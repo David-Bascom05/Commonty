@@ -432,3 +432,21 @@ fn a_missing_key_is_never_recovered_from() {
     assert_eq!(std::fs::read(journal(&at)).unwrap(), before);
     assert_eq!(titles(&open(2).unwrap()), ["one"]);
 }
+
+#[test]
+fn a_new_records_id_sorts_after_the_older_ones() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut ids = Vec::new();
+    let mut db = db(dir.path(), 1);
+    for _ in 0..3 {
+        db.edit(&SONGS, |e| {
+            let id = e.new_record();
+            e.put(id, TITLE, "x");
+            ids.push(id);
+        })
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(ids.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(db.list(&SONGS, 10), ids);
+}
