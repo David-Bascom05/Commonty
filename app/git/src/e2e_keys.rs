@@ -51,15 +51,15 @@ fn ask(device: &Device, j: Value) {
 
 // a new key for `repo` that may push, as the address its git uses
 fn key_url(device: &Arc<Device>, repo: &str) -> String {
-    let key = Action::Key { name: "ci".into(), repos: vec![repo.into()], write: true, force: false, delete: false };
+    let key = Action::Key { name: "ci".into(), repos: vec![repo.into()], write: true, force: false, delete: false, ends: None };
     let view = act(device, 0, key).unwrap();
     let address = view["address"].as_str().unwrap().strip_prefix("http://").unwrap();
     let (id, secret) = (view["made"]["id"].as_str().unwrap(), view["made"]["secret"].as_str().unwrap());
     format!("http://{id}:{secret}@{address}{repo}.git")
 }
 
-#[test]
-fn a_key_stays_with_its_repository_and_ends_at_a_lock() {
+// two devices of one account, signed in, with a box
+fn signed_in() -> (World, Arc<Device>, Arc<Device>, impl Sized) {
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
     std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
@@ -69,7 +69,7 @@ fn a_key_stays_with_its_repository_and_ends_at_a_lock() {
     let names_key = names.verifying_key().to_bytes();
     let mut service = Service::new(owner, vec![admin_public.clone()]);
     service.set_names_key(names);
-    let (addr, _service) = serve(service).unwrap();
+    let (addr, served) = serve(service).unwrap();
     let url = format!("http://{addr}");
     let mut w = World {
         url: url.clone(),
@@ -90,6 +90,13 @@ fn a_key_stays_with_its_repository_and_ends_at_a_lock() {
     let code = b.sign_in(&SignIn::Join { name: "ann".into(), pin: pin() }).unwrap().joining.unwrap().code;
     a.manage(&Manage::Approve { code }).unwrap();
     assert!(b.sign_in(&SignIn::Poll { pin: pin() }).unwrap().done);
+
+    (w, a, b, served)
+}
+
+#[test]
+fn a_key_stays_with_its_repository_and_ends_at_a_lock() {
+    let (w, a, b, _service) = signed_in();
 
     ask(&a, json!({ "do": "create", "repo": "garden" }));
     let old = key_url(&a, "garden");
@@ -125,3 +132,33 @@ fn a_key_stays_with_its_repository_and_ends_at_a_lock() {
     refused(&work, &["ls-remote", &new], "Failed to connect");
     assert!(act(&a, 0, Action::List {}).is_err());
 }
+
+#[test]
+fn a_key_ends_when_chosen_and_is_stopped_at_once() {
+    let (w, a, _b, _service) = signed_in();
+    ask(&a, json!({ "do": "create", "repo": "garden" }));
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let key = |ends| Action::Key { name: "deploy".into(), repos: vec!["garden".into()], write: false, force: false, delete: false, ends };
+    // neither in the past nor past a year
+    assert!(act(&a, 0, key(Some(now - 1))).unwrap_err().contains("in the future"));
+    assert!(act(&a, 0, key(Some(now + 400 * 86400))).unwrap_err().contains("at most a year"));
+    let view = act(&a, 0, key(Some(now + 90 * 86400))).unwrap();
+    let kept = &view["keys"][0];
+    assert_eq!((kept["reach"].as_u64(), view["keys"].as_array().unwrap().len()), (Some(1), 1));
+    let lasts = kept["ends"].as_u64().unwrap() - now;
+    assert!((90 * 86400 - 60..=90 * 86400).contains(&lasts), "{lasts}");
+
+    let address = view["address"].as_str().unwrap().strip_prefix("http://").unwrap();
+    let (id, secret) = (view["made"]["id"].as_str().unwrap(), view["made"]["secret"].as_str().unwrap());
+    let url = format!("http://{id}:{secret}@{address}garden.git");
+    let work = w.tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    ok(&work, &["init", "-q"]);
+    ok(&work, &["ls-remote", &url]);
+    // its use is on the list, and a stop counts from the next request
+    let used = act(&a, 0, Action::List {}).unwrap();
+    assert!(used["keys"][0]["lastUsed"].as_u64().is_some(), "{used}");
+    act(&a, 0, Action::Stop { id: id.into() }).unwrap();
+    refused(&work, &["ls-remote", &url], "Authentication failed");
+}
+

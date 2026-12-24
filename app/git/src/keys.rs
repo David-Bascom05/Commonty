@@ -5,7 +5,7 @@
 
 use crate::git::GitExt;
 use commonty_app_device::buckets::{keys, Holds};
-use commonty_accounts_limited::rules::{Grant, DEFAULT_LIFE};
+use commonty_accounts_limited::rules::{Grant, DEFAULT_LIFE, MAX_LIFE};
 use commonty_accounts_limited::store::{Made, Store};
 use commonty_agent::proto::{Request, Risk};
 use commonty_agent::server::Reply;
@@ -29,6 +29,9 @@ pub enum Action {
         write: bool,
         force: bool,
         delete: bool,
+        /// when it ends, in seconds since 1970; a month from now if not said
+        #[serde(default)]
+        ends: Option<u64>,
     },
     Replace { id: String },
     Stop { id: String },
@@ -119,7 +122,7 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
     let mut made: Option<Made> = None;
     match action {
         Action::List {} => {}
-        Action::Key { name, repos: chosen, write, force, delete } => {
+        Action::Key { name, repos: chosen, write, force, delete, ends } => {
             let mine = listed()?;
             if chosen.is_empty() || !chosen.iter().all(|r| mine.iter().any(|(n, _)| n == r)) {
                 return Err("choose repositories of yours for the key".into());
@@ -128,7 +131,13 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
             device.order_ready();
             let dir = device.dir.join("git");
             let ids = device.with_client_mut(|c| chosen.iter().map(|r| give_id(c, &dir, r)).collect::<Result<Vec<_>, _>>())?;
-            made = Some(keys.make(grant(&name, &ids, May { write, force, delete }, DEFAULT_LIFE, now), now)?);
+            let life = match ends {
+                None => DEFAULT_LIFE,
+                Some(at) if at > now && at - now <= MAX_LIFE => at - now,
+                Some(at) if at > now => return Err("a key lasts at most a year".into()),
+                Some(_) => return Err("choose an end date in the future".into()),
+            };
+            made = Some(keys.make(grant(&name, &ids, May { write, force, delete }, life, now), now)?);
         }
         Action::Replace { id } => made = Some(keys.replace(&id, now)?),
         Action::Stop { id } => keys.stop(&id, now)?,
@@ -142,7 +151,8 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
         .map(|(id, g, last_used)| {
             let reaches = |rid: &[u8; 16]| g.reach.iter().any(|x| x.thing == thing(rid));
             let of: Vec<&String> = mine.iter().filter(|(_, rid)| rid.as_ref().is_some_and(&reaches)).map(|(n, _)| n).collect();
-            json!({ "id": id, "name": g.name, "repos": of, "actions": g.actions, "ends": g.ends, "lastUsed": last_used })
+            // `reach` counts the ones that are gone too: a deploy key is for one
+            json!({ "id": id, "name": g.name, "repos": of, "reach": g.reach.len(), "actions": g.actions, "made": g.made, "ends": g.ends, "lastUsed": last_used })
         })
         .collect();
     Ok(json!({

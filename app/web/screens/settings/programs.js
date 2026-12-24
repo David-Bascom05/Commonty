@@ -3,7 +3,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke, fail, when } from "../../app.js";
+import { invoke, go, fail, when } from "../../app.js";
 import { keyRow } from "../files/buckets.js";
 
 const git = (action) => invoke("git_keys", { action });
@@ -32,27 +32,6 @@ function secretCard(address, made) {
     line("User name", made.id), line("Password, shown only now", made.secret));
 }
 
-const toggle = (label) => {
-  const t = el("c-toggle", { label, checked: false });
-  return [t, el("div", { className: "switch-line" }, el("span", { text: label }), t)];
-};
-
-function keyForm(repos, done) {
-  const name = el("c-field", { id: "git-key-name", label: "What it is for", placeholder: "Build server" });
-  const chosen = repos.map((r) => [r, ...toggle(r)]);
-  const [write, writeLine] = toggle("May push");
-  const [force, forceLine] = toggle("May replace history");
-  const [remove, removeLine] = toggle("May delete branches");
-  return el("form", { className: "card-in", onsubmit: async (e) => {
-    e.preventDefault();
-    try {
-      done(await git({ do: "key", name: name.value.trim(), repos: chosen.filter(([, t]) => t.checked).map(([r]) => r),
-        write: write.checked, force: write.checked && force.checked, delete: write.checked && remove.checked }));
-    } catch (err) { fail(err); }
-  } }, name, el("b", { text: "Repositories" }), ...chosen.map(([, , line]) => line), writeLine, forceLine, removeLine,
-  el("c-button", { label: "Make key", type: "submit", variant: "secondary", size: "small" }));
-}
-
 export function programsTab() {
   const list = el("section", { className: "sect" });
   const gitSect = el("section", { className: "sect buckets" });
@@ -67,7 +46,8 @@ export function programsTab() {
       el("p", { className: "meta", text: "For git on this computer, while Commonty is unlocked." }),
       ...(view.made ? [secretCard(view.address, view.made)] : []),
       ...(view.keys.length ? [el("div", { className: "card rows" }, ...view.keys.map((k) => gitRow(k, drawGit)))] : []),
-      view.repos.length ? keyForm(view.repos, drawGit) : el("p", { className: "meta", text: "A key is for your repositories, and you have none." }));
+      el("p", { className: "meta" }, "Make one under ", el("button", { type: "button", className: "linkish", text: "Git, Keys",
+        onclick: () => go("git", { to: "/settings/keys" }) }), "."));
   };
   invoke("buckets", { action: { do: "list" } }).then(draw).catch(fail);
   git({ do: "list" }).then(drawGit).catch(fail);

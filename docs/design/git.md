@@ -523,9 +523,13 @@ conversations have no screen.
 A program that cannot go through `commonty` (a build server's own git, a tool
 that wants a password) uses stock git at
 `http://127.0.0.1:41732/<you>/<repo>.git`, with a limited key: its id is the
-user name and its secret the password. Keys are made, replaced and stopped
-under Settings, Programs (`core/git/keys`, `app/git` keys.rs), and the secret
-is shown once.
+user name and its secret the password. Keys are made under Git, Keys, and on a
+repository's settings for that repository alone, its deploy keys
+(`core/git/keys`, `app/git` keys.rs, `app/web/screens/git/keys.js`). A key has a
+name, its repositories, read or write, and an end date at most a year away, a
+month if none is chosen. The secret is shown once; the list says when each key
+was last used; a revoked key is refused from its next request. Settings,
+Programs lists them with every other program's key.
 
 - Loopback only, and only while the app is unlocked. No box serves it, so there
   is no push from another computer and none while the app is closed, and no box

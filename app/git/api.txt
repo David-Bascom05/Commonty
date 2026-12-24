@@ -65,7 +65,7 @@ crate::gitworld: pub struct World
 crate::gitworld: pub struct World :: pub root: PathBuf
 crate::gitworld: pub struct World :: pub username: String
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action
-crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Key { name: String, repos: Vec<String>, write: bool, force: bool, delete: bool}
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Key { name: String, repos: Vec<String>, write: bool, force: bool, delete: bool, ends: Option<u64>}
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: List {}
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: String }
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String }
