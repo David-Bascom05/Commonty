@@ -244,6 +244,11 @@ impl Client {
         Ok(going.len())
     }
 
+    /// A version by its id, unless the history rules have let it go
+    pub fn version(&self, id: VersionId) -> Option<&Version> {
+        self.cat.index.versions.iter().find(|v| v.id == id && !contains_id(&self.cat.index.forgotten, &v.id))
+    }
+
     /// Old versions made current again, each `(path, version)`, as one commit
     /// or none of them; a path another file has since is a new version of that
     /// file, as `restore` makes it. A version put back at another path than its
