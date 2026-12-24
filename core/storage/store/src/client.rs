@@ -439,6 +439,8 @@ pub struct Client {
     /// Nothing is uploaded until a sync has taken in what the boxes hold
     /// from the other devices: this device's folder may be older than that
     pub take_in_first: bool,
+    // why a box has not taken this device's catalog, by place (`left_out`)
+    refused: BTreeMap<u64, String>,
     // the owner's own home, named by one of its boxes (`own-home` beside the
     // catalog): large files keep a data piece there
     pub own_home: Option<String>,
@@ -982,6 +984,7 @@ impl Client {
             held_saves: BTreeMap::new(),
             upload_elsewhere: false,
             take_in_first: false,
+            refused: BTreeMap::new(),
         }
     }
 
@@ -1096,7 +1099,10 @@ impl Client {
             if !self.stores.contains_key(&b.place) && !b.path.starts_with("mem:") {
                 match DirStore::open(at) {
                     Ok(s) => drop(self.stores.insert(b.place, Arc::new(s))),
-                    Err(e) if at.is_absolute() => eprintln!("storage: the box in {} does not open, tried again at the next sync: {e}", b.path),
+                    Err(e) if at.is_absolute() => {
+                        eprintln!("storage: the box in {} does not open, tried again at the next sync: {e}", b.path);
+                        self.refused.insert(b.place, format!("does not open: {e}"));
+                    }
                     Err(_) => {}
                 }
             }
@@ -2578,6 +2584,7 @@ impl Client {
             held_saves: BTreeMap::new(),
             upload_elsewhere: true,
             take_in_first: false,
+            refused: BTreeMap::new(),
             own_home: self.own_home.clone(),
             drained: self.drained.clone(),
             ranker: self.ranker.clone(),
@@ -2790,11 +2797,14 @@ impl Client {
         let mine = format!("index/{:016x}", self.cat.device);
         let mut listed = HashMap::new();
         for (place, s) in &self.stores {
-            if let Ok(names) = s.list("index/") {
-                if !names.contains(&mine) {
-                    self.told.remove(place);
+            match s.list("index/") {
+                Ok(names) => {
+                    if !names.contains(&mine) {
+                        self.told.remove(place);
+                    }
+                    listed.insert(*place, names);
                 }
-                listed.insert(*place, names);
+                Err(e) => drop(self.refused.insert(*place, e.to_string())),
             }
         }
         let key = self.change_key();
@@ -2809,6 +2819,17 @@ impl Client {
             }
         }
         Ok(true)
+    }
+
+    /// Why the boxes have not taken this device's catalog: the first three
+    /// by name, each with what it said last. None when none was asked
+    pub fn left_out(&self) -> Option<String> {
+        let name = |place: &u64| {
+            let of = self.disk_places.iter().find(|(p, _)| p == place).map_or(*place, |(_, b)| *b);
+            self.cat.boxes.iter().find(|b| b.place == of).map(|b| b.name.as_str())
+        };
+        let said: Vec<String> = self.refused.iter().filter_map(|(p, e)| Some(format!("{}: {e}", name(p)?))).take(3).collect();
+        (!said.is_empty()).then(|| said.join("; "))
     }
 
     fn rebuild_parents(&mut self) {
@@ -5684,11 +5705,14 @@ impl Client {
         // longer lists this device's catalog is told again
         let mut listed: HashMap<u64, Vec<String>> = HashMap::new();
         for (place, s) in &self.stores {
-            if let Ok(names) = s.list("index/") {
-                if !names.contains(&mine) {
-                    self.told.remove(place);
+            match s.list("index/") {
+                Ok(names) => {
+                    if !names.contains(&mine) {
+                        self.told.remove(place);
+                    }
+                    listed.insert(*place, names);
                 }
-                listed.insert(*place, names);
+                Err(e) => drop(self.refused.insert(*place, e.to_string())),
             }
         }
         // Published before taking anything in: a device must be known to the
@@ -5892,6 +5916,7 @@ impl Client {
             }
             if self.told.get(place).is_some_and(|(k, at)| k == key && now.saturating_sub(*at) < TELL_AGAIN) {
                 have += 1;
+                self.refused.remove(place);
                 continue;
             }
             if sealed.is_none() {
@@ -5902,9 +5927,11 @@ impl Client {
             if self.replaced() {
                 return Err(Error::Refused("the folder was opened again since: a newer client tells the boxes".into()));
             }
-            if s.put(&name, b).is_err() || s.put(&mark, b"1").is_err() {
+            if let Err(e) = s.put(&name, b).and_then(|()| s.put(&mark, b"1")) {
+                self.refused.insert(*place, e.to_string());
                 continue;
             }
+            self.refused.remove(place);
             // the older marks, from the list already read: a box lists only
             // whole folders ("index/"), so a list of "index/<device>." was
             // refused and old marks were never taken away (found by the
