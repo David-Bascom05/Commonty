@@ -509,7 +509,7 @@ mod tests {
     // the phone writes straight into its storage, as versions before did
     enum Mine {
         Laptop(DeviceStore, Device),
-        Phone(Mutex<Client>),
+        Phone(Box<Mutex<Client>>),
     }
     use Mine::{Laptop, Phone};
 
@@ -593,7 +593,10 @@ mod tests {
         crate::register();
         let a = commonty_app_device::testing::alone(&dir.join("laptop"));
         a.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
-        let on_laptop = |f: &dyn Fn(&mut Client)| a.with_client_mut(|c| Ok(f(c))).unwrap();
+        let on_laptop = |f: &dyn Fn(&mut Client)| a.with_client_mut(|c| {
+            f(c);
+            Ok(())
+        }).unwrap();
         on_laptop(&|c| {
             attach(c);
             c.sync().unwrap();
@@ -606,7 +609,7 @@ mod tests {
         attach(&mut b);
         b.sync().unwrap();
         on_laptop(&|c| drop(c.sync().unwrap()));
-        (Laptop(DeviceStore(Arc::new(OneDevice(a.clone()))), a), Phone(Mutex::new(b)))
+        (Laptop(DeviceStore(Arc::new(OneDevice(a.clone()))), a), Phone(Box::new(Mutex::new(b))))
     }
 
     fn login(password: &str) -> Value {

@@ -212,7 +212,6 @@ struct World {
 }
 
 fn world(tmp: &Path) -> World {
-    // as the app does at its start: core saves nothing for a name no app has
     crate::register();
     let names = SigningKey::from_bytes(&[91; 32]);
     let users_key = SigningKey::from_bytes(&[92; 32]);
@@ -579,6 +578,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
 // shown, and the mail service's copy dropped only once the boxes hold it as
 // safely as they can
 fn mail_taken_in_on(kind: Kind, protected: bool) {
+    crate::register();
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let names = SigningKey::from_bytes(&[91; 32]);
@@ -832,17 +832,19 @@ fn marks_labels_and_files_wait_for_no_sync_and_meet_the_mail_it_brings() {
     let old = || list(ann, MailFilter::default())["entries"].as_array().unwrap().iter().find(|e| e["id"] == "old").unwrap().clone();
     assert_eq!(old()["read"], false);
 
-    let (away, back) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
     let file = std::thread::scope(|s| {
-        s.spawn(|| ann.with_client_away(|c| {
-            away.wait();
-            back.wait();
+        // channels: a failed check below ends the sync too
+        let (away, is_away) = std::sync::mpsc::channel();
+        let (back, is_back) = std::sync::mpsc::channel::<()>();
+        s.spawn(move || ann.with_client_away(|c| {
+            away.send(()).unwrap();
+            let _ = is_back.recv();
             // the sync takes in a message, knowing nothing of the marks
             let (mut index, from) = crate::lists::read_index(c).unwrap();
             index.add(entry("new", raw));
             crate::lists::write_index(c, &from, &index).unwrap();
         }).unwrap());
-        away.wait();
+        is_away.recv().unwrap();
         assert!(ann.mail(&Mail::Open { id: "old".into(), quietly: false }).unwrap()["text"].as_str().unwrap().contains("welcome"));
         // the list kept in memory is not shown past a change that waits
         let listed = |spam| ann.mail(&Mail::List { filter: MailFilter { spam, ..MailFilter::default() } }).unwrap()["entries"].clone();
@@ -855,7 +857,7 @@ fn marks_labels_and_files_wait_for_no_sync_and_meet_the_mail_it_brings() {
         let file = crate::drafts::keep_file(ann, "a.txt", b"a note").unwrap();
         assert_eq!(crate::drafts::attached(ann, std::slice::from_ref(&file)).unwrap()[0].bytes, b"a note");
         assert!(ann.mail(&Mail::Label { id: "none".into(), label: "x".into(), on: true }).unwrap_err().contains("no such message"));
-        back.wait();
+        drop(back);
         assert_eq!(seen[0].as_array().unwrap().len(), 1);
         assert_eq!(seen[1][0]["labels"], json!(["shops"]));
         assert_eq!((&seen[2], &seen[3][0]["id"]), (&json!([]), &json!("old")));

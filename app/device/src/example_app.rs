@@ -113,17 +113,22 @@ fn a_note_is_typed_locked_and_still_there() {
 }
 // page: end
 
-// Connecting apps: Notes shows a draft of Mail's, and reads it again once told
-#[test]
-fn a_draft_of_mails_is_shown_and_read_again() {
+// a stand-in for the Mail app, for this crate's tests
+pub(crate) fn register_mail() {
     struct Mail;
     impl Service for Mail {
         fn forget(&self, _: &Device, _: u64) {}
     }
+    hooks::register("mail", &Mail);
+}
+
+// Connecting apps: Notes shows a draft of Mail's, and reads it again once told
+#[test]
+fn a_draft_of_mails_is_shown_and_read_again() {
     let dir = tempfile::tempdir().unwrap();
     let device = commonty_app_device::testing::alone(dir.path());
     register();
-    hooks::register("mail", &Mail);
+    register_mail();
     device.unlock(Some(commonty_app_device::testing::PIN)).unwrap();
     let shown = || notes(&device, &json!({ "do": "draft" })).unwrap();
     assert_eq!(shown()["text"], Value::Null);

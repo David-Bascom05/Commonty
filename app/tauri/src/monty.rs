@@ -316,7 +316,7 @@ mod t {
             assert!(!load_memory(&super::DeviceStore(&d)).unwrap().on);
         });
         d.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&d.storage_dir()).give(c, true))).unwrap();
-        d.with_client(|c| Ok(assert_eq!(c.heads_of(MEMORY_FILE).len(), 1))).unwrap();
+        assert_eq!(d.with_client(|c| Ok(c.heads_of(MEMORY_FILE).len())).unwrap(), 1);
         assert!(!load_memory(&super::DeviceStore(&d)).unwrap().on);
     }
 

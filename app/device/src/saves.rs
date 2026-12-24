@@ -1803,17 +1803,21 @@ mod tests {
     // come back until it is let: none of it waits
     #[test]
     fn no_call_waits_for_a_sync() {
+        crate::example_app::register_mail();
         let tmp = tempfile::tempdir().unwrap();
         let d = crate::testing::alone(tmp.path());
         d.unlock(Some(crate::testing::PIN)).unwrap();
         let mine = d.saves("mail");
-        let (hold, held) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
         std::thread::scope(|s| {
-            s.spawn(|| d.with_client_away(|_| {
-                held.wait();
-                hold.wait();
+            // channels: a failed check below ends the sync too
+            let (away, is_away) = channel();
+            let (back, is_back) = channel::<()>();
+            let d = &d;
+            s.spawn(move || d.with_client_away(|_| {
+                away.send(()).unwrap();
+                let _ = is_back.recv();
             }).unwrap());
-            held.wait();
+            is_away.recv().unwrap();
             let began = Instant::now();
             let on = mine.save(N, b"Dear", None).unwrap();
             let (on, told) = mine.later(N, b"Dear Ann".to_vec(), Some(on)).unwrap();
@@ -1825,7 +1829,7 @@ mod tests {
             mine.remove(N, on).unwrap();
             assert_eq!(mine.read(N).unwrap(), None);
             let took = began.elapsed();
-            hold.wait();
+            drop(back);
             assert!(took < crate::reads::WRITE_WAIT / 2, "{took:?}");
         });
         // the client is free again: a record goes straight into storage, unless
@@ -1834,7 +1838,7 @@ mod tests {
         mine.update_joined("mail/marks", join, &mut |_| Ok(Some(b"read spam".to_vec()))).unwrap();
         mine.update_joined("mail/labels", join, &mut |_| Ok(Some(b"shops".to_vec()))).unwrap();
         assert_eq!(mine.waiting().len(), 1);
-        d.with_client(|c| Ok(assert_eq!((c.get("mail/labels").unwrap(), c.get("mail/marks").is_err()), (b"shops".to_vec(), true)))).unwrap();
+        assert_eq!(d.with_client(|c| Ok((c.get("mail/labels").unwrap(), c.get("mail/marks").is_err()))).unwrap(), (b"shops".to_vec(), true));
         assert_eq!(mine.update_joined("mail/marks", join, &mut |_| Ok(None)).unwrap().unwrap(), b"read spam");
         // a delete in storage itself wins over what was saved before it and waits
         let on = mine.save(N, b"Dear", None).unwrap();
