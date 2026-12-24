@@ -77,3 +77,19 @@ fn home_s_apps_say_busy_while_a_call_does_not_give_the_client_back() {
     assert_ne!(now["homeOrder"], before["homeOrder"]);
     assert_eq!(now["apps"]["mail"]["on"], false);
 }
+
+// a sync is no such call: both are kept at once, and stay
+#[test]
+fn home_s_apps_wait_for_no_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = unlocked_device(tmp.path());
+    let read = || d.apps(&json!({"do": "read"})).unwrap();
+    crate::testing::with_a_sync_out(&d, || {
+        d.apps(&json!({"do": "order", "keys": ["photos", "mail"]})).unwrap();
+        d.apps(&json!({"do": "set", "app": "mail", "on": false})).unwrap();
+        assert_eq!(read()["apps"]["mail"]["on"], false);
+    });
+    let now = read();
+    assert_eq!(now["apps"]["mail"]["on"], false);
+    assert!(!now["homeOrder"].is_null());
+}
