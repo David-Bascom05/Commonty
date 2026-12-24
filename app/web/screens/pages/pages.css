@@ -30,6 +30,7 @@
 .pages-screen .crumbs { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 13px; color: var(--ink-4); margin-bottom: 8px; }
 .pages-screen .crumbs > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .pages-screen .crumb-more { display: none; }
+.pages-screen .crumb-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; gap: 2px 4px; }
 .pages-screen .plain-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-sm); background: none; font: 13px var(--sans); color: var(--ink-3); cursor: pointer; }
 .pages-screen .plain-btn:hover { background: var(--panel); color: var(--navy); }
 .pages-screen .pimport { margin-top: 18px; padding: 0 4px; display: flex; flex-direction: column; align-items: flex-start; }
@@ -66,7 +67,7 @@
   .pages-screen .crumbs.open .crumb-acts { display: flex; }
   .pages-screen .crumb-acts .plain-btn { height: 40px; justify-content: flex-start; }
 }
-.pages-screen .crumb-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; gap: 2px 4px; }
+@media (min-width: 721px) { .pages-screen .crumb-acts .narrow { display: none; } }
 .pages-screen .psearch { max-width: 760px; margin: 0 auto; padding: 40px 32px; display: flex; flex-direction: column; gap: 4px; }
 .pages-screen .psearch h1 { font-size: 24px; font-weight: 700; margin-bottom: 14px; }
 .pages-screen .phit { display: flex; gap: 12px; align-items: baseline; width: 100%; padding: 10px 12px; border: 0; border-radius: var(--r-sm); background: none; text-align: left; font: 15px var(--sans); color: var(--ink); cursor: pointer; }

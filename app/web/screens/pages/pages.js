@@ -13,6 +13,7 @@ import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
+import { steps } from "./steps.js";
 import { moved, turns } from "./take.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -79,8 +80,9 @@ export const sendNow = async () => {
 };
 window.addEventListener("commonty-locked", () => { edits.empty(); cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); });
 
+const step = steps();
 function send(edit, was) {
-  edits.push(shown, edit, mirrors.get(shown)?.drawn, was);
+  edits.push(shown, { ...edit, step: step.of(shown, edit, was) }, mirrors.get(shown)?.drawn, was);
   if (framed) return;
   framed = true;
   requestAnimationFrame(() => { framed = false; flush(); });
@@ -189,6 +191,44 @@ function drawTaken({ mirror, title, icon: field }, data) {
   closeSlash();
   redrawBlocks(mirror, place && on, place);
 }
+
+// Ctrl+Z, and Ctrl+Shift+Z or Ctrl+Y: the last step this device made in the open
+// page is taken back, or made again. The app does it, then the page is read
+function turnBack(kind) {
+  const v = view;
+  if (!v?.title.isConnected || composing) return;
+  closeSlash();
+  step.cut();
+  reads.next(async () => {
+    await flush();
+    // (what waits goes first; the line above the page says why it does)
+    if (!v.title.isConnected || edits.waits(v.mirror.id)) return;
+    const made = edits.made();
+    const r = await ask({ do: kind, page: v.mirror.id, each: true });
+    // (undone, but not on the disk yet: it goes there with the next edit)
+    if (r.wait || r.unwritten) fail(r.wait ?? r.unwritten);
+    if (!r.did) return;
+    const data = await readPage(v.mirror.id, v.mirror.drawn);
+    if (!v.title.isConnected) return;
+    // typed meanwhile: that goes first
+    if (composing || edits.made() !== made) { takeLater(); return; }
+    drawTaken(v, data);
+    const n = tree.find((x) => x.id === v.mirror.id);
+    if (n) { n.title = v.mirror.title; document.querySelector(".pt.on .label").textContent = v.mirror.title || "Untitled"; }
+    if (r.at) v.focusAt(r.at.block, r.at);
+    if (data.more) takeLater();
+  }).catch(fail);
+}
+// in the page, or with nothing chosen on it; a field of its own keeps its own undo
+const onPage = (e) => !e || e === document.body || (e.closest(".pages-screen .pbody") && !e.matches("input:not([type=checkbox]), textarea"));
+document.addEventListener("keydown", (e) => {
+  if (!view?.title.isConnected || !(e.ctrlKey || e.metaKey) || e.altKey || !onPage(document.activeElement)) return;
+  const key = e.key.toLowerCase();
+  const kind = key === "z" ? (e.shiftKey ? "redo" : "undo") : key === "y" && !e.shiftKey ? "redo" : null;
+  if (!kind) return;
+  e.preventDefault();
+  turnBack(kind);
+});
 
 // ---- databases: the table view ----
 
@@ -866,6 +906,9 @@ function onInput(b, text, mirror) {
   let value = plain(text);
   const s = b.type === "text" && shortcuts ? shortcut(value) : null;
   if (s) {
+    // as typed, first: one undo gives that back
+    sendText(b, value);
+    step.cut();
     b.type = s.type;
     value = s.rest;
     send({ do: "set_type", block: b.id, type: s.type });
@@ -1034,7 +1077,7 @@ function pageView(page, data, spaces) {
   mirrors.set(page, mirror);
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title",
     dataset: { placeholder: "Untitled" }, textContent: mirror.title,
-    oninput: () => { mirror.title = plain(title); send({ do: "set_title", page, title: mirror.title });
+    oninput: () => { const was = mirror.title; mirror.title = plain(title); send({ do: "set_title", page, title: mirror.title }, was);
       const n = tree.find((x) => x.id === page); if (n) { n.title = mirror.title; document.querySelector(".pt.on .label").textContent = mirror.title || "Untitled"; } },
     onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); body.querySelector(".txt")?.focus(); } } });
   const body = el("div", { className: "blocks", ariaLabel: "Page" });
@@ -1070,13 +1113,16 @@ function pageView(page, data, spaces) {
   const node = tree.find((n) => n.id === page);
   const where = spaces.find((s) => s.id === node?.section)?.title ?? { private: "Private", shared: "Shared with me" }[node?.section] ?? "";
   const field = iconPicker(page, data.icon ?? "");
-  view = { mirror, title, icon: field };
+  view = { mirror, title, icon: field, focusAt };
   return el("article", { className: "pbody" },
     el("div", { className: "crumbs" }, el("span", { text: where }),
       // on a phone the actions are this button's menu
       el("button", { type: "button", className: "plain-btn crumb-more", ariaLabel: "Page actions", ariaHasPopup: "menu", ariaExpanded: "false",
         onclick: (e) => { const c = e.currentTarget.closest(".crumbs"); const on = c.classList.toggle("open"); e.currentTarget.ariaExpanded = String(on); } }, icon("more", 16)),
       el("span", { className: "crumb-acts", onclick: (e) => { if (e.target.closest("button")) { const c = e.currentTarget.closest(".crumbs"); c.classList.remove("open"); c.querySelector(".crumb-more").ariaExpanded = "false"; } } },
+        // (a keyboard has Ctrl+Z)
+        el("button", { type: "button", className: "plain-btn narrow", onclick: () => turnBack("undo") }, "Undo"),
+        el("button", { type: "button", className: "plain-btn narrow", onclick: () => turnBack("redo") }, "Redo"),
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export"),
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page, "pdf") }, "PDF"),
         el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page, "html") }, "HTML"),
@@ -1109,6 +1155,12 @@ export const pages = {
       el("div", { className: "pcol" }, heldLine(), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
     view = redrawTable = null;
     composing = late = false;
+    // the browser's own undo, from its menu: it knows nothing of what came in or was drawn since
+    wrap.addEventListener("beforeinput", (e) => {
+      if (!/^history(Undo|Redo)$/.test(e.inputType) || !onPage(e.target)) return;
+      e.preventDefault();
+      turnBack(e.inputType === "historyUndo" ? "undo" : "redo");
+    });
     wrap.addEventListener("compositionstart", () => { composing = true; });
     // its last input event comes with it: after that
     wrap.addEventListener("compositionend", () => setTimeout(() => { composing = false; if (late) takeIn(); }));
