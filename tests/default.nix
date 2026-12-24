@@ -1237,6 +1237,9 @@ in
     script = "data-disks";
   };
   inherit enrolled;
+  # the same install as the test build's machines have it, for the tests that
+  # start from it there: a check, so one job of a run can make it for them
+  enrolled-test-build = enrolledTestBuild;
   # one command, from a booted stick to a proven box
   whole = vm "install" "whole" {
     helpers = [ ./lib/installed.py ];

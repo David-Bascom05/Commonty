@@ -72,6 +72,7 @@ FILES = {
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
     "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
     "tests/prebuilt.sh": (".github/actions/vm-test/action.yml", "bash tests/prebuilt.sh take"),
+    "tests/fixture.sh": (".github/workflows/vm.yml", "bash tests/fixture.sh give"),
     "tests/no-addresses.sh": ("tests/default.nix", "${./no-addresses.sh}"),
     "tests/firmware.sh": ("tests/default.nix", "${./firmware.sh}"),
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
