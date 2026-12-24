@@ -9,19 +9,21 @@ use commonty_app_core::spam;
 use commonty_mail::index::{Entry, Index};
 use commonty_mail::summary::Checks;
 use commonty_app_device::device::Device;
+use commonty_app_device::sitting::OfSitting;
 use commonty_storage::client::Client;
 use commonty_storage::keys::seal_to;
 use serde::{Deserialize, Serialize};
 use commonty_storage::merged::{self, Mergeable, Merged};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 /// how many of the list's older versions the repair looks through before it
 /// rebuilds what is left from the messages themselves
 const HISTORY: usize = 200;
 
-#[derive(Clone)]
-pub(crate) struct List(Index);
+#[derive(Clone, Default)]
+pub(crate) struct List(pub(crate) Index);
 
 impl Mergeable for List {
     fn decode(b: &[u8]) -> Option<List> {
@@ -91,13 +93,44 @@ fn save_last(c: &Client, file: &Path, last: &Last) {
 /// The list to show: every version merged, else (not readable here yet) the
 /// last one this device had. True when it is that older one
 pub(crate) fn shown(c: &Client, file: &Path) -> (Index, bool) {
-    show(c, file, read_index(c).map(|r| r.0))
+    let (list, behind) = show(c, file, read_index(c).map(|r| Arc::new(List(r.0))));
+    (Arc::unwrap_or_clone(list).0, behind)
+}
+
+/// The versions of the list this device's sealed copy was found to hold with
+/// nothing pending, so that it is not unsealed at each look
+#[derive(Default)]
+struct Settled {
+    at: Option<String>,
+    // counts what was held: a look begun before says nothing of it
+    held: u64,
+}
+
+impl OfSitting for Settled {
+    const APP: &'static str = "mail";
 }
 
 /// The same with what this device saved and storage does not have yet
-pub(crate) fn here(d: &Device, file: &Path) -> Result<(Index, bool), String> {
-    let read = crate::drafts::saves(d).record::<List>(INDEX).map(|l| l.map(|l| l.0).unwrap_or_default());
-    d.with_client(|c| Ok(show(c, file, read)))
+pub(crate) fn here(d: &Device, file: &Path) -> Result<(Arc<List>, bool), String> {
+    let read = crate::drafts::saves(d).record::<List>(INDEX).map(Option::unwrap_or_default);
+    let sitting = d.this_sitting().ok_or("locked")?;
+    let (settled, held) = sitting.memory(|s: &mut Settled| (s.at.clone(), s.held)).ok_or("locked")?;
+    d.with_client(|c| {
+        let at = heads(c);
+        let mut read = read;
+        if let Some(list) = read.as_mut().ok().filter(|_| settled.as_ref() == Some(&at)) {
+            drop_deleted(c, list);
+            return Ok((std::mem::take(list), false));
+        }
+        let (list, behind) = show(c, file, read);
+        let nothing_waits = !behind && load_last(c, file).pending.is_empty();
+        sitting.memory(|s: &mut Settled| if nothing_waits && s.held == held { s.at = Some(at) });
+        Ok((list, behind))
+    })
+}
+
+fn heads(c: &Client) -> String {
+    c.heads_of(INDEX).iter().map(|v| format!("{}.{} ", v.id.device, v.id.seq)).collect()
 }
 
 /// The list changed by the person: kept on this device when it returns
@@ -118,7 +151,7 @@ pub(crate) fn train(d: &Device, f: impl FnOnce(&mut spam::Filter)) -> Result<(),
     })
 }
 
-fn changed<T: Mergeable, R>(d: &Device, name: &str, f: impl FnOnce(Option<&T>) -> Result<(T, R), String>) -> Result<R, String> {
+fn changed<T: Mergeable + Send + Sync + 'static, R>(d: &Device, name: &str, f: impl FnOnce(Option<&T>) -> Result<(T, R), String>) -> Result<R, String> {
     let mut out = None;
     let saved = crate::drafts::saves(d).update(name, |now| {
         let (new, r) = f(now).inspect_err(|e| out = Some(Err(e.clone())))?;
@@ -136,28 +169,31 @@ fn changed<T: Mergeable, R>(d: &Device, name: &str, f: impl FnOnce(Option<&T>) -
     }
 }
 
-fn show(c: &Client, file: &Path, read: Result<Index, String>) -> (Index, bool) {
+fn show(c: &Client, file: &Path, read: Result<Arc<List>, String>) -> (Arc<List>, bool) {
     let mut last = load_last(c, file);
-    let (mut index, behind) = match read {
-        Ok(index) => {
-            let at = c.heads_of(INDEX).iter().map(|v| format!("{}.{} ", v.id.device, v.id.seq)).collect::<String>();
+    let (mut list, behind) = match read {
+        Ok(list) => {
+            let at = heads(c);
             if last.at != at {
-                (last.at, last.index) = (at, index.clone());
+                (last.at, last.index) = (at, list.0.clone());
                 save_last(c, file, &last);
             }
-            (index, false)
+            (list, false)
         }
-        Err(_) => (std::mem::take(&mut last.index), true),
+        Err(_) => (Arc::new(List(std::mem::take(&mut last.index))), true),
     };
-    for e in last.pending {
-        index.add(e);
+    if !last.pending.is_empty() {
+        let index = &mut Arc::make_mut(&mut list).0;
+        for e in last.pending {
+            index.add(e);
+        }
     }
-    without_deleted(c, &mut index);
-    (index, behind)
+    drop_deleted(c, &mut list);
+    (list, behind)
 }
 
 /// Kept on this device until the list can be written: `keep` adds them then
-pub(crate) fn hold(c: &Client, file: &Path, entries: impl IntoIterator<Item = Entry>) {
+fn hold(c: &Client, file: &Path, entries: impl IntoIterator<Item = Entry>) {
     let mut last = load_last(c, file);
     for e in entries {
         if last.pending.iter().all(|p| p.id != e.id) {
@@ -165,6 +201,14 @@ pub(crate) fn hold(c: &Client, file: &Path, entries: impl IntoIterator<Item = En
         }
     }
     save_last(c, file, &last);
+}
+
+/// `hold`, and the next look at the list finds them
+pub(crate) fn hold_here(d: &Device, c: &Client, file: &Path, entries: impl IntoIterator<Item = Entry>) {
+    hold(c, file, entries);
+    if let Some(s) = d.this_sitting() {
+        s.memory(|s: &mut Settled| *s = Settled { at: None, held: s.held + 1 });
+    }
 }
 
 /// The list to write on, with what was taken in while it could not be read
@@ -209,6 +253,14 @@ fn without_deleted(c: &Client, index: &mut Index) {
     let gone = c.deleted_under("mail/");
     if !gone.is_empty() {
         index.entries.retain(|e| !gone.contains(&message_file(e)));
+    }
+}
+
+// the same for the list in memory, copied only if it names a deleted message
+fn drop_deleted(c: &Client, list: &mut Arc<List>) {
+    let gone = c.deleted_under("mail/");
+    if !gone.is_empty() && list.0.entries.iter().any(|e| gone.contains(&message_file(e))) {
+        without_deleted(c, &mut Arc::make_mut(list).0);
     }
 }
 

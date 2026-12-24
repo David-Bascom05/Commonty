@@ -22,7 +22,7 @@ trait Kind: Any + Send + Sync {
     fn forget(&self, ended: u64);
 }
 
-impl<T: OfSitting> Kind for Held<T> {
+impl<T: Default + Send + 'static> Kind for Held<T> {
     fn forget(&self, ended: u64) {
         Held::forget(self, ended);
     }
@@ -56,7 +56,12 @@ impl Sitting {
 
     /// `f` with what the app holds of this sitting; None once it is over
     pub fn memory<T: OfSitting, R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
-        self.device.memory.with(|| self.stands(), f)
+        self.memory_of(T::APP, f)
+    }
+
+    // the same for what the device itself holds for `app`
+    pub(crate) fn memory_of<T: Default + Send + 'static, R>(&self, app: &'static str, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        self.device.memory.with(app, || self.stands(), f)
     }
 }
 
@@ -70,10 +75,10 @@ impl Memory {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn with<T: OfSitting, R>(&self, still: impl Fn() -> Option<u64>, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+    fn with<T: Default + Send + 'static, R>(&self, app: &'static str, still: impl Fn() -> Option<u64>, f: impl FnOnce(&mut T) -> R) -> Option<R> {
         // not even made for one whose sitting is over
         still()?;
-        let kind = self.kinds().entry((T::APP, TypeId::of::<T>())).or_insert_with(|| Arc::new(Held::<T>::default())).clone();
+        let kind = self.kinds().entry((app, TypeId::of::<T>())).or_insert_with(|| Arc::new(Held::<T>::default())).clone();
         let Ok(kind) = (kind as Arc<dyn Any + Send + Sync>).downcast::<Held<T>>() else { unreachable!("kept by its type") };
         kind.with(still, f)
     }
