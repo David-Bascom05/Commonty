@@ -104,15 +104,47 @@ fn a_server_that_says_nothing_is_told_in_time() {
 #[test]
 fn with_every_service_silent_each_way_in_is_told_within_one_limit() {
     let tmp = tempfile::tempdir().unwrap();
-    // takes connections and never writes
+    // takes connections and never writes; for each, when it was taken and
+    // when the client let go of it. That is the waiting a press does, seen
+    // from the server, whoever made the call and under whatever limit
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", silent.local_addr().unwrap());
+    let held: Arc<std::sync::Mutex<Vec<(Instant, Option<Instant>)>>> = Arc::default();
+    let log = held.clone();
     std::thread::spawn(move || {
-        let mut open = Vec::new();
-        while let Ok((c, _)) = silent.accept() {
-            open.push(c);
+        while let Ok((mut c, _)) = silent.accept() {
+            let at = {
+                let mut l = log.lock().unwrap();
+                l.push((Instant::now(), None));
+                l.len() - 1
+            };
+            let log = log.clone();
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = [0u8; 4096];
+                while matches!(c.read(&mut buf), Ok(n) if n > 0) {}
+                log.lock().unwrap()[at].1 = Some(Instant::now());
+            });
         }
     });
+    // the time a press [from, to] had at least one of its own connections
+    // open: those taken during it, each cut to the press
+    let waited = |from: Instant, to: Instant| {
+        let mut spans: Vec<(Instant, Instant)> = held.lock().unwrap().iter()
+            .filter(|(taken, _)| *taken >= from && *taken <= to)
+            .map(|(taken, gone)| (*taken, gone.unwrap_or(to).min(to)))
+            .collect();
+        spans.sort();
+        let (mut total, mut end) = (Duration::ZERO, from);
+        for (a, b) in spans {
+            let a = a.max(end);
+            if b > a {
+                total += b - a;
+                end = b;
+            }
+        }
+        total
+    };
     let config = crate::signin::Config {
         transport: Arc::new(Http::new(&url)),
         owner: Some([3; 32]),
@@ -149,12 +181,16 @@ fn with_every_service_silent_each_way_in_is_told_within_one_limit() {
         ("an invite", SignIn::Hold { invite: commonty_accounts::codes::invite_code(&[7; 16]), name: name() }),
     ];
     let mut wrong = Vec::new();
+    // what is bounded is the waiting for answers, not the device's own work
+    // (the PIN stretched into a key: budget.rs), whose length is the machine's
     for (way, ask) in ways {
         let began = Instant::now();
         let said = device.sign_in(&ask).err().unwrap_or_default();
-        let took = began.elapsed();
-        if said != NO_ANSWER || took > WAIT + Duration::from_secs(2) {
-            wrong.push(format!("{way}: {said:?} after {took:?}"));
+        let ended = Instant::now();
+        let waiting = waited(began, ended);
+        // every way asks a service: a press that reached none proves nothing here
+        if said != NO_ANSWER || waiting.is_zero() || waiting > WAIT + Duration::from_secs(2) {
+            wrong.push(format!("{way}: {said:?}, waiting {waiting:?} of {:?}", ended - began));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");

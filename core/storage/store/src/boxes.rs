@@ -224,7 +224,7 @@ impl DirStore {
             Err(e) => Err(e),
         })?;
         if same {
-            at("flush", crate::nofollow::open(&dest).and_then(|f| f.sync_all()))?;
+            at("flush", sync_file(&dest))?;
         } else {
             at("write", atomic_write(&self.root, name, bytes, self.faults.as_deref()))?;
         }
@@ -362,7 +362,7 @@ pub fn sync_file(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     return OpenOptions::new().write(true).open(path)?.sync_all();
     #[cfg(not(windows))]
-    return File::open(path)?.sync_all();
+    return crate::nofollow::open(path)?.sync_all();
 }
 
 /// A directory's entries flushed to the disk. Windows opens no directory as a
@@ -1736,6 +1736,18 @@ mod listed_names_tests {
         }
         assert!(store.list("pieces/").unwrap().is_empty());
         assert_eq!(blob_name(&Path::new("a").join("b").join("c")), "a/b/c");
+    }
+
+    // a value sent again is only flushed: Windows flushes through a handle
+    // open for writing alone
+    #[test]
+    fn a_value_put_again_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DirStore::create(dir.path()).unwrap();
+        for _ in 0..2 {
+            store.put("index/0000000000000001.mark", b"1").unwrap();
+        }
+        assert_eq!(store.get("index/0000000000000001.mark").unwrap(), b"1");
     }
 
     #[test]
