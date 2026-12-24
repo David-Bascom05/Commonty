@@ -24,6 +24,7 @@ impl std::ops::Deref for Ci<'_> {
 pub trait CiExt {
     fn ask_runner_owners(&self);
     fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String>;
+    fn stop_private_job(&self, job: &str) -> Result<(), String>;
     fn collect_private_jobs(&self) -> Result<serde_json::Value, String>;
     fn ci_tick(&self, scan: bool) -> Result<(), String>;
 }
@@ -34,6 +35,9 @@ impl CiExt for Device {
     }
     fn run_private_job(&self, repo: &str, branch: &str, workflow: &str, job_name: &str, box_key: &str) -> Result<String, String> {
         Ci(self).run_private_job(repo, branch, workflow, job_name, box_key)
+    }
+    fn stop_private_job(&self, job: &str) -> Result<(), String> {
+        Ci(self).stop_private_job(job)
     }
     fn collect_private_jobs(&self) -> Result<serde_json::Value, String> {
         Ci(self).collect_private_jobs()
@@ -149,6 +153,25 @@ impl Ci<'_> {
             workflow: workflow.into(), job_name: job_name.into(), sent, spec: None, takes: None,
         })?;
         Ok(job)
+    }
+
+    /// Stops a job sent by hand: its box ends it and nothing it made is
+    /// collected. A queued job stops with its run
+    pub fn stop_private_job(&self, job: &str) -> Result<(), String> {
+        let control = Control::from_fleet()?;
+        let _held = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut list = self.pending()?;
+        let at = list.iter().position(|p| p.kept.job == job).ok_or("no such job waiting")?;
+        if list[at].spec.is_some() {
+            return Err("a queued job stops with its run".into());
+        }
+        // a box taken out since runs nothing for this account
+        if let Some(a) = self.added()?.into_iter().find(|a| a.box_key == list[at].box_key) {
+            let body = serde_json::to_string(&(&a.box_key, job)).map_err(|e| e.to_string())?;
+            self.owner_call(&control, &a, "job-stop", body)?;
+        }
+        list.remove(at);
+        self.save_pending(&list)
     }
 
     fn remember(&self, pending: Pending) -> Result<(), String> {

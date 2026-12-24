@@ -476,7 +476,8 @@ impl Catalog {
                 }
                 Some(mine) => {
                     let newer = match (&mine.stripe, &b.stripe) {
-                        (Some(a), Some(o)) => o.rev > a.rev,
+                        // (two cut at once: every device settles on the same one)
+                        (Some(a), Some(o)) => (o.rev, o.k, o.m) > (a.rev, a.k, a.m),
                         (None, Some(_)) => true,
                         _ => false,
                     };

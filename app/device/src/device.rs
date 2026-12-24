@@ -88,6 +88,10 @@ pub struct Parts {
     inner: Mutex<Inner>,
     pub cfg: Config,
     pub users: Mutex<Option<Arc<Users>>>,
+    // the S3 address on this computer (buckets.rs): gone with the lock
+    pub(crate) s3: Mutex<Option<crate::buckets::Address>>,
+    // one change to what is published at a time (buckets.rs)
+    pub(crate) publishing: Mutex<()>,
     pub pending: Mutex<Pending>,
     // a recovery key being replaced: the current one and the new one, in
     // memory only, between showing the new key and the person saying it is saved
@@ -170,6 +174,9 @@ pub struct Parts {
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
     #[cfg(test)]
     pub(crate) before_told: Mutex<Option<Arc<std::sync::Barrier>>>,
+    // run by a send between its uploads and its last step, with no client held
+    #[cfg(test)]
+    pub(crate) before_tell: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     // a test whose service never forgets does not wait LOCK_WAIT for it
     #[cfg(test)]
     pub(crate) lock_wait: std::sync::OnceLock<std::time::Duration>,
@@ -355,6 +362,8 @@ impl Device {
             }),
             cfg,
             users: Mutex::new(None),
+            s3: Mutex::new(None),
+            publishing: Mutex::new(()),
             pending: Mutex::new(Pending::None),
             replacing: Mutex::new(None),
             offering: Mutex::new(None),
@@ -393,6 +402,8 @@ impl Device {
             before_client_lock: Mutex::new(None),
             #[cfg(test)]
             before_told: Mutex::new(None),
+            #[cfg(test)]
+            before_tell: Mutex::new(None),
             #[cfg(test)]
             lock_wait: Default::default(),
             #[cfg(any(test, feature = "testing"))]
@@ -1280,6 +1291,8 @@ impl Device {
     fn stop_sitting(&self, epoch: u64) {
         self.feed.stop();
         self.privnet.stop();
+        // the S3 address answers no one while locked (buckets.rs)
+        self.s3.lock().unwrap_or_else(|p| p.into_inner()).take();
         self.net.stop_transport(epoch);
     }
 
@@ -3213,6 +3226,32 @@ pub(crate) mod tests {
         assert_eq!(now.now().done, now.now().count);
     }
 
+    // A lock does not wait for a sync under way, so an unlock can come before
+    // that sync is over: it does not wait either, and what was saved while
+    // locked is taken in all the same
+    #[test]
+    fn what_was_saved_while_locked_is_taken_in_when_an_old_sync_still_runs() {
+        let tmp = tempfile::tempdir().unwrap();
+        old_device(tmp.path());
+        let d = Arc::new(device(tmp.path()));
+        d.unlock(Some("654321")).unwrap();
+        d.content_ok.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (sync, back) = away_until(&d);
+        d.lock(Why::Asked);
+        d.save_locked("shared/note.txt", b"while locked").unwrap();
+        let again = d.clone();
+        let unlock = std::thread::spawn(move || again.unlock(Some("654321")));
+        // until it waits for the client, or has ended without it
+        while d.queued.load(std::sync::atomic::Ordering::SeqCst) == 0 && !unlock.is_finished() {
+            std::thread::yield_now();
+        }
+        assert!(unlock.is_finished(), "the unlock waited for the old sync");
+        back.wait();
+        sync.join().unwrap();
+        unlock.join().unwrap().unwrap();
+        assert_eq!(d.get_file("shared/note.txt").unwrap(), b"while locked");
+    }
+
     // A sync under way may have read the boxes before what the signal tells of
     #[test]
     fn a_signal_during_a_sync_is_taken_once_it_is_over() {
@@ -3795,10 +3834,51 @@ pub(crate) mod tests {
         fs::rename(&away, &is).unwrap();
         let writes = d.with_client_mut(|c| Ok(c.writes())).unwrap();
         let why = d.send_round(&writes, &mut None).unwrap_err();
-        assert!(why.starts_with("saved here, waiting for a box (box: "), "no reason said: {why}");
+        assert!(why.starts_with("saved here, waiting for the first sync (box: "), "no reason said: {why}");
         assert_eq!(d.with_client_mut(|c| Ok(c.unsent())), Ok(true));
         assert!(!d.send_before_close(std::time::Duration::from_secs(1)));
         arrives_once_sending(&d, &mut b);
+    }
+
+    // the unlock's first sync comes in the middle of a send that began before
+    // it and so took nothing up: that send has sent nothing
+    #[test]
+    fn a_send_begun_before_an_unlocks_first_sync_is_not_sent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _b, _) = unsent(tmp.path());
+        let writes = d.with_client_mut(|c| Ok(c.writes())).unwrap();
+        let syncing = d.clone();
+        *d.before_tell.lock().unwrap() = Some(Box::new(move || {
+            syncing.after_unlock();
+        }));
+        assert_eq!(d.send_round(&writes, &mut None), Err("saved here, waiting for the first sync".into()));
+        assert_eq!(d.with_client_mut(|c| Ok(c.waiting_uploads() > 0)), Ok(true));
+        d.before_tell.lock().unwrap().take();
+        d.after_unlock();
+        assert_eq!(d.send_round(&writes, &mut None), Ok(true));
+        assert_eq!(d.with_client_mut(|c| Ok((c.waiting_uploads(), c.unsent()))), Ok((0, false)));
+    }
+
+    // the sender shows what holds it, until something is sent
+    #[test]
+    fn a_sender_held_before_the_first_sync_says_so_until_it_sends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _b, box_dir) = unsent(tmp.path());
+        let (is, away) = (box_dir.join("commonty-box"), box_dir.join("away"));
+        fs::rename(&is, &away).unwrap();
+        d.after_unlock();
+        let up = d.clone();
+        std::thread::spawn(move || up.upload_loop());
+        let held = d.send_now(std::time::Duration::from_secs(15)).unwrap_err();
+        assert!(held.starts_with("saved here, waiting for the first sync (box: "), "no reason said: {held}");
+        assert_eq!(d.status().uploads.error, Some(held));
+        fs::rename(&away, &is).unwrap();
+        let began = std::time::Instant::now();
+        while d.status().uploads.error.is_some() {
+            assert!(began.elapsed() < std::time::Duration::from_secs(15), "still held");
+            std::thread::yield_now();
+        }
+        assert_eq!(d.with_client_mut(|c| Ok(c.waiting_uploads())), Ok(0), "cleared before anything was sent");
     }
 
     // a large file and a folder, the app closed while they go up and opened

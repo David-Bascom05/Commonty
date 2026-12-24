@@ -546,6 +546,7 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -564,6 +565,7 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -1255,6 +1257,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-power",
  "commonty-provenance",
  "commonty-updates-core",
  "ed25519-dalek 2.2.0",
@@ -1272,6 +1275,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "commonty-accounts-core",
+ "commonty-accounts-limited",
  "commonty-accounts-worker",
  "crypto_box",
  "ed25519-dalek 2.2.0",
@@ -1333,6 +1337,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-accounts-limited"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts-core",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "hex",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "commonty-accounts-mail-test"
 version = "0.1.0"
 dependencies = [
@@ -1382,6 +1400,7 @@ dependencies = [
  "blake3",
  "commonty-accounts-core",
  "commonty-accounts-guests",
+ "commonty-accounts-limited",
  "commonty-accounts-order",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -1403,6 +1422,7 @@ dependencies = [
 name = "commonty-agent"
 version = "0.1.0"
 dependencies = [
+ "commonty-accounts-limited",
  "commonty-accounts-order",
  "libc",
  "serde",
@@ -1563,11 +1583,14 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-keys",
+ "commonty-accounts-limited",
  "commonty-accounts-worker",
  "commonty-agent",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-keystore",
+ "commonty-buckets",
+ "commonty-buckets-files",
  "commonty-control-worker",
  "commonty-feed",
  "commonty-held",
@@ -1838,8 +1861,10 @@ name = "commonty-app-updater"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "commonty-accounts",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-keystore",
  "minisign",
  "reqwest",
  "rustls",
@@ -1848,6 +1873,47 @@ dependencies = [
  "tauri-plugin-updater",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-buckets"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "commonty-accounts-limited",
+ "ed25519-dalek 2.2.0",
+ "futures-util",
+ "getrandom 0.2.17",
+ "hex",
+ "hmac 0.12.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "commonty-buckets-files"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-limited",
+ "commonty-accounts-worker",
+ "commonty-buckets",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -1987,6 +2053,7 @@ dependencies = [
  "commonty-control-core",
  "commonty-control-jobs",
  "commonty-control-worker",
+ "commonty-power",
  "commonty-provenance",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -2612,6 +2679,10 @@ dependencies = [
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "commonty-power"
+version = "0.1.0"
 
 [[package]]
 name = "commonty-projects-monty"
@@ -11844,6 +11915,7 @@ dependencies = [
  "tokio",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]

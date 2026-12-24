@@ -2,7 +2,7 @@
 # started as a person starts it (the sign-in screen, from the real device),
 # then walked through signing in and the phone's screens with the made-up
 # account (app/tauri/src/walk.rs), every step waiting on what it should show.
-#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh>
+#   walk.sh <apk> <sdk> <distributor apk> <workers> <push.mjs> <feed-note.mjs> <signin.sh> <after.sh> <commonty-users-local>
 #   (tests/default.nix, android-vm)
 set -euo pipefail
 apk=$1
@@ -138,6 +138,12 @@ mem "at the sign-in screen"
 # each way in, tapped in the real window against the real device (signin.sh)
 # shellcheck disable=SC1090
 . "$7"
+# then signed up for real, and what comes after (after.sh)
+userslocal=$9 # after.sh runs it
+# shellcheck disable=SC2034
+export userslocal
+# shellcheck disable=SC1090
+. "$8"
 $adb shell am force-stop $pkg
 
 # The walk: asked for by a file only adb can put in a debuggable build's folder

@@ -1710,3 +1710,22 @@ fn sig_of(v: &Value) -> Result<[u8; 64], String> {
     hex::decode_to_slice(v.as_str().unwrap_or(""), &mut sig).map_err(|_| "the users service answered without a signature")?;
     Ok(sig)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_kept_beside_the_log_is_read_only_whole() {
+        let side = Side { forked: Some("two histories".into()), ..Side::default() };
+        let kept = String::from_utf8(side.bytes()).unwrap();
+        assert_eq!(Side::read(kept.as_bytes()), Some(side));
+        // still JSON, saying something else than was summed
+        assert_eq!(Side::read(kept.replace("two histories", "two historieZ").as_bytes()), None);
+    }
+
+    #[test]
+    fn a_signed_rotation_is_good_for_a_day() {
+        assert_eq!(ROTATION_GOOD_FOR, 86_400);
+    }
+}
