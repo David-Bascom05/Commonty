@@ -52,7 +52,26 @@ pub fn unasked(why: String) -> io::Error {
 }
 
 pub fn not_asked(e: &io::Error) -> bool {
-    e.get_ref().is_some_and(|i| i.is::<NotAsked>())
+    e.get_ref().is_some_and(|i| i.is::<NotAsked>()) || gave_way(e)
+}
+
+/// Not asked because this device had a change to make first: it is asked at
+/// the next sync
+#[derive(Debug)]
+struct GaveWay;
+impl std::fmt::Display for GaveWay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a change on this device went first")
+    }
+}
+impl std::error::Error for GaveWay {}
+
+pub fn giving_way() -> io::Error {
+    io::Error::new(io::ErrorKind::WouldBlock, GaveWay)
+}
+
+pub fn gave_way(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|i| i.is::<GaveWay>())
 }
 
 /// The answers of a store that keeps no retention: every question about

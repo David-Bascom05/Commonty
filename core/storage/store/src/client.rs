@@ -166,6 +166,9 @@ pub struct SyncReport {
     // the account was taken back with the recovery key: records were signed
     // again (nothing is re-encrypted)
     pub resynced: bool,
+    // every box this client is attached to gave its list, and every other
+    // device's catalog listed there was read or already known
+    pub whole: bool,
 }
 
 /// What a sync took in, still to save and tell (`sync_finish`): the lists
@@ -1523,6 +1526,7 @@ impl Client {
         let before = self.account.clone();
         let mut reached = false;
         let mut all_answered = true;
+        let mut gave_way = false;
         for s in self.stores.values() {
             match s.get(ACCOUNT) {
                 Ok(b) => {
@@ -1538,7 +1542,8 @@ impl Client {
                         }
                     }
                 }
-                Err(_) => {
+                Err(e) => {
+                    gave_way |= crate::boxes::gave_way(&e);
                     let up = s.free().is_ok();
                     reached |= up;
                     all_answered &= up;
@@ -1564,7 +1569,8 @@ impl Client {
         }
         if let Some(root) = self.root.clone() {
             if self.account.links.is_empty() {
-                if !reached {
+                // one not asked may hold it
+                if !reached || gave_way {
                     return Ok(());
                 }
                 // no account on any box: an owner from before generations
@@ -5768,6 +5774,7 @@ impl Client {
         // (`index/<device>.<change key>`): one list a place. A place that no
         // longer lists this device's catalog is told again
         let mut listed: HashMap<u64, Vec<String>> = HashMap::new();
+        let mut whole = !self.stores.is_empty();
         for (place, s) in &self.stores {
             match s.list("index/") {
                 Ok(names) => {
@@ -5776,7 +5783,10 @@ impl Client {
                     }
                     listed.insert(*place, names);
                 }
-                Err(e) => drop(self.refused.insert(*place, e.to_string())),
+                Err(e) => {
+                    whole = false;
+                    self.refused.insert(*place, e.to_string());
+                }
             }
         }
         steps.done("boxes listed");
@@ -5827,7 +5837,10 @@ impl Client {
                 if mark.is_some() && known.map(String::as_str) == mark {
                     continue;
                 }
-                let Ok(sealed) = s.get(name) else { continue };
+                let Ok(sealed) = s.get(name) else {
+                    whole = false;
+                    continue;
+                };
                 let Some(c) = self.open_catalog(name, &sealed) else { continue };
                 // moving a chunk or marking a bundle is a save of the catalog
                 // that numbers no version
@@ -5896,6 +5909,7 @@ impl Client {
         self.find_coming();
         self.attach_known_boxes();
         report.devices = theirs.len();
+        report.whole = whole;
         let me = self.cat.device;
         let name = self.cat.device_name.clone();
         self.cat.devices.insert(me, name);
