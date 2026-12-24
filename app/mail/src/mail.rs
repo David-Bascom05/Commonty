@@ -486,8 +486,10 @@ impl MailExt for Device {
                     e.read = true;
                     let entry = view(e);
                     if let Some(read) = read.filter(|_| first) {
-                        lists::write_index(c, &read, &index)?;
-                        c.save().map_err(|e| e.to_string())?;
+                        // a full disk keeps the mark back, never the message
+                        if let Err(e) = lists::write_index(c, &read, &index).and_then(|()| c.save().map_err(|e| e.to_string())) {
+                            eprintln!("mail: not marked read yet: {e}");
+                        }
                     }
                     let shown = message::show(&raw);
                     Ok(MailMessage {
@@ -819,7 +821,7 @@ impl MailExt for Device {
     #[cfg(not(target_os = "android"))]
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String> {
         let (_, bytes) = self.attachment(id, index)?;
-        std::fs::write(to, bytes).map_err(|e| format!("{}: {e}", to.display()))
+        commonty_app_core::files::replace_file(to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| format!("{}: {e}", to.display())))
     }
 
     /// One attachment's name and bytes, for a save dialog that takes them
