@@ -68,8 +68,14 @@ pub enum Request {
     },
     #[serde(rename = "ai.session.send")]
     SessionSend { session: String, message: String },
+    /// `from`: the client's own place in the session's events (many clients read one session); none:
+    /// where the last read of this program left off
     #[serde(rename = "ai.session.events")]
-    SessionEvents { session: String },
+    SessionEvents {
+        session: String,
+        #[serde(default)]
+        from: Option<usize>,
+    },
     #[serde(rename = "ai.session.stop")]
     SessionStop { session: String },
     #[serde(rename = "ai.provenance")]
@@ -140,7 +146,7 @@ pub fn parse(bytes: &[u8]) -> Result<Request, Refused> {
                 return Err(Refused::Bounds("message"));
             }
         }
-        Request::SessionEvents { session } | Request::SessionStop { session } => {
+        Request::SessionEvents { session, .. } | Request::SessionStop { session } => {
             if !id_ok(session) {
                 return Err(Refused::Bounds("session"));
             }
@@ -174,6 +180,10 @@ mod tests {
         assert!(matches!(p(r#"{"do":"ai.chat","messages":[{"role":"user","parts":[{"type":"text","text":"hi"}]}],"stream":true}"#), Ok(Request::Chat { .. })));
         assert!(matches!(p(r#"{"do":"ai.session.start","where":"local","folder":"/home/x/p","mode":"ask"}"#), Ok(Request::SessionStart { .. })));
         assert_eq!(p(r#"{"do":"ai.models","extra":1}"#).err(), Some(Refused::NotAnAiRequest));
+        // a client's own place in a session's events: taken, and none when it has none
+        assert!(matches!(p(r#"{"do":"ai.session.events","session":"s1","from":7}"#), Ok(Request::SessionEvents { from: Some(7), .. })));
+        assert!(matches!(p(r#"{"do":"ai.session.events","session":"s1"}"#), Ok(Request::SessionEvents { from: None, .. })));
+        assert!(p(r#"{"do":"ai.session.events","session":"s1","from":-1}"#).is_err());
         assert_eq!(p(r#"{"do":"git.list"}"#).err(), Some(Refused::NotAnAiRequest));
         assert_eq!(p("nope").err(), Some(Refused::NotJson));
     }

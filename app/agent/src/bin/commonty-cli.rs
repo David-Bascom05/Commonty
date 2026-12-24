@@ -51,7 +51,9 @@ commonty photos album-remove <album> <id>...
 commonty photos trash <id>...   (asked in the app first)
 commonty ai models   (the provider keys this device can use, as <key id>:<model> routes)
 commonty ai chat <key id>:<model> <message>...   (the answer as it comes; the message from standard input when none is given)
-commonty ai code <folder> <key id>:<model> [--mode ask|accept-edits|plan|auto]   (an agent session in that folder: what you type is sent, what it does is printed; its asks are answered in the Commonty app; ask is the default)
+commonty ai code <folder> <key id>:<model> [--mode ask|accept-edits|plan|auto] [--keep]   (an agent session in that folder: what you type is sent, what it does is printed; its asks are answered in the Commonty app; ask is the default; ctrl-d ends it, or with --keep leaves it running)
+commonty ai attach <session>   (a session left running: its events from the start, and what you type is sent)
+commonty ai stop <session>
 commonty computer list
 commonty computer ssh <name> [<command>...]   (your system's ssh, with this device's key in the app)
   dates are YYYY-MM-DD";
@@ -904,13 +906,15 @@ fn session_mode(name: &str) -> Result<&'static str, String> {
 }
 
 /// The folder, the route and the mode of `commonty ai code`'s arguments
-fn session_args(args: &[String]) -> Result<(&String, &String, &'static str), String> {
-    const USAGE: &str = "commonty ai code <folder> <key id>:<model> [--mode ask|accept-edits|plan|auto]";
-    let (mut mode, mut rest) = ("ask", Vec::new());
+fn session_args(args: &[String]) -> Result<(&String, &String, &'static str, bool), String> {
+    const USAGE: &str = "commonty ai code <folder> <key id>:<model> [--mode ask|accept-edits|plan|auto] [--keep]";
+    let (mut mode, mut keep, mut rest) = ("ask", false, Vec::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a == "--mode" {
             mode = session_mode(it.next().ok_or(USAGE)?)?;
+        } else if a == "--keep" {
+            keep = true;
         } else if a.starts_with("--") {
             return Err(USAGE.into());
         } else {
@@ -918,13 +922,13 @@ fn session_args(args: &[String]) -> Result<(&String, &String, &'static str), Str
         }
     }
     match rest.as_slice() {
-        [f, r] => Ok((f, r, mode)),
+        [f, r] => Ok((f, r, mode, keep)),
         _ => Err(USAGE.into()),
     }
 }
 
 fn ai_session(args: &[String]) -> Result<(), String> {
-    let (folder, route, mode) = session_args(args)?;
+    let (folder, route, mode, keep) = session_args(args)?;
     let folder = std::fs::canonicalize(folder).map_err(|e| format!("that folder is not there: {e}"))?;
     let mut c = Client::connect(Service::Ai)?;
     let v = c.call(&Request::AiSessionStart { where_: "local".into(), folder: Some(folder.display().to_string()), repo: None, route: Some(route.clone()), mode: mode.into() })?;
@@ -933,29 +937,44 @@ fn ai_session(args: &[String]) -> Result<(), String> {
     if let Some(n) = v["note"].as_str() {
         eprintln!("commonty: {}", safe(n));
     }
-    eprintln!("commonty: a session in {} (end with ctrl-d)", folder.display());
+    eprintln!("commonty: a session in {} (ctrl-d {})", folder.display(), if keep { "leaves it running" } else { "ends it" });
+    converse(&mut c, &session, false, keep)
+}
+
+/// What is typed is sent to the session, and what it does is printed, from this client's own place in
+/// its events, so several clients read one session (`replay`: show what it did first). At the end the session is stopped, unless
+/// it is to be kept for another client (never when something went wrong with it)
+fn converse(c: &mut Client, session: &str, replay: bool, keep: bool) -> Result<(), String> {
+    let mut at = 0;
     let mut line = String::new();
+    // a client that comes to a session at work first shows what it did
+    let mut first = replay;
     let result = loop {
-        line.clear();
-        eprint!("> ");
-        match std::io::stdin().read_line(&mut line) {
-            Ok(0) => break Ok(()),
-            Ok(_) => {}
-            Err(e) => break Err(e.to_string()),
-        }
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Err(e) = c.call(&Request::AiSessionSend { session: session.clone(), message: line.trim().to_string() }) {
-            break Err(e);
+        if !std::mem::take(&mut first) {
+            line.clear();
+            eprint!("> ");
+            match std::io::stdin().read_line(&mut line) {
+                Ok(0) => break Ok(()),
+                Ok(_) => {}
+                Err(e) => break Err(e.to_string()),
+            }
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Err(e) = c.call(&Request::AiSessionSend { session: session.to_string(), message: line.trim().to_string() }) {
+                break Err(e);
+            }
         }
         // events come in as the session works; an ask is answered in the app, and the turn goes on after it
         loop {
-            let got = match c.call(&Request::AiSessionEvents { session: session.clone() }) {
+            let got = match c.call(&Request::AiSessionEvents { session: session.to_string(), from: Some(at) }) {
                 Ok(v) => v,
-                // the session is ended whatever went wrong
+                // a session this client began is ended whatever went wrong; one it only joined is left to
+                // the others
                 Err(e) => {
-                    let _ = c.call(&Request::AiSessionStop { session });
+                    if !keep {
+                        let _ = c.call(&Request::AiSessionStop { session: session.to_string() });
+                    }
                     return Err(e);
                 }
             };
@@ -967,12 +986,17 @@ fn ai_session(args: &[String]) -> Result<(), String> {
                 }
                 over |= end;
             }
+            at = got["next"].as_u64().map_or(at, |n| n as usize);
             if over {
                 break;
             }
         }
     };
-    let _ = c.call(&Request::AiSessionStop { session });
+    if keep && result.is_ok() {
+        eprintln!("commonty: session {session} is left running: commonty ai attach {session}; commonty ai stop {session}");
+    } else {
+        let _ = c.call(&Request::AiSessionStop { session: session.to_string() });
+    }
     result
 }
 
@@ -989,6 +1013,20 @@ fn ai(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("code") => ai_session(&args[1..]),
+        // a session left running: this client reads it from its start and takes part; ending is by ctrl-d
+        // (which leaves it again) and `stop`
+        Some("attach") => {
+            let session = args.get(1).filter(|_| args.len() == 2).ok_or("commonty ai attach <session>")?;
+            let mut c = Client::connect(Service::Ai)?;
+            // events from the start; a session that is not there answers with an error
+            c.call(&Request::AiSessionEvents { session: session.clone(), from: Some(0) })?;
+            converse(&mut c, session, true, true)
+        }
+        Some("stop") => {
+            let session = args.get(1).filter(|_| args.len() == 2).ok_or("commonty ai stop <session>")?;
+            Client::connect(Service::Ai)?.call(&Request::AiSessionStop { session: session.clone() })?;
+            Ok(())
+        }
         Some("chat") => {
             let route = args.get(1).ok_or("commonty ai chat <key id>:<model> <message>...")?;
             let mut message = args[2..].join(" ");
@@ -1334,7 +1372,8 @@ mod tests {
     #[test]
     fn an_agent_session_names_its_mode_and_never_full_access() {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let ok = |v: &[&str]| session_args(&a(v)).map(|(f, r, m)| (f.clone(), r.clone(), m));
+        let ok = |v: &[&str]| session_args(&a(v)).map(|(f, r, m, _)| (f.clone(), r.clone(), m));
+        assert!(session_args(&a(&["p", "k:m", "--keep"])).unwrap().3 && !session_args(&a(&["p", "k:m"])).unwrap().3);
         assert_eq!(ok(&["p", "k:m"]), Ok(("p".into(), "k:m".into(), "ask")));
         assert_eq!(ok(&["p", "k:m", "--mode", "accept-edits"]).unwrap().2, "acceptEdits");
         assert_eq!(ok(&["--mode", "plan", "p", "k:m"]).unwrap().2, "plan");

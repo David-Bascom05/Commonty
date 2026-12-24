@@ -472,11 +472,15 @@ impl AiDevice for Device {
                         ai.sessions.send(session, message).map_err(|e| format!("{e:?}"))?;
                         Ok(json!({ "ok": true }))
                     }
-                    Sdk::SessionEvents { session } => {
-                        let from = ai.cursors.lock().unwrap_or_else(|e| e.into_inner()).get(session).copied().unwrap_or(0);
+                    Sdk::SessionEvents { session, from } => {
+                        // a client that says where it is reads from there and leaves the shared place alone
+                        let own = from.is_some();
+                        let from = from.unwrap_or_else(|| ai.cursors.lock().unwrap_or_else(|e| e.into_inner()).get(session).copied().unwrap_or(0));
                         let events = ai.sessions.events(session, from, 1000).map_err(|e| format!("{e:?}"))?;
-                        ai.cursors.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone(), from + events.len());
-                        Ok(json!({ "events": events }))
+                        if !own {
+                            ai.cursors.lock().unwrap_or_else(|e| e.into_inner()).insert(session.clone(), from + events.len());
+                        }
+                        Ok(json!({ "events": events, "next": from + events.len() }))
                     }
                     Sdk::SessionStop { session } => {
                         ai.sessions.stop(session).map_err(|e| format!("{e:?}"))?;
@@ -721,6 +725,7 @@ mod tests {
             serde_json::json!({ "do": "ai.session.start", "where": "local", "folder": "/x", "mode": "ask" }),
             serde_json::json!({ "do": "ai.session.send", "session": "s1", "message": "go" }),
             serde_json::json!({ "do": "ai.session.events", "session": "s1" }),
+            serde_json::json!({ "do": "ai.session.events", "session": "s1", "from": 4 }),
             serde_json::json!({ "do": "ai.session.stop", "session": "s1" }),
             serde_json::json!({ "do": "ai.provenance", "answer": "a1" }),
         ];

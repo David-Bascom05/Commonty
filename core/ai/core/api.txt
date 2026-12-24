@@ -535,7 +535,7 @@ crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: ContextSearch { qu
 crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Embed { texts: Vec<String> }
 crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Models { task: Option<String>}
 crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: Provenance { answer: String }
-crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionEvents { session: String }
+crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionEvents { session: String, from: Option<usize>}
 crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionSend { session: String, message: String }
 crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionStart { where_: Where, folder: Option<String>, repo: Option<String>, route: Option<String>, mode: Mode}
 crate::sdk: #[derive(Debug, Deserialize)] pub enum Request :: SessionStop { session: String }

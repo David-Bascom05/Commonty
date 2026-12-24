@@ -440,7 +440,12 @@ pub enum Request {
     #[serde(rename = "ai.session.send")]
     AiSessionSend { session: String, message: String },
     #[serde(rename = "ai.session.events")]
-    AiSessionEvents { session: String },
+    AiSessionEvents {
+        session: String,
+        /// the client's own place in the events, so several clients read one session
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<usize>,
+    },
     #[serde(rename = "ai.session.stop")]
     AiSessionStop { session: String },
     #[serde(rename = "ai.provenance")]
@@ -1180,7 +1185,7 @@ impl Request {
             // the AI app checks the rest (its own set of bounds); here only what keeps the
             // request small and its names plain, so nothing odd reaches it
             AiModels { .. } | AiChat { .. } | AiEmbed { .. } | AiContextSearch { .. } | AiSessionStart { .. } => Ok(()),
-            AiSessionSend { session, .. } | AiSessionEvents { session } | AiSessionStop { session } | AiProvenance { answer: session } => {
+            AiSessionSend { session, .. } | AiSessionEvents { session, .. } | AiSessionStop { session } | AiProvenance { answer: session } => {
                 let ok = !session.is_empty() && session.len() <= 64 && session.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
                 if !ok {
                     return Err("an id: letters, digits, - and _, at most 64".into());
