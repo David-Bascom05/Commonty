@@ -1223,6 +1223,14 @@ fn desktop() -> Vec<Step> {
         // every open was cold, 11-49 ms by what the device had fitted (58
         // once on CI, 2026-12-20)
         s("PhotoOpen", "(async () => { window.__gridReady = false; for (let i = 0; i < 2000; i++) { const p = window.__photos; if (p.aheadAt > p.scrolledAt && p.aheadAt > p.resizedAt && p.readying() === 0) { window.__gridReady = true; break; } await new Promise((done) => setTimeout(done, 10)); } const sc = document.querySelector('.ph-scroll').getBoundingClientRect(); const mx = (sc.left + sc.right) / 2, my = (sc.top + sc.bottom) / 2; const seen = [...document.querySelectorAll('.ph-tile')].filter((t) => { const r = t.getBoundingClientRect(); return r.top >= sc.top && r.bottom <= sc.bottom; }); const far = (t) => { const r = t.getBoundingClientRect(); return Math.hypot((r.left + r.right) / 2 - mx, (r.top + r.bottom) / 2 - my); }; seen.sort((a, b) => far(b) - far(a))[0].click(); })()", "=(window.__note = `open ${Math.round(window.__photoShown)} ms (${JSON.stringify(window.__photoPhases ?? {})})${window.__gridReady ? '' : ', the grid never got ready'}`) && window.__gridReady && window.__photoPhases?.had === 'decoded' && window.__photoShown >= 0 && window.__photoShown < 50 && document.querySelector('.ph-stage img') && document.querySelector('.ph-info .ph-fact')"),
+        // the arrows come as the pointer moves; the way back is shut at the
+        // library's first photo and open once another is shown
+        s("PhotoArrows", "document.querySelector('.ph-stage').dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', bubbles: true })); window.__arrows = [...document.querySelectorAll('.ph-left.awake .ph-step')].length; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))", "=window.__arrows === 2 && [...document.querySelectorAll('.ph-step')].every((b) => !b.hidden)"),
+        // zoomed where it was double-clicked: the original's own pixels, one
+        // for one, in pieces, none larger than one; 0 fits it again
+        s("PhotoZoom", "(async () => { window.__zoomed = ''; const b = document.querySelector('.ph-stage').getBoundingClientRect(); document.querySelector('.ph-stage').dispatchEvent(new MouseEvent('dblclick', { clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, bubbles: true })); const pieces = () => [...document.querySelectorAll('.ph-deep img')]; for (let i = 0; i < 500 && !(document.querySelector('.ph-much')?.textContent === '100 %' && pieces().length > 1 && pieces().every((p) => p.naturalWidth > 0)); i++) await new Promise((done) => setTimeout(done, 10)); window.__zoomed = `${document.querySelector('.ph-much')?.textContent}, ${pieces().length > 1 && pieces().every((p) => p.naturalWidth > 0 && p.naturalWidth <= 513) ? 'pieces' : 'no pieces'}`; document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); })()", "=(window.__note = window.__zoomed) === '100 %, pieces' && (() => { const p = document.querySelector('.ph-pic').getBoundingClientRect(), t = document.querySelector('.ph-stage').getBoundingClientRect(); return p.width <= t.width + 1 && p.height <= t.height + 1; })()"),
+        // the details are under the photo, which fills the window
+        s("PhotoDetails", "document.dispatchEvent(new KeyboardEvent('keydown', { key: '0', bubbles: true })); window.__fit = !document.querySelector('.ph-stage.zoomed') && document.querySelector('.ph-stage').clientWidth === innerWidth; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', bubbles: true }))", "=(() => { const f = document.querySelector('.ph-info .ph-fact')?.getBoundingClientRect(); return window.__fit && document.querySelector('.ph-viewer').scrollTop > 8 && f && f.top < innerHeight; })()"),
         // a video from the grid: playing from this device's opening seconds
         // at full quality, then a seek past them, to what the network brings
         s("VideoOpen", "__w.click('.ph-act[aria-label=Back]'); setTimeout(() => { const t = [...document.querySelectorAll('.ph-tile')].find((x) => x.querySelector('.ph-dur')); t.scrollIntoView({ block: 'center' }); setTimeout(() => t.click(), 400); }, 600)", "=(window.__note = `video starts ${Math.round(window.__videoStarted)} ms (${JSON.stringify(window.__videoPhases ?? {})}), ${document.querySelector('.ph-stage video')?.videoWidth}x${document.querySelector('.ph-stage video')?.videoHeight}, turned ${document.querySelector('.ph-stage video')?.dataset.turned ?? 'by the window'} ${document.querySelector('.ph-cannot')?.dataset.why ?? ''}`) && window.__videoStarted >= 0 && window.__videoStarted < 300 && ((v) => v.videoHeight > v.videoWidth || ['90', '270'].includes(v.dataset.turned))(document.querySelector('.ph-stage video'))"),
@@ -2245,6 +2253,7 @@ fn photos(action: &Value) -> Result<Value, String> {
             walk_fitted().ahead(&ids, action["fit"].as_str().and_then(commonty_app_photos::photos::fit_size));
             Ok(json!({ "ok": true }))
         }
+        "deep" => walk_deep().map(|d| { let (width, height) = d.size(); json!({ "width": width, "height": height }) }),
         // the editor's save, kept for the export below
         "edit" => {
             *LAST_EDIT.lock().unwrap_or_else(|e| e.into_inner()) = Some(action["recipe"].clone());
@@ -2552,6 +2561,12 @@ fn walk_pictures() {
     walk_screen(commonty_photos_core::pack::Size::Half);
 }
 
+// the original the walk zooms into, the size walk_month says
+fn walk_deep() -> Result<&'static commonty_photos_render::Deep, String> {
+    static D: std::sync::OnceLock<Result<commonty_photos_render::Deep, String>> = std::sync::OnceLock::new();
+    D.get_or_init(|| commonty_photos_render::Deep::open(&commonty_photos_render::sample(4000, 3000, 90))).as_ref().map_err(Clone::clone)
+}
+
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if !parts.next().is_some_and(|t| t.starts_with("walk")) { return Err("no such picture".into()); }
@@ -2586,6 +2601,11 @@ pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
             Ok((pics[n % pics.len()].clone(), "image/jpeg", true))
         }
         "s" => Ok((walk_screen(commonty_photos_core::pack::Size::Screen).clone(), "image/jpeg", true)),
+        "d" => {
+            let mut at = rest.split(['/', '-']).filter_map(|n| n.parse().ok());
+            let (Some(level), Some(c), Some(r)) = (at.next(), at.next(), at.next()) else { return Err("no such picture".into()) };
+            Ok((walk_deep()?.piece(level as usize, c, r)?, "image/jpeg", false))
+        }
         // the map's built-in world, as the app serves it
         "w" => Ok((commonty_app_photos::map::world_tile(rest)?, "application/x-protobuf", true)),
         // a shared album's tile or screen picture

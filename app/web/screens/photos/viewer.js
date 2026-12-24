@@ -6,7 +6,9 @@
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
 import { play as playVideo, takeHeld as takeVideo } from "./video.js";
-import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, oneForOne, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { viewer } from "../../shared/photo/viewer.js";
+import { iconButton as act } from "../../shared/photo/parts.js";
+import { photos, ready, videoUrl, viewUrl, views, picture, ahead, fitAhead, deepUrl, month, forgetMonths, nowIn, leftHidden } from "./photos.js";
 
 // A stored video played in `stage` (the viewer's, or a shared album's):
 // the player readied from the grid when there is one, else made now; one
@@ -52,8 +54,8 @@ export function playIn(stage, url, id, opened, download) {
     // the window's own controls would turn with the picture: these stay upright
     v.controls = false;
     const clock = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
-    const toggle = el("button", { type: "button", className: "ph-act", ariaLabel: "Pause", onclick: () => (v.paused ? v.play() : v.pause()) }, icon("pause", 20));
-    const shows = (what) => { toggle.ariaLabel = what === "play" ? "Play" : "Pause"; toggle.replaceChildren(icon(what, 20)); };
+    const toggle = act("Pause", "pause", () => (v.paused ? v.play() : v.pause()));
+    const shows = (what) => { toggle.ariaLabel = toggle.title = what === "play" ? "Play" : "Pause"; toggle.replaceChildren(icon(what, 20)); };
     const bar = el("input", { type: "range", className: "ph-seek", min: 0, max: 1000, value: 0, ariaLabel: "Position",
       oninput: () => { if (v.duration) v.currentTime = (bar.value / 1000) * v.duration; } });
     const time = el("span", { className: "ph-time", text: "0:00" });
@@ -66,7 +68,7 @@ export function playIn(stage, url, id, opened, download) {
 }
 
 // One photo: its screen picture, already decoded when it was opened from
-// the grid; the details beside it; neighbours decoded ahead.
+// the grid, in the shared viewer; neighbours decoded ahead.
 export const photo = {
   frame: "app",
   service: "Photos",
@@ -82,77 +84,85 @@ export const photo = {
     const phase = (k) => { if (!(k in phases)) phases[k] = Math.round(performance.now() - opened); };
     const shownNow = () => { if (window.__photoShown < 0) { phase("in"); requestAnimationFrame(() => { phase("paint"); setTimeout(() => { if (window.__photoShown < 0) window.__photoShown = performance.now() - opened; }); }); } };
     const view = p.view ?? "timeline";
-    const stage = el("div", { className: "ph-stage" });
-    const info = el("aside", { className: "ph-info", ariaLabel: "Details" });
-    const bar = el("div", { className: "ph-bar" });
-    const wrap = el("div", { className: "ph-viewer" }, el("div", { className: "ph-left" }, bar, stage), info);
     let list = [], at = 0;
-    // a video plays at once, at full quality, from where it was tapped
     // the stop of the video playing now, if one is
     let stopVideo = null;
     nowIn(view === "hidden");
-    photo.leave = () => { stopVideo?.(); leftHidden(); };
+    const change = async (what, extra = {}) => {
+      try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
+    };
+    const eye = viewer({
+      actions: [
+        act("Back", "back", () => go("photos", { view, at: photos.lastScroll })),
+        el("span", { className: "grow" }),
+        "details",
+        act("Favourite", "check", () => change("favourite", { on: !(list[at].flags & 1) }).then(() => { list[at].flags ^= 1; toast(list[at].flags & 1 ? "Favourite" : "Not a favourite"); })),
+        act("Edit", "pen", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
+        act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
+        view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
+          : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
+      ],
+      step: (way) => { if (list[at + way]) show(at + way); },
+      again: picture,
+      original: (id) => invoke("photos", { action: { do: "deep", id } }).then((d) => ({ w: d.width, h: d.height, url: (level, c, r) => deepUrl(id, level, c, r) })),
+      letGo: (id) => { invoke("photos", { action: { do: "deepDone", id } }).catch(() => {}); },
+    });
+    const { root, stage, info } = eye;
+    const noBar = () => root.querySelector(".ph-controls")?.remove();
+    photo.leave = () => { stopVideo?.(); eye.leave(); leftHidden(); };
+    // a video plays at once, at full quality, from where it was tapped
     const play = (e) => {
       stopVideo?.();
-      wrap.querySelector(".ph-controls")?.remove();
+      eye.empty();
+      noBar();
       stopVideo = playIn(stage, videoUrl(e.id), e.id, opened, { id: e.id });
     };
+    const size = (e) => (e.w ? { w: e.w, h: e.h } : undefined);
     const show = (i) => {
       at = i;
+      eye.ends(list[at - 1], list[at + 1]);
       const e = list[i];
       if (!e) return;
       if (e.media === 1) { if (stage.querySelector("video")?.dataset.id !== e.id) play(e); details(e); return; }
+      if (stopVideo) { stopVideo(); stopVideo = null; noBar(); }
       const had = views.has(viewUrl(e.id));
+      eye.fit(e.id);
       picture(e.id).then((img) => {
         phase(had ? "ready" : "decoded");
         if (list[at] !== e) return;
-        if (img && stage.firstChild === img) return;
-        stage.replaceChildren(img ? oneForOne(img) : el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
-        if (img) shownNow();
+        if (img) { eye.show(e.id, img, size(e)); shownNow(); } else eye.empty(el("div", { className: "empty", text: "This photo has no picture on this device yet" }));
       });
       const next = [i + 1, i - 1, i + 2, i - 2].filter((n) => list[n]).map((n) => list[n].id);
       fitAhead(next);
       ahead(next);
       details(e);
     };
-    const act = (label, ic, f) => el("button", { type: "button", className: "ph-act", ariaLabel: label, title: label, onclick: f }, icon(ic, 20));
-    const change = async (what, extra = {}) => {
-      try { await invoke("photos", { action: { do: what, id: list[at].id, ...extra } }); forgetMonths(); } catch (e) { fail(e); }
-    };
-    bar.append(
-      act("Back", "back", () => go("photos", { view, at: photos.lastScroll })),
-      el("span", { className: "grow" }),
-      act("Favourite", "check", () => change("favourite", { on: !(list[at].flags & 1) }).then(() => { list[at].flags ^= 1; toast(list[at].flags & 1 ? "Favourite" : "Not a favourite"); })),
-      act("Edit", "code", () => go("photoEdit", { id: list[at].id, view, month: p.month })),
-      act(view === "hidden" ? "Unhide" : "Hide", "lock", () => change("hide", { on: view !== "hidden" }).then(() => go("photos", { view }))),
-      view === "trash" ? act("Restore", "recovery", () => change("restore").then(() => go("photos", { view })))
-        : act("Move to Trash", "trash", () => change("trash").then(() => go("photos", { view }))),
-    );
     async function details(e) {
       let d;
       try { d = await invoke("photos", { action: { do: "details", id: e.id } }); } catch (err) { fail(err); return; }
+      if (list[at] !== e) return;
       const row = (k, v) => v ? el("div", { className: "ph-fact" }, el("span", { text: k }), el("span", { text: v })) : null;
       const caption = el("textarea", { rows: 2, value: d.caption ?? "", ariaLabel: "Caption", onchange: () => change("caption", { text: caption.value || null }) });
-      info.replaceChildren(el("h2", { text: "Details" }), el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
-        row("Taken", when(d.taken)), row("Camera", d.camera), row("File", `${d.name}, ${d.width} x ${d.height}`),
-        row("Place", d.place ? `${d.place.lat.toFixed(4)}, ${d.place.lon.toFixed(4)}` : null), row("From", d.from));
+      info.replaceChildren(el("div", { className: "ph-info-in" }, el("label", { className: "ph-caption" }, el("span", { text: "Caption" }), caption),
+        el("div", { className: "ph-facts" }, ...[
+          row("Taken", when(d.taken)), row("Camera", d.camera), row("File", `${d.name}, ${d.width} x ${d.height}`),
+          row("Place", d.place ? `${d.place.lat.toFixed(4)}, ${d.place.lon.toFixed(4)}` : null), row("From", d.from)].filter(Boolean))));
     }
-    stage.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
-    wrap.addEventListener("keydown", (k) => { if (k.key === "ArrowRight") show(Math.min(list.length - 1, at + 1)); if (k.key === "ArrowLeft") show(Math.max(0, at - 1)); });
     // the picture first, from what was decoded on the way here
-    if (p.media === 1) ready().then(() => { if (!stage.firstChild) play({ id: p.id }); });
-    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { stage.append(oneForOne(img)); shownNow(); } });
+    const first = { id: p.id, media: p.media ?? 0 };
+    if (p.media === 1) ready().then(() => { if (!stage.firstChild) play(first); });
+    else ready().then(() => picture(p.id)).then((img) => { if (img && !stage.firstChild) { eye.show(p.id, img); shownNow(); } });
     // the month around it, for swiping; one not in that month (moved, or just
     // added) stays what is shown, alone, never replaced by another
     ready().then(() => month(view, p.month)).then((entries) => {
       const i = entries.findIndex((e) => e.id === p.id);
-      list = i >= 0 ? entries : [{ id: p.id, media: p.media ?? 0 }];
+      list = i >= 0 ? entries : [first];
       show(Math.max(0, i));
     });
     // built: this function done; task: the opening's whole task done (the
     // grid taken out, the viewer put in and laid out)
     phase("built");
     queueMicrotask(() => phase("task"));
-    return wrap;
+    return root;
   },
 };

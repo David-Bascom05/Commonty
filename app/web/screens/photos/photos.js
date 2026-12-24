@@ -33,6 +33,8 @@ const hi = devicePixelRatio > 1.5;
 export const tileBase = () => base;
 export const tileUrl = (id) => `${base}${hi ? "g2" : "g"}/${id}`;
 export const screenUrl = (id) => `${base}s/${id}`;
+// a piece of a photo's original at its own size, for a zoomed view (look.js)
+export const deepUrl = (id, level, c, r) => `${base}d/${level}/${c}-${r}/${id}`;
 // a video's file, by ranges: its opening seconds from this device, the rest
 // as it plays (photos.rs, video_bytes)
 export const videoUrl = (id) => `${base}m/${id}`;
@@ -57,14 +59,11 @@ function readyVideos(ids, url = videoUrl) {
 }
 
 // What opening a photo shows: the screen picture fitted to the viewer's
-// stage in device pixels (photos.css, .ph-stage), made by the device as a
+// stage in device pixels (viewer.css, .ph-stage), made by the device as a
 // bitmap, so the window only copies pixels and draws them one for one.
-const INFO = 340, BAR = 60, PAD_X = 16, PAD_T = 8, PAD_B = 20;
 function stageBox() {
   const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--header")) || 0;
-  const w = innerWidth - (innerWidth > 720 ? INFO : 0) - 2 * PAD_X;
-  const h = innerHeight - header - BAR - PAD_T - PAD_B;
-  return [Math.max(1, Math.round(w * devicePixelRatio)), Math.max(1, Math.round(h * devicePixelRatio))];
+  return [Math.max(1, Math.round(innerWidth * devicePixelRatio)), Math.max(1, Math.round((innerHeight - header) * devicePixelRatio))];
 }
 export const viewUrl = (id) => { const [w, h] = stageBox(); return `${base}v/${w}x${h}/${id}`; };
 // the device fits these to the viewer next, on its own threads, before
@@ -245,12 +244,6 @@ function pump() {
     decoding++;
     picture(wanted.shift()).finally(() => { decoding--; pump(); });
   }
-}
-// a picture shown at its own size in device pixels
-export function oneForOne(img) {
-  img.style.width = `${img.naturalWidth / devicePixelRatio}px`;
-  img.style.height = `${img.naturalHeight / devicePixelRatio}px`;
-  return img;
 }
 
 // view/month -> { count, p }: a month read again when the summary counts

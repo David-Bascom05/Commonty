@@ -231,7 +231,28 @@ at the size it is shown. It is met by making loading and drawing fast:
   100 ms; no frame over 16 ms, and no undecoded tile flinging at 50 photos a
   second; opening a photo shows the screen-resolution image under 50 ms; a
   video starts under 300 ms.
-- Full screen with swiping and pinch to zoom.
+- Viewer (`app/web/shared/photo/`, which knows no app and is handed what it
+  shows): the photo fills the window. Arrows at its sides, and zoom buttons
+  with the percentage, come as the pointer moves and go once it rests 2
+  seconds; there is none at the first and last photo. The arrow keys and a
+  swipe go on too. The details are under the photo: scrolling down, the
+  info button or "i" brings them up.
+- Zoom: Ctrl and the wheel, or a pinch, around the pointer; + and -; a
+  double click goes to 100 % (one of the photo's pixels to one of the
+  screen's) at that point and back; 0 fits it again; at most 800 %. Zoomed,
+  a drag or the plain wheel moves the photo, never past its edges, and
+  nothing goes to another photo.
+- A zoomed photo shows its original's own pixels. The device decodes the
+  original (photos-render, `Deep`), turned upright, and cuts it and halves
+  of it into pieces of 512 pixels; the window decodes only those in sight,
+  over the picture already there, so it never holds a large photo whole.
+  An original not on this device is read from the boxes meanwhile, and the
+  viewer says "Loading the original".
+- Threats, each with a test (app/photos `e2e.rs`, render `deep.rs`): a piece
+  of a hidden photo is refused while Hidden is closed, and what was decoded
+  of one goes as Hidden closes and at a lock; a piece of any photo but the
+  one zoomed into is refused; a piece outside the photo is an error; no
+  piece is kept by the window's cache.
 - Details: date, place, camera, size, albums.
 - Favourites, albums and a map of photos with places.
 - A hidden folder: photos kept out of the timeline, opened with the PIN or
