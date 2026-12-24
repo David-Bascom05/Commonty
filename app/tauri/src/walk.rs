@@ -106,6 +106,8 @@ struct World {
     // a status read whose answer comes this much later, read as the call
     // began: a settings write can land between the two
     status_slow_ms: u64,
+    // arranging Home is answered busy, as while a call keeps the storage
+    order_busy: bool,
 }
 
 static WORLD: Mutex<World> = Mutex::new(World {
@@ -126,6 +128,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     git_slow_ms: 0,
     net_slow_ms: 0,
     status_slow_ms: 0,
+    order_busy: false,
     space: None,
     uploads: (0, None),
 });
@@ -238,6 +241,9 @@ fn home_order() -> Value {
 
 fn apps(action: &Value) -> Result<Value, String> {
     if action["do"] == "order" {
+        if world().order_busy {
+            return Err(crate::device::BUSY.into());
+        }
         let keys: Vec<String> = serde_json::from_value(action["keys"].clone()).map_err(|_| "keys are the apps in order")?;
         let o = serde_json::to_value(commonty_app_core::apps::order_of(&keys, now())).map_err(|e| e.to_string())?;
         *ORDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(o.clone());
@@ -1035,6 +1041,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         if let Some(ms) = value["statusSlow"].as_u64() {
             w.status_slow_ms = ms;
         }
+        if let Some(on) = value["orderBusy"].as_bool() {
+            w.order_busy = on;
+        }
         if let Some(n) = value["uploadsWaiting"].as_u64() {
             w.uploads = (n, value["uploadsError"].as_str().map(String::from));
         }
@@ -1693,6 +1702,9 @@ fn desktop() -> Vec<Step> {
         s("HomeDrag", "(() => { window.__drag = -1; window.__mid = ''; const row = document.querySelector('.home-page .apps'); const names = () => [...row.querySelectorAll('.app')].map((b) => b.dataset.name).join(); const tile = (n) => [...row.querySelectorAll('.app')].find((b) => b.dataset.name === n); const ev = (t, el, x, y) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX: x, clientY: y })); const settle = () => row.getAnimations({ subtree: true }).forEach((a) => a.finish()); const drag = (to) => { const g = tile('Git').getBoundingClientRect(); const t = performance.now(); ev('pointerdown', tile('Git'), g.left + 40, g.top + 40); ev('pointermove', row, g.left + 20, g.top + 40); ev('pointermove', row, to.x, to.y); const mid = names() + (tile('Git').classList.contains('dragging') ? ' dragging' : ''); ev('pointerup', row, to.x, to.y); return [performance.now() - t, mid]; }; let worst = 0; for (let i = 0; i < 10; i++) { settle(); const m = tile('Mail').getBoundingClientRect(); const [a, mid] = drag({ x: m.left + 5, y: m.top + 40 }); worst = Math.max(worst, a); window.__mid = mid; if (i < 9) { settle(); const last = [...row.querySelectorAll('.app')].pop().getBoundingClientRect(); worst = Math.max(worst, drag({ x: last.right - 5, y: last.top + 40 })[0]); } } window.__drag = worst; })()", "=(window.__note = `slowest drag ${window.__drag.toFixed(1)} ms, ${window.__mid}`) && window.__mid === 'Git,Mail,Files,Photos,Movies,Games dragging' && window.__drag >= 0 && window.__drag < 50 && [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos,Movies,Games' && !document.querySelector('.home-page .app.dragging')"),
         s("HomeDragKept", "__w.click('.home-page .app', 'Files'); setTimeout(() => __w.click('c-header .home'), 400)", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Git,Mail,Files,Photos,Movies,Games'"),
         s("HomeKeys", "(() => { const b = [...document.querySelectorAll('.home-page .app')].find((x) => x.dataset.name === 'Git'); b.focus(); for (let i = 0; i < 3; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true })); })()", "=[...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Mail,Files,Photos,Git,Movies,Games' && document.activeElement?.dataset.name === 'Git' && document.querySelector('.home-page .said')?.textContent === 'Git, 4 of 6'"),
+        // refused as busy: Home shows the order that is kept again, says why, and
+        // the next try is kept
+        s("HomeOrderBusy", "(async () => { window.__busy = null; const names = () => [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join(); const move = (key) => { const b = [...document.querySelectorAll('.home-page .app')].find((x) => x.dataset.name === 'Git'); b.focus(); b.dispatchEvent(new KeyboardEvent('keydown', { key, altKey: true, bubbles: true })); return names(); }; const rest = () => new Promise((r) => setTimeout(r, 400)); document.querySelector('#toast').hidden = true; await __w.world({ orderBusy: true }); const got = { moved: move('ArrowRight') }; await rest(); const t = document.querySelector('#toast'); got.after = names(); got.said = t.hidden ? '' : t.textContent; await __w.world({ orderBusy: false }); move('ArrowRight'); await rest(); got.again = names(); move('ArrowLeft'); await rest(); t.hidden = true; window.__busy = got; })().catch((e) => window.__errors.push('walk: ' + e))", "=(window.__note = `Home, refused as busy: ${JSON.stringify(window.__busy)}`) && window.__busy && window.__busy.moved === 'Mail,Files,Photos,Movies,Git,Games' && window.__busy.after === 'Mail,Files,Photos,Git,Movies,Games' && window.__busy.said.includes('busy') && window.__busy.again === 'Mail,Files,Photos,Movies,Git,Games' && [...document.querySelectorAll('.home-page .app')].map((b) => b.dataset.name).join() === 'Mail,Files,Photos,Git,Movies,Games'"),
         // Games (docs/design/games.md, The Games screen): David's targets, failing in the walk.
         // The library painted within 100 ms of the tap, from what the app carries: every
         // game its name on a coloured tile, never a blank grid
