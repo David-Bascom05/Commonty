@@ -11,7 +11,8 @@
 //! boxes); `mem` joins nodes inside one process, for tests of what is built
 //! on the trait.
 
-use bytes::Bytes;
+/// what a datagram is, for who implements `Connection`
+pub use bytes::Bytes;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
 use std::fmt;

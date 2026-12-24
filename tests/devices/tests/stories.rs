@@ -319,10 +319,7 @@ const AT_ONCE: &[Story] = &[
     Story { name: "a second device added right after sign-up signs in", red: Some("the desktop signed in"), run: second_device_at_once },
 ];
 
-// a box that answers nothing holds up the send, then the read, for more
-// than a minute each: 174 s until the file opens, 44 s with the box's
-// service stopped instead
-const AFTER: &[Story] = &[Story { name: "files open with one box away", red: Some("files/away.txt opens on desktop"), run: box_away }];
+const AFTER: &[Story] = &[Story { name: "files open with one box away", red: None, run: box_away }];
 
 /// The story's line of the table, and whether it went as marked
 fn tell(story: &Story, fleet: &Fleet) -> (String, bool) {

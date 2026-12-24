@@ -431,6 +431,7 @@ crate::game: pub struct Game
 crate::game: pub struct Game :: pub keeper: Arc<Keeper>
 crate::game: pub struct Game :: pub router: Arc<Router>
 crate::game: pub struct Game :: pub socket: PathBuf
+crate::link: #[derive(Debug)] pub struct Silent
 crate::link: impl Link
 crate::link: impl Link :: pub fn clear(&self)
 crate::link: impl Link :: pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>>
@@ -439,11 +440,14 @@ crate::link: impl Link :: pub fn path(&self, key: &NodeKey) -> Option<commonty_t
 crate::link: impl Link :: pub fn set(&self, transport: Arc<dyn Transport>)
 crate::link: impl Link :: pub fn transport(&self) -> Option<Arc<dyn Transport>>
 crate::link: impl Trust for BoxTrust
+crate::link: impl std::error::Error for Silent
+crate::link: impl std::fmt::Display for Silent
 crate::link: pub async fn serve(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>)
 crate::link: pub async fn serve_all(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>, convert: Option<Other>, network: Option<Arc<commonty_network::Router>>, compute_now: Option<Other>, game: Option<Other>, observer: Option<Arc<crate::observe::Observer>>, extra: Vec<(&'static[u8], Other)>)
 crate::link: pub async fn serve_with(transport: Arc<dyn Transport>, server: Arc<dyn crate::disks::Handle>, role: Option<Arc<crate::relay_check::RelayRole>>, feed: Option<Arc<commonty_feed::Hub>>)
 crate::link: pub const ALPN: &[u8]
 crate::link: pub const PORT: u16
+crate::link: pub fn is_silent(e: &io::Error) -> bool
 crate::link: pub fn roster_of(boxes: &[(String, Key)]) -> HashMap<NodeKey, Peer>
 crate::link: pub struct BoxTrust
 crate::link: pub struct BoxTrust :: pub boxes: Arc<Roster>

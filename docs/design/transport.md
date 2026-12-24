@@ -223,3 +223,13 @@ to members, the fleet's boxes and guests.
 3. The storage client and server move onto it; the Cloudflare relay becomes
    the fallback; then the app, then port forwarding.
 4. Told to the coordinator before the release it rides.
+
+## A box that goes silent
+
+A box with its cable out or its power off refuses nothing, and a request to
+it would wait out every timeout, on each route in turn. A connection that has
+brought nothing for 6.5 s while a request waits (its keep-alive is every 5 s)
+is silent: the request fails at once, no other route is asked, and for at most
+2 minutes the box's requests fail at once while a dial looks for it. A box
+already silent when a device first dials it is not told apart from one only
+the relay reaches, and is waited for as before.

@@ -28,6 +28,55 @@ const EXCHANGE: Duration = Duration::from_secs(180);
 // route
 const DIAL: Duration = Duration::from_secs(10);
 
+// A box whose packets are dropped (a cable out, no power) closes nothing and
+// refuses nothing: a request to it would wait out every timeout, and then
+// those of the other routes. The connection carries a keep-alive every 5 s,
+// so one that has brought nothing for SILENT_LOOKS looks is silent. Looks are
+// counted, not time: a device that was asleep has not looked (the change
+// feed judges its box the same way, core/feed follow.rs)
+const LOOK: Duration = Duration::from_millis(500);
+const SILENT_LOOKS: u32 = 13;
+// A box found silent is not asked for this long at most: requests fail at
+// once while a dial every PROBE looks for it. After that it is asked as any
+// other, so a network that only stops this way of reaching it is not without
+// the box for longer
+const LEFT_ALONE: Duration = Duration::from_secs(120);
+const PROBE: Duration = Duration::from_secs(5);
+
+/// The box went silent: it is not to be asked by another route either
+#[derive(Debug)]
+pub struct Silent;
+
+impl std::fmt::Display for Silent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the box went silent")
+    }
+}
+
+impl std::error::Error for Silent {}
+
+fn silent() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, Silent)
+}
+
+/// Whether `e` says the box is silent
+pub fn is_silent(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|e| e.is::<Silent>())
+}
+
+// returns once the box has not been heard for SILENT_LOOKS looks
+async fn silence(conn: &Conn) {
+    let Some(mut heard) = conn.heard() else { return std::future::pending().await };
+    let mut still = 0;
+    while still < SILENT_LOOKS {
+        tokio::time::sleep(LOOK).await;
+        match conn.heard() {
+            Some(now) if now != heard => (heard, still) = (now, 0),
+            _ => still += 1,
+        }
+    }
+}
+
 // Who a box lets connect: the boxes of the fleet (by the signed boxes list
 // or its settings), the Worker's checkers, and the devices of owners it
 // serves (their accounts on the box list them). Anyone else is refused
@@ -286,24 +335,31 @@ pub struct Link {
     transport: RwLock<Option<Arc<dyn Transport>>>,
     rt: tokio::runtime::Handle,
     conns: Mutex<HashMap<NodeKey, Conn>>,
+    // boxes found silent, and when
+    silent: Mutex<HashMap<NodeKey, tokio::time::Instant>>,
+    me: std::sync::Weak<Link>,
 }
 
 impl Link {
     pub fn new(rt: tokio::runtime::Handle) -> Arc<Link> {
-        Arc::new(Link {
+        Arc::new_cyclic(|me| Link {
+            me: me.clone(),
             transport: RwLock::new(None),
             rt,
+            silent: Mutex::default(),
             conns: Mutex::new(HashMap::new()),
         })
     }
 
     pub fn set(&self, transport: Arc<dyn Transport>) {
         *self.transport.write().unwrap_or_else(|e| e.into_inner()) = Some(transport);
+        self.silent.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     // the transport and every connection let go; Net routes fail at once
     pub fn clear(&self) {
         self.transport.write().unwrap_or_else(|e| e.into_inner()).take();
+        self.silent.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let mut conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
         for conn in conns.values() { conn.close("storage link cleared"); }
         conns.clear();
@@ -346,17 +402,62 @@ impl Link {
             .remove(key);
     }
 
+    fn left_alone(&self, key: &NodeKey) -> bool {
+        let mut silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
+        silent.retain(|_, since| since.elapsed() < LEFT_ALONE);
+        silent.contains_key(key)
+    }
+
+    // the box noted silent, and looked for by a dial now and then, no request
+    // waiting on it
+    fn leave_alone(&self, to: &NodeAddr) {
+        let since = tokio::time::Instant::now();
+        if self.silent.lock().unwrap_or_else(|e| e.into_inner()).insert(to.key, since).is_some() {
+            return;
+        }
+        let (me, to) = (self.me.clone(), to.clone());
+        self.rt.spawn(async move {
+            loop {
+                tokio::time::sleep(PROBE).await;
+                let Some(link) = me.upgrade() else { return };
+                if !link.silent.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&to.key) || since.elapsed() >= LEFT_ALONE {
+                    return;
+                }
+                let Some(t) = link.transport() else { return };
+                if matches!(tokio::time::timeout(DIAL, t.dial(&to, ALPN)).await, Ok(Ok(_))) {
+                    link.silent.lock().unwrap_or_else(|e| e.into_inner()).remove(&to.key);
+                    return;
+                }
+            }
+        });
+    }
+
     async fn once(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
+        if self.left_alone(&to.key) {
+            return Err(silent());
+        }
         let c = self.conn(to).await?;
-        let mut s = c.open().await?;
-        s.send.write_all(frame).await?;
-        s.send.shutdown().await?;
-        read_frame(&mut s.recv).await
+        let ask = async {
+            let mut s = c.open().await?;
+            s.send.write_all(frame).await?;
+            s.send.shutdown().await?;
+            read_frame(&mut s.recv).await
+        };
+        tokio::select! {
+            answer = ask => answer,
+            _ = silence(&c) => {
+                c.close("not heard");
+                self.forget(&to.key);
+                self.leave_alone(to);
+                Err(silent())
+            }
+        }
     }
 
     async fn exchange_async(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
         match self.once(to, frame).await {
             Ok(a) => Ok(a),
+            Err(e) if is_silent(&e) => Err(e),
             // a kept connection may have ended: one new try on a fresh one
             Err(_) => {
                 self.forget(&to.key);
@@ -464,4 +565,109 @@ mod admission_tests {
         task.abort();
     }
 
+}
+
+#[cfg(test)]
+mod silence_tests {
+    use super::*;
+    use commonty_transport::{Connection, Error, Path, Stream};
+    use futures_util::future::BoxFuture;
+    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+    // a box that takes requests and never answers, heard or not
+    struct Far {
+        inner: Arc<dyn Transport>,
+        // None: its keep-alives still come
+        cut: Arc<std::sync::atomic::AtomicBool>,
+        dials: Arc<AtomicUsize>,
+    }
+
+    struct Counted {
+        inner: Conn,
+        cut: Arc<std::sync::atomic::AtomicBool>,
+        heard: AtomicU64,
+    }
+
+    impl Connection for Counted {
+        fn key(&self) -> NodeKey { self.inner.key() }
+        fn peer(&self) -> &Peer { self.inner.peer() }
+        fn alpn(&self) -> &[u8] { self.inner.alpn() }
+        fn open(&self) -> BoxFuture<'_, Result<Stream, Error>> { self.inner.open() }
+        fn accept(&self) -> BoxFuture<'_, Result<Stream, Error>> { self.inner.accept() }
+        fn send_datagram(&self, data: commonty_transport::Bytes) -> Result<(), Error> { self.inner.send_datagram(data) }
+        fn recv_datagram(&self) -> BoxFuture<'_, Result<commonty_transport::Bytes, Error>> { self.inner.recv_datagram() }
+        fn max_datagram(&self) -> Option<usize> { self.inner.max_datagram() }
+        fn path(&self) -> Path { self.inner.path() }
+        fn heard(&self) -> Option<u64> {
+            Some(match self.cut.load(Ordering::SeqCst) {
+                true => self.heard.load(Ordering::SeqCst),
+                false => self.heard.fetch_add(1, Ordering::SeqCst),
+            })
+        }
+        fn close(&self, reason: &str) { self.inner.close(reason) }
+        fn closed(&self) -> BoxFuture<'_, ()> { self.inner.closed() }
+    }
+
+    impl Transport for Far {
+        fn key(&self) -> NodeKey { self.inner.key() }
+        fn addr(&self) -> NodeAddr { self.inner.addr() }
+        fn dial<'a>(&'a self, to: &'a NodeAddr, alpn: &'a [u8]) -> BoxFuture<'a, Result<Conn, Error>> {
+            Box::pin(async move {
+                self.dials.fetch_add(1, Ordering::SeqCst);
+                if self.cut.load(Ordering::SeqCst) {
+                    return std::future::pending().await;
+                }
+                let inner = self.inner.dial(to, alpn).await?;
+                Ok(Arc::new(Counted { inner, cut: self.cut.clone(), heard: AtomicU64::new(0) }) as Conn)
+            })
+        }
+        fn accept(&self) -> BoxFuture<'_, Option<Conn>> { self.inner.accept() }
+        fn close(&self) -> BoxFuture<'_, ()> { self.inner.close() }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_box_is_given_up_within_seconds_and_a_slow_one_is_not() {
+        let roster = Roster::new();
+        let (a, b) = (NodeKey([41; 32]), NodeKey([42; 32]));
+        for key in [a, b] {
+            roster.set(key, Peer { kind: Kind::Box, name: String::new(), owner: String::new() });
+        }
+        let hub = commonty_transport::mem::Hub::new();
+        let server = hub.node(b, roster.clone(), vec![ALPN.to_vec()]);
+        // streams taken and held, none answered
+        tokio::spawn(async move {
+            while let Some(conn) = server.accept().await {
+                tokio::spawn(async move {
+                    let mut held = Vec::new();
+                    while let Ok(s) = conn.accept().await {
+                        held.push(s);
+                    }
+                });
+            }
+        });
+        let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dials = Arc::new(AtomicUsize::new(0));
+        let link = Link::new(tokio::runtime::Handle::current());
+        link.set(Arc::new(Far { inner: hub.node(a, roster, vec![]), cut: cut.clone(), dials: dials.clone() }));
+        let to = NodeAddr::new(b);
+
+        // only slow: still waited for a minute on
+        let slow = tokio::time::timeout(Duration::from_secs(60), link.exchange_async(&to, b"ask")).await;
+        assert!(slow.is_err(), "a box that is heard was given up");
+
+        cut.store(true, Ordering::SeqCst);
+        let began = tokio::time::Instant::now();
+        let e = link.exchange_async(&to, b"ask").await.unwrap_err();
+        assert!(is_silent(&e), "{e}");
+        assert!(began.elapsed() <= Duration::from_secs(7), "{:?}", began.elapsed());
+        assert_eq!(dials.load(Ordering::SeqCst), 1, "dialled again while a request waited");
+        // the next request fails at once
+        let began = tokio::time::Instant::now();
+        assert!(is_silent(&link.exchange_async(&to, b"ask").await.unwrap_err()));
+        assert_eq!(began.elapsed(), Duration::ZERO);
+        // and the box is asked again once it answers a dial
+        cut.store(false, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert!(!link.left_alone(&b));
+    }
 }

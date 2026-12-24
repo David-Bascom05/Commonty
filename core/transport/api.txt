@@ -85,6 +85,7 @@ crate: pub trait Trust: Send + Sync + 'static :: fn check<'a>(&'a self, key: &'a
 crate: pub type Conn = Arc<dyn Connection>
 crate: pub type RecvHalf = Box<dyn AsyncRead + Send + Unpin>
 crate: pub type SendHalf = Box<dyn AsyncWrite + Send + Unpin>
+crate: pub use bytes::Bytes
 crate::iroh: impl Config
 crate::iroh: impl Config :: pub fn new(secret: [u8; 32], trust: Arc<dyn Trust>) -> Config
 crate::iroh: impl Connection for IrohConn

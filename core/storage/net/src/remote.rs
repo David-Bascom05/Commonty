@@ -442,6 +442,7 @@ impl RemoteStore {
             }
             let started = Instant::now();
             let mut sent = self.sign_and_send(at, req, time);
+            if started.elapsed().as_secs() >= 2 { eprintln!("DIAG-route {} {:?} {} {} ms {}", diag_t(), req.op, match &self.routes[at] { Route::Net(_) => "transport", Route::Relay(_) => "relay", Route::Direct(_) => "direct" }, started.elapsed().as_millis(), sent.as_ref().err().map(|e| e.to_string()).unwrap_or_default()) }
             // A busy box has not taken the request: wait and ask it again,
             // doubling the pause, for at most BUSY_RETRY. It is never an answer
             // and never a missing piece.
@@ -479,6 +480,14 @@ impl RemoteStore {
                         _ => last = io::Error::new(io::ErrorKind::InvalidData, e.to_string()),
                     },
                 },
+                // a silent box answers no other route either, and each would
+                // be waited out in full
+                Err(e) if crate::link::is_silent(&e) => {
+                    if let Some((place, l)) = &self.latency {
+                        l.note_failed(*place);
+                    }
+                    return Err(e);
+                }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => held = Some(e),
                 Err(e) => {
                     if !relayed(at) {
@@ -1016,3 +1025,5 @@ mod tests {
         }
     }
 }
+
+fn diag_t() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 % 10_000_000 }
