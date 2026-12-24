@@ -13,7 +13,12 @@ import { invoke, go, fail } from "../../app.js";
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
 })();
-const ask = (action) => invoke("music", { action });
+const ask = (action) => {
+  const r = invoke("music", { action });
+  // how many answers had come when the first screen was drawn (the walk: only the library's own)
+  r.then(() => { window.__music.answered++; }, () => {});
+  return r;
+};
 
 // the last answer, drawn at once on the next visit; the session's token
 let lib = null;
@@ -21,7 +26,7 @@ let base = null;
 export function forgetSession() { lib = null; base = null; stopPolling(); }
 const art = (name) => (name && base ? `${base}mu/${name}` : null);
 // what timing the walk reads
-window.__music = { first: -1, play: -1 };
+window.__music = { first: -1, play: -1, answered: 0, before: -1 };
 
 const nothing = () => ({ songs: [], albums: [], artists: [], playlists: [], loose: [], trash: 0, import: { running: false, failed: [] }, player: null });
 const whole = (l) => ({ ...nothing(), ...l });
@@ -148,7 +153,7 @@ function draw(l) {
     drawMain(l);
     drawBar();
     const t = page.__t0;
-    if (t !== undefined && window.__music.first < 0 && !l.pending) requestAnimationFrame(() => { window.__music.first = performance.now() - t; });
+    if (t !== undefined && window.__music.first < 0 && !l.pending) window.__music.before = window.__music.answered, requestAnimationFrame(() => { window.__music.first = performance.now() - t; });
   } catch (e) {
     console.error(e);
     page.querySelector(".mu-main").replaceChildren(el("p", { className: "mu-empty", text: "Part of the library could not be shown." }));
@@ -336,7 +341,32 @@ function homeView(l) {
 }
 
 // a gradient header, a play button and a track table, for an album, a playlist or an artist
-function listing({ kind, title, byline, art_, ids, hueOf }) {
+// "Keep on this device": an album or playlist downloaded for offline, and how far it is
+function keepButton(group, ids) {
+  const b = el("button", { type: "button", className: "mu-keep", text: "Keep on this device" });
+  const note = el("small", { className: "mu-keepnote" });
+  const draw = () => ask({ do: "downloads" }).then((d) => {
+    const mine = d.groups.find((g) => g.group === group);
+    const doing = d.doing?.group === group ? d.doing : null;
+    b.disabled = false;
+    if (doing?.failed) { b.textContent = "Keep on this device"; note.textContent = `Could not keep it: ${doing.failed}`; b.onclick = () => ask({ do: "downloadRemove", group }).then(draw); return; }
+    if (doing) { b.textContent = "Keeping…"; b.disabled = true; note.textContent = `${doing.done} of ${doing.of} songs`; setTimeout(() => b.isConnected && draw(), 1500); return; }
+    if (d.doing) { b.disabled = true; note.textContent = "Another album is being kept"; setTimeout(() => b.isConnected && draw(), 3000); return; }
+    if (mine) {
+      b.textContent = "Remove from this device";
+      note.textContent = `${mine.whole} of ${mine.songs} songs here · ${(mine.bytes / 1048576).toFixed(0)} MB`;
+      b.onclick = () => ask({ do: "downloadRemove", group }).then(draw, (e) => { note.textContent = String(e); });
+    } else {
+      b.textContent = "Keep on this device";
+      note.textContent = "";
+      b.onclick = () => ask({ do: "downloadStart", group, tracks: ids }).then(draw, (e) => { note.textContent = String(e); });
+    }
+  }, (e) => { note.textContent = String(e); });
+  draw();
+  return el("span", { className: "mu-keepbox" }, b, note);
+}
+
+function listing({ kind, title, byline, art_, ids, hueOf, group }) {
   const all = songs();
   const rows = ids.map((id) => all.get(id)).filter(Boolean);
   const head = el("div", { className: "mu-hero" }, cover(hueOf ?? title, art_, ""),
@@ -345,7 +375,8 @@ function listing({ kind, title, byline, art_, ids, hueOf }) {
   const playing = status?.track;
   return [head,
     el("div", { className: "mu-actions" },
-      el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(rows.map((r) => r.id), 0) }, icon("play"))),
+      el("button", { type: "button", className: "mu-play", ariaLabel: "Play", disabled: !rows.length, onclick: () => play(rows.map((r) => r.id), 0) }, icon("play")),
+      ...(group ? [keepButton(group, rows.map((r) => r.id))] : [])),
     el("table", { className: "mu-table" },
       el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Title" }), el("th", { className: "r", text: "Time" }))),
       el("tbody", {}, ...rows.map((s, i) => el("tr", { className: s.id === playing ? "now" : "", dataset: { id: s.id }, tabIndex: 0, onclick: () => play(rows.map((r) => r.id), i),
@@ -557,13 +588,13 @@ function podcastFollow() {
 function albumView(l) {
   const a = l.albums.find((x) => x.id === view.id);
   if (!a) return el("p", { className: "mu-empty", text: "That album is not here any more." });
-  return listing({ kind: "Album", title: a.title, art_: a.art, ids: a.tracks,
+  return listing({ kind: "Album", group: `album:${a.id}`, title: a.title, art_: a.art, ids: a.tracks,
     byline: [el("b", { text: a.artist || "Unknown artist" }), ` · ${[a.year, plural(a.tracks.length, "song"), minutes(a.ms)].filter(Boolean).join(" · ")}`] });
 }
 function playlistView(l) {
   const p = l.playlists.find((x) => x.id === view.id);
   if (!p) return el("p", { className: "mu-empty", text: "That playlist is not here any more." });
-  return listing({ kind: "Playlist", title: p.name, ids: p.tracks, byline: [plural(p.tracks.length, "song")] });
+  return listing({ kind: "Playlist", group: `playlist:${p.id}`, title: p.name, ids: p.tracks, byline: [plural(p.tracks.length, "song")] });
 }
 function artistView(l) {
   const a = l.artists.find((x) => x.id === view.id);

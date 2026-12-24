@@ -73,6 +73,8 @@ pub fn music(action: &Value) -> Result<Value, String> {
             }
             Ok(status())
         }
+        // what is kept here for offline: nothing, on the walk's device
+        "downloads" => Ok(json!({ "groups": [], "bytes": 0, "cap": 10_737_418_240u64, "doing": null })),
         // what was listened to: one song played, and the year's recap of it
         "history" => Ok(json!({
             "paused": false,
