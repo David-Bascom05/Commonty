@@ -14,6 +14,9 @@ picture() {
     Files) echo apps/files/list ;;
     FileViewer) echo apps/files/open ;;
     FilesBuckets) echo apps/files/buckets ;;
+    GamesLibrary) echo apps/games/library ;;
+    GamesRibbon) echo apps/games/start ;;
+    GameServerPage) echo apps/games/server ;;
     Mail) echo apps/mail/inbox ;;
     MailRead) echo apps/mail/message ;;
     MailCompose) echo apps/mail/write ;;
