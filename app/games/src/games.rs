@@ -893,14 +893,20 @@ impl Games {
         // game is stopped its own way first, with its world backed up. A box
         // that does not answer holds nothing up
         let ends = matches!(ask["do"].as_str(), Some("stop" | "restart" | "delete"));
-        let k = if ends { self.known(src, id).ok().filter(|k| k.entry.as_ref().is_some_and(|c| c["running"] == true)) } else { None };
-        let told = k.filter(|k| self.ask(src, k, node_ask(&k.node, json!({ "do": "stop" })), CHANGE_WAIT).is_ok());
+        let starts = ask["do"] == "start";
+        let server = if ends || starts { self.known(src, id).ok() } else { None };
+        let told = server.as_ref().filter(|k| ends && k.entry.as_ref().is_some_and(|c| c["running"] == true)).filter(|k| self.ask(src, k, node_ask(&k.node, json!({ "do": "stop" })), CHANGE_WAIT).is_ok());
         let c = src.controller("game-change", &ask).inspect_err(|_| {
             // the server stays as it was, and so does its game
             if let Some(k) = &told {
                 let _ = self.ask(src, k, node_ask(&k.node, json!({ "do": "start" })), CHANGE_WAIT);
             }
         })?;
+        // a VM still up with its game stopped (a manager's stop) is left so by
+        // the box; one that was off brings its game up with it
+        if let Some(k) = server.as_ref().filter(|_| starts) {
+            let _ = self.ask(src, k, node_ask(&k.node, json!({ "do": "start" })), LOOK_WAIT);
+        }
         self.at(src, |st| {
             st.changed(src.now(), &c);
             st.heard.remove(id);
@@ -1623,7 +1629,8 @@ mod tests {
     }
 
     // A running server's game saves and stops before its VM is told to go
-    // off; a refused change starts it again; one already off is not asked
+    // off; a refused change starts it again; one already off is not asked;
+    // Start starts the game too, its VM up or not
     #[test]
     fn the_game_stops_before_its_server_does() {
         let (g, f, src) = fake(1_000);
@@ -1642,7 +1649,7 @@ mod tests {
         running(false);
         assert_eq!(did("delete"), ["controller"]);
         running(true);
-        assert_eq!(did("start"), ["controller"]);
+        assert_eq!(did("start"), ["controller", "game start"]);
         f.refuses.store(true, std::sync::atomic::Ordering::SeqCst);
         running(true);
         assert_eq!(did("stop"), ["game stop", "controller", "game start"]);
