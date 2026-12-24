@@ -558,6 +558,70 @@ keeps its group.
 Not yet: logs of a job, or one job's re-run alone, by these commands, and use without the app unlocked. Line
 conversations have no screen.
 
+#### Environments and job tokens (proposed, not built)
+
+Today a job naming an environment waits for ever, and a job gets no
+`GITHUB_TOKEN`. What follows is the plan for both.
+
+**Environments.** An environment is a record of one repository, kept and signed
+like its secrets, in the owner's private storage: a name, the branches and tags
+that may deploy to it (patterns; none means the default branch only), and
+whether a person must approve each run. A secret may belong to an environment;
+a job sees it only when it names that environment and passes its rules, and it
+narrows a repository secret of the same name, as on GitHub.
+
+The device that sends the job decides, before anything leaves it:
+
+- the job's ref must match the environment's patterns, else the job fails,
+  saying why, and nothing is sent;
+- a pull request from a fork never passes;
+- where approval is asked for, the job waits until the owner approves that run
+  in the app (never by a program's key);
+- it goes only to the owner's own hardware, as a job with a secret does;
+- an environment with no record gives nothing and protects nothing, and the
+  job fails rather than run as if it were guarded.
+
+**The job token** is a limited key (limited-keys.md), made by the sending
+device in its one key store, for one attempt of one job:
+
+- it reaches that repository alone (by its id), and on branch actions only the
+  job's own branch;
+- its actions come from the job's `permissions:`: `contents: read` is `fetch`;
+  `contents: write` adds `create-branch` and `push`; `pull-requests: write`
+  adds `comment`, `open-pull` and `edit`; `issues: write` adds `comment` and
+  `edit`; `checks: write` adds `set-check`. With no `permissions:` it reads;
+- never `force-push`, `delete-branch`, `approve` or `merge`, whatever is asked
+  for;
+- it ends with the job's time limit, and is stopped when the job's result is
+  taken in, or the job is stopped or given up;
+- it goes to the box sealed with the job's secrets, so only to the owner's own
+  hardware. A public job on another's box gets none. No box is ever given a
+  key of the owner's that outlives the job.
+
+It is `secrets.GITHUB_TOKEN` and `github.token` in the job, and is masked in
+logs as a secret is.
+
+**How a job uses it.** A box reaches no key of the owner's and writes nothing
+as the owner, and that stays so. The job does not act; it asks: `commonty` in
+the job's VM writes what is asked (the action, its arguments, the token) beside
+the job's report, sealed with its results to the sending device. The device
+checks each ask with the key's `check`, as for a program on this computer, and
+does with its own key what passes; what does not is recorded on the run.
+Branch protection, rulesets and the queue apply as to any write.
+
+So an ask takes effect when the job ends (or with its next report), and the job
+gets no answer. That serves commenting, opening a pull request, setting a check,
+publishing a release and pushing a commit made in the job. It does not serve a
+script that reads the answer and goes on; that needs a relay from the box to the
+device while the job runs, which is not proposed here.
+
+**Needed from the keys code** (`core/accounts/limited`): a `release` action for
+`Repository` (make a release and add its files); and a grant that is not listed
+among a person's own keys, or is listed as a job's.
+
+**Left out.** OIDC tokens (`id-token: write`) stay as they are, held: they name
+a job to a cloud, and are not a way into Commonty.
+
 #### Git over HTTP, on this computer
 
 A key also answers the `commonty` command: with `COMMONTY_KEY=<id>:<secret>`
