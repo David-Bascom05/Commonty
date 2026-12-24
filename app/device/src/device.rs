@@ -3044,6 +3044,8 @@ pub(crate) mod tests {
         let before = d.with_client_mut(|c| Ok(c.writes())).unwrap();
         d.lock(Why::Asked);
         d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        // nothing goes up before what the boxes hold is taken in
+        assert_eq!(d.sync_steps(), Some(Ok(())));
         put(&d, "saved").unwrap();
         assert_eq!(d.send_round(&before, &mut None), Ok(false));
         let now = d.with_client_mut(|c| Ok(c.writes())).unwrap();
