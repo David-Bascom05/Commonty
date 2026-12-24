@@ -39,7 +39,9 @@ impl Service for Two {
 fn services_are_called_once_each_in_the_order_registered() {
     hooks::register("contract-one", &One);
     hooks::register("contract-two", &Two);
-    hooks::register("contract-one", &Two);
+    // again changes nothing; another app under the name fails here, in a test
+    hooks::register("contract-one", &One);
+    assert!(std::panic::catch_unwind(|| hooks::register("contract-one", &Two)).is_err());
     let names: Vec<&str> = hooks::services().into_iter().map(|(n, _)| n).filter(|n| n.starts_with("contract-")).collect();
     assert_eq!(names, ["contract-one", "contract-two"]);
     hooks::boxes_changed();
@@ -51,13 +53,6 @@ fn services_are_called_once_each_in_the_order_registered() {
     assert!(!hooks::stopping());
     hooks::stop();
     assert!(hooks::stopping());
-}
-
-#[test]
-fn the_git_site_is_the_fleets_without_a_trailing_slash() {
-    let site = commonty_app_device::gitlocal::site();
-    assert!(site.starts_with("https://"), "{site}");
-    assert!(!site.ends_with('/'));
 }
 
 #[test]

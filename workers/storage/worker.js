@@ -3078,6 +3078,9 @@ export default {
         const reserved = await reservedSender(env, peeked.from);
         const held = relayHeld(env, box, reserved, quiet, t);
         if (held) return held;
+        // said in words: the app tells the person whose clock is wrong
+        const at = now();
+        if (Math.abs(at - peeked.time) > SKEW) return text(403, `stale request: signed ${peeked.time}, the relay's clock ${at}`);
         if (!(await sending(box, frame, env, peeked))) return text(403, 'not a signed request for a box of the fleet');
         const headers = {
           [RELAYED_HEADER]: quiet ? 'quiet' : '1',

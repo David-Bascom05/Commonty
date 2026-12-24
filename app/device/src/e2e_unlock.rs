@@ -108,9 +108,11 @@ fn an_unlock_without_the_users_service_shows_what_was_known_and_asks_again() {
 
     // away and dropping: the app started again, so nothing is held but what
     // is on the device
+    // a port nothing listens on
+    let nobody = format!("http://{}", std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
     for mode in [AWAY, DROPS] {
         net.set(mode);
-        let d = open();
+        let d = w.device_asking("laptop", net.clone(), Some(nobody.clone()));
         let before = d.users_answered();
         let key = unlock(&d);
         all_there(&d);
@@ -118,6 +120,9 @@ fn an_unlock_without_the_users_service_shows_what_was_known_and_asks_again() {
         all_there(&d);
         // asked again after a wait that doubles, until it answers
         let waits = Mutex::new(Vec::new());
+        // a users service nothing listens for: the window is told it is
+        // offline after the first wait, not at the hourly ask
+        let said = Mutex::new(Vec::new());
         assert!(d.confirm_standing(before, &|wait| {
             let mut waits = waits.lock().unwrap();
             waits.push(wait.as_secs());
@@ -125,7 +130,9 @@ fn an_unlock_without_the_users_service_shows_what_was_known_and_asks_again() {
             if waits.len() == 11 {
                 net.set(UP);
             }
-        }));
+        }, &|down| said.lock().unwrap().push(down)));
+        assert_eq!(said.into_inner().unwrap(), [true]);
+        assert!(d.status().offline);
         assert_eq!(waits.into_inner().unwrap(), [2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300]);
         assert!(d.users_answered() > before);
         all_there(&d);
@@ -146,7 +153,7 @@ fn an_unlock_without_the_users_service_shows_what_was_known_and_asks_again() {
         asking.join().unwrap().unwrap();
     });
     let waits = Mutex::new(0);
-    assert!(d.confirm_standing(before, &|_| *waits.lock().unwrap() += 1));
+    assert!(d.confirm_standing(before, &|_| *waits.lock().unwrap() += 1, &|_| {}));
     assert_eq!(*waits.lock().unwrap(), 1);
     all_there(&d);
 
@@ -158,7 +165,7 @@ fn an_unlock_without_the_users_service_shows_what_was_known_and_asks_again() {
     assert!(!d.confirm_standing(before, &|wait: Duration| {
         assert_eq!(wait.as_secs(), 2);
         d.lock(Why::Asked);
-    }));
+    }, &|_| {}));
 }
 
 // Another read of the log (the sync behind Home) answered between the
@@ -210,7 +217,7 @@ fn another_reads_answer_is_not_an_answer_about_this_device() {
     net.set(UP);
     phone.fresh_state().unwrap();
     assert!(phone.users_answered() > before);
-    assert!(!phone.confirm_standing(before, &|_| {}), "a removed device is found removed");
+    assert!(!phone.confirm_standing(before, &|_| {}, &|_| {}), "a removed device is found removed");
     assert!(phone.session().is_none(), "a removed device locks");
 }
 

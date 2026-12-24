@@ -40,6 +40,16 @@ pub fn way_secret(kind: u8, unlocked: &[u8]) -> Zeroizing<[u8; 32]> {
 mod tests {
     use super::*;
 
+    // what a way's unlocked bytes make is what accounts already signed up with
+    #[test]
+    fn each_kinds_secret_is_made_as_before() {
+        let made: Vec<String> = [SECURITY_KEY, PASSKEY, PASSWORD, commonty_accounts_core::signin::DEVICE]
+            .into_iter()
+            .map(|k| hex::encode(&way_secret(k, &[1; 32])[..8]))
+            .collect();
+        assert_eq!(made, ["b55b8c5ab75a328b", "e02e1f7fc6c580d8", "d1d5c046bed518f7", "8a0b17cb691c481c"]);
+    }
+
     #[test]
     fn each_kind_its_own_secret() {
         let a = way_secret(SECURITY_KEY, &[1; 32]);

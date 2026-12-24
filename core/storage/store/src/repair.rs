@@ -522,8 +522,14 @@ fn block_state(store: &dyn PieceStore, name: &str, header: u64, h: &piece::Heade
     }
 }
 
-// a place for each piece, no place used twice (augmenting paths; n is small)
-fn distinct_places(choices: &[Vec<u64>]) -> bool {
+// a place for each piece, no place used twice
+pub(crate) fn distinct_places(choices: &[Vec<u64>]) -> bool {
+    apart(choices).len() == choices.len()
+}
+
+// as many pieces as can sit on a place each, with it: (place, piece)
+// (augmenting paths; n is small)
+fn apart(choices: &[Vec<u64>]) -> Vec<(u64, usize)> {
     fn assign(
         i: usize,
         choices: &[Vec<u64>],
@@ -552,11 +558,9 @@ fn distinct_places(choices: &[Vec<u64>]) -> bool {
     }
     let mut owner: Vec<(u64, usize)> = Vec::new();
     for i in 0..choices.len() {
-        if !assign(i, choices, &mut owner, &mut BTreeSet::new()) {
-            return false;
-        }
+        assign(i, choices, &mut owner, &mut BTreeSet::new());
     }
-    true
+    owner
 }
 
 // Holder lists and revisions are written by boxes, so they are hints, never
@@ -587,11 +591,20 @@ fn safe_to_drop(fleet: &Fleet, st: &Stripe, my_place: u64, piece: u64) -> bool {
 // is refused, so it must survive list entries going (a box that was wiped, a
 // copy dropped). A lying Worker can only make claims fail here.
 fn known_gen(fleet: &Fleet, st: &Stripe, me: usize, lease: &Lease, arbiter: &dyn Arbiter) -> u64 {
+    let listed = listed_gen(st, lease.piece);
+    newest_receipt(fleet, st, me, lease, arbiter).map_or(listed, |r| r.gen.max(listed))
+}
+
+fn listed_gen(st: &Stripe, piece: u64) -> u64 {
+    st.holders.iter().filter(|h| h.piece == piece).map(|h| h.gen).max().unwrap_or(0)
+}
+
+fn newest_receipt(fleet: &Fleet, st: &Stripe, me: usize, lease: &Lease, arbiter: &dyn Arbiter) -> Option<Receipt> {
     let my_place = fleet.places[me].id;
     let rname = receipt_name(&st.bundle, st.k, st.m, lease.piece);
     let mut places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
     places.insert(my_place);
-    let receipts = places
+    places
         .into_iter()
         .filter_map(|p| {
             if p == my_place {
@@ -603,14 +616,7 @@ fn known_gen(fleet: &Fleet, st: &Stripe, me: usize, lease: &Lease, arbiter: &dyn
         .filter_map(|s| s.get(&rname).ok())
         .filter_map(|b| Receipt::decode(&b).ok())
         .filter(|r| r.matches(lease) && arbiter.trusts(r))
-        .map(|r| r.gen);
-    st.holders
-        .iter()
-        .filter(|h| h.piece == lease.piece)
-        .map(|h| h.gen)
-        .chain(receipts)
-        .max()
-        .unwrap_or(0)
+        .max_by_key(|r| r.gen)
 }
 
 // The owner's keep record in this box's store, if it is the newest this box
@@ -687,6 +693,12 @@ pub trait Frames {
     fn notes(&self) -> bool {
         false
     }
+    // what another box said of a piece it is to hold, asked just now
+    fn said(&self, _place: u64, _holds: bool) {}
+    // whether the owner's account has still to go to a box in this round
+    fn owes_account(&self, _owner: &[u8; 32], _place: u64) -> bool {
+        true
+    }
 }
 
 // every box is asked, always
@@ -762,6 +774,15 @@ impl Quiet {
         now.saturating_sub(e.0).saturating_mul(self.scale)
     }
 
+    /// This box was itself off for so long: no holder's silence
+    pub fn was_off(&self, secs: u64) {
+        let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+        if secs > 0 && !m.is_empty() {
+            m.values_mut().for_each(|(first, last)| (*first, *last) = (first.saturating_add(secs), last.saturating_add(secs)));
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     // not asked now: as long as it was when last asked
     fn standing(&self, key: &str) -> u64 {
         let m = self.since.lock().unwrap_or_else(|e| e.into_inner());
@@ -813,6 +834,13 @@ pub struct Silences {
     at: BTreeMap<u64, Heard>,
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Kept {
+    pub at: u64,
+    started: u64,
+    silent: BTreeMap<u64, (u64, Option<u64>)>,
+}
+
 #[derive(Clone, Copy)]
 struct Heard {
     // the last answer, or, with nothing against the place since, the last
@@ -827,6 +855,19 @@ struct Heard {
 impl Silences {
     pub fn new(started: u64) -> Silences {
         Silences { started, round: 0, at: BTreeMap::new() }
+    }
+
+    /// To be kept over a restart: for how long each has been silent, not since
+    /// when, so the time this box is itself off counts against nobody
+    pub fn keep(&self, now: u64) -> Kept {
+        let ago = |t: u64| now.saturating_sub(t);
+        Kept { at: now, started: ago(self.started), silent: self.at.iter().map(|(p, h)| (*p, (ago(h.from), h.vain.map(ago)))).collect() }
+    }
+
+    pub fn kept(k: &Kept, now: u64) -> Silences {
+        let since = |ago: u64| now.saturating_sub(ago);
+        let at = k.silent.iter().map(|(p, (from, vain))| (*p, Heard { from: since(*from), vain: vain.map(since), unasked: 0 })).collect();
+        Silences { started: since(k.started), round: 0, at }
     }
 
     // a round begins: what the last one did not ask no longer holds
@@ -1058,10 +1099,10 @@ pub fn run_box_batch(
     if selected.is_empty() && !page.is_empty() {
         return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "scrub stripe exceeds remaining read budget"));
     }
-    let (mut report, looked) = run_box_names(fleet, me, owner, silence, h, &selected);
-    // the round was over before the rest: they wait for the next, which goes
-    // on there
-    report.waiting += selected.len() - looked;
+    let (report, looked) = run_box_names(fleet, me, owner, silence, h, &selected);
+    // the round was over before the rest: the next goes on there. No piece
+    // waits for that and the pass is no worse, it is only not done, which
+    // `complete` says
     let complete = done && looked == page.len();
     let next = looked.checked_sub(1).and_then(|i| selected.get(i)).cloned().unwrap_or_else(|| after.to_owned());
     Ok((report, next, complete, estimated, looked))
@@ -1086,7 +1127,7 @@ pub fn run_box_names(
     let given = std::cell::RefCell::new(BTreeSet::new());
     let give = |place: u64, s: &Arc<dyn PieceStore>| {
         if let Some(a) = &account {
-            if place != my_place && given.borrow_mut().insert(place) {
+            if place != my_place && given.borrow_mut().insert(place) && h.frames.owes_account(&owner.owner, place) {
                 let _ = s.put(ACCOUNT, a);
             }
         }
@@ -1119,6 +1160,11 @@ pub fn run_box_names(
         let lets_go = |st: &Stripe, i: u32| -> Option<u64> {
             let kp = keep.as_ref()?;
             let y = give_way_to(&kp.kept, i as u64, my_place)?;
+            // not to a box with another piece of the stripe: that one's other
+            // copy may go at the same moment, and both be there alone
+            if st.holders.iter().any(|h| h.place == y && h.piece != i as u64) {
+                return None;
+            }
             let lease = Lease::of(owner.owner, st, i as u64)?;
             let rebuilt_here = mine
                 .get(&receipt_name(&st.bundle, st.k, st.m, i as u64))
@@ -1179,7 +1225,9 @@ pub fn run_box_names(
         });
         if !holds_any {
             // the keep record stays: it shows the Worker the piece moved away
-            let _ = mine.delete(&name);
+            if !owes(mine.as_ref(), &st) {
+                let _ = mine.delete(&name);
+            }
             report.stripes -= 1;
             continue;
         }
@@ -1189,7 +1237,7 @@ pub fn run_box_names(
         let mut heard: Vec<Holder> = Vec::new();
         let mut not_asked = false;
         let mut over = false;
-        let spots = h.spots;
+        let (spots, frames) = (h.spots, h.frames);
         for h in &st.holders {
             let report_for = match fleet.store(h.place) {
                 Some(s) => {
@@ -1218,6 +1266,9 @@ pub fn run_box_names(
                         }
                         Word::Over => { over = true; 0 }
                     };
+                    if h.place != my_place && matches!(present, Word::Holds | Word::Lost) {
+                        frames.said(h.place, present == Word::Holds);
+                    }
                     not_asked |= present == Word::NotAsked;
                     Seen {
                         holder: *h,
@@ -1264,11 +1315,15 @@ pub fn run_box_names(
         // room is therefore asked again without the doubles (`remove`: every
         // copy but the newest one): a box with nothing else of the stripe may
         // take the piece. The double itself is not touched: should the newest
-        // copy die, it is the piece. Only with every holder asked: a copy not
-        // asked after may be the one missing
-        let crowded = !not_asked && p.no_room > 0 && !p.remove.is_empty();
+        // copy die, it is the piece. Holders not asked count as they did when
+        // last heard: were one's copy gone, the piece only lands less spread
+        let crowded = p.no_room > 0 && !p.remove.is_empty();
+        let doubles = p.remove.clone();
+        // no box gets a lease for a disk of its own
+        let my_box = fleet.places[me].box_id;
+        let here = |place: u64| place == my_place || fleet.places.iter().any(|q| q.id == place && q.box_id == my_box);
         let p = if crowded {
-            let single: Vec<Seen> = seen.iter().copied().filter(|r| !p.remove.contains(&r.holder)).collect();
+            let single: Vec<Seen> = seen.iter().copied().filter(|r| !doubles.contains(&r.holder)).collect();
             plan(st.k as u64, st.m as u64, &single, &places, size, &[]).unwrap_or(p)
         } else {
             p
@@ -1285,8 +1340,41 @@ pub fn run_box_names(
             // at a time by the lease
             let since = |piece: u64| seen.iter().filter(|r| r.holder.piece == piece).map(|r| r.silent_for).min().unwrap_or(LOST);
             let late = threshold(p.spare).saturating_mul(2);
-            tasks.extend(p.tasks.iter().filter(|t| t.repairer != my_place && t.target != my_place && since(t.piece) >= late));
+            tasks.extend(p.tasks.iter().filter(|t| t.repairer != my_place && !here(t.target) && since(t.piece) >= late));
+            // The room may be here, where only a double is. This box then
+            // counts its own copy as the piece, and the room is where the
+            // other copy is
+            if p.tasks.iter().any(|t| here(t.target) && since(t.piece) >= late) {
+                let own = |piece: u64| own_good.contains(&(piece as u32));
+                let turned: Vec<Seen> = seen.iter().copied()
+                    .filter(|r| if own(r.holder.piece) { r.holder.place == my_place } else { !doubles.contains(&r.holder) }).collect();
+                let turned = plan(st.k as u64, st.m as u64, &turned, &places, size, &[]);
+                tasks.extend(turned.iter().flat_map(|q| &q.tasks).filter(|t| !here(t.target) && since(t.piece) >= late));
+            }
         }
+        // Every piece is there, but two on one box alone (a copy let go since
+        // the last lost one was rebuilt): losing it would cost both. One of
+        // them counts as missing, for whichever box sees it first. A holder
+        // away for less than the wait may come back with its copy
+        let mut stacked = 0;
+        if lack == 0 && !not_asked && p.tasks.is_empty() {
+            let wait = threshold(p.spare.saturating_sub(1));
+            let mut there: Vec<&Seen> = seen.iter().filter(|r| r.alive || r.silent_for < wait).collect();
+            there.sort_by_key(|r| std::cmp::Reverse((r.holder.gen, r.holder.place)));
+            let choices: Vec<Vec<u64>> = (0..st.n() as u64)
+                .map(|i| there.iter().filter(|r| r.holder.piece == i).map(|r| r.holder.place).collect()).collect();
+            let sits = apart(&choices);
+            stacked = choices.len() - sits.len();
+            if stacked > 0 {
+                let one: Vec<Seen> = seen.iter().copied()
+                    .filter(|r| sits.contains(&(r.holder.place, r.holder.piece as usize))).collect();
+                let spread = plan(st.k as u64, st.m as u64, &one, &places, size, &[]);
+                tasks.extend(spread.iter().flat_map(|q| &q.tasks).filter(|t| !here(t.target)));
+            }
+        }
+        // left to another box: short all the same, and said so
+        report.waiting += p.tasks.iter().filter(|t| !tasks.iter().any(|x| x.piece == t.piece)).count();
+        report.waiting += stacked.saturating_sub(if p.tasks.is_empty() { tasks.len() } else { 0 });
         // a box asked just now is no nearer: begun without the frames, a
         // rebuild ends between a piece and its record
         if !tasks.is_empty() && !h.frames.rebuild(frames_for(&st)) && (not_asked || h.frames.looked()) {
@@ -1313,7 +1401,36 @@ pub fn run_box_names(
                         report.throttled += 1;
                         continue;
                     }
-                    let seen_gen = known_gen(fleet, &st, me, &lease, arbiter);
+                    let receipt = newest_receipt(fleet, &st, me, &lease, arbiter);
+                    let listed = listed_gen(&st, t.piece);
+                    // rebuilt by another a moment ago, its record not here yet
+                    if let Some(r) = receipt.as_ref().filter(|r| r.gen > listed) {
+                        if fleet.store(r.place).is_some_and(|s| header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds) {
+                            st.holders.push(Holder { piece: t.piece, place: r.place, gen: r.gen });
+                            changed = true;
+                            continue;
+                        }
+                    }
+                    // rebuilt before and let go since: not again on what was
+                    // last heard of a holder, which may be why it was let go.
+                    // That box is asked first
+                    let gone = seen.iter().filter(|r| r.holder.piece == t.piece && !r.alive && r.silent_for < LOST);
+                    let back = receipt.is_some() && gone.map(|r| r.holder).any(|h| {
+                        // down or not: it was found silent, which is the point
+                        let store = fleet.places.iter().position(|p| p.id == h.place).and_then(|i| fleet.stores[i].as_ref());
+                        store.is_some_and(|s| {
+                            s.ask_again_hourly();
+                            let holds = header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds;
+                            if holds {
+                                quiet.answered(&Quiet::key(&owner.owner, h.place, &st, t.piece as u32));
+                            }
+                            holds
+                        })
+                    });
+                    if back {
+                        continue;
+                    }
+                    let seen_gen = receipt.map_or(listed, |r| r.gen.max(listed));
                     if !arbiter.claim(&lease, my_place, t.target, seen_gen, now) {
                         report.lease_refused += 1;
                         continue;
@@ -1345,6 +1462,8 @@ pub fn run_box_names(
                             // a claim that names less than it counted
                             gen: receipt.gen.max(seen_gen.saturating_add(1)),
                         });
+                        // it has it: an older clock of this piece there is over
+                        quiet.answered(&Quiet::key(&owner.owner, t.target, &st, t.piece as u32));
                         report.rebuilt += 1;
                         changed = true;
                     }
@@ -1453,7 +1572,7 @@ pub fn run_box_names(
                     }
                 }
             }
-            if !st.holders.iter().any(|h| h.place == my_place) {
+            if !st.holders.iter().any(|h| h.place == my_place) && !owes(mine.as_ref(), &st) {
                 let _ = mine.delete(&name);
             }
         } else {
@@ -1483,6 +1602,31 @@ fn note_name(place: u64, stripe: &str) -> String {
     format!("{NOTES}{place}/{}", stripe.trim_start_matches("stripes/"))
 }
 
+// whether a box is still to get this record from here: it stays until then
+fn owes(mine: &dyn PieceStore, st: &Stripe) -> bool {
+    let name = stripe_name(&st.bundle, st.k, st.m);
+    st.holders.iter().any(|h| mine.exists(&note_name(h.place, &name)).unwrap_or(true))
+}
+
+// "box `place` answered without a piece it was to hold, and another box rebuilt
+// it": kept on this box's own disk in the owner's space until its next round,
+// which then asks for the rest that box is to hold
+pub const EMPTIED: &str = "emptied/";
+pub fn emptied_name(place: u64) -> String {
+    format!("{EMPTIED}{place}")
+}
+
+/// The places that `new` says lost their piece since `old`: a holder gone from
+/// it, with a later copy of the piece made since, there or at another place. A
+/// box away keeps its line, and one that let a double go had the other listed
+pub fn emptied(old: &Stripe, new: &Stripe) -> BTreeSet<u64> {
+    let made = |h: &Holder| new.holders.iter().any(|n| {
+        n.piece == h.piece && n.gen > h.gen
+            && (n.place == h.place || !old.holders.iter().any(|o| (o.piece, o.place) == (n.piece, n.place)))
+    });
+    old.holders.iter().filter(|h| !new.holders.contains(h) && made(h)).map(|h| h.place).collect()
+}
+
 // this record given to a box, which has it or a newer one when this is Ok
 fn hand(s: &dyn PieceStore, name: &str, st: &Stripe) -> std::io::Result<()> {
     s.put(name, &st.encode()).or_else(|e| {
@@ -1497,9 +1641,10 @@ fn hand(s: &dyn PieceStore, name: &str, st: &Stripe) -> std::io::Result<()> {
 // wait, doubled up to a day
 type Wait = (u64, u64);
 const AGAIN: Wait = (900, 86_400);
-// so many members' records failing in a row at one box: likely the box's own
-// fault, as a broken disk. It is left alone too, but not for as long
-const IN_A_ROW: u32 = 3;
+// the records of so many members failing at one box, and none taken between:
+// likely the box's own fault, as a broken disk. It is left alone too, but not
+// for as long
+const IN_A_ROW: usize = 3;
 const FAULTY_MOST: u64 = 3 * 3600;
 fn longer(was: Option<Wait>, now: u64, most: u64) -> Wait {
     let wait = was.map_or(AGAIN.0, |(_, w)| (w * 2).min(most));
@@ -1518,21 +1663,40 @@ fn said_no(e: &std::io::Error) -> bool {
 pub struct Again {
     // boxes that did not answer, or failed for several members in a row
     boxes: BTreeMap<u64, Wait>,
-    in_a_row: BTreeMap<u64, u32>,
-    // the last of those members: the next round begins with the one after
-    tried: Option<Hash>,
+    in_a_row: BTreeMap<u64, BTreeSet<Hash>>,
+    // the last member it was so with, for each such box: it is asked for
+    // the ones after, and from the first on once the round has passed the last
+    tried: BTreeMap<u64, Hash>,
     // boxes that took no record of this owner: the others' are given to
     // them, and the next try begins after the one refused
     refused: BTreeMap<(Hash, u64), (Wait, String)>,
+    // whose record was taken last in this round; and in the last one that
+    // ran out of frames, which the next begins after
+    sent: Option<Hash>,
+    last: Option<Hash>,
     // the owner and the note a round was over at: the next goes on after it
     pub at: Option<(Hash, String)>,
 }
 impl Again {
-    // which of the owners, in order, a round begins with
-    pub fn first(&mut self, owners: &[Hash]) -> usize {
-        let tried = self.tried.take().map(|t| owners.partition_point(|o| *o <= t));
-        let at = self.at.as_ref().map(|(at, _)| owners.partition_point(|o| o < at));
-        at.or(tried).filter(|i| *i < owners.len()).unwrap_or(0)
+    /// One round over `owners`, in order, from where the last one was over,
+    /// for as long as `each` says to go on; else after the member that got
+    /// the last of the relay's frames
+    pub fn round(&mut self, owners: &[Hash], now: u64, mut each: impl FnMut(&Hash, &mut Again) -> bool) {
+        let next = self.at.as_ref().map(|(at, _)| owners.partition_point(|o| o < at));
+        let turn = self.last.as_ref().map(|last| owners.partition_point(|o| o <= last));
+        let first = next.or(turn).unwrap_or(0) % owners.len().max(1);
+        self.sent = None;
+        self.tried.retain(|_, t| owners.last().is_some_and(|last| *t < *last));
+        for (i, owner) in owners[first..].iter().chain(&owners[..first]).enumerate() {
+            if !each(owner, self) {
+                return;
+            }
+            if first + i + 1 == owners.len() {
+                // a box left alone in this round has not been asked for those
+                let boxes = &self.boxes;
+                self.tried.retain(|place, _| boxes.get(place).is_some_and(|(at, _)| now < *at));
+            }
+        }
     }
 }
 // the frames one record takes: the account, the record, a look at a newer one
@@ -1554,10 +1718,16 @@ pub fn deliver(
     let mut given = BTreeSet::new();
     // the boxes left for this round, and whether for want of frames
     let mut passed: BTreeMap<u64, bool> = BTreeMap::new();
+    // boxes that answer again: the notes passed over for that go after all
+    let (mut answers, mut second) = (BTreeSet::new(), false);
     let mut after = again.at.take().filter(|(o, _)| *o == owner.owner).map_or(String::new(), |(_, n)| n);
     while let Ok(page) = mine.list_page(NOTES, &after, 512) {
         if page.is_empty() {
-            break;
+            if second || answers.is_empty() {
+                break;
+            }
+            (second, after) = (true, String::new());
+            continue;
         }
         for note in page {
             if over() {
@@ -1567,6 +1737,9 @@ pub fn deliver(
             }
             after = note.clone();
             let Some((place, rest)) = note.strip_prefix(NOTES).and_then(|n| n.split_once('/')).and_then(|(p, r)| Some((p.parse::<u64>().ok()?, r))) else { continue };
+            if second && !answers.contains(&place) {
+                continue;
+            }
             if gone(place) {
                 let _ = mine.delete(&note);
                 continue;
@@ -1596,7 +1769,7 @@ pub fn deliver(
             }
             let of = (owner.owner, place);
             let refused = again.refused.get(&of);
-            if again.boxes.get(&place).is_some_and(|(at, _)| now < *at) || refused.is_some_and(|((at, _), n)| now < *at || note <= *n) {
+            if again.tried.get(&place).is_some_and(|t| owner.owner <= *t) || again.boxes.get(&place).is_some_and(|(at, _)| now < *at) || refused.is_some_and(|((at, _), n)| now < *at || note <= *n) {
                 continue;
             }
             let Some(s) = fleet.store(place) else { continue };
@@ -1610,28 +1783,32 @@ pub fn deliver(
                     let _ = mine.delete(&note);
                     again.boxes.remove(&place);
                     again.in_a_row.remove(&place);
-                    again.refused.remove(&of);
+                    if again.refused.remove(&of).is_some_and(|(_, n)| !n.is_empty()) {
+                        answers.insert(place);
+                    }
                     report.records_sent += 1;
+                    again.sent = Some(owner.owner);
                 }
                 Err(e) => {
                     let unasked = crate::boxes::not_asked(&e);
                     passed.insert(place, unasked);
                     if unasked {
                         report.put_off += 1;
+                        again.last = again.sent.take().or(again.last);
                     } else {
-                        let was = again.boxes.get(&place).copied();
-                        if said_no(&e) {
+                        if !crate::round::is_over(&e) {
+                            let was = again.boxes.get(&place).copied();
                             let wait = longer(refused.map(|r| r.0), now, AGAIN.1);
                             again.refused.insert(of, (wait, note));
-                            let n = again.in_a_row.entry(place).or_default();
-                            *n += 1;
-                            if *n >= IN_A_ROW {
+                            // no answer is asked after once, but it may be this
+                            // record the box hangs on: the next try is another's
+                            let failed = again.in_a_row.entry(place).or_default();
+                            failed.insert(owner.owner);
+                            if !said_no(&e) || failed.len() >= IN_A_ROW {
                                 again.boxes.insert(place, longer(was, now, FAULTY_MOST));
                                 again.in_a_row.remove(&place);
-                                again.tried = Some(owner.owner);
+                                again.tried.insert(place, owner.owner);
                             }
-                        } else if !crate::round::is_over(&e) {
-                            again.boxes.insert(place, longer(was, now, AGAIN.1));
                         }
                         report.waiting += 1;
                     }
@@ -1701,6 +1878,14 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen], mine: &dyn PieceStore, keep
     erasure::restore(&pieces, k, m, st.piece_len as usize).ok()
 }
 
+// a stripe with a piece to be rebuilt: how many more it can lose, and the
+// relay's frames a rebuild may take
+pub struct Due {
+    pub spare: u64,
+    pub frames: u32,
+    pub name: String,
+}
+
 // Stripes this box holds a record of that miss a piece, by the holders the
 // record names and how long each has been silent: read on this box alone, no
 // box asked
@@ -1708,7 +1893,7 @@ fn gather(fleet: &Fleet, st: &Stripe, seen: &[Seen], mine: &dyn PieceStore, keep
 pub struct Missing {
     pub pieces: usize,
     // the stripes with one due whose rebuild falls to this box
-    pub mine: Vec<String>,
+    pub mine: Vec<Due>,
     // where to go on; None once the records are all read
     pub next: Option<String>,
 }
@@ -1733,8 +1918,11 @@ pub fn missing(
         let Some(spare) = (st.n() as u64 - lost.len() as u64).checked_sub(st.k as u64) else { continue };
         let up: BTreeSet<u64> = st.holders.iter().map(|h| h.place).filter(|p| *p == me || silence(*p) < URGENT_AFTER).collect();
         let up: Vec<u64> = up.into_iter().collect();
-        if lost.iter().any(|(piece, s)| *s >= threshold(spare) && repairer(&up, *piece) == Some(me)) {
-            out.mine.push(name);
+        // with a double about, the box whose turn it is may find no room:
+        // after twice the wait it is any holder's (run_box_names)
+        let double = (0..st.n() as u64).any(|i| st.holders.iter().filter(|h| h.piece == i && up.contains(&h.place)).count() > 1);
+        if lost.iter().any(|(piece, s)| *s >= threshold(spare) && (repairer(&up, *piece) == Some(me) || (double && *s >= 2 * threshold(spare)))) {
+            out.mine.push(Due { spare, frames: frames_for(&st), name });
         }
     }
     Ok(out)

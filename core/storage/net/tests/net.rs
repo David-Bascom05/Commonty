@@ -79,6 +79,53 @@ struct World {
     arbiter: LocalArbiter,
 }
 
+// A box as the tests' devices see it. The boxes of a World share one disk, and
+// where the pieces go is settled by the boxes' free room when all else is
+// equal: asked one after the other they would differ by whatever is written
+// between, so each says the same. `Some`: this many GB, without asking the box
+struct Room(Arc<dyn PieceStore>, Option<u64>);
+
+const EVEN: (u64, u64) = (1 << 40, 1 << 41);
+
+impl PieceStore for Room {
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        match self.1 {
+            Some(gb) => Ok((gb << 30, EVEN.1)),
+            None => self.0.space().map(|_| EVEN),
+        }
+    }
+    fn free(&self) -> std::io::Result<u64> { self.space().map(|s| s.0) }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        if self.1.is_some() { return Ok(vec![]); }
+        Ok(self.0.disks()?.into_iter().map(|(disk, _, _, up)| (disk, EVEN.0, EVEN.1, up)).collect())
+    }
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> std::io::Result<Vec<String>> { self.0.list_page(p, a, l) }
+    fn ask_again(&self) { self.0.ask_again() }
+    fn ask_again_hourly(&self) { self.0.ask_again_hourly() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { self.0.takes_checkpoints() }
+    fn retention_capability(&self) -> std::io::Result<bool> { self.0.retention_capability() }
+    fn commit_recovery(&self, n: &str, b: &[u8], d: &[(String, [u8; 32])]) -> std::io::Result<()> { self.0.commit_recovery(n, b, d) }
+    fn commit_recovery_listed(&self, n: &str, b: &[u8], l: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> { self.0.commit_recovery_listed(n, b, l) }
+    fn retention_protected(&self, n: &str) -> std::io::Result<bool> { self.0.retention_protected(n) }
+    fn latch_protection(&self, n: &str) -> std::io::Result<()> { self.0.latch_protection(n) }
+    fn protection_receipt(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.protection_receipt(n) }
+    fn authority_key(&self) -> std::io::Result<[u8; 32]> { self.0.authority_key() }
+    fn shared_challenge(&self, n: &str) -> std::io::Result<[u8; 32]> { self.0.shared_challenge(n) }
+    fn authorize_shared(&self, n: &str, c: [u8; 32], a: &[u8]) -> std::io::Result<()> { self.0.authorize_shared(n, c, a) }
+    fn retirement_proof(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.retirement_proof(n) }
+    fn recovery_receipt(&self, n: &str, e: u64) -> std::io::Result<Vec<u8>> { self.0.recovery_receipt(n, e) }
+    fn admit_recovery_certificate(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.admit_recovery_certificate(n, b) }
+    fn reserve_capacity(&self, n: &str, d: u64) -> std::io::Result<u64> { self.0.reserve_capacity(n, d) }
+    fn capacity_grant(&self, n: &str) -> std::io::Result<u64> { self.0.capacity_grant(n) }
+    fn charged_usage(&self, n: &str) -> std::io::Result<u64> { self.0.charged_usage(n) }
+}
+
 impl World {
     // n independent homes, alternating between two geographic regions
     fn new(n: usize) -> World {
@@ -269,13 +316,17 @@ impl World {
     // the boxes as this device reaches them, with its own key (the recovery
     // key's while it is not in the account)
     fn attach(&self, c: &mut Client) {
+        self.attach_with(c, vec![None; self.boxes.len()]);
+    }
+
+    fn attach_with(&self, c: &mut Client, room: Vec<Option<u64>>) {
         for (i, b) in self.boxes.iter().enumerate() {
             c.attach(
                 place_id(&b.key.verifying_key().to_bytes()),
                 &b.region,
                 &b.home,
                 &format!("box{i}"),
-                Arc::new(self.space(i, c.access().signer)),
+                Arc::new(Room(Arc::new(self.space(i, c.access().signer)), room[i])),
             );
         }
     }
@@ -297,9 +348,9 @@ impl World {
                 Arc::new(self.space(j, Arc::new(self.boxes[i].key.clone())))
             };
             match store.free() {
-                Ok(f) => {
+                Ok(_) => {
                     p.up = true;
-                    p.free = f;
+                    p.free = EVEN.0;
                 }
                 Err(_) => p.up = false,
             }
@@ -572,8 +623,12 @@ fn a_damaged_copy_a_commitment_pins_leaves_the_record_and_is_rebuilt() {
     }
     let report = w.repair_report(&(0..4).collect::<Vec<_>>(), false);
     assert!(report.bad_pieces >= names.len(), "{report:?}");
-    // the store kept the damaged bytes: a commitment pins them
-    assert!(names.iter().all(|n| w.boxes[bad].store.exists(n).unwrap()), "nothing pinned: the test proves nothing");
+    // the store kept the damaged bytes: a commitment pins them. Without
+    // home-loss protection (commonty_storage::protection) nothing pins a copy:
+    // the damaged one is dropped, and the piece rebuilt here or elsewhere
+    if commonty_storage::protection::ON {
+        assert!(names.iter().all(|n| w.boxes[bad].store.exists(n).unwrap()), "nothing pinned: the test proves nothing");
+    }
     let place = commonty_storage_net::config::place_id(&w.boxes[bad].key.verifying_key().to_bytes());
     // the newest record of each stripe (an old one may stay pinned beside the damaged copy)
     let mut newest: std::collections::BTreeMap<String, Stripe> = Default::default();
@@ -586,6 +641,62 @@ fn a_damaged_copy_a_commitment_pins_leaves_the_record_and_is_rebuilt() {
         }
     }
     // a copy the record lists there is a whole one (rebuilt over the damaged)
+    for (name, st) in &newest {
+        for h in st.holders.iter().filter(|h| h.place == place) {
+            let pname = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
+            let whole = w.boxes[bad].store.get(&pname).ok()
+                .is_some_and(|f| commonty_storage::piece::verify(&f, &st.fingerprints[h.piece as usize]).is_ok());
+            assert!(whole, "{name} still lists the damaged copy of piece {}", h.piece);
+        }
+    }
+    all_pieces_somewhere(&w);
+    let mut reader = w.device("reader");
+    reader.sync().unwrap();
+    assert_eq!(reader.get("movie.mkv").unwrap(), movie);
+}
+
+// The same damage, its piece made to be rebuilt on another box: the damaged
+// box is away while the others repair, and comes back. No record lists the
+// damaged copy, every piece is somewhere, and a reader gets the movie (the
+// rebuild elsewhere happened by chance in a busy CI run, 2026-12-23)
+#[test]
+fn a_damaged_copy_rebuilt_on_another_box_leaves_no_record_of_it() {
+    let _scenario = scenario_resources();
+    let mut w = World::new(4);
+    let mut c = w.device("laptop");
+    let movie = data(3_000_000, 7);
+    c.put("movie.mkv", &movie).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let bad = (0..4).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let names = w.boxes[bad].store.list("pieces/").unwrap();
+    let space = format!("o/{}", commonty_storage_net::wire::hex(&w.keys.owner()));
+    for n in &names {
+        let path = w.boxes[bad].disk.root().join(&space).join(n);
+        let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        use std::io::{Seek, SeekFrom, Write};
+        f.seek(SeekFrom::Start(200_000)).unwrap();
+        f.write_all(&[0xA5; 64]).unwrap();
+    }
+    w.stop(bad);
+    let others: Vec<usize> = (0..4).filter(|&i| i != bad).collect();
+    let report = w.repair_report(&others, true);
+    assert!(report.rebuilt >= names.len(), "{report:?}");
+    for n in &names {
+        assert!(others.iter().any(|&i| w.boxes[i].store.exists(n).unwrap()), "{n} not rebuilt on another box");
+    }
+    w.start(bad);
+    w.repair_report(&(0..4).collect::<Vec<_>>(), false);
+    let place = commonty_storage_net::config::place_id(&w.boxes[bad].key.verifying_key().to_bytes());
+    let mut newest: std::collections::BTreeMap<String, Stripe> = Default::default();
+    for b in &w.boxes {
+        for name in b.store.list("stripes/").unwrap_or_default() {
+            let Ok(st) = Stripe::decode(&b.store.get(&name).unwrap()) else { continue };
+            if newest.get(&name).is_none_or(|o| o.rev < st.rev) {
+                newest.insert(name, st);
+            }
+        }
+    }
     for (name, st) in &newest {
         for h in st.holders.iter().filter(|h| h.place == place) {
             let pname = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
@@ -2832,7 +2943,7 @@ fn a_relay_passes_only_when_a_box_of_another_home_reaches_it() {
 #[test]
 fn a_box_converts_its_owners_video_from_the_stripes() {
     let _scenario = scenario_resources();
-    use commonty_movies_convert::order::{self, Kind, Order, Start};
+    use commonty_storage_convert::{self as order, Kind, Order, Start};
     use commonty_storage_net::convert::{Convert, Stores};
     let w = World::new(3);
     let mut c = w.device("phone");
@@ -2912,7 +3023,7 @@ fn a_box_converts_its_owners_video_from_the_stripes() {
 #[cfg(unix)]
 #[test]
 fn a_box_opens_each_chunk_of_a_conversion_once() {
-    use commonty_movies_convert::order::{self, Kind, Order};
+    use commonty_storage_convert::{self as order, Kind, Order};
     use commonty_storage_net::convert::{Convert, Stores};
     use std::sync::atomic::{AtomicU64, Ordering as O};
     struct Counted(Arc<dyn PieceStore>, Arc<AtomicU64>);
@@ -2997,7 +3108,7 @@ fn a_box_opens_each_chunk_of_a_conversion_once() {
 #[test]
 fn a_strangers_orders_are_refused_before_their_bodies_are_read() {
     let _scenario = scenario_resources();
-    use commonty_movies_convert::order::{self, Order};
+    use commonty_storage_convert::{self as order, Order};
     use commonty_storage_net::convert::{Convert, Stores};
     use commonty_transport::{Kind, NodeKey, Peer, Roster, Transport};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -4084,20 +4195,22 @@ fn what_a_boxs_store_refuses_is_refused() {
 }
 
 // A device's folder put back as it was between a save and its upload, no other
-// device: it goes on filling the bundle it had open, the boxes keep the pieces
+// device, and each piece meant for the box it went to before: it goes on filling the bundle it had open, the boxes keep the pieces
 // they have under that name, and what it holds goes under a new one
 #[test]
 fn a_box_keeps_the_piece_it_has_and_the_device_sends_under_a_new_name() {
-    after_an_older_folder(false);
+    after_an_older_folder(false, [3, 2, 1], [3, 2, 1]);
 }
 
 // the same through the path the app's uploader takes (upload.rs)
 #[test]
 fn the_uploader_sends_under_a_new_name_what_a_box_refuses() {
-    after_an_older_folder(true);
+    after_an_older_folder(true, [3, 2, 1], [3, 2, 1]);
 }
 
-fn after_an_older_folder(uploader: bool) {
+// `first` and `second`: the boxes' room at each of the two uploads, by which
+// the pieces are placed
+fn after_an_older_folder(uploader: bool, first: [u64; 3], second: [u64; 3]) {
     let _scenario = scenario_resources();
     use std::{fs, path::Path};
     let w = World::new(3);
@@ -4114,9 +4227,9 @@ fn after_an_older_folder(uploader: bool) {
             }
         }
     };
-    let open = || {
+    let open = |room: [u64; 3]| {
         let mut c = Client::open(&dir).unwrap();
-        w.attach(&mut c);
+        w.attach_with(&mut c, room.map(Some).to_vec());
         c
     };
     let save = |c: &mut Client, name: &str, bytes: &[u8]| {
@@ -4125,21 +4238,23 @@ fn after_an_older_folder(uploader: bool) {
     };
     let (one, three) = (vec![1u8; 3000], vec![3u8; 4000]);
 
-    let mut c = w.device("phone");
+    drop(w.device("phone"));
+    let mut c = open(first);
     save(&mut c, "zero.txt", b"zero");
     c.sync().unwrap();
     save(&mut c, "one.txt", &one);
     drop(c);
     let kept = w.dir.path().join("kept");
     copy(&dir, &kept);
-    let mut c = open();
+    let mut c = open(first);
     save(&mut c, "two.txt", &[2u8; 5000]);
-    c.sync().unwrap();
+    let report = c.sync().unwrap();
+    assert_eq!((report.flush, c.waiting_uploads()), (None, 0), "the boxes do not all have the first content");
     drop(c);
 
     fs::remove_dir_all(&dir).unwrap();
     copy(&kept, &dir);
-    let mut c = open();
+    let mut c = open(second);
     save(&mut c, "three.txt", &three);
     if uploader {
         c.upload_elsewhere = true;
@@ -4162,7 +4277,7 @@ fn after_an_older_folder(uploader: bool) {
     // read from the boxes, not from the device's own copy
     fs::remove_dir_all(dir.join("cache")).unwrap();
     fs::create_dir_all(dir.join("cache")).unwrap();
-    let c = open();
+    let c = open(second);
     for (name, bytes) in [("zero.txt", &b"zero"[..]), ("one.txt", &one), ("three.txt", &three)] {
         assert_eq!(c.get(name).map_err(|e| e.to_string()).as_deref(), Ok(bytes), "{name}");
     }
@@ -4280,4 +4395,79 @@ fn of_two_pieces_put_under_one_name_at_once_one_is_kept() {
         assert_eq!(said[1 - taken[0]], Status::Refused);
         assert!(w.boxes[0].disk.get(&name).unwrap() == bodies[taken[0]], "round {round}: what was taken is what is held");
     }
+}
+
+// Repair may put a lost piece on a box that holds another of the stripe, and
+// a device may move one there: a box takes it, from another box and from the
+// owner, keeps what it had, and refuses only other bytes under a name it has
+#[test]
+fn a_box_takes_a_second_piece_of_a_stripe_it_holds() {
+    let _scenario = scenario_resources();
+    let w = World::new(3);
+    let mut c = w.device("phone");
+    c.put("f", &[5u8; 400_000]).unwrap();
+    c.sync().unwrap();
+    for (i, by_owner) in [(0usize, false), (1, true)] {
+        let from = (i + 1) % 3;
+        let had = w.boxes[i].store.list("pieces/").unwrap();
+        let more = w.boxes[from].store.list("pieces/").unwrap();
+        assert!(!had.is_empty() && more.iter().any(|n| !had.contains(n)));
+        let signer: Arc<dyn KeySigner> = if by_owner { Arc::new(owner_signer(&w.keys)) } else { Arc::new(w.boxes[from].key.clone()) };
+        let door = w.space(i, signer);
+        for name in more.iter().filter(|n| !had.contains(n)) {
+            let bytes = w.boxes[from].store.get(name).unwrap();
+            door.put(name, &bytes).unwrap();
+            door.put(name, &bytes).unwrap();
+            assert!(w.boxes[i].store.get(name).unwrap() == bytes, "{name} by the owner {by_owner}");
+        }
+        assert!(had.iter().all(|n| w.boxes[i].store.exists(n).unwrap()));
+    }
+}
+
+// A round over before the last record is no fault of the pass: the next goes
+// on there, and with it every record has been looked at. The pass counts, as
+// the last full read of each piece and as the one a start waits for
+#[test]
+#[allow(deprecated)] // fetch_update supports the repository's Rust 1.85 MSRV.
+fn a_pass_with_a_round_cut_short_counts_as_whole() {
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(3);
+    let mut c = w.device("laptop");
+    for i in 0..4 {
+        c.put(&format!("note{i}.txt"), &data(40_000, 60 + i)).unwrap();
+        c.flush().unwrap();
+    }
+    c.sync().unwrap();
+    let all = w.repairer(0, &listed).round().stripes;
+    assert!(all >= 3, "{all}");
+    let path = w.boxes[0].disk.root().join("repair-scan.json");
+    let mut cut_short = 0;
+    // over at each of the times a round looks at its clock
+    for looks in 1..200 {
+        let mut r = w.repairer(0, &listed);
+        let _ = std::fs::remove_file(&path);
+        let left = Arc::new(std::sync::atomic::AtomicUsize::new(looks));
+        let clock = left.clone();
+        r.round_clock = Some(Arc::new(move || {
+            use std::sync::atomic::Ordering::SeqCst;
+            match clock.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)) {
+                Ok(_) => std::time::Duration::ZERO,
+                Err(_) => commonty_storage::round::Round::MOST,
+            }
+        }));
+        let cut = r.round();
+        if cut.stripes >= all {
+            break;
+        }
+        if cut.stripes == 0 {
+            continue;
+        }
+        cut_short += 1;
+        left.store(usize::MAX, std::sync::atomic::Ordering::SeqCst);
+        let rest = r.round();
+        assert!(!rest.scrub_pending, "cut at look {looks}: {cut:?} {rest:?}");
+        let said: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(said["completed_since"].as_u64() > Some(0), "cut at look {looks}: {said}");
+    }
+    assert!(cut_short > 0, "no round was cut between records");
 }

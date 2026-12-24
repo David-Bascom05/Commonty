@@ -168,7 +168,7 @@ impl Client {
         let chunks = m.chunks.into_iter().map(|(id, l)| (id, ChunkLoc { bundle, ..l })).collect();
         let target = m.target.unwrap_or_else(|| ratio_for(&self.cat.rules(), b""));
         let up = self.memory_upload(bundle, self.ring.current().0, m.bytes, chunks, target, m.large);
-        Ok(Upload { keep: Some(self.dir.clone()), more, ..up })
+        Ok(Upload { keep: Some(self.dir.to_path_buf()), more, ..up })
     }
 
     /// Whether files can go straight to the boxes: this device is in the
@@ -272,6 +272,7 @@ impl Client {
     }
 
     fn memory_upload(&self, id: Hash, gen: u64, bytes: Vec<u8>, chunks: Vec<(Hash, ChunkLoc)>, target: (u64, u64), large: bool) -> Upload {
+        self.made(id);
         let rec = BundleRec {
             id,
             len: bytes.len() as u64,
@@ -379,7 +380,7 @@ impl Client {
             b.state == BundleState::Stored
                 && b.stripe.as_ref().is_some_and(|s| (s.k, s.m, s.len, &s.fingerprints) == (c.stripe.k, c.stripe.m, c.stripe.len, &c.stripe.fingerprints))
         });
-        same && fs::remove_file(self.cache_path(&c.bundle)).is_ok()
+        same && self.dir.remove(self.cache_path(&c.bundle)).is_ok()
     }
 
     /// Every Stored bundle's cached copy that is checked on the boxes, gone,

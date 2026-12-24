@@ -155,12 +155,18 @@ pub fn create_file(path: &Path, bytes: &[u8], uid: u32, mode: u32) -> Result<(),
         .open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
-    // the service's own files are its own already: a chown to its uid as a
-    // group is refused where its group is another (a build sandbox's)
-    if uid != own_uid() {
-        fchown(&f, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
-    }
+    give(&f, uid)?;
     f.set_permissions(fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())
+}
+
+/// Hands a file or folder to `uid`. The service's own are its own already: a
+/// chown to its uid as a group is refused where its group is another (a build
+/// sandbox's)
+fn give(f: &fs::File, uid: u32) -> Result<(), String> {
+    if uid != own_uid() {
+        fchown(f, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Written whole or not at all, by way of a new file beside it
@@ -577,7 +583,7 @@ impl Job {
                 }
                 if r.trashed.is_none() {
                     self.shut_down(&r, 90);
-                    fs::rename(self.dirs().disks, self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
+                    moved(&self.dirs().disks, &self.config.state.join("trash").join(self.id()))?;
                     r.running = false;
                     r.asleep = false;
                     r.trashed = Some(now());
@@ -586,7 +592,7 @@ impl Job {
             }
             Order::Restore { .. } => {
                 let mut r = self.known()?;
-                fs::rename(self.config.state.join("trash").join(self.id()), self.dirs().disks).map_err(|e| e.to_string())?;
+                moved(&self.config.state.join("trash").join(self.id()), &self.dirs().disks)?;
                 r.trashed = None;
                 r.closing_start = None;
                 Ok((Change::Set(r), json!({"restored": self.id()})))
@@ -601,8 +607,13 @@ impl Job {
                         return Err("signed time is not 90 days past the close yet".into());
                     }
                 }
-                fs::remove_dir_all(self.config.state.join("trash").join(self.id())).map_err(|e| e.to_string())?;
-                let _ = fs::remove_file(self.key());
+                self.halt();
+                self.still()?;
+                // both places: a restore cut short before the record was
+                // written left the disks back among the computers
+                gone(fs::remove_dir_all(self.config.state.join("trash").join(self.id())))?;
+                gone(fs::remove_dir_all(self.dirs().disks))?;
+                gone(fs::remove_file(self.key()))?;
                 Ok((Change::Remove, json!({"purged": self.id()})))
             }
         }
@@ -636,18 +647,36 @@ impl Job {
         let _ = fs::remove_dir_all(self.dirs().run);
     }
 
+    /// An error while a unit of the computer runs, or when that cannot be
+    /// asked: nothing of it may be removed
+    fn still(&self) -> Result<(), String> {
+        let u = unit(self.id());
+        for name in [format!("{u}.service"), format!("{u}-img.service")] {
+            let active = Command::new(&self.config.systemctl).args(["is-active", "--quiet", &name]).status().map_err(|e| format!("asking whether {name} runs: {e}"))?;
+            if active.success() {
+                return Err(format!("{name} still runs: nothing removed"));
+            }
+        }
+        Ok(())
+    }
+
     /// The run directory made afresh, every unit of the computer stopped
     /// first: root's, with the disk key readable by the computer's user
     /// only, and `vm`, the one directory that user owns
     fn stage(&self, uid: u32) -> Result<Dirs, String> {
         self.halt();
         let d = self.dirs();
+        // still set aside: a rebuild that never ended, whose new system disk
+        // may be half written. The one set aside is the computer's
+        if fs::symlink_metadata(set_aside(&d)).is_ok() {
+            fs::rename(set_aside(&d), d.root()).map_err(|e| e.to_string())?;
+        }
         root_dir(&d.run, 0o711)?;
         let key = fs::read(self.key()).map_err(|e| format!("the disk key: {e}"))?;
         create_file(&d.key(), &key, uid, 0o400)?;
         fs::create_dir(d.vm()).map_err(|e| e.to_string())?;
         let vm = fs::File::open(d.vm()).map_err(|e| e.to_string())?;
-        fchown(&vm, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
+        give(&vm, uid)?;
         vm.set_permissions(fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         Ok(d)
     }
@@ -732,7 +761,7 @@ impl Job {
             run(cp)?;
         }
         let f = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&img).map_err(|e| e.to_string())?;
-        fchown(&f, Some(r.uid), Some(r.uid)).map_err(|e| e.to_string())?;
+        give(&f, r.uid)?;
         f.set_permissions(fs::Permissions::from_mode(0o400)).map_err(|e| e.to_string())?;
         fs::rename(&img, d.seed()).map_err(|e| e.to_string())?;
         fs::remove_dir_all(&tmp).map_err(|e| e.to_string())
@@ -847,8 +876,7 @@ impl Job {
         }
         let d = self.stage(r.uid)?;
         let made = (|| {
-            let old = d.disks.join("root.qcow2.old");
-            let _ = fs::remove_file(&old);
+            let old = set_aside(&d);
             fs::rename(d.root(), &old).map_err(|e| e.to_string())?;
             if let Err(e) = self.make_root(&r.settings, &backing, &d, r.uid) {
                 let _ = fs::remove_file(d.root());
@@ -857,7 +885,7 @@ impl Job {
             }
             fs::remove_file(&old).map_err(|e| e.to_string())?;
             if wipe {
-                fs::remove_file(d.home()).map_err(|e| e.to_string())?;
+                gone(fs::remove_file(d.home()))?;
                 self.make_home(&r.settings, &d, r.uid)?;
             }
             Ok(())
@@ -875,6 +903,27 @@ impl Job {
             return self.start(r).map(|(c, _)| (c, answer));
         }
         Ok((Change::Set(r), answer))
+    }
+}
+
+/// The system disk while a rebuild makes a new one
+fn set_aside(d: &Dirs) -> PathBuf {
+    d.disks.join("root.qcow2.old")
+}
+
+/// A computer's disks moved: done already is done
+fn moved(from: &Path, to: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(from).is_err() && fs::symlink_metadata(to).is_ok() {
+        return Ok(());
+    }
+    fs::rename(from, to).map_err(|e| e.to_string())
+}
+
+/// Something removed: gone already is removed
+fn gone(removed: std::io::Result<()>) -> Result<(), String> {
+    match removed {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+        _ => Ok(()),
     }
 }
 
@@ -972,7 +1021,7 @@ mod tests {
         let mut cfg: Config = serde_json::from_value(json!({
             "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
             "state": d.join("state"), "run": d.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": "/i", "nested": false,
-            "attach": "/a", "systemd_run": "/s", "systemctl": "/bin/false", "mkfs_fat": "/m", "mcopy": "/mc", "cpu_millis": 1000, "memory": 1u64 << 30,
+            "attach": "/a", "systemd_run": "/s", "systemctl": "false", "mkfs_fat": "/m", "mcopy": "/mc", "cpu_millis": 1000, "memory": 1u64 << 30,
         })).unwrap();
         cfg.time_policy = Some(fake::policy(90));
         let signed = Arc::new(AtomicU64::new(0));

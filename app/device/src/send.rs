@@ -8,8 +8,9 @@
 use crate::device::Device;
 use commonty_app_core::commands::Uploads;
 use commonty_storage::writes::Writes;
+use commonty_storage::Client;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// a burst is taken as one: sent once the writes pause this long
@@ -74,6 +75,14 @@ struct Off<'a>(&'a AtomicBool);
 impl Drop for Off<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+// `why`: the boxes that do not answer or refuse, with what each said
+fn waits_for(what: &str, why: Option<String>) -> String {
+    match why {
+        Some(why) => format!("saved here, waiting for {what} ({why})"),
+        None => format!("saved here, waiting for {what}"),
     }
 }
 
@@ -172,10 +181,13 @@ impl Device {
                     }
                     // nothing stored yet: a box that refused this account
                     // takes it from a sync, which the clock's sync loop may
-                    // not run for minutes (never behind the window)
-                    if unstored.is_some_and(|at| at.elapsed() < NEW_FOR) {
+                    // not run for minutes (never behind the window). So too
+                    // while the unlock's sync, before which nothing goes up,
+                    // has not reached a box
+                    let held = self.with_client_mut_bg(|c| Ok(c.take_in_first)).unwrap_or(false);
+                    if held || unstored.is_some_and(|at| at.elapsed() < NEW_FOR) {
                         if let Some(Err(e)) = commonty_storage_net::relay_budget::background(|| self.sync_steps()) {
-                            eprintln!("sync for a new account: {e}");
+                            eprintln!("sync before a send: {e}");
                         }
                     }
                 }
@@ -283,9 +295,20 @@ impl Device {
 
     // One send: seal, upload, commit, then tell. In that order, so another
     // device is told of a change once it can read it
-    fn send_round(&self, writes: &Writes, failed: &mut Option<[u8; 32]>) -> Result<bool, String> {
+    pub(crate) fn send_round(&self, writes: &Arc<Writes>, failed: &mut Option<[u8; 32]>) -> Result<bool, String> {
         let count = writes.now().count;
-        self.with_client_mut_bg(|c| c.seal_open().map_err(|e| e.to_string()))?;
+        // `count` is of the client this round began with: the next sitting's
+        // counts anew, and is told by a round of its own
+        let same = |c: &Client| Arc::ptr_eq(writes, &c.writes());
+        let held = self.with_client_mut_bg(|c| {
+            c.seal_open().map_err(|e| e.to_string())?;
+            Ok(c.take_in_first.then(|| c.left_out()))
+        })?;
+        // nothing goes up before the sitting's first sync. Asked once, at the
+        // start: a sync that ends during this round must not make it a send
+        if let Some(why) = held {
+            return Err(waits_for("the first sync", why));
+        }
         let mut uploaded = false;
         let mut told_at = Instant::now();
         while let Some(job) = self.with_client_mut_bg(|c| Ok(c.take_upload_after(failed.as_ref())))? {
@@ -313,28 +336,48 @@ impl Device {
             }
             uploaded = true;
             if told_at.elapsed() >= TELL_EVERY {
-                let _ = self.with_client_away(|c| c.send_catalog(count).map_err(|e| e.to_string()));
+                let _ = self.with_client_away(|c| if same(c) { c.send_catalog(count).map_err(|e| e.to_string()) } else { Ok(false) });
                 told_at = Instant::now();
             }
         }
+        #[cfg(test)]
+        {
+            let step = self.before_tell.lock().unwrap().take();
+            if let Some(step) = step {
+                step();
+            }
+        }
         let told = self.with_client_away(|c| {
+            if !same(c) {
+                return Ok(None);
+            }
+            #[cfg(test)]
+            {
+                let pause = self.before_told.lock().unwrap().clone();
+                if let Some(pause) = pause {
+                    pause.wait();
+                    pause.wait();
+                }
+            }
             // nothing new to upload (a delete, a rename): its recovery commit
             // is a flush's (finish_upload's otherwise)
-            if !uploaded {
-                c.flush().map_err(|e| e.to_string())?;
-            }
+            let flushed = if uploaded { Ok(()) } else { c.flush().map(|_| ()) };
             // one saved again or deleted is missing no longer, from this send on
-            if self.sender.status().missing > 0 {
+            if flushed.is_ok() && self.sender.status().missing > 0 {
                 self.note_lost(c);
             }
-            c.send_catalog(count).map_err(|e| e.to_string())
+            match flushed.and_then(|()| c.send_catalog(count)) {
+                // locked and unlocked meanwhile: no failure of this sitting's
+                Err(_) if c.replaced() => Ok(None),
+                r => r.map(Some).map_err(|e| e.to_string()),
+            }
         });
-        match told {
+        match told.and_then(Result::transpose) {
             None => Ok(false),
             Some(Ok(true)) => Ok(true),
             // flush closed what was written meanwhile: the next round's
             Some(Ok(false)) if self.with_client_mut_bg(|c| Ok(c.writes().now().count != count))? => Ok(false),
-            Some(Ok(false)) => Err("saved here, waiting for a box".into()),
+            Some(Ok(false)) => Err(waits_for("a box", self.with_client_mut_bg(|c| Ok(c.left_out()))?)),
             Some(Err(e)) => Err(e),
         }
     }

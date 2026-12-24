@@ -1,6 +1,8 @@
 //! Whether the services this device talks to answer: the users Worker, the
 //! storage Worker and the mail Worker. Asked while unlocked, every hour
-//! and every 30 seconds while one does not answer; any HTTP answer counts.
+//! and every 30 seconds while one does not answer, and soon after an unlock
+//! the users service did not answer (account.rs, confirm_standing); any HTTP
+//! answer counts.
 //! The page is told when that changes (`commonty-reach`, an event put on
 //! the window, so it needs no permission to listen) and asks again with
 //! `try_now`
@@ -43,7 +45,8 @@ impl Online {
 
     pub fn due(&self, now: u64) -> bool {
         let gap = if self.offline() { WHILE_DOWN } else { EVERY };
-        self.asked.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| now >= t.saturating_add(gap))
+        // a clock set back since the last ask: that time says nothing
+        self.asked.lock().unwrap_or_else(|e| e.into_inner()).is_none_or(|t| now < t || now >= t.saturating_add(gap))
     }
 
     /// Each service asked at once, `ask` saying whether one answers; true
@@ -85,6 +88,8 @@ mod tests {
         assert!(!o.check(&services, 100, |_| true), "all up from the start is no change");
         assert!(!o.offline());
         assert!(!o.due(100 + EVERY - 1) && o.due(100 + EVERY));
+        // the clock set back: asked at once
+        assert!(o.due(99));
         assert!(o.check(&services, 200, |b| b != "m"));
         assert_eq!(o.down(), vec![MAIL]);
         // asked more often while down

@@ -462,6 +462,35 @@ fn removing_drains_the_box_and_keeps_it_out() {
     assert!(remove_box(&mut w.c, &board, &id).is_err());
 }
 
+// Taken off and put back while it still keeps pieces: one of the account's
+// boxes like any other, and its pieces stay
+#[test]
+fn a_box_taken_off_and_added_again_is_the_accounts_and_not_leaving() {
+    let board = Board::default();
+    let mut w = world(3);
+    w.c.set_ratio("/", 2, 1).unwrap();
+    w.c.put("f", &data(600_000, 61)).unwrap();
+    w.c.flush().unwrap();
+    add_box(&w.c, &board, "box0", "attic").unwrap();
+    let held = pieces(&w.boxes[0]);
+    assert!(held > 0 && mine::leaving(&w.c, &board).unwrap().is_empty());
+
+    remove_box(&mut w.c, &board, "box0").unwrap();
+    settle(&mut w.c, &board).unwrap();
+    // no box has room for its pieces: leaving, and not on the account's list,
+    // which is what a claim goes by to add it again (control.rs)
+    assert_eq!(mine::leaving(&w.c, &board).unwrap().iter().map(|b| b.id.as_str()).collect::<Vec<_>>(), ["box0"]);
+    assert!(mine::list_boxes(&w.c, &board).unwrap().is_empty());
+
+    w.c.clock = w.c.clock.map(|t| t + 10);
+    add_box(&w.c, &board, "box0", "attic").unwrap();
+    settle(&mut w.c, &board).unwrap();
+    assert_eq!(mine::list_boxes(&w.c, &board).unwrap().len(), 1);
+    assert!(mine::leaving(&w.c, &board).unwrap().is_empty());
+    assert!(!w.c.drained.contains_key(&100));
+    assert_eq!(pieces(&w.boxes[0]), held);
+}
+
 #[test]
 fn removing_a_box_that_is_away_waits_and_loses_nothing() {
     let board = Board::default();
@@ -643,7 +672,7 @@ fn a_stale_holder_in_the_list_does_not_block_the_move() {
     let x = (0..4).max_by_key(|i| pieces(&w.boxes[*i])).unwrap();
     let place = 100 + x as u64;
     let held = pieces(&w.boxes[x]) as u64;
-    for b in w.c.cat.bundles.values_mut() {
+    w.c.cat.bundles.change(|_| true, |b| {
         let st = b.stripe.as_mut().unwrap();
         let free = (100..104)
             .find(|p| !st.holders.iter().any(|h| h.place == *p))
@@ -653,7 +682,7 @@ fn a_stale_holder_in_the_list_does_not_block_the_move() {
             place: free,
             gen: 0,
         });
-    }
+    });
     w.c.set_drained(BTreeMap::from([(place, 0)])).unwrap();
     let d = w.c.drain(place).unwrap();
     assert_eq!((d.moved, d.no_room), (held, 0));
@@ -887,6 +916,96 @@ fn a_box_that_may_hold_a_piece_of_the_stripe_never_takes_another() {
         assert_eq!(w.boxes[free].list("pieces/").unwrap().len(), before, "a second piece of the stripe on one box");
         assert!(w.c.held_at(gone) > 0);
     }
+}
+
+// A piece whose other copy is on a box with another piece of the stripe is
+// moved off a removed box like an only copy, or waits there for a box with room
+#[test]
+fn removing_a_box_never_leaves_two_pieces_on_one() {
+    use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
+    use commonty_storage_core::durable::Holder;
+    let mut w = world(4);
+    w.c.set_ratio("/", 2, 1).unwrap();
+    w.c.put("f", &data(600_000, 61)).unwrap();
+    w.c.flush().unwrap();
+    let mut st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let free = (0..4).find(|i| !st.holders.iter().any(|h| h.place == 100 + *i as u64)).unwrap();
+    let (gone, lost) = (st.holders[0], st.holders[1]);
+    // the free box holds both, and the second's own box is off
+    for h in [gone, lost] {
+        let name = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
+        w.boxes[free].put(&name, &w.boxes[(h.place - 100) as usize].get(&name).unwrap()).unwrap();
+        st.holders.push(Holder { piece: h.piece, place: 100 + free as u64, gen: 1 });
+    }
+    st.rev += 1;
+    st.sign(w.c.device_key().as_ref());
+    for b in &w.boxes {
+        b.put(&stripe_name(&st.bundle, st.k, st.m), &st.encode()).unwrap();
+    }
+    w.boxes[(lost.place - 100) as usize].offline.store(true, Ordering::SeqCst);
+    w.c.set_drained(BTreeMap::from([(gone.place, 0)])).unwrap();
+    let d = w.c.drain(gone.place).unwrap();
+    assert_eq!((d.moved, d.no_room), (0, 1), "{d:?}");
+    assert_eq!(pieces(&w.boxes[(gone.place - 100) as usize]), 1);
+    let more = Arc::new(MemStore::new(1 << 40));
+    w.c.attach(104, "region1", "home4", "box4", more.clone());
+    let d = w.c.drain(gone.place).unwrap();
+    assert_eq!((d.moved, d.no_room), (1, 0), "{d:?}");
+    assert_eq!((pieces(&more), pieces(&w.boxes[(gone.place - 100) as usize])), (1, 0));
+    assert_eq!(w.c.held_at(gone.place), 0);
+
+    // the removed box is wiped and gone, then the one that was off is back
+    // with its old record: all end on the new one, each piece on its own box
+    let name = stripe_name(&st.bundle, st.k, st.m);
+    let (left, back) = (w.boxes[(gone.place - 100) as usize].clone(), w.boxes[(lost.place - 100) as usize].clone());
+    for n in left.list("").unwrap() {
+        left.delete(&n).unwrap();
+    }
+    left.offline.store(true, Ordering::SeqCst);
+    let new = w.boxes.iter().chain([&more]).filter(|b| !Arc::ptr_eq(b, &left)).cloned().collect::<Vec<_>>();
+    back.offline.store(false, Ordering::SeqCst);
+    let read = |b: &Arc<MemStore>| Stripe::decode(&b.get(&name).unwrap()).unwrap();
+    assert!(read(&back).rev < read(&more).rev && read(&back).holders.iter().any(|h| h.place == gone.place));
+    w.c.repair(false).unwrap();
+    w.c.sync().unwrap();
+    w.c.drain(gone.place).unwrap();
+    let last = read(&more);
+    assert!(!last.holders.iter().any(|h| h.place == gone.place), "{:?}", last.holders);
+    for b in &new {
+        assert_eq!((read(b).rev, read(b).holders), (last.rev, last.holders.clone()));
+    }
+    let on = |i: u64| new.iter().enumerate().filter(|(_, b)| b.exists(&piece_name(&st.bundle, st.k, st.m, i as u32)).unwrap()).map(|(at, _)| at).collect::<Vec<_>>();
+    let (a, b, c) = (on(0), on(1), on(2));
+    assert!(a.iter().any(|x| b.iter().any(|y| c.iter().any(|z| x != y && y != z && x != z))), "{a:?} {b:?} {c:?}");
+    assert_eq!(w.c.get("f").unwrap(), data(600_000, 61));
+}
+
+// With every other box off nothing goes from the one being removed
+#[test]
+fn a_removed_box_keeps_its_piece_until_enough_others_know() {
+    use commonty_storage::stripe::piece_name;
+    let mut w = world(4);
+    w.c.set_ratio("/", 2, 1).unwrap();
+    w.c.put("f", &data(600_000, 61)).unwrap();
+    w.c.flush().unwrap();
+    let st = w.c.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let gone = st.holders[0];
+    for h in &st.holders[1..] {
+        w.boxes[(h.place - 100) as usize].offline.store(true, Ordering::SeqCst);
+    }
+    w.c.set_drained(BTreeMap::from([(gone.place, 0)])).unwrap();
+    let d = w.c.drain(gone.place).unwrap();
+    assert_eq!(d.waiting, 1, "{d:?}");
+    let name = piece_name(&st.bundle, st.k, st.m, gone.piece as u32);
+    assert!(w.boxes[(gone.place - 100) as usize].exists(&name).unwrap());
+    assert!(w.c.held_at(gone.place) > 0);
+    // they are back: it moves
+    for b in &w.boxes {
+        b.offline.store(false, Ordering::SeqCst);
+    }
+    w.c.drain(gone.place).unwrap();
+    assert!(!w.boxes[(gone.place - 100) as usize].exists(&name).unwrap());
+    assert_eq!(w.c.held_at(gone.place), 0);
 }
 
 // The owner's keep record keeps a piece on a box of its own when one has a

@@ -1,0 +1,4 @@
+# commonty-power: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Debug, PartialEq, Eq)] pub struct OnBattery
+crate: #[derive(Debug, PartialEq, Eq)] pub struct OnBattery :: pub percent: Option<u8>
+crate: pub fn on_battery(supplies: &std::path::Path) -> Option<OnBattery>

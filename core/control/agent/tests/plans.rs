@@ -238,3 +238,31 @@ fn without_storage_a_plan_still_runs_replicated_services() {
     let c = config();
     assert!(c.copies_file.is_empty() && !c.by_boxes(&c.contracts[0]));
 }
+
+// one service that does not start, and another after it
+#[test]
+fn one_service_that_fails_does_not_keep_the_others_from_starting() {
+    let mut c = config();
+    let mut j = c.initialize().unwrap();
+    let mut second = c.contracts[0].clone();
+    second.id = 3;
+    second.adapter = Adapter::SealedMail;
+    c.contracts.push(second);
+    let a = |id: u64, service: u64| -> commonty_control_worker::scheduler::Assignment { serde_json::from_value(serde_json::json!({
+        "id": id, "service": service, "box_id": 7, "box_epoch": 1, "generation": 1, "contract": "x", "release": "r",
+        "resources": resources(), "desired": true, "applied": false, "ready": false, "reservation": "Allocated", "job": null
+    })).unwrap() };
+    j.desired = Some(BoxPlan { release_descriptor: String::new(), report_sequence: 1, epoch: 1, assignments: vec![a(5, 1), a(6, 3)], stops: vec![], events: vec![], slow_until: 0 });
+    struct GitFails(Vec<Adapter>);
+    impl v2::Driver for GitFails {
+        fn service(&mut self, adapter: Adapter, _: bool) -> Result<(), String> {
+            if adapter == Adapter::PublicGit { return Err("installed service transition failed".into()); }
+            self.0.push(adapter);
+            Ok(())
+        }
+        fn job(&mut self, _: &commonty_control_worker::protocol::JobAssignment, _: &str) -> Result<v2::Observation, String> { Err("none".into()) }
+    }
+    let mut d = GitFails(vec![]);
+    let r = v2::apply(&c, &mut j, &mut d);
+    assert_eq!(d.0, [Adapter::SealedMail], "mail never started: {r:?}");
+}

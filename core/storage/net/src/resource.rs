@@ -2,7 +2,7 @@
 //! A permit reserves a maximum frame plus decoder/answer/RPC copies until send ends.
 use crate::wire::{now, Key};
 use commonty_storage::boxes::PieceStore;
-use commonty_storage::repair::Silences;
+use commonty_storage::repair::{Kept, Silences};
 use commonty_storage_core::repair::URGENT_AFTER;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -137,6 +137,8 @@ pub struct PeerCache {
     slots: Mutex<HashMap<(Key, [u8; 32]), PeerSlot>>,
     /// how long each place has been silent
     pub silences: Mutex<Silences>,
+    /// how long this box was off before it started
+    pub off: u64,
     /// what each peer last said: it stands while the peer is not asked
     pub told: Mutex<HashMap<Key, Told>>,
 }
@@ -156,13 +158,37 @@ pub struct Told {
 const ROOM_EVERY: u64 = 3 * 3600;
 const PEER_HOUR: u64 = 3600;
 const DISKS_EVERY: u64 = 86_400;
+const SILENCES: &str = "repair-silences.json";
 impl Default for PeerCache {
     fn default() -> PeerCache {
-        PeerCache { slots: Mutex::default(), silences: Mutex::new(Silences::new(now())), told: Mutex::default() }
+        PeerCache { slots: Mutex::default(), silences: Mutex::new(Silences::new(now())), off: 0, told: Mutex::default() }
     }
 }
 type PeerSlot = Arc<std::sync::Mutex<Option<(std::time::Instant, PeerObservation)>>>;
 impl PeerCache {
+    /// The silences as `save` left them in `dir`; from now on when there are
+    /// none. The same when they cannot be read, which is said: a rebuild only
+    /// comes later for it, never too early, and the next round keeps them anew
+    pub fn kept_in(dir: &std::path::Path) -> PeerCache {
+        let read = commonty_storage::kept::read(&dir.join(SILENCES))
+            .and_then(|b| b.map(|b| serde_json::from_slice::<Kept>(&b).map_err(std::io::Error::from)).transpose());
+        let kept = match read {
+            Ok(Some(kept)) => kept,
+            Ok(None) => return PeerCache::default(),
+            Err(e) => {
+                eprintln!("repair: how long the other boxes were silent could not be read, counted from now: {e}");
+                return PeerCache::default();
+            }
+        };
+        let t = now();
+        PeerCache { silences: Mutex::new(Silences::kept(&kept, t)), off: t.saturating_sub(kept.at), ..PeerCache::default() }
+    }
+
+    pub fn save(&self, dir: &std::path::Path, t: u64) -> std::io::Result<()> {
+        let kept = self.silences.lock().unwrap_or_else(|e| e.into_inner()).keep(t);
+        commonty_storage::boxes::atomic_write(dir, SILENCES, &serde_json::to_vec(&kept).map_err(std::io::Error::other)?, None)
+    }
+
     /// What a box said, or that it did not answer, stands this long for the
     /// other disks' rounds
     pub const HOLD: Duration = Duration::from_secs(30);
@@ -189,6 +215,14 @@ impl PeerCache {
     /// The answers of the last half minute, to be asked for again
     pub fn forget(&self) {
         self.slots.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// `key` is asked at the next round, whatever it was last found to be
+    pub fn again(&self, key: &Key) {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner()).retain(|(k, _), _| k != key);
+        if let Some(known) = self.told.lock().unwrap_or_else(|e| e.into_inner()).get_mut(key) {
+            known.next = 0;
+        }
     }
 
     /// `key` asked for its free space and disks, one of `peers`: any time on a

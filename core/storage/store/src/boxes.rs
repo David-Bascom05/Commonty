@@ -135,6 +135,12 @@ pub trait PieceStore: Send + Sync {
     // and whether it is up; none for a store of one disk, and for a box too
     // old to say (commonty_storage_core::disks::disks_or_one)
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>>;
+    // Something says the box may be back: whatever held its questions back
+    // for not answering is forgotten, and the next one is asked
+    fn ask_again(&self) {}
+    // the same on a guess alone, so at most once an hour: a box that is in
+    // fact gone costs the relay's day no more than 24 frames by it
+    fn ask_again_hourly(&self) {}
     // whether the store takes account chains from a checkpoint (CTYACCT2,
     // storage.md, Checkpoints): a box says so (`FEATURE_CHECKPOINTS`), one
     // too old to read them answers without saying; an error is neither (ask
@@ -177,7 +183,7 @@ impl DirStore {
             Err(e) => Err(e),
         })?;
         if same {
-            at("flush", crate::nofollow::open(&dest).and_then(|f| f.sync_all()))?;
+            at("flush", sync_file(&dest))?;
         } else {
             at("write", atomic_write(&self.root, name, bytes, self.faults.as_deref()))?;
         }
@@ -258,26 +264,38 @@ pub struct Faults {
     countdown: AtomicU64,
     armed: AtomicBool,
     crashed: AtomicBool,
+    // the failure is a full disk's, not a machine that stopped
+    full: AtomicBool,
     pub steps: AtomicU64,
 }
 
 impl Faults {
     pub fn crash_after(&self, steps: u64) {
+        self.full.store(false, Ordering::SeqCst);
         self.countdown.store(steps, Ordering::SeqCst);
         self.armed.store(true, Ordering::SeqCst);
         self.crashed.store(false, Ordering::SeqCst);
+    }
+    /// The same, as a disk with no room left: each step from then on fails
+    /// as one does, and what a failed write leaves is taken away
+    pub fn full_after(&self, steps: u64) {
+        self.crash_after(steps);
+        self.full.store(true, Ordering::SeqCst);
+    }
+    fn failure(&self) -> io::Error {
+        if self.full.load(Ordering::SeqCst) { io::ErrorKind::StorageFull.into() } else { io::Error::other("crashed") }
     }
     pub fn disarm(&self) {
         self.armed.store(false, Ordering::SeqCst);
         self.crashed.store(false, Ordering::SeqCst);
     }
     pub fn crashed(&self) -> bool {
-        self.crashed.load(Ordering::SeqCst)
+        self.crashed.load(Ordering::SeqCst) && !self.full.load(Ordering::SeqCst)
     }
     pub fn step(&self) -> io::Result<()> {
         self.steps.fetch_add(1, Ordering::SeqCst);
         if self.crashed.load(Ordering::SeqCst) {
-            return Err(io::Error::other("crashed"));
+            return Err(self.failure());
         }
         // one atomic step: writers run in parallel, and a separate check and
         // decrement let two of them slip past zero together
@@ -286,7 +304,7 @@ impl Faults {
             loop {
                 if c == 0 {
                     self.crashed.store(true, Ordering::SeqCst);
-                    return Err(io::Error::other("crashed"));
+                    return Err(self.failure());
                 }
                 match self
                     .countdown
@@ -315,7 +333,7 @@ pub fn sync_file(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     return OpenOptions::new().write(true).open(path)?.sync_all();
     #[cfg(not(windows))]
-    return File::open(path)?.sync_all();
+    return crate::nofollow::open(path)?.sync_all();
 }
 
 /// A directory's entries flushed to the disk. Windows opens no directory as a
@@ -425,19 +443,28 @@ fn mutation_lock(root: &Path) -> io::Result<File> {
     exclusive_file_lock(file)
 }
 
+// how long a lock is waited for where the system does not wait itself
+#[cfg(any(windows, test))]
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[cfg(any(windows, test))]
+fn wait_for_lock(file: &File, most: std::time::Duration) -> io::Result<()> {
+    let began = std::time::Instant::now();
+    while !crate::folder::try_lock(file)? {
+        if began.elapsed() >= most {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "another program has the lock"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    Ok(())
+}
+
 /// Lock a stable authority-owned inode until the returned file is dropped.
 pub fn exclusive_file_lock(file: File) -> io::Result<File> {
     #[cfg(unix)]
     rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).map_err(io::Error::from)?;
     #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        // SAFETY: the file owns this valid handle; locking one marker byte
-        // changes no file content. Closing the handle releases the lock.
-        if unsafe { windows_sys::Win32::Storage::FileSystem::LockFile(file.as_raw_handle(), 0, 0, 1, 0) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
+    wait_for_lock(&file, LOCK_WAIT)?;
     Ok(file)
 }
 
@@ -1604,6 +1631,8 @@ impl PieceStore for Scoped {
     fn space(&self) -> io::Result<(u64, u64)> {
         self.inner.space()
     }
+    fn ask_again(&self) { self.inner.ask_again() }
+    fn ask_again_hourly(&self) { self.inner.ask_again_hourly() }
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
         self.inner.disks()
     }
@@ -1680,5 +1709,32 @@ mod listed_names_tests {
         }
         assert!(store.list("pieces/").unwrap().is_empty());
         assert_eq!(blob_name(&Path::new("a").join("b").join("c")), "a/b/c");
+    }
+
+    // a value sent again is only flushed: Windows flushes through a handle
+    // open for writing alone
+    #[test]
+    fn a_value_put_again_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = DirStore::create(dir.path()).unwrap();
+        for _ in 0..2 {
+            store.put("index/0000000000000001.mark", b"1").unwrap();
+        }
+        assert_eq!(store.get("index/0000000000000001.mark").unwrap(), b"1");
+    }
+
+    #[test]
+    fn a_lock_is_waited_for_and_not_without_end() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(MARKER), b"x").unwrap();
+        let open = || OpenOptions::new().read(true).write(true).open(dir.path().join(MARKER)).unwrap();
+        let has = exclusive_file_lock(open()).unwrap();
+        assert_eq!(wait_for_lock(&open(), Duration::from_millis(50)).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let other = open();
+        let waits = std::thread::spawn(move || wait_for_lock(&other, LOCK_WAIT));
+        std::thread::sleep(Duration::from_millis(50));
+        drop(has);
+        waits.join().unwrap().unwrap();
     }
 }

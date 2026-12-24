@@ -3385,97 +3385,182 @@ def access.fresh_epoch
     ok (core.result.Result.Ok a.next_epoch, { a with next_epoch := n })
 
 /-- [commonty_accounts_core::access::needed_by]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 924:4-935:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 924:4-938:5 -/
 @[rust_loop]
 def access.needed_by_loop
   (v : alloc.vec.Vec access.Grant) (p : Array Std.U8 32#usize)
-  (r : access.Reach) (mine : alloc.vec.Vec Std.U64)
-  (out : alloc.vec.Vec access.Where) (i : Std.Usize) :
-  Result (alloc.vec.Vec access.Where)
+  (r : access.Reach) (taken : alloc.vec.Vec Bool)
+  (mine : alloc.vec.Vec Std.U64) (out : alloc.vec.Vec access.Where)
+  (i : Std.Usize) :
+  Result ((alloc.vec.Vec access.Where) × (alloc.vec.Vec Bool))
   := do
   let i1 := alloc.vec.Vec.len v
   if i < i1
   then
-    let g ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice access.Grant)
-        v i
-    let out1 ←
-      match g.at with
-      | access.Where.Everything => ok out
-      | access.Where.Service _ => ok out
-      | access.Where.Thing s _ =>
-        do
-        let s1 := alloc.vec.Vec.deref mine
-        let b ← access.reaches_with g.who p s1
+    let i2 := alloc.vec.Vec.len taken
+    if i < i2
+    then
+      let b ←
+        alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Bool) taken
+          i
+      let (taken1, out1) ←
         if b
-        then
-          let i2 ← access.reach_level r (access.Where.Service s)
-          if i2 = 0#u8
-          then alloc.vec.Vec.push out g.at
-          else ok out
-        else ok out
-    let i2 ← i + 1#usize
-    access.needed_by_loop v p r mine out1 i2
-  else ok out
+        then ok (taken, out)
+        else
+          do
+          let g ←
+            alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+              access.Grant) v i
+          match g.at with
+          | access.Where.Everything => ok (taken, out)
+          | access.Where.Service _ => ok (taken, out)
+          | access.Where.Thing s _ =>
+            let s1 := alloc.vec.Vec.deref mine
+            let b1 ← access.reaches_with g.who p s1
+            if b1
+            then
+              let i3 ← access.reach_level r (access.Where.Service s)
+              if i3 = 0#u8
+              then
+                let out2 ← alloc.vec.Vec.push out g.at
+                let (_, index_mut_back) ←
+                  alloc.vec.Vec.index_mut
+                    (core.slice.index.SliceIndexUsizeSlice Bool) taken i
+                let taken2 := index_mut_back true
+                ok (taken2, out2)
+              else ok (taken, out)
+            else ok (taken, out)
+      let i3 ← i + 1#usize
+      access.needed_by_loop v p r taken1 mine out1 i3
+    else ok (out, taken)
+  else ok (out, taken)
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::needed_by]:
-    Source: 'core/accounts/core/src/access.rs', lines 920:0-937:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 920:0-940:1 -/
 def access.needed_by
-  (a : access.Access) (p : Array Std.U8 32#usize) (r : access.Reach) :
-  Result (alloc.vec.Vec access.Where)
+  (a : access.Access) (p : Array Std.U8 32#usize) (r : access.Reach)
+  (taken : alloc.vec.Vec Bool) :
+  Result ((alloc.vec.Vec access.Where) × (alloc.vec.Vec Bool))
   := do
   let s := alloc.vec.Vec.deref a.teams
   let mine ← access.teams_of s p
-  access.needed_by_loop a.grants p r mine (alloc.vec.Vec.new access.Where)
-    0#usize
+  access.needed_by_loop a.grants p r taken mine (alloc.vec.Vec.new
+    access.Where) 0#usize
 
 /-- [commonty_accounts_core::access::needed_by_all]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 944:4-952:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 948:4-951:5 -/
 @[rust_loop]
-def access.needed_by_all_loop
-  (a : access.Access) (people : Slice (Array Std.U8 32#usize))
-  (known : Slice access.Reach) (out : alloc.vec.Vec access.Where)
-  (i : Std.Usize) :
+def access.needed_by_all_loop0
+  (a : access.Access) (taken : alloc.vec.Vec Bool) (g : Std.Usize) :
+  Result (access.Kind × org.Org × (alloc.vec.Vec access.Team) ×
+    (alloc.vec.Vec access.Grant) × (alloc.vec.Vec access.KeySet) × Std.U64 ×
+    (alloc.vec.Vec access.Made) × access.Made × Std.U64 × Bool ×
+    (alloc.vec.Vec Bool))
+  := do
+  let i := alloc.vec.Vec.len a.grants
+  if g < i
+  then
+    let taken1 ← alloc.vec.Vec.push taken false
+    let g1 ← g + 1#usize
+    access.needed_by_all_loop0 a taken1 g1
+  else
+    ok (a.kind, a.org, a.teams, a.grants, a.keys, a.next_epoch, a.made,
+      a.made_all, a.next_team, a.closed, taken)
+partial_fixpoint
+
+/-- [commonty_accounts_core::access::needed_by_all]: loop 1:
+    Source: 'core/accounts/core/src/access.rs', lines 954:4-962:5 -/
+@[rust_loop]
+def access.needed_by_all_loop1
+  (k : access.Kind) (o : org.Org) (v : alloc.vec.Vec access.Team)
+  (v1 : alloc.vec.Vec access.Grant) (v2 : alloc.vec.Vec access.KeySet)
+  (i : Std.U64) (v3 : alloc.vec.Vec access.Made) (m : access.Made)
+  (i1 : Std.U64) (b : Bool) (people : Slice (Array Std.U8 32#usize))
+  (known : Slice access.Reach) (taken : alloc.vec.Vec Bool)
+  (out : alloc.vec.Vec access.Where) (i2 : Std.Usize) :
   Result (alloc.vec.Vec access.Where)
   := do
-  let i1 := Slice.len people
-  if i < i1
+  let i3 := Slice.len people
+  if i2 < i3
   then
-    let i2 := Slice.len known
-    let more ←
-      if i < i2
+    let i4 := Slice.len known
+    let (taken1, more) ←
+      if i2 < i4
       then
         do
-        let a1 ← Slice.index_usize people i
-        let r ← Slice.index_usize known i
-        access.needed_by a a1 r
+        let a ← Slice.index_usize people i2
+        let r ← Slice.index_usize known i2
+        let (more1, taken2) ←
+          access.needed_by
+            {
+              kind := k,
+              org := o,
+              teams := v,
+              grants := v1,
+              keys := v2,
+              next_epoch := i,
+              made := v3,
+              made_all := m,
+              next_team := i1,
+              closed := b
+            } a r taken
+        ok (taken2, more1)
       else
         do
-        let a1 ← Slice.index_usize people i
-        let r ← access.reach_of a a1
-        access.needed_by a a1 r
+        let a ← Slice.index_usize people i2
+        let r ←
+          access.reach_of
+            {
+              kind := k,
+              org := o,
+              teams := v,
+              grants := v1,
+              keys := v2,
+              next_epoch := i,
+              made := v3,
+              made_all := m,
+              next_team := i1,
+              closed := b
+            } a
+        let (more1, taken2) ←
+          access.needed_by
+            {
+              kind := k,
+              org := o,
+              teams := v,
+              grants := v1,
+              keys := v2,
+              next_epoch := i,
+              made := v3,
+              made_all := m,
+              next_team := i1,
+              closed := b
+            } a r taken
+        ok (taken2, more1)
     let s := alloc.vec.Vec.deref more
     let out1 ←
       alloc.vec.Vec.extend_from_slice access.Where.Insts.CoreCloneClone out s
-    let i3 ← i + 1#usize
-    access.needed_by_all_loop a people known out1 i3
+    let i5 ← i2 + 1#usize
+    access.needed_by_all_loop1 k o v v1 v2 i v3 m i1 b people known taken1 out1
+      i5
   else ok out
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::needed_by_all]:
-    Source: 'core/accounts/core/src/access.rs', lines 941:0-954:1 -/
-@[reducible]
+    Source: 'core/accounts/core/src/access.rs', lines 945:0-964:1 -/
 def access.needed_by_all
   (a : access.Access) (people : Slice (Array Std.U8 32#usize))
   (known : Slice access.Reach) :
   Result (alloc.vec.Vec access.Where)
   := do
-  access.needed_by_all_loop a people known (alloc.vec.Vec.new access.Where)
-    0#usize
+  let (k, o, v, v1, v2, i, v3, m, i1, b, taken) ←
+    access.needed_by_all_loop0 a (alloc.vec.Vec.new Bool) 0#usize
+  access.needed_by_all_loop1 k o v v1 v2 i v3 m i1 b people known taken
+    (alloc.vec.Vec.new access.Where) 0#usize
 
 /-- [commonty_accounts_core::access::thing_list]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 997:4-1008:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1007:4-1018:5 -/
 @[rust_loop]
 def access.thing_list_loop
   (places : Slice access.Where) (raw : alloc.vec.Vec access.ThingReach)
@@ -3501,7 +3586,7 @@ def access.thing_list_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::thing_list]:
-    Source: 'core/accounts/core/src/access.rs', lines 994:0-1010:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1004:0-1020:1 -/
 def access.thing_list
   (places : Slice access.Where) :
   Result (alloc.vec.Vec access.ThingReach)
@@ -3514,7 +3599,7 @@ def access.thing_list
   access.dedup_things s1
 
 /-- [commonty_accounts_core::access::keyset_places]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 985:4-989:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 995:4-999:5 -/
 @[rust_loop]
 def access.keyset_places_loop
   (keys : Slice access.KeySet) (out : alloc.vec.Vec access.Where)
@@ -3532,14 +3617,14 @@ def access.keyset_places_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::keyset_places]:
-    Source: 'core/accounts/core/src/access.rs', lines 982:0-991:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 992:0-1001:1 -/
 @[reducible]
 def access.keyset_places
   (keys : Slice access.KeySet) : Result (alloc.vec.Vec access.Where) := do
   access.keyset_places_loop keys (alloc.vec.Vec.new access.Where) 0#usize
 
 /-- [commonty_accounts_core::access::make_sets]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 964:4-980:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 974:4-990:1 -/
 @[rust_loop]
 def access.make_sets_loop
   (k : access.Kind) (o : org.Org) (v : alloc.vec.Vec access.Team)
@@ -3680,7 +3765,7 @@ def access.make_sets_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::make_sets]:
-    Source: 'core/accounts/core/src/access.rs', lines 960:0-980:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 970:0-990:1 -/
 def access.make_sets
   (a : access.Access) (places : Slice access.Where)
   (actor : Array Std.U8 32#usize) (strict : Bool) (now : Std.U64) :
@@ -3696,7 +3781,7 @@ def access.make_sets
     0#usize
 
 /-- [commonty_accounts_core::access::grant_places]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1015:4-1019:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1025:4-1029:5 -/
 @[rust_loop]
 def access.grant_places_loop
   (grants : Slice access.Grant) (out : alloc.vec.Vec access.Where)
@@ -3714,14 +3799,14 @@ def access.grant_places_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::grant_places]:
-    Source: 'core/accounts/core/src/access.rs', lines 1012:0-1021:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1022:0-1031:1 -/
 @[reducible]
 def access.grant_places
   (grants : Slice access.Grant) : Result (alloc.vec.Vec access.Where) := do
   access.grant_places_loop grants (alloc.vec.Vec.new access.Where) 0#usize
 
 /-- [commonty_accounts_core::access::set_unused]:
-    Source: 'core/accounts/core/src/access.rs', lines 1043:0-1055:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1053:0-1065:1 -/
 def access.set_unused
   (set : access.KeySet) (gone : Slice access.ThingReach)
   (still : Slice access.ThingReach) :
@@ -3740,7 +3825,7 @@ def access.set_unused
     else ok false
 
 /-- [commonty_accounts_core::access::free_unused]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1033:4-1039:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1043:4-1049:5 -/
 @[rust_loop]
 def access.free_unused_loop
   (v : alloc.vec.Vec access.KeySet) (gone : alloc.vec.Vec access.ThingReach)
@@ -3766,7 +3851,7 @@ def access.free_unused_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::free_unused]:
-    Source: 'core/accounts/core/src/access.rs', lines 1025:0-1041:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1035:0-1051:1 -/
 def access.free_unused
   (a : access.Access) (places : Slice access.Where) :
   Result access.Access
@@ -3786,7 +3871,7 @@ def access.free_unused
     ok { a with keys := kept }
 
 /-- [commonty_accounts_core::access::same_removers]:
-    Source: 'core/accounts/core/src/access.rs', lines 1057:0-1062:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1067:0-1072:1 -/
 def access.same_removers
   (x : org.Removers) (y : org.Removers) : Result Bool := do
   match x with
@@ -3800,7 +3885,7 @@ def access.same_removers
     | org.Removers.OwnersAndAdmins => ok true
 
 /-- [commonty_accounts_core::access::is_owner_of]:
-    Source: 'core/accounts/core/src/access.rs', lines 1064:0-1069:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1074:0-1079:1 -/
 def access.is_owner_of
   (a : access.Access) (k : Array Std.U8 32#usize) : Result Bool := do
   let o ← access.role_of a k
@@ -4023,7 +4108,7 @@ def org.succeed
       else ok (core.result.Result.Ok i, { o with members := v })
 
 /-- [commonty_accounts_core::access::change]:
-    Source: 'core/accounts/core/src/access.rs', lines 1072:0-1272:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1082:0-1282:1 -/
 def access.change
   (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op)
   (now : Std.U64) (seen : Slice Std.U64) :
@@ -4379,7 +4464,7 @@ def access.change
           ok (r1, a1)
 
 /-- [commonty_accounts_core::access::affected]:
-    Source: 'core/accounts/core/src/access.rs', lines 1275:0-1297:1
+    Source: 'core/accounts/core/src/access.rs', lines 1285:0-1307:1
     Visibility: public -/
 def access.affected
   (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op) :
@@ -4430,7 +4515,7 @@ def access.affected
   | access.Op.Open _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
 
 /-- [commonty_accounts_core::access::gaining]:
-    Source: 'core/accounts/core/src/access.rs', lines 1301:0-1315:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1311:0-1325:1 -/
 def access.gaining
   (a : access.Access) (op : access.Op) :
   Result (alloc.vec.Vec (Array Std.U8 32#usize))
@@ -4468,7 +4553,7 @@ def access.gaining
   | access.Op.Open _ => ok (alloc.vec.Vec.new (Array Std.U8 32#usize))
 
 /-- [commonty_accounts_core::access::places_of]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1333:4-1339:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1343:4-1349:5 -/
 @[rust_loop]
 def access.places_of_loop
   (grants : Slice access.Grant) (who : access.Who)
@@ -4489,7 +4574,7 @@ def access.places_of_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::places_of]:
-    Source: 'core/accounts/core/src/access.rs', lines 1330:0-1341:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1340:0-1351:1 -/
 @[reducible]
 def access.places_of
   (grants : Slice access.Grant) (who : access.Who) :
@@ -4498,7 +4583,7 @@ def access.places_of
   access.places_of_loop grants who (alloc.vec.Vec.new access.Where) 0#usize
 
 /-- [commonty_accounts_core::access::emptied]:
-    Source: 'core/accounts/core/src/access.rs', lines 1318:0-1328:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1328:0-1338:1 -/
 def access.emptied
   (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op) :
   Result (alloc.vec.Vec access.Where)
@@ -4528,7 +4613,7 @@ def access.emptied
   | access.Op.Open _ => ok (alloc.vec.Vec.new access.Where)
 
 /-- [commonty_accounts_core::access::reaches]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1347:4-1350:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1357:4-1360:5 -/
 @[rust_loop]
 def access.reaches_loop
   (a : access.Access) (people : Slice (Array Std.U8 32#usize))
@@ -4547,7 +4632,7 @@ def access.reaches_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::reaches]:
-    Source: 'core/accounts/core/src/access.rs', lines 1344:0-1352:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1354:0-1362:1 -/
 @[reducible]
 def access.reaches
   (a : access.Access) (people : Slice (Array Std.U8 32#usize)) :
@@ -4556,7 +4641,7 @@ def access.reaches
   access.reaches_loop a people (alloc.vec.Vec.new access.Reach) 0#usize
 
 /-- [commonty_accounts_core::access::mark_lost]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1385:4-1391:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1395:4-1401:5 -/
 @[rust_loop]
 def access.mark_lost_loop
   (rb : access.Reach) (ra : access.Reach) (keys : Slice access.KeySet)
@@ -4591,7 +4676,7 @@ def access.mark_lost_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::mark_lost]:
-    Source: 'core/accounts/core/src/access.rs', lines 1383:0-1392:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1393:0-1402:1 -/
 @[reducible]
 def access.mark_lost
   (rb : access.Reach) (ra : access.Reach) (keys : Slice access.KeySet)
@@ -4601,7 +4686,7 @@ def access.mark_lost
   access.mark_lost_loop rb ra keys lost 0#usize
 
 /-- [commonty_accounts_core::access::move_epochs]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1360:4-1363:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1370:4-1373:5 -/
 @[rust_loop]
 def access.move_epochs_loop0
   (after : access.Access) (lost : alloc.vec.Vec Bool) (i : Std.Usize) :
@@ -4623,7 +4708,7 @@ def access.move_epochs_loop0
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::move_epochs]: loop 1:
-    Source: 'core/accounts/core/src/access.rs', lines 1366:4-1371:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1376:4-1381:5 -/
 @[rust_loop]
 def access.move_epochs_loop1
   (before : Slice access.Reach) (k : access.Kind) (o : org.Org)
@@ -4667,7 +4752,7 @@ def access.move_epochs_loop1
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::move_epochs]: loop 2:
-    Source: 'core/accounts/core/src/access.rs', lines 1373:4-1381:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1383:4-1391:1 -/
 @[rust_loop]
 def access.move_epochs_loop2
   (k : access.Kind) (o : org.Org) (v : alloc.vec.Vec access.Team)
@@ -4743,7 +4828,7 @@ def access.move_epochs_loop2
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::move_epochs]:
-    Source: 'core/accounts/core/src/access.rs', lines 1357:0-1381:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1367:0-1391:1 -/
 def access.move_epochs
   (before : Slice access.Reach) (after : access.Access)
   (people : Slice (Array Std.U8 32#usize)) :
@@ -4758,7 +4843,7 @@ def access.move_epochs
   access.move_epochs_loop2 k o v v1 v2 i v3 m i1 b lost1 now 0#usize
 
 /-- [commonty_accounts_core::access::undo_of]:
-    Source: 'core/accounts/core/src/access.rs', lines 1403:0-1415:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1413:0-1425:1 -/
 def access.undo_of
   (a : access.Access) (op : access.Op) : Result access.Undo := do
   match op with
@@ -4793,7 +4878,7 @@ def access.undo_of
   | access.Op.Open _ => ok access.Undo.Nothing
 
 /-- [commonty_accounts_core::access::put_back]:
-    Source: 'core/accounts/core/src/access.rs', lines 1417:0-1437:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1427:0-1447:1 -/
 def access.put_back
   (a : access.Access) (u : access.Undo) : Result access.Access := do
   match u with
@@ -4835,7 +4920,7 @@ def access.put_back
     else ok a
 
 /-- [commonty_accounts_core::access::sets_wanted]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1445:4-1450:5 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1455:4-1460:5 -/
 @[rust_loop]
 def access.sets_wanted_loop
   (want : alloc.vec.Vec access.ThingReach)
@@ -4859,7 +4944,7 @@ def access.sets_wanted_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::sets_wanted]:
-    Source: 'core/accounts/core/src/access.rs', lines 1440:0-1452:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1450:0-1462:1 -/
 def access.sets_wanted
   (a : access.Access) (places : Slice access.Where) : Result Std.U64 := do
   let want ← access.thing_list places
@@ -4870,7 +4955,7 @@ def access.sets_wanted
   access.sets_wanted_loop want «have» 0#u64 0#usize
 
 /-- [commonty_accounts_core::access::room_for]: loop 0:
-    Source: 'core/accounts/core/src/access.rs', lines 1465:4-1474:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1475:4-1484:1 -/
 @[rust_loop]
 def access.room_for_loop
   (v : alloc.vec.Vec access.Made) (k : Array Std.U8 32#usize) (n : Std.U64)
@@ -4895,7 +4980,7 @@ def access.room_for_loop
 partial_fixpoint
 
 /-- [commonty_accounts_core::access::room_for]:
-    Source: 'core/accounts/core/src/access.rs', lines 1455:0-1474:1 -/
+    Source: 'core/accounts/core/src/access.rs', lines 1465:0-1484:1 -/
 def access.room_for
   (a : access.Access) (k : Array Std.U8 32#usize) (n : Std.U64) (now : Std.U64)
   :
@@ -4911,7 +4996,7 @@ def access.room_for
     else access.room_for_loop a.made k n now 0#usize
 
 /-- [commonty_accounts_core::access::act]:
-    Source: 'core/accounts/core/src/access.rs', lines 1482:0-1510:1
+    Source: 'core/accounts/core/src/access.rs', lines 1492:0-1520:1
     Visibility: public -/
 def access.act
   (a : access.Access) (actor : Array Std.U8 32#usize) (op : access.Op)

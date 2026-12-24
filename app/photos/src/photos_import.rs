@@ -91,7 +91,13 @@ impl Pending {
 const PROGRAM_QUIET: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Default)]
-struct Import { draft: Option<Draft>, progress: Progress }
+struct Import {
+    draft: Option<Draft>,
+    progress: Progress,
+    // the files still to come in, while this device's disk does not take
+    // their list: what an import left is then not forgotten until a lock
+    unkept: Option<Vec<Pending>>,
+}
 impl OfSitting for Import {
     const APP: &'static str = "photos";
 }
@@ -116,7 +122,7 @@ pub trait PhotosImportExt {
     fn photos_import_run(&self, found: Vec<Found>);
     fn photos_resume(&self);
     fn photos_import_pending(&self, list: Vec<Pending>, stage: &str);
-    fn already_in(&self, f: &Pending) -> bool;
+    fn already_in(&self, f: &Pending) -> Option<[u8; 32]>;
 }
 
 impl PhotosImportExt for Device {
@@ -226,6 +232,9 @@ impl PhotosImportExt for Device {
     }
 
     fn pending_read(&self) -> Result<Vec<Pending>, String> {
+        if let Some(list) = self.this_sitting().and_then(|s| s.memory(|i: &mut Import| i.unkept.clone())).flatten() {
+            return Ok(list);
+        }
         let p = crate::photos::library_of(self)?;
         let kept = p.read().unwrap_or_else(|e| e.into_inner()).local(PENDING)?;
         kept.map_or(Ok(Vec::new()), |b| serde_json::from_slice(&b).map_err(|e| format!("the list of files still to import does not read: {e}")))
@@ -235,8 +244,10 @@ impl PhotosImportExt for Device {
         let Ok(p) = crate::photos::library_of(self) else { return };
         // never over a list that does not read now
         if let Err(e) = self.pending_read() { return eprintln!("photos: the import's list is left as it is: {e}"); }
+        let Some(s) = self.this_sitting() else { return };
         let bytes = serde_json::to_vec(list).unwrap_or_default();
         let kept = p.read().unwrap_or_else(|e| e.into_inner()).put_local(PENDING, &bytes);
+        s.memory(|i: &mut Import| i.unkept = kept.is_err().then(|| list.to_vec()));
         if let Err(e) = kept { eprintln!("photos: the import's list was not kept: {e}"); }
     }
 
@@ -275,6 +286,7 @@ impl PhotosImportExt for Device {
         let mut written = std::time::Instant::now();
         let mut at = 0;
         let mut boxes_away = false;
+        let mut full = false;
         while at < list.len() {
             // locked: it goes on after the next unlock
             if !s.now() || self.photos_unlocked().is_err() { return; }
@@ -286,7 +298,13 @@ impl PhotosImportExt for Device {
                 at += 1;
                 let f = &list[i];
                 if let Err(e) = f.unchanged() { set(&|p| { p.failed.push(e.clone()); p.done += 1; }); list[i].size = u64::MAX; continue; }
-                if self.already_in(f) { set(&|p| p.done += 1); list[i].size = u64::MAX; continue; }
+                if let Some(id) = self.already_in(f) {
+                    // in before the stop, its albums not yet joined
+                    for album in &f.albums { albums.entry(album.clone()).or_default().push(id); }
+                    set(&|p| p.done += 1);
+                    list[i].size = u64::MAX;
+                    continue;
+                }
                 if f.size >= BIG { batch.push((i, Bring::Big(f.path.clone(), f.upload(Vec::new())))); held = BIG; continue; }
                 match std::fs::read(&f.path) {
                     Ok(bytes) => {
@@ -305,25 +323,30 @@ impl PhotosImportExt for Device {
             if batch.is_empty() { continue; }
             let (which, files): (Vec<usize>, Vec<Bring>) = batch.into_iter().unzip();
             let n = which.len();
+            let before = self.refused_for_room();
             match self.photos_bring(files) {
                 Ok((added, away)) => {
                     boxes_away |= away;
-                    for (i, (a, hash)) in which.into_iter().zip(added) {
+                    for (i, (a, hash, no_room)) in which.into_iter().zip(added) {
                         match a {
                             Added::Entry { id, .. } => {
                                 for album in &list[i].albums { albums.entry(album.clone()).or_default().push(id); }
                                 list[i].size = u64::MAX;
                                 set(&|p| p.done += 1);
                             }
-                            // the boxes did not take it: it waits, its hash kept
-                            Added::Failed(_) if away => { list[i].hash = hash.map(hex::encode); }
+                            // the boxes did not take it, or this device had no
+                            // room: it waits, its hash kept
+                            Added::Failed(_) if away || no_room => { list[i].hash = hash.map(hex::encode); full |= no_room; }
                             Added::Failed(e) => { list[i].size = u64::MAX; set(&|p| { p.failed.push(e.clone()); p.done += 1; }); }
                         }
                     }
                 }
+                // no room: these wait with the rest, said once below
+                Err(_) if self.refused_for_room() != before => full = true,
                 Err(e) => { set(&|p| p.failed.push(format!("{n} files: {e}"))); }
             }
-            if boxes_away { break; }
+            if full { set(&|p| p.failed.push("This device's disk is full: the import goes on once there is room.".into())); }
+            if boxes_away || full { break; }
             if written.elapsed() > PENDING_EVERY {
                 self.pending_write(&list.iter().filter(|p| p.size != u64::MAX).cloned().collect::<Vec<_>>());
                 written = std::time::Instant::now();
@@ -346,10 +369,10 @@ impl PhotosImportExt for Device {
 
     // whether a listed file is in the library already (an import stopped
     // after it was brought in, before the list was written)
-    fn already_in(&self, f: &Pending) -> bool {
-        let Ok(p) = crate::photos::library_of(self) else { return false };
+    fn already_in(&self, f: &Pending) -> Option<[u8; 32]> {
+        let p = crate::photos::library_of(self).ok()?;
         let lib = p.read().unwrap_or_else(|e| e.into_inner());
-        lib.library().items.values().any(|i| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken))
+        lib.library().items.iter().find(|(_, i)| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken)).and_then(|(id, _)| commonty_photos_core::fingerprint::parse(id))
     }
 }
 

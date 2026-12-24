@@ -1106,7 +1106,7 @@ fn the_log_counts_only_up_to_a_head_the_worker_signed() {
 // it (commonty-storage-net game.rs), from the same signed records
 #[test]
 fn a_devices_place_at_a_server_comes_from_the_signed_records() {
-    use commonty_games_core::access::Place;
+    use commonty_accounts_guests::access::Place;
     use commonty_network::records::game_place as place_there;
     let w = World::new();
     let k = w.keeper();
