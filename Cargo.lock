@@ -1645,6 +1645,8 @@ dependencies = [
  "commonty-voice-mic",
  "commonty-voice-portal",
  "commonty-voice-run",
+ "commonty-voice-typemac",
+ "commonty-voice-typewin",
  "commonty-voice-typex",
  "hex",
  "serde_json",
@@ -2794,6 +2796,24 @@ dependencies = [
  "commonty-voice",
  "sha2 0.10.9",
  "ureq",
+]
+
+[[package]]
+name = "commonty-voice-typemac"
+version = "0.1.0"
+dependencies = [
+ "commonty-voice",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "commonty-voice-typewin"
+version = "0.1.0"
+dependencies = [
+ "commonty-voice",
+ "windows 0.62.2",
 ]
 
 [[package]]

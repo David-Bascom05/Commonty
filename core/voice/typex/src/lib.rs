@@ -72,6 +72,13 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
+/// The keys lent for the moment, and which symbol each holds
+#[derive(Default)]
+struct Lent {
+    spare: Option<Vec<c_int>>,
+    by_symbol: Vec<(c_ulong, c_int)>,
+}
+
 pub struct Typer {
     x11: &'static Library,
     xtst: &'static Library,
@@ -217,6 +224,12 @@ impl Typer {
         }
     }
 
+    /// The symbol a key has now on its first level (0: none): what the tests look at to see a lent key given back.
+    pub fn symbol_of(&self, keycode: u32) -> u64 {
+        let _x = xlock();
+        self.level(keycode as c_uint, 0)
+    }
+
     /// Holds a chord down for a moment and lets it go (the tests press the hotkey this way;
     /// the real one is pressed by a person).
     pub fn chord(&mut self, mods: &[c_ulong], keysym: c_ulong, held: std::time::Duration) -> Result<(), Error> {
@@ -239,8 +252,8 @@ impl Typer {
         Ok(())
     }
 
-    fn key(&self, keysym: c_ulong, c: char) -> Result<(), Error> {
-        let kc = self.keycode(keysym).map_err(|_| Error::NoKey(c))?;
+    fn key(&self, keysym: c_ulong, c: char, lent: &mut Lent) -> Result<(), Error> {
+        let Ok(kc) = self.keycode(keysym) else { return self.remapped(keysym, c, lent) };
         // a symbol on the shifted level of its key needs Shift held
         let shift = self.level(kc, 0) != keysym && self.level(kc, 1) == keysym;
         let sh = if shift { Some(self.keycode(SHIFT_L).map_err(|_| Error::NoKey(c))?) } else { None };
@@ -255,25 +268,127 @@ impl Typer {
         Ok(())
     }
 
+    /// The keys with no symbol at all, which a character may be lent to.
+    fn spare_keys(&self) -> Vec<c_int> {
+        // SAFETY: the display is live; each call takes what its signature says, and the table
+        // Xlib allocates is freed with XFree.
+        unsafe {
+            let (Ok(range), Ok(table), Ok(free)) = (
+                self.x11.get::<unsafe extern "C" fn(Display, *mut c_int, *mut c_int) -> c_int>(b"XDisplayKeycodes\0"),
+                self.x11.get::<unsafe extern "C" fn(Display, c_uint, c_int, *mut c_int) -> *mut c_ulong>(b"XGetKeyboardMapping\0"),
+                self.x11.get::<unsafe extern "C" fn(*mut c_void) -> c_int>(b"XFree\0"),
+            ) else {
+                return Vec::new();
+            };
+            let (mut min, mut max) = (0, 0);
+            range(self.dpy, &mut min, &mut max);
+            let count = max - min + 1;
+            let mut per = 0;
+            let map = table(self.dpy, min as c_uint, count, &mut per);
+            if map.is_null() || per <= 0 {
+                return Vec::new();
+            }
+            let mut spare = Vec::new();
+            for k in (0..count).rev() {
+                let row = std::slice::from_raw_parts(map.add((k * per) as usize), per as usize);
+                if row.iter().all(|s| *s == 0) {
+                    spare.push(min + k);
+                }
+            }
+            free(map as *mut c_void);
+            spare
+        }
+    }
+
+    fn set_key_symbol(&self, code: c_int, keysym: c_ulong) {
+        // SAFETY: the display is live; one symbol for one key.
+        unsafe {
+            if let Ok(change) = self.x11.get::<unsafe extern "C" fn(Display, c_int, c_int, *mut c_ulong, c_int) -> c_int>(b"XChangeKeyboardMapping\0") {
+                let mut sym = keysym;
+                change(self.dpy, code, 1, &mut sym, 1);
+            }
+        }
+        self.flush();
+    }
+
+    /// A character the layout has no key for: an unused key is lent its symbol, and stays so until the whole
+    /// text is typed (programs look a key's symbol up when the press reaches them, so the mapping must still be
+    /// there), each new character on a key of its own while there are spare ones. Any Unicode can be typed.
+    fn remapped(&self, keysym: c_ulong, c: char, lent: &mut Lent) -> Result<(), Error> {
+        if lent.spare.is_none() {
+            lent.spare = Some(self.spare_keys());
+        }
+        let spare = lent.spare.as_ref().expect("just set");
+        if spare.is_empty() {
+            return Err(Error::NoKey(c));
+        }
+        let code = match lent.by_symbol.iter().find(|(s, _)| *s == keysym) {
+            Some((_, code)) => *code,
+            None => {
+                // a spare key that took the symbol (read back), the next if one would not
+                let mut chosen = None;
+                for k in 0..spare.len() {
+                    let code = spare[(lent.by_symbol.len() + k) % spare.len()];
+                    self.set_key_symbol(code, keysym);
+                    if self.level(code as c_uint, 0) == keysym {
+                        chosen = Some(code);
+                        break;
+                    }
+                    self.set_key_symbol(code, 0);
+                }
+                let Some(code) = chosen else { return Err(Error::NoKey(c)) };
+                lent.by_symbol.retain(|(_, k)| *k != code);
+                lent.by_symbol.push((keysym, code));
+                // the programs hear of the new mapping before the key comes (they read a key's symbol when
+                // its press reaches them, so a press that outruns the news is heard as no symbol)
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                code
+            }
+        };
+        self.fake(code as c_uint, true);
+        self.fake(code as c_uint, false);
+        self.flush();
+        Ok(())
+    }
+
+    fn give_back(&self, lent: &mut Lent) {
+        if lent.by_symbol.is_empty() {
+            return;
+        }
+        // the last presses are heard before their keys lose their symbols
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        for (_, code) in lent.by_symbol.drain(..) {
+            self.set_key_symbol(code, 0);
+        }
+    }
+
     /// Types what a plan says, or says which character it cannot and types nothing of the rest
     /// (what came before stays typed: the plan is chunked so the caller can check focus between).
     pub fn type_plan(&mut self, plan: &[Action]) -> Result<(), Error> {
         let _x = xlock();
-        // all of it is checked first, so a character without a key stops the whole plan
+        // no control character is ever pressed as a key
         for a in plan {
             if let Action::Text(t) = a {
-                if let Some(c) = t.chars().find(|c| !(c.is_ascii() && (*c == '\t' || !c.is_control()))) {
+                if let Some(c) = t.chars().find(|c| c.is_control() && *c != '\t') {
                     return Err(Error::NoKey(c));
                 }
             }
         }
+        let mut lent = Lent::default();
+        let result = self.type_all(plan, &mut lent);
+        self.give_back(&mut lent);
+        result
+    }
+
+    fn type_all(&self, plan: &[Action], lent: &mut Lent) -> Result<(), Error> {
         for a in plan {
             match a {
-                Action::Return => self.key(RETURN, '\n')?,
+                Action::Return => self.key(RETURN, '\n', lent)?,
                 Action::Text(t) => {
                     for c in t.chars() {
-                        let sym = if c == '\t' { TAB } else { c as c_ulong };
-                        self.key(sym, c)?;
+                        // Latin-1 characters are their own keysyms, the rest 0x01000000 and their code point
+                        let sym = if c == '\t' { TAB } else if (c as u32) < 0x100 { c as c_ulong } else { 0x0100_0000 + c as c_ulong };
+                        self.key(sym, c, lent)?;
                     }
                 }
             }

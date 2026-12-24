@@ -923,6 +923,26 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-voice-typemac" = rec {
+      packageId = "commonty-voice-typemac";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-typemac";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-voice-typewin" = rec {
+      packageId = "commonty-voice-typewin";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-typewin";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-voice-typex" = rec {
       packageId = "commonty-voice-typex";
       build = internal.buildRustCrateWithFeatures {
@@ -6369,6 +6389,16 @@ rec {
             packageId = "commonty-voice-run";
           }
           {
+            name = "commonty-voice-typemac";
+            packageId = "commonty-voice-typemac";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "commonty-voice-typewin";
+            packageId = "commonty-voice-typewin";
+            target = { target, features }: (target."windows" or false);
+          }
+          {
             name = "commonty-voice-typex";
             packageId = "commonty-voice-typex";
             target = { target, features }: (("linux" == target."os" or null) && (!("android" == target."os" or null)));
@@ -10599,6 +10629,59 @@ rec {
             packageId = "ureq";
             usesDefaultFeatures = false;
             features = [ "rustls" ];
+          }
+        ];
+
+      };
+      "commonty-voice-typemac" = rec {
+        crateName = "commonty-voice-typemac";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/typemac; };
+        libName = "commonty_voice_typemac";
+        dependencies = [
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "objc2";
+            packageId = "objc2";
+            target = { target, features }: ("macos" == target."os" or null);
+          }
+          {
+            name = "objc2-app-kit";
+            packageId = "objc2-app-kit";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "std" "NSWorkspace" "NSRunningApplication" "NSPasteboard" ];
+          }
+          {
+            name = "objc2-foundation";
+            packageId = "objc2-foundation";
+            usesDefaultFeatures = false;
+            target = { target, features }: ("macos" == target."os" or null);
+            features = [ "std" "NSString" ];
+          }
+        ];
+
+      };
+      "commonty-voice-typewin" = rec {
+        crateName = "commonty-voice-typewin";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/typewin; };
+        libName = "commonty_voice_typewin";
+        dependencies = [
+          {
+            name = "commonty-voice";
+            packageId = "commonty-voice";
+          }
+          {
+            name = "windows";
+            packageId = "windows 0.62.2";
+            target = { target, features }: (target."windows" or false);
+            features = [ "Win32_Foundation" "Win32_System_DataExchange" "Win32_System_Memory" "Win32_System_Threading" "Win32_UI_Input_KeyboardAndMouse" "Win32_UI_WindowsAndMessaging" ];
           }
         ];
 

@@ -22,7 +22,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod host;
 mod mic;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(windows)]
+mod windows;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod wayland;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
@@ -318,6 +323,10 @@ impl hooks::Service for Dictation {
             x11::start_hotkey(device);
             wayland::start_hotkey(device);
         }
+        #[cfg(target_os = "macos")]
+        mac::start_hotkey(device);
+        #[cfg(windows)]
+        windows::start_hotkey(device);
     }
 }
 

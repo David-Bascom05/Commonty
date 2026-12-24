@@ -21,12 +21,14 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" "commonty-voice-net" "commonty-voice-typex" "commonty-voice-portal" ]
+    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" "commonty-voice-net" "commonty-voice-typex" "commonty-voice-portal" "commonty-voice-typewin" "commonty-voice-typemac" ]
       (rust.workspace {
         commonty-ai-runtime = crate ./runtime [ ];
         commonty-voice = crate ../voice [ ];
         commonty-voice-mic = crate ../voice/mic [ ];
         commonty-voice-net = crate ../voice/net [ ../voice/net/tests ];
+        commonty-voice-typewin = crate ../voice/typewin [ ];
+        commonty-voice-typemac = crate ../voice/typemac [ ];
         commonty-voice-portal = crate ../voice/portal [ ../voice/portal/tests ];
         commonty-voice-typex = crate ../voice/typex [ ../voice/typex/tests ];
         commonty-voice-run = crate ../voice/run [ ../voice/run/tests ];
@@ -79,10 +81,15 @@ pkgs.linkFarm "commonty-ai-tests" [
           pkgs.xvfb
           pkgs.xev
           pkgs.xeyes
+          # xev writes by lines when run under it (it writes in blocks to a pipe otherwise)
+          pkgs.coreutils
         ];
         testPreRun = old.testPreRun + "\nexport LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.libx11 pkgs.libxtst ]}";
       })).test;
   }
+  # no tests of their own run here: the Windows and macOS layers are built for their systems; on Linux they are empty
+  { name = "voice-typewin"; path = members.commonty-voice-typewin.build; }
+  { name = "voice-typemac"; path = members.commonty-voice-typemac.build; }
   # the portals against a stand-in desktop on a private D-Bus daemon
   {
     name = "voice-portal";

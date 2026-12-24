@@ -1,0 +1,15 @@
+[package]
+name = "commonty-voice-typemac"
+description = "The hotkey and typing on macOS: an event tap for the one chord, posted Unicode events for text, the clipboard fallback (docs/design/dictation.md, The global hotkey, Typing into other apps)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.91"
+
+[dependencies]
+commonty-voice = { path = ".." }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace", "NSRunningApplication", "NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }

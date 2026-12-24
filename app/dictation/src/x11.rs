@@ -1,18 +1,16 @@
 //! The hotkey and typing on X11 (docs/design/dictation.md, The global hotkey,
 //! Typing into other apps): a thread of the sitting holds the chord
-//! (`XGrabKey`), starts the microphone on its press and, on its release,
-//! recognises, cleans up and types the text into the window that has the
-//! keyboard, if the account's rules allow dictating into that app. The thread
-//! ends with the sitting, and the grab with it. What cannot be typed (a
-//! character with no key) is kept in history and typed nowhere: the clipboard
-//! layer is not built yet. Wayland sessions have no X11 grab: the portal layer
-//! is its own.
+//! (`XGrabKey`) and hands its press and release to the dictator. The thread
+//! ends with the sitting, and the grab with it. Wayland sessions have no X11
+//! grab: the portal layer (wayland.rs) is theirs.
+use super::host::{Hosted, Platform};
 use super::*;
 use commonty_app_device::sitting::Sitting;
+use commonty_voice::dictator::{Dictator, Edge, TypeError};
 use commonty_voice::pipeline::Mode;
 use commonty_voice::typing;
-use commonty_voice_typex::hotkey::{Edge, Hotkey};
-use commonty_voice_typex::Typer;
+use commonty_voice_typex::hotkey::{Edge as XEdge, Hotkey};
+use commonty_voice_typex::{Error as XError, Typer};
 use std::time::Duration;
 
 /// Begins the hotkey for this sitting, once, if there is an X display.
@@ -28,17 +26,38 @@ pub fn start_hotkey(device: &Device) {
     device.behind(APP, run);
 }
 
+struct X {
+    typer: Option<Typer>,
+}
+
+impl Platform for X {
+    fn active_app(&mut self) -> Option<String> {
+        self.typer.as_ref().and_then(|t| t.active_app())
+    }
+
+    fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError> {
+        let t = self.typer.as_mut().ok_or_else(|| TypeError::Refused("there is no X display to type into".into()))?;
+        t.type_plan(&typing::plan(text, mode)).map_err(|e| match e {
+            XError::NoKey(_) => TypeError::Unsuitable,
+            other => TypeError::Refused(other.to_string()),
+        })
+    }
+
+    fn paste_text(&mut self, _text: &str) -> Result<(), String> {
+        // any character is typed by a lent key (typex), so this is only reached on a layout with no key to lend
+        Err("that text cannot be typed here: this keyboard has no key to lend".into())
+    }
+}
+
 fn run(sitting: &Sitting) {
     let device = sitting.device();
     let Ok(id) = device_id(device) else { return };
     let mut held: Option<(String, Hotkey)> = None;
-    let mut typer: Option<Typer> = None;
-    // the app the chord was pressed in, until it is released
-    let mut target: Option<String> = None;
+    let mut platform = X { typer: None };
+    let mut dictator = Dictator::default();
     while sitting.now() {
-        let own = Own::new(device);
-        let api = Api { files: &own, now: now(), device: &id, phone: false, mac: false };
-        let (account, settings, _) = api.current();
+        let chord = Own::new(device);
+        let settings = Api { files: &chord, now: now(), device: &id, phone: false, mac: false }.current().1;
         if held.as_ref().map(|h| h.0.as_str()) != Some(settings.hotkey.as_str()) {
             held = Hotkey::grab(None, &settings.hotkey).ok().map(|h| (settings.hotkey.clone(), h));
             if held.is_none() {
@@ -46,55 +65,23 @@ fn run(sitting: &Sitting) {
                 continue;
             }
         }
-        if typer.is_none() {
-            typer = Typer::open(None).ok();
+        if platform.typer.is_none() {
+            platform.typer = Typer::open(None).ok();
         }
         let Some((_, hk)) = held.as_mut() else { continue };
-        match hk.next(Duration::from_millis(500)) {
-            Some(Edge::Down) => {
-                // the app that has the keyboard now: a password manager is never dictated into
-                let now_in = typer.as_ref().and_then(|t| t.active_app());
-                if account.mode_for(now_in.as_deref()).is_none() {
-                    continue;
-                }
-                let Ok(rec) = recorder(device) else { continue };
-                if let Err(e) = rec.start(Kind::Dictation, settings.microphone.as_deref()) {
-                    eprintln!("dictation: {e}");
-                    continue;
-                }
-                target = now_in;
-            }
-            Some(Edge::Up) => {
-                let Ok(rec) = recorder(device) else { continue };
-                if rec.recording().is_none() {
-                    continue;
-                }
-                let app = target.take();
-                match stop_recording(device, &api, &id, app.as_deref(), false) {
-                    Ok(done) => {
-                        let text = done["text"].as_str().unwrap_or("");
-                        let mode = account.mode_for(app.as_deref()).unwrap_or(Mode::Raw);
-                        // focus moved while it was recognised: shown in history, not typed
-                        if let Some(t) = typer.as_mut() {
-                            if t.active_app() == app && !text.is_empty() {
-                                if let Err(e) = t.type_plan(&typing::plan(text, mode)) {
-                                    eprintln!("dictation: not typed: {e}");
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => eprintln!("dictation: {e}"),
-                }
-            }
-            None => {}
-        }
+        let edge = match hk.next(Duration::from_millis(500)) {
+            Some(XEdge::Down) => Edge::Down,
+            Some(XEdge::Up) => Edge::Up,
+            None => continue,
+        };
+        dictator.edge(&mut Hosted { device, id: &id, platform: &mut platform }, edge);
     }
     // the sitting ended: a recording in the air is thrown away with its audio
-    if let Ok(rec) = recorder_if_any(device) {
+    if let Some(rec) = sitting_recorder(device) {
         rec.cancel();
     }
 }
 
-fn recorder_if_any(device: &Device) -> Result<Arc<Recorder>, String> {
-    sitting(device)?.memory(|l: &mut Live| l.recorder.clone()).flatten().ok_or_else(|| "none".to_string())
+fn sitting_recorder(device: &Device) -> Option<Arc<Recorder>> {
+    device.this_sitting().and_then(|s| s.memory(|l: &mut Live| l.recorder.clone())).flatten()
 }

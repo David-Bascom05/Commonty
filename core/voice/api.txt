@@ -5,8 +5,10 @@ crate: pub mod claims
 crate: pub mod cleanup
 crate: pub mod commands
 crate: pub mod dictate
+crate: pub mod dictator
 crate: pub mod helper
 crate: pub mod history
+crate: pub mod keys
 crate: pub mod library
 crate: pub mod meeting
 crate: pub mod models
@@ -104,6 +106,25 @@ crate::dictate: pub struct Dictated
 crate::dictate: pub struct Dictated :: pub lang: Option<String>
 crate::dictate: pub struct Dictated :: pub outcome: Outcome
 crate::dictate: pub struct Dictated :: pub record: Option<Record>
+crate::dictator: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Edge
+crate::dictator: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Edge :: Down
+crate::dictator: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Edge :: Up
+crate::dictator: #[derive(Debug, PartialEq, Eq)] pub enum TypeError
+crate::dictator: #[derive(Debug, PartialEq, Eq)] pub enum TypeError :: Refused(String)
+crate::dictator: #[derive(Debug, PartialEq, Eq)] pub enum TypeError :: Unsuitable
+crate::dictator: #[derive(Default)] pub struct Dictator
+crate::dictator: impl Dictator
+crate::dictator: impl Dictator :: pub fn edge<H: Host>(&mut self, h: &mut H, e: Edge)
+crate::dictator: pub trait Host
+crate::dictator: pub trait Host :: fn account(&self) -> Account
+crate::dictator: pub trait Host :: fn active_app(&mut self) -> Option<String>
+crate::dictator: pub trait Host :: fn finish(&mut self, app: Option<&str>) -> Result<String, String>
+crate::dictator: pub trait Host :: fn microphone(&self) -> Option<String>
+crate::dictator: pub trait Host :: fn note(&mut self, what: &str)
+crate::dictator: pub trait Host :: fn paste_text(&mut self, text: &str) -> Result<(), String>
+crate::dictator: pub trait Host :: fn recording(&self) -> bool
+crate::dictator: pub trait Host :: fn start(&mut self, microphone: Option<&str>) -> Result<(), String>
+crate::dictator: pub trait Host :: fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError>
 crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper
 crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub at: u64
 crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub device: String
@@ -168,6 +189,51 @@ crate::history: pub fn due(all: &[Record], now: u64, keep: Retention) -> Vec<&Re
 crate::history: pub fn keep(keep: Retention, field_forbids_learning: bool) -> bool
 crate::history: pub fn search<'a>(all: &'a[Record], query: &str) -> Vec<&'a Record>
 crate::history: pub fn year_month(secs: u64) -> (i64, u32)
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Key
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Key :: Char(char)
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Key :: F(u8)
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Key :: Fn
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Key :: Return
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Key :: Space
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Key :: Tab
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Chord
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Chord :: pub key: Key
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Chord :: pub mods: Mods
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Mods
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Mods :: pub alt: bool
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Mods :: pub ctrl: bool
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Mods :: pub shift: bool
+crate::keys: #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)] pub struct Mods :: pub super_: bool
+crate::keys: #[derive(Debug, PartialEq, Eq)] pub struct NotAChord
+crate::keys: impl Mods
+crate::keys: impl Mods :: pub fn none(&self) -> bool
+crate::keys: impl fmt::Display for NotAChord
+crate::keys: impl std::error::Error for NotAChord
+crate::keys: pub fn parse(s: &str) -> Result<Chord, NotAChord>
+crate::keys: pub mod mac
+crate::keys: pub mod windows
+crate::keys::mac: pub const FLAG_ALT: u64
+crate::keys::mac: pub const FLAG_COMMAND: u64
+crate::keys::mac: pub const FLAG_CONTROL: u64
+crate::keys::mac: pub const FLAG_FN: u64
+crate::keys::mac: pub const FLAG_SHIFT: u64
+crate::keys::mac: pub const KEY_RETURN: u16
+crate::keys::mac: pub const KEY_V: u16
+crate::keys::mac: pub const RUN: usize
+crate::keys::mac: pub fn flags(m: &Mods) -> u64
+crate::keys::mac: pub fn keycode(k: Key) -> Option<u16>
+crate::keys::mac: pub fn mods_of(flags: u64) -> Mods
+crate::keys::mac: pub fn runs(text: &str) -> Vec<Vec<u16>>
+crate::keys::windows: pub const VK_CONTROL: u16
+crate::keys::windows: pub const VK_LWIN: u16
+crate::keys::windows: pub const VK_MENU: u16
+crate::keys::windows: pub const VK_RETURN: u16
+crate::keys::windows: pub const VK_RWIN: u16
+crate::keys::windows: pub const VK_SHIFT: u16
+crate::keys::windows: pub const VK_V: u16
+crate::keys::windows: pub fn mods_match(held: &Mods, want: &Mods) -> bool
+crate::keys::windows: pub fn units(c: char) -> Vec<u16>
+crate::keys::windows: pub fn vk(k: Key) -> Option<u16>
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort :: Edited
 crate::library: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Sort :: Newest
