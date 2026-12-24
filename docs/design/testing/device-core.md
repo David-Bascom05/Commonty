@@ -114,7 +114,7 @@ Ranked by faults caught for the work and the seconds.
 | 5 | **`--smoke` on Windows and the Macs** in `platforms` | an app that starts nowhere but Linux | a minute a system | built, not yet run there |
 | 6 | **The page's own logic under node**: `settle`, `settingsWrite`/`readStatus` and the markdown drawing, on stand-ins (`tests/web`) | the settings and status races the walk finds in minutes; content left up on a lock | under 2 s; no library | built, the changed-screen rule too |
 | 7 | **A start-up number**: `--smoke` says the milliseconds from the start to the page's first call; to hold it to a number, count work (files read, commands called), not time | promise 9 | said now; the limit after David gives the number | question |
-| 8 | **Commands generic over the runtime**, so they run on Tauri's mock runtime in `cargo test` on every system, without a display | the door test on Windows and Mac | two days across four crates | later, when those crates are quiet |
+| 8 | **The door test on Windows and the Macs** in `platforms`: the real app in a hosted runner's desktop, its data in a temporary folder | a gate that differs by system | a minute a system | built, not yet run there |
 
 What should leave the walk, as these land: nothing is deleted yet. The walk's
 lock, unlock and Developer-settings refusals are covered by the door and agent

@@ -248,7 +248,10 @@ pub fn run() {
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
     // the services told what the device does, before anything opens it
     services::register();
-    headless::isolate();
+    let own = headless::isolate();
+    // where the environment cannot move the app's folder (Windows, the Macs),
+    // a test's app is given its own
+    let own = own.filter(|_| !cfg!(target_os = "linux")).map(|root| root.join("data"));
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
     let context = context();
@@ -362,9 +365,12 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(updater::plugin());
     builder
-        .setup(|app| {
+        .setup(move |app| {
             titlebar::buttons();
-            let dir = app.path().app_data_dir()?;
+            let dir = match own {
+                Some(d) => d,
+                None => app.path().app_data_dir()?,
+            };
             // one copy of the app at a time: a second start brings the first
             // one's window up and ends, before it opens anything
             #[cfg(desktop)]

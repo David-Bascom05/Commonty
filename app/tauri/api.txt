@@ -118,6 +118,7 @@ crate::headless: pub fn display_number(display: &str) -> Option<u32>
 crate::headless: pub fn folders(root: &Path) -> Vec<(&'static str, PathBuf)>
 crate::headless: pub fn isolate() -> Option<PathBuf>
 crate::headless: pub fn live_root(home: Option<OsString>, person_home: Option<OsString>, person_data: Option<OsString>) -> Result<PathBuf, String>
+crate::headless: pub fn on_hosted_runner(test: &str, runner: Option<OsString>) -> bool
 crate::headless: pub fn uncomposited(test: &str, off: Option<OsString>) -> Option<String>
 crate::headless: pub fn wanted(args: &[String]) -> Option<&'static str>
 crate::headless: pub fn xvfb_serves(cmdlines: &[Vec<u8>], n: u32) -> bool

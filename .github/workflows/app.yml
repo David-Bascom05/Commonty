@@ -745,6 +745,14 @@ jobs:
         shell: bash
         run: commonty-app --smoke
 
+      # promises 1 and 3 on each system (doortest.rs): a locked app answers
+      # nothing it should not. A device of its own in a temporary folder
+      - name: A locked app gives nothing away
+        if: env.CARGO_CACHE_FRESH != 'true' && env.MODE == 'test'
+        timeout-minutes: 3
+        shell: bash
+        run: commonty-app --door-test
+
   # Windows' clippy beside Windows' tests. It reads their cache (the
   # dependencies' build scripts and macros, the registry) and saves none
   platforms-lint:
