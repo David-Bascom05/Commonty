@@ -1445,6 +1445,8 @@ mod tests {
         catalogue().game(id).unwrap()
     }
 
+    type Piece = Result<(Vec<u8>, u64), String>;
+
     // A source for one sitting: a lock ends it wherever a test says
     #[derive(Default)]
     struct Fake {
@@ -1454,6 +1456,8 @@ mod tests {
         says: Mutex<Option<Result<Value, String>>>,
         given: Mutex<Vec<(u64, Value)>>,
         now: std::sync::atomic::AtomicU64,
+        // a kept world's pieces, as storage answers them one after another
+        pieces: Mutex<Vec<Piece>>,
         // locks in the middle of a call to the controller, or of the box's
         lock_at: Mutex<Option<(&'static str, &'static Games)>>,
     }
@@ -1503,12 +1507,36 @@ mod tests {
         fn store_write(&self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
         fn store_put(&self, _: &str, _: &std::path::Path) -> Result<String, String> { Err("none".into()) }
         fn store_versions(&self, _: &str) -> Result<Vec<String>, String> { Ok(vec![]) }
-        fn store_piece(&self, _: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> { Err("none".into()) }
+        fn store_piece(&self, _: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> {
+            let mut p = self.pieces.lock().unwrap();
+            if p.is_empty() { Err("none".into()) } else { p.remove(0) }
+        }
         fn store_list(&self, _: &str) -> Vec<String> { vec![] }
         fn scratch(&self) -> Result<PathBuf, String> { Err("none".into()) }
         fn now(&self) -> u64 { self.now.load(std::sync::atomic::Ordering::SeqCst) }
         fn later(&self, f: Box<dyn FnOnce() + Send>) { f() }
         fn sleep(&self, d: Duration) { self.now.fetch_add(d.as_secs(), std::sync::atomic::Ordering::SeqCst); }
+    }
+
+    // the person picked a file that is there: it stays whole until the new
+    // one is, and nothing half written is left beside it
+    #[test]
+    fn a_download_that_stops_leaves_the_file_it_was_to_replace() {
+        let (g, f, src) = fake(1);
+        let tmp = tempfile::tempdir().unwrap();
+        g.list_heard(&*src, f.controller("", &Value::Null));
+        let to = tmp.path().join("world.zip");
+        std::fs::write(&to, b"last week's world").unwrap();
+        let asked = json!({ "version": "1.1" });
+        let names = || std::fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+        *f.pieces.lock().unwrap() = vec![Ok((b"new ".to_vec(), 9)), Err("the box stopped answering".into())];
+        assert!(g.download(&*src, "00000000000000a1", &asked, &to).is_err());
+        assert_eq!(std::fs::read(&to).unwrap(), b"last week's world");
+        assert_eq!(names(), ["world.zip"]);
+        *f.pieces.lock().unwrap() = vec![Ok((b"new ".to_vec(), 9)), Ok((b"world".to_vec(), 9))];
+        assert_eq!(g.download(&*src, "00000000000000a1", &asked, &to).unwrap()["bytes"], 9);
+        assert_eq!(std::fs::read(&to).unwrap(), b"new world");
+        assert_eq!(names(), ["world.zip"]);
     }
 
     fn fake(now: u64) -> (&'static Games, Arc<Fake>, Arc<dyn Source>) {

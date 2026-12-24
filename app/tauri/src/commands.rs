@@ -607,7 +607,8 @@ pub fn photos(app: tauri::AppHandle, device: State<'_, Device>, action: serde_js
                 None => device.photos_original(&action)?,
             };
             let Some(to) = app.dialog().file().set_title("Save the original").set_file_name(&name).blocking_save_file() else { return Ok(serde_json::json!({ "saved": false })) };
-            std::fs::write(to.into_path().map_err(|e| e.to_string())?, bytes).map_err(|e| e.to_string())?;
+            let to = to.into_path().map_err(|e| e.to_string())?;
+            commonty_app_core::files::replace_file(&to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| e.to_string()))?;
             Ok(serde_json::json!({ "saved": true }))
         }
         // the hidden folder opens with the device's own check (photos.md)
