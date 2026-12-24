@@ -430,12 +430,28 @@ in
         mv log $out
       '';
 
+  # Files' and Mail's long lists in a real Chromium (tests/web/lists-test.sh)
+  long-lists =
+    pkgs.runCommand "long-lists"
+      {
+        nativeBuildInputs = [
+          pkgs.python3
+          pkgs.curl
+        ];
+      }
+      ''
+        bash ${./web/lists-test.sh} ${./web} ${../app/web} ${pkgs.chromium}/bin/chromium ${./photos/serve.py} > log
+        cat log
+        mv log $out
+      '';
+
   # the scripts no build step already lints
   scripts = pkgs.runCommand "scripts" { nativeBuildInputs = [ pkgs.shellcheck ]; } ''
     cat ${../os/base/disks/unlock/lib.sh} ${../os/base/disks/unlock/boot.sh} > unlock-boot.sh
     shellcheck --shell=bash -e SC2154,SC2153 unlock-boot.sh
     shellcheck --shell=sh -e SC2012 ${../core/cli/src/install/probe.sh}
     shellcheck --shell=bash ${./git/site-test.sh} ${./kit/icon-lines.sh} ${./errors/errors.sh}
+    shellcheck --shell=bash ${./web/lists-test.sh}
     shellcheck --shell=sh ${../proofs/code/record-source.sh}
     shellcheck --shell=bash ${../core/accounts/worker/deploy.sh}
     shellcheck --shell=bash ${./no-addresses.sh}
