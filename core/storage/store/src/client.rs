@@ -24,7 +24,10 @@ mod based;
 #[path = "last_word.rs"]
 mod last_word;
 pub use based::safe_name;
-use based::Base;
+use based::{usable_name, Base};
+#[path = "drive.rs"]
+mod drive;
+use drive::is_folder_entry;
 use crate::account::{newer_anchored, Account, Member, ACCOUNT};
 
 // how long a box's word on taking checkpoints is kept before it is asked again
@@ -105,6 +108,8 @@ pub struct Listed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
     pub version: VersionId,
+    // where it was: the path asked for, or an earlier name before a rename
+    pub path: String,
     pub time: u64,
     pub size: u64,
     pub deleted: bool,
@@ -4072,7 +4077,8 @@ impl Client {
     // device (or from another of the same name) has its version's number too,
     // else only the first could be opened or deleted
     fn list_without(&self, unread: &BTreeSet<VersionId>) -> Vec<Listed> {
-        let rows = self.cat.index.listing(unread);
+        let mut rows = self.cat.index.listing(unread);
+        rows.retain(|(v, _)| !is_folder_entry(&v.path));
         let mut taken: HashSet<String> = rows.iter().filter(|(_, conflict)| !conflict).map(|(v, _)| String::from_utf8_lossy(&v.path).into_owned()).collect();
         rows.into_iter()
             .map(|(v, conflict)| {
@@ -4790,11 +4796,15 @@ impl Client {
 
     pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error> {
         let path = clean_path(name)?;
-        let mut out: Vec<HistoryEntry> = self.cat.index.versions.of_path(path.as_bytes())
+        let here = self.cat.index.versions.of_path(path.as_bytes());
+        let before = self.renamed_from(&here);
+        let mut out: Vec<HistoryEntry> = here
             .into_iter()
+            .chain(before)
             .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
             .map(|v| HistoryEntry {
                 version: v.id,
+                path: String::from_utf8_lossy(&v.path).into_owned(),
                 time: v.time,
                 size: v.size,
                 deleted: v.deleted,
@@ -6744,7 +6754,7 @@ impl Client {
             history,
             ratios,
             boxes,
-            files: self.cat.index.listing(&BTreeSet::new()).len(),
+            files: self.cat.index.listing(&BTreeSet::new()).iter().filter(|(v, _)| !is_folder_entry(&v.path)).count(),
             stored_bundles: stored,
             pending_bundles: pending,
             worst,
