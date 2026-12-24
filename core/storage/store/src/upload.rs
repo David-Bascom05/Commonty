@@ -147,7 +147,7 @@ pub(super) fn put_stripe_records(stores: &HashMap<u64, Arc<dyn PieceStore>>, st:
 pub(super) fn put_stripe_records_each(stores: &HashMap<u64, Arc<dyn PieceStore>>, st: &Stripe) -> bool {
     let places: BTreeSet<u64> = st.holders.iter().map(|h| h.place).collect();
     let (name, bytes) = (stripe_name(&st.bundle, st.k, st.m), st.encode());
-    places.iter().filter_map(|p| stores.get(p)).fold(true, |all, s| s.put(&name, &bytes).is_ok() && all)
+    places.iter().filter_map(|p| stores.get(p)).filter(|s| s.put(&name, &bytes).is_err()).count() == 0
 }
 
 // The owner's record of where each piece is kept, signed, on every listed
