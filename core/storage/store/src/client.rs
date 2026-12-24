@@ -332,6 +332,8 @@ pub struct Client {
     // until a sync takes something in or other boxes answer; and the boxes
     // that answered the last one. Shared with the read copies
     in_vain: Arc<Mutex<HashSet<Hash>>>,
+    // what the boxes listed when old pieces last had to wait (drop_migrated)
+    looked: BTreeSet<String>,
     reached: Vec<u64>,
     // what another device saved and is still on its way (arrival.rs)
     coming: Arc<arrival::Coming>,
@@ -929,6 +931,7 @@ impl Client {
         Client {
             writes: Default::default(),
             in_vain: Default::default(),
+            looked: Default::default(),
             reached: Vec::new(),
             coming: Default::default(),
             recovery_revalidation_failed: false,
@@ -2538,6 +2541,7 @@ impl Client {
         Client {
             writes: self.writes.clone(),
             in_vain: self.in_vain.clone(),
+            looked: Default::default(),
             reached: self.reached.clone(),
             coming: self.coming.clone(),
             folder: None,
@@ -5624,36 +5628,134 @@ impl Client {
         Ok(false)
     }
 
-    // The old pieces of the bundles in a new ratio, whose new ones are whole:
-    // dropped together, once every box has the catalog that names the new ones.
-    // Until then the catalog keeps them (`old`), for a later flush. How many
+    // The old pieces of the bundles in a new ratio go once every box has the
+    // catalog that names the new ones and each new one answers as whole.
+    // With no ratio ever set, every device cuts along the one path of
+    // `effective_ratio` and only to more pieces, so the largest whole set is
+    // never an old one, whoever cuts at the same time. A ratio set by hand
+    // can go back to a set another device is dropping: then every other
+    // device that is not retired must have told a catalog that has these
+    // settings and names the new set, read after this one is told, and the
+    // new set is looked at last. Of two devices going opposite ways the one
+    // that looks second sees the other's set, and whatever the other had
+    // begun to delete is gone by its own look. Until then the catalog keeps
+    // the old ones (`old`), for a later flush. How many
     fn drop_migrated(&mut self, report: &mut FlushReport, began: std::time::Instant) -> Result<usize, Error> {
-        let mut done = Vec::new();
-        for b in self.cat.bundles.values() {
-            let (Some(new), Some(old)) = (&b.stripe, &b.old) else { continue };
-            if spent(&self.flush_budget, report, began) {
-                report.more = true;
-                break;
-            }
-            if (Cached { bundle: b.id, stripe: self.freshest_stripe(new), stores: self.stores.clone() }).stored_safely() {
-                done.push((b.id, old.clone()));
-            }
+        let waiting: Vec<(Hash, Stripe, Stripe)> =
+            self.cat.bundles.values().filter_map(|b| Some((b.id, b.stripe.clone()?, b.old.clone()?))).collect();
+        if waiting.is_empty() || self.take_in_first {
+            return Ok(0);
         }
-        if done.is_empty() || self.take_in_first {
+        let was_set = !self.cat.ratios.is_empty();
+        // nothing told since the last look: one list a box, and no more
+        let listed = if was_set { self.catalogs_listed() } else { Some(BTreeMap::new()) };
+        let Some(listed) = listed else { return Ok(0) };
+        let mut look: BTreeSet<String> = waiting.iter().map(|(id, n, _)| stripe_name(id, n.k, n.m)).collect();
+        look.extend(listed.iter().flat_map(|(p, names)| names.iter().map(move |n| format!("{p} {n}"))));
+        look.extend(self.waited_for().iter().map(|d| format!("{d:x}")));
+        if was_set && look == self.looked {
             return Ok(0);
         }
         self.save()?;
         if !self.publish_to_all()? {
             return Ok(0);
         }
-        for (id, old) in &done {
-            self.drop_stripe(&self.freshest_stripe(old));
-            if let Some(r) = self.cat.bundles.get_mut(id) {
+        let others = if was_set { self.told_by_others(&listed) } else { Some(Vec::new()) };
+        let Some(others) = others else { return Ok(0) };
+        let (mut dropped, mut changed) = (0, false);
+        for (id, new, old) in waiting {
+            if spent(&self.flush_budget, report, began) {
+                report.more = true;
+                break;
+            }
+            let now = self.freshest_stripe(&new);
+            if !(Cached { bundle: id, stripe: now.clone(), stores: self.stores.clone() }).stored_safely() {
+                // the new set gone: another that is there takes its place
+                if self.fetch_bundle(&now).is_err() {
+                    if let Some((there, _)) = self.cut_anew(&now) {
+                        let same = (there.k, there.m) == (old.k, old.m);
+                        if let Some(r) = self.cat.bundles.get_mut(&id) {
+                            r.stripe = Some(Stripe { rev: there.rev.max(now.rev + 1), ..there });
+                            r.old = (!same).then_some(old);
+                            changed = true;
+                        }
+                    }
+                }
+                continue;
+            }
+            let knows = |c: &Catalog| self.cat.ratios.iter().all(|s| {
+                c.ratios.iter().any(|o| o.folder == s.folder && (o.time, o.device) >= (s.time, s.device))
+            });
+            let names = |c: &Catalog| knows(c) && c.bundles.get(&id).and_then(|b| b.stripe.as_ref()).is_some_and(|s| (s.k, s.m) == (new.k, new.m));
+            if !others.iter().all(names) {
+                continue;
+            }
+            self.drop_stripe(&self.freshest_stripe(&old));
+            if let Some(r) = self.cat.bundles.get_mut(&id) {
                 r.old = None;
             }
+            dropped += 1;
         }
-        self.save()?;
-        Ok(done.len())
+        if dropped > 0 || changed {
+            self.save()?;
+        }
+        // (a device of an older release writes no mark: looked at every time)
+        let marked = |c: &Catalog| listed.values().flatten().any(|n| n.starts_with(&format!("{MARKS}{:016x}.", c.device)));
+        if was_set && !report.more && !changed && others.iter().all(marked) {
+            self.looked = look;
+        }
+        Ok(dropped)
+    }
+
+    /// The devices old pieces wait for after a ratio was set, by name and id;
+    /// none when no old pieces are left
+    pub(crate) fn old_pieces_wait_for(&self) -> Vec<String> {
+        if self.cat.ratios.is_empty() || self.cat.bundles.values().all(|b| b.old.is_none()) {
+            return Vec::new();
+        }
+        self.waited_for().iter().map(|d| format!("{} ({d:x})", self.cat.devices.get(d).map_or("", String::as_str))).collect()
+    }
+
+    fn waited_for(&self) -> Vec<u64> {
+        self.cat.devices.keys().copied().filter(|d| *d != self.cat.device && !self.cat.retired.contains(d)).collect()
+    }
+
+    // The other devices' catalogs and marks on each box; None when a box does
+    // not answer
+    fn catalogs_listed(&self) -> Option<BTreeMap<u64, Vec<String>>> {
+        let mine = format!("index/{:016x}", self.cat.device);
+        let places = self.cat.boxes.iter().map(|b| b.place).filter(|p| !self.drained.contains_key(p));
+        places.map(|p| {
+            let mut names = self.stores.get(&p)?.list("index/").ok()?;
+            names.retain(|n| !n.starts_with(&mine));
+            Some((p, names))
+        }).collect()
+    }
+
+    // The newest catalog each other device that is not retired has on the
+    // boxes; None when a box does not answer, or a device has none there
+    fn told_by_others(&self, listed: &BTreeMap<u64, Vec<String>>) -> Option<Vec<Catalog>> {
+        let others = self.waited_for();
+        let mut newest: BTreeMap<u64, Catalog> = BTreeMap::new();
+        let mut read: HashSet<Hash> = HashSet::new();
+        for (place, there) in listed {
+            let s = self.stores.get(place)?;
+            for d in &others {
+                let name = format!("index/{d:016x}");
+                if !there.contains(&name) {
+                    continue;
+                }
+                let sealed = s.get(&name).ok()?;
+                if !read.insert(*blake3::hash(&sealed).as_bytes()) {
+                    continue;
+                }
+                let c = self.open_catalog(&name, &sealed).filter(|c| c.device == *d)?;
+                if newest.get(d).is_none_or(|n| (n.seq, n.snapshot) < (c.seq, c.snapshot)) {
+                    newest.insert(*d, c);
+                }
+            }
+        }
+        (newest.len() == others.len()).then(|| newest.into_values().collect())
     }
 
     fn spread_warnings(&self, places: &[Place], chosen: &[u64], m: u64) -> Vec<String> {
