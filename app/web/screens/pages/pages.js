@@ -819,7 +819,7 @@ function onKey(e, b, text, mirror, focusAt) {
       b.type = "text";
       send({ do: "set_type", block: b.id, type: "text" });
       redrawBlocks(mirror, b.id, 0);
-    } else if (i > 0 && mirror.blocks[i - 1].type !== "divider") {
+    } else if (i > 0 && !["divider", "photo", "file"].includes(mirror.blocks[i - 1].type)) { // (they show no text)
       e.preventDefault();
       const prev = mirror.blocks[i - 1];
       const at = (prev.text ?? "").length;
