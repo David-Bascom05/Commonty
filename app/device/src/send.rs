@@ -292,7 +292,15 @@ impl Device {
         // `count` is of the client this round began with: the next sitting's
         // counts anew, and is told by a round of its own
         let same = |c: &Client| Arc::ptr_eq(writes, &c.writes());
-        self.with_client_mut_bg(|c| c.seal_open().map_err(|e| e.to_string()))?;
+        let held = self.with_client_mut_bg(|c| {
+            c.seal_open().map_err(|e| e.to_string())?;
+            Ok(c.take_in_first)
+        })?;
+        // nothing goes up before the sitting's first sync. Asked once, at the
+        // start: a sync that ends during this round must not make it a send
+        if held {
+            return Err("saved here, waiting for the first sync".into());
+        }
         let mut uploaded = false;
         let mut told_at = Instant::now();
         while let Some(job) = self.with_client_mut_bg(|c| Ok(c.take_upload_after(failed.as_ref())))? {
@@ -322,6 +330,13 @@ impl Device {
             if told_at.elapsed() >= TELL_EVERY {
                 let _ = self.with_client_away(|c| if same(c) { c.send_catalog(count).map_err(|e| e.to_string()) } else { Ok(false) });
                 told_at = Instant::now();
+            }
+        }
+        #[cfg(test)]
+        {
+            let step = self.before_tell.lock().unwrap().take();
+            if let Some(step) = step {
+                step();
             }
         }
         let told = self.with_client_away(|c| {

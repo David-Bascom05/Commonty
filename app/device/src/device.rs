@@ -165,6 +165,9 @@ pub struct Parts {
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
     #[cfg(test)]
     pub(crate) before_told: Mutex<Option<Arc<std::sync::Barrier>>>,
+    // run by a send between its uploads and its last step, with no client held
+    #[cfg(test)]
+    pub(crate) before_tell: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     // a test whose service never forgets does not wait LOCK_WAIT for it
     #[cfg(test)]
     pub(crate) lock_wait: std::sync::OnceLock<std::time::Duration>,
@@ -348,6 +351,8 @@ impl Device {
             before_client_lock: Mutex::new(None),
             #[cfg(test)]
             before_told: Mutex::new(None),
+            #[cfg(test)]
+            before_tell: Mutex::new(None),
             #[cfg(test)]
             lock_wait: Default::default(),
             #[cfg(any(test, feature = "testing"))]
@@ -3642,6 +3647,47 @@ pub(crate) mod tests {
         assert_eq!(d.with_client_mut(|c| Ok(c.unsent())), Ok(true));
         assert!(!d.send_before_close(std::time::Duration::from_secs(1)));
         arrives_once_sending(&d, &mut b);
+    }
+
+    // the unlock's first sync comes in the middle of a send that began before
+    // it and so took nothing up: that send has sent nothing
+    #[test]
+    fn a_send_begun_before_an_unlocks_first_sync_is_not_sent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _b, _) = unsent(tmp.path());
+        let writes = d.with_client_mut(|c| Ok(c.writes())).unwrap();
+        let syncing = d.clone();
+        *d.before_tell.lock().unwrap() = Some(Box::new(move || {
+            syncing.after_unlock();
+        }));
+        assert_eq!(d.send_round(&writes, &mut None), Err("saved here, waiting for the first sync".into()));
+        assert_eq!(d.with_client_mut(|c| Ok(c.waiting_uploads() > 0)), Ok(true));
+        d.before_tell.lock().unwrap().take();
+        d.after_unlock();
+        assert_eq!(d.send_round(&writes, &mut None), Ok(true));
+        assert_eq!(d.with_client_mut(|c| Ok((c.waiting_uploads(), c.unsent()))), Ok((0, false)));
+    }
+
+    // the sender shows what holds it, until something is sent
+    #[test]
+    fn a_sender_held_before_the_first_sync_says_so_until_it_sends() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, _b, box_dir) = unsent(tmp.path());
+        let (is, away) = (box_dir.join("commonty-box"), box_dir.join("away"));
+        fs::rename(&is, &away).unwrap();
+        d.after_unlock();
+        let up = d.clone();
+        std::thread::spawn(move || up.upload_loop());
+        let held = "saved here, waiting for the first sync".to_string();
+        assert_eq!(d.send_now(std::time::Duration::from_secs(15)), Err(held.clone()));
+        assert_eq!(d.status().uploads.error, Some(held));
+        fs::rename(&away, &is).unwrap();
+        let began = std::time::Instant::now();
+        while d.status().uploads.error.is_some() {
+            assert!(began.elapsed() < std::time::Duration::from_secs(15), "still held");
+            std::thread::yield_now();
+        }
+        assert_eq!(d.with_client_mut(|c| Ok(c.waiting_uploads())), Ok(0), "cleared before anything was sent");
     }
 
     // a large file and a folder, the app closed while they go up and opened
