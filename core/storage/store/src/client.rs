@@ -340,6 +340,41 @@ impl FleetConfig {
     }
 }
 
+/// A bundle's new name by the one it had
+pub(crate) type Renamed = Arc<Mutex<HashMap<Hash, Hash>>>;
+
+// A bundle's file in `cache`, under the name it got since if it has one: a
+// box may have refused that one, and the next
+pub(crate) fn cached_file(cache: &Path, renamed: &Renamed, bundle: &Hash) -> std::io::Result<File> {
+    let mut name = *bundle;
+    loop {
+        match File::open(cache.join(hex(&name))) {
+            Ok(f) => return Ok(f),
+            // each name is new when it is given: the list ends
+            Err(e) => match renamed.lock().unwrap_or_else(|e| e.into_inner()).get(&name) {
+                Some(new) => name = *new,
+                None => return Err(e),
+            },
+        }
+    }
+}
+
+// Whether two files hold the same: read only as far as they do
+fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
+    let (mut a, mut b) = (File::open(a)?, File::open(b)?);
+    let (mut x, mut y) = (vec![0; 1 << 16], vec![0; 1 << 16]);
+    loop {
+        let n = a.read(&mut x)?;
+        if n == 0 {
+            return Ok(b.read(&mut y)? == 0);
+        }
+        b.read_exact(&mut y[..n])?;
+        if x[..n] != y[..n] {
+            return Ok(false);
+        }
+    }
+}
+
 pub struct Client {
     // told of every save (writes.rs); shared with read copies
     writes: Arc<crate::writes::Writes>,
@@ -347,10 +382,19 @@ pub struct Client {
     // until a sync takes something in or other boxes answer; and the boxes
     // that answered the last one. Shared with the read copies
     in_vain: Arc<Mutex<HashSet<Hash>>>,
+    // the names bundles got here before they were sent, by the ones they had:
+    // a read begun before finds the file. Shared with read copies and plans
+    renamed: Renamed,
     // bundles this client made and no box was told of: no other device
     // writes pieces of them yet (clean_strays). Not kept on the disk: one
     // from an earlier start may have been told of since
     untold: Mutex<HashSet<Hash>>,
+    // bundles that have the name they go to the boxes under (`name_to_send`)
+    own_name: HashSet<Hash>,
+    // the names waiting bundles get when it is their turn, by the ones they have
+    next_name: HashMap<Hash, Hash>,
+    // files of names given up, to go once the catalog on the disk has the new
+    old_files: Vec<(Hash, Hash)>,
     // what the boxes listed when old pieces last had to wait (drop_migrated)
     looked: BTreeSet<String>,
     reached: Vec<u64>,
@@ -958,7 +1002,11 @@ impl Client {
         Client {
             writes: Default::default(),
             in_vain: Default::default(),
+            renamed: Default::default(),
             untold: Default::default(),
+            own_name: Default::default(),
+            next_name: Default::default(),
+            old_files: Vec::new(),
             looked: Default::default(),
             reached: Vec::new(),
             coming: Default::default(),
@@ -1353,6 +1401,9 @@ impl Client {
             c.saved = Some(quiet_hash(&c.cat));
         }
         c.attach_known_boxes();
+        if !read.damaged {
+            c.drop_second_files();
+        }
         // a bundle whose file is longer than its record is closed at the
         // length on record, and the file left as it is
         let open: Vec<BundleRec> = c.cat.bundles.values().filter(|b| b.state == BundleState::Open).cloned().collect();
@@ -1827,8 +1878,7 @@ impl Client {
         if d == self.cat.device {
             return Err(Error::Refused("a device cannot retire itself".into()));
         }
-        self.cat.retired.insert(d);
-        self.save()?;
+        self.change(|cat| { cat.retired.insert(d); })?;
         Ok(d)
     }
 
@@ -2318,7 +2368,7 @@ impl Client {
             for st in [&b.stripe, &b.old].into_iter().flatten() {
                 let mut st = self.freshest_stripe(st);
                 st.sign(self.device.as_ref());
-                if self.put_stripe_records(&st).is_ok() {
+                if upload::put_stripe_records_each(&self.stores, &st) {
                     n += 1;
                 }
                 fresh.push(st);
@@ -2570,7 +2620,11 @@ impl Client {
         Client {
             writes: self.writes.clone(),
             in_vain: self.in_vain.clone(),
+            renamed: self.renamed.clone(),
             untold: Default::default(),
+            own_name: Default::default(),
+            next_name: Default::default(),
+            old_files: Vec::new(),
             looked: Default::default(),
             reached: self.reached.clone(),
             coming: self.coming.clone(),
@@ -2671,6 +2725,57 @@ impl Client {
         if self.copy {
             return Err(Error::Refused("a read copy writes nothing".into()));
         }
+        let was = (self.cat.snapshot, self.log_len);
+        let all_saved = !self.unsaved && self.pending.is_empty();
+        let done = self.write_catalog();
+        if done.is_ok() || self.faults.as_ref().is_some_and(|f| f.crashed()) {
+            return done;
+        }
+        // what the disk has decides: a failed save never shows later, and one
+        // with nothing new in it does not make the changes before it failed (the
+        // chunks in use alone are no change)
+        let Some(mut cat) = self.on_disk() else { return done };
+        if cat.snapshot > was.0 {
+            // in its place, and only the flush of its name failed: once more
+            return self.write_catalog();
+        }
+        cat.pins.clone_from(&self.cat.pins);
+        if all_saved && quiet_hash(&cat) == quiet_hash(&self.cat) {
+            (self.cat.snapshot, self.log_len) = was;
+            self.unsaved = false;
+            return Ok(());
+        }
+        done
+    }
+
+    // The catalog as opening the folder would find it, log and all
+    fn on_disk(&self) -> Option<Catalog> {
+        let raw = fs::read(self.dir.join("catalog")).ok()?;
+        let mut cat = match &self.local {
+            Some(k) => Catalog::decode(&crypto::open(k, CATALOG_AAD, raw.strip_prefix(&LOCAL_MAGIC[..])?).ok()?),
+            None => Catalog::decode(&raw),
+        }
+        .ok()?;
+        let log = kept::read(&self.dir.join("log")).ok()?.unwrap_or_default();
+        let (local, snapshot) = (self.local, cat.snapshot);
+        let open = move |p: &[u8]| -> Option<Vec<u8>> { crypto::open(&local?, &log_aad(snapshot), p).ok() };
+        let read = read_log_with(&log, snapshot, local.is_some().then_some(&open as &crate::catalog::OpenRecord)).ok()?;
+        if read.damaged {
+            return None;
+        }
+        for e in read.records.into_iter().flatten() {
+            cat.apply(e);
+        }
+        if let Some(b) = kept::read(&self.dir.join(UPLOADS)).ok()? {
+            cat.take_notes(&match &self.local {
+                Some(k) => crypto::open(k, UPLOADS_AAD, &b).unwrap_or_default(),
+                None => b,
+            });
+        }
+        Some(cat)
+    }
+
+    fn write_catalog(&mut self) -> Result<(), Error> {
         self.pending.clear();
         // until all of it is on the disk
         self.unsaved = true;
@@ -2682,10 +2787,22 @@ impl Client {
         };
         // a log begun part way is not appended to: the next commit saves again
         self.log_len = 0;
-        self.noted = self.cat.strays.clone();
         atomic_write(&self.dir, "catalog", &bytes, self.faults.as_deref())?;
-        let head = log_header(self.cat.snapshot);
+        self.noted = self.cat.strays.clone();
+        // saved from here on: with no log begun the next commit saves whole again
+        self.saved = Some(quiet_hash(&self.cat));
+        self.unsaved = false;
         let _turn = self.dir.writing()?;
+        match self.begin_log() {
+            Ok(len) => self.log_len = len,
+            Err(e) if self.faults.as_ref().is_some_and(|f| f.crashed()) => return Err(e.into()),
+            Err(e) => eprintln!("storage: no log begun, the next save writes the catalog whole: {e}"),
+        }
+        Ok(())
+    }
+
+    fn begin_log(&self) -> std::io::Result<u64> {
+        let head = log_header(self.cat.snapshot);
         let step = |f: Option<&Faults>| f.map_or(Ok(()), |f| f.step());
         let path = self.dir.join("log");
         let new = !path.exists();
@@ -2705,10 +2822,7 @@ impl Client {
         }
         #[cfg(not(unix))]
         let _ = new;
-        self.log_len = head.len() as u64;
-        self.saved = Some(quiet_hash(&self.cat));
-        self.unsaved = false;
-        Ok(())
+        Ok(head.len() as u64)
     }
 
     /// When the log of saves here was last found damaged (seconds): some of
@@ -2731,6 +2845,8 @@ impl Client {
 
     // One save's changes as one log record: written, flushed to disk, done.
     // A crash part way leaves a record that fails its checksum on reopening.
+    // On an error the record is cut off again, so opening does not find it; a
+    // disk that refuses that too may still show it until the next save
     fn commit_log(&mut self) -> Result<(), Error> {
         // noted before it is on the disk: a change kept is never forgotten
         self.note_write()?;
@@ -2759,14 +2875,58 @@ impl Client {
         step(self.faults.as_deref())?;
         let mut f = OpenOptions::new().append(true).open(self.dir.join("log"))?;
         let half = rec.len() / 2;
-        f.write_all(&rec[..half])?;
-        step(self.faults.as_deref())?;
-        f.write_all(&rec[half..])?;
-        step(self.faults.as_deref())?;
-        f.sync_all()?;
+        let done = (|| {
+            f.write_all(&rec[..half])?;
+            step(self.faults.as_deref())?;
+            f.write_all(&rec[half..])?;
+            step(self.faults.as_deref())?;
+            f.sync_all()
+        })();
+        if done.is_err() && !self.faults.as_ref().is_some_and(|f| f.crashed()) {
+            let _ = f.set_len(self.log_len).and_then(|()| f.sync_all());
+        }
+        done?;
         self.log_len += rec.len() as u64;
         self.unsaved = false;
         Ok(())
+    }
+
+    // New versions, in memory already, on the disk: or, on an error, out of
+    // memory again, so no later save or sync brings back what was told as not
+    // saved. Their numbers are not given again
+    fn commit_new(&mut self, new: &[VersionId]) -> Result<(), Error> {
+        let done = self.commit_log();
+        if done.is_err() {
+            self.drop_new(new);
+        }
+        done
+    }
+
+    // new versions out of memory again, none of them on the disk
+    fn drop_new(&mut self, new: &[VersionId]) {
+        let contents: Vec<Hash> = self.cat.index.versions.iter().filter(|v| new.contains(&v.id)).map(|v| v.content).collect();
+        self.cat.index.versions.retain(|v| !new.contains(&v.id));
+        for c in contents {
+            if !self.cat.index.versions.iter().any(|v| v.content == c) {
+                self.cat.manifests.remove(&c);
+            }
+        }
+        self.pending.clear();
+        self.unsaved = true;
+        self.find_coming();
+    }
+
+    // A change of the catalog, saved whole: or, on an error, not made
+    fn change(&mut self, with: impl FnOnce(&mut Catalog)) -> Result<(), Error> {
+        let before = self.cat.clone();
+        with(&mut self.cat);
+        let done = self.save();
+        if done.is_err() {
+            let snapshot = self.cat.snapshot;
+            self.cat = before;
+            self.cat.snapshot = snapshot;
+        }
+        done
     }
 
     // The notes of where uploads write, on the disk before they write
@@ -2830,6 +2990,46 @@ impl Client {
         Ok(())
     }
 
+    // A closed bundle gets the name it goes to the boxes under, another than
+    // it was filled under, on the disk before anything of it is sent. A folder
+    // put back from an older copy, or a copy of it used elsewhere, has the
+    // bundle still open and closes it with other content: that goes under a
+    // name of its own. A bundle with notes of an attempt at it keeps its name:
+    // pieces may be on the boxes under it, and its content is settled. One
+    // bundle at a time, when it is its turn: where a second name is a copy, a
+    // small disk has room for one. With no room for that either it goes under
+    // the name it has
+    pub(crate) fn name_to_send(&mut self, id: &Hash) -> Result<Hash, Error> {
+        if self.has_its_name(id) {
+            return Ok(*id);
+        }
+        use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+        match self.move_bundle(id) {
+            Err(Error::Io(e)) if matches!(e.kind(), StorageFull | QuotaExceeded) && self.cat.bundles.contains_key(id) => {
+                self.own_name.insert(*id);
+                Ok(*id)
+            }
+            done => done,
+        }
+    }
+
+    // the name `id` goes to the boxes under, now or once it is its turn
+    pub(crate) fn name_ahead(&mut self, id: &Hash) -> Result<Hash, Error> {
+        if self.has_its_name(id) {
+            return Ok(*id);
+        }
+        if let Some(new) = self.next_name.get(id) {
+            return Ok(*new);
+        }
+        let new: Hash = random_bytes()?;
+        self.next_name.insert(*id, new);
+        Ok(new)
+    }
+
+    fn has_its_name(&self, id: &Hash) -> bool {
+        self.own_name.contains(id) || self.cat.strays.iter().any(|x| x.bundle == *id)
+    }
+
     /// The step of a send that tells: this device's catalog to every place,
     /// which signals the other devices (during a long upload too: what is not
     /// up yet reads as on its way there, arrival.rs). `count`:
@@ -2890,30 +3090,110 @@ impl Client {
         Ok(())
     }
 
-    // The bundle `id` holds here, under a new name, waiting to be sent. The new
-    // name's copy is on the disk and in the catalog before the old one goes.
-    // Nothing on a box is deleted: the pieces under the old name stay, and the
-    // notes of an attempt at it are dropped so clean_strays leaves them
-    fn move_bundle(&mut self, id: &Hash) -> Result<(), Error> {
-        let Some(mut rec) = self.cat.bundles.get(id).filter(|b| b.state != BundleState::Stored && b.len > 0).cloned() else {
-            return Ok(());
+    // What bundle `id` holds here under a new name, waiting to be sent; the
+    // name it has then. The new name's file is on the disk and in the catalog
+    // before the old one goes. Nothing on a box is deleted: the pieces under
+    // the old name stay, and the notes of an attempt at it are dropped so
+    // clean_strays leaves them
+    fn move_bundle(&mut self, id: &Hash) -> Result<Hash, Error> {
+        let Some(len) = self.cat.bundles.get(id).filter(|b| b.state != BundleState::Stored && b.len > 0).map(|b| b.len) else {
+            return Ok(*id);
         };
-        let old = self.cache_path(id);
-        let bytes = fs::read(&old)?;
-        let bytes = bytes.get(..rec.len as usize).ok_or(Error::Corrupt("bundle missing from the cache"))?;
-        rec.id = random_bytes()?;
-        atomic_write(&self.dir, &format!("cache/{}", hex(&rec.id)), bytes, self.faults.as_deref())?;
-        rec.state = BundleState::Sealed;
-        rec.stripe = None;
-        rec.old = None;
-        self.cat.chunks.change(|l| l.bundle == *id, |l| l.bundle = rec.id);
-        self.cat.bundles.remove(id);
-        self.made(rec.id);
-        self.cat.bundles.insert(rec.id, rec);
+        if !fs::metadata(self.cache_path(id)).is_ok_and(|m| m.len() >= len) {
+            // not whole here: the upload finds that, and `set_apart` keeps
+            // what there is
+            self.own_name.insert(*id);
+            return Ok(*id);
+        }
+        let new = match self.next_name.get(id) {
+            Some(new) => *new,
+            None => random_bytes()?,
+        };
+        if let Err(e) = self.also_as(id, &new, len) {
+            if !self.faults.as_ref().is_some_and(|f| f.crashed()) {
+                let _ = self.dir.remove(self.cache_path(&new));
+            }
+            return Err(e);
+        }
+        self.cat.chunks.change(|l| l.bundle == *id, |l| l.bundle = new);
+        if let Some(rec) = self.cat.bundles.remove(id) {
+            self.cat.bundles.insert(new, BundleRec { id: new, state: BundleState::Sealed, stripe: None, old: None, ..rec });
+        }
+        self.made(new);
+        self.next_name.remove(id);
+        self.own_name.insert(new);
         self.cat.strays.retain(|x| x.bundle != *id);
+        self.old_files.push((*id, new));
+        self.unsaved = true;
         self.save()?;
-        let _ = self.dir.remove(old);
+        for (old, new) in std::mem::take(&mut self.old_files) {
+            // told before the file goes: a read that misses it looks here
+            self.renamed.lock().unwrap_or_else(|e| e.into_inner()).insert(old, new);
+            let _ = self.dir.remove(self.cache_path(&old));
+        }
+        Ok(new)
+    }
+
+    // The file of a bundle the catalog does not know goes when a bundle it
+    // knows has the same bytes: a stop while a bundle got its name leaves two.
+    // Any other file stays
+    fn drop_second_files(&self) {
+        let Ok(dir) = fs::read_dir(self.dir.join("cache")) else { return };
+        let known: HashSet<String> = self.cat.bundles.keys().map(|b| hex(b)).collect();
+        let unknown: Vec<(PathBuf, String, u64)> = dir
+            .flatten()
+            .filter_map(|e| Some((e.path(), e.file_name().into_string().ok()?, e.metadata().ok()?.len())))
+            .filter(|(_, name, len)| name.len() == 64 && *len > 0 && !known.contains(name))
+            .collect();
+        if unknown.is_empty() {
+            return;
+        }
+        let used: HashSet<String> = self.cat.chunks.values().map(|l| l.bundle).collect::<HashSet<Hash>>().iter().map(|b| hex(b)).collect();
+        let mut by_len: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+        for p in self.cat.bundles.keys().map(|b| self.cache_path(b)) {
+            if let Ok(m) = fs::metadata(&p) {
+                by_len.entry(m.len()).or_default().push(p);
+            }
+        }
+        for (path, name, len) in unknown {
+            if !used.contains(&name) && by_len.get(&len).is_some_and(|like| like.iter().any(|p| same_bytes(p, &path).unwrap_or(false))) {
+                let _ = self.dir.remove(path);
+            }
+        }
+    }
+
+    // A bundle's file under a second name too: the same file where the file
+    // system can do that, else a copy
+    fn also_as(&self, id: &Hash, new: &Hash, len: u64) -> Result<(), Error> {
+        let old = self.cache_path(id);
+        let linked = {
+            let _turn = self.dir.writing()?;
+            if let Some(f) = &self.faults {
+                f.step()?;
+            }
+            if self.faults.as_ref().is_some_and(|f| f.no_links.load(std::sync::atomic::Ordering::SeqCst)) {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            } else {
+                fs::hard_link(&old, self.cache_path(new)).and_then(|()| crate::boxes::sync_dir(&self.dir.join("cache")))
+            }
+        };
+        if linked.is_err() {
+            let bytes = fs::read(&old)?;
+            let bytes = bytes.get(..len as usize).ok_or(Error::Corrupt("bundle missing from the cache"))?;
+            // the catalog is written whole right after it, beside the one there
+            let catalog = fs::metadata(self.dir.join("catalog")).map_or(0, |m| m.len());
+            let tight = crate::boxes::disk_space(&self.dir).is_ok_and(|(free, _)| free < len + 2 * catalog + (1 << 20));
+            if tight || self.faults.as_ref().is_some_and(|f| f.no_room.load(std::sync::atomic::Ordering::SeqCst)) {
+                return Err(Error::Io(std::io::ErrorKind::StorageFull.into()));
+            }
+            atomic_write(&self.dir, &format!("cache/{}", hex(new)), bytes, self.faults.as_deref())?;
+        }
         Ok(())
+    }
+
+    // a bundle's file, for a read
+    fn cached_file(&self, bundle: &Hash) -> std::io::Result<File> {
+        cached_file(&self.dir.join("cache"), &self.renamed, bundle)
     }
 
     fn cache_path(&self, bundle: &Hash) -> PathBuf {
@@ -3564,6 +3844,56 @@ impl Client {
         v
     }
 
+    /// Several files saved (`Some`) or deleted (`None`) in one: all of them
+    /// or, on an error or after a crash, none
+    pub fn put_all(&mut self, changes: &[(&str, Option<&[u8]>)]) -> Result<(), Error> {
+        let mut pinned = Vec::new();
+        let done = self.put_all_pinned(changes, &mut pinned);
+        self.unpin(&pinned);
+        done
+    }
+
+    fn put_all_pinned(&mut self, changes: &[(&str, Option<&[u8]>)], pinned: &mut Vec<Hash>) -> Result<(), Error> {
+        self.settle()?;
+        // the contents first: closing a bundle saves the catalog
+        let mut ready = Vec::new();
+        for (path, data) in changes {
+            let refs = match data {
+                Some(data) => {
+                    let cuts = pipeline::cut(data);
+                    let ids = pipeline::name_chunks(self.ring.naming(), data, &cuts);
+                    self.pin(&ids);
+                    pinned.extend_from_slice(&ids);
+                    let prepared = {
+                        let known = |id: &Hash| self.has_chunk(id);
+                        pipeline::prepare(data, &cuts, &ids, &known)?
+                    };
+                    Some((clean_path(path)?, self.append_chunks(prepared)?, data.len() as u64))
+                }
+                None => None,
+            };
+            ready.push((*path, refs));
+        }
+        let mut new = Vec::new();
+        for (path, refs) in ready {
+            let id = match refs {
+                Some((path, refs, size)) => self.add_version(&path, refs, size, false, Base::Head).0,
+                None => match self.resolve(path).cloned() {
+                    Ok(v) => self.add_version(&String::from_utf8_lossy(&v.path), vec![], 0, true, Base::On(Some(v.id))).0,
+                    Err(e) => {
+                        self.drop_new(&new);
+                        return Err(e);
+                    }
+                },
+            };
+            new.push(id);
+        }
+        if new.is_empty() {
+            return Ok(());
+        }
+        self.commit_new(&new)
+    }
+
     // a reader is taken in segments, so a file larger than memory can be saved
     pub fn put_reader(&mut self, path: &str, reader: impl Read) -> Result<VersionId, Error> {
         self.put_reader_at(clean_path(path)?, reader, Base::Head)
@@ -3688,7 +4018,7 @@ impl Client {
 
     // a chunk's sealed bytes from this device's bundle file, if they are that chunk
     fn sealed_here(&self, id: &Hash, loc: &ChunkLoc) -> Option<Vec<u8>> {
-        let mut f = File::open(self.cache_path(&loc.bundle)).ok()?;
+        let mut f = self.cached_file(&loc.bundle).ok()?;
         f.seek(SeekFrom::Start(loc.offset)).ok()?;
         let mut sealed = vec![0u8; loc.sealed as usize];
         f.read_exact(&mut sealed).ok()?;
@@ -3863,13 +4193,27 @@ impl Client {
         deleted: bool,
         base: Base,
     ) -> Result<VersionId, Error> {
+        match self.add_version(path, refs, size, deleted, base) {
+            (id, true) => self.commit_new(&[id]).map(|()| id),
+            (id, false) => self.settle().map(|()| id),
+        }
+    }
+
+    // a version in memory, for `commit_new`; false: it was there already
+    fn add_version(
+        &mut self,
+        path: &str,
+        refs: Vec<ChunkRef>,
+        size: u64,
+        deleted: bool,
+        base: Base,
+    ) -> (VersionId, bool) {
         let content = self.manifest_hash(&refs);
         let parent = self.parent_for(path, base);
         // the same bytes on the same base again (a save given again after a
         // crash): the version already there
         if let Some(v) = self.same_save(path, content, parent, base) {
-            self.settle()?;
-            return Ok(v);
+            return (v, false);
         }
         self.pending.push(Entry::Manifest(content, refs.clone()));
         self.cat.manifests.insert(content, refs.into());
@@ -3886,8 +4230,7 @@ impl Client {
         self.pending.push(Entry::Version(v.clone()));
         self.pending.push(Entry::Seq(self.cat.seq));
         self.insert_version(v);
-        self.commit_log()?;
-        Ok(id)
+        (id, true)
     }
 
     fn insert_version(&mut self, v: Version) {
@@ -3953,12 +4296,13 @@ impl Client {
                 deleted: true,
             });
         }
+        let ids_new: Vec<VersionId> = new.iter().map(|v| v.id).collect();
         for v in new {
             self.pending.push(Entry::Version(v.clone()));
             self.insert_version(v);
         }
         self.pending.push(Entry::Seq(self.cat.seq));
-        let done = self.commit_log();
+        let done = self.commit_new(&ids_new);
         self.unpin(&ids);
         done.map(|()| id)
     }
@@ -4038,7 +4382,7 @@ impl Client {
         self.pending.push(Entry::Version(gone.clone()));
         self.pending.push(Entry::Seq(self.cat.seq));
         self.insert_version(gone);
-        self.commit_log()
+        self.commit_new(&[id])
     }
 
     pub fn restore(&mut self, path: &str, version: VersionId) -> Result<VersionId, Error> {
@@ -4208,7 +4552,7 @@ impl Client {
             return true;
         }
         let Some(loc) = self.cat.chunks.get(&r.id) else { return false };
-        fs::metadata(self.cache_path(&loc.bundle)).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
+        self.cached_file(&loc.bundle).and_then(|f| f.metadata()).is_ok_and(|m| m.len() >= loc.offset.saturating_add(loc.sealed as u64))
     }
 
     // the kept chunks over their bound: the least recently read go
@@ -4269,7 +4613,7 @@ impl Client {
             None => &self.ring.gen(gen)?.data,
         };
         #[cfg(unix)]
-        if let Ok(f) = File::open(self.cache_path(&loc.bundle)) {
+        if let Ok(f) = self.cached_file(&loc.bundle) {
             use std::os::unix::fs::FileExt;
             if f.metadata()?.len() >= loc.offset.saturating_add(loc.sealed as u64) {
                 let mut sealed = vec![0u8; loc.sealed as usize];
@@ -4382,8 +4726,7 @@ impl Client {
             .bundles
             .get(bundle)
             .ok_or_else(|| Error::NotUploaded(hex(bundle)[..12].to_string()))?;
-        let cache = self.cache_path(bundle);
-        if let Ok(mut f) = File::open(&cache) {
+        if let Ok(mut f) = self.cached_file(bundle) {
             if f.metadata()?.len() >= offset.saturating_add(len) {
                 f.seek(SeekFrom::Start(offset))?;
                 let mut out = vec![0u8; len as usize];
@@ -4405,7 +4748,7 @@ impl Client {
         // A waiter rechecks the cache after the first reader finished. Locks
         // contain no payload and have a fixed count, including for hostile IDs.
         let _rebuild = REBUILD_LOCKS[bundle[0] as usize % REBUILD_LOCKS.len()].lock().unwrap();
-        if let Ok(mut f) = File::open(&cache) {
+        if let Ok(mut f) = self.cached_file(bundle) {
             if f.metadata()?.len() >= offset.checked_add(len).ok_or(Error::Corrupt("chunk range overflow"))? {
                 f.seek(SeekFrom::Start(offset))?;
                 let mut out = vec![0; len as usize];
@@ -4827,8 +5170,7 @@ impl Client {
             clean_path(folder)?
         };
         let (now, device) = (self.now(), self.cat.device);
-        put_setting(&mut self.cat.keep, folder, policy, now, device);
-        self.save()
+        self.change(|cat| put_setting(&mut cat.keep, folder, policy, now, device))
     }
 
     // a folder's setting, or the default by the file's size and how often it changes
@@ -4871,8 +5213,7 @@ impl Client {
         }
         let n = gone.len();
         if n > 0 {
-            self.cat.index.forget(&gone);
-            self.save()?;
+            self.change(|cat| cat.index.forget(&gone))?;
         }
         Ok(n)
     }
@@ -4894,8 +5235,7 @@ impl Client {
         if ids.is_empty() {
             return Err(Error::NotFound(name.to_string()));
         }
-        self.cat.index.forget(&ids);
-        self.save()?;
+        self.change(|cat| cat.index.forget(&ids))?;
         Ok(ids.len())
     }
 
@@ -4919,9 +5259,9 @@ impl Client {
     }
 
     pub fn set_repair_rate(&mut self, rate: u64) -> Result<(), Error> {
-        self.cat.repair_rate = rate;
+        self.change(|cat| cat.repair_rate = rate)?;
         self.throttle = Arc::new(repair::Throttle::new(rate));
-        self.save()
+        Ok(())
     }
 
     pub fn set_ratio(&mut self, folder: &str, k: u64, m: u64) -> Result<(), Error> {
@@ -4935,8 +5275,7 @@ impl Client {
             clean_path(folder)?
         };
         let (now, device) = (self.now(), self.cat.device);
-        put_setting(&mut self.cat.ratios, folder, (k, m), now, device);
-        self.save()
+        self.change(|cat| put_setting(&mut cat.ratios, folder, (k, m), now, device))
     }
 
     // each bundle's ratio: the strongest any kept version using it asks for
@@ -5020,6 +5359,7 @@ impl Client {
             if eff != target {
                 report.warnings.push(shortfall(eff, target));
             }
+            let id = self.name_to_send(&id)?;
             let warning = match self.upload(&id, eff) {
                 // the next flush sends it, under its new name
                 Err(e) if name_taken(&e) => {
@@ -5921,8 +6261,8 @@ impl Client {
             })
             .map(|b| b.id)
             .collect();
-        for id in taken_names {
-            self.move_bundle(&id)?;
+        for id in &taken_names {
+            self.move_bundle(id)?;
         }
         // the catalog of a device retired by hand is not taken in any more
         for c in theirs.values() {

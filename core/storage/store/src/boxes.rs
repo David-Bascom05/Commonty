@@ -266,12 +266,19 @@ pub struct Faults {
     crashed: AtomicBool,
     // the failure is a full disk's, not a machine that stopped
     full: AtomicBool,
+    // the next failure is the only one
+    once: AtomicBool,
     pub steps: AtomicU64,
+    /// the file system gives a file no second name (Android)
+    pub no_links: AtomicBool,
+    /// no room for a bundle's copy under another name
+    pub no_room: AtomicBool,
 }
 
 impl Faults {
     pub fn crash_after(&self, steps: u64) {
         self.full.store(false, Ordering::SeqCst);
+        self.once.store(false, Ordering::SeqCst);
         self.countdown.store(steps, Ordering::SeqCst);
         self.armed.store(true, Ordering::SeqCst);
         self.crashed.store(false, Ordering::SeqCst);
@@ -281,6 +288,15 @@ impl Faults {
     pub fn full_after(&self, steps: u64) {
         self.crash_after(steps);
         self.full.store(true, Ordering::SeqCst);
+    }
+    /// One step fails so and those after it do not: a full disk with room again
+    pub fn fail_after(&self, steps: u64) {
+        self.full_after(steps);
+        self.once.store(true, Ordering::SeqCst);
+    }
+    /// Whether what was set is still to come
+    pub fn armed(&self) -> bool {
+        self.armed.load(Ordering::SeqCst) && !self.crashed.load(Ordering::SeqCst)
     }
     fn failure(&self) -> io::Error {
         if self.full.load(Ordering::SeqCst) { io::ErrorKind::StorageFull.into() } else { io::Error::other("crashed") }
@@ -302,6 +318,10 @@ impl Faults {
         if self.armed.load(Ordering::SeqCst) {
             let mut c = self.countdown.load(Ordering::SeqCst);
             loop {
+                if c == 0 && self.once.load(Ordering::SeqCst) {
+                    self.armed.store(false, Ordering::SeqCst);
+                    return Err(self.failure());
+                }
                 if c == 0 {
                     self.crashed.store(true, Ordering::SeqCst);
                     return Err(self.failure());
