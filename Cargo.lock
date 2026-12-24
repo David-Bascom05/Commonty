@@ -1509,6 +1509,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "ureq",
+ "webkit2gtk",
  "windows",
  "zbus",
  "zeroize",
