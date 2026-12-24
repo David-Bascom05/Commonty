@@ -1,7 +1,8 @@
 //! Who is on the other end of a loopback connection (passwords.md, The
 //! in-app server): the server closes connections from another user of the
 //! computer. Linux reads the kernel's socket table, Windows the connection
-//! table with its owning process and that process's user; macOS comes later,
+//! table with its owning process and that process's user, macOS each process's
+//! sockets by libproc,
 //! Android cannot tell (the secret alone separates apps there)
 
 use std::net::SocketAddr;
@@ -23,7 +24,7 @@ pub fn owner(peer: SocketAddr, local: SocketAddr) -> Owner {
 
 /// Whether this system tells the server who is connecting
 pub fn checked_here() -> bool {
-    cfg!(any(target_os = "linux", windows))
+    cfg!(any(target_os = "linux", windows, target_os = "macos"))
 }
 
 #[cfg(target_os = "linux")]
@@ -138,7 +139,80 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::Owner;
+    use std::net::SocketAddr;
+
+    // `PROC_PIDLISTFDS`, `PROC_PIDTBSDINFO` and `PROX_FDTYPE_SOCKET` are libc's; its `socket_fdinfo` is
+    // not there: what is read of it is at the offsets of <sys/proc_info.h> (super::mac_socket)
+    const PROC_PIDFDSOCKETINFO: libc::c_int = 3;
+
+    fn pids() -> Vec<libc::c_int> {
+        // SAFETY: a null buffer asks only for the size
+        let bytes = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        if bytes <= 0 {
+            return vec![];
+        }
+        // room for processes that start meanwhile
+        let mut pids = vec![0 as libc::c_int; bytes as usize / 4 + 64];
+        // SAFETY: the buffer is as many bytes as said
+        let got = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * 4) as libc::c_int) };
+        pids.truncate((got.max(0) as usize) / 4);
+        pids.retain(|&p| p > 0);
+        pids
+    }
+
+    fn sockets(pid: libc::c_int) -> Vec<libc::c_int> {
+        // SAFETY: a null buffer asks only for the size
+        let bytes = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        if bytes <= 0 {
+            return vec![];
+        }
+        let size = std::mem::size_of::<libc::proc_fdinfo>();
+        let mut fds: Vec<libc::proc_fdinfo> = (0..bytes as usize / size + 16).map(|_| libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }).collect();
+        // SAFETY: the buffer is as many bytes as said
+        let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, fds.as_mut_ptr().cast(), (fds.len() * size) as libc::c_int) };
+        fds.truncate((got.max(0) as usize) / size);
+        fds.into_iter().filter(|f| f.proc_fdtype == libc::PROX_FDTYPE_SOCKET as u32).map(|f| f.proc_fd).collect()
+    }
+
+    /// The process that has a socket with its own end `peer` and other end `local`
+    fn pid_of(peer: SocketAddr, local: SocketAddr) -> Option<libc::c_int> {
+        let mut buf = vec![0u8; super::MAC_SOCKET_FDINFO];
+        for pid in pids() {
+            for fd in sockets(pid) {
+                // SAFETY: the buffer is as many bytes as said
+                let got = unsafe { libc::proc_pidfdinfo(pid, fd, PROC_PIDFDSOCKETINFO, buf.as_mut_ptr().cast(), buf.len() as libc::c_int) };
+                if got as usize == buf.len() && super::mac_socket(&buf) == Some((peer, local)) {
+                    return Some(pid);
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether the process belongs to the user this app runs as; one that cannot be looked at is not ours
+    fn mine(pid: libc::c_int) -> bool {
+        // SAFETY: all zero is a valid value of this plain struct
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: the buffer is `size` bytes
+        let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
+        // SAFETY: getuid has no preconditions and cannot fail
+        got == size && info.pbi_ruid == unsafe { libc::getuid() }
+    }
+
+    pub fn owner(peer: SocketAddr, local: SocketAddr) -> Owner {
+        match pid_of(peer, local) {
+            Some(pid) if mine(pid) => Owner::Me,
+            // not found (other users' processes cannot be looked into), or another's: closed
+            _ => Owner::Other,
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 mod imp {
     use super::Owner;
     use std::net::SocketAddr;
@@ -146,6 +220,57 @@ mod imp {
     pub fn owner(_peer: SocketAddr, _local: SocketAddr) -> Owner {
         Owner::Unknown
     }
+}
+
+// `struct socket_fdinfo` of <sys/proc_info.h>: a `proc_fileinfo` of 24 bytes, then a `socket_info` of
+// 768: a `vinfo_stat` of 136, `soi_so` and `soi_pcb` (8 each), `soi_type`, `soi_protocol` and
+// `soi_family` (4 each, the family at 160), then flags and states to 184, two socket buffers of 24 each,
+// `soi_kind` at 232, and the protocol's union at 240
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAC_SOCKET_FDINFO: usize = 24 + 768;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAC_SOI_FAMILY: usize = 24 + 160; // after soi_stat 136, soi_so, soi_pcb, soi_type, soi_protocol
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAC_SOI_KIND: usize = 24 + 232;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAC_SOI_PROTO: usize = 24 + 240;
+// `in_sockinfo`, first in a TCP socket's union: foreign and local port (the port's two bytes in
+// network order first), then the foreign and the local address in
+// 16 bytes each (an IPv4 one in the last four)
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const IN_FPORT: usize = 0;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const IN_LPORT: usize = 4;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const IN_FADDR: usize = 32;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const IN_LADDR: usize = 48;
+
+/// The two ends, own then other, of a TCP socket in a `socket_fdinfo`; None for any other kind
+/// of socket or a buffer of another size
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn mac_socket(b: &[u8]) -> Option<(SocketAddr, SocketAddr)> {
+    if b.len() != MAC_SOCKET_FDINFO {
+        return None;
+    }
+    let int = |at: usize| i32::from_ne_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
+    const AF_INET: i32 = 2;
+    const AF_INET6: i32 = 30;
+    const SOCKINFO_TCP: i32 = 2;
+    if int(MAC_SOI_KIND) != SOCKINFO_TCP {
+        return None;
+    }
+    let p = MAC_SOI_PROTO;
+    let end = |addr: usize, port: usize| {
+        let port = u16::from_be_bytes([b[p + port], b[p + port + 1]]);
+        let a = &b[p + addr..p + addr + 16];
+        match int(MAC_SOI_FAMILY) {
+            AF_INET => Some(SocketAddr::new(std::net::IpAddr::from([a[12], a[13], a[14], a[15]]), port)),
+            AF_INET6 => Some(SocketAddr::new(std::net::IpAddr::from(<[u8; 16]>::try_from(a).ok()?), port)),
+            _ => None,
+        }
+    };
+    Some((end(IN_LADDR, IN_LPORT)?, end(IN_FADDR, IN_FPORT)?))
 }
 
 /// One connection of Windows' table: its two ends, and the process that owns this end
@@ -260,6 +385,38 @@ mod tests {
         assert_eq!(table_addr(v6).len(), 32 + 5);
     }
 
+    // a macOS TCP `socket_fdinfo` as <sys/proc_info.h> lays it out, built here: its own end then the
+    // other, a v4 address in the last four bytes of its 16, ports in network order
+    #[test]
+    fn reads_macos_socket_info() {
+        let mut b = vec![0u8; MAC_SOCKET_FDINFO];
+        let put = |b: &mut Vec<u8>, at: usize, v: &[u8]| b[at..at + v.len()].copy_from_slice(v);
+        put(&mut b, MAC_SOI_FAMILY, &2i32.to_ne_bytes());
+        put(&mut b, MAC_SOI_KIND, &2i32.to_ne_bytes());
+        let p = MAC_SOI_PROTO;
+        put(&mut b, p + IN_LPORT, &41000u16.to_be_bytes());
+        put(&mut b, p + IN_FPORT, &8443u16.to_be_bytes());
+        put(&mut b, p + IN_LADDR + 12, &[127, 0, 0, 1]);
+        put(&mut b, p + IN_FADDR + 12, &[127, 0, 0, 1]);
+        let (own, other): (SocketAddr, SocketAddr) = ("127.0.0.1:41000".parse().unwrap(), "127.0.0.1:8443".parse().unwrap());
+        assert_eq!(mac_socket(&b), Some((own, other)));
+        // not a TCP socket, a buffer of another size, a family that is neither
+        let mut udp = b.clone();
+        put(&mut udp, MAC_SOI_KIND, &1i32.to_ne_bytes());
+        assert_eq!(mac_socket(&udp), None);
+        assert_eq!(mac_socket(&b[..b.len() - 1]), None);
+        let mut unix = b.clone();
+        put(&mut unix, MAC_SOI_FAMILY, &1i32.to_ne_bytes());
+        assert_eq!(mac_socket(&unix), None);
+        let mut v6 = b.clone();
+        put(&mut v6, MAC_SOI_FAMILY, &30i32.to_ne_bytes());
+        let mut lo6 = [0u8; 16];
+        lo6[15] = 1;
+        put(&mut v6, p + IN_LADDR, &lo6);
+        put(&mut v6, p + IN_FADDR, &lo6);
+        assert_eq!(mac_socket(&v6), Some(("[::1]:41000".parse().unwrap(), "[::1]:8443".parse().unwrap())));
+    }
+
     // Windows' table as the system writes it, built here: what is read is the client's own row, by the
     // layouts of `MIB_TCPTABLE_OWNER_PID` and `MIB_TCP6TABLE_OWNER_PID`, ports in network order
     #[test]
@@ -320,7 +477,7 @@ mod tests {
     // passwords.md, Threats: another person on the same computer
     // (`other_user_refused`, the same-user half; the other user is in
     // tests/other_user.rs): a connection from this user is ours
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     #[test]
     fn my_own_connection_is_mine() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
