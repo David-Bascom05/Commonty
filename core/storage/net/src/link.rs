@@ -29,9 +29,22 @@ const EXCHANGE: Duration = Duration::from_secs(180);
 // route
 const DIAL: Duration = Duration::from_secs(10);
 
-// a hurried request (boxes::patience) is given up once nothing has arrived
-// from the box for this long, or a connection to it is not made within it
+// A request is given up once nothing at all has arrived from the box for
+// this long: QUIET for a hurried one (boxes::patience), which has others to
+// ask, GONE for any other. While it waits a small datagram goes every PROBE,
+// which a box that is there acknowledges however long its disks take
 const QUIET: Duration = Duration::from_secs(1);
+const GONE: Duration = Duration::from_secs(5);
+const PROBE: Duration = Duration::from_millis(200);
+
+// a box given up on is not asked over the transport for AWAY_FIRST, twice as
+// long each time it stays so, at most AWAY_MOST; any answer ends it
+const AWAY_FIRST: Duration = Duration::from_secs(5);
+const AWAY_MOST: Duration = Duration::from_secs(60);
+
+fn gone() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "the box went silent")
+}
 
 // Who a box lets connect: the boxes of the fleet (by the signed boxes list
 // or its settings), the Worker's checkers, and the devices of owners it
@@ -291,6 +304,9 @@ pub struct Link {
     transport: RwLock<Option<Arc<dyn Transport>>>,
     rt: tokio::runtime::Handle,
     conns: Mutex<HashMap<NodeKey, Conn>>,
+    // the boxes given up on: until when they are not asked, and for how long
+    // the next time
+    away: Mutex<HashMap<NodeKey, (tokio::time::Instant, Duration)>>,
 }
 
 impl Link {
@@ -299,6 +315,7 @@ impl Link {
             transport: RwLock::new(None),
             rt,
             conns: Mutex::new(HashMap::new()),
+            away: Mutex::default(),
         })
     }
 
@@ -351,18 +368,10 @@ impl Link {
             .remove(key);
     }
 
-    async fn once(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
+    // one frame on the box's connection, given up as `silent` once nothing
+    // has arrived from it for `quiet`
+    async fn once(&self, to: &NodeAddr, frame: &[u8], quiet: Duration) -> io::Result<Vec<u8>> {
         let c = self.conn(to).await?;
-        let mut s = c.open().await?;
-        s.send.write_all(frame).await?;
-        s.send.shutdown().await?;
-        read_frame(&mut s.recv).await
-    }
-
-    // one try in a hurry: given up as soon as the box is silent. The
-    // connection is kept: a box that was only slow goes on using it
-    async fn hurried(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
-        let c = tokio::time::timeout(QUIET, self.conn(to)).await.map_err(|_| patience::silent())??;
         let answer = async {
             let mut s = c.open().await?;
             s.send.write_all(frame).await?;
@@ -371,31 +380,80 @@ impl Link {
         };
         let silence = async {
             let (mut heard, mut since) = (c.heard(), tokio::time::Instant::now());
-            while since.elapsed() < QUIET {
-                tokio::time::sleep(QUIET / 10).await;
-                if c.heard() != heard {
+            loop {
+                // a peer that takes no datagram is left to its own timeouts
+                let probed = c.send_datagram(Default::default()).is_ok();
+                tokio::time::sleep(PROBE).await;
+                if !probed || c.heard() != heard {
                     (heard, since) = (c.heard(), tokio::time::Instant::now());
+                } else if since.elapsed() >= quiet {
+                    break;
                 }
             }
         };
         tokio::select! {
-            a = answer => {
-                if a.is_err() {
-                    self.forget(&to.key);
-                }
-                a
-            }
+            a = answer => a,
             _ = silence => Err(patience::silent()),
         }
     }
 
-    async fn exchange_async(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
-        match self.once(to, frame).await {
-            Ok(a) => Ok(a),
-            // a kept connection may have ended: one new try on a fresh one
-            Err(_) => {
+    fn is_away(&self, key: &NodeKey) -> bool {
+        let away = self.away.lock().unwrap_or_else(|e| e.into_inner());
+        away.get(key).is_some_and(|(until, _)| tokio::time::Instant::now() < *until)
+    }
+
+    fn give_up(&self, key: &NodeKey) {
+        if let Some(c) = self.conns.lock().unwrap_or_else(|e| e.into_inner()).remove(key) {
+            c.close("silent");
+        }
+        let mut away = self.away.lock().unwrap_or_else(|e| e.into_inner());
+        let now = tokio::time::Instant::now();
+        // one pause at a time: requests given up together count once
+        let pause = match away.get(key) {
+            Some((until, last)) if now < *until => *last,
+            Some((_, last)) => (*last * 2).min(AWAY_MOST),
+            None => AWAY_FIRST,
+        };
+        away.insert(*key, (now + pause, pause));
+    }
+
+    async fn exchange_async(&self, to: &NodeAddr, frame: &[u8], hurry: bool) -> io::Result<Vec<u8>> {
+        if self.is_away(&to.key) {
+            return Err(if hurry { patience::silent() } else { gone() });
+        }
+        let answer = if hurry {
+            // the connection is kept: a box that was only slow goes on using it
+            tokio::time::timeout(QUIET, self.conn(to)).await.map_err(|_| patience::silent())??;
+            self.once(to, frame, QUIET).await
+        } else {
+            match self.once(to, frame, GONE).await {
+                Err(e) if !patience::was_silent(&e) && e.kind() != io::ErrorKind::TimedOut => {
+                    // a kept connection may have ended: one new try on a fresh one
+                    self.forget(&to.key);
+                    self.once(to, frame, GONE).await
+                }
+                r => r,
+            }
+        };
+        match answer {
+            Ok(a) => {
+                self.away.lock().unwrap_or_else(|e| e.into_inner()).remove(&to.key);
+                Ok(a)
+            }
+            Err(e) if hurry => {
+                if !patience::was_silent(&e) {
+                    self.forget(&to.key);
+                }
+                Err(e)
+            }
+            // silent, or no connection made in time
+            Err(e) if patience::was_silent(&e) || e.kind() == io::ErrorKind::TimedOut => {
+                self.give_up(&to.key);
+                Err(gone())
+            }
+            Err(e) => {
                 self.forget(&to.key);
-                self.once(to, frame).await
+                Err(e)
             }
         }
     }
@@ -407,14 +465,7 @@ impl Link {
         let hurry = patience::is_hurried();
         let wait = || {
             self.rt.block_on(async {
-                let ask = async {
-                    if hurry {
-                        self.hurried(to, frame).await
-                    } else {
-                        self.exchange_async(to, frame).await
-                    }
-                };
-                tokio::time::timeout(EXCHANGE, ask)
+                tokio::time::timeout(EXCHANGE, self.exchange_async(to, frame, hurry))
                     .await
                     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no answer"))?
             })

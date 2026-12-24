@@ -4063,52 +4063,62 @@ fn on_transport(w: &World, i: usize) -> OnTransport {
         });
         ready.send(t.addr()).unwrap();
         rt.spawn(serve(t.clone(), server));
-        rt.block_on(async {
-            tokio::task::spawn_blocking(move || {
-                let _ = gone.recv();
-            })
-            .await
-            .unwrap()
-        });
-        // held, never driven again, until the test's process ends
+        let mut gone = gone;
         loop {
-            std::thread::park();
+            // driven until told to vanish, then left alone until told again
+            gone = rt.block_on(async {
+                tokio::task::spawn_blocking(move || {
+                    let _ = gone.recv();
+                    gone
+                })
+                .await
+                .unwrap()
+            });
+            if gone.recv().is_err() {
+                // the test is over: held, sockets open, until the process ends
+                loop {
+                    std::thread::park();
+                }
+            }
         }
     });
     OnTransport { addr: at.recv().unwrap(), vanish }
 }
 
-#[test]
-fn a_read_does_not_wait_for_a_box_that_vanished() {
-    let _scenario = scenario_resources();
+// one app on one device, running for as long as it is used: its boxes over
+// the transport, nearest first by what each has answered
+fn app_on_transport(w: &World, boxes: &[OnTransport], name: &str) -> Client {
     use commonty_storage_net::link::{roster_of, Link};
     use commonty_transport::iroh::{Config, IrohTransport};
     use commonty_transport::Roster;
+    let owner = owner_signer(&w.keys);
+    let named: Vec<(String, [u8; 32])> = w.boxes.iter().enumerate().map(|(i, b)| (format!("box{i}"), b.key.verifying_key().to_bytes())).collect();
+    let roster = Roster::new();
+    roster.replace(roster_of(&named));
+    let mut c = Config::new(owner.to_bytes(), roster);
+    c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+    let link = Link::new(w.rt.handle().clone());
+    link.set(w.rt.block_on(IrohTransport::bind(c)).unwrap());
+    let mut c = Client::create(&w.dir.path().join(name), name, Keys::from_master(*w.keys.master())).unwrap();
+    // the app's order of boxes: nearest first by what each has answered
+    let nearest = Arc::new(commonty_storage_net::remote::Nearest::default());
+    c.ranker = nearest.clone();
+    for (i, b) in w.boxes.iter().enumerate() {
+        let k = b.key.verifying_key().to_bytes();
+        let r = RemoteStore::new(k, c.access().signer, vec![Route::Net(boxes[i].addr.clone())]).with_link(link.clone());
+        let r = nearest.track(place_id(&k), r);
+        c.attach(place_id(&k), &b.region, &b.home, &format!("box{i}"), Arc::new(Scoped::new(Arc::new(r), &w.keys.owner())));
+    }
+    c
+}
+
+#[test]
+fn a_read_does_not_wait_for_a_box_that_vanished() {
+    let _scenario = scenario_resources();
     use std::time::Instant;
     let w = World::new(4);
     let boxes: Vec<OnTransport> = (0..4).map(|i| on_transport(&w, i)).collect();
-    let owner = owner_signer(&w.keys);
-    let named: Vec<(String, [u8; 32])> = w.boxes.iter().enumerate().map(|(i, b)| (format!("box{i}"), b.key.verifying_key().to_bytes())).collect();
-    // one app on one device, running for as long as it is used
-    let app = |name: &str| {
-        let roster = Roster::new();
-        roster.replace(roster_of(&named));
-        let mut c = Config::new(owner.to_bytes(), roster);
-        c.bind = vec!["127.0.0.1:0".parse().unwrap()];
-        let link = Link::new(w.rt.handle().clone());
-        link.set(w.rt.block_on(IrohTransport::bind(c)).unwrap());
-        let mut c = Client::create(&w.dir.path().join(name), name, Keys::from_master(*w.keys.master())).unwrap();
-        // the app's order of boxes: nearest first by what each has answered
-        let nearest = Arc::new(commonty_storage_net::remote::Nearest::default());
-        c.ranker = nearest.clone();
-        for (i, b) in w.boxes.iter().enumerate() {
-            let k = b.key.verifying_key().to_bytes();
-            let r = RemoteStore::new(k, c.access().signer, vec![Route::Net(boxes[i].addr.clone())]).with_link(link.clone());
-            let r = nearest.track(place_id(&k), r);
-            c.attach(place_id(&k), &b.region, &b.home, &format!("box{i}"), Arc::new(Scoped::new(Arc::new(r), &w.keys.owner())));
-        }
-        c
-    };
+    let app = |name: &str| app_on_transport(&w, &boxes, name);
 
     let mut writer = app("desktop");
     let files: Vec<(String, Vec<u8>)> = (0..8).map(|i| (format!("f{i}"), data(600_000, 100 + i))).collect();
@@ -4270,5 +4280,79 @@ fn an_hour_with_a_box_off() {
         let per_minute: Vec<usize> = (0..minutes).map(|m| asked.iter().filter(|a| **a == m).count()).collect();
         println!("{who}: {} asks in {minutes} minutes for the box that is off, by minute {per_minute:?}", asked.len());
         assert!(asked.len() as u64 <= 12 + minutes / 3, "{who} does not slow down");
+    }
+}
+
+// What a sync and an upload cost when a box goes quiet without a word
+#[test]
+fn a_sync_and_an_upload_do_not_wait_long_for_a_box_that_vanished() {
+    let _scenario = scenario_resources();
+    use std::time::Instant;
+    let w = World::new(4);
+    let boxes: Vec<OnTransport> = (0..4).map(|i| on_transport(&w, i)).collect();
+    let mut c = app_on_transport(&w, &boxes, "laptop");
+    let put = |c: &mut Client, name: &str, seed| {
+        c.put(name, &data(600_000, seed)).unwrap();
+        let began = Instant::now();
+        let r = c.flush();
+        (began.elapsed(), r.map(|r| r.uploaded).map_err(|e| e.to_string()))
+    };
+    for i in 0..3 {
+        put(&mut c, &format!("f{i}"), i).1.unwrap();
+    }
+    let began = Instant::now();
+    c.sync().unwrap();
+    println!("all up: a sync {:?}", began.elapsed());
+    // the box this device reads from first
+    let first = c.places_nearest_first()[0];
+    let gone = (0..4).find(|&i| place_id(&w.boxes[i].key.verifying_key().to_bytes()) == first).unwrap();
+    boxes[gone].vanish.send(()).unwrap();
+    // the first to meet the silence pays for finding it, once
+    let limit = |round| std::time::Duration::from_secs(if round == 0 { 12 } else { 3 });
+    for round in 0..3u64 {
+        let began = Instant::now();
+        c.sync().unwrap();
+        let synced = began.elapsed();
+        let (uploaded, r) = put(&mut c, &format!("g{round}"), 10 + round);
+        println!("box{gone} quiet, round {round}: sync {synced:?}, upload {uploaded:?}");
+        r.unwrap();
+        assert!(synced < limit(round) && uploaded < limit(round), "round {round}: {synced:?}, {uploaded:?}");
+    }
+}
+
+// A box given up on is left alone for a few seconds and then used again
+#[test]
+fn a_box_that_went_silent_is_asked_again_once_it_is_back() {
+    let _scenario = scenario_resources();
+    use commonty_storage_net::link::{roster_of, Link};
+    use commonty_transport::iroh::{Config, IrohTransport};
+    use commonty_transport::Roster;
+    use std::time::{Duration, Instant};
+    let w = World::new(1);
+    let on_box = on_transport(&w, 0);
+    let owner = owner_signer(&w.keys);
+    let key = w.boxes[0].key.verifying_key().to_bytes();
+    let roster = Roster::new();
+    roster.replace(roster_of(&[("box0".into(), key)]));
+    let mut cfg = Config::new(owner.to_bytes(), roster);
+    cfg.bind = vec!["127.0.0.1:0".parse().unwrap()];
+    let link = Link::new(w.rt.handle().clone());
+    link.set(w.rt.block_on(IrohTransport::bind(cfg)).unwrap());
+    let r = RemoteStore::new(key, Arc::new(owner), vec![Route::Net(on_box.addr.clone())]).with_link(link);
+    let ask = || {
+        let began = Instant::now();
+        (r.put(&o("index/x"), b"x").is_ok(), began.elapsed())
+    };
+    assert!(ask().0);
+    on_box.vanish.send(()).unwrap();
+    let (ok, took) = ask();
+    assert!(!ok && took < Duration::from_secs(8), "{took:?}");
+    let (ok, took) = ask();
+    assert!(!ok && took < Duration::from_millis(500), "just given up on, and waited for again: {took:?}");
+    on_box.vanish.send(()).unwrap();
+    let back = Instant::now();
+    while !ask().0 {
+        assert!(back.elapsed() < Duration::from_secs(20), "the box is back and not used");
+        std::thread::sleep(Duration::from_millis(250));
     }
 }

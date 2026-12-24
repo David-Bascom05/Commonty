@@ -24,8 +24,7 @@
 //! Counts are in memory unless the budget is `kept` in a file: a process that
 //! lasts keeps them itself, while the command line, a new process each time,
 //! would otherwise start a fresh budget and ask a box that is off again with
-//! every command (2026-12-23: about 45 requests a second from one laptop
-//! reading in a loop).
+//! every command.
 
 use crate::backoff::{Backoff, CAP};
 use crate::wire::Key;

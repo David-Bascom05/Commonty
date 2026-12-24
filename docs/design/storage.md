@@ -1219,11 +1219,19 @@ sync). Three rules, each a test:
    around (another piece, the range rebuilt from k others) and left out of
    hurried reads for 10 s, twice as long each time, at most 5 minutes. A slow
    transfer is not silence. If the read cannot be served without it, it is
-   then waited for as before, so no read fails sooner than it did. Before
-   this (2026-12-23) each such read waited 40 s, the first 60 s
+   then waited for as before, so no read fails sooner than it did
    (`a_read_does_not_wait_for_a_box_that_vanished`,
    `a_silent_box_is_gone_around_and_waited_for_only_when_needed`). Not for a
    box reached only by the plain network route.
+
+   Every other request (a sync, an upload, a box's repair) gives a box up
+   after 5 s of silence, then does not ask it over the transport for 5 s,
+   twice as long each time it stays silent and at most 60 s; any answer ends
+   it. While a request waits, a small datagram goes every 200 ms, which a
+   box's transport acknowledges whatever its disks are doing, so a box that
+   is only slow is never taken for silent
+   (`a_sync_and_an_upload_do_not_wait_long_for_a_box_that_vanished`,
+   `a_box_that_went_silent_is_asked_again_once_it_is_back`).
 
 What still asks every reachable box, and why: the sync (each device's
 catalog may be newest on any box, and this device's catalog is told to all

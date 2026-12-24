@@ -42,7 +42,7 @@ Not promised anywhere, and each should be. These are proposals for David:
 | 7 | `transport-nat` (frames counted), `workers/budget` | one house |
 | 8 | `relay_budget.rs`, `worker.test.mjs`, `budget.test.mjs` | |
 | 9 | `feed.rs` moves to the next box | the backoff; a half-dead connection; what was missed after a cut |
-| 10 | `a_read_does_not_wait_for_a_box_that_vanished` (real transport; 40 s before) | the plain network route; a sync or upload beside the box |
+| 10 | `a_read_does_not_wait_for_a_box_that_vanished` (real transport) | the plain network route; a sync or upload beside the box |
 | 11 | `an_hour_with_a_box_off` (on demand, 1 h): app 7, two boxes 12 | the change feed, the book asks, `/storage/where` |
 
 Until `paths.rs`, nothing checked **which path** two nodes on one network
