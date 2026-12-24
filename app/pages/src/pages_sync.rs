@@ -272,6 +272,8 @@ pub struct Syncing {
     snaps: HashMap<DocId, Vec<(u64, u64)>>,
     deleted_upto: HashMap<DocId, u64>,
     pub(super) snapshot_due: HashSet<DocId>,
+    // this device's snapshots that are nowhere any more (`number_on`)
+    lost: HashMap<DocId, Vec<String>>,
     // how many changes of a removed device's this device's snapshots hold
     snapped_to: HashMap<(DocId, DeviceKey), i32>,
     // refused as too late, with what it brings: nothing to say once that has come another way
@@ -567,7 +569,10 @@ impl Pages {
         let removed: Vec<DeviceKey> = o.chain().removed().into_iter().collect();
         for id in self.all_ids() {
             let (count, bytes) = self.sync.since.get(&id).copied().unwrap_or((0, 0));
-            let grown = layout::should_compact(count, bytes);
+            // one of several lost: all of them again
+            let lost = self.sync.lost.contains_key(&id);
+            if lost { self.sync.snapped_to.retain(|(of, _), _| *of != id); }
+            let grown = lost || layout::should_compact(count, bytes);
             if !(grown || self.sync.snapshot_due.contains(&id)) { continue; }
             let Some(d) = self.doc_ref(&id) else { continue };
             let mut of = removed.clone();
@@ -598,6 +603,8 @@ impl Pages {
             if let Some(n) = last.filter(|_| of.contains(&me)) { self.sync.snaps.entry(id).or_default().push((n, self.sync.own_seq.get(&id).copied().unwrap_or(0))); }
             self.sync.since.insert(id, (0, 0));
             self.sync.snapshot_due.remove(&id);
+            // noted as lost until then, whatever ends the app
+            if last.is_some() { for p in self.sync.lost.remove(&id).unwrap_or_default() { self.sync.seen.remove(&p); } }
         }
         // the update objects of this device's that an old enough snapshot covers
         for (id, list) in self.sync.snaps.clone() {
@@ -722,12 +729,8 @@ impl Pages {
             let there: HashSet<&String> = all.iter().collect();
             let mut gone: Vec<(DocId, String)> = self.sync.seen.iter().filter(|p| !there.contains(p)).filter_map(|p| parse_path(p).filter(|f| f.2 == me && f.1 == Put::Snapshot).map(|f| (f.0, p.clone()))).collect();
             gone.sort();
-            for (id, path) in gone {
-                self.sync.seen.remove(&path);
-                self.sync.snapshot_due.insert(id);
-                // also where it was one of several: from the first again
-                self.sync.snapped_to.retain(|(of, _), _| *of != id);
-            }
+            self.sync.lost.clear();
+            for (id, path) in gone { self.sync.lost.entry(id).or_default().push(path); }
         }
         self.sync.named.clear();
         for (of, mut names) in self.own_unread(&all) {

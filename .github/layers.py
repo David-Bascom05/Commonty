@@ -162,11 +162,11 @@ def statics(text):
 # every way a file is written, by std or by storage's helpers for a file of
 # the caller's own choosing
 FILES = re.compile(r"\bfs::(?:write|copy|rename|hard_link)\b|\bFile::(?:create|create_new|options)\b|\bOpenOptions\b"
-                   r"|\batomic_write\w*\(|\bwrite_twice\(|\bkept::write\(|\bNamedTempFile\b"
+                   r"|\batomic_write\w*\(|\breplace_file\(|\bwrite_twice\(|\bkept::write\(|\bNamedTempFile\b"
                    r"|\buse (?:std|tokio)::fs::(?:write|copy|rename|hard_link|\{[^}]*\b(?:write|copy|rename|hard_link)\b)")
 # every way an app gets the account's storage to write to, or writes past the
 # device's saves
-CLIENT = re.compile(r"\.with_client_(?:mut|mut_bg|lent|away)\b|\.with_shared(?:_device|_client)?\(|\.save_file\(|\bsave_locked\(")
+CLIENT = re.compile(r"\.with_client_(?:mut|mut_bg|lent|away|away_soon)\b|\.with_shared(?:_device|_client)?\(|\.save_file\(|\bsave_locked\(")
 
 
 def in_window(ships, layer_of=layer):

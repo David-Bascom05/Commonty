@@ -235,7 +235,7 @@ class Writes(unittest.TestCase):
     def test_every_way_to_write_is_seen(self):
         for line in ("std::fs::write(p, b)", "fs::rename(a, b)", "tokio::fs::copy(a, b)", "use std::fs::write;", "use std::fs::{read, write};",
                      "File::create(p)", "std::fs::File::options().append(true)", "std::fs::OpenOptions::new()", "tempfile::NamedTempFile::new()",
-                     "commonty_storage::boxes::atomic_write(dir, name, b, None)", "kept::write_twice(p, b)", "kept::write(p, b)"):
+                     "commonty_storage::boxes::atomic_write(dir, name, b, None)", "kept::write_twice(p, b)", "kept::write(p, b)", "commonty_app_core::files::replace_file(to, f)"):
             self.assertEqual(len(layers.FILES.findall(line)), 1, line)
         for line in ("d.with_client_mut(|c| x)", "d.with_client_mut_bg(f)", "d.with_client_lent(f)", "d.with_client_away(f)", "d.with_shared(ns, true, f)",
                      "d.with_shared_device(ns, true, f)", "d.with_shared_client(ns, true, f)", "d.save_file(n, b)", "inbox::save_locked(d, n, b, t)"):

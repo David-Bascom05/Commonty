@@ -1059,6 +1059,8 @@ pub(crate) mod tests {
         links: Vec<Vec<DeviceKey>>,
         // no box to be had: what is saved waits here
         fail_puts: bool,
+        // no room for core's saves, or for anything
+        saves_full: bool,
         disk_full: bool,
         locked: bool,
         // core's saves: what storage has not, when each was begun and last typed on (ms)
@@ -1088,7 +1090,7 @@ pub(crate) mod tests {
         fn age_secs(&self, path: &str) -> Option<u64> { self.w.times.borrow().get(path).map(|t| self.w.clock.get().saturating_sub(*t)) }
         fn get(&self, path: &str) -> Result<Vec<u8>, String> { self.saves.borrow().get(path).map(|s| s.0.clone()).or(self.w.files.borrow().get(path).cloned()).ok_or("none".into()) }
         fn put(&mut self, path: &str, bytes: &[u8]) -> Result<(), String> {
-            if self.disk_full { return Err("this device's disk is full".into()); }
+            if self.disk_full || self.saves_full { return Err("this device's disk is full".into()); }
             signed_now(bytes)?;
             self.saves.borrow_mut().insert(path.into(), (bytes.to_vec(), self.now, self.now));
             self.give(&[path.into()]);
@@ -1096,7 +1098,7 @@ pub(crate) mod tests {
         }
         // as core's: sent two seconds after the last text or ten after the first, then it grows no more
         fn grow(&mut self, path: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved> {
-            if self.disk_full { return Err(NotSaved::DiskFull); }
+            if self.disk_full || self.saves_full { return Err(NotSaved::DiskFull); }
             let was = self.saves.borrow().get(path).map(|s| (s.1, s.2));
             if was.is_some_and(|(began, last)| self.now >= last + 2_000 || self.now >= began + 10_000) { self.give(&[path.into()]); }
             if self.w.files.borrow().contains_key(path) { return Err(NotSaved::Sent); }
@@ -1123,7 +1125,7 @@ pub(crate) mod tests {
     fn key(n: u8) -> ed25519_dalek::SigningKey { ed25519_dalek::SigningKey::from_bytes(&[n; 32]) }
     pub(crate) fn public(n: u8) -> DeviceKey { key(n).verifying_key().to_bytes() }
     pub(crate) fn mem(w: &World, n: u8, links: Vec<Vec<DeviceKey>>) -> Mem {
-        Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk_full: false, locked: false, saves: Default::default(), now: 0, disk: Default::default(), at_put: Default::default() }
+        Mem { w: w.clone(), key: key(n), links, fail_puts: false, saves_full: false, disk_full: false, locked: false, saves: Default::default(), now: 0, disk: Default::default(), at_put: Default::default() }
     }
 
     fn two() -> (Mem, Mem, Shared) {
@@ -1230,11 +1232,11 @@ pub(crate) mod tests {
         let mut a = Pages::new(ma.device());
         let (page, b) = first(&mut a);
         edit(&mut a, &page, json!([{ "do": "set_text", "block": b, "text": "typed offline" }]));
-        ma.disk_full = true;
+        ma.saves_full = true;
         assert!(a.push(&mut ma).is_err());
         assert!(files.borrow().is_empty());
         // there is room again: the same edits are still to be saved, and go out
-        ma.disk_full = false;
+        ma.saves_full = false;
         assert!(a.push(&mut ma).unwrap() >= 1, "the edits that failed to save are saved by the next try");
         let mut fresh = Pages::new(ma.device());
         fresh.pull(&ma).unwrap();
@@ -1379,7 +1381,7 @@ pub(crate) mod tests {
         a.after_edit(&mut ma).unwrap();
         a.push(&mut ma).unwrap();
         assert!(a.handle(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": block, "text": "done" }, { "do": "nothing" }] })).is_err());
-        ma.disk_full = true;
+        ma.saves_full = true;
         assert!(a.push(&mut ma).is_err());
         let mut back = Pages::new(ma.device());
         assert!(back.restore(&ma).unwrap());
@@ -1914,10 +1916,10 @@ pub(crate) mod tests {
             m.keep("state", &serde_json::to_vec(&s).unwrap()).unwrap();
         }
         let start = |m: &mut Mem| { let mut p = Pages::new(m.device()); p.restore(m).unwrap(); p.pull(m).unwrap(); let sent = p.push(m); (p, sent) };
-        ma.fail_puts = true;
+        ma.saves_full = true;
         assert!(start(&mut ma).1.is_err());
         assert_eq!(snaps(), 0);
-        ma.fail_puts = false;
+        ma.saves_full = false;
         let (mut a, _) = start(&mut ma);
         let (mut c, _) = start(&mut mc);
         let n = snaps();
@@ -1959,18 +1961,18 @@ pub(crate) mod tests {
                 _ => (db(json!([{ "do": "remove_column", "column": "c" }])), db(json!([{ "do": "put_back_column", "column": "c" }]))),
             };
             a.handle(&go).unwrap();
-            a.after_edit(&mut ma, 0).unwrap();
+            a.after_edit(&mut ma).unwrap();
             let gone = state(&mut a);
             assert_ne!(gone, whole, "{what}");
             ma.disk_full = true;
             for _ in 0..2 {
                 a.handle(&back).unwrap_or_else(|e| panic!("{what}: {e}"));
-                assert!(a.after_edit(&mut ma, 0).unwrap_err().contains("its disk does not take it"), "{what}");
+                assert!(a.after_edit(&mut ma).unwrap_err().contains("its disk does not take it"), "{what}");
             }
             ma.disk_full = false;
             if again {
                 a.handle(&back).unwrap_or_else(|e| panic!("{what}: {e}"));
-                a.after_edit(&mut ma, 0).unwrap();
+                a.after_edit(&mut ma).unwrap();
             }
             drop(a);
             let mut a = Pages::new(ma.device());
@@ -2798,9 +2800,13 @@ pub(crate) mod tests {
             assert!(snaps.len() > 1, "in several: {snaps:?}");
             match snaps.get(lost) { Some(p) => drop(ma.saves.borrow_mut().remove(p)), None => ma.saves.borrow_mut().retain(|k, _| !snaps.contains(k)) }
             ma.fail_puts = false;
-            let mut a = Pages::new(ma.device());
-            a.restore(&ma).unwrap();
-            for _ in 0..3 { a.pull(&ma).unwrap(); a.push(&mut ma).unwrap(); }
+            // a start with no room for it, then one with
+            for full in [true, false] {
+                ma.saves_full = full;
+                a = Pages::new(ma.device());
+                a.restore(&ma).unwrap();
+                for _ in 0..3 { a.pull(&ma).unwrap(); assert_eq!(a.push(&mut ma).is_err(), full); }
+            }
             let mut whole = Doc::new(unhex(&page).unwrap(), &public(9)).unwrap();
             for (_, b) in files.borrow().iter().filter(|(k, _)| k.contains(&format!("{page}/s/"))) { whole.import(update::unpack(b).unwrap().1).unwrap(); }
             let all = |d: &Doc| d.blocks().iter().map(plain).collect::<Vec<_>>();
@@ -2933,9 +2939,9 @@ pub(crate) mod tests {
         let (page, blk) = first(&mut a);
         edit(&mut a, &page, json!([{ "do": "set_title", "title": "Kept wrongly" }, { "do": "set_text", "block": blk, "text": "text" }]));
         // in the journal alone: core's saves had no room for it
-        ma.disk_full = true;
+        ma.saves_full = true;
         assert!(a.after_edit(&mut ma).is_err());
-        ma.disk_full = false;
+        ma.saves_full = false;
         a.save(&mut ma, true).unwrap();
         let mut state: Value = serde_json::from_slice(&ma.kept("state").unwrap().unwrap()).unwrap();
         let sent_as: Vec<(String, i64)> = a.all_ids().iter().map(|i| (hex(i), a.doc_ref(i).unwrap().own_counter() as i64)).collect();
@@ -3094,9 +3100,9 @@ pub(crate) mod tests {
         let (page, b) = first(&mut a);
         edit(&mut a, &page, json!([{ "do": "set_title", "title": "Trip plan" }, { "do": "set_text", "block": b, "text": "tickets" }]));
         // in the journal alone: core's saves had no room for it
-        ma.disk_full = true;
+        ma.saves_full = true;
         assert!(a.after_edit(&mut ma).is_err());
-        ma.disk_full = false;
+        ma.saves_full = false;
         a.save(&mut ma, true).unwrap();
         drop(a);
         let mut again = Pages::new(ma.device());
