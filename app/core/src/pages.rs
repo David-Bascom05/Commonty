@@ -1884,6 +1884,36 @@ pub(crate) mod tests {
         assert!(d.problems().is_empty(), "{:?}", d.problems());
     }
 
+    // One device deletes a row and puts it back; another, offline all the while
+    // or only until the row was deleted, has written in it and moved it
+    #[test]
+    fn a_row_put_back_has_what_was_written_and_moved_offline() {
+        for seen_first in [false, true] {
+            let (mut ma, mut mb, _) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let page = a.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+            let db = |p: &mut Pages, e: Value| p.handle(&json!({ "do": "db_edit", "page": page, "edits": e })).map(|_| ()).unwrap();
+            let name = |row: &str, v: &str| json!({ "do": "set_cell", "row": row, "prop": "name", "value": v });
+            db(&mut a, json!([{ "do": "add_row", "row": "r1" }, name("r1", "milk"), { "do": "add_row", "row": "r2" }, name("r2", "tea"), { "do": "add_row", "row": "r3" }, name("r3", "salt")]));
+            a.push(&mut ma).unwrap();
+            b.pull(&mb).unwrap();
+            db(&mut a, json!([{ "do": "delete_row", "row": "r1" }]));
+            a.push(&mut ma).unwrap();
+            db(&mut b, json!([name("r1", "milk, two")]));
+            let id = unhex(&page).unwrap();
+            b.pages.get_mut(&id).unwrap().move_row(0, 2).unwrap();
+            if seen_first { b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); }
+            db(&mut a, json!([{ "do": "put_back_row", "row": "r1" }]));
+            for _ in 0..2 { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); }
+            for p in [&mut a, &mut b] {
+                let r = p.handle(&json!({ "do": "db_read", "page": page })).unwrap();
+                let names: Vec<&str> = r["rows"].as_array().unwrap().iter().map(|r| r["cells"]["name"].as_str().unwrap()).collect();
+                assert_eq!(names, ["tea", "salt", "milk, two"], "seen first: {seen_first}");
+                assert_eq!(r["deleted"], 0);
+            }
+        }
+    }
+
     // A row or a column goes on one device while another writes in it, and two
     // devices put it back: the words are there, and it is there once
     #[test]
