@@ -118,7 +118,7 @@ Ranked by faults caught for the work and the seconds. Times are from a
 | 3 | Signed files as deployed boxes read them: no new field in the index or a rollback order | A release that stops every box updating for good | queue, under 1 s | built |
 | 4 | The boot settings real hardware needed, asserted by evaluation | The AMD boot failures coming back | queue, seconds | built |
 | 5 | Old agent, then new, a power cut at every step (`sim.py --from`) | Versions side by side over one state | on demand, 12 s after building the old agent | built |
-| 6 | Data folders the last three releases wrote at sign-up, opened by the new app, the users service away and answering: signed in, unlocks, the account is there | The 2026-12-11 class | queue, under 2 s once built | built |
+| 6 | Data folders every app release wrote at sign-up, and one this build writes, opened by this build, the users service away and answering: signed in, unlocks, the account is there once it answers; then by 0.13 again (`back.sh`, on demand) | The 2026-12-11 class, forward and back | queue, under 30 s once built; back on demand, minutes | built |
 | 7 | An installed AppImage updates itself from a stand-in, stopped while downloading and while writing, then starts and opens an older release's account (`app/updater`, `self_update.rs`) | An update that does not install or start; a cut that leaves no app | queue, about 10 s once built | built for the AppImage; macOS and Windows need their runners |
 
 The first two run in `os.yml`, not as a Nix check: they need mounts of their
