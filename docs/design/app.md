@@ -179,6 +179,72 @@ default, turned on with the PIN, every program asked about the first time
 and every risky step asked about each time, all of it ending when the app
 locks. The design is agent.md.
 
+## The window's web process
+
+The page runs in WebKit's own process, which can end under the window (the
+system ends it for memory, WebKit or GStreamer fails in it).
+
+Until 2026-12-23 nothing was done about it: wry, which makes the window,
+ignores WebKit's `web-process-terminated`, and the window stayed a blank grey
+one, the app running behind it, until it was closed (shown on Linux by
+killing the process under the smoke check).
+
+- The app listens (Linux, `tauri/src/webprocess.rs`), says why in its log
+  (`web process terminated: Crashed`), and loads the page again. The page
+  asks the app for its status as at any start, so a locked app shows its
+  lock and an open one its home: the screen the person was on is lost, never
+  the session, and nothing is unlocked by this. The other systems' engines
+  name their own events (WKWebView's content process, WebView2's process
+  failure) and are not done.
+- A page that keeps dying (a film that kills it every time) is loaded again
+  three times in a minute, then left, and said in the log.
+- Threats: a loop of restarts (the limit, a unit test); the restart as a way
+  round the lock (the lock is the app's, not the page's: a fresh page asks
+  status and gets "locked"); a web process that is alive and does not answer
+  is not an end WebKit tells of (the walk's stacks say it, below).
+- Test: `smoke` kills the web process once the page has loaded and passes
+  only when a page asks again (`SMOKE_WEB_PROCESS_ENDS`, `check-native-ui.sh`).
+
+### The walk when the page stops answering
+
+`check-native-ui.sh` records, for each window it runs: the web process each
+second (`<case>-webprocess.log`: its pid, state, size; when it is gone, the
+kernel's line and its core's name `core.<thread>.<pid>.<signal>`), and when a
+page stops answering the web process's state first and its threads' stacks
+(`<case>-stacks.log`), with a core of it read as text
+(`<case>-hung-core-<pid>.log`). A web process that dies leaves a core, read
+as text at once (`<case>-core-<pid>.log`). The system libraries have symbols
+only where Ubuntu's ddebs hold the installed build (libwebkit2gtk
+2.52.6-0ubuntu0.24.04.1 has them, .2 did not on 2026-12-24).
+
+### A playing film hangs the window (found 2026-12-23)
+
+Run 51403854527 (walk 3, PlayerStop) was not a crash: its web process was
+alive, its main thread in a GStreamer state change, the video sink's thread
+parked in WebKit waiting for the page to draw a frame. In a web process with
+no threaded compositor WebKit's video sink waits for the main thread to draw
+each frame (`MediaPlayerPrivateGStreamer::triggerRepaint`, the "non AC"
+case), and a pause, a seek or a buffering stop on the main thread waits for
+the sink: both wait for good (WebKit's own comment on `cancelRepaint`, its
+bug 170003, says the compositor case cannot).
+
+The walk's `WEBKIT_DISABLE_DMABUF_RENDERER=1` leaves the web process
+without its compositor (no ThreadedCompositor thread in it); without that
+variable it has one. `WALK_FAR_SEEKS=n` repeats far seeks and pauses of a
+playing film in one window and says if the page stops answering. Counts, in
+sessions of 400 far seeks under CPU load: with the variable, 3 sessions of 6
+hung (after 225, 75 and 50 seeks; 1550 seeks); without it, 0 of 6 (2400
+seeks).
+
+Without the variable the web process crashed in the Photos steps, 3 of 6
+walks, with libwebkit2gtk 2.52.6-0ubuntu0.24.04.2 (the build the CI has): a
+trap in a `WebCore: Worker` thread, the same address each time, after
+PhotosRaw or PhotosFling (the page decodes tiles in a worker with
+`createImageBitmap`). With the .1 build of the same version, 0 of 4. So the
+variable stays until that is mended, and people's windows, which are
+composited, are the ones that meet the crash: the reload above is what they
+get.
+
 ## Crash reports
 
 Decided 2026-12-19 (David), for the privacy policy too: no usage data or
