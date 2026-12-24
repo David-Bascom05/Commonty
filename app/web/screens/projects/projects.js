@@ -9,6 +9,7 @@ import { el, icon } from "../../kit/dom.js";
 import { popup } from "../../kit/popup.js";
 import { invoke, go, fail, toast, when } from "../../app.js";
 import { timeline } from "./timeline.js";
+import { drawCalendar } from "./calendar.js";
 import * as inbox from "./inbox.js";
 import * as links from "./links.js";
 import * as ex from "./extras.js";
@@ -49,8 +50,8 @@ function shape(p = place) {
   if (!shapes.has(k)) {
     const v = p.view && home?.teams.find((t) => t.id === p.team)?.views.find((x) => x.id === p.view);
     shapes.set(k, v
-      ? { layout: v.layout || "list", group: v.group || "status", lanes: v.swimlane || "", order: v.order || "manual", filter: v.filter || "" }
-      : { layout: p.scope === "cycle" ? "board" : "list", group: p.kind === "mine" ? "status" : "status", lanes: "", order: "manual", filter: "" });
+      ? { layout: v.layout || "list", group: v.group || "status", lanes: v.swimlane || "", order: v.order || "manual", filter: v.filter || "", hide: v.hide ?? [] }
+      : { layout: p.scope === "cycle" ? "board" : "list", group: p.kind === "mine" ? "status" : "status", lanes: "", order: "manual", filter: "", hide: [] });
   }
   return shapes.get(k);
 }
@@ -71,7 +72,7 @@ async function loadHome() {
 
 function listAction(p = place) {
   const s = shape(p);
-  const a = { do: "list", layout: s.layout, group: s.group, lanes: s.lanes, order: s.order, filter: s.filter };
+  const a = { do: "list", layout: s.layout, group: s.layout === "calendar" ? "none" : s.group, lanes: s.lanes, order: s.order, filter: s.filter };
   if (p.kind === "mine") return { ...a, scope: "mine", layout: "list" };
   if (p.kind === "project") return { ...a, team: p.team, scope: `project:${p.project}` };
   return { ...a, team: p.team, scope: p.scope ?? "" };
@@ -223,14 +224,56 @@ function toolbar(s, triage) {
     el("h1", { className: "pj-title", text: title() }), filter);
   if (!triage && place.kind !== "mine") {
     bar.append(el("div", { className: "pj-seg", role: "group", ariaLabel: "Layout" },
-      ...[["list", "List"], ["board", "Board"]].map(([v, t]) => el("button", { type: "button", text: t, ariaPressed: String(s.layout === v),
+      ...[["list", "List"], ["board", "Board"], ["calendar", "Calendar"]].map(([v, t]) => el("button", { type: "button", text: t, ariaPressed: String(s.layout === v),
         onclick: () => { s.layout = v; draw(); refresh(); } }))));
   }
-  bar.append(select("Group", s.group, GROUPS, (v) => { s.group = v; draw(); refresh(); }));
-  if (s.layout === "board" && place.kind !== "mine") bar.append(select("Lanes", s.lanes, [["", "None"], ...GROUPS.filter((g) => g[0] !== "none")], (v) => { s.lanes = v; draw(); refresh(); }));
+  if (s.layout === "calendar" && place.kind !== "mine") {
+    if (place.team && place.kind === "list") bar.append(...viewButtons(s));
+    return bar;
+  }
+  const groups = [...GROUPS.slice(0, -1), ...(meta(place.team)?.fields ?? []).filter((f) => f.kind === "select").map((f) => [`field:${f.id}`, f.name]), GROUPS.at(-1)];
+  bar.append(select("Group", s.group, groups, (v) => { s.group = v; draw(); refresh(); }));
+  if (s.layout === "board" && place.kind !== "mine") bar.append(select("Lanes", s.lanes, [["", "None"], ...groups.filter((g) => g[0] !== "none")], (v) => { s.lanes = v; draw(); refresh(); }));
   bar.append(select("Order", s.order, ORDERS, (v) => { s.order = v; draw(); refresh(); }));
-  if (place.team && place.kind === "list") bar.append(el("c-button", { label: "Save view", variant: "secondary", size: "small", onclick: () => saveView(s) }));
+  if (s.layout === "list") bar.append(el("button", { type: "button", className: "pj-act", text: "Show", onclick: () => pickShown(s) }));
+  if (place.team && place.kind === "list") bar.append(...viewButtons(s));
   return bar;
+}
+
+const viewNow = () => home?.teams.find((t) => t.id === place.team)?.views.find((v) => v.id === place.view);
+
+// a list saved as a view; an open view saved again, shared or deleted
+function viewButtons(s) {
+  const v = viewNow();
+  const b = (label, onclick, variant = "secondary") => el("c-button", { label, variant, size: "small", onclick });
+  if (!v) return [b("Save view", () => saveView(s))];
+  return [b("Save", () => sendView(s, v.name, v.mine, v.id)), v.mine ? b("Share with the team", () => sendView(s, v.name, false, v.id)) : null,
+    b("Delete view", async () => {
+      try { await ask({ do: "deleteView", team: place.team, id: v.id }); } catch (e) { fail(e); return; }
+      await loadHome();
+      moveTo({ kind: "list", team: place.team, scope: "" });
+    }, "quiet")].filter(Boolean);
+}
+
+async function sendView(s, name, mine, id) {
+  try {
+    const r = await ask({ do: "saveView", id, mine: !!mine, team: place.team, name, filter: s.filter, group: s.group, lanes: s.lanes, order: s.order, layout: s.layout, hide: s.hide });
+    toast(mine ? "Saved for you" : "Saved for the team");
+    await loadHome();
+    draw();
+    return r.id;
+  } catch (e) { fail(e); return null; }
+}
+
+const SHOWN = [["priority", "Priority"], ["labels", "Labels"], ["due", "Due date"], ["assignee", "Assignee"]];
+
+function pickShown(s) {
+  const body = el("div", { className: "pj-form" }, ...SHOWN.map(([k, label]) => {
+    const t = el("c-toggle", { label, checked: !s.hide.includes(k) });
+    t.addEventListener("change", (e) => { s.hide = e.detail ? s.hide.filter((x) => x !== k) : [...s.hide, k]; draw(); });
+    return el("div", { className: "pj-set-row" }, el("span", { text: label }), t);
+  }));
+  popup({ title: "Show in the list", className: "small", body });
 }
 
 function drawList() {
@@ -240,7 +283,11 @@ function drawList() {
   const box = el("div", { className: "pj-listwrap" }, toolbar(s, triage));
   if (!ans) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
   if (s.layout === "board" && ans.board && place.kind !== "mine") box.append(drawBoard(ans, s));
-  else box.append(drawRows(ans, triage));
+  else if (s.layout === "calendar" && place.kind !== "mine") {
+    shownRows = [];
+    box.append(drawCalendar(Object.values(ans.rows), { openIssue, draw, setDue: (id, due) => setField([id], "due", due), create: (due) => createIssue({ due }),
+      kindOf: (r) => statusOf(meta(r.team), r.status)?.kind ?? "backlog" }));
+  } else box.append(drawRows(ans, triage));
   return box;
 }
 
@@ -278,7 +325,7 @@ function rowEl(r, depth, triage) {
 }
 
 function drawRows(ans, triage) {
-  const list = el("div", { className: "pj-list", role: "grid", ariaLabel: "Issues", ariaMultiselectable: "true" });
+  const list = el("div", { className: ["pj-list", ...(shape().hide ?? []).map((h) => `no-${h}`)].join(" "), role: "grid", ariaLabel: "Issues", ariaMultiselectable: "true" });
   shownRows = [];
   const frag = document.createDocumentFragment();
   const m = meta(place.team);
@@ -308,7 +355,7 @@ function drawRows(ans, triage) {
 
 function groupDefaults(g) {
   const s = shape();
-  if (!g.key) return {};
+  if (!g.key || s.group.startsWith("field:")) return {};
   return { status: "status", assignee: "assignee", priority: "priority", project: "project", cycle: "cycle" }[s.group]
     ? { [s.group]: s.group === "priority" ? Number(g.key) : g.key } : {};
 }
@@ -411,6 +458,8 @@ function dropCard(e, col, s, cell) {
   const before = cards.find((c) => c.getBoundingClientRect().top + c.offsetHeight / 2 >= e.clientY);
   const a = { do: "move", id, after: after?.dataset.id, before: before?.dataset.id };
   const field = s.group === "none" ? "status" : s.group;
+  // a select field's column: the option set beside the move
+  if (field.startsWith("field:")) ask({ do: "setCustom", ids: [id], field: field.slice(6), value: col.key || null }).then(refresh, fail);
   if (["status", "assignee", "priority", "project", "cycle"].includes(field)) a[field] = field === "priority" ? Number(col.key) : col.key;
   const ans = lists.get(placeKey());
   if (ans?.board) {
@@ -659,6 +708,7 @@ function createIssue(defaults = {}) {
     if (defaults.project) a.project = defaults.project;
     if (defaults.cycle) a.cycle = defaults.cycle;
     if (defaults.parent) a.parent = defaults.parent;
+    if (defaults.due) a.due = defaults.due;
     try {
       const r = await ask(a);
       toast(`${r.key} made`);
@@ -692,15 +742,9 @@ function newTeam() {
 
 function saveView(s) {
   const name = el("input", { placeholder: "Name", ariaLabel: "Name", autofocus: true, maxLength: 100 });
-  const p = popup({ title: "Save view for the team", className: "small", body: name,
-    foot: el("c-button", { label: "Save", onclick: async () => {
-      try {
-        await ask({ do: "saveView", team: place.team, name: name.value, filter: s.filter, group: s.group, lanes: s.lanes, order: s.order, layout: s.layout });
-        p.close();
-        await loadHome();
-        draw();
-      } catch (e) { fail(e); }
-    } }) });
+  const save = async (mine) => { if (await sendView(s, name.value, mine)) p.close(); };
+  const p = popup({ title: "Save view", className: "small", body: name,
+    foot: [el("c-button", { label: "For the team", variant: "secondary", onclick: () => save(false) }), el("c-button", { label: "For me", onclick: () => save(true) })] });
 }
 
 async function triageDo(r, action) {
@@ -835,12 +879,31 @@ function activityWords(a, m) {
   return FIELD_WORD[a.field] ?? `changed ${a.field}`;
 }
 
+// a comment's text in a field where it stood; it stays there when it could
+// not be saved
+function editComment(issue, c, item) {
+  const box = el("textarea", { className: "pj-comment-in", ariaLabel: "Edit comment", rows: 3, value: c.text });
+  const save = async () => {
+    if (!box.value.trim()) return;
+    try { await ask({ do: "editComment", issue, id: c.id, text: box.value.trim() }); } catch (e) { fail(e); return; }
+    refresh();
+  };
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+    if (e.key === "Escape") { e.stopPropagation(); draw(); }
+  });
+  item.querySelector("p").replaceWith(el("div", { className: "pj-comment-box" }, box,
+    el("c-button", { label: "Cancel", size: "small", variant: "quiet", onclick: () => draw() }), el("c-button", { label: "Save", size: "small", onclick: save })));
+  box.focus();
+}
+
 function drawThread(v) {
   const m = v.team;
   const items = [
     ...v.activity.map((a) => ({ at: a.at, el: el("li", { className: "pj-act-line" }, el("strong", { text: a.name }), ` ${activityWords(a, m)} `, el("time", { text: when(a.at) })) })),
     ...v.comments.map((c) => ({ at: c.at, el: el("li", { className: "pj-comment" },
       el("div", { className: "who" }, el("span", { className: "pj-avatar", text: initials(c.name) }), el("strong", { text: c.name }), el("time", { text: when(c.at) }), c.edited ? el("span", { className: "edited", text: "edited" }) : null,
+        c.mine && !c.deleted ? el("button", { type: "button", className: "pj-edit", text: "Edit", onclick: (e) => editComment(v.issue.id, c, e.target.closest(".pj-comment")) }) : null,
         c.mine && !c.deleted ? el("button", { type: "button", className: "pj-x", ariaLabel: "Delete comment", onclick: async () => { await ask({ do: "deleteComment", issue: v.issue.id, id: c.id }).catch(fail); refresh(); } }, icon("trash", 12)) : null),
       el("p", { className: c.deleted ? "gone" : "", text: c.deleted ? "Comment deleted" : c.text })) })),
   ].sort((a, b) => a.at - b.at);
@@ -851,7 +914,14 @@ function drawThread(v) {
     v.comments.push({ id: "new", text: t, by: home.me, name: personName(m, home.me), at: Math.floor(Date.now() / 1000), mine: true });
     box.value = "";
     draw();
-    try { await ask({ do: "comment", id: v.issue.id, text: t }); } catch (e) { fail(e); }
+    try { await ask({ do: "comment", id: v.issue.id, text: t }); } catch (e) {
+      // refused: what they wrote is in the field again
+      fail(e);
+      await refresh();
+      const again = root?.querySelector(".pj-comment-in");
+      if (again && !again.value) again.value = t;
+      return;
+    }
     refresh();
   };
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } });

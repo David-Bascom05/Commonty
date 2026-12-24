@@ -19,7 +19,7 @@ const REPO: &str = "a0000000000000000000000000000001";
 const SPEC: &str = "page-gate-spec";
 
 fn now() -> i64 {
-    crate::projects::now()
+    commonty_app_projects::now()
 }
 
 fn seed() -> Workspace {

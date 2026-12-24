@@ -129,8 +129,10 @@ export function chart(rows, relations, today, on, { px = 18, late = new Set() } 
   canvas.setAttribute("width", String(width));
   canvas.setAttribute("height", String(height));
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const mark = (tag, attrs) => {
+  // the page's policy refuses a style attribute, not a style set
+  const mark = (tag, { style, ...attrs }) => {
     const n = document.createElementNS(NS, tag);
+    n.style.cssText = style;
     for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
     canvas.append(n);
   };

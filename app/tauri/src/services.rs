@@ -28,7 +28,7 @@ pub fn register() {
     commonty_app_git::register();
     commonty_app_games::register();
     commonty_app_updater::register();
-    crate::projects::register();
+    commonty_app_projects::register();
 }
 
 /// The window, as Passwords' server sees it: the device, events to the page,

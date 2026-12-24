@@ -8,9 +8,8 @@
 //! the signer's rung at the change's access position and the team's roles
 //! (P3); the sub-issue tree never holds a loop.
 //!
-//! Until the store is on Pages' crates, `Log` is kept in memory (`MemoryLog`).
-//! The engine's documents, update objects and boundaries take its place
-//! later; nothing above this module changes.
+//! `Log` says where the changes are: `MemoryLog` in tests, core's saves in the
+//! app (app/projects), Records later; nothing above this module changes.
 use crate::model::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -146,6 +145,9 @@ pub trait Log: Send {
     fn changes(&self) -> &[Change];
     /// The change a stamp names
     fn find(&self, stamp: Stamp) -> Option<&Change>;
+    /// Ok once everything written on this device is where it is kept (on the
+    /// disk); after an Err it is still held, and asked again it is tried again
+    fn keep(&mut self) -> Result<(), String>;
 }
 
 #[derive(Default)]
@@ -172,6 +174,9 @@ impl Log for MemoryLog {
     }
     fn find(&self, stamp: Stamp) -> Option<&Change> {
         self.at.get(&stamp).map(|&i| &self.changes[i])
+    }
+    fn keep(&mut self) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -228,6 +233,11 @@ pub struct Team {
 
 impl Team {
     pub fn new(id: &str, log: Box<dyn Log>, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>) -> Team {
+        Team::open(id, log, access, blocks, 0)
+    }
+
+    /// A team whose log holds changes already, read at the reader's clock `now`
+    pub fn open(id: &str, log: Box<dyn Log>, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>, now: i64) -> Team {
         let mut t = Team {
             id: id.into(),
             log,
@@ -243,7 +253,7 @@ impl Team {
             git: Arc::new(crate::links::NoGit),
             version: 0,
         };
-        t.received = vec![0; t.log.changes().len()];
+        t.received = vec![now; t.log.changes().len()];
         t.rebuild();
         t
     }
@@ -283,6 +293,19 @@ impl Team {
             self.take(c, at);
         }
         out
+    }
+
+    /// Everything written here is kept (`Log::keep`)
+    pub fn keep(&mut self) -> Result<(), String> {
+        self.log.keep()
+    }
+
+    /// Every number an issue was given, with its block and the device that
+    /// wrote it
+    pub fn numbers_given(&self) -> impl Iterator<Item = (u64, crate::numbers::Block, &str)> {
+        self.log.changes().iter().filter(|c| c.key.entity == Entity::Issue && c.key.field == "number").filter_map(|c| {
+            Some((c.value.get("n")?.as_u64()?, serde_json::from_value(c.value.get("block")?.clone()).ok()?, c.device.as_str()))
+        })
     }
 
     /// Changes from elsewhere, taken at the reader's clock `now`

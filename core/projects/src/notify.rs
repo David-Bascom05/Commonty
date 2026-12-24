@@ -137,7 +137,8 @@ impl Settings {
 /// The most notes the inbox keeps
 pub const MAX_NOTES: usize = 2000;
 /// The largest personal file read back
-pub const MAX_FILE: usize = 8 << 20;
+/// what core saves of one name at most
+pub const MAX_FILE: usize = 1 << 20;
 
 /// A person's own Projects file: subscriptions, inbox and settings
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,11 +152,19 @@ pub struct Personal {
     pub inbox: Vec<Note>,
     pub state: BTreeMap<String, NoteState>,
     pub settings: Settings,
+    /// each device's timer: when it was started or stopped, and the issue
+    /// while it runs
+    #[serde(default)]
+    pub timers: BTreeMap<String, (i64, Option<String>)>,
+    /// views not shared with their team, by id: when it was saved, the team,
+    /// and none once it is deleted or shared
+    #[serde(default)]
+    pub views: BTreeMap<String, (i64, String, Option<crate::model::View>)>,
 }
 
 impl Default for Personal {
     fn default() -> Self {
-        Personal { v: 1, subs: BTreeMap::new(), projects: BTreeMap::new(), inbox: vec![], state: BTreeMap::new(), settings: Settings::default() }
+        Personal { v: 1, subs: BTreeMap::new(), projects: BTreeMap::new(), inbox: vec![], state: BTreeMap::new(), settings: Settings::default(), timers: BTreeMap::new(), views: BTreeMap::new() }
     }
 }
 
@@ -218,8 +227,26 @@ impl Personal {
         self.shown(now, false).iter().filter(|(_, s)| !s.read).count()
     }
 
+    /// At most `MAX_FILE`: past it the oldest automatic subscriptions are left
+    /// out, which `scan` makes again while their reason stands
     pub fn to_bytes(&self) -> Vec<u8> {
-        serde_json::to_vec(self).unwrap_or_default()
+        let all = serde_json::to_vec(self).unwrap_or_default();
+        if all.len() <= MAX_FILE {
+            return all;
+        }
+        let mut less = self.clone();
+        let mut auto: Vec<(i64, String)> = less.subs.iter().filter(|(_, s)| !s.manual).map(|(id, s)| (s.at, id.clone())).collect();
+        auto.sort();
+        let mut over = all.len() - MAX_FILE;
+        for (_, id) in auto {
+            // each takes at least its id and its two booleans
+            over = over.saturating_sub(id.len() + 30);
+            less.subs.remove(&id);
+            if over == 0 {
+                break;
+            }
+        }
+        serde_json::to_vec(&less).unwrap_or_default()
     }
 
     pub fn from_bytes(b: &[u8]) -> Result<Personal, String> {
@@ -258,6 +285,16 @@ impl Personal {
         }
         if other.settings.at > self.settings.at {
             self.settings = other.settings.clone();
+        }
+        for (device, t) in &other.timers {
+            if self.timers.get(device).is_none_or(|m| m.0 < t.0) {
+                self.timers.insert(device.clone(), t.clone());
+            }
+        }
+        for (id, v) in &other.views {
+            if self.views.get(id).is_none_or(|m| m.0 < v.0) {
+                self.views.insert(id.clone(), v.clone());
+            }
         }
     }
 
@@ -573,6 +610,33 @@ mod tests {
         assert_eq!(Personal::from_bytes(&b).unwrap(), p);
         assert!(Personal::from_bytes(b"{\"v\":2}").is_err());
         assert!(Personal::from_bytes(&vec![b' '; MAX_FILE + 1]).is_err());
+    }
+
+    #[test]
+    fn a_full_file_leaves_out_what_it_makes_again() {
+        let mut p = Personal::default();
+        for n in 0..20_000 {
+            p.subs.insert(format!("{n:032x}"), Sub { on: true, manual: n % 1000 == 0, at: n });
+        }
+        assert!(serde_json::to_vec(&p).unwrap().len() > MAX_FILE);
+        let kept = Personal::from_bytes(&p.to_bytes()).unwrap();
+        assert_eq!(kept.subs.values().filter(|s| s.manual).count(), 20, "what the person chose stays");
+        assert!(kept.subs.contains_key(&format!("{:032x}", 19_999)) && !kept.subs.contains_key(&format!("{:032x}", 1)), "the oldest go first");
+    }
+
+    #[test]
+    fn the_later_view_and_timer_win_whichever_way_they_meet() {
+        let (mut a, mut b) = (Personal::default(), Personal::default());
+        let v = |name: &str| Some(crate::model::View { name: name.into(), ..Default::default() });
+        a.views.insert("v".into(), (5, "t".into(), v("Old")));
+        b.views.insert("v".into(), (6, "t".into(), None));
+        a.timers.insert("d".into(), (9, None));
+        b.timers.insert("d".into(), (8, Some("i".into())));
+        let (mut ab, mut ba) = (a.clone(), b.clone());
+        ab.merge(&b);
+        ba.merge(&a);
+        assert_eq!((&ab.views, &ab.timers), (&ba.views, &ba.timers));
+        assert_eq!((&ab.views["v"].2, &ab.timers["d"].1), (&None, &None), "a view deleted later stays deleted");
     }
 
     #[test]

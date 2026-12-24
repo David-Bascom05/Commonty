@@ -9,7 +9,45 @@ import { invoke, fail, toast } from "../../app.js";
 
 const ask = (action) => invoke("projects", { action });
 const KINDS = [["text", "Text"], ["number", "Number"], ["select", "Select"], ["multiSelect", "Multi-select"], ["date", "Date"], ["person", "Person"], ["checkbox", "Checkbox"], ["url", "Link"]];
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const NTH = [[1, "first"], [2, "second"], [3, "third"], [4, "fourth"], [5, "last"]];
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** How often a recurring issue comes, in words */
+export function repeatWords(r) {
+  if (r.every === "weeks") return `Every ${r.weeks === 1 ? "" : `${r.weeks} weeks on `}${WEEKDAYS[r.weekday]}`;
+  if (r.every === "monthWeekday") return `Every ${NTH.find((n) => n[0] === r.nth)?.[1]} ${WEEKDAYS[r.weekday]} of the month`;
+  return `Day ${r.day} of every month`;
+}
+
+// Recurring issues (Rules on a timer): each comes on its day by itself, made
+// by whichever device notices. Whoever writes in the team adds one; its
+// author or a manager stops it
+function recurring(m, manage, section, run) {
+  const writes = manage || m.rung === "write";
+  const pick = (label, options) => el("select", { ariaLabel: label, disabled: !writes }, ...options.map(([v, t]) => el("option", { value: v, text: t })));
+  const title = el("input", { placeholder: "Issue title", ariaLabel: "Recurring issue", maxLength: 500, disabled: !writes });
+  const every = pick("Repeats", [["1", "Every week"], ["2", "Every 2 weeks"], ["4", "Every 4 weeks"], ["nth", "Every month, on a weekday"], ["day", "Every month, on a day"]]);
+  const nth = pick("Which", NTH);
+  const weekday = pick("Weekday", WEEKDAYS.map((d, i) => [i, d]));
+  const day = el("input", { type: "number", min: 1, max: 31, value: 1, ariaLabel: "Day of the month", disabled: !writes });
+  const fit = () => { nth.hidden = every.value !== "nth"; weekday.hidden = every.value === "day"; day.hidden = every.value !== "day"; };
+  every.addEventListener("change", fit);
+  fit();
+  const add = () => {
+    if (!title.value.trim()) { title.focus(); return; }
+    const w = Number(weekday.value);
+    const repeat = every.value === "nth" ? { every: "monthWeekday", nth: Number(nth.value), weekday: w }
+      : every.value === "day" ? { every: "monthDay", day: Math.min(31, Math.max(1, Number(day.value) || 1)) } : { every: "weeks", weeks: Number(every.value), weekday: w };
+    const n = new Date();
+    const from = [n.getFullYear(), String(n.getMonth() + 1).padStart(2, "0"), String(n.getDate()).padStart(2, "0")].join("-");
+    run({ do: "template", team: m.id, template: { id: "", title: title.value, repeat, from, status: null, assignee: null, labels: [], stopped: false } });
+  };
+  return section("Recurring issues",
+    ...(m.templates ?? []).filter((t) => !t.stopped).map((t) => el("c-row", { icon: "clock", title: t.title, meta: repeatWords(t.repeat), action: writes ? "Stop" : "", danger: true,
+      confirm: `Stop making ${t.title}? The issues made so far stay.`, onaction: () => run({ do: "template", team: m.id, id: t.id, template: { ...t, stopped: true } }) })),
+    el("div", { className: "pj-set-add" }, title, every, nth, weekday, day, el("c-button", { label: "Add", size: "small", variant: "secondary", disabled: !writes, onclick: add })));
+}
 
 // `section` and `row` are the settings page's own; `after` reloads it
 export function extraSections(m, manage, section, row, after) {
@@ -26,6 +64,7 @@ export function extraSections(m, manage, section, row, after) {
   const holidays = m.calendar?.holidays ?? [];
   const hol = el("input", { type: "date", ariaLabel: "Holiday", disabled: !manage });
   return [
+    recurring(m, manage, section, run),
     section("Custom fields",
       ...(m.fields ?? []).map((f) => el("c-row", { icon: "label", title: f.name, meta: [KINDS.find((k) => k[0] === f.kind)?.[1] ?? f.kind, f.options.map((o) => o.name).join(", ")].filter(Boolean).join(" · "),
         action: manage ? "Remove" : "", danger: true, confirm: `Remove ${f.name} from every issue?`, onaction: () => run({ do: "editField", team: m.id, id: f.id, deleted: true }) })),

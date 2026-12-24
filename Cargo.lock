@@ -1417,6 +1417,7 @@ dependencies = [
  "commonty-app-pages",
  "commonty-app-passwords",
  "commonty-app-photos",
+ "commonty-app-projects",
  "commonty-app-updater",
  "commonty-ci-client",
  "commonty-ci-workflow",
@@ -1812,6 +1813,23 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zeroize",
+]
+
+[[package]]
+name = "commonty-app-projects"
+version = "0.1.0"
+dependencies = [
+ "commonty-app-core",
+ "commonty-app-device",
+ "commonty-projects",
+ "commonty-storage",
+ "getrandom 0.2.17",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
  "zeroize",
 ]
 

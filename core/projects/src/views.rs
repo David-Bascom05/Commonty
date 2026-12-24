@@ -6,8 +6,8 @@ use crate::model::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+/// What a list is grouped by; `Field` is a custom select field, by its id
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Group {
     #[default]
     None,
@@ -17,11 +17,23 @@ pub enum Group {
     Label,
     Project,
     Cycle,
+    Field(String),
 }
 
 impl Group {
     pub fn parse(s: &str) -> Group {
-        serde_json::from_value(serde_json::Value::String(s.to_ascii_lowercase())).unwrap_or_default()
+        if let Some(id) = s.strip_prefix("field:") {
+            return Group::Field(id.into());
+        }
+        match s.to_ascii_lowercase().as_str() {
+            "status" => Group::Status,
+            "assignee" => Group::Assignee,
+            "priority" => Group::Priority,
+            "label" => Group::Label,
+            "project" => Group::Project,
+            "cycle" => Group::Cycle,
+            _ => Group::None,
+        }
     }
 }
 
@@ -51,6 +63,7 @@ pub struct Names<'a> {
     pub projects: &'a [Project],
     pub cycles: &'a [Cycle],
     pub people: &'a [crate::store::Person],
+    pub fields: &'a [FieldDef],
     pub cycle_of: &'a dyn Fn(&Issue) -> Option<String>,
 }
 
@@ -66,7 +79,7 @@ pub struct Bucket {
 }
 
 // the groups an issue falls in, as (sort rank, key, name)
-fn keys_of(g: Group, i: &Issue, n: &Names) -> Vec<(i64, String, String)> {
+fn keys_of(g: &Group, i: &Issue, n: &Names) -> Vec<(i64, String, String)> {
     match g {
         Group::None => vec![(0, String::new(), String::new())],
         Group::Status => {
@@ -103,6 +116,13 @@ fn keys_of(g: Group, i: &Issue, n: &Names) -> Vec<(i64, String, String)> {
             None => vec![(i64::MAX, String::new(), "No cycle".into())],
             Some(p) => vec![(p as i64, n.cycles[p].id.clone(), format!("Cycle {}", n.cycles[p].number))],
         },
+        Group::Field(id) => {
+            let options = n.fields.iter().find(|f| &f.id == id).map(|f| f.options.as_slice()).unwrap_or_default();
+            match i.custom.get(id).and_then(|v| v.as_str()).and_then(|v| options.iter().position(|o| o.id == v)) {
+                None => vec![(i64::MAX, String::new(), "None".into())],
+                Some(p) => vec![(p as i64, options[p].id.clone(), options[p].name.clone())],
+            }
+        }
     }
 }
 
@@ -122,14 +142,20 @@ pub fn sort(issues: &mut [&Issue], order: Order) {
 }
 
 /// Issues (already filtered) into groups; all of a status grouping's
-/// statuses are shown even when empty, for a board's columns
-pub fn group(issues: &[&Issue], g: Group, order: Order, n: &Names, fold: bool) -> Vec<Bucket> {
+/// statuses and a field's options are shown even when empty, for a board's
+/// columns
+pub fn group(issues: &[&Issue], g: &Group, order: Order, n: &Names, fold: bool) -> Vec<Bucket> {
     let mut sorted: Vec<&Issue> = issues.to_vec();
     sort(&mut sorted, order);
     let mut groups: BTreeMap<(i64, String), (String, Vec<&Issue>)> = BTreeMap::new();
-    if g == Group::Status {
+    if *g == Group::Status {
         for (p, s) in n.statuses.iter().enumerate() {
             groups.insert((p as i64, s.id.clone()), (s.name.clone(), vec![]));
+        }
+    }
+    if let Some(f) = n.fields.iter().find(|f| *g == Group::Field(f.id.clone())) {
+        for (p, o) in f.options.iter().enumerate() {
+            groups.insert((p as i64, o.id.clone()), (o.name.clone(), vec![]));
         }
     }
     for i in sorted {
@@ -140,7 +166,7 @@ pub fn group(issues: &[&Issue], g: Group, order: Order, n: &Names, fold: bool) -
     groups
         .into_iter()
         .map(|((_, key), (name, list))| {
-            let wip = if g == Group::Status { n.statuses.iter().find(|s| s.id == key).and_then(|s| s.wip) } else { None };
+            let wip = if *g == Group::Status { n.statuses.iter().find(|s| s.id == key).and_then(|s| s.wip) } else { None };
             let count = list.len();
             Bucket { rows: if fold { folded(&list) } else { list.iter().map(|i| (i.id.clone(), 0)).collect() }, count, over: wip.is_some_and(|w| count as u32 > w), wip, name, key }
         })
@@ -189,9 +215,9 @@ pub struct Board {
     pub lanes: Vec<(String, String, Vec<Vec<String>>)>,
 }
 
-pub fn board(issues: &[&Issue], columns: Group, lanes: Group, order: Order, n: &Names) -> Board {
+pub fn board(issues: &[&Issue], columns: &Group, lanes: &Group, order: Order, n: &Names) -> Board {
     let cols = group(issues, columns, order, n, false);
-    if lanes == Group::None {
+    if *lanes == Group::None {
         return Board { lanes: vec![(String::new(), String::new(), cols.iter().map(|c| c.rows.iter().map(|r| r.0.clone()).collect()).collect())], columns: cols };
     }
     let by_id: HashMap<&str, &Issue> = issues.iter().map(|i| (i.id.as_str(), *i)).collect();

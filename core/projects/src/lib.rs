@@ -35,6 +35,7 @@ pub mod rules;
 pub mod schedule;
 pub mod search;
 pub mod store;
+pub mod testing;
 pub mod views;
 pub mod workload;
 pub mod workspace;

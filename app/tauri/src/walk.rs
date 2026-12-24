@@ -1734,6 +1734,19 @@ fn desktop() -> Vec<Step> {
         s("ProjectsIssueExtras", "__w.click('.pj-nav-item', 'Gantt'); setTimeout(() => document.querySelector('.pj-gt-name')?.click(), 500)", "=(() => { const k = [...document.querySelectorAll('.pj-props .pj-prop .k')].map((x) => x.textContent); return ['Area', 'Customer', 'Schedule', 'Not before', 'Duration'].every((w) => k.includes(w)) && document.querySelector('.pj-issue-time h3')?.textContent.startsWith('Time · '); })()"),
         s("ProjectsSettingsExtras", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); setTimeout(() => __w.click('.pj-nav-item', 'Settings'), 300)", "=[...document.querySelectorAll('.pj-settings h2')].some((h) => h.textContent === 'Custom fields') && [...document.querySelectorAll('.pj-settings c-row')].some((r) => r.textContent.includes('Area')) && document.querySelectorAll('.pj-settings .pj-day[aria-pressed=\"true\"]').length === 5"),
         s("ProjectsSettingsExtrasBack", "__w.click('.pj-settings .back-link')", "=document.querySelector('.pj-page .pj-nav')"),
+        // the calendar (Views): an issue made on a day is due then, and
+        // dragged to another day is due there; a list saved for oneself,
+        // then the team's, then gone; what a list shows; a board by a
+        // custom field; a recurring issue; a comment edited
+        s("ProjectsCalendar", "__w.click('.pj-nav-item', 'Issues'); setTimeout(() => { __w.click('.pj-seg button', 'Calendar'); setTimeout(() => { document.querySelector('.pj-day-cell.today .pj-add').click(); setTimeout(() => { __w.type('.pj-in-title', 'Order the gate hinge'); document.querySelector('.pj-in-title').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); }, 200); }, 300); }, 300)", "=document.querySelectorAll('.pj-day-cell').length % 7 === 0 && document.querySelector('.pj-day-cell.today .pj-day-issue .t')?.textContent === 'Order the gate hinge' && !document.querySelector('.c-veil')"),
+        s("ProjectsCalendarDrag", "(() => { const d = new DataTransfer(); const at = (n, t) => n.dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true })); at(document.querySelector('.pj-day-cell.today .pj-day-issue'), 'dragstart'); window.__day = [...document.querySelectorAll('.pj-day-cell:not(.out):not(.today)')][9].dataset.day; const to = document.querySelector(`.pj-day-cell[data-day=\"${window.__day}\"]`); at(to, 'dragover'); at(to, 'drop'); })()", "=document.querySelector(`.pj-day-cell[data-day=\"${window.__day}\"] .pj-day-issue .t`)?.textContent === 'Order the gate hinge' && !document.querySelector('.pj-day-cell.today .pj-day-issue')"),
+        s("ProjectsViewMine", "__w.click('.pj-bar c-button button', 'Save view'); setTimeout(() => { __w.type('.c-veil input', 'My month'); __w.click('.c-veil c-button button', 'For me'); }, 300)", "=document.querySelector('#toast')?.textContent === 'Saved for you' && [...document.querySelectorAll('.pj-nav-item')].some((n) => n.textContent.includes('My month')) && !document.querySelector('.c-veil')"),
+        s("ProjectsViewShared", "__w.click('.pj-nav-item', 'My month'); setTimeout(() => __w.click('.pj-bar c-button button', 'Share with the team'), 400)", "=document.querySelector('#toast')?.textContent === 'Saved for the team' && document.querySelector('.pj-cal') && ![...document.querySelectorAll('.pj-bar c-button button')].some((b) => b.textContent === 'Share with the team')"),
+        s("ProjectsViewGone", "__w.click('.pj-bar c-button button', 'Delete view')", "=document.querySelector('.pj-title')?.textContent === 'Eng · Issues' && document.querySelector('.pj-team')?.offsetHeight > 10 && ![...document.querySelectorAll('.pj-nav-item')].some((n) => n.textContent.includes('My month'))"),
+        s("ProjectsShown", "__w.click('.pj-seg button', 'List'); setTimeout(() => { __w.click('.pj-bar .pj-act', 'Show'); setTimeout(() => document.querySelector('.c-veil c-toggle button').click(), 300); }, 300)", "=document.querySelector('.c-veil .c-popup h2')?.textContent === 'Show in the list' && getComputedStyle(document.querySelector('.pj-row .prio')).visibility === 'hidden' && getComputedStyle(document.querySelector('.pj-row .title')).visibility === 'visible'"),
+        s("ProjectsFieldBoard", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); setTimeout(() => { __w.click('.pj-seg button', 'Board'); setTimeout(() => { const g = document.querySelector('.pj-bar select[aria-label=\"Group\"]'); g.value = [...g.options].find((o) => o.textContent === 'Area').value; g.dispatchEvent(new Event('change', { bubbles: true })); }, 300); }, 300)", "=(() => { const c = [...document.querySelectorAll('.pj-colhead .name')].map((n) => n.textContent); return ['Gate', 'App', 'Docs'].every((o) => c.includes(o)); })()"),
+        s("ProjectsRecurring", "__w.click('.pj-nav-item', 'Settings'); setTimeout(() => { __w.type('.pj-settings input[aria-label=\"Recurring issue\"]', 'Water the plants'); document.querySelector('.pj-settings input[aria-label=\"Recurring issue\"]').parentElement.querySelector('c-button button').click(); }, 600)", "=[...document.querySelectorAll('.pj-settings c-row')].some((r) => r.textContent.includes('Water the plants') && r.textContent.includes('Every Monday'))"),
+        s("ProjectsCommentEdit", "__w.click('.pj-settings .back-link'); setTimeout(() => { __w.click('.pj-nav-item', 'Inbox'); setTimeout(() => { __w.click('.pj-note-row .ttl', 'Gate refuses expired tickets'); setTimeout(() => { __w.click('.pj-comment .pj-edit', 'Edit'); __w.type('.pj-comment .pj-comment-in', 'The clock was off by an hour.'); __w.click('.pj-comment c-button button', 'Save'); }, 500); }, 400); }, 400)", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'The clock was off by an hour.') && !document.querySelector('.pj-comment .pj-comment-in')"),
         // Computers (docs/design/compute.md): the cards with what each is
         // doing now and Trash, never a game server; New computer in a popup
         // over the blurred page with the header still working, the room of
@@ -1923,7 +1936,7 @@ fn phone_all() -> Vec<Step> {
 /// steps (walk_org.rs) are "org". `WALK_SECTIONS=photos,git` walks the shell
 /// and those sections, with the sections they need, in the walk's order;
 /// unset, the whole walk
-pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "computers", "pages", "passwords", "org"];
+pub const SECTIONS: &[&str] = &["shell", "mail", "photos", "movies", "files", "git", "settings", "games", "projects", "computers", "pages", "passwords", "org"];
 
 #[cfg(not(target_os = "android"))]
 const DESKTOP_SECTIONS: &[(&str, &str)] = &[
@@ -1937,6 +1950,7 @@ const DESKTOP_SECTIONS: &[(&str, &str)] = &[
     ("StateOffline", "shell"),
     ("SettingsAccount", "settings"),
     ("GamesLibrary", "games"),
+    ("ProjectsMine", "projects"),
     ("Computers", "computers"),
     ("PagesOn", "pages"),
     ("PasswordsOff", "passwords"),

@@ -263,6 +263,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-app-projects" = rec {
+      packageId = "commonty-app-projects";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-app-projects";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-app-updater" = rec {
       packageId = "commonty-app-updater";
       build = internal.buildRustCrateWithFeatures {
@@ -5361,6 +5371,10 @@ rec {
             packageId = "commonty-app-photos";
           }
           {
+            name = "commonty-app-projects";
+            packageId = "commonty-app-projects";
+          }
+          {
             name = "commonty-app-updater";
             packageId = "commonty-app-updater";
           }
@@ -7010,6 +7024,70 @@ rec {
             packageId = "image";
             usesDefaultFeatures = false;
             features = [ "jpeg" ];
+          }
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-app-projects" = rec {
+        crateName = "commonty-app-projects";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/projects; };
+        libName = "commonty_app_projects";
+        dependencies = [
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+          }
+          {
+            name = "commonty-projects";
+            packageId = "commonty-projects";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "ureq";
+            packageId = "ureq";
+            usesDefaultFeatures = false;
+            features = [ "rustls" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-app-core";
+            packageId = "commonty-app-core";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
           }
           {
             name = "tempfile";

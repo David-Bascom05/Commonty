@@ -8,7 +8,7 @@ use crate::model::*;
 use crate::numbers::{self, Block, Keeper};
 use crate::rules;
 use crate::search::Index;
-use crate::store::{Access, BlockCheck, Entity, Key, MemoryLog, Person, Team};
+use crate::store::{Access, BlockCheck, Entity, Key, Log, MemoryLog, Person, Team};
 use crate::views::{self, Group, Names, Order};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -19,6 +19,8 @@ pub use extras::State;
 
 /// asks for a block of numbers for a team while online
 type GiveBlock = Box<dyn FnMut(&str, u64) -> Option<Block> + Send>;
+/// the log of a new team: its id, its space, and whether it is the team's money
+type NewLog = Box<dyn Fn(&str, &str, bool) -> Box<dyn Log> + Send>;
 /// what a window needs to name things: statuses, labels, projects, milestones, cycles, people, prefix
 type CtxParts = (Vec<Status>, Vec<Label>, Vec<Project>, Vec<Milestone>, Vec<Cycle>, Vec<Person>, String);
 
@@ -45,6 +47,11 @@ pub struct Workspace {
     /// gives this device a block of numbers while it is online (the users
     /// Worker, once the store is on Pages' engine; in memory, the device)
     pub give_block: GiveBlock,
+    /// a block is asked for before the last one is used up. Not where devices
+    /// give themselves blocks: one nobody else has seen would be given twice
+    pub block_ahead: bool,
+    /// where a new team's changes are kept
+    pub new_log: NewLog,
     /// Git, Pages, Files and Photos as this device holds them (links.rs)
     pub git: Arc<dyn crate::links::GitView>,
     pub library: Arc<dyn crate::links::Library>,
@@ -84,7 +91,8 @@ fn today(now: i64) -> Date {
 impl Workspace {
     pub fn new(me: &str, device: &str, access: Arc<dyn Access>, blocks: Arc<dyn BlockCheck>, ids: Box<dyn FnMut() -> String + Send>) -> Workspace {
         Workspace {
-            me: me.into(), device: device.into(), teams: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None),
+            me: me.into(), device: device.into(), teams: vec![], index: Index::default(), ids, access, blocks, give_block: Box::new(|_, _| None), block_ahead: true,
+            new_log: Box::new(|_, _, _| Box::new(MemoryLog::default())),
             git: Arc::new(crate::links::NoGit), library: Arc::new(crate::links::NoLibrary), personal: Default::default(),
             personal_file: Box::new(crate::notify::MemoryFile::default()), personal_unread: false, personal_unsaved: false, seen: HashMap::new(), outbox: vec![], extras: State::default(),
         }
@@ -129,9 +137,7 @@ impl Workspace {
             return Err(format!("{prefix} is taken in this space"));
         }
         let id = self.new_id();
-        let team = Team::new(&id, Box::new(MemoryLog::default()), self.access.clone(), self.blocks.clone());
-        self.teams.push(Entry { team, space: space.into(), keeper: Keeper::default(), indexed: 0 });
-        let t = self.teams.len() - 1;
+        let t = self.open_team(&id, space, (self.new_log)(&id, space, false), now);
         let mut w = vec![(Key::new(Entity::Team, "", "name"), json!(name)), (Key::new(Entity::Team, "", "prefix"), json!(prefix))];
         let mut order: Option<String> = None;
         for (sid, sname, kind) in default_statuses() {
@@ -150,15 +156,40 @@ impl Workspace {
         // own; in memory, an access record naming them alone)
         let money = crate::local::LocalAccess::with(vec![(Person { account: self.me.clone(), name: self.name_of(&self.me), kind: Kind::Person }, Rung::Owner)]);
         money.add_device(&self.me, &self.device);
-        self.grant_money(&id, money, vec![], now);
+        self.open_money(&id, (self.new_log)(&id, space, true), money, now);
         Ok(id)
     }
 
     /// A team this device was given (its changes, from another device)
     pub fn join(&mut self, id: &str, space: &str, changes: Vec<crate::store::Change>, now: i64) {
-        let mut team = Team::new(id, Box::new(MemoryLog::default()), self.access.clone(), self.blocks.clone());
-        team.receive(changes, now);
-        self.teams.push(Entry { team, space: space.into(), keeper: Keeper::default(), indexed: 0 });
+        let t = self.open_team(id, space, (self.new_log)(id, space, false), now);
+        self.teams[t].team.receive(changes, now);
+    }
+
+    /// A team with the log that keeps it, and the numbers this device was
+    /// given for it; where it is among the teams
+    pub fn open_team(&mut self, id: &str, space: &str, log: Box<dyn Log>, now: i64) -> usize {
+        let team = Team::open(id, log, self.access.clone(), self.blocks.clone(), now);
+        let mut keeper = Keeper::default();
+        for (n, b, device) in team.numbers_given() {
+            if device == self.device {
+                keeper.add(b, id, device);
+                keeper.used.insert(n);
+            }
+        }
+        keeper.tidy();
+        self.teams.push(Entry { team, space: space.into(), keeper, indexed: 0 });
+        self.teams.len() - 1
+    }
+
+    /// Everything written on this device is kept: an Err says it is not, and
+    /// it is tried again with the next action
+    pub fn keep(&mut self) -> Result<(), String> {
+        let mut out = Ok(());
+        for team in self.teams.iter_mut().map(|e| &mut e.team).chain(self.extras.money.values_mut()) {
+            out = team.keep().and(out);
+        }
+        out
     }
 
     /// Changes from another device, taken in
@@ -215,9 +246,11 @@ impl Workspace {
     fn top_up(&mut self, t: usize) {
         let team = self.teams[t].team.id.clone();
         let mut asks = 0;
-        while self.teams[t].keeper.wants_more() && asks < 2 {
+        while asks < 2 && if self.block_ahead { self.teams[t].keeper.wants_more() } else { self.teams[t].keeper.left() == 0 } {
             asks += 1;
-            let hint = self.teams[t].keeper.blocks.last().map_or(0, |b| b.last);
+            // past every block this device knows of, its own and others'
+            let e = &self.teams[t];
+            let hint = e.keeper.blocks.iter().map(|b| b.last).chain(e.team.numbers_given().map(|g| g.1.last)).max().unwrap_or(0);
             let Some(b) = (self.give_block)(&team, hint) else {
                 return;
             };
@@ -338,7 +371,7 @@ impl Workspace {
             "estimates": s.estimates, "scale": s.estimates.values().iter().map(|v| json!({ "value": v, "word": s.estimates.word(*v) })).collect::<Vec<_>>(),
             "cycleWeeks": s.cycle_weeks, "cycleStart": s.cycle_start, "guestIssues": s.guest_issues, "private": s.private,
             "statuses": team.statuses(), "labels": team.labels(), "projects": team.projects(), "milestones": team.milestones(),
-            "cycles": team.cycles(), "views": team.views(), "roles": team.roles(), "branch": s.branch,
+            "cycles": team.cycles(), "views": self.views(t), "templates": team.templates(), "roles": team.roles(), "branch": s.branch,
             "people": self.people().iter().map(|p| json!({ "account": p.account, "name": p.name, "kind": p.kind })).collect::<Vec<_>>(),
             "rung": rung, "role": role.id, "limits": role.limits, "version": team.version,
             "fields": team.field_defs(), "money": self.holds_money(&team.id),
@@ -391,7 +424,15 @@ impl Workspace {
 
     // ---- the window's actions ----
 
+    /// One action of the window's. Its answer comes once what it wrote is
+    /// kept; an Err may leave the change in what is shown, never said as saved
     pub fn handle(&mut self, a: &Value, now: i64) -> Result<Value, String> {
+        let out = self.act(a, now);
+        let kept = self.keep().map_err(|e| format!("not saved: {e}"));
+        out.and_then(|v| kept.map(|()| v))
+    }
+
+    fn act(&mut self, a: &Value, now: i64) -> Result<Value, String> {
         let what = a.get("do").and_then(|d| d.as_str()).ok_or("not a projects action")?;
         match what {
             "home" => {
@@ -438,7 +479,12 @@ impl Workspace {
             "saveView" => self.save_view(a, now),
             "deleteView" => {
                 let t = self.at(&s(a, "team"))?;
-                self.write(t, now, vec![(Key::new(Entity::View, &s(a, "id"), "deleted"), json!(true))]);
+                let id = s(a, "id");
+                if self.personal.views.get(&id).is_some_and(|v| v.2.is_some()) {
+                    self.set_own_view(&id, t, None, now)?;
+                } else {
+                    self.write(t, now, vec![(Key::new(Entity::View, &id, "deleted"), json!(true))]);
+                }
                 Ok(json!({}))
             }
             "search" => Ok(self.search(&s(a, "text"), now)),
@@ -480,7 +526,7 @@ impl Workspace {
                 let open = issues.iter().filter(|i| i.archived.is_none() && team.status_kind(&i.status).is_some_and(|k| !k.closed() && k != StatusKind::Triage)).count();
                 let s = team.settings();
                 json!({ "id": team.id, "name": s.name, "prefix": s.prefix, "space": self.teams[t].space, "triage": triage, "open": open,
-                        "cycle": rules::current_cycle(team, day).map(|c| c.number), "views": team.views(), "version": team.version })
+                        "cycle": rules::current_cycle(team, day).map(|c| c.number), "views": self.views(t), "version": team.version })
             })
             .collect();
         let mine: usize = (0..self.teams.len()).map(|t| self.select(t, "mine", &Filter::default(), now).len()).sum();
@@ -509,17 +555,18 @@ impl Workspace {
             let all = team.issues();
             let subs = Self::sub_counts(team, &all);
             let (statuses, labels, projects, _, cycles, people, _) = self.ctx_parts(t);
+            let fields = team.field_defs();
             for i in &picked {
                 rows.insert(i.id.clone(), self.row(t, i, &cycles, day, &subs));
             }
             let cycle_fn = |i: &Issue| rules::shown_cycle(team, &cycles, i, day).0;
-            let names = Names { statuses: &statuses, labels: &labels, projects: &projects, cycles: &cycles, people: &people, cycle_of: &cycle_fn };
+            let names = Names { statuses: &statuses, labels: &labels, projects: &projects, cycles: &cycles, people: &people, fields: &fields, cycle_of: &cycle_fn };
             let refs: Vec<&Issue> = picked.iter().collect();
             if board && teams.len() == 1 {
-                let cols = if group == Group::None { Group::Status } else { group };
-                out_board = serde_json::to_value(views::board(&refs, cols, lanes, order, &names)).unwrap_or(Value::Null);
+                let cols = if group == Group::None { &Group::Status } else { &group };
+                out_board = serde_json::to_value(views::board(&refs, cols, &lanes, order, &names)).unwrap_or(Value::Null);
             } else {
-                out_groups.extend(views::group(&refs, group, order, &names, true));
+                out_groups.extend(views::group(&refs, &group, order, &names, true));
             }
         }
         Ok(json!({ "rows": rows, "groups": out_groups, "board": out_board, "count": rows.len() }))
@@ -961,9 +1008,42 @@ impl Workspace {
         }
         filter::parse(&s(a, "filter"))?;
         let id = opt(a, "id").unwrap_or_else(|| self.new_id());
-        let v = View { id: String::new(), name, filter: s(a, "filter"), group: s(a, "group"), swimlane: s(a, "lanes"), order: s(a, "order"), layout: s(a, "layout") };
-        self.write(t, now, vec![(Key::new(Entity::View, &id, "view"), serde_json::to_value(v).unwrap_or(Value::Null))]);
+        let hide = a.get("hide").and_then(|h| h.as_array()).into_iter().flatten().filter_map(|h| h.as_str()).filter(|h| ["priority", "labels", "due", "assignee"].contains(h)).map(String::from).collect();
+        let v = View { id: String::new(), name, filter: s(a, "filter"), group: s(a, "group"), swimlane: s(a, "lanes"), order: s(a, "order"), layout: s(a, "layout"), hide };
+        // the person's own until they share it with the team, which keeps its id
+        if a.get("mine").and_then(|m| m.as_bool()) == Some(true) {
+            self.set_own_view(&id, t, Some(v), now)?;
+        } else {
+            self.write(t, now, vec![(Key::new(Entity::View, &id, "view"), serde_json::to_value(v).unwrap_or(Value::Null))]);
+            if self.teams[t].team.views().iter().all(|v| v.id != id) {
+                return Err("your role may not change the team's views".into());
+            }
+            if self.personal.views.contains_key(&id) {
+                // the team's first: cut short between, it is there twice, not gone
+                self.keep()?;
+                self.set_own_view(&id, t, None, now)?;
+            }
+        }
         Ok(json!({ "id": id }))
+    }
+
+    fn set_own_view(&mut self, id: &str, t: usize, v: Option<View>, now: i64) -> Result<(), String> {
+        let at = self.personal.views.get(id).map_or(now, |v| now.max(v.0 + 1));
+        self.personal.views.insert(id.into(), (at, self.teams[t].team.id.clone(), v));
+        self.save_personal()
+    }
+
+    /// A team's views, then the person's own of it, marked `mine`
+    fn views(&self, t: usize) -> Vec<Value> {
+        let team = &self.teams[t].team;
+        let shared = team.views();
+        let own = self.personal.views.iter().filter(|(id, v)| v.1 == team.id && shared.iter().all(|s| &s.id != *id)).filter_map(|(id, v)| {
+            let mut v = json!(v.2.as_ref()?);
+            v["id"] = json!(id);
+            v["mine"] = json!(true);
+            Some(v)
+        });
+        shared.iter().map(|v| json!(v)).chain(own).collect()
     }
 
     pub fn search(&mut self, text: &str, now: i64) -> Value {

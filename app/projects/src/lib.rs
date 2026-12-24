@@ -1,0 +1,300 @@
+//! Projects (docs/design/projects.md) on the device: the person's teams, read
+//! from core's saves at the first look of a sitting, held in the device's
+//! memory until the lock, and every change back in the saves before the
+//! window hears it is done (log.rs, you.rs). For now the teams are the
+//! account's own, on all its devices: a team shared with others waits for
+//! Records.
+//! An API import fetches from the service named, with the pasted token, here
+//! in Rust, never from the window, and forgets the token when it ends
+use commonty_app_device::device::Device;
+use commonty_app_device::hooks::{self, Service};
+use commonty_app_device::saves::Stamp;
+use commonty_app_device::sitting::{OfSitting, Sitting};
+use commonty_projects::import::{self, Format};
+use commonty_projects::local::LocalBlocks;
+use commonty_projects::model::{Kind, Rung};
+use commonty_projects::numbers::{Block, BLOCK};
+use commonty_projects::store::{peer_of, Access, Person};
+use commonty_projects::Workspace;
+use commonty_storage::VersionId;
+use log::{Name, Part, SavedLog};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use you::You;
+use zeroize::Zeroizing;
+
+mod log;
+#[cfg(test)]
+mod tests;
+mod you;
+
+const APP: &str = "projects";
+
+/// What is held of a sitting: the workspace, and which files it was made of
+#[derive(Default)]
+struct Open {
+    ws: Option<Workspace>,
+    read: Files,
+    // another device's changes came, not read yet
+    stale: bool,
+    // moves on with every action: what was read beside one is read again
+    turn: u64,
+}
+
+impl OfSitting for Open {
+    const APP: &'static str = APP;
+}
+
+/// Each file of a team's, and its stored versions
+type Files = BTreeMap<Name, Vec<VersionId>>;
+
+/// The account's own teams: it alone is in them, by any of its devices (what
+/// is in its storage only its devices wrote)
+struct Mine {
+    me: Person,
+}
+
+impl Access for Mine {
+    fn rung(&self, account: &str, _position: u64) -> Rung {
+        if account == self.me.account {
+            Rung::Owner
+        } else {
+            Rung::None
+        }
+    }
+    fn kind(&self, _account: &str) -> Kind {
+        self.me.kind
+    }
+    fn people(&self) -> Vec<Person> {
+        vec![self.me.clone()]
+    }
+    fn holds(&self, account: &str, _device: &str) -> bool {
+        account == self.me.account
+    }
+}
+
+/// 16 random bytes as hex: a new issue's, comment's or team's id
+fn new_id() -> String {
+    let mut b = [0u8; 16];
+    getrandom::getrandom(&mut b).expect("the system's random numbers");
+    hex::encode(b)
+}
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+fn mine(who: &str) -> Arc<Mine> {
+    Arc::new(Mine { me: Person { account: who.into(), name: who.into(), kind: Kind::Person } })
+}
+
+fn workspace(device: &Device, who: &str, me: &str) -> Workspace {
+    let mut w = Workspace::new(who, me, mine(who), Arc::new(LocalBlocks), Box::new(new_id));
+    // the device gives itself the block after every one it knows of. Two
+    // devices that both number issues before either hears of the other may
+    // give one number twice: shown as a clash, until the users Worker counts
+    let to = me.to_string();
+    w.give_block = Box::new(move |team, last| {
+        Some(Block { team: team.into(), first: last + 1, last: last + BLOCK, device: to.clone(), sig: "local".into() })
+    });
+    w.block_ahead = false;
+    let (d, me) = (device.clone(), me.to_string());
+    w.new_log = Box::new(move |team, space, money| {
+        Box::new(log_of(&d, &me, team, space, money))
+    });
+    w
+}
+
+/// Every file of the teams, sent or not
+fn files(device: &Device) -> Result<(String, Files), String> {
+    let (me, mut all) = device.with_client(|c| {
+        let me = c.devices().into_iter().find(|d| d.3).ok_or("this device is not in its storage")?.0;
+        let all: Files = c.list().iter().filter_map(|l| Name::parse(&l.name)).map(|n| (c.heads_of(&n.to_string()).iter().map(|v| v.id).collect(), n)).map(|(v, n)| (n, v)).collect();
+        Ok((format!("{me:016x}"), all))
+    })?;
+    for w in device.saves(APP).waiting() {
+        // one left out would be changes missing, and nobody told
+        let name = w.name.ok_or("a save of Projects cannot be read")?;
+        if let Some(n) = Name::parse(&name) {
+            all.entry(n).or_default();
+        }
+    }
+    Ok((me, all))
+}
+
+/// The texts of one file, the newest first, and what to write on with when
+/// there is only one
+fn parts(device: &Device, name: &Name) -> Result<(Vec<Part>, Option<Stamp>), String> {
+    let (saves, text) = (device.saves(APP), name.to_string());
+    let Some(first) = saves.read(&text)? else { return Ok((vec![], None)) };
+    let mut all = vec![Part::read(name, &first.bytes)?];
+    for o in &first.others {
+        all.push(Part::read(name, &saves.read_other(&text, o.stamp)?)?);
+    }
+    Ok((all, first.others.is_empty().then_some(first.stamp)))
+}
+
+/// Reads what is not read yet, with no memory in hand, and puts it in the
+/// sitting's memory: all of it at the first look, then what others wrote
+fn read(sitting: &Sitting, who: &str) -> Result<(), String> {
+    let device = sitting.device();
+    loop {
+        let (turn, known, first, stale) = sitting.memory(|o: &mut Open| (o.turn, o.read.clone(), o.ws.is_none(), std::mem::take(&mut o.stale))).ok_or("locked")?;
+        if !first && !stale {
+            return Ok(());
+        }
+        let got = (|| {
+            let (me, files) = files(device)?;
+            let mut new = vec![];
+            for (name, versions) in &files {
+                // this device's own are in memory since it read or wrote them
+                if first || (known.get(name) != Some(versions) && name.peer != peer_of(&me, &name.team)) {
+                    new.push((name.clone(), parts(device, name)?));
+                }
+            }
+            Ok((me, files, new))
+        })();
+        let (me, files, new) = got.inspect_err(|_: &String| {
+            let _ = sitting.memory(|o: &mut Open| o.stale = true);
+        })?;
+        let you = You::read(device.saves(APP));
+        let done = sitting
+            .memory(|o: &mut Open| {
+                if o.turn != turn || o.ws.is_none() != first {
+                    o.stale = true;
+                    return false;
+                }
+                let ws = o.ws.get_or_insert_with(|| workspace(device, who, &me));
+                take(device, ws, new, who, &me);
+                ws.personal_file = Box::new(you);
+                if let Err(e) = ws.merge_personal() {
+                    // left as it is, and nothing of it written over
+                    eprintln!("projects: your own file: {e}");
+                }
+                o.read = files;
+                true
+            })
+            .ok_or("locked")?;
+        if done {
+            return Ok(());
+        }
+    }
+}
+
+type Read = (Name, (Vec<Part>, Option<Stamp>));
+
+/// Files' changes into the teams they are of; a team not held yet is opened
+fn take(device: &Device, ws: &mut Workspace, new: Vec<Read>, who: &str, me: &str) {
+    let now = now();
+    let mut teams: BTreeMap<String, Vec<Read>> = BTreeMap::new();
+    for r in new {
+        teams.entry(r.0.team.clone()).or_default().push(r);
+    }
+    for (team, files) in teams {
+        if ws.teams.iter().any(|e| e.team.id == team) {
+            for (name, (parts, _)) in files {
+                let changes = parts.into_iter().flat_map(|p| p.changes);
+                if !name.money {
+                    let _ = ws.receive(&team, changes.collect(), now);
+                } else if let Some(m) = ws.extras.money.get_mut(&team) {
+                    m.receive(changes, now);
+                }
+            }
+            continue;
+        }
+        let space = files.iter().find_map(|f| f.1 .0.first()).map(|p| p.space.clone()).unwrap_or_default();
+        let (mut log, mut money) = (log_of(device, me, &team, &space, false), log_of(device, me, &team, &space, true));
+        for (name, (parts, on)) in files {
+            for p in parts {
+                if name.money { &mut money } else { &mut log }.take(&name, p, on);
+            }
+        }
+        ws.open_team(&team, &space, Box::new(log), now);
+        ws.open_money(&team, Box::new(money), mine(who), now);
+    }
+}
+
+fn log_of(device: &Device, me: &str, team: &str, space: &str, money: bool) -> SavedLog {
+    SavedLog::new(device.saves(APP), space, Name { team: team.into(), money, peer: peer_of(me, team), n: 0 })
+}
+
+/// The person's workspace of this sitting, with what other devices wrote
+fn with<T>(device: &Device, who: &str, f: impl FnOnce(&mut Workspace) -> T) -> Result<T, String> {
+    let sitting = device.this_sitting().ok_or("unlock first")?;
+    read(&sitting, who)?;
+    sitting
+        .memory(|o: &mut Open| {
+            o.turn += 1;
+            o.ws.as_mut().map(f)
+        })
+        .flatten()
+        .ok_or_else(|| "locked".into())
+}
+
+fn who(device: &Device) -> Result<String, String> {
+    device.status().username.ok_or_else(|| "sign in first".into())
+}
+
+/// One action of the window's
+pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
+    with(device, &who(device)?, |w| w.handle(action, now()))?
+}
+
+/// GitHub's or GitLab's issues read with the token the person pasted:
+/// each request built by the importer (to its own service only), the token
+/// dropped when this returns
+pub fn import_api(device: &Device, a: &Value) -> Result<Value, String> {
+    let format = Format::parse(a["format"].as_str().unwrap_or("")).ok_or("not a format this app imports")?;
+    let repo = a["repo"].as_str().unwrap_or("").trim().to_string();
+    let token = Zeroizing::new(a["token"].as_str().unwrap_or("").trim().to_string());
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .user_agent(concat!("commonty-app/", env!("CARGO_PKG_VERSION")))
+        .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .build()
+        .into();
+    let mut all: Vec<Value> = vec![];
+    for page in 1..=50u32 {
+        let r = import::api_request(format, &repo, &token, page)?;
+        let mut resp = agent.get(&r.url).header(&r.header.0, &r.header.1).call().map_err(|e| format!("{}: {e}", r.host))?;
+        let body = resp.body_mut().with_config().limit(import::MAX_BYTES as u64).read_to_vec().map_err(|e| e.to_string())?;
+        let list: Vec<Value> = serde_json::from_slice(&body).map_err(|_| format!("{} did not answer with issues", r.host))?;
+        let done = list.len() < 100;
+        all.extend(list);
+        if done || all.len() >= import::MAX_ISSUES {
+            break;
+        }
+    }
+    drop(token);
+    let bytes = serde_json::to_vec(&all).map_err(|e| e.to_string())?;
+    let team = a["team"].as_str().unwrap_or("").to_string();
+    with(device, &who(device)?, |w| w.import_bytes(&team, format, &bytes, None))?
+}
+
+// Projects' part in the device's own work (commonty_app_device::hooks)
+struct Hooks;
+
+impl Service for Hooks {
+    // nothing is held outside the device's memory
+    fn forget(&self, _device: &Device, _ended: u64) {}
+    // read before the person looks: the first screen is drawn at once
+    fn after_unlock(&self, device: &Device) {
+        if let Ok(who) = who(device) {
+            if let Err(e) = with(device, &who, |_| ()) {
+                eprintln!("projects: not read yet: {e}");
+            }
+        }
+    }
+    fn synced(&self, device: &Device, services: &BTreeSet<&'static str>) {
+        if let Some(s) = device.this_sitting().filter(|_| services.contains(APP)) {
+            let _ = s.memory(|o: &mut Open| o.stale = true);
+        }
+    }
+}
+
+/// Projects told what the device does (app/tauri/src/services.rs)
+pub fn register() {
+    hooks::register(APP, &Hooks);
+}

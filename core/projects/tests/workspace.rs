@@ -119,3 +119,65 @@ fn a_big_team_answers_in_time() {
     assert!(!s["rows"].as_array().unwrap().is_empty());
     assert!(took < std::time::Duration::from_millis(1500), "{took:?}");
 }
+
+#[test]
+fn a_select_fields_options_are_the_boards_columns() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let room = ask(&mut w, json!({ "do": "addField", "team": t, "name": "Room", "kind": "select", "options": ["Hall", "Kitchen"] }))["id"].as_str().unwrap().to_string();
+    let a = ask(&mut w, json!({ "do": "create", "team": t, "title": "Paint it" }))["id"].as_str().unwrap().to_string();
+    let columns = |w: &mut Workspace| -> Vec<(String, String, bool)> {
+        let b = ask(w, json!({ "do": "list", "team": t, "layout": "board", "group": format!("field:{room}") }));
+        b["board"]["columns"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap_or_default().to_string(), c["key"].as_str().unwrap_or_default().to_string(), c["rows"].to_string().contains(&a))).collect()
+    };
+    let has = |l: &[(String, String, bool)], name: &str| l.iter().find(|c| c.0 == name).map(|c| c.2);
+    let first = columns(&mut w);
+    assert_eq!((has(&first, "Hall"), has(&first, "Kitchen")), (Some(false), Some(false)), "an option with no issue still has its column: {first:?}");
+    assert!(first.iter().any(|c| c.1.is_empty() && c.2), "{first:?}");
+    // a card dropped in a column sends the column's key
+    let kitchen = first.iter().find(|c| c.0 == "Kitchen").unwrap().1.clone();
+    ask(&mut w, json!({ "do": "setCustom", "ids": [a], "field": room, "value": kitchen }));
+    assert_eq!(has(&columns(&mut w), "Kitchen"), Some(true));
+}
+
+#[test]
+fn a_view_is_the_persons_own_until_shared() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let views = |w: &mut Workspace| ask(w, json!({ "do": "home" }))["teams"][0]["views"].as_array().unwrap().clone();
+    let mut v = json!({ "do": "saveView", "team": t, "name": "Mine", "filter": "is:open", "layout": "list", "hide": ["due", "nonsense"], "mine": true });
+    let id = ask(&mut w, v.clone())["id"].as_str().unwrap().to_string();
+    assert!(w.teams[0].team.views().is_empty(), "the team is not told of it");
+    let own = views(&mut w);
+    assert_eq!((own.len(), &own[0]["mine"], &own[0]["hide"]), (1, &json!(true), &json!(["due"])));
+    // shared: the same view, the team's now, there once
+    v["id"] = json!(id);
+    v["mine"] = json!(false);
+    ask(&mut w, v);
+    let shared = views(&mut w);
+    assert_eq!((shared.len(), &shared[0]["id"], shared[0].get("mine")), (1, &json!(id), None));
+    assert_eq!(w.teams[0].team.views().len(), 1);
+    ask(&mut w, json!({ "do": "deleteView", "team": t, "id": id }));
+    assert!(views(&mut w).is_empty(), "shared, then deleted: gone for the team");
+    // one of their own deleted
+    let own = ask(&mut w, json!({ "do": "saveView", "team": t, "name": "Other", "mine": true }))["id"].clone();
+    assert_eq!(views(&mut w).len(), 1);
+    ask(&mut w, json!({ "do": "deleteView", "team": t, "id": own }));
+    assert!(views(&mut w).is_empty());
+}
+
+#[test]
+fn a_recurring_issue_is_listed_and_stopped() {
+    let mut w = ws();
+    let t = team(&mut w);
+    let mut tpl = json!({ "id": "", "title": "Water the plants", "repeat": { "every": "weeks", "weeks": 1, "weekday": 0 }, "from": "2025-12-20", "status": null, "assignee": null, "labels": [], "stopped": false });
+    let id = ask(&mut w, json!({ "do": "template", "team": t, "template": tpl }))["id"].clone();
+    let listed = |w: &mut Workspace| ask(w, json!({ "do": "team", "team": t }))["templates"].clone();
+    assert_eq!((&listed(&mut w)[0]["id"], &listed(&mut w)[0]["title"]), (&id, &json!("Water the plants")));
+    tpl["stopped"] = json!(true);
+    ask(&mut w, json!({ "do": "template", "team": t, "id": id, "template": tpl }));
+    assert_eq!(listed(&mut w)[0]["stopped"], true);
+    let before = ask(&mut w, json!({ "do": "list", "team": t }))["count"].clone();
+    w.handle(&json!({ "do": "home" }), NOW + 30 * 86_400).unwrap();
+    assert_eq!(ask(&mut w, json!({ "do": "list", "team": t }))["count"], before, "none made after it was stopped");
+}

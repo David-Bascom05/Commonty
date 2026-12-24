@@ -453,9 +453,9 @@ impl agent_kept::Keep for AppKeep<'_> {
     }
 }
 
-// what Files may name: never the inbox's or the repositories' own files
+// what Files may name: never the inbox's, Projects' or the repositories' own files
 fn listable(name: &str) -> bool {
-    !(name.starts_with("mail/") || name.starts_with("git/") || name.starts_with(commonty_app_core::apps::FOLDER))
+    !(name.starts_with("mail/") || name.starts_with("projects/") || name.starts_with("git/") || name.starts_with(commonty_app_core::apps::FOLDER))
 }
 
 fn files(device: &Device, req: Request, input: Option<&Path>) -> Result<Reply, String> {

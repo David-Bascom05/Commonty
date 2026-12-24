@@ -31,6 +31,7 @@ commonty-app-photos = { path = "../photos" }
 commonty-app-movies = { path = "../movies" }
 commonty-app-pages = { path = "../pages" }
 commonty-app-mail = { path = "../mail" }
+commonty-app-projects = { path = "../projects" }
 commonty-app-git = { path = "../git" }
 commonty-app-computers = { path = "../computers" }
 commonty-app-passwords = { path = "../passwords" }
@@ -85,7 +86,7 @@ commonty-network = { path = "../../core/network" }
 commonty-accounts-guests = { path = "../../core/accounts/guests" }
 # the walk's game servers stand in for the real ones (walk_games.rs)
 commonty-games-core = { path = "../../core/games/core" }
-# Projects (docs/design/projects.md), in memory until Pages' engine
+# the walk's Projects (walk_projects.rs)
 commonty-projects = { path = "../../core/projects" }
 commonty-monty = { path = "../../core/monty" }
 commonty-monty-all = { path = "../../core/monty/all" }

@@ -368,6 +368,9 @@ pub struct View {
     pub swimlane: String,
     pub order: String,
     pub layout: String,
+    /// what its rows leave out: "priority", "labels", "due", "assignee"
+    #[serde(default)]
+    pub hide: Vec<String>,
 }
 
 /// How often a recurring issue comes (docs/design/projects.md, Rules on a

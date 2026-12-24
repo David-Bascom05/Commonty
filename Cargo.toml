@@ -80,6 +80,7 @@ members = [
     "app/movies",
     "app/pages",
     "app/mail",
+    "app/projects",
     "app/git",
     "app/computers",
     "app/passwords",

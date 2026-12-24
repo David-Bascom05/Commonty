@@ -41,8 +41,9 @@ Code, tests and OS use the same areas.
     `commonty-projects`: the engine-neutral store (registers merged by
     stamp, role judging), numbers from signed blocks, cycles and the other
     timer rules, the filter language and search, lists and boards, and the
-    window's `projects` actions (`workspace.rs`). Kept in memory until
-    Pages' engine is approved (`local.rs`).
+    window's `projects` actions (`workspace.rs`). What keeps it is behind two
+    interfaces (`Log`, `PersonalFile`): core's saves in the app
+    (`app/projects`), memory in the tests (`local.rs`).
   - `monty/`: `api` (`commonty-monty-api`: what an app publishes to Monty,
     the manifest, state and index shapes, the validators, the contract kit, the
     device's index and its shortlist; no model, no network).

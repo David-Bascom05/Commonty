@@ -872,8 +872,9 @@ The first pieces were built before David approved Pages' engine (Loro,
 2026-12-20), behind an engine-neutral store in `core/projects` (`store.rs`): the
 records, their merge rule (per-field registers ordered by Lamport time and
 peer, label sets, relations and links keyed by id with tombstones, a
-fractional order) and the changes a device makes are ours, and an
-in-memory store holds them for the tests. Next, the store
+fractional order) and the changes a device makes are ours. An in-memory
+store holds them for the tests, and the app's saves hold them for people
+(On the app's saves, below). Next, the store
 is backed by Pages' documents (`core/pages/engine`) and uses Pages' access
 and update types (`commonty_pages_core::access`: levels, boundaries,
 epochs; `commonty_pages_core::update`: peer ids, sealing, checking) instead
@@ -913,6 +914,35 @@ feed's quiet follows and wakes by tag with Projects previews (P13),
 attachments as Pages' embeds, the Pages database source, and Android's
 views.
 
+## On the app's saves, until Records
+
+Records (the shared database) will hold a team's changes and share them.
+Until it is there, `app/projects` keeps them in the account's own saves
+(layers.md), behind the two interfaces Records will take over: `Log`, a
+team's changes, and `PersonalFile`, a person's own file.
+
+- A team's log is files named `projects/teams/<team>/<peer>/<n>`, its money
+  the same under `projects/money/`. A device writes only its own files, so
+  two devices never write one name; every device reads them all. A file is
+  written again until it holds 64 KiB, then the next begins.
+- The personal file is `projects/you`: subscriptions, the inbox, settings,
+  the running timer and views not shared. Two devices' texts of it are
+  merged. It is at most 1 MiB, past which the oldest subscriptions made by
+  themselves are left out; they are made again while their reason stands.
+- Nothing is said to be saved before core has it: a change that could not
+  be kept answers "not saved" with why. A file that cannot be read stops
+  Projects and is never written over.
+- The files are the account's own, sealed as all of them are, so a team is
+  on all its account's devices and nobody else's yet. Teams with other
+  people, guests and the roles between them need Records.
+- Number blocks are given by the device itself, past every block it knows,
+  not signed by a Worker. Two devices that both number issues before either
+  hears of the other can give one number twice, shown as Numbers says.
+
+Not built: teams shared with other people, the app's Git records, Pages,
+Files and Photos as Projects' view of them, previews and wakes by tag, and
+Android's own views (a phone shows the same pages at its width).
+
 ## Where integrations and notifications differ
 
 Built in the third pull request (2026-12-20); where it differs from the
@@ -934,8 +964,7 @@ sections above:
   follows it.
 - The "dates moved" kind is in the settings; scheduling (the extras' pull
   request) makes those notifications.
-- The personal file is kept in memory, in a versioned JSON form, until
-  personal storage holds it sealed. Two devices make the same note with
+- The personal file is a versioned JSON form (On the app's saves). Two devices make the same note with
   the same id, so merged files keep one.
 - Not built: sealing preview notes to the preview key, their tags, quiet
   follows and wakes by tag (feed.md); the app's Git records as Projects'

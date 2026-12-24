@@ -1386,9 +1386,9 @@ impl Device {
         self.with_client(|c| {
             Ok(c.list()
                 .into_iter()
-                // the inbox's own files show in the inbox, the app's own
+                // the inbox's and Projects' own files show there, the app's own
                 // settings nowhere
-                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
+                .filter(|l| !l.name.starts_with("mail/") && !l.name.starts_with("projects/") && !l.name.starts_with(commonty_app_core::apps::FOLDER))
                 .map(|l| Thing {
                     namespace: None,
                     name: l.name,

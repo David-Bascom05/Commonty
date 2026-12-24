@@ -160,6 +160,14 @@ impl Workspace {
         }
     }
 
+    /// What another device put in the file, taken in beside what is held
+    pub fn merge_personal(&mut self) -> Result<(), String> {
+        let held = std::mem::take(&mut self.personal);
+        let read = self.load_personal();
+        self.personal.merge(&held);
+        read
+    }
+
     fn project_at(&self, id: &str) -> Result<usize, String> {
         self.teams.iter().position(|e| e.team.projects().iter().any(|p| p.id == id)).ok_or_else(|| "no such project".to_string())
     }

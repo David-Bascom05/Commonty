@@ -15,8 +15,6 @@ use std::collections::BTreeMap;
 pub struct State {
     /// each team's money store, held only with the team's Money grant
     pub money: HashMap<String, Team>,
-    /// the running timer: issue and when it started (seconds)
-    pub timer: Option<(String, i64)>,
     /// imports read and waiting for their mapping
     pending: HashMap<String, (Found, Option<Vec<u8>>)>,
     /// CSV column maps by their header, for the next file like it
@@ -41,9 +39,15 @@ impl Workspace {
     /// The team's money boundary, opened with its own access record (the
     /// Money grant); without it this device holds nothing of money
     pub fn grant_money(&mut self, team: &str, access: Arc<dyn Access>, changes: Vec<crate::store::Change>, now: i64) {
-        let mut m = Team::new(team, Box::new(MemoryLog::default()), access, self.blocks.clone());
-        m.receive(changes, now);
-        self.extras.money.insert(team.into(), m);
+        self.open_money(team, Box::new(MemoryLog::default()), access, now);
+        if let Some(m) = self.extras.money.get_mut(team) {
+            m.receive(changes, now);
+        }
+    }
+
+    /// The same with the log that keeps it
+    pub fn open_money(&mut self, team: &str, log: Box<dyn Log>, access: Arc<dyn Access>, now: i64) {
+        self.extras.money.insert(team.into(), Team::open(team, log, access, self.blocks.clone(), now));
     }
 
     pub fn holds_money(&self, team: &str) -> bool {
@@ -80,18 +84,22 @@ impl Workspace {
             "timerStart" => {
                 let id = s(a, "issue");
                 self.find(&id)?;
-                self.extras.timer = Some((id, now));
+                self.set_timer(Some(id), now)?;
                 Ok(self.timer_json(now))
             }
             "timerStop" => {
-                let Some((issue, at)) = self.extras.timer.take() else {
+                let Some((issue, at)) = self.timer() else {
                     return Err("no timer is running".into());
                 };
                 let hours = (((now - at).max(0) as f64 / 3600.0) * 100.0).round() / 100.0;
                 if hours < 0.01 {
+                    self.set_timer(None, now)?;
                     return Ok(json!({ "logged": false }));
                 }
                 let r = self.log_time(&json!({ "issue": issue, "hours": hours.min(MAX_HOURS), "date": today(at).to_string(), "note": s(a, "note") }), now)?;
+                // the hours first: cut short between the two, the timer still runs
+                self.keep()?;
+                self.set_timer(None, now)?;
                 Ok(json!({ "logged": true, "hours": hours.min(MAX_HOURS), "id": r["id"] }))
             }
             "timer" => Ok(self.timer_json(now)),
@@ -352,8 +360,21 @@ impl Workspace {
 
     // ---- time ----
 
+    // this device's running timer: the issue and when it started (seconds)
+    fn timer(&self) -> Option<(String, i64)> {
+        let (at, issue) = self.personal.timers.get(&self.device)?;
+        Some((issue.clone()?, *at))
+    }
+
+    fn set_timer(&mut self, issue: Option<String>, now: i64) -> Result<(), String> {
+        // later than the one before, for the merge of two devices' files
+        let at = self.personal.timers.get(&self.device).map_or(now, |t| now.max(t.0 + 1));
+        self.personal.timers.insert(self.device.clone(), (at, issue));
+        self.save_personal()
+    }
+
     fn timer_json(&self, now: i64) -> Value {
-        match &self.extras.timer {
+        match &self.timer() {
             None => json!({ "running": false }),
             Some((issue, at)) => {
                 let key = self.find(issue).ok().and_then(|t| self.teams[t].team.issue(issue).map(|i| self.key(t, &i)));
