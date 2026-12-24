@@ -414,7 +414,7 @@ export const compose = {
         }
       } catch (e) {
         problem.tone = "warn";
-        problem.text = String(e);
+        problem.failure = e;
         problem.hidden = false;
       } finally { send.disabled = false; }
     };
@@ -457,7 +457,7 @@ export const addresses = {
     const draw = async () => {
       let aliases;
       try { aliases = await invoke("mail", { action: { do: "aliases" } }); }
-      catch (e) { problem.text = String(e); problem.hidden = false; return; }
+      catch (e) { problem.failure = e; problem.hidden = false; return; }
       list.replaceChildren(
         el("div", { className: "addr-row" }, el("span", { className: "addr", text: `${status.username}@${status.mailDomain}` }), el("c-badge", { text: "Main" })),
         ...aliases.map((a) => {
@@ -481,7 +481,7 @@ export const addresses = {
         await invoke("mail", { action: { do: "makeAlias", name: `${prefix}.${suffix}` } });
         toast(`${prefix}.${suffix}@${status.mailDomain} made`);
         go("addresses");
-      } catch (err) { problem.text = String(err); problem.hidden = false; }
+      } catch (err) { problem.failure = err; problem.hidden = false; }
     });
     draw();
     return el("div", { className: "addresses" },

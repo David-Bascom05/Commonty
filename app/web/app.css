@@ -1,4 +1,4 @@
-/* The shell: the frames screens sit in, the banner and the toast */
+/* The shell: the frames screens sit in, and the banner */
 
 body { display: flex; flex-direction: column; min-height: 100vh; }
 body.frame-app { height: 100vh; overflow: hidden; }
@@ -14,10 +14,6 @@ body.frame-app #view { overflow: auto; }
 .banner.offline { height: 40px; gap: 10px; background: var(--wait-bg); color: var(--wait-ink); }
 .banner.offline c-button > button { color: var(--wait-ink); text-decoration: underline; }
 
-#toast { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 12px; width: max-content; max-width: min(640px, calc(100vw - 32px)); padding: 12px 18px; border-radius: var(--r-md); background: var(--navy); color: #fff; font: 500 15px var(--sans); box-shadow: 0 12px 32px rgba(5, 15, 30, .3); }
-#toast .icon { color: #7CCBA2; }
-#toast.error { background: var(--warn-bg); color: var(--warn-ink); border: 1px solid #E9C2B4; }
-#toast.error .icon { color: var(--warn-ink); }
 
 /* a white card on the ground, as lists and forms sit in */
 .card { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
