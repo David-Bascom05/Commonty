@@ -73,6 +73,7 @@ FILES = {
     "app/web/screens/pages/take.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/take.test.mjs}"),
     "app/web/screens/photos/added.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/added.test.mjs}"),
     "app/web/shared/photo/look.test.mjs": ("tests/default.nix", "${../app/web/shared/photo/look.test.mjs}"),
+    "app/web/screens/photos/steps.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/steps.test.mjs}"),
     "app/web/screens/settings/box-meta.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/box-meta.test.mjs}"),
     "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),

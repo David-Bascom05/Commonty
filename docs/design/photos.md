@@ -354,6 +354,9 @@ Everything is searched on the device; boxes only hold encrypted indexes.
 - Version one: rotate, crop and straighten, brightness, contrast, warmth and
   saturation, trimming videos, and markup: pen and highlighter drawing, text,
   arrows and shapes, kept as layers in the recipe.
+- The editor opens on what was saved, and every step can be undone until
+  Save. "Revert to original" is a step too: it undoes every edit where it
+  stands, and saving then takes the recipe off the photo, on every device.
 - Exporting gives the edited photo, or the original if asked.
 - Later: filters, retouching, editing a motion photo's movement.
 

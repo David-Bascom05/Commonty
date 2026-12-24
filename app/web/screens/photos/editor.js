@@ -4,6 +4,7 @@
 import { el } from "../../kit/dom.js";
 import { invoke, go, fail, toast } from "../../app.js";
 import { ready, screenUrl, decoded, forgetMonths, nowIn, leftHidden } from "./photos.js";
+import { steps, plain, same } from "./steps.js";
 
 // Words on a photo drawn by this device's renderer (photos-render, layer),
 // the one its export uses, so the editor shows exactly what saving makes on
@@ -39,16 +40,24 @@ function wordsLayer(text, x, y, px, color, then) {
 }
 
 // Editing: rotate, crop and straighten, the four adjustments and markup,
-// kept as a recipe; the original is never touched.
+// kept as a recipe; the original is never touched. Every step can be undone,
+// "Revert to original" too, and nothing is kept until Save.
 export const photoEdit = {
   frame: "app",
   service: "Photos",
   render(p) {
     nowIn(p.view === "hidden");
     photoEdit.leave = leftHidden;
-    const recipe = { turns: 0, flip: false, straighten: 0, brightness: 0, contrast: 0, warmth: 0, saturation: 0, markup: [] };
+    let recipe = plain(), history = steps(recipe);
+    const done = () => history.push(recipe);
     const holder = el("div", { className: "ph-edit-img" });
     ready().then(() => decoded(screenUrl(p.id))).then((i) => { if (i) { i.alt = ""; holder.replaceChildren(i); drawMarks(); } });
+    // what was saved of its edits, to go on from or to undo
+    ready().then(() => invoke("photos", { action: { do: "details", id: p.id } })).then((d) => {
+      history = steps({ ...plain(), ...(d.edits ?? {}) });
+      to(structuredClone({ ...plain(), ...(d.edits ?? {}) }));
+      panel.inert = false;
+    }, fail);
     // markup is drawn on a canvas over the picture, from the recipe
     const svg = el("canvas", { className: "ph-mark" });
     const canvas = el("div", { className: "ph-edit-stage" }, holder, svg);
@@ -56,8 +65,15 @@ export const photoEdit = {
       holder.style.filter = `brightness(${1 + recipe.brightness}) contrast(${1 + recipe.contrast}) saturate(${1 + recipe.saturation}) sepia(${Math.max(0, recipe.warmth) * 0.3})`;
       canvas.style.transform = `rotate(${recipe.turns * 90 + recipe.straighten}deg) scaleX(${recipe.flip ? -1 : 1})`;
     };
-    const slider = (label, key, min = -100, max = 100) => el("label", { className: "ph-slider" }, el("span", { text: label }),
-      el("input", { type: "range", min, max, value: 0, oninput: (e) => { recipe[key] = key === "straighten" ? Number(e.target.value) : e.target.value / 100; look(); } }));
+    const sliders = [];
+    const slider = (label, key, min = -100, max = 100) => {
+      const times = key === "straighten" ? 1 : 100;
+      const input = el("input", { type: "range", min, max, value: 0, oninput: () => { recipe[key] = Number(input.value) / times; look(); }, onchange: done });
+      sliders.push(() => { input.value = String(recipe[key] * times); });
+      return el("label", { className: "ph-slider" }, el("span", { text: label }), input);
+    };
+    // another step of what was done, shown everywhere
+    const to = (r) => { if (!r) return; recipe = r; for (const s of sliders) s(); look(); drawMarks(); };
     let tool = "pen", colour = "#E0A21B", drawing = null;
     const words = el("input", { type: "text", className: "ph-input", placeholder: "Text to place", ariaLabel: "Text to place" });
     const tools = el("div", { className: "ph-tools" }, ...["pen", "highlighter", "arrow", "rect", "ellipse", "text"].map((t) =>
@@ -96,7 +112,7 @@ export const photoEdit = {
     };
     svg.addEventListener("pointerdown", (e) => {
       const a = at(e);
-      if (tool === "text") { const text = words.value.trim(); if (text) { recipe.markup.push({ kind: "text", at: a, text, color: colour, size: 0.05 }); drawMarks(); } else words.focus(); return; }
+      if (tool === "text") { const text = words.value.trim(); if (text) { recipe.markup.push({ kind: "text", at: a, text, color: colour, size: 0.05 }); done(); drawMarks(); } else words.focus(); return; }
       drawing = tool === "pen" || tool === "highlighter" ? { kind: "pen", points: [a], color: colour, width: tool === "highlighter" ? 0.03 : 0.008, highlighter: tool === "highlighter" }
         : tool === "arrow" ? { kind: "arrow", from: a, to: a, color: colour, width: 0.008 } : { kind: tool, rect: { x: a.x, y: a.y, w: 0.001, h: 0.001 }, color: colour, width: 0.008, start: a };
       recipe.markup.push(drawing);
@@ -110,25 +126,25 @@ export const photoEdit = {
       else { const s = drawing.start; drawing.rect = { x: Math.min(s.x, a.x), y: Math.min(s.y, a.y), w: Math.max(0.001, Math.abs(a.x - s.x)), h: Math.max(0.001, Math.abs(a.y - s.y)) }; }
       drawMarks();
     });
-    svg.addEventListener("pointerup", () => { if (drawing) delete drawing.start; drawing = null; });
-    const save = async () => {
+    svg.addEventListener("pointerup", () => { if (!drawing) return; delete drawing.start; drawing = null; done(); });
+    const keep = async () => {
       const r = { ...recipe, markup: recipe.markup.map(({ start, ...m }) => m) };
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: r } }); forgetMonths(); toast("Saved"); go("photo", { id: p.id, view: p.view, month: p.month }); } catch (e) { fail(e); }
+      // nothing left of the edits: the photo has none, on every device
+      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: same(r, plain()) ? null : r } }); forgetMonths(); toast("Saved"); go("photo", { id: p.id, view: p.view, month: p.month }); } catch (e) { fail(e); }
     };
-    const revert = async () => {
-      try { await invoke("photos", { action: { do: "edit", id: p.id, recipe: null } }); toast("Back to the original"); go("photo", { id: p.id, view: p.view, month: p.month }); } catch (e) { fail(e); }
-    };
-    const panel = el("aside", { className: "ph-edit-panel" },
+    const revert = el("button", { type: "button", className: "ph-btn", text: "Revert to original", onclick: () => { to(plain()); done(); } });
+    const save = el("button", { type: "button", className: "ph-btn primary", text: "Save", onclick: keep });
+    // still until the saved edits are in
+    const panel = el("aside", { className: "ph-edit-panel", inert: true },
       el("h2", { text: "Crop and rotate" }),
-      el("div", { className: "ph-tools" }, el("button", { type: "button", className: "ph-btn", text: "Rotate", onclick: () => { recipe.turns = (recipe.turns + 1) % 4; look(); } }),
-        el("button", { type: "button", className: "ph-btn", text: "Flip", onclick: () => { recipe.flip = !recipe.flip; look(); } })),
+      el("div", { className: "ph-tools" }, el("button", { type: "button", className: "ph-btn", text: "Rotate", onclick: () => { recipe.turns = (recipe.turns + 1) % 4; done(); look(); } }),
+        el("button", { type: "button", className: "ph-btn", text: "Flip", onclick: () => { recipe.flip = !recipe.flip; done(); look(); } })),
       slider("Straighten", "straighten", -45, 45),
       el("h2", { text: "Adjust" }), slider("Brightness", "brightness"), slider("Contrast", "contrast"), slider("Warmth", "warmth"), slider("Saturation", "saturation"),
       el("h2", { text: "Markup" }), tools, words, colours,
-      el("button", { type: "button", className: "ph-btn", text: "Undo", onclick: () => { recipe.markup.pop(); drawMarks(); } }),
+      el("button", { type: "button", className: "ph-btn", text: "Undo", onclick: () => to(history.undo()) }),
       el("span", { className: "grow" }),
-      el("button", { type: "button", className: "ph-btn", text: "Revert to original", onclick: revert }),
-      el("button", { type: "button", className: "ph-btn primary", text: "Save", onclick: save }));
+      revert, save);
     return el("div", { className: "ph-edit" }, el("div", { className: "ph-edit-left" }, canvas), panel);
   },
 };
