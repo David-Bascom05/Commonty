@@ -48,6 +48,16 @@ runs:
       run: |
         from=$(bash tests/prebuilt.sh take tests/prebuilt.json "$RUNNER_TEMP/prebuilt")
         echo "from=$from" >> "$GITHUB_OUTPUT"
+    # the two tests that boot the Ubuntu slim image take its root the same
+    # way (tests/prebuilt-root.json), and say how long that took
+    - name: The Ubuntu slim root
+      if: inputs.same != 'true' && (inputs.check == 'ci-vm-ubuntu' || inputs.check == 'ci-ubuntu-root')
+      env:
+        REF: ${{ inputs.ref }}
+      shell: bash
+      run: |
+        from=$(bash tests/prebuilt.sh take tests/prebuilt-root.json "$RUNNER_TEMP/prebuilt-root")
+        bash tests/prebuilt.sh timed "$REF.driver" "$from"
     - name: The test's machines
       if: inputs.same != 'true'
       env:
