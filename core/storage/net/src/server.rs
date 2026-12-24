@@ -246,6 +246,14 @@ fn other_piece(held: io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> bool {
     held.is_ok_and(|held| held != body && own_fingerprint(&held).is_some_and(|(_, h)| (h.bundle, h.k, h.m, h.index) == named))
 }
 
+// What a read found: None only when the disk says there is nothing
+fn read_or_none(read: io::Result<Vec<u8>>) -> io::Result<Option<Vec<u8>>> {
+    match read {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        r => r.map(Some),
+    }
+}
+
 // `held`, what is under `inner`, and the record `body`, when both are whole
 // stripe records and name other content. Who holds the pieces may change, and
 // who signed; a record that no longer matches its own signature can be replaced
@@ -1087,11 +1095,15 @@ impl PieceServer {
             // would not open for a client that does not know it
             Op::Put if role == Role::Owner => {
                 let record = parse_stripe_name(inner).is_some();
-                let _one = (record || parse_piece_name(inner).is_some()).then(|| self.one_put(&req.name));
-                let held = s.get(&req.name);
-                let other = if record { self.keeps_record(owner.as_ref(), &held, inner, &req.body) } else { other_piece(held, inner, &req.body) };
-                if other {
-                    return Answer::status(Status::Refused, OTHER_PIECE);
+                let one = (record || parse_piece_name(inner).is_some()).then(|| self.one_put(&req.name));
+                let held = match s.get(&req.name) {
+                    Err(e) if one.is_some() && e.kind() != io::ErrorKind::NotFound => return io_answer(e),
+                    held => held,
+                };
+                match if record { self.keeps_record(owner.as_ref(), &held, inner, &req.body) } else { Ok(other_piece(held, inner, &req.body)) } {
+                    Ok(false) => {}
+                    Ok(true) => return Answer::status(Status::Refused, OTHER_PIECE),
+                    Err(e) => return io_answer(e),
                 }
                 s.put(&req.name, &req.body).map(|_| vec![])
             }
@@ -1298,14 +1310,28 @@ impl PieceServer {
         Answer::ok(vec![])
     }
 
-    // whether the stripe record held stays, `body` naming other content. One
+    // Whether the stripe record held stays, `body` naming other content. One
     // that counts now takes the place of a removed signer's, which nobody
-    // reads. A signer the account here never named may be a device this box
-    // has not heard of yet: its record stays
-    fn keeps_record(&self, owner: Option<&Key>, held: &io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> bool {
-        other_record(held, inner, body).is_some_and(|(held, new)| {
-            !owner.is_some_and(|o| new.valid(&self.signers_now(o)) && self.signed_before(o, &held.signer))
-        })
+    // reads, unless a piece of it is here. A signer the account here never
+    // named may be a device this box has not heard of yet: its record stays
+    fn keeps_record(&self, owner: Option<&Key>, held: &io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> io::Result<bool> {
+        let Some((held, new)) = other_record(held, inner, body) else { return Ok(false) };
+        match owner {
+            Some(o) if new.valid(&self.signers_now(o)) && self.signed_before(o, &held.signer) => self.holds_piece_of(o, &held, &new),
+            _ => Ok(true),
+        }
+    }
+
+    // Whether a piece here is one `held` names and `new` does not: what it was
+    // written for, and may not have been signed again yet. A damaged one counts
+    fn holds_piece_of(&self, owner: &Key, held: &Stripe, new: &Stripe) -> io::Result<bool> {
+        for (i, (theirs, ours)) in held.fingerprints.iter().zip(&new.fingerprints).enumerate() {
+            let name = format!("{}{}", owner_prefix(owner), piece_name(&held.bundle, held.k, held.m, i as u32));
+            if theirs != ours && read_or_none(self.store.get(&name))?.is_some_and(|p| own_fingerprint(&p).is_none_or(|(fp, _)| fp == *theirs)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     // `key` was a device or the root of `owner`, by the account here, and is
@@ -1405,9 +1431,14 @@ impl PieceServer {
                 return Answer::status(Status::Refused, "not signed by the owner");
             }
             let one = self.one_put(name);
-            let held = self.store.get(name);
-            if self.keeps_record(Some(&owner), &held, inner, body) {
-                return Answer::status(Status::Refused, OTHER_PIECE);
+            let held = match self.store.get(name) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return io_answer(e),
+                held => held,
+            };
+            match self.keeps_record(Some(&owner), &held, inner, body) {
+                Ok(false) => {}
+                Ok(true) => return Answer::status(Status::Refused, OTHER_PIECE),
+                Err(e) => return io_answer(e),
             }
             // the number and the holders of a record of other content say
             // nothing of this one's

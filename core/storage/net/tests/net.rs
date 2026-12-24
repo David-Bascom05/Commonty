@@ -4472,6 +4472,94 @@ fn a_removed_devices_record_gives_way_to_one_that_counts() {
     assert_eq!(said, [Ok(()), Ok(())]);
     let [by_device, by_box] = record_over_another(&w, laptop.device_key(), &good, &theirs);
     assert!(by_device.is_err() && by_box.is_err());
+
+    // one whose own piece this box holds stays: the file may have no other
+    let mut theirs = good.clone();
+    theirs.sign(phone.device_key().as_ref());
+    let mut other = good.clone();
+    other.fingerprints.iter_mut().for_each(|f| f[0] ^= 1);
+    other.sign(laptop.device_key().as_ref());
+    assert!(!w.boxes[1].store.list("pieces/").unwrap().is_empty());
+    let said = record_over_another(&w, laptop.device_key(), &theirs, &other);
+    assert!(refused(said.clone()), "{said:?}");
+
+    // a piece that cannot be read is not a missing one: nothing is replaced
+    let unread = |said: &[Result<(), String>; 2]| said.iter().all(|s| s.as_ref().is_err_and(|e| !e.contains(commonty_storage::stripe::OTHER_PIECE)));
+    let disk = w.boxes[1].disk.root();
+    let space = disk.join(commonty_storage::boxes::owner_prefix(&w.keys.owner()));
+    for i in 0..good.n() {
+        let at = space.join(commonty_storage::stripe::piece_name(&good.bundle, good.k, good.m, i));
+        if at.exists() {
+            std::fs::rename(&at, w.dir.path().join("piece")).unwrap();
+            std::fs::create_dir(&at).unwrap();
+        }
+    }
+    let said = record_over_another(&w, laptop.device_key(), &theirs, &other);
+    assert!(unread(&said), "{said:?}");
+}
+
+// A second device of `laptop`'s owner
+fn phone_beside(w: &World, laptop: &mut Client) -> Client {
+    use commonty_storage::client::{finish_join_with, request_join, Access};
+    let rec = commonty_storage::catalog::BoxRec {
+        place: place_id(&w.boxes[0].key.verifying_key().to_bytes()),
+        path: "net:box0".into(),
+        region: w.boxes[0].region.clone(),
+        home: w.boxes[0].home.clone(),
+        name: "box0".into(),
+    };
+    let dir = w.dir.path().join("phone");
+    let stranger: Arc<dyn PieceStore> = Arc::new(w.remote(0, &key(63)));
+    let code = request_join(&dir, "phone", stranger.clone(), &rec).unwrap();
+    laptop.approve(&code).unwrap();
+    let reopen = |a: Access| Some(Arc::new(w.space(0, a.signer)) as Arc<dyn PieceStore>);
+    let (mut phone, _) = finish_join_with(&dir, stranger, &reopen).unwrap();
+    w.attach(&mut phone);
+    phone.sync().unwrap();
+    phone
+}
+
+// A removed device's file, its record not signed again on two boxes or on any, and a record
+// of other content that counts sent to every box under its name: the file is
+// read after repairs and syncs, whichever comes first
+#[test]
+fn a_removed_devices_file_outlives_another_record_of_its_name() {
+    let _scenario = scenario_resources();
+    for (repair_first, away) in [(false, 0..3), (true, 0..3), (false, 1..3), (true, 1..3)] {
+        let w = World::new(3);
+        let mut laptop = w.device("laptop");
+        laptop.put("zero", b"zero").unwrap();
+        laptop.sync().unwrap();
+        let mut phone = phone_beside(&w, &mut laptop);
+        let doc = data(300_000, 21);
+        phone.put("doc", &doc).unwrap();
+        phone.sync().unwrap();
+        laptop.sync().unwrap();
+        let by_phone = phone.device_key().public();
+        let good = phone.cat.bundles.values().filter_map(|b| b.stripe.clone()).find(|s| s.signer == by_phone).unwrap();
+        let name = commonty_storage::stripe::stripe_name(&good.bundle, good.k, good.m);
+        let mut other = good.clone();
+        other.rev += 5;
+        other.fingerprints.iter_mut().for_each(|f| f[0] ^= 1);
+        other.sign(laptop.device_key().as_ref());
+        laptop.revoke("phone").unwrap();
+        for b in &w.boxes[away.clone()] {
+            b.store.put(&name, &good.encode()).unwrap();
+        }
+        for b in 0..3 {
+            assert!(w.space(b, laptop.device_key()).put(&name, &other.encode()).is_err(), "box {b}");
+        }
+        for _ in 0..3 {
+            if repair_first {
+                w.repair(&[0, 1, 2], false);
+            }
+            laptop.sync().unwrap();
+            w.repair(&[0, 1, 2], false);
+        }
+        let mut new = w.device("new");
+        new.sync().unwrap();
+        assert_eq!(new.get("doc").unwrap(), doc, "repair first: {repair_first}, away {away:?}");
+    }
 }
 
 // A signer this box's account does not name may be a device it has not heard
