@@ -1,5 +1,5 @@
 [
-  { "title": "Start here", "pages": ["start-here/install", "start-here/join"] },
+  { "title": "Start here", "pages": ["start-here/install", "start-here/join", "start-here/first-day", "start-here/add-a-device", "start-here/recovery-key", "start-here/lock-and-pin"] },
   { "title": "Apps", "groups": [
     { "title": "Files", "pages": ["apps/files/index", "apps/files/find-and-open", "apps/files/command-line", "apps/files/buckets"] }
   ] },
