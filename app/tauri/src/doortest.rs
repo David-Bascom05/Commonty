@@ -421,7 +421,7 @@ const ANSWERS: &[(&str, &str, &str)] = &[("opened_code", "", "null")];
 /// reason of its own. A new reason is read and added by hand, so no row
 /// passes for one nobody saw. Every other command is refused with "locked"
 const OTHER_REFUSALS: &[&str] = &[
-    "the users service cannot be reached",
+    "Commonty's servers cannot be reached",
     "this device is already signed in",
     "this device is not joining",
     "refused: wrong PIN",
