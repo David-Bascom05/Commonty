@@ -940,6 +940,8 @@ impl Folder {
     fn give_round(&self, c: &mut Client, which: impl Fn(&Kept) -> bool) -> Given<'_> {
         let began = Instant::now();
         let mut out = Vec::new();
+        // the other apps were told when each was saved (`Saves::told`)
+        let changed = c.changed_in.clone();
         // the apps with a text on its way, and whether the boxes have all
         let mut there: HashMap<String, bool> = HashMap::new();
         // what is due first, then what is on its way to the boxes
@@ -972,6 +974,7 @@ impl Folder {
                 eprintln!("a save waits: {e}");
             }
         }
+        c.changed_in = changed;
         Given(out)
     }
 
@@ -1175,29 +1178,37 @@ impl Saves {
 
     // a name no app has is a mistake: nobody would read it again
     fn known(&self) -> Result<(), NotSaved> {
-        if crate::hooks::registered(self.app) {
+        if crate::hooks::registered(self.app).is_some() {
             return Ok(());
         }
         Err(NotSaved::Refused(format!("no app is named {}", self.app)))
     }
 
+    // the other apps told of it, behind it
+    fn told<T, E>(&self, name: &str, done: Result<T, E>) -> Result<T, E> {
+        if done.is_ok() {
+            self.device.changed_here([name].iter());
+        }
+        done
+    }
+
     /// On this device's disk when it returns; waits for nothing but the disk
     pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved> {
         self.known()?;
-        self.folder().save(self.app, name, bytes, on)
+        self.told(name, self.folder().save(self.app, name, bytes, on))
     }
 
     /// Returns at once, the outcome told when it is on the disk
     /// (`Folder::later`): what is typed, and any thread that must not wait
     pub fn later(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved> {
         self.known()?;
-        self.folder().later(self.app, name, bytes, on)
+        self.told(name, self.folder().later(self.app, name, bytes, on))
     }
 
     /// `later` for a name that never changes once sent (`Folder::grow`)
     pub fn grow(&self, name: &str, bytes: Vec<u8>, on: Option<Stamp>) -> Result<(Stamp, Outcome), NotSaved> {
         self.known()?;
-        self.folder().grow(self.app, name, bytes, on)
+        self.told(name, self.folder().grow(self.app, name, bytes, on))
     }
 
     /// The newest text, and the others beside it; only while unlocked
@@ -1258,7 +1269,7 @@ impl Saves {
     /// joins (`Mergeable`). The record as it now is; only while unlocked
     pub fn update<T: Mergeable>(&self, name: &str, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<T>, String> {
         self.known().map_err(|e| e.to_string())?;
-        self.folder().update(|| self.device.read_copy(), self.app, name, &Rules::typed(), change, |put| self.device.if_home(put))
+        self.change(name, &Rules::typed(), change)
     }
 
     /// The record as it is, what waits here joined in; None when never saved
@@ -1269,13 +1280,20 @@ impl Saves {
     /// `update` for a record known by its bytes and their `join`
     pub fn update_joined(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String> {
         self.known().map_err(|e| e.to_string())?;
-        self.folder().update(|| self.device.read_copy(), self.app, name, &Rules::joined(join), |now| Ok(change(now.map(Vec::as_slice))?.filter(|new| Some(new) != now)), |put| self.device.if_home(put))
+        self.change(name, &Rules::joined(join), |now| Ok(change(now.map(Vec::as_slice))?.filter(|new| Some(new) != now)))
+    }
+
+    fn change<T: Clone>(&self, name: &str, rules: &Rules<T>, change: impl FnOnce(Option<&T>) -> Result<Option<T>, String>) -> Result<Option<T>, String> {
+        let mut new = false;
+        let seen = |now: Option<&T>| change(now).inspect(|c| new = c.is_some());
+        let done = self.folder().update(|| self.device.read_copy(), self.app, name, rules, seen, |put| self.device.if_home(put));
+        if new { self.told(name, done) } else { done }
     }
 
     /// The text of this stamp let go on every device; a newer one stays.
     /// Works while locked
     pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved> {
-        self.folder().remove(self.app, name, upto)
+        self.told(name, self.folder().remove(self.app, name, upto))
     }
 
     /// Whether this device's storage lacks something of this app's: until

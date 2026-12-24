@@ -27,7 +27,7 @@ struct Notes;
 impl Service for Notes {
     // nothing is held outside the device's memory
     fn forget(&self, _: &Device, _ended: u64) {}
-    // Mail's things came from another device: read again when next asked
+    // Mail's things changed, here or on another device: read again when next asked
     fn synced(&self, device: &Device, services: &BTreeSet<&'static str>) {
         if let Some(sitting) = device.this_sitting().filter(|_| services.contains("mail")) {
             let _ = sitting.memory(|s: &mut Shown| s.draft = None);
@@ -137,11 +137,10 @@ fn a_draft_of_mails_is_shown_and_read_again() {
     assert_eq!(shown()["text"], "Dear Ann");
     assert_eq!(shown()["link"]["screen"], "mail");
     mail.save(DRAFT, b"Dear Ann, yes", Some(first)).unwrap();
-    // as the device tells every service after a sync that brought Mail's
-    Notes.synced(&device, &BTreeSet::from(["files"]));
-    assert_eq!(shown()["text"], "Dear Ann");
-    Notes.synced(&device, &BTreeSet::from(["mail"]));
-    assert_eq!(shown()["text"], "Dear Ann, yes");
+    // Notes is told by the device, behind Mail's save
+    while shown()["text"] != "Dear Ann, yes" {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     device.lock(Why::Asked);
     assert!(notes(&device, &json!({ "do": "draft" })).is_err());
 }

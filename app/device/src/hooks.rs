@@ -63,7 +63,8 @@ pub trait Service: Sync + Send {
     fn shared_changed(&self, _device: &Device, _ns: &Namespace) -> Option<Result<(), String>> {
         None
     }
-    /// Files of these services (by name) came from another device: what the
+    /// Files of these services (by name) came from another device, or were
+    /// changed on this one by another app (never told of its own): what the
     /// service keeps of its own beside the storage is read again, before the
     /// window is told
     fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>) {}
@@ -117,8 +118,9 @@ pub fn register<S: Service>(name: &'static str, service: &'static S) {
     }
 }
 
-pub(crate) fn registered(name: &str) -> bool {
-    SERVICES.read().unwrap_or_else(|e| e.into_inner()).iter().any(|r| r.name == name)
+// the name, if an app is registered under it
+pub(crate) fn registered(name: &str) -> Option<&'static str> {
+    SERVICES.read().unwrap_or_else(|e| e.into_inner()).iter().find(|r| r.name == name).map(|r| r.name)
 }
 
 /// Every registered service, in order (none held while they are called)
@@ -600,6 +602,21 @@ pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str
     let changed = changed.clone();
     let what = format!("synced {changed:?}");
     tell_sitting(device, SYNC, &what, WAIT_BEHIND, move |s, d| s.synced(d, &changed));
+}
+
+/// Files of these apps changed on this device: every other app is told, by the
+/// same call. Not the app whose files they are: it is taken to have changed them
+pub(crate) fn changed_here(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {
+    let Some(sitting) = device.sitting() else { return };
+    let end = Instant::now() + WAIT_BEHIND;
+    for (name, s) in services() {
+        let others: std::collections::BTreeSet<_> = changed.iter().copied().filter(|c| *c != name).collect();
+        if others.is_empty() {
+            continue;
+        }
+        let (what, d) = (format!("synced {others:?}"), device.clone());
+        ask(name, SYNC, &device.dir, what.clone(), &[&what], move || in_sitting(&d, sitting, name, s, || s.synced(&d, &others))).until(end, WAIT_BEHIND);
+    }
 }
 
 pub fn records_changed(device: &Device) {

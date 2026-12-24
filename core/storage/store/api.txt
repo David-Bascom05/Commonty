@@ -336,7 +336,6 @@ crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub seen:
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub seq: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub snapshot: u64
 crate::catalog: #[derive(Clone, Debug, Default)] pub struct Catalog :: pub strays: Vec<Stray>
-crate::catalog: #[derive(Clone, Debug, Default)] pub struct Shared(std::sync::Arc<Catalog>)
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry :: Bundle(Box<BundleRec>)
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Entry :: Chunk(Hash, ChunkLoc)
@@ -365,6 +364,7 @@ crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Setting<T> :: 
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Setting<T> :: pub folder: String
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Setting<T> :: pub time: u64
 crate::catalog: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Setting<T> :: pub value: T
+crate::catalog: #[derive(Debug, Default)] pub struct Shared
 crate::catalog: #[derive(Default)] pub struct LogRead
 crate::catalog: #[derive(Default)] pub struct LogRead :: pub damaged: bool
 crate::catalog: #[derive(Default)] pub struct LogRead :: pub records: Vec<Vec<Entry>>
@@ -379,10 +379,25 @@ crate::catalog: impl Catalog :: pub fn encode_bounded(&self, shared:bool, limit:
 crate::catalog: impl Catalog :: pub fn next_id(&mut self) -> VersionId
 crate::catalog: impl Catalog :: pub fn quiet_digest(&self, shared:bool) -> [u8;32]
 crate::catalog: impl Catalog :: pub fn rules(&self) -> Vec<Rule>
+crate::catalog: impl Clone for Shared
 crate::catalog: impl From<Catalog> for Shared
+crate::catalog: impl Held
 crate::catalog: impl Shared
+crate::catalog: impl Shared :: pub fn bundle_mut(&mut self, id: &Hash) -> Option<&mut BundleRec>
+crate::catalog: impl Shared :: pub fn insert_version(&mut self, v: Version) -> bool
 crate::catalog: impl Shared :: pub fn is_shared(&self) -> bool
-crate::catalog: impl Shared :: pub fn new(c: Catalog) -> Shared
+crate::catalog: impl Shared :: pub fn keeps_both(&self) -> bool
+crate::catalog: impl Shared :: pub fn new(cat: Catalog) -> Shared
+crate::catalog: impl Shared :: pub fn next_id(&mut self) -> VersionId
+crate::catalog: impl Shared :: pub fn next_snapshot(&mut self)
+crate::catalog: impl Shared :: pub fn parents(&self) -> &BTreeSet<VersionId>
+crate::catalog: impl Shared :: pub fn pin(&mut self, id: Hash, until: Option<u64>)
+crate::catalog: impl Shared :: pub fn put_bundle(&mut self, b: BundleRec)
+crate::catalog: impl Shared :: pub fn put_chunk(&mut self, id: Hash, loc: ChunkLoc) -> Option<ChunkLoc>
+crate::catalog: impl Shared :: pub fn put_manifest(&mut self, h: Hash, refs: Vec<ChunkRef>)
+crate::catalog: impl Shared :: pub fn rebuild_parents(&mut self)
+crate::catalog: impl Shared :: pub fn remove_bundle(&mut self, id: &Hash)
+crate::catalog: impl Shared :: pub fn strays_mut(&mut self) -> &mut Vec<Stray>
 crate::catalog: impl std::ops::Deref for Shared
 crate::catalog: impl std::ops::DerefMut for Shared
 crate::catalog: pub const LOG_MAGIC: &[u8; 8]
@@ -676,6 +691,7 @@ crate::client: pub struct Client
 crate::client: pub struct Client :: pub account_service: Option<Arc<dyn AccountService>>
 crate::client: pub struct Client :: pub arbiter: Arc<dyn repair::Arbiter>
 crate::client: pub struct Client :: pub cat: crate::catalog::Shared
+crate::client: pub struct Client :: pub changed_in: BTreeSet<String>
 crate::client: pub struct Client :: pub clock: Option<u64>
 crate::client: pub struct Client :: pub drained: BTreeMap<u64, u64>
 crate::client: pub struct Client :: pub faults: Option<Arc<Faults>>

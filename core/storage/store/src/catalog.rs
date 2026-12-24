@@ -8,6 +8,7 @@ use commonty_storage_core::index::{
 use commonty_storage_core::order::Hash;
 use commonty_storage_core::ratio::Rule;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 // where a chunk's sealed bytes sit inside a bundle
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,20 +120,203 @@ pub struct Catalog {
     pub repair_rate: u64,
 }
 
-/// The client's catalog, shared with its read copies (`Client::read_copy`):
-/// a copy costs a pointer, and the catalog is copied only when the client
-/// first changes it while a read copy still holds the old one
+/// The client's catalog, shared with its read copies (`Client::read_copy`): a
+/// copy costs a pointer. The client changes one no copy holds. For that it
+/// keeps the one before too, and brings it up to date by what was changed
+/// since, so that a save costs the same however many files there are. The
+/// changes a save or an upload makes go through the calls below, which note
+/// them; any other (`DerefMut`: a sync, cleanup) lets the one before go, and the next save
+/// beside a read copy copies the whole once
+#[derive(Debug, Default)]
+pub struct Shared {
+    now: Arc<Held>,
+    spare: Option<(Arc<Held>, Vec<Changed>)>,
+}
+
 #[derive(Clone, Debug, Default)]
-pub struct Shared(std::sync::Arc<Catalog>);
+struct Held {
+    cat: Catalog,
+    // the versions another was made from
+    parents: BTreeSet<VersionId>,
+}
+
+// what the one before lacks: its value is taken from the one now
+#[derive(Debug)]
+enum Changed {
+    Version(Version),
+    Manifest(Hash),
+    Chunk(Hash),
+    Bundle(Hash),
+    Pin(Hash),
+    Strays,
+}
+
+// more than this is not worth noting
+const MOST_CHANGED: usize = 4096;
+
+impl Held {
+    // whether it was not there
+    fn insert_version(&mut self, v: Version) -> bool {
+        let vs = &mut self.cat.index.versions;
+        let at = vs.partition_point(|x| compare_version(x, &v) == std::cmp::Ordering::Less);
+        if vs.get(at).is_some_and(|x| *x == v) {
+            return false;
+        }
+        self.parents.extend(v.parent);
+        vs.insert(at, v);
+        true
+    }
+
+    fn follow(&mut self, now: &Catalog, changed: Vec<Changed>) {
+        let cat = &mut self.cat;
+        (cat.seq, cat.snapshot) = (now.seq, now.snapshot);
+        for c in &changed {
+            match c {
+                Changed::Version(_) => {}
+                Changed::Strays => cat.strays.clone_from(&now.strays),
+                Changed::Manifest(h) => match now.manifests.get(h) {
+                    Some(v) => drop(cat.manifests.insert(*h, v.clone())),
+                    None => drop(cat.manifests.remove(h)),
+                },
+                Changed::Chunk(h) => match now.chunks.get(h) {
+                    Some(v) => drop(cat.chunks.insert(*h, *v)),
+                    None => drop(cat.chunks.remove(h)),
+                },
+                Changed::Bundle(h) => match now.bundles.get(h) {
+                    Some(v) => drop(cat.bundles.insert(*h, v.clone())),
+                    None => drop(cat.bundles.remove(h)),
+                },
+                Changed::Pin(h) => match now.pins.get(h) {
+                    Some(v) => cat.pins.insert(*h, *v),
+                    None => cat.pins.remove(h),
+                }
+                .map_or((), |_| ()),
+            }
+        }
+        for c in changed {
+            if let Changed::Version(v) = c {
+                self.insert_version(v);
+            }
+        }
+    }
+}
 
 impl Shared {
-    pub fn new(c: Catalog) -> Shared {
-        Shared(std::sync::Arc::new(c))
+    pub fn new(cat: Catalog) -> Shared {
+        Shared { now: Arc::new(Held { cat, parents: BTreeSet::new() }), spare: None }
     }
 
     /// Whether another holder (a read copy) shares this catalog now
     pub fn is_shared(&self) -> bool {
-        std::sync::Arc::strong_count(&self.0) > 1
+        Arc::strong_count(&self.now) > 1
+    }
+
+    /// Whether the one before is kept: the next change copies nothing whole
+    pub fn keeps_both(&self) -> bool {
+        self.spare.is_some()
+    }
+
+    // the one now, held by nobody else
+    fn own(&mut self) -> &mut Held {
+        if self.is_shared() {
+            let next = match self.spare.take() {
+                Some((mut before, changed)) if Arc::strong_count(&before) == 1 => {
+                    Arc::make_mut(&mut before).follow(&self.now.cat, changed);
+                    debug_assert!(self.now.parents.len() == before.parents.len() && self.now.cat.index.versions.len() == before.cat.index.versions.len());
+                    before
+                }
+                _ => Arc::new(Held::clone(&self.now)),
+            };
+            self.spare = Some((std::mem::replace(&mut self.now, next), Vec::new()));
+        }
+        Arc::make_mut(&mut self.now)
+    }
+
+    fn note(&mut self, c: Changed) {
+        if let Some((_, changed)) = &mut self.spare {
+            changed.push(c);
+            if changed.len() > MOST_CHANGED {
+                self.spare = None;
+            }
+        }
+    }
+
+    pub fn parents(&self) -> &BTreeSet<VersionId> {
+        &self.now.parents
+    }
+
+    pub fn rebuild_parents(&mut self) {
+        let held = self.own();
+        held.parents = held.cat.index.versions.iter().filter_map(|v| v.parent).collect();
+        self.spare = None;
+    }
+
+    pub fn next_id(&mut self) -> VersionId {
+        self.own().cat.next_id()
+    }
+
+    pub fn next_snapshot(&mut self) {
+        self.own().cat.snapshot += 1;
+    }
+
+    // the core's insert, done in place: the same canonical order without a copy
+    pub fn insert_version(&mut self, v: Version) -> bool {
+        let new = self.own().insert_version(v.clone());
+        self.note(Changed::Version(v));
+        new
+    }
+
+    pub fn put_manifest(&mut self, h: Hash, refs: Vec<ChunkRef>) {
+        self.own().cat.manifests.insert(h, refs);
+        self.note(Changed::Manifest(h));
+    }
+
+    /// What the chunk was before
+    pub fn put_chunk(&mut self, id: Hash, loc: ChunkLoc) -> Option<ChunkLoc> {
+        let was = self.own().cat.chunks.insert(id, loc);
+        self.note(Changed::Chunk(id));
+        was
+    }
+
+    pub fn bundle_mut(&mut self, id: &Hash) -> Option<&mut BundleRec> {
+        self.note_bundle(*id).get_mut(id)
+    }
+
+    pub fn put_bundle(&mut self, b: BundleRec) {
+        self.note_bundle(b.id).insert(b.id, b);
+    }
+
+    pub fn remove_bundle(&mut self, id: &Hash) {
+        self.note_bundle(*id).remove(id);
+    }
+
+    fn note_bundle(&mut self, id: Hash) -> &mut BTreeMap<Hash, BundleRec> {
+        self.own();
+        self.note(Changed::Bundle(id));
+        &mut self.own().cat.bundles
+    }
+
+    pub fn strays_mut(&mut self) -> &mut Vec<Stray> {
+        self.own();
+        self.note(Changed::Strays);
+        &mut self.own().cat.strays
+    }
+
+    /// Pinned until then; None: no longer
+    pub fn pin(&mut self, id: Hash, until: Option<u64>) {
+        let pins = &mut self.own().cat.pins;
+        match until {
+            Some(t) => pins.insert(id, t),
+            None => pins.remove(&id),
+        };
+        self.note(Changed::Pin(id));
+    }
+}
+
+/// For a read copy: what the client keeps for its own next change is not its
+impl Clone for Shared {
+    fn clone(&self) -> Shared {
+        Shared { now: self.now.clone(), spare: None }
     }
 }
 
@@ -145,13 +329,16 @@ impl From<Catalog> for Shared {
 impl std::ops::Deref for Shared {
     type Target = Catalog;
     fn deref(&self) -> &Catalog {
-        &self.0
+        &self.now.cat
     }
 }
 
 impl std::ops::DerefMut for Shared {
     fn deref_mut(&mut self) -> &mut Catalog {
-        std::sync::Arc::make_mut(&mut self.0)
+        // changed in a way not noted
+        self.own();
+        self.spare = None;
+        &mut Arc::make_mut(&mut self.now).cat
     }
 }
 
@@ -1013,5 +1200,93 @@ mod log_tests {
         // the log before this catalog holds nothing it lacks; one after a later catalog does
         assert!(!read_log_with(&ours, 4, None).unwrap().damaged);
         assert!(read_log_with(&ours, 2, None).unwrap().damaged);
+    }
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::*;
+
+    // Any order of changes, with read copies taken and dropped between them:
+    // the client's catalog is the one plain changes make, and a read copy
+    // stays as it was when it was taken
+    #[test]
+    fn the_one_before_brought_up_to_date_is_the_same_catalog() {
+        let same = |a: &Catalog, b: &Catalog| {
+            assert_eq!((a.seq, a.snapshot, &a.index, &a.manifests, &a.chunks, &a.bundles, &a.pins, &a.strays), (b.seq, b.snapshot, &b.index, &b.manifests, &b.chunks, &b.bundles, &b.pins, &b.strays));
+        };
+        let mut rng = 7u64;
+        let mut next = |n: u64| {
+            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (rng >> 33) % n
+        };
+        let (mut shared, mut plain) = (Shared::new(Catalog::default()), Catalog::default());
+        let mut copies: Vec<(Shared, Catalog)> = Vec::new();
+        for step in 0..4000 {
+            let id = [next(40) as u8; 32];
+            match next(12) {
+                0 | 1 => {
+                    let (a, b) = (shared.next_id(), plain.next_id());
+                    assert_eq!(a, b);
+                    let parent = plain.index.versions.get(next(50) as usize).map(|v| v.id);
+                    let v = Version { id: a, path: vec![b'a' + next(9) as u8], parent, content: id, size: 1, time: step, deleted: next(5) == 0 };
+                    assert!(shared.insert_version(v.clone()) && !shared.insert_version(v.clone()));
+                    plain.apply(Entry::Version(v));
+                }
+                2 => {
+                    let refs = vec![ChunkRef { id, len: step }];
+                    shared.put_manifest(id, refs.clone());
+                    plain.manifests.insert(id, refs);
+                }
+                3 => {
+                    let loc = ChunkLoc { bundle: id, offset: step, sealed: 1, plain: 1, key: None };
+                    assert_eq!(shared.put_chunk(id, loc), plain.chunks.insert(id, loc));
+                }
+                4 => {
+                    let b = BundleRec { id, len: step, state: BundleState::Open, chunks: vec![], stripe: None, old: None, gen: 0 };
+                    shared.put_bundle(b.clone());
+                    plain.bundles.insert(id, b);
+                }
+                5 => {
+                    let (a, b) = (shared.bundle_mut(&id), plain.bundles.get_mut(&id));
+                    assert_eq!(a.is_some(), b.is_some());
+                    for b in [a, b].into_iter().flatten() {
+                        b.len += 1;
+                    }
+                }
+                6 => {
+                    shared.remove_bundle(&id);
+                    plain.bundles.remove(&id);
+                }
+                7 => {
+                    let until = (next(2) == 0).then_some(step);
+                    shared.pin(id, until);
+                    match until {
+                        Some(t) => plain.pins.insert(id, t),
+                        None => plain.pins.remove(&id),
+                    };
+                }
+                8 => {
+                    let stray = Stray { bundle: id, k: 1, m: 1, piece: 0, place: step };
+                    shared.strays_mut().push(stray);
+                    plain.strays.push(stray);
+                    shared.next_snapshot();
+                    plain.snapshot += 1;
+                }
+                // as a sync changes it, not noted
+                9 if next(8) == 0 => {
+                    shared.manifests.remove(&id);
+                    plain.manifests.remove(&id);
+                }
+                10 | 11 => copies.push((shared.clone(), plain.clone())),
+                _ => {}
+            }
+            while copies.len() > next(4) as usize {
+                let (copy, was) = copies.remove(0);
+                same(&copy, &was);
+            }
+            same(&shared, &plain);
+            assert_eq!(*shared.parents(), plain.index.versions.iter().filter_map(|v| v.parent).collect());
+        }
     }
 }
