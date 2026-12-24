@@ -166,10 +166,20 @@ impl Default for PeerCache {
 }
 type PeerSlot = Arc<std::sync::Mutex<Option<(std::time::Instant, PeerObservation)>>>;
 impl PeerCache {
-    /// The silences as `save` left them in `dir`; from now on when there are none
+    /// The silences as `save` left them in `dir`; from now on when there are
+    /// none. The same when they cannot be read, which is said: a rebuild only
+    /// comes later for it, never too early, and the next round keeps them anew
     pub fn kept_in(dir: &std::path::Path) -> PeerCache {
-        let read = std::fs::read(dir.join(SILENCES)).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok());
-        let Some(kept) = read else { return PeerCache::default() };
+        let read = commonty_storage::kept::read(&dir.join(SILENCES))
+            .and_then(|b| b.map(|b| serde_json::from_slice::<Kept>(&b).map_err(std::io::Error::from)).transpose());
+        let kept = match read {
+            Ok(Some(kept)) => kept,
+            Ok(None) => return PeerCache::default(),
+            Err(e) => {
+                eprintln!("repair: how long the other boxes were silent could not be read, counted from now: {e}");
+                return PeerCache::default();
+            }
+        };
         let t = now();
         PeerCache { silences: Mutex::new(Silences::kept(&kept, t)), off: t.saturating_sub(kept.at), ..PeerCache::default() }
     }
