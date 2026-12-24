@@ -525,7 +525,8 @@ impl Prepared {
         put_keep(&self.stores, self.device.as_ref(), &self.signers, &self.st, &self.st.holders, 1, vec![0; self.st.n() as usize]);
         if let Some((dir, bytes)) = &self.keep {
             let name = format!("cache/{}", hex(&self.rec.id));
-            atomic_write(dir, &name, bytes, None)?;
+            // a file of this upload alone, whichever client finishes it
+            crate::boxes::atomic_write(dir, &name, bytes, None)?;
             let _ = self.kept.set(Kept(Some(dir.join(name))));
         }
         Ok(())
