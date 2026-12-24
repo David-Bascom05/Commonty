@@ -4382,6 +4382,220 @@ fn a_name_used_twice_in_another_ratio_loses_no_file() {
     }
 }
 
+// A box keeps the stripe record it has from one that names other content, sent
+// by the owner's device or by another box; the same content's record with other
+// holders is taken from both
+#[test]
+fn a_box_keeps_its_record_from_one_that_names_other_content() {
+    let _scenario = scenario_resources();
+    let w = World::new(3);
+    let mut c = w.device("laptop");
+    c.put("a", &data(500_000, 3)).unwrap();
+    c.flush().unwrap();
+    let st = c.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+    let name = commonty_storage::stripe::stripe_name(&st.bundle, st.k, st.m);
+    let held = w.boxes[1].store.get(&name).unwrap();
+    let mut other = st.clone();
+    other.rev += 5;
+    other.fingerprints[0][0] ^= 1;
+    other.sign(c.device_key().as_ref());
+    let mut moved = st.clone();
+    moved.rev += 1;
+    moved.holders.pop();
+    moved.sign(c.device_key().as_ref());
+    let device = w.space(1, c.device_key());
+    let sibling = w.space(1, Arc::new(w.boxes[0].key.clone()));
+    for from in [&device, &sibling] {
+        let why = from.put(&name, &other.encode()).unwrap_err().to_string();
+        assert!(why.contains(commonty_storage::stripe::OTHER_PIECE), "{why}");
+        assert_eq!(w.boxes[1].store.get(&name).unwrap(), held);
+    }
+    for from in [&device, &sibling] {
+        moved.rev += 1;
+        from.put(&name, &moved.encode()).unwrap();
+        assert_eq!(w.boxes[1].store.get(&name).unwrap(), moved.encode());
+    }
+}
+
+// box 1 holds `held`; what it says to `new` under the same name, from the
+// device and from another box, and which of the two it has then
+fn record_over_another(w: &World, device: Arc<dyn KeySigner>, held: &Stripe, new: &Stripe) -> [Result<(), String>; 2] {
+    let name = commonty_storage::stripe::stripe_name(&held.bundle, held.k, held.m);
+    let sibling: Arc<dyn KeySigner> = Arc::new(w.boxes[0].key.clone());
+    [device, sibling].map(|signer| {
+        w.boxes[1].store.put(&name, &held.encode()).unwrap();
+        let said = w.space(1, signer).put(&name, &new.encode()).map_err(|e| e.to_string());
+        let now = w.boxes[1].store.get(&name).unwrap();
+        assert!(now == if said.is_ok() { new.encode() } else { held.encode() }, "{said:?}");
+        said
+    })
+}
+
+// A record a removed device signed counts for nobody: one of other content
+// that counts takes its name, whatever number the old one has. Never the other
+// way round
+#[test]
+fn a_removed_devices_record_gives_way_to_one_that_counts() {
+    let _scenario = scenario_resources();
+    use commonty_storage::client::{finish_join_with, request_join, Access};
+    let w = World::new(3);
+    let mut laptop = w.device("laptop");
+    laptop.put("doc", &data(200_000, 9)).unwrap();
+    laptop.sync().unwrap();
+    let mut laptop = Client::open(&w.dir.path().join("laptop")).unwrap();
+    w.attach(&mut laptop);
+    laptop.sync().unwrap();
+    let rec = commonty_storage::catalog::BoxRec {
+        place: place_id(&w.boxes[0].key.verifying_key().to_bytes()),
+        path: "net:box0".into(),
+        region: w.boxes[0].region.clone(),
+        home: w.boxes[0].home.clone(),
+        name: "box0".into(),
+    };
+    let phone_dir = w.dir.path().join("phone");
+    let stranger: Arc<dyn PieceStore> = Arc::new(w.remote(0, &key(63)));
+    let code = request_join(&phone_dir, "phone", stranger.clone(), &rec).unwrap();
+    laptop.approve(&code).unwrap();
+    let reopen = |a: Access| Some(Arc::new(w.space(0, a.signer)) as Arc<dyn PieceStore>);
+    let (phone, _) = finish_join_with(&phone_dir, stranger, &reopen).unwrap();
+    let good = laptop.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+    let mut theirs = good.clone();
+    theirs.fingerprints[0][0] ^= 1;
+    theirs.rev += 50;
+    theirs.sign(phone.device_key().as_ref());
+
+    let refused = |said: [Result<(), String>; 2]| said.iter().all(|s| s.as_ref().is_err_and(|e| e.contains(commonty_storage::stripe::OTHER_PIECE)));
+    let said = record_over_another(&w, laptop.device_key(), &theirs, &good);
+    assert!(refused(said.clone()), "while the phone is a device: {said:?}");
+    laptop.revoke("phone").unwrap();
+    let said = record_over_another(&w, laptop.device_key(), &theirs, &good);
+    assert_eq!(said, [Ok(()), Ok(())]);
+    let [by_device, by_box] = record_over_another(&w, laptop.device_key(), &good, &theirs);
+    assert!(by_device.is_err() && by_box.is_err());
+}
+
+// A signer this box's account does not name may be a device it has not heard
+// of yet: its record stays
+#[test]
+fn a_record_of_a_device_the_box_has_not_heard_of_stays() {
+    let _scenario = scenario_resources();
+    let w = World::new(3);
+    let mut c = w.device("laptop");
+    c.put("a", &data(500_000, 3)).unwrap();
+    c.flush().unwrap();
+    let mine = c.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+    let mut newer = mine.clone();
+    newer.fingerprints[0][0] ^= 1;
+    newer.sign(&key(55));
+    let said = record_over_another(&w, c.device_key(), &newer, &mine);
+    assert!(said.iter().all(|s| s.as_ref().is_err_and(|e| e.contains(commonty_storage::stripe::OTHER_PIECE))), "{said:?}");
+}
+
+// Two puts under one name on box 0 with its disk busy: each has looked at what
+// is held, where it can, before either writes
+fn put_while_the_disk_waits(w: &World, name: &str, puts: [(&dyn KeySigner, Vec<u8>); 2]) -> [Status; 2] {
+    let b = &w.boxes[0];
+    let marker = std::fs::File::options().read(true).write(true).open(b.disk.root().join("commonty-box")).unwrap();
+    let busy = commonty_storage::boxes::exclusive_file_lock(marker).unwrap();
+    let name = o(name);
+    std::thread::scope(|scope| {
+        let said = puts.map(|(signer, body)| {
+            let server = &b.server;
+            let req = Request::new(Op::Put, &name, 0, 0, server.key(), body);
+            let put = scope.spawn(move || ask_raw(server, signer, req, now() + 1).0.status);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            put
+        });
+        drop(busy);
+        said.map(|p| p.join().unwrap())
+    })
+}
+
+// The owner's device and another box send records of two contents under one
+// name at once: one is taken, the other refused, whichever comes first
+#[test]
+fn of_two_records_put_under_one_name_at_once_one_is_kept() {
+    let _scenario = scenario_resources();
+    let w = World::new(3);
+    let mut c = w.device("laptop");
+    c.put("a", &data(500_000, 3)).unwrap();
+    c.flush().unwrap();
+    let st = c.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+    let name = commonty_storage::stripe::stripe_name(&st.bundle, st.k, st.m);
+    let mut other = st.clone();
+    other.fingerprints[0][0] ^= 1;
+    other.sign(c.device_key().as_ref());
+    let (device, sibling) = (c.device_key(), &w.boxes[1].key);
+    for device_first in [true, false] {
+        w.boxes[0].store.delete(&name).unwrap();
+        let bodies = [st.encode(), other.encode()];
+        let mut signers: [&dyn KeySigner; 2] = [device.as_ref(), sibling];
+        if !device_first {
+            signers.reverse();
+        }
+        let said = put_while_the_disk_waits(&w, &name, [(signers[0], bodies[0].clone()), (signers[1], bodies[1].clone())]);
+        let taken: Vec<usize> = (0..2).filter(|i| said[*i] == Status::Ok).collect();
+        assert_eq!(taken.len(), 1, "device first {device_first}: {said:?}");
+        assert_eq!(said[1 - taken[0]], Status::Refused);
+        assert!(w.boxes[0].store.get(&name).unwrap() == bodies[taken[0]], "what was taken is what is held");
+    }
+}
+
+// The same with a keep record and a receipt: the newer one stays
+#[test]
+fn of_two_versions_put_at_once_the_newer_stays() {
+    let _scenario = scenario_resources();
+    let w = World::new(3);
+    let owner = owner_signer(&w.keys);
+    let name = keep_name(&[3; 32], 2, 1);
+    let keep = |rev: u64| {
+        let mut kp = Keep { bundle: [3; 32], k: 2, m: 1, rev, seen: vec![], kept: vec![], signer: [0; 32], signature: [0; 64] };
+        kp.sign(w.keys.signer());
+        kp.encode()
+    };
+    let said = put_while_the_disk_waits(&w, &name, [(&owner, keep(2)), (&owner, keep(1))]);
+    assert_eq!(Keep::decode(&w.boxes[0].store.get(&name).unwrap()).unwrap().rev, 2, "{said:?}");
+
+    let mut c = w.device("laptop");
+    c.put("a", &data(500_000, 3)).unwrap();
+    c.flush().unwrap();
+    let st = c.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+    let lease = Lease::of(w.keys.owner(), &st, 0).unwrap();
+    let name = receipt_name(&st.bundle, st.k, st.m, 0);
+    let receipt = |gen: u64| {
+        let a = LocalArbiter::from_seed([42; 32]);
+        let mut last = None;
+        for g in 0..gen {
+            assert!(a.claim(&lease, 1, 77, g, now()));
+            last = a.commit(&lease, 1, now());
+        }
+        last.unwrap().encode()
+    };
+    let sibling = &w.boxes[1].key;
+    let said = put_while_the_disk_waits(&w, &name, [(sibling, receipt(3)), (sibling, receipt(2))]);
+    assert!(w.boxes[0].store.get(&name).unwrap() == receipt(3), "{said:?}");
+}
+
+// Another box brings the piece the record names while the owner's device puts
+// other bytes under its name: the record's piece stays
+#[test]
+fn of_two_pieces_put_at_once_the_records_own_stays() {
+    let _scenario = scenario_resources();
+    let w = World::new(3);
+    let mut c = w.device("laptop");
+    c.put("a", &data(500_000, 3)).unwrap();
+    c.flush().unwrap();
+    let b = &w.boxes[0];
+    let name = b.store.list("pieces/").unwrap()[0].clone();
+    let piece = b.store.get(&name).unwrap();
+    let (bundle, k, m, index) = commonty_storage_net::server::parse_piece_name(&name).unwrap();
+    let other = commonty_storage::piece::make(&bundle, index, k, m, &data(3_000, 9)).0;
+    b.store.delete(&name).unwrap();
+    let device = c.device_key();
+    let said = put_while_the_disk_waits(&w, &name, [(&w.boxes[1].key, piece.clone()), (device.as_ref(), other)]);
+    assert!(b.store.get(&name).unwrap() == piece, "{said:?}");
+}
+
 // Both at once (#573 and #645): a bundle whose name the boxes hold with other
 // content, and a chunk of it that does not open here. It is set apart once,
 // never moved or tried again flush after flush; the file it alone held is

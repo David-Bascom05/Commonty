@@ -189,6 +189,10 @@ independent expiry evidence.
   replaced). The device then puts what it holds under a new bundle name, keeps
   its copy until that is on the boxes, and deletes nothing. It does the same
   when another device's record of an unsent bundle does not hold all of its own.
+- The same for a stripe record: one of other content is refused, unless it
+  counts and the box's account chain names the held one's signer as removed. A
+  signer the chain never named may be a device the box has not heard of yet, so
+  its record stays until a device of the owner deletes it.
 - One program at a time works on a device's folder: whoever opens it to write
   holds the system's file lock in it, which goes with the process, and a
   command that finds it held says which program has it (`folder.rs`).
