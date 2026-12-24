@@ -10,6 +10,7 @@
 import { el, icon } from "../../kit/dom.js";
 import { invoke, fail, toast, go, take } from "../../app.js";
 import { lockCard } from "../signin/signin.js";
+import { passwordsSettings } from "./settings.js";
 
 const ask = (action) => invoke("passwords", { action });
 
@@ -121,7 +122,7 @@ const tabs = (page) => el("div", { className: "pw-tabs", role: "tablist" }, ...[
 
 function navPane(page) {
   if (tab === "sends") return sendsNav(page);
-  if (tab === "emergency") return [tabs(page), el("div", { className: "pw-list" }), el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("settings", { tab: "passwords" }) })];
+  if (tab === "emergency") return [tabs(page), el("div", { className: "pw-list" }), el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") })];
   const items = everyItem().filter((r) => !r.deletedDate);
   const counts = Object.fromEntries(KINDS.map((k) => [k.key, items.filter(k.test).length]));
   const picker = el("div", { className: "pw-kinds", role: "tablist" }, ...KINDS.filter((k) => k.key === "all" || counts[k.key]).map((k) =>
@@ -139,7 +140,7 @@ function navPane(page) {
     if (!r.editable) row.append(el("c-badge", { text: "Conflict", tone: "amber" }));
     list.append(row);
   }
-  const settings = el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("settings", { tab: "passwords" }) });
+  const settings = el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") });
   return [tabs(page), el("div", { className: "pw-head" }, picker, add), list, settings];
 }
 
@@ -309,7 +310,7 @@ function sendsNav(page) {
       tile(x),
       el("span", { className: "pw-rt" }, el("span", { className: "pw-rn", text: x.name }), el("span", { className: "pw-ru", text: x.type === 1 ? "File" : "Text" }))));
   }
-  return [tabs(page), el("div", { className: "pw-head" }, sends?.available ? add : null), list, el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("settings", { tab: "passwords" }) })];
+  return [tabs(page), el("div", { className: "pw-head" }, sends?.available ? add : null), list, el("button", { type: "button", className: "pw-settings link", text: "Passwords settings", onclick: () => go("passwordsSettings") })];
 }
 
 function sendsView(page) {
@@ -395,15 +396,17 @@ function emergencyView(page) {
   return el("div", { className: "pw-item" }, ...parts);
 }
 
-// Passwords closed: Commonty's lock card over the page; Cancel goes Home
-function unlockOver(page) {
+// Passwords closed: Commonty's lock card over the page; Cancel goes Home. Where it was never opened
+// on this device the same card sets it up, in one step: the PIN, then the list
+function unlockOver(page, first = false) {
   document.querySelector(".locked.over")?.remove();
-  const veil = el("div", { className: "locked over", role: "dialog", ariaLabel: "Unlock Passwords" }, lockCard({
+  const veil = el("div", { className: "locked over", role: "dialog", ariaLabel: first ? "Set up Passwords" : "Unlock Passwords" }, lockCard({
     id: "passwords-open-pin",
-    state: "Passwords",
+    state: first ? "Set up Passwords" : "Passwords",
+    action: first ? "Set up" : "Unlock",
     below: [el("button", { type: "button", className: "link", text: "Cancel", onclick: () => { veil.remove(); go("home"); } })],
     unlock: async (pin) => {
-      await ask({ do: "unlock", pin });
+      await ask({ do: first ? "start" : "unlock", pin });
       veil.remove();
       await load(page);
     },
@@ -418,10 +421,9 @@ export const passwords = {
     const page = el("div", { className: "pw" });
     redraw(page);
     ask({ do: "status" }).then((s) => {
-      // turned on is enough: the Bitwarden apps are set up apart, by those who want them
-      if (!s.on) { go("settings", { tab: "passwords" }); return; }
+      // the Bitwarden apps are set up apart, in Passwords' settings, by those who want them
       if (s.open) load(page).catch(fail);
-      else unlockOver(page);
+      else unlockOver(page, !s.on);
     }).catch(fail);
     return page;
   },
@@ -435,5 +437,5 @@ export const passwords = {
   leave() { document.querySelector(".locked.over")?.remove(); data = null; editing = null; shown = new Set(); tab = "items"; sends = null; sendEditing = null; emergency = null; },
 };
 
-export const screens = { passwords };
+export const screens = { passwords, passwordsSettings };
 window.addEventListener("commonty-passwords-closed", () => { data = null; if (document.querySelector(".pw")) go("home"); });

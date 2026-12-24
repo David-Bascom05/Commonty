@@ -1788,18 +1788,20 @@ fn desktop() -> Vec<Step> {
         // what the app could not take from another device is said under the tree
         s("PagesProblems", "__w.world({ pagesProblems: true }).then(() => import('./app.js')).then((m) => m.go('pages', {}))", "=document.querySelector('.psaid summary')?.textContent === '1 change from another device could not be taken'"),
         s("PagesOff", "__w.world({ pages: false, pagesProblems: false }).then(() => import('./app.js')).then((m) => m.refresh().then(() => m.go('home')))", "=document.querySelectorAll('.apps .app').length > 0 && !document.querySelector('.apps .app[data-key=pages]')"),
-        // Passwords (docs/design/passwords.md): off, the tile is not on Home; turned on in Settings it
-        // is there at once (no lock and unlock between); opening it needs no Bitwarden app set up:
-        // the device's own check, then the item, and its one-time code read on the page
-        s("PasswordsOff", "import('./app.js').then((m) => m.go('home'))", "=document.querySelectorAll('.apps .app').length > 0 && !document.querySelector('.apps .app[data-key=passwords]')"),
-        s("PasswordsSettings", "import('./app.js').then((m) => m.go('settings', { tab: 'passwords' }))", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'false' && [...document.querySelectorAll('.passwords-tab c-row .title')].length === 1"),
-        s("PasswordsTurnOn", "__w.click('.passwords-tab c-toggle button')", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'true' && [...document.querySelectorAll('.passwords-tab c-row .title')].some((t) => t.textContent === 'Stay open after unlock') && [...document.querySelectorAll('.passwords-tab c-row .title')].some((t) => t.textContent === 'Bitwarden apps')"),
-        s("PasswordsTile", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
-        s("PasswordsOpen", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over form c-button')"),
-        s("PasswordsCode", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('.pw-rn')?.textContent === 'Bank'"),
-        s("PasswordsSettingsAgain", "import('./app.js').then((m) => m.go('settings', { tab: 'passwords' }))", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'true'"),
-        s("PasswordsTurnOff", "__w.click('.passwords-tab c-toggle button')", "=document.querySelector('.passwords-tab c-toggle button')?.ariaChecked === 'false' && [...document.querySelectorAll('.passwords-tab c-row .title')].length === 1"),
-        s("PasswordsTileGone", "import('./app.js').then((m) => m.go('home'))", "=document.querySelectorAll('.apps .app').length > 0 && !document.querySelector('.apps .app[data-key=passwords]')"),
+        // Passwords (docs/design/passwords.md): on Home from the start, before it is turned on; its first
+        // use sets it up in the app (the PIN, then the list, with a one-time code read off the page); its
+        // settings are its own page (no tab in Settings, the old link opens it); turning it off here
+        // leaves the tile and the next use is a first one again
+        s("PasswordsOff", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
+        s("PasswordsFirstUse", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords') && !!document.querySelector('.locked.over form c-button')"),
+        s("PasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('.pw-rn')?.textContent === 'Bank' && !document.querySelector('.locked.over')"),
+        s("PasswordsSettings", "__w.click('.pw-settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
+        s("PasswordsOldLink", "import('./app.js').then((m) => m.go('settings', { tab: 'passwords' }))", "=!!document.querySelector('.pw-set-head h1')"),
+        s("PasswordsNoTab", "import('./app.js').then((m) => m.go('settings', { tab: 'device' }))", "=!!document.querySelector('c-sidenav') && !document.querySelector('c-sidenav').tabs.some((t) => t.label === 'Passwords')"),
+        s("PasswordsTurnOff", "import('./app.js').then((m) => m.go('passwordsSettings')).then(() => new Promise((r) => setTimeout(r, 400))).then(() => __w.click('.pw-set c-row .act', 'Turn off'))", ".pw-set c-row .act.danger"),
+        s("PasswordsOffAgain", "__w.click('.pw-set c-row .act.danger')", "=!!document.querySelector('.home-page .apps .app[data-key=passwords]')"),
+        s("PasswordsFirstAgain", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords')"),
+        s("PasswordsCancelled", "__w.click('.locked.over .link')", "=!document.querySelector('.locked.over') && !!document.querySelector('.home-page .apps')"),
         s("Locked", "__w.menu('Lock')", ".locked c-pin#pin"),
         // unlocked on a slow network: Home within 300 ms of pressing Unlock,
         // nothing on the network waited for (device.rs, an_unlock_waits_on_no_box)

@@ -606,7 +606,7 @@ sharing link, as Photos' "anyone with the link" links are (photos.md):
 - Cached in the app's data folder on this device for 30 days, never in
   storage. A failure is cached a day. Turning the setting off removes what
   was kept.
-- Settings, Passwords has "Show website icons", on by default; off, the
+- Passwords' settings has "Website icons", on by default; off, the
   server answers 404 and fetches nothing.
 
 ### Import
@@ -653,9 +653,20 @@ An app in the Commonty app (app.md, Apps), with the same switcher of spaces:
 - Sends: make, list, copy, delete.
 - Emergency access: grants made, requests to refuse, vaults given to me.
 - Import and export (Bitwarden JSON, plain or password-protected).
-- Settings, Passwords: stay-open time, website icons, and "Bitwarden apps":
-  the address to paste, whether the device's certificate is trusted by
-  each browser and app found, and a button to trust it.
+- Passwords' own settings page, opened from its screen (David, on 0.14:
+  "passwords is not its own thing in settings"): stay-open time, website
+  icons, the fingerprint, "Bitwarden apps" (the address to paste, whether the
+  device's certificate is trusted by each browser and app found, and a button
+  to trust it), import and export, Close now, and Turn off on this device.
+  Settings has no Passwords tab; an old link to it opens this page.
+- Passwords is on Home on every device from the start (Settings, Apps can
+  hide it, as for any app). Opening it where it was never opened sets it up
+  there, in the app: one short step, the device PIN as for any unlock, then
+  the list. The `start` action turns it on only when the PIN passes, so a
+  wrong PIN leaves it off and nothing running; until then no server runs and
+  nothing is read. Turning it off on this device keeps the tile and the
+  passwords; the next opening is a first one again. The confirm windows for
+  a Bitwarden app's sign-in and code still appear wherever the person is.
 
 ## Local HTTPS and the per-device secret
 
@@ -664,7 +675,7 @@ development builds (the extension and desktop app check `https://` in
 their server dialog; the Android app forbids cleartext). So the server
 serves HTTPS, and the device has to trust its certificate.
 
-Setup, once per device, from Settings, Passwords:
+Setup, once per device, from Passwords' settings ("Bitwarden apps", Set up):
 
 1. The app makes a certificate authority on the device, name-constrained to
    the IP addresses `127.0.0.1` and `::1`, signs one certificate for those
@@ -731,7 +742,7 @@ Every system
   certificate is made to suit (a shorter life renewed by a new authority
   and one more trust step, or no constraints).
 - Firefox on Linux, if a profile is locked (Firefox running), is not
-  written: Settings, Passwords shows "Firefox is open: close it, then
+  written: Passwords' settings (Bitwarden apps) shows "Firefox is open: close it, then
   trust again" for that profile, and its Trust button writes it once
   Firefox is closed.
 - Built in step 1 (Linux): the authority (name-constrained to 127.0.0.1
@@ -853,7 +864,7 @@ Each with the test that holds it. Tests live in `core/passwords` (unit),
   redirect address. Test: `sso_code_rules`: reuse, a late code, a wrong
   verifier and a changed redirect are refused.
 - An unexpected Bitwarden app signing in. Each sign-in shows the app's name
-  and needs the PIN step; Settings, Passwords lists signed-in apps with
+  and needs the PIN step; Passwords' settings lists signed-in apps with
   Sign out. Test: `new_client_needs_pin`.
 - A member with Write changing shared items badly (a login's address,
   to send autofill elsewhere). As in Bitwarden; storage history keeps the
@@ -899,9 +910,9 @@ Steps 8 and 9 (Windows, macOS, Android) follow their platform pieces.
 
 1. Loopback HTTPS: the server skeleton in `core/passwords`, the device's
    authority and certificate, the secret path, the owner check, NSS trust
-   install on Linux, Settings, Passwords' setup page; app.md's exception.
-   Behind a setting off by default (Settings, Passwords, "Passwords on
-   this device"). The owner check is Linux's here; Windows' and macOS'
+   install on Linux, Passwords' settings page; app.md's exception.
+   Behind a setting off until Passwords is first opened on the device
+   (`start`, the PIN step). The owner check is Linux's here; Windows' and macOS'
    come with step 8.
 2. Bitwarden formats: EncString, key derivation, RSA-OAEP, attachment
    encryption, password-protected export, with test vectors taken from
