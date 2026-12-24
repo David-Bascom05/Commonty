@@ -1,5 +1,8 @@
 [
   { "title": "Start here", "pages": ["start-here/install", "start-here/join"] },
+  { "title": "Apps", "groups": [
+    { "title": "Files", "pages": ["apps/files/index", "apps/files/find-and-open", "apps/files/command-line", "apps/files/buckets"] }
+  ] },
   { "title": "Developers", "groups": [
     { "title": "CI", "pages": ["developers/ci/failures"] }
   ] }
