@@ -27,6 +27,8 @@ LAYERS = {
     "core/accounts/core": RULES,
     "core/accounts/guests": RULES,
     "core/control/core": RULES,
+    # what CI may do, the controller's rule for its sign-in tokens too
+    "core/ci/core": RULES,
     "core/compute/core": RULES,
     "core/updates/core": RULES,
     # whether this machine is on its battery: one rule, read from /sys
@@ -55,15 +57,18 @@ LAYERS = {
     "app/updater": DEVICE,
     "app/org": DEVICE,
     "app/tauri": SHELL,
+    # the box's program for computers, with the games on them
+    "core/compute/program": SHELL,
     # every app's Monty tools, put together for the window
     "core/monty/all": SHELL,
     "core/accounts/mailtest": TESTS,
+    "core/accounts/testing": TESTS,
     "core/ci/testing": TESTS,
     "core/git/testing": TESTS,
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,
     "tests/monty": TESTS,
-    "core/ci": "ci",
+    "core/ci": "git",  # Git and its CI are one app
     "core/drive": "files",
     "core/games": "games",
     "core/git": "git",
@@ -118,6 +123,9 @@ def now():
 
 
 WINDOW = "app/tauri"
+# crates of core that run in the window's process with a person's pictures and
+# films, moved there from Photos and Movies: looked at as those are
+WATCHED = ("core/storage/ffmpeg", "core/storage/media")
 # every way a thread, or a task that outlives its caller, is started
 # (thread::scope ends with its caller)
 STARTS = re.compile(r"thread::spawn\b|thread::Builder\b|\bspawn_blocking\b|async_runtime::spawn\b|tokio::spawn\b|task::spawn\b"
@@ -151,14 +159,14 @@ def statics(text):
 
 
 def in_window(ships, layer_of=layer):
-    """The apps' crates that run in the app's process, and the window's"""
+    """The apps' crates that run in the app's process, the window's, and WATCHED"""
     seen, todo = set(), [WINDOW]
     while todo:
         d = todo.pop()
         if d not in seen:
             seen.add(d)
             todo += ships.get(d, [])
-    return sorted(d for d in seen if ORDER.get(layer_of(d), APP) >= APP)
+    return sorted(d for d in seen if ORDER.get(layer_of(d), APP) >= APP or d in WATCHED)
 
 
 def sources(see, root=units.ROOT, dirs=None):

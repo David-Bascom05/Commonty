@@ -12,11 +12,13 @@ commonty-accounts = { path = "../client" }
 commonty-accounts-core = { path = "../core" }
 commonty-accounts-worker = { path = "../worker" }
 commonty-mail = { path = "../../mail/seal" }
+commonty-mail-core = { path = "../../mail/core" }
 commonty-mail-box = { path = "../../mail/box" }
 commonty-storage = { path = "../../storage/store" }
 ed25519-dalek = "2"
 hex = "0.4"
 serde_json = "1"
+proptest = "1"
 tempfile = "3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ed25519", "p256"] }

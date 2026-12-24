@@ -26,6 +26,7 @@ pub mod locate;
 pub mod merged;
 pub mod mine;
 pub mod piece;
+pub mod pieces;
 pub mod pipeline;
 pub mod protection;
 pub mod public;

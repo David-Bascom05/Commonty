@@ -1,12 +1,12 @@
 //! End-to-end job delivery. The relay sees ciphertext and per-job subjects;
 //! transport identity is pinned to the current assigned box, epoch and release.
 use crate::{start::Evidence, Signed, MAX_MANIFEST};
+pub use commonty_control_jobs::{verify_signature, TransportInfo, CHUNK};
 use commonty_control_worker::protocol::{reference, JobAssignment};
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
-pub const CHUNK: usize = 256 * 1024;
 pub const MAX_DELIVERY: usize = 4 * MAX_MANIFEST;
 const DELIVERY: &[u8] = b"commonty-ci/delivery/v1\0";
 
@@ -70,58 +70,6 @@ pub struct Delivery {
     pub stage: Stage,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TransportInfo {
-    pub fleet: String,
-    pub box_key: String,
-    pub box_epoch: u64,
-    pub release: String,
-    pub encryption_key: String,
-    pub protocol: u32,
-    pub signature: String,
-}
-impl TransportInfo {
-    pub fn bytes(&self) -> Result<Vec<u8>, String> {
-        let mut unsigned = self.clone();
-        unsigned.signature.clear();
-        let mut bytes = b"commonty-ci/transport/v1\0".to_vec();
-        bytes.extend(serde_json::to_vec(&unsigned).map_err(|e| e.to_string())?);
-        Ok(bytes)
-    }
-    pub fn verify(
-        &self,
-        fleet: &str,
-        target: &str,
-        assignment: &JobAssignment,
-    ) -> Result<[u8; 32], String> {
-        if self.fleet != fleet
-            || self.box_key != target
-            || self.box_epoch != assignment.box_epoch
-            || self.release != assignment.release
-            || self.protocol != 1
-            || !reference(&self.encryption_key)
-        {
-            return Err("CI transport is not the assigned box incarnation".into());
-        }
-        verify_signature(&self.bytes()?, &self.signature, target)?;
-        key(&self.encryption_key)
-    }
-}
-fn key(s: &str) -> Result<[u8; 32], String> {
-    hex::decode(s)
-        .map_err(|e| e.to_string())?
-        .try_into()
-        .map_err(|_| "key length".into())
-}
-pub fn verify_signature(bytes: &[u8], signature: &str, subject: &str) -> Result<(), String> {
-    let sig = Signature::from_slice(&hex::decode(signature).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
-    VerifyingKey::from_bytes(&key(subject)?)
-        .map_err(|e| e.to_string())?
-        .verify_strict(bytes, &sig)
-        .map_err(|_| "invalid CI transport signature".into())
-}
 pub fn seal(
     delivery: &Delivery,
     subject: &dyn crate::subject::Subject,
@@ -156,7 +104,7 @@ pub fn open(ciphertext: &[u8], key: &crypto_box::SecretKey) -> Result<Delivery, 
     let signed =
         Zeroizing::new(serde_json::from_slice::<Signed>(&plain).map_err(|e| e.to_string())?);
     let untrusted: Delivery = serde_json::from_slice(&signed.payload).map_err(|e| e.to_string())?;
-    let subject = VerifyingKey::from_bytes(&self::key(&untrusted.assignment.subject)?)
+    let subject = VerifyingKey::from_bytes(&crate::start::key(&untrusted.assignment.subject)?)
         .map_err(|e| e.to_string())?;
     let mut delivery: Delivery = crate::verify(DELIVERY, &signed, &subject)?;
     // the signed input, from the manifest it was committed in (its digest is

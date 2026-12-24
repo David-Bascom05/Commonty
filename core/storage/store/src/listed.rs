@@ -1,5 +1,6 @@
 //! `list_under` and `resolve` against `list`, and what they look at
 use super::*;
+use crate::pieces::LOOKED_AT;
 
 fn dice(mut x: u64) -> impl FnMut(u64) -> u64 {
     move |n| {
@@ -42,13 +43,8 @@ fn a_folder_and_a_name_are_read_as_the_whole_list_has_them() {
             c.cat.apply(Entry::Version(Version { id, path, parent, content, size: 1, time: next(6), deleted: next(8) == 0 }));
             made.push(id);
         }
-        for id in &made {
-            if next(12) == 0 {
-                c.cat.index.forgotten.push(*id);
-            }
-        }
-        c.cat.index.forgotten.sort_by_key(|i| (i.device, i.seq));
-        c.rebuild_parents();
+        let gone: Vec<VersionId> = made.iter().copied().filter(|_| next(12) == 0).collect();
+        c.cat.index.forget(&gone);
         c.find_coming();
         let all = c.list();
         let shown = |l: &Listed| (l.name.clone(), l.path.clone(), l.version, l.conflict);

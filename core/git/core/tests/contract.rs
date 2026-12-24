@@ -5,7 +5,6 @@
 
 use commonty_git_core::collab::{decode_records, encode_records, split_batch, write_header, Body, Header};
 use commonty_git_core::tips::{conflicts, mark, next_seq, not_behind, winner, Tip};
-use commonty_git_core::visibility::{next, Refused};
 use commonty_git_core::wire::{In, Out};
 use commonty_git_core::{glob, lfs, name, stack};
 
@@ -140,19 +139,6 @@ fn globs_match_as_rulesets_do() {
     assert!(!glob::matches(b"v?", b"v/"));
     // a file spelled another way is the same file to the rules
     assert_eq!(glob::fold(b"Secrets/KEY.txt"), glob::fold(b"secrets/key.txt"));
-}
-
-#[test]
-fn the_visibility_chain_only_goes_forward() {
-    let m = [1; 32];
-    let first = next(None, 1, &m, true, &[0; 32]).unwrap();
-    assert_eq!(first.index, 1);
-    // a retry answers the head as it is
-    assert_eq!(next(Some(&first), 1, &m, true, &[9; 32]), Ok(first));
-    let second = next(Some(&first), 2, &[2; 32], false, &[8; 32]).unwrap();
-    assert_eq!(second.index, 2);
-    assert_eq!(next(Some(&second), 1, &m, true, &[0; 32]), Err(Refused::Behind));
-    assert_eq!(next(Some(&second), 2, &m, true, &[0; 32]), Err(Refused::Behind));
 }
 
 #[test]

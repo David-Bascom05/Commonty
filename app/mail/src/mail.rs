@@ -326,7 +326,7 @@ impl MailExt for Device {
         let me = self.bound().map(|b| b.username).unwrap_or_default();
         let domain = self.cfg.domain.clone();
         let last = last_list(self, &account);
-        self.with_client_mut(|c| {
+        self.by("mail").with_client_mut(|c| {
             // a list not readable yet is left alone: what comes in meanwhile
             // is held on this device and its box copy kept
             let written = lists::settle(c).and_then(|()| {
@@ -359,7 +359,7 @@ impl MailExt for Device {
                     let (Some(secret), Ok(gk)) = (secret_for(c.ring(), gen), c.ring().gen(gen)) else {
                         continue;
                     };
-                    let Ok(public) = mail_public(gk) else { continue };
+                    let public = mail_public(gk);
                     let me = Me {
                         public,
                         addresses: &addresses,
@@ -473,7 +473,7 @@ impl MailExt for Device {
                 json!({ "changed": changed, "warning": taken.is_err().then_some(PENDING) })
             }
             Mail::Open { id } => {
-                let m = self.with_client_mut(|c| {
+                let m = self.by("mail").with_client_mut(|c| {
                     // a message opens from this device's copy when the list
                     // cannot be written; it is marked read once it can
                     let (mut index, read) = match lists::read_index(c) {
@@ -505,7 +505,7 @@ impl MailExt for Device {
                 json!(m)
             }
             Mail::Mark { id, read, spam } => {
-                self.with_client_mut(|c| {
+                self.by("mail").with_client_mut(|c| {
                     let (mut index, read_from) = lists::read_index(c)?;
                     let (mut filter, filter_from) = match lists::read_filter(c) {
                         Ok((f, from)) => (f, Some(from)),
@@ -546,7 +546,7 @@ impl MailExt for Device {
                 if label.is_empty() || label.len() > 40 || label.chars().any(char::is_control) {
                     return Err("a label is 1 to 40 characters".into());
                 }
-                self.with_client_mut(|c| {
+                self.by("mail").with_client_mut(|c| {
                     let (mut index, read) = lists::read_index(c)?;
                     let e = index.get_mut(id).ok_or("no such message")?;
                     e.labels.retain(|l| l != label);
@@ -740,9 +740,9 @@ impl MailExt for Device {
     // Kept in the account's own files, so every device of it has it
     fn keep_sent(&self, account: &Key, signer: &Signer, me: &str, st: &State, copy: Summary, raw: &[u8]) -> Result<(), String> {
         let devices_of = |a: &Key| devices_in(Some(st), a);
-        self.with_client_mut(|c| {
+        self.by("mail").with_client_mut(|c| {
             let (gen, keys) = c.ring().current();
-            let public = mail_public(keys).map_err(|e| format!("{e:?}"))?;
+            let public = mail_public(keys);
             let secret = secret_for(c.ring(), gen).ok_or("no mail key")?;
             let sealed = seal_for_member(&public, gen, account, signer, copy, raw).map_err(|e| format!("{e:?}"))?;
             let addresses = [me.to_string()];
