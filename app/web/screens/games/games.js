@@ -298,7 +298,8 @@ function playersSection(s, again) {
   });
   const members = s.invited.filter((p) => !p.guest);
   const row = (p, remove) => el("li", {},
-    el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : "member" }),
+    el("span", { text: p.name }), el("span", { className: "kind", text: p.guest ? "guest" : p.manager ? "manager" : "member" }),
+    can.invite && !p.guest && p.manager !== undefined ? el("button", { type: "button", className: "quiet", text: p.manager ? "Make member" : "Make manager", onclick: () => ask({ do: "manager", id: s.id, who: p.id, on: !p.manager }).then(again, fail) }) : null,
     can.invite ? el("button", { type: "button", className: "quiet", text: "Remove", onclick: remove }) : null);
   const invited = el("ul", { className: "plist" }, ...members.map((p) => row(p, () => ask({ do: "revoke", id: s.id, who: p.id }).then(again, fail))));
   const empty = el("p", { className: "spec", text: "Only you, so far.", hidden: members.length > 0 });

@@ -664,6 +664,10 @@ impl Games {
             let out = |id: &str| id == hex::encode(account) || p["invited"].as_array().is_some_and(|all| all.iter().any(|x| x["id"] == id));
             let more: Vec<Value> = src.members().iter().filter(|(id, _)| !out(id)).map(|(id, name)| json!({ "id": id, "name": name })).collect();
             p["members"] = json!(more);
+            let managers = src.invites(&k.thing).and_then(|r| serde_json::from_str::<commonty_network::kept::Invites>(r["body"].as_str()?).ok()).map(|l| l.managers).unwrap_or_default();
+            for x in p["invited"].as_array_mut().into_iter().flatten() {
+                x["manager"] = json!(managers.iter().any(|m| x["id"] == m.as_str()));
+            }
         }
         Ok(p)
     }
@@ -812,6 +816,7 @@ impl Games {
                 Ok(json!({ "restart": true }))
             }
             "invite" => self.invite(&*src, id, a["who"].as_str().unwrap_or_default()),
+            "manager" => self.manager(&*src, id, a["who"].as_str().unwrap_or_default(), a["on"] == true),
             "revoke" => self.revoke(&*src, id, a["who"].as_str().unwrap_or_default()),
             "chipIn" => self.chip_in(&*src, id, a),
             "takeBack" => self.chip_in(&*src, id, &json!({ "memoryMib": 0, "cores": 0 })),
@@ -840,6 +845,28 @@ impl Games {
         if !invited.contains(&who) {
             invited.push(who);
         }
+        src.sign_invites(&k.name, &invited, &managers)?;
+        self.at(src, |st| st.look_again(id))?;
+        Ok(json!({}))
+    }
+
+    /// A member on the owner's list made a manager (they start, stop and set
+    /// the server), or an invited member again
+    fn manager(&self, src: &dyn Source, id: &str, who: &str, on: bool) -> Result<Value, String> {
+        let k = self.known(src, id)?;
+        k.entry.as_ref().ok_or("only the server's owner may")?;
+        let who = key32(who).filter(|w| src.members().contains_key(&hex::encode(w))).ok_or("which member?")?;
+        let list: commonty_network::kept::Invites = src
+            .invites(&k.thing)
+            .and_then(|r| serde_json::from_str(r["body"].as_str()?).ok())
+            .ok_or("no invite list for this server yet")?;
+        let keys = |v: &[String]| v.iter().filter_map(|h| key32(h)).filter(|x| *x != who).collect::<Vec<_>>();
+        let (mut invited, mut managers) = (keys(&list.invited), keys(&list.managers));
+        let had = list.invited.iter().chain(&list.managers).any(|h| key32(h) == Some(who));
+        if !had {
+            return Err("invite them first".into());
+        }
+        if on { &mut managers } else { &mut invited }.push(who);
         src.sign_invites(&k.name, &invited, &managers)?;
         self.at(src, |st| st.look_again(id))?;
         Ok(json!({}))
@@ -1509,6 +1536,7 @@ mod tests {
         refuses: std::sync::atomic::AtomicBool,
         // the invite list last signed, and whether this device holds it
         signed: Mutex<Vec<[u8; 32]>>,
+        managing: Mutex<Vec<[u8; 32]>>,
         unheld: std::sync::atomic::AtomicBool,
     }
 
@@ -1559,10 +1587,12 @@ mod tests {
             if signed.is_empty() || self.unheld.load(std::sync::atomic::Ordering::SeqCst) {
                 return None;
             }
-            Some(json!({ "body": json!({ "thing": thing, "version": 1, "managers": [], "invited": signed.iter().map(hex::encode).collect::<Vec<_>>() }).to_string() }))
+            let managers = self.managing.lock().unwrap().iter().map(hex::encode).collect::<Vec<_>>();
+            Some(json!({ "body": json!({ "thing": thing, "version": 1, "managers": managers, "invited": signed.iter().map(hex::encode).collect::<Vec<_>>() }).to_string() }))
         }
-        fn sign_invites(&self, _: &str, invited: &[[u8; 32]], _: &[[u8; 32]]) -> Result<(), String> {
+        fn sign_invites(&self, _: &str, invited: &[[u8; 32]], managers: &[[u8; 32]]) -> Result<(), String> {
             *self.signed.lock().unwrap() = invited.to_vec();
+            *self.managing.lock().unwrap() = managers.to_vec();
             Ok(())
         }
         fn poke(&self, _: &str, _: u16) -> Result<(), String> { Ok(()) }
@@ -1634,6 +1664,12 @@ mod tests {
         assert!(add([9; 32]).is_err(), "not a member");
         assert!(add([1; 32]).is_err(), "the owner");
         assert!(g.invite(&*src, "craft.bo", &hex::encode([3u8; 32])).is_err(), "not the owner's");
+        let set = |who: [u8; 32], on| g.manager(&*src, id, &hex::encode(who), on);
+        set([3; 32], true).unwrap();
+        assert_eq!((f.signed.lock().unwrap().clone(), f.managing.lock().unwrap().clone()), (vec![[4; 32]], vec![[3; 32]]));
+        set([3; 32], false).unwrap();
+        assert!(f.managing.lock().unwrap().is_empty() && f.signed.lock().unwrap().contains(&[3; 32]));
+        assert!(set([1; 32], true).is_err(), "not on the list");
         f.unheld.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(add([3; 32]).is_err());
         assert_eq!(f.signed.lock().unwrap().len(), 2);
