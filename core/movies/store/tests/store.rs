@@ -25,7 +25,7 @@ impl Blobs for Mem {
 fn adding(name: &str, size: u64) -> Adding {
     let parsed = parse(name);
     Adding { name: name.into(), size, kind: if parsed.is_episode() { Kind::Show } else { Kind::Film }, title: parsed.title.clone(), year: parsed.year,
-        parsed, container: "mp4".into(), tracks: vec![], duration_ms: 60_000, subtitles: vec![] }
+        parsed, container: "mp4".into(), tracks: vec![], duration_ms: 60_000, subtitles: vec![], unread: vec![] }
 }
 
 fn bytes(n: usize, seed: u8) -> Vec<u8> { (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect() }
@@ -275,4 +275,51 @@ fn a_place_whose_save_failed_is_marked_not_sent_and_sent_at_the_next_sync() {
     let mut other = Movies::open(dir2.path(), [3; 32], [2; 32], "family1").unwrap();
     other.refresh(&lib, &Mine(&mine)).unwrap();
     assert_eq!(other.library().continuing(other.records()).len(), 1, "the other device sees where the person stopped");
+}
+
+// storage that does not answer reads (a sync holds the client, the boxes are
+// slow): what is kept on this device must not wait for it
+struct Silent<'a>(&'a Mem);
+impl Blobs for Silent<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { Err(format!("storage is busy: {n}")) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+const VTT: &str = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n";
+
+#[test]
+fn a_subtitle_is_read_from_this_device_while_storage_does_not_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Mem::default();
+    let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "me").unwrap();
+    let file = bytes(1 << 16, 5);
+    let f2 = file.clone();
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+    let a = Adding { subtitles: vec![("en".into(), VTT.into())], ..adding("Heat (1995).mkv", file.len() as u64) };
+    let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    let v = m.add_file(&lib, &open, a, &t, 100).unwrap();
+    let (lang, text) = m.subtitle(&Silent(&lib), &v, 0).expect("the copy kept at import answers");
+    assert_eq!((lang.as_str(), text.as_str()), ("en", VTT));
+}
+
+#[test]
+fn a_subtitle_read_once_from_storage_is_kept_for_the_next_read() {
+    // a film imported on another device, or by a version that kept none here
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let mut first = Movies::open(d1.path(), [1; 32], [2; 32], "me").unwrap();
+    let file = bytes(1 << 16, 5);
+    let f2 = file.clone();
+    let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+    let a = Adding { subtitles: vec![("en".into(), VTT.into())], ..adding("Heat (1995).mkv", file.len() as u64) };
+    let t = first.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+    let v = first.add_file(&lib, &open, a, &t, 100).unwrap();
+    let mut second = Movies::open(d2.path(), [1; 32], [2; 32], "me").unwrap();
+    second.refresh(&lib, &Mine(&mine)).unwrap();
+    assert!(second.subtitle(&Silent(&lib), &v, 0).is_err(), "nothing here yet, and storage silent");
+    assert_eq!(second.subtitle(&lib, &v, 0).unwrap().1, VTT);
+    assert_eq!(second.subtitle(&Silent(&lib), &v, 0).unwrap().1, VTT, "kept after the first read");
 }

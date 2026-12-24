@@ -1460,6 +1460,20 @@ fn desktop() -> Vec<Step> {
         // played on with them: the picture goes on, the sound as it was
         s("PlayerSubtitlesPlay", "document.querySelector('.mv-menu') && __mv.b('Subtitles').click(); __mv.b('Play').click()",
             r#"=!__mv.v().paused && __mv.v().muted === window.__mvSound[0] && __mv.v().volume === window.__mvSound[1]"#),
+        // what the file holds and this cannot read is in the menu, said, and not a choice
+        s("PlayerCaptionsUnread", r#"(async () => { __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); const u = document.querySelector('.mv-menu .item.unread'); window.__mvUnread = [u?.textContent, u?.getAttribute('aria-disabled'), document.querySelector('.mv-menu .item[aria-checked=true]')?.textContent]; u?.click(); await new Promise((r) => setTimeout(r, 200)); window.__mvUnread.push(!!document.querySelector('.mv-menu'), document.querySelector('.mv-menu .item[aria-checked=true]')?.textContent); __mv.b('Subtitles').click(); })()"#,
+            r#"=(window.__note = `unread ${JSON.stringify(window.__mvUnread)}`) && /French.*bzip2 compression/.test(window.__mvUnread?.[0] ?? '') && window.__mvUnread[1] === 'true' && window.__mvUnread[2] === 'English' && window.__mvUnread[3] === true && window.__mvUnread[4] === 'English' && !document.querySelector('.mv-menu')"#),
+        // a jump while it plays: the line of where it lands, soon after
+        s("PlayerCaptionsJump", r#"(() => { window.__capAt = performance.now(); __mv.v().currentTime = 100.4; })()"#,
+            r#"=(() => { const v = __mv.v(), want = (t) => { const n = Math.floor(t / 2); return n >= 1 && n <= 89 && t - 2 * n < 1.8 ? `eng line ${n}` : ''; }; const got = document.querySelector('.mv-subs')?.textContent ?? ''; window.__note = `at ${v.currentTime.toFixed(2)} shows "${got}"`; return performance.now() - window.__capAt > 1200 && v.currentTime > 100 && v.currentTime < 108 && got !== '' && [0, 0.3, 0.5].some((d) => got === want(v.currentTime - d)); })()"#),
+        // a subtitle read that answers slowly never holds the player: the controls
+        // answer at once, and the lines come when it does
+        s("PlayerCaptionsSlow", r#"(async () => { await __w.world({ subtitleLag: 3000 }); window.__capSlow = { t0: performance.now() }; __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'German').click(); const t = performance.now(); __mv.b('Pause').click(); window.__capSlow.paused = await new Promise((r) => { const tick = () => (__mv.v().paused ? r(performance.now() - t) : performance.now() - t > 1500 ? r(-1) : requestAnimationFrame(tick)); tick(); }); __mv.b('Play').click(); window.__capSlow.at = performance.now(); })()"#,
+            r#"=(window.__note = `pause answered in ${Math.round(window.__capSlow?.paused)} ms; shows "${document.querySelector('.mv-subs')?.textContent}" ${Math.round(performance.now() - (window.__capSlow?.at ?? 0))} ms after`) && window.__capSlow?.paused >= 0 && window.__capSlow.paused < 400 && /^ger line/.test(document.querySelector('.mv-subs')?.textContent ?? '')"#),
+        // refused (storage busy): said plainly in the player, playback goes on
+        // untouched, and the next choice reads again
+        s("PlayerCaptionsRefused", r#"(async () => { await __w.world({ subtitleLag: 0, subtitleRefused: true }); __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); await new Promise((r) => setTimeout(r, 600)); window.__capRefused = { said: document.querySelector('.mv-note')?.textContent, playing: !__mv.v().paused && !__mv.v().error, line: document.querySelector('.mv-subs')?.textContent }; await __w.world({ subtitleRefused: false }); __mv.b('Subtitles').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.mv-menu .item')].find((i) => i.textContent === 'English').click(); })()"#,
+            r#"=(window.__note = `refused: ${JSON.stringify(window.__capRefused)}; then "${document.querySelector('.mv-subs')?.textContent}"`) && /could not be loaded/.test(window.__capRefused?.said ?? '') && window.__capRefused.playing && window.__capRefused.line === '' && /^eng line/.test(document.querySelector('.mv-subs')?.textContent ?? '') && !document.querySelector('.mv-menu')"#),
         // a seek past what is here, its stream begun while a piece is still
         // being appended (a 1080p film's pieces append slowly): it lands and
         // plays. The stream's start is held until a long append is under
@@ -1487,6 +1501,10 @@ fn desktop() -> Vec<Step> {
         // resumed from the title, with a TV now on the network; the sound as left
         s("PlayerResume", r#"__w.world({ tv: true }).then(() => { [...document.querySelectorAll('.mv-shelf')].find((x) => x.querySelector('h2')?.textContent === 'Continue watching').querySelector('.mv-card[data-id="00000000000000000000000000000009"]').click(); setTimeout(() => document.querySelector('.mv-t-actions .mv-btn.white').click(), 800); })"#,
             r#"=!__mv.v().paused && __mv.v().currentTime >= 39 && Math.abs(__mv.v().volume - 0.4) < 0.01 && !__mv.b('Play on a TV').hidden"#),
+        // the choice stays chosen: English was the last, and the film opened
+        // again has English on, with no one asking
+        s("PlayerCaptionsRemembered", "",
+            r#"=(window.__note = `opened again, shows "${document.querySelector('.mv-subs')?.textContent}", button ${__mv.b('Subtitles').ariaPressed}`) && __mv.b('Subtitles').ariaPressed === 'true' && /^eng line/.test(document.querySelector('.mv-subs')?.textContent ?? '')"#),
         // paused with every control showing, the TV's too, and a long film's
         // time held in place: the row fits the window here, and the layout
         // check after the step finds it fits at each size down to a phone's

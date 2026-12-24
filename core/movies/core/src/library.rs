@@ -57,6 +57,9 @@ pub struct Video {
     /// sidecar subtitles kept with it: language and stored name
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subtitles: Vec<(String, String)>,
+    /// text tracks inside it that could not be read: language and why
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trashed: Option<i64>,
 }
@@ -229,7 +232,7 @@ pub fn is_video(name: &str) -> bool {
 /// Is this a sidecar subtitle file?
 pub fn is_subtitle(name: &str) -> bool {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-    matches!(ext.as_str(), "srt" | "vtt")
+    matches!(ext.as_str(), "srt" | "vtt" | "ass" | "ssa")
 }
 
 /// A sidecar's language and the video it belongs to: "Film.en.srt" is
@@ -237,10 +240,32 @@ pub fn is_subtitle(name: &str) -> bool {
 pub fn sidecar(name: &str) -> Option<(String, String)> {
     if !is_subtitle(name) { return None; }
     let base = name.rsplit_once('.')?.0;
-    match base.rsplit_once('.') {
-        Some((stem, lang)) if (2..=3).contains(&lang.len()) && lang.bytes().all(|c| c.is_ascii_alphabetic()) => Some((stem.to_string(), lang.to_ascii_lowercase())),
-        _ => Some((base.to_string(), String::new())),
+    let mut parts: Vec<&str> = base.split('.').collect();
+    // flags after the language ("Film.en.forced.srt"), then the language
+    while parts.len() > 1 && matches!(parts[parts.len() - 1].to_ascii_lowercase().as_str(), "forced" | "sdh" | "hi" | "cc" | "default" | "full" | "signs") { parts.pop(); }
+    let mut lang = String::new();
+    if parts.len() > 1 {
+        let last = parts[parts.len() - 1].to_ascii_lowercase();
+        if let Some(code) = language_named(&last) {
+            lang = code.to_string();
+            parts.pop();
+        } else if (2..=3).contains(&last.len()) && last.bytes().all(|c| c.is_ascii_alphabetic()) {
+            lang = last;
+            parts.pop();
+        }
     }
+    Some((parts.join("."), lang))
+}
+
+// a language as a file's name spells it out: its three-letter code
+fn language_named(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "english" => "eng", "french" | "francais" | "français" => "fre", "german" | "deutsch" => "ger", "spanish" | "espanol" | "español" => "spa",
+        "italian" | "italiano" => "ita", "portuguese" | "portugues" => "por", "dutch" | "nederlands" => "dut", "swedish" => "swe",
+        "norwegian" => "nor", "danish" => "dan", "finnish" => "fin", "polish" => "pol", "russian" => "rus", "chinese" => "chi",
+        "japanese" => "jpn", "korean" => "kor", "arabic" => "ara", "hindi" => "hin", "turkish" => "tur", "greek" => "gre", "hebrew" => "heb",
+        _ => return None,
+    })
 }
 
 /// Files grouped into titles: films alone (or with a second file of the
