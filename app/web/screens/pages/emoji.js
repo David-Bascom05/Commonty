@@ -890,9 +890,9 @@ export const GROUPS = [
 🚔 oncoming police car
 🚕 taxi, cab cabbie car drive vehicle yellow
 🚖 oncoming taxi, cab cabbie cars drove hail yellow
-🚗 automobile, car driving vehicle
-🚘 oncoming automobile, car cars drove vehicle
-🚙 sport utility vehicle, car drive recreational sportutility
+🚗 car, automobile driving vehicle
+🚘 oncoming car, automobile cars drove vehicle
+🚙 suv car, drive recreational sport sportutility utility vehicle
 🛻 pickup truck, automobile car flatbed pick-up transportation
 🚚 delivery truck, car drive vehicle
 🚛 articulated lorry, car drive move semi truck vehicle

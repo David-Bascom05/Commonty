@@ -8,7 +8,8 @@ const found = (q) => search(GROUPS, q).map(([e]) => e);
 test("an icon is found by its name and by other words for it", () => {
   assert.equal(found("house")[0], "🏠");
   assert.equal(found("rocket")[0], "🚀");
-  assert.ok(found("car").slice(0, 9).includes("🚗"), "in the first line, though it is called automobile");
+  assert.equal(found("car")[0], "🚗");
+  assert.ok(found("automobile").includes("🚗"));
   assert.ok(found("Germ").includes("🇩🇪"));
   assert.ok(found("red heart").slice(0, 3).includes("❤️"));
   assert.ok(found("birthday cake").includes("🎂"));

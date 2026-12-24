@@ -16,6 +16,9 @@ for a in xml.parse(sys.argv[2]).iter("annotation"):
     if a.get("type") != "tts":
         known[a.get("cp").replace("\ufe0f", "")] = a.text.lower()
 
+# what people call them, where Unicode says it otherwise
+NAMES = {"automobile": "car", "oncoming automobile": "oncoming car", "sport utility vehicle": "SUV car"}
+
 out, group = {name: [] for name in GROUPS.values()}, None
 for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
     if line.startswith("# group: "):
@@ -23,7 +26,7 @@ for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
     found = re.match(r"([0-9A-F ]+?)\s*; fully-qualified\s*# \S+ E([\d.]+) (.+)", line)
     if not group or not found or float(found[2]) > NEWEST or "skin tone" in found[3]:
         continue
-    emoji, name = "".join(chr(int(c, 16)) for c in found[1].split()), found[3].lower()
+    emoji, name = "".join(chr(int(c, 16)) for c in found[1].split()), NAMES.get(found[3], found[3]).lower()
     said = re.findall(r"[^\s|]+", known.get(emoji.replace("\ufe0f", ""), ""))
     more = [w for w in dict.fromkeys(said) if w not in name]
     out[group].append(" ".join([emoji, name.replace("flag: ", "") + ("," if more else ""), *more]))

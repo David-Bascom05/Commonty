@@ -43,7 +43,7 @@ export function iconButton({ current, used, choose }) {
 function picker(groups, used, pick, has) {
   const one = ([emoji, words]) => el("button", { type: "button", className: "ico", tabIndex: -1, text: emoji, title: words.split(",")[0], ariaLabel: words.split(",")[0] });
   const part = (name, list) => {
-    const s = el("section", { ariaLabel: name }, el("h3", { text: name }), el("div", { className: "icogrid" }, ...list.map(one)));
+    const s = el("section", { ariaLabel: name || "Found" }, name ? el("h3", { text: name }) : null, el("div", { className: "icogrid" }, ...list.map(one)));
     s.style.setProperty("--rows", Math.ceil(list.length / 9));
     return s;
   };
@@ -54,7 +54,7 @@ function picker(groups, used, pick, has) {
   const find = el("input", { type: "search", className: "icofind", placeholder: "Search", ariaLabel: "Search icons", autocomplete: "off", spellcheck: false, oninput: () => {
     const q = find.value.trim();
     const hits = q && search(groups, q);
-    list.replaceChildren(...(!q ? every : hits.length ? [part("Found", hits)] : [el("p", { className: "iconone", text: "No icon found" })]));
+    list.replaceChildren(...(!q ? every : hits.length ? [part("", hits)] : [el("p", { className: "iconone", text: "No icon found" })]));
     list.scrollTop = 0;
     tabs.hidden = Boolean(q);
   } });
