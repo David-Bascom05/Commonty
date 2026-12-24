@@ -293,6 +293,34 @@ fn a_workflow_is_started_by_hand_with_its_inputs() {
     assert_eq!(waiting(tmp.path(), &tip), ["plain", "rush"]);
 }
 
+// a schedule's time is run once, whichever device looks first, and a time
+// no device saw is run once, late
+#[test]
+fn a_schedule_runs_once_whichever_device_looks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_file("garden", "main", ".commonty/workflows/nightly.yml", "on:\n  schedule:\n    - cron: '0 3 * * *'\njobs:\n  sweep:\n    runs-on: nixos\n    steps: [{run: make}]\n").unwrap();
+    let tip = main_tip(&w);
+    let (one, two) = (tmp.path().join("git"), tmp.path().join("git-two"));
+    let look = |dir: &std::path::Path, now: u64| {
+        let local = commonty_git::app::Local::new(dir, "david");
+        commonty_git::schedules::tick(&mut Client::open(&w.storage()).unwrap(), &local, "garden", now).unwrap()
+    };
+    let day = 20_000 * 86_400;
+    let hour = 3600;
+    assert_eq!(look(&one, day + hour), 0, "new: from now on");
+    assert_eq!(look(&one, day + 2 * hour), 0);
+    assert_eq!(look(&one, day + 4 * hour), 1);
+    assert_eq!(waiting(tmp.path(), &tip), ["sweep"]);
+    assert_eq!(look(&two, day + 4 * hour), 0);
+    assert_eq!(look(&one, day + 5 * hour), 0);
+    finish(tmp.path());
+    // three nights away: one run, then nothing until the next night
+    assert_eq!(look(&two, day + 4 * 86_400 + 4 * hour), 1);
+    assert_eq!(look(&one, day + 4 * 86_400 + 5 * hour), 0);
+}
+
 #[test]
 fn a_pull_requests_diff_and_line_conversations() {
     let tmp = tempfile::tempdir().unwrap();

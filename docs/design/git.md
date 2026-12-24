@@ -587,6 +587,12 @@ workflow is read at that branch or tag (the default branch), and its inputs are
 checked against it: unknown ones and missing required ones are refused. In
 `inputs`, a boolean or a number is one; in `github.event.inputs`, text.
 
+The default branch's `on: schedule` lines run while one of the owner's devices
+has the app open: each looks after it syncs, and the time of the last run is
+kept with the repository, so another device does not run it again. A time that
+came due while no device was looking is run once, late, however many were
+missed. A schedule seen for the first time starts from then.
+
 Not yet: logs of a job, or one job's re-run alone, by these commands, and use
 without the app unlocked.
 
@@ -1294,7 +1300,7 @@ none of them ran a job on a box.
 | `push` with branch, tag and path filters; `merge_group` | works | `core/git/remote/src/dispatch.rs` tests, `app/git/src/e2e_queue.rs` |
 | `pull_request`, opened and updated | works | `an_open_pull_requests_workflows_are_queued` |
 | `pull_request` with `types: [labeled]` | missing | no label event is raised (the queue does not need it) |
-| `schedule` (app, release, queue, password clients) | missing | the due lines are worked out (`due_schedules`), nothing calls it |
+| `schedule` (app, release, queue, password clients) | works, while one of your devices has the app open | `a_schedule_runs_once_whichever_device_looks` |
 | `workflow_dispatch` of a workflow, with inputs | works | `a_workflow_is_started_by_hand_with_its_inputs` |
 | Jobs on `ubuntu-24.04` | partly | your boxes, or others for a public job with no secret; only the slim image is on any box, not the full one |
 | Jobs on Windows | partly | `windows-lean` on your boxes; not tried with these workflows |
@@ -1319,7 +1325,7 @@ none of them ran a job on a box.
 | GitHub's HTTP API in scripts: runs and jobs (`gate.py`, `proven.py`, `full-image.py`, `core/cli` releases) | missing | `commonty git runs` and `checks` give some of it, on your computer only |
 | GitHub's HTTP API: check runs, statuses, dispatches, labels (`queue.py`), issues (`holds.py`), caches (`cache.py`) | missing | `queue.py` is replaced by the built-in queue; the rest would be rewritten |
 
-In the order they block: schedules; environments and tokens,
+In the order they block: environments and tokens,
 so no release; `concurrency`; macOS; the scripts that call GitHub.
 
 ## The way in
