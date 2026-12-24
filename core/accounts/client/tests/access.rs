@@ -284,10 +284,20 @@ fn a_record_is_read_page_by_page_and_a_page_that_cannot_be_is_refused() {
     .unwrap_err();
     assert!(err.contains("is not a record"), "{err}");
 
+    // changes made since a device read: all of them are read, three a page
+    let behind = through();
+    assert_eq!(behind.access_read(&rec, &d, &dev).unwrap().changes.len(), 5);
+    for (i, name) in ["five", "six", "seven"].into_iter().enumerate() {
+        u.access_change(&rec, i as u64 + 5, &d, &dev, &json!({"do": "addTeam", "name": name})).unwrap();
+    }
+    *edit.lock().unwrap() = Some(Box::new(|_, v| v["changes"].as_array_mut().unwrap().truncate(3)));
+    assert_eq!(behind.access_read(&rec, &d, &dev).unwrap().changes.len(), 8);
+    *edit.lock().unwrap() = None;
+
     // and one shorter than what this device has already checked
     let kept = through();
-    assert_eq!(kept.access_read(&rec, &d, &dev).unwrap().changes.len(), 5);
-    *edit.lock().unwrap() = Some(Box::new(|_, v| v["count"] = 4.into()));
+    assert_eq!(kept.access_read(&rec, &d, &dev).unwrap().changes.len(), 8);
+    *edit.lock().unwrap() = Some(Box::new(|_, v| v["count"] = 7.into()));
     let err = kept.access_read(&rec, &d, &dev).unwrap_err();
     assert!(err.contains("is not a record"), "{err}");
 }

@@ -140,6 +140,49 @@ impl<T: Transport + ?Sized> Transport for Arc<T> {
 mod tests {
     use super::*;
 
+    // only this machine is reached without https, however the address is spelled
+    #[test]
+    fn what_looks_like_this_machine_and_is_not_is_refused() {
+        for url in ["http://127.0.0.1:x@example.com", "http://localhost:80.example.com", "http://localhost:x", "http://[::1]:a/"] {
+            assert!(safe_url(url).is_err(), "{url}");
+        }
+        assert!(safe_url("http://127.0.0.1:80/v1").is_ok());
+    }
+
+    #[test]
+    fn each_method_is_sent_as_itself() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let http = Http::new(&format!("http://{}", listener.local_addr().unwrap()));
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for stream in listener.incoming().take(4) {
+                let mut r = BufReader::new(stream.unwrap());
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                seen.push(line.split(' ').next().unwrap().to_string());
+                let mut length = 0;
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    if h == "\r\n" {
+                        break;
+                    }
+                    if let Some(n) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                }
+                r.read_exact(&mut vec![0; length]).unwrap();
+                r.get_mut().write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").unwrap();
+            }
+            seen
+        });
+        for m in ["GET", "DELETE", "PUT", "POST"] {
+            assert_eq!(http.call(m, "/v1/x", b"x").unwrap().status, 200, "{m}");
+        }
+        assert_eq!(server.join().unwrap(), ["GET", "DELETE", "PUT", "POST"]);
+    }
+
     #[test]
     fn https_or_this_machine() {
         assert!(safe_url("https://users.commonty.org").is_ok());
