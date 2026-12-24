@@ -465,6 +465,7 @@ function head(s, again) {
       el("h2", { text: s.name }),
       el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
       s.state.why ? el("p", { className: "spec", text: `What went wrong: ${s.state.why}` }) : null,
+      s.unheard && st === "running" ? el("p", { className: "spec", text: "This is the computer it runs on: its box has not answered, so whether the game itself is up is not known." }) : null,
       el("div", { className: "join" }, el("label", {}, el("span", { className: "lab", text: "Address" }), copyable(addr))),
       el("p", { className: "spec", text: `With the Commonty app's network on, ${g?.join ?? "paste the address where the game asks for a server."}` }),
       el("div", { className: "row" }, ...actions)));
