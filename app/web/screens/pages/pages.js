@@ -13,6 +13,7 @@ import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
+import { iconButton } from "./icons.js";
 import { KINDS, found, shortcut } from "./kinds.js";
 import { pageMenu } from "./menu.js";
 import { moved, turns } from "./take.js";
@@ -141,7 +142,7 @@ const rowOf = (id) => document.querySelector(`.pages-screen .blocks [data-id="${
 function drawTaken({ mirror, title, icon: field }, data) {
   const now = data.title ?? "";
   if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
-  if (field !== document.activeElement) field.value = data.icon ?? "";
+  field.show(data.icon ?? "");
   Object.assign(mirror, { title: now, icon: data.icon, drawn: data.drawn });
   const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo, CARDS.includes(b.type) && Boolean(b.text)]);
   const words = (b) => JSON.stringify([b.text ?? "", b.spans]);
@@ -544,19 +545,16 @@ async function copyPage(page) {
   try { go("pages", { page: (await ask({ do: "duplicate", page })).id }); } catch (e) { fail(e); }
 }
 
-// the page's icon: an emoji the person types, kept with the page
+// the page's icon, kept with the page
 function iconPicker(page, current) {
-  const field = el("input", { className: "picon", value: current, maxLength: 8, placeholder: "☺", ariaLabel: "Page icon", autocomplete: "off",
-    onchange: () => {
-      const v = field.value.trim();
-      const n = tree.find((x) => x.id === page);
-      if (n) n.icon = v;
-      if (mirrors.has(page)) mirrors.get(page).icon = v;
-      send({ do: "set_icon", icon: v });
-      const row = document.querySelector(".pt.on .ptname");
-      if (row) row.firstChild.replaceWith(v ? el("span", { className: "emoji", text: v, ariaHidden: "true" }) : icon("file", 16));
-    } });
-  return field;
+  return iconButton({ current, used: () => [...new Set(tree.map((n) => n.icon).filter(Boolean))], choose: (v) => {
+    const n = tree.find((x) => x.id === page);
+    if (n) n.icon = v;
+    if (mirrors.has(page)) mirrors.get(page).icon = v;
+    send({ do: "set_icon", icon: v });
+    const row = document.querySelector(".pt.on .ptname");
+    if (row) row.firstChild.replaceWith(v ? el("span", { className: "emoji", text: v, ariaHidden: "true" }) : icon(n?.kind === "database" ? "all" : "file", 16));
+  } });
 }
 
 // the page's past: when it changed, how it looked then, and putting it back
