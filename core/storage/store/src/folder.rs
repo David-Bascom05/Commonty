@@ -12,7 +12,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::ops::Deref;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
 
 const LOCK: &str = "lock";
 // which program has it, beside the lock: a locked file is not readable on Windows
@@ -22,6 +22,21 @@ const WHO: &str = "lock.who";
 // the number of the newest
 type Held = HashMap<PathBuf, (File, usize, Arc<Mutex<u64>>)>;
 static HELD: LazyLock<Mutex<Held>> = LazyLock::new(Default::default);
+// the numbers of folders closed since, as long as a `Turn` from before is kept
+// somewhere: the next opening counts on from them, so that one is over
+static NUMBERS: LazyLock<Mutex<HashMap<PathBuf, Weak<Mutex<u64>>>>> = LazyLock::new(Default::default);
+
+// the folder's numbers, those a kept `Turn` still has or new ones
+fn numbers(dir: &Path) -> Arc<Mutex<u64>> {
+    let mut all = NUMBERS.lock().unwrap_or_else(|e| e.into_inner());
+    all.retain(|_, n| n.strong_count() > 0);
+    if let Some(kept) = all.get(dir).and_then(Weak::upgrade) {
+        return kept;
+    }
+    let new = Arc::default();
+    all.insert(dir.to_path_buf(), Arc::downgrade(&new));
+    new
+}
 
 fn held() -> MutexGuard<'static, Held> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())
@@ -34,7 +49,8 @@ pub struct Folder(PathBuf, Turn);
 /// does not wait for a sync under way, so the next unlock may open the folder
 /// while the client before is still at work. That one writes nothing more: what
 /// it holds is older than what the new one read and has saved since. A write
-/// under way when the folder is opened again ends first, so it is read
+/// under way when the folder is opened again ends first, so it is read. Kept
+/// after the folder was closed, it is over all the same at the next opening
 #[derive(Clone, Default)]
 pub struct Turn {
     newest: Arc<Mutex<u64>>,
@@ -130,7 +146,7 @@ pub fn hold(dir: &Path) -> Result<Folder, Error> {
     let program = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
     // only for the message above: a folder is not refused over it
     let _ = fs::write(dir.join(WHO), format!("{} (process {})", program.unwrap_or_else(|| "a program".into()), std::process::id()));
-    let newest = Arc::default();
+    let newest = numbers(&dir);
     held.insert(dir.clone(), (file, 1, Arc::clone(&newest)));
     drop(held);
     Ok(Folder(dir, Turn::next(newest)))
@@ -278,6 +294,29 @@ mod tests {
         });
         assert!(dir.writing().is_err() && atomic_write(&dir, "file", b"old", None).is_err());
         assert_eq!(std::fs::read(tmp.path().join("file")).unwrap(), b"whole");
+    }
+
+    #[test]
+    fn a_turn_kept_after_the_folder_closed_is_over_when_it_opens_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = hold(tmp.path()).unwrap();
+        let kept = folder.1.clone();
+        drop(folder);
+        let again = hold(tmp.path()).unwrap();
+        assert!(kept.take().is_err() && again.1.take().is_ok());
+        // and so at every opening after, whichever of them is kept
+        let second = again.1.clone();
+        drop(again);
+        let third = hold(tmp.path()).unwrap();
+        assert!(kept.take().is_err() && second.take().is_err() && third.1.take().is_ok());
+        // another folder's is not touched
+        let other = tempfile::tempdir().unwrap();
+        let _other = hold(other.path()).unwrap();
+        assert!(third.1.take().is_ok());
+        // nothing is noted of a folder no one has a turn in
+        let at = fs::canonicalize(tmp.path()).unwrap();
+        drop((kept, second, third));
+        assert!(NUMBERS.lock().unwrap().get(&at).is_none_or(|n| n.strong_count() == 0));
     }
 
     #[test]
