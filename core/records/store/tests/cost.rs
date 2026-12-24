@@ -69,8 +69,10 @@ impl PieceStore for Box_ {
     commonty_storage::no_retention!();
 }
 impl Box_ {
-    fn took(&self, what: &str, t: Instant) {
-        println!("{what:34} {:>10.2} ms  requests {:>6}  up {:>11}  down {:>11}  names {:>7}", t.elapsed().as_secs_f64() * 1e3, self.asked.swap(0, Relaxed), self.up.swap(0, Relaxed), self.down.swap(0, Relaxed), self.names.swap(0, Relaxed));
+    fn took(&self, what: &str, t: Instant) -> [u64; 3] {
+        let (asked, up, down) = (self.asked.swap(0, Relaxed), self.up.swap(0, Relaxed), self.down.swap(0, Relaxed));
+        println!("{what:34} {:>10.2} ms  requests {asked:>6}  up {up:>11}  down {down:>11}  names {:>7}", t.elapsed().as_secs_f64() * 1e3, self.names.swap(0, Relaxed));
+        [asked, up, down]
     }
 }
 fn mem(what: &str) {
@@ -82,9 +84,26 @@ const MAIL: Table = Table::new("mail", 1);
 const F: [Text; 5] = [Text::new("subject"), Text::new("from"), Text::new("date"), Text::new("file"), Text::new("read")];
 const TAGS: Set = Set::new("tags");
 
+/// Requests, bytes up and bytes down: the same however much the store holds.
+/// Never raised
+fn within(what: &str, took: [u64; 3], most: [u64; 3]) {
+    assert!(took.iter().zip(most).all(|(t, m)| *t <= m), "{what}: {took:?} over {most:?}");
+}
+
 #[test]
 fn cost() {
-    let n: usize = std::env::var("RECORDS").map_or(10, |n| n.parse().unwrap());
+    run(std::env::var("RECORDS").map_or(10, |n| n.parse().unwrap()));
+}
+
+#[test]
+fn the_same_limits_at_10_000_records() {
+    // a debug build takes long
+    if !cfg!(debug_assertions) {
+        run(10_000);
+    }
+}
+
+fn run(n: usize) {
     let dir = tempfile::TempDir::new().unwrap();
     let open = |who: u8| {
         let mut ring = Ring::default();
@@ -132,9 +151,18 @@ fn cost() {
         let t = Instant::now();
         one.edit(&MAIL, |e| e.put(id, F[4], format!("{i}"))).unwrap();
         times.push(t.elapsed());
-        if i == 0 { b.took("-", t); let t = Instant::now(); one.sync(&boxes).unwrap(); b.took("sync one small change", t);
-            let t = Instant::now(); one.sync(&boxes).unwrap(); b.took("sync with nothing new", t);
-            let t = Instant::now(); two.sync(&boxes).unwrap(); b.took("two takes it", t); }
+        if i == 0 {
+            within("a write", b.took("-", t), [0, 0, 0]);
+            let t = Instant::now();
+            one.sync(&boxes).unwrap();
+            within("sync one small change", b.took("sync one small change", t), [20, 512, 600]);
+            let t = Instant::now();
+            one.sync(&boxes).unwrap();
+            within("sync with nothing new", b.took("sync with nothing new", t), [20, 0, 600]);
+            let t = Instant::now();
+            two.sync(&boxes).unwrap();
+            within("taking one small change", b.took("two takes it", t), [20, 0, 1024]);
+        }
     }
     times.sort();
     println!("one edit: median {:?}, 99th {:?}, most {:?}", times[150], times[296], times[299]);
@@ -146,7 +174,8 @@ fn cost() {
     for f in std::fs::read_dir(dir.path().join("1")).unwrap() { let f = f.unwrap(); println!("  on disk {:?} {}", f.file_name().to_string_lossy().chars().take(12).collect::<String>(), f.metadata().unwrap().len()); }
     drop(one); drop(two);
     mem("closed");
-    let t = Instant::now(); let one = open(1); assert!(!one.list(&MAIL, 50).is_empty()); b.took("open, first list", t);
+    let t = Instant::now(); let one = open(1); assert!(!one.list(&MAIL, 50).is_empty());
+    within("open and list", b.took("open, first list", t), [0, 0, 0]);
     one.store().unwrap(); b.took("open, first edit possible", t);
     mem("opened");
     let mut three = { drop(one); open(3) };

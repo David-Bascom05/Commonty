@@ -42,6 +42,7 @@ quarter of the time):
 | Merge 10,000 changes from another device, screen not held up | 100 ms |
 | One small change, bytes sent | under 512 |
 | Memory | grows with what is looked at, not with what is kept |
+| A sync with nothing new, or one small change | 20 requests and 600 bytes down, at 10 and 10,000 records (`store/tests/cost.rs`) |
 | Memory today, two devices of 100,000 entries in one test | at most 900 MB, 520 MB held (`store/tests/memory.rs`) |
 | Storage over years | levels off with live data, not with history |
 
