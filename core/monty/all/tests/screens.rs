@@ -14,6 +14,8 @@ fn controls_are_marked_in_the_screens() {
     let screens = [
         include_str!("../../../../app/web/screens/files/files.js"),
         include_str!("../../../../app/web/screens/photos/photos.js"),
+        include_str!("../../../../app/web/screens/photos/viewer.js"),
+        include_str!("../../../../app/web/screens/photos/editor.js"),
         include_str!("../../../../app/web/screens/movies/movies.js"),
     ]
     .join("\n");
