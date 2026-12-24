@@ -513,10 +513,8 @@ impl Blobs for Store<'_> {
         self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
     }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
-    fn age(&self) -> Option<i64> {
-        let synced = self.0.inner().synced;
-        (synced > 0).then(|| now().saturating_sub(synced) as i64)
-    }
+    // asked only before something is freed: never by a person's own change
+    fn age(&self) -> Option<i64> { self.0.view_age().map(|a| a as i64) }
 }
 
 // this device's Music cache key, sealed to its device key: made the first time
