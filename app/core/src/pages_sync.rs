@@ -795,7 +795,7 @@ impl Pages {
         s.shortcuts = self.prefs.shortcuts;
         s.last = self.last.clone();
         s.refused = self.sync.refused;
-        s.repair = 2;
+        s.repair = 3;
         Ok(s)
     }
 
@@ -832,7 +832,9 @@ impl Pages {
             for (i, c) in s.snaps { self.sync.snaps.insert(id(&i)?, c); }
             for (i, c) in &s.deleted_upto { self.sync.deleted_upto.insert(id(i)?, *c); }
             self.sync.missed = s.missed.into_iter().collect();
-            for (i, d, c) in &s.snapped_to { if let Some(d) = unhex32(d) { self.sync.snapped_to.insert((id(i)?, d), *c); } }
+            // Before 3 a page too large for one object was written without its history: again, in several
+            let large: HashSet<&String> = s.pages.iter().filter(|(_, b)| s.repair < 3 && b.len() / 4 * 3 > MAX_UPDATE).map(|(i, _)| i).collect();
+            for (i, d, c) in s.snapped_to.iter().filter(|x| !large.contains(&x.0)) { if let Some(d) = unhex32(d) { self.sync.snapped_to.insert((id(i)?, d), *c); } }
             self.prefs = Prefs { resume: s.resume, shortcuts: s.shortcuts };
             self.last = s.last;
             self.sync.refused = s.refused;

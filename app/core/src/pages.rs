@@ -1833,6 +1833,57 @@ pub(crate) mod tests {
         assert_eq!(a.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"].as_array().unwrap().len(), 1);
     }
 
+    // What the build before wrote of a large page for a removed device was
+    // without its history, and noted as written: written again, in pieces, once,
+    // by two devices at a time, also when the first try fails and the app ends
+    #[test]
+    fn a_large_page_noted_as_written_without_its_history_is_written_again_once() {
+        let w = World::default();
+        let all = vec![public(1), public(2), public(3)];
+        let [mut ma, mut mb, mut mc] = [1, 2, 3].map(|n| mem(&w, n, vec![all.clone()]));
+        let (mut a, mut b, mut c) = (Pages::new(ma.device()), Pages::new(mb.device()), Pages::new(mc.device()));
+        let (page, block) = long_page(&mut a, &mut ma, 60, false);
+        b.pull(&mb).unwrap();
+        types(&mut b, &mut mb, &page, &block, "theirs").unwrap();
+        for (p, m) in [(&mut a, &mut ma), (&mut c, &mut mc)] {
+            p.pull(m).unwrap();
+            m.links.push(vec![public(1), public(3)]);
+            p.pull(m).unwrap();
+            p.push(m).unwrap();
+        }
+        drop((a, c));
+        let snaps = || w.files.borrow().keys().filter(|k| k.contains(&format!("{page}/s/"))).count();
+        assert!(snaps() > 0);
+        // as the build before left it
+        w.files.borrow_mut().retain(|k, _| !k.contains("/s/"));
+        for m in [&mut ma, &mut mc] {
+            let mut s: Value = serde_json::from_slice(&m.kept("state").unwrap().unwrap()).unwrap();
+            assert!(!s["snapped_to"].as_array().unwrap().is_empty());
+            s["repair"] = json!(2);
+            m.keep("state", &serde_json::to_vec(&s).unwrap()).unwrap();
+        }
+        let start = |m: &mut Mem| { let mut p = Pages::new(m.device()); p.restore(m).unwrap(); p.pull(m).unwrap(); let sent = p.push(m); (p, sent) };
+        ma.fail_puts = true;
+        assert!(start(&mut ma).1.is_err());
+        assert_eq!(snaps(), 0);
+        ma.fail_puts = false;
+        let (mut a, _) = start(&mut ma);
+        let (mut c, _) = start(&mut mc);
+        let n = snaps();
+        assert!(n >= 2, "each of the two wrote it");
+        for _ in 0..2 { start(&mut ma).1.unwrap(); start(&mut mc).1.unwrap(); }
+        assert_eq!(snaps(), n, "written once");
+        let mut links = ma.links.clone();
+        links.push(vec![public(1), public(3), public(4)]);
+        let md = mem(&w, 4, links);
+        let mut d = Pages::new(md.device());
+        for _ in 0..3 { d.pull(&md).unwrap(); a.pull(&ma).unwrap(); c.pull(&mc).unwrap(); }
+        let has = texts(&mut a, &page);
+        assert!(has.starts_with("theirs"));
+        assert!(texts(&mut c, &page) == has && texts(&mut d, &page) == has, "joined: {:?}", d.problems());
+        assert!(d.problems().is_empty(), "{:?}", d.problems());
+    }
+
     // A row or a column goes on one device while another writes in it, and two
     // devices put it back: the words are there, and it is there once
     #[test]
