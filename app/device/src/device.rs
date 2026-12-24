@@ -51,8 +51,6 @@ pub struct Inner {
     away: bool,
     // out for one call (`with_client_lent`), not a sync: a sync waits for it
     lent: bool,
-    // the thread of the call that has it
-    out_to: Option<std::thread::ThreadId>,
     // changes waiting for the client to come back from a sync: its next
     // step waits until they have had it, so they wait one step at most
     writers: usize,
@@ -261,7 +259,6 @@ impl Drop for Lent<'_> {
         if inner.lock.epoch() == self.epoch {
             inner.away = false;
             inner.lent = false;
-            inner.out_to = None;
             if let Some(mut c) = self.client.take().filter(|_| inner.lock.is_unlocked()) {
                 self.device.came_back(&mut c, self.epoch);
                 inner.client = Some(c);
@@ -274,14 +271,6 @@ impl Drop for Lent<'_> {
 }
 
 impl Inner {
-    // A call that has the client asks for it again: it would wait for itself
-    fn not_held_here(&self) -> Result<(), String> {
-        match self.out_to == Some(std::thread::current().id()) {
-            true => Err("this call has the storage already".into()),
-            false => Ok(()),
-        }
-    }
-
     fn locked(&mut self, why: Option<Why>) {
         if why.is_some() {
             // the files' keys go with the client, and what was attached;
@@ -292,7 +281,6 @@ impl Inner {
             // back, and the next sitting does not wait for it
             self.away = false;
             self.lent = false;
-            self.out_to = None;
             self.draft.clear();
         }
     }
@@ -375,7 +363,6 @@ impl Device {
                 seen: seen.clone(),
                 away: false,
                 lent: false,
-                out_to: None,
                 writers: 0,
             }),
             cfg,
@@ -756,12 +743,6 @@ impl Device {
         self.client_away(false, f)
     }
 
-    /// The same for a call of the window: `BUSY` when a call that borrowed
-    /// the client has not given it back within WRITE_WAIT
-    pub fn with_client_away_soon<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Result<Option<T>, String> {
-        self.client_out(false, Some(crate::reads::WRITE_WAIT), f)
-    }
-
     /// The same, never waited for: None too while a call or a sync has the
     /// client, or a change waits for it
     pub fn with_client_if_home<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
@@ -780,45 +761,30 @@ impl Device {
         let c = inner.client.take()?;
         self.views.changed(&c, inner.lock.epoch());
         inner.away = true;
-        inner.out_to = Some(std::thread::current().id());
         Some(c)
     }
 
     // `wait`: another sync that has the client is waited for too, for a
     // caller whose news that sync may have read the boxes too early to see
     fn client_away<T>(&self, wait: bool, f: impl FnOnce(&mut Client) -> T) -> Option<T> {
-        self.client_out(wait, None, f).unwrap_or_else(|e| {
-            eprintln!("the client is not lent: {e}");
-            None
-        })
-    }
-
-    // `most`: how long it is waited for at most
-    fn client_out<T>(&self, wait: bool, most: Option<std::time::Duration>, f: impl FnOnce(&mut Client) -> T) -> Result<Option<T>, String> {
-        let began = std::time::Instant::now();
         let (epoch, client) = {
             let mut inner = self.inner();
             // a call that borrowed it gives it back soon, and changes waiting
             // since the last step go first; a sync under way is this sync
             // already, unless it is to be waited for
             while inner.lent || (inner.writers > 0 && !inner.away) || (wait && inner.away) {
-                inner.not_held_here()?;
                 #[cfg(test)]
                 self.queued.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                inner = match most.map(|m| m.saturating_sub(began.elapsed())) {
-                    None => self.back.wait(inner).unwrap_or_else(|e| e.into_inner()),
-                    Some(left) if left.is_zero() => return Err(BUSY.into()),
-                    Some(left) => self.back.wait_timeout(inner, left).unwrap_or_else(|e| e.into_inner()).0,
-                };
+                inner = self.back.wait(inner).unwrap_or_else(|e| e.into_inner());
             }
             if inner.away || !inner.lock.is_unlocked() {
-                return Ok(None);
+                return None;
             }
             let epoch = inner.lock.epoch();
-            let Some(c) = self.take_out(&mut inner) else { return Ok(None) };
+            let c = self.take_out(&mut inner)?;
             (epoch, c)
         };
-        Ok(Some(Lent::to(self, epoch, client, None, f)))
+        Some(Lent::to(self, epoch, client, None, f))
     }
 
     // The client back from the network, the state held: what was saved into
@@ -871,7 +837,6 @@ impl Device {
             self.views.changed(&c, epoch);
             inner.away = true;
             inner.lent = true;
-            inner.out_to = Some(std::thread::current().id());
             (epoch, c)
         };
         let waited = began.elapsed().as_millis();
@@ -1430,7 +1395,6 @@ impl Device {
             }
         }
         let mut inner = self.inner();
-        inner.not_held_here()?;
         // the client out on the network: wait for it, not for a lock, and
         // on the window's path not past `wait`
         let began = std::time::Instant::now();
@@ -1981,7 +1945,7 @@ pub(crate) mod tests {
     // is cheap here (the key store's own tests hold the real cost): at the
     // real 128 MiB, the unlocks of the tests side by side took 4 to 6 s on a
     // macos-15-intel runner, and the unlock timings measured that, not boxes
-    pub(crate) fn device(dir: &Path) -> Device {
+    fn device(dir: &Path) -> Device {
         let mut cfg = Config::from_fleet();
         cfg.storage_url = None;
         cfg.storage_key = None;
