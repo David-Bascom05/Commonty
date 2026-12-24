@@ -28,7 +28,7 @@ export const catalog = [
     about: "Computers on your boxes, reached from anywhere" },
   { key: "sites", name: "Sites", icon: "globe", tile: "sites", screen: "sites", service: "Sites",
     about: "Websites served from your boxes" },
-  { key: "passwords", name: "Passwords", icon: "password", tile: "passwords", screen: "passwords", service: "Passwords",
+  { key: "passwords", name: "Passwords", icon: "padlock", tile: "passwords", screen: "passwords", service: "Passwords",
     about: "Your passwords, filled in by the Bitwarden apps" },
 ];
 

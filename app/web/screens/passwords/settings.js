@@ -78,7 +78,7 @@ export const passwordsSettings = {
     const main = (s) => {
       // an old link, or a device where Passwords was never opened: nothing to set here yet
       if (!s.on) {
-        const start = el("c-row", { icon: "password", title: "Not set up on this device", action: "Set up" });
+        const start = el("c-row", { icon: "padlock", title: "Not set up on this device", action: "Set up" });
         start.onaction = () => go("passwords");
         return [head("Passwords settings", "Passwords", () => go("passwords")), sets("Passwords", rows(start))];
       }
