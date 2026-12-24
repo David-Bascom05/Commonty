@@ -42,6 +42,8 @@ impl Box_ {
 pub struct Person {
     pub replica: Device,
     skew: u64,
+    /// past every batch of this log that was sent
+    tried: (LogId, u64),
 }
 
 #[derive(Default)]
@@ -51,6 +53,7 @@ pub struct Coverage {
     pub forgot: u64,
     pub removals: u64,
     pub rejoins: u64,
+    pub gathered: u64,
     pub replayed: u64,
     pub unsure: u64,
     pub crashes: u64,
@@ -115,15 +118,17 @@ impl World {
         }
     }
 
-    /// Own batches on a device's disk the model has not heard of
+    /// Own batches on a device's disk the model has not heard of, or has
+    /// under a number they were since joined at
     fn adopt(&mut self, i: usize) {
         let r = &self.people[i].replica;
-        let found: Vec<Batch> = r
-            .batches()
-            .filter(|b| b.0 == r.log && !self.written.iter().any(|w| w.log == b.0 && w.n == b.1))
-            .filter_map(|b| Batch::decode(&SimSeal.open(&b.0, b.1, b.2)?))
-            .collect();
-        self.written.extend(found);
+        let log = r.log;
+        let found: Vec<Batch> = r.batches().filter(|b| b.0 == log).filter_map(|b| Batch::decode(&SimSeal.open(&b.0, b.1, b.2)?)).collect();
+        if let Some(from) = found.iter().filter(|f| self.written.iter().any(|w| w.log == log && w.n == f.n && w != *f)).map(|f| f.n).min() {
+            self.written.retain(|w| w.log != log || w.n < from);
+        }
+        let new: Vec<Batch> = found.into_iter().filter(|f| !self.written.iter().any(|w| w.log == log && w.n == f.n)).collect();
+        self.written.extend(new);
     }
 
     fn write(&mut self, i: usize, ops: Vec<Op>) {
@@ -183,9 +188,12 @@ impl World {
         if p.replica.disk.died() {
             return;
         }
-        for (log, n, sealed) in p.replica.batches() {
-            b.put(log, n, sealed);
+        self.send(i, at);
+        if self.people[i].replica.disk.died() {
+            return;
         }
+        let p = &mut self.people[i];
+        let b = &mut self.boxes[at];
         let key = (p.replica.access().version, p.replica.settled().map(Checkpoint::id));
         if let Some(manifest) = b.candidates.get(&key) {
             if !p.replica.owes_ack() {
@@ -195,16 +203,37 @@ impl World {
         let owes = p.replica.owes_ack();
         if owes {
             self.write(i, Vec::new());
-            let p = &self.people[i];
-            if p.replica.disk.died() {
+            if self.people[i].replica.disk.died() {
                 return;
             }
-            for (log, n, sealed) in p.replica.batches() {
-                self.boxes[at].put(log, n, sealed);
-            }
+            self.send(i, at);
         }
         self.publish(i, was);
         self.people[i].replica.compact();
+    }
+
+    /// What a device holds goes to one box, its own that has not left in as
+    /// few batches as can be
+    fn send(&mut self, i: usize, at: usize) {
+        let p = &mut self.people[i];
+        let log = p.replica.log;
+        let held = self.boxes[at].batches.range((log, 0)..=(log, u64::MAX)).next_back().map_or(0, |((_, n), _)| n + 1);
+        let tried = if p.tried.0 == log { p.tried.1 } else { 0 };
+        if p.replica.gather(held.max(tried)) {
+            self.coverage.gathered += 1;
+            if !self.people[i].replica.disk.died() {
+                self.adopt(i);
+            }
+        }
+        let p = &mut self.people[i];
+        if p.replica.disk.died() {
+            return;
+        }
+        let most = p.replica.batches().filter(|b| b.0 == log).map(|b| b.1 + 1).max().unwrap_or(0);
+        p.tried = (log, most.max(tried));
+        for (log, n, sealed) in p.replica.batches() {
+            self.boxes[at].put(log, n, sealed);
+        }
     }
 
     /// Puts what a device holds on both boxes, and drops what settled
@@ -240,6 +269,9 @@ impl World {
         let key = (p.replica.access().version, p.replica.settled().map(Checkpoint::id));
         if !self.boxes[b].candidates.contains_key(&key) {
             let Some(cp) = p.replica.make_checkpoint() else { return };
+            let log = p.replica.log;
+            let own = p.replica.applied().get(&log).map_or(0, |h| h.count);
+            p.tried = (log, own.max(if p.tried.0 == log { p.tried.1 } else { 0 }));
             for bx in &mut self.boxes {
                 bx.candidates.entry(key).or_insert_with(|| cp.manifest());
             }
@@ -270,7 +302,7 @@ impl World {
                 replica.start_from_head(head, |name| pages.get(name).cloned());
             }
         }
-        self.people.push(Person { replica, skew: 0 });
+        self.people.push(Person { replica, skew: 0, tried: Default::default() });
     }
 
     fn remove(&mut self, admin: usize, device: usize) {

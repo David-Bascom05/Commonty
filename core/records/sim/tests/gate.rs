@@ -8,7 +8,7 @@ fn seeds(cfg: Config, n: u64) {
     let (from, to) = only.map_or((0, n), |s| (s, s + 1));
     let next = AtomicU64::new(from);
     let failed = std::sync::Mutex::new(None);
-    let totals: [AtomicU64; 7] = Default::default();
+    let totals: [AtomicU64; 8] = Default::default();
     std::thread::scope(|s| {
         for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
             s.spawn(|| loop {
@@ -21,7 +21,7 @@ fn seeds(cfg: Config, n: u64) {
                     *failed.lock().unwrap() = Some(seed);
                 }
                 let c = o.coverage;
-                for (t, v) in totals.iter().zip([c.writes, c.settled, c.forgot, c.removals, c.rejoins, c.replayed, c.crashes]) {
+                for (t, v) in totals.iter().zip([c.writes, c.settled, c.forgot, c.removals, c.rejoins, c.replayed, c.crashes, c.gathered]) {
                     t.fetch_add(v, Ordering::Relaxed);
                 }
             });
@@ -32,10 +32,10 @@ fn seeds(cfg: Config, n: u64) {
         panic!("seed {seed}: {}\n{:#?}", run(&short, &cfg).failure.unwrap_or_default(), short.steps);
     }
     let t: Vec<u64> = totals.iter().map(|t| t.load(Ordering::Relaxed)).collect();
-    println!("writes {} settled {} forgot {} removals {} rejoins {} replayed {} crashes {}", t[0], t[1], t[2], t[3], t[4], t[5], t[6]);
+    println!("writes {} settled {} forgot {} removals {} rejoins {} replayed {} crashes {} gathered {}", t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]);
     // a run that stops reaching these tests nothing
     if only.is_none() {
-        assert!(t[0] > 0 && t[1] > 0, "no writes or no checkpoint settled");
+        assert!(t[0] > 0 && t[1] > 0 && t[7] > 0, "no writes, no checkpoint settled or nothing joined");
     }
 }
 

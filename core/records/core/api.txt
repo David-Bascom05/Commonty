@@ -158,6 +158,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn compact(&mut self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn drop_own_from(&mut self, n: u64)
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn gather(&mut self, from: u64) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn list_under(&self, head: &[u8]) -> Option<(Vec<u8>, ListKeys, Arc<dyn PageStore>)>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Option<Checkpoint>

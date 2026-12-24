@@ -196,6 +196,8 @@ fn checkpoints_replace_batches_and_a_new_device_reads_them() {
     let w = world(2);
     let mut a = w.device("a", 11);
     let mut b = w.device("b", 12);
+    // a batch for each change, so that they pile up as fast as they can
+    (a.one_by_one, b.one_by_one) = (true, true);
     a.sync(&w.all()).unwrap();
     b.sync(&w.all()).unwrap();
     for i in 0..20 {
@@ -339,6 +341,8 @@ fn logs_stay_short_without_anyone_asking() {
     let w = world(1);
     let mut a = w.device("a", 11);
     let mut b = w.device("b", 12);
+    // a batch for each change, so that they pile up as fast as they can
+    (a.one_by_one, b.one_by_one) = (true, true);
     a.sync(&w.all()).unwrap();
     b.sync(&w.all()).unwrap();
     let held = || {
