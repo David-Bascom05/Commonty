@@ -223,6 +223,32 @@ fn an_upload_the_client_before_could_not_note_goes_again() {
     assert_eq!(other.get("sent").unwrap(), b"sent");
 }
 
+// A box that holds other content under a piece's name has the bundle go under
+// a new one: the new client's to do, and the one before changes nothing
+#[test]
+fn a_new_name_for_a_bundle_is_the_new_clients_to_give() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("device");
+    let mut first = Client::init(&dir, "laptop").unwrap().0;
+    first.add_box(&tmp.path().join("box"), "r", "h", "box").unwrap();
+    first.put("sent", b"sent").unwrap();
+    first.seal_open().unwrap();
+    first.save().unwrap();
+    let p = first.take_upload().unwrap().prepare().unwrap();
+    let mut second = Client::open(&dir).unwrap();
+    let cached = || -> std::collections::BTreeSet<_> { std::fs::read_dir(dir.join("cache")).unwrap().map(|e| e.unwrap().file_name()).collect() };
+    let before = cached();
+    let taken = commonty_storage::Error::Io(std::io::Error::other(commonty_storage::stripe::OTHER_PIECE));
+    assert!(first.upload_failed(&p, &taken).is_err());
+    assert_eq!(cached(), before);
+    second.upload_failed(&p, &taken).unwrap();
+    assert!(cached().is_disjoint(&before), "the bundle has a new name");
+    second.sync().unwrap();
+    assert_eq!(second.waiting_uploads(), 0);
+    drop((first, second));
+    assert_eq!(Client::open(&dir).unwrap().get("sent").unwrap(), b"sent");
+}
+
 // Only an opening takes the turn: a copy to read from, and a save beside a
 // locked client, leave it with the client
 #[test]
