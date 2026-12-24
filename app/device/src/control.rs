@@ -1495,6 +1495,9 @@ impl Device {
                 if let Err(e) = self.with_client_mut(|c| commonty_git::queue::run(c, &local, &repo)) {
                     eprintln!("merge queue of {repo}: {e}");
                 }
+                if let Err(e) = self.with_client_mut(|c| commonty_git::schedules::tick(c, &local, &repo, at)) {
+                    eprintln!("schedules of {repo}: {e}");
+                }
             }
         }
         // the scan asks the controller and reads the names log, each a

@@ -27,6 +27,7 @@ crate: pub mod record
 crate: pub mod releases
 crate: pub mod repo
 crate: pub mod runs
+crate: pub mod schedules
 crate: pub mod secrets
 crate: pub mod serve
 crate: pub mod shared
@@ -836,6 +837,7 @@ crate::runs: pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::
 crate::runs: pub fn report_of(artifacts: &[u8]) -> Report
 crate::runs: pub fn summary(log: &[u8], artifacts: &[u8]) -> Option<String>
 crate::runs: pub struct Runs
+crate::schedules: pub fn tick(c: &mut dyn Storage, local: &Local, name: &str, now: u64) -> Result<usize, String>
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub branches: Vec<String>
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub name: String
