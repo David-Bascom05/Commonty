@@ -293,7 +293,7 @@ export const computers = {
     const error = el("c-notice", { tone: "warn", className: "cp-error", hidden: true });
     const said = () => {
       error.hidden = !listError;
-      error.text = listError ? `${known ? "The list may be out of date" : "The list did not come"}: ${listError}` : "";
+      if (listError) error.failure = `${known ? "The list may be out of date" : "The list did not come"}: ${listError}`;
     };
     const draw = (list) => {
       said();

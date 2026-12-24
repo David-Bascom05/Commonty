@@ -9,6 +9,7 @@
 
 import { el, icon, link } from "../../kit/dom.js";
 import { markdown } from "../../kit/markdown.js";
+import { failure, says } from "../../kit/failure.js";
 import "../../kit/badge.js";
 import "../../kit/repohead.js";
 import "../../kit/tree.js";
@@ -189,6 +190,7 @@ function findField(placeholder, oninput, width) {
 
 const loading = () => el("div", { className: "empty", text: "Loading…" });
 const nothing = (text) => el("div", { className: "empty", text });
+const wrong = (e) => says(nothing(""), e);
 
 function copyButton(text, label) {
   return el("button", { type: "button", className: "sq", ariaLabel: label, title: label, onclick: async (e) => {
@@ -242,9 +244,9 @@ function popup(button, panel) {
 }
 
 function problem(e, root) {
-  const text = String(e?.message ?? e);
+  const { text } = failure(e);
   root.replaceChildren(el("div", { className: "git-page narrow" }, el("div", { className: "card notfound" },
-    icon("warn", 34), el("b", { text: /not found|no such|404/i.test(text) ? "Not found" : "This did not load" }), el("span", { text }))));
+    icon("warn", 34), el("b", { text: /not found|no such|404/i.test(text) ? "Not found" : "This did not load" }), says(el("span"), e))));
 }
 
 // ---- the screens
@@ -302,7 +304,7 @@ function home(p, host, root) {
   const members = el("div", { className: "card members" }, loading());
   root.append(el("main", { className: "git-page git-home" }, section,
     el("aside", { className: "side-col" }, el("h2", { text: "From members" }), members)));
-  host.data.mine().then((l) => { list = [...l].sort(byUpdated); redraw(); }).catch((e) => { section.lastChild.replaceWith(el("div", { className: "card" }, nothing(String(e)))); });
+  host.data.mine().then((l) => { list = [...l].sort(byUpdated); redraw(); }).catch((e) => { section.lastChild.replaceWith(el("div", { className: "card" }, wrong(e))); });
   host.data.recent().then((hits) => {
     const theirs = (hits.hits ?? []).filter((r) => r.owner !== host.me()).slice(0, 8);
     members.replaceChildren(...(theirs.length ? theirs.map((r) => link(to.repo(r.owner, r.name), { className: "member-row" },
@@ -375,7 +377,7 @@ function search(p, host, root) {
   const get = () => (type === "code" ? host.data.searchCode(full, page) : host.data.searchRepos(full, page));
   (full === q ? (type === "code" ? plainCode : plain) : get()).then(draw).catch((e) => {
     heading.textContent = `Search for “${q}”`;
-    results.replaceChildren(el("div", { className: "card" }, nothing(String(e))));
+    results.replaceChildren(el("div", { className: "card" }, wrong(e)));
   });
 }
 
@@ -610,7 +612,7 @@ function notifications(p, host, root) {
         el("span", { className: "by" }, el("span", { className: "mono", text: `${i.owner}/${i.repo}` }), el("span", { text: WHY[i.why] ?? "" }), el("span", { text: ago(i.time) }))),
       i.unread ? el("span", { className: "dot", ariaLabel: "Unread" }) : el("span")))
       : [nothing("Nothing yet")]));
-  }).catch((e) => list.replaceChildren(nothing(String(e))));
+  }).catch((e) => list.replaceChildren(wrong(e)));
 }
 
 // another member's public repository, forked under the person's own name
@@ -632,7 +634,7 @@ function forkBox(p, host, repo) {
       await host.data.fork(p.owner, p.repo, n);
       host.toast(`Forked as ${host.me()}/${n}`);
       host.go(to.repo(host.me(), n));
-    } catch (err) { said.textContent = String(err); go.disabled = false; }
+    } catch (err) { says(said, err); go.disabled = false; }
   } }, el("b", { text: `Fork ${p.owner}/${repo.name}` }),
     el("label", {}, el("span", { className: "label", text: "Name" }), name), said, el("div", { className: "buttons" }, go));
   return popup(button, panel);
@@ -703,7 +705,7 @@ function code(p, host, root) {
       const named = tree.entries.find((e) => e.kind === "file" && /^readme(\.(md|markdown|txt))?$/i.test(e.name));
       const getting = path ? (named ? host.data.blob(p.owner, p.repo, ref, named.path) : Promise.resolve(null)) : host.data.readme(p.owner, p.repo, ref);
       getting.then((b) => { if (b && b.text !== null && b.text !== undefined) readme.replaceWith(readmeCard(p, host, ref, b)); }).catch(() => {});
-    }).catch((e) => files.replaceChildren(nothing(String(e))));
+    }).catch((e) => files.replaceChildren(wrong(e)));
   });
 }
 
@@ -818,7 +820,7 @@ function file(p, host, root) {
       const view = el("c-code", { text: b.text, language: b.language ?? LANGS[ext] ?? "", raw: host.rawHref ? host.rawHref(p.owner, p.repo, ref, path) : undefined });
       body.replaceWith(view);
       if (b.truncated) view.after(el("c-notice", { text: "Only the start of this file is shown." }));
-    }).catch((e) => body.replaceChildren(nothing(String(e))));
+    }).catch((e) => body.replaceChildren(wrong(e)));
   });
 }
 
@@ -867,7 +869,7 @@ function commits(p, host, root) {
       all.push(...(l.commits ?? []));
       next = l.next ?? null;
       draw();
-    }).catch((e) => list.replaceChildren(el("div", { className: "card" }, nothing(String(e)))));
+    }).catch((e) => list.replaceChildren(el("div", { className: "card" }, wrong(e))));
     load();
   });
 }
@@ -955,7 +957,7 @@ function branches(p, host, root) {
           name.value = ""; said.textContent = ""; form.hidden = true;
           host.toast(`Created ${n}`);
           draw();
-        } catch (err) { said.textContent = String(err); }
+        } catch (err) { says(said, err); }
       };
       form.fillFrom = () => from.update({ options: all.map((b) => ({ value: b.name })), value: repo.defaultBranch });
     }
@@ -963,7 +965,7 @@ function branches(p, host, root) {
       all = [...b].sort((a, z) => (a.name === repo.defaultBranch ? -1 : z.name === repo.defaultBranch ? 1 : (z.commit?.committer?.time ?? 0) - (a.commit?.committer?.time ?? 0)));
       form.fillFrom?.();
       draw();
-    }).catch((e) => list.replaceChildren(nothing(String(e))));
+    }).catch((e) => list.replaceChildren(wrong(e)));
   });
 }
 
@@ -1013,7 +1015,7 @@ function actions(p, host, root) {
           catch (e) { host.fail(e); }
         }) : null);
     }) : [nothing("No runs yet")]));
-    host.data.runs(p.owner, p.repo).then((r) => { runs = r; draw(); }).catch((e) => list.replaceChildren(nothing(String(e))));
+    host.data.runs(p.owner, p.repo).then((r) => { runs = r; draw(); }).catch((e) => list.replaceChildren(wrong(e)));
     if (!mine) return;
     const caches = el("div", { className: "card rrows" }, loading());
     const head = el("div", { className: "tools" }, el("h1", { text: "Caches" }), el("span", { className: "grow" }));
@@ -1032,7 +1034,7 @@ function actions(p, host, root) {
           catch (e) { host.fail(e); }
         }))) : [nothing("No caches")]));
     };
-    host.data.caches(p.repo).then((c) => { all = c; drawCaches(); }).catch((e) => caches.replaceChildren(nothing(String(e))));
+    host.data.caches(p.repo).then((c) => { all = c; drawCaches(); }).catch((e) => caches.replaceChildren(wrong(e)));
     pinnedActions(p, host, main);
   });
 }
@@ -1090,9 +1092,9 @@ function pinnedActions(p, host, main) {
       form.hidden = true; uses.value = "";
       host.toast(`Pinned ${pin.uses}`);
       draw();
-    } catch (err) { said.textContent = String(err); }
+    } catch (err) { says(said, err); }
   };
-  host.data.actions(p.repo).then((a) => { pins = a.pins; draw(); }).catch((e) => rows.replaceChildren(nothing(String(e))));
+  host.data.actions(p.repo).then((a) => { pins = a.pins; draw(); }).catch((e) => rows.replaceChildren(wrong(e)));
 }
 
 // Releases on tags: notes and files; the member's own repository makes one
@@ -1153,10 +1155,10 @@ function releases(p, host, root) {
           form.hidden = true; said.textContent = ""; notes.value = ""; title.value = "";
           host.toast(`Published ${r.tag}`);
           draw();
-        } catch (err) { said.textContent = String(err); }
+        } catch (err) { says(said, err); }
       };
     }
-    host.data.releases(p.owner, p.repo).then((r) => { all = r; draw(); }).catch((e) => list.replaceChildren(el("div", { className: "card" }, nothing(String(e)))));
+    host.data.releases(p.owner, p.repo).then((r) => { all = r; draw(); }).catch((e) => list.replaceChildren(el("div", { className: "card" }, wrong(e))));
   });
 }
 
@@ -1213,7 +1215,7 @@ function packages(p, host, root) {
             catch (e) { host.fail(e); }
           }) : null))))) : [el("div", { className: "card" }, nothing("No packages yet"))]));
     };
-    host.data.packages(p.owner, p.repo).then((r) => { all = r; draw(); }).catch((e) => list.replaceChildren(el("div", { className: "card" }, nothing(String(e)))));
+    host.data.packages(p.owner, p.repo).then((r) => { all = r; draw(); }).catch((e) => list.replaceChildren(el("div", { className: "card" }, wrong(e))));
   });
 }
 
@@ -1290,7 +1292,7 @@ function images(p, host, root) {
       }));
     };
     const load = () => host.data.images(p.repo, ref).then((r) => { found = r; draw(); })
-      .catch((e) => list.replaceChildren(el("div", { className: "card" }, nothing(String(e)))));
+      .catch((e) => list.replaceChildren(el("div", { className: "card" }, wrong(e))));
     load();
   });
 }
@@ -1309,7 +1311,7 @@ function settings(p, host, root) {
       if (bad) return;
       rename.disabled = true;
       try { await host.data.rename(p.repo, n); host.toast(`Renamed to ${n}`); host.go(to.settings(p.owner, n)); }
-      catch (e) { nameSaid.textContent = String(e); rename.disabled = false; }
+      catch (e) { says(nameSaid, e); rename.disabled = false; }
     } });
     const flip = el("button", { type: "button", className: "gbtn big", onclick: async () => {
       flip.disabled = true;
@@ -1401,7 +1403,7 @@ function threads(p, host, root) {
       got = r;
       if (r.verified === false) { newOne?.remove(); tools.append(unverified()); }
       draw();
-    }).catch((e) => list.replaceChildren(nothing(String(e))));
+    }).catch((e) => list.replaceChildren(wrong(e)));
   });
 }
 
@@ -1418,7 +1420,7 @@ function newIssue(p, host, root) {
       try {
         const r = await host.data.newIssue(p.owner, p.repo, title.value.trim(), body.value);
         host.go(to.issue(p.owner, p.repo, r.number));
-      } catch (err) { said.textContent = String(err); go.disabled = false; }
+      } catch (err) { says(said, err); go.disabled = false; }
     } }, el("h1", { text: "New issue" }), title, body, said,
       el("div", { className: "buttons" }, go, linkBtn(to.issues(p.owner, p.repo), "Cancel", "", "big"))));
     title.focus();
@@ -1457,7 +1459,7 @@ function newPull(p, host, root) {
           const r = await host.data.newPull(p.repo, title.value.trim(), body.value, base.value, head.value, draft.checked);
           host.go(to.pull(p.owner, p.repo, r.number));
         }
-      } catch (err) { said.textContent = String(err); go.disabled = false; }
+      } catch (err) { says(said, err); go.disabled = false; }
     } }, el("h1", { text: "New pull request" }),
       el("div", { className: "compare" }, icon("pull", 16),
         target, base, el("span", { className: "arrow", text: "←" }), head),
@@ -1470,14 +1472,14 @@ function newPull(p, host, root) {
       const names = bs.map((b) => b.name);
       const into = names.includes(repo.defaultBranch) ? repo.defaultBranch : names[0];
       base.update({ options: names.map((n) => ({ value: n })), value: into });
-    }).catch((e) => { said.textContent = String(e); });
+    }).catch((e) => { says(said, e); });
     target?.addEventListener("change", bases);
     Promise.all([host.data.branches(p.owner, p.repo, true), bases()]).then(([bs]) => {
       const names = bs.map((b) => b.name);
       const from = p.head && names.includes(p.head) ? p.head : names.find((n) => n !== repo.defaultBranch) ?? repo.defaultBranch;
       head.update({ options: names.map((n) => ({ value: n })), value: from });
       fill();
-    }).catch((e) => { said.textContent = String(e); });
+    }).catch((e) => { says(said, e); });
   });
 }
 
@@ -1604,7 +1606,7 @@ function thread(p, host, root) {
           const go = el("button", { type: "button", className: "gbtn primary", text: "Merge", disabled: !t.merge.ready || Boolean(t.below) || t.draft, onclick: async () => {
             go.disabled = true;
             try { await host.data.merge(p.repo, p.number, method.value); host.toast(`Merged #${p.number}`); await load(); }
-            catch (e) { said.textContent = String(e); go.disabled = false; }
+            catch (e) { says(said, e); go.disabled = false; }
           } });
           side.push(el("section", { className: `card tside merge ${t.merge.ready ? "ready" : "blocked"}` },
             el("h2", { text: t.merge.ready ? "Ready to merge" : "Not ready to merge" }),
