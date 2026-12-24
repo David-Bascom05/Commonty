@@ -310,6 +310,12 @@ pub fn that_knows(dir: &Path, how: Known) -> Device {
         std::fs::remove_file(file).unwrap();
         let d = again(dir);
         d.unlock(Some(PIN)).unwrap();
+        // the box answers, as at a start at home
+        d.with_client_mut(|c| {
+            c.attach(PLACE, "r", "h", "box", std::sync::Arc::new(crate::net::Reach::new(slow.clone())));
+            Ok(())
+        })
+        .unwrap();
         return d;
     }
     slow.refuse(Some("index/"));
