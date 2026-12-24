@@ -61,3 +61,5 @@ mod e2e_close;
 mod e2e_homes;
 #[cfg(all(test, unix))]
 mod e2e_unlock;
+#[cfg(all(test, unix))]
+mod e2e_upgrade;
