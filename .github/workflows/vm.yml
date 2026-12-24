@@ -71,6 +71,9 @@ jobs:
     if: needs.changes.outputs.vm != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
     outputs:
       vm: ${{ steps.build.outputs.vm }}
     steps:
@@ -80,6 +83,13 @@ jobs:
       - name: No live service
         run: python3 .github/no_live.py
       - uses: ./.github/actions/vm-test
+      # this scratch branch alone: what an earlier run of it built
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51675125973 -R "$GITHUB_REPOSITORY" -n vm -D "$RUNNER_TEMP/old"
+          jq -r '.cached[]' "$RUNNER_TEMP/old/storage-mixed.json" | nix copy --from https://cache.nixos.org --stdin
+          for f in "$RUNNER_TEMP"/old/*.zst; do zstd -dcq "$f" | sudo "$(command -v nix-store)" --import > /dev/null; done
       - id: build
         env:
           CHECKS: ${{ needs.changes.outputs.vm }}
