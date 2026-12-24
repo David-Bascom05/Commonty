@@ -65,11 +65,14 @@ crate::background: #[cfg(desktop)] pub fn tray(app: &tauri::App) -> tauri::Resul
 crate::background: #[cfg(desktop)] pub fn unanswered(app: &AppHandle, running: Option<commonty_app_device::instance::Running>)
 crate::background: #[cfg(mobile)] pub fn plugins<R: Runtime>(b: tauri::Builder<R>) -> tauri::Builder<R>
 crate::background: pub fn apply<R: Runtime>(app: &AppHandle<R>, settings: &Settings)
+crate::commands: #[derive(Clone)] pub struct Window(pub tauri::AppHandle)
+crate::commands: impl buckets::Holds for Window
 crate::commands: pub fn activity(device: State<'_, Device>)
 crate::commands: pub fn add_box(device: State<'_, Device>, id: String) -> Result<BoxView, String>
 crate::commands: pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Value, String>
 crate::commands: pub fn agent(app: tauri::AppHandle, device: State<'_, Device>, agent: State<'_, crate::agent::Agent>, action: serde_json::Value, pin: Option<Zeroizing<String>>) -> Result<serde_json::Value, String>
 crate::commands: pub fn apps(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
+crate::commands: pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn change_pin(device: State<'_, Device>, pin: Zeroizing<String>, new_pin: Zeroizing<String>) -> Result<(), String>
 crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
@@ -101,9 +104,11 @@ crate::commands: pub fn status(device: State<'_, Device>) -> Status
 crate::commands: pub fn storage_usage(device: State<'_, Device>) -> Result<Usage, String>
 crate::commands: pub fn try_now(app: tauri::AppHandle, device: State<'_, Device>) -> serde_json::Value
 crate::commands: pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zeroizing<String>>) -> Result<(), String>
+crate::doortest: impl Service for Hold
 crate::doortest: pub fn calls() -> Vec<(&'static str, Value)>
 crate::doortest: pub fn device(dir: &Path) -> Device
 crate::doortest: pub fn on() -> bool
+crate::doortest: pub fn report(command: &str, payload: &tauri::ipc::InvokeBody) -> bool
 crate::doortest: pub fn run(app: tauri::AppHandle)
 crate::doortest: pub fn said(name: &str, value: &Value) -> bool
 crate::doortest: pub fn seen_status()
@@ -118,6 +123,7 @@ crate::headless: pub fn display_number(display: &str) -> Option<u32>
 crate::headless: pub fn folders(root: &Path) -> Vec<(&'static str, PathBuf)>
 crate::headless: pub fn isolate() -> Option<PathBuf>
 crate::headless: pub fn live_root(home: Option<OsString>, person_home: Option<OsString>, person_data: Option<OsString>) -> Result<PathBuf, String>
+crate::headless: pub fn on_hosted_runner(test: &str, runner: Option<OsString>) -> bool
 crate::headless: pub fn uncomposited(test: &str, off: Option<OsString>) -> Option<String>
 crate::headless: pub fn wanted(args: &[String]) -> Option<&'static str>
 crate::headless: pub fn xvfb_serves(cmdlines: &[Vec<u8>], n: u32) -> bool
@@ -164,6 +170,7 @@ crate::services::prelude: pub use commonty_app_pages::prelude::*
 crate::services::prelude: pub use commonty_app_passwords::prelude::*
 crate::services::prelude: pub use commonty_app_photos::prelude::*
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
+crate::smoke: pub fn began()
 crate::smoke: pub fn seen_status()
 crate::smoke: pub fn start()
 crate::tell: pub fn account(app: &tauri::AppHandle)

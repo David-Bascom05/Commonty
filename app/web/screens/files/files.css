@@ -42,3 +42,8 @@
   .viewer main { padding: 12px; }
   .viewer .page { padding: 20px; }
 }
+
+/* Buckets (buckets.js): its forms and a new key's lines */
+.buckets form, .buckets .bucket-made { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.buckets form c-button { align-self: flex-start; }
+.bucket-line { display: flex; flex-direction: column; gap: 4px; font-size: 14px; font-weight: 600; }

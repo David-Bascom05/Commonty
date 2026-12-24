@@ -646,7 +646,7 @@ pub struct Header {
 
 pub const SIG: usize = 64;
 pub const BATCH_CONTEXT: &[u8] = b"commonty git talk v1\0";
-pub const NUMBER_CONTEXT: &[u8] = b"commonty git number v1\0";
+pub use commonty_accounts_order::{number_message, NUMBER_CONTEXT};
 pub const STAMP_CONTEXT: &[u8] = b"commonty git stamp v1\0";
 
 pub fn write_header(h: &Header, o: &mut Out) {
@@ -735,16 +735,6 @@ pub fn stamp_message(record: &Key, index: u64, subject_hash: &[u8; 32]) -> Vec<u
     let mut m = STAMP_CONTEXT.to_vec();
     m.extend_from_slice(record);
     m.extend_from_slice(&index.to_be_bytes());
-    m.extend_from_slice(subject_hash);
-    m
-}
-
-// What the counter signs: the repository's opaque id, the number, and the
-// hash of the record it goes to (ticket_subject, without the number). Nothing of its content.
-pub fn number_message(rid: &[u8; 16], number: u64, subject_hash: &[u8; 32]) -> Vec<u8> {
-    let mut m = NUMBER_CONTEXT.to_vec();
-    m.extend_from_slice(rid);
-    m.extend_from_slice(&number.to_be_bytes());
     m.extend_from_slice(subject_hash);
     m
 }

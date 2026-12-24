@@ -546,6 +546,7 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -564,6 +565,7 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -1255,6 +1257,7 @@ dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-worker",
+ "commonty-power",
  "commonty-provenance",
  "commonty-updates-core",
  "ed25519-dalek 2.2.0",
@@ -1272,6 +1275,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "commonty-accounts-core",
+ "commonty-accounts-limited",
  "commonty-accounts-worker",
  "crypto_box",
  "ed25519-dalek 2.2.0",
@@ -1312,10 +1316,9 @@ dependencies = [
  "blake3",
  "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-testing",
  "commonty-accounts-worker",
  "commonty-feed",
- "commonty-photos-core",
- "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-core",
  "commonty-storage-net",
@@ -1334,6 +1337,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-accounts-limited"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts-core",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "commonty-accounts-mail-test"
 version = "0.1.0"
 dependencies = [
@@ -1342,13 +1358,36 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-mail-core",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "hex",
+ "proptest",
  "serde_json",
  "ssh-key",
  "tempfile",
  "ureq",
+]
+
+[[package]]
+name = "commonty-accounts-order"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
+name = "commonty-accounts-testing"
+version = "0.1.0"
+dependencies = [
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "serde_json",
+ "ssh-key",
 ]
 
 [[package]]
@@ -1360,8 +1399,8 @@ dependencies = [
  "blake3",
  "commonty-accounts-core",
  "commonty-accounts-guests",
- "commonty-git-core",
- "commonty-mail-core",
+ "commonty-accounts-limited",
+ "commonty-accounts-order",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "hex",
@@ -1382,7 +1421,8 @@ dependencies = [
 name = "commonty-agent"
 version = "0.1.0"
 dependencies = [
- "commonty-git-core",
+ "commonty-accounts-limited",
+ "commonty-accounts-order",
  "libc",
  "serde",
  "serde_json",
@@ -1519,12 +1559,6 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
- "commonty-mail",
- "commonty-mail-core",
- "commonty-pages-core",
- "commonty-pages-engine",
- "commonty-storage",
- "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
  "hex",
  "mail-builder",
@@ -1535,7 +1569,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "tempfile",
  "zeroize",
 ]
 
@@ -1549,21 +1582,18 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-keys",
+ "commonty-accounts-limited",
  "commonty-accounts-worker",
  "commonty-agent",
  "commonty-app-authn",
  "commonty-app-core",
  "commonty-app-keystore",
- "commonty-ci-client",
- "commonty-ci-workflow",
+ "commonty-buckets",
+ "commonty-buckets-files",
  "commonty-control-worker",
  "commonty-feed",
- "commonty-git",
  "commonty-held",
- "commonty-mail",
- "commonty-mail-box",
  "commonty-network",
- "commonty-photos-store",
  "commonty-storage",
  "commonty-storage-net",
  "commonty-transport",
@@ -1597,7 +1627,6 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-guests",
  "commonty-accounts-worker",
- "commonty-app-computers",
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
@@ -1625,9 +1654,13 @@ version = "0.1.0"
 dependencies = [
  "commonty-accounts",
  "commonty-accounts-core",
+ "commonty-accounts-worker",
+ "commonty-agent",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-ci-client",
  "commonty-ci-workflow",
+ "commonty-control-worker",
  "commonty-git",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -1637,6 +1670,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "zeroize",
 ]
 
 [[package]]
@@ -1677,6 +1711,7 @@ dependencies = [
  "commonty-app-keystore",
  "commonty-mail",
  "commonty-mail-box",
+ "commonty-mail-core",
  "commonty-storage",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",
@@ -1756,10 +1791,17 @@ dependencies = [
 name = "commonty-app-pages"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-pages-core",
+ "commonty-pages-engine",
  "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "getrandom 0.2.17",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
 ]
 
@@ -1793,15 +1835,14 @@ dependencies = [
  "commonty-app-core",
  "commonty-app-device",
  "commonty-app-keystore",
- "commonty-app-movies",
  "commonty-app-org",
  "commonty-feed",
- "commonty-movies-convert",
  "commonty-photos-core",
  "commonty-photos-import",
  "commonty-photos-render",
  "commonty-photos-store",
  "commonty-storage",
+ "commonty-storage-ffmpeg",
  "commonty-storage-net",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -1819,8 +1860,10 @@ name = "commonty-app-updater"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "commonty-accounts",
  "commonty-app-core",
  "commonty-app-device",
+ "commonty-app-keystore",
  "minisign",
  "reqwest",
  "rustls",
@@ -1832,14 +1875,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-buckets"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "commonty-accounts-limited",
+ "ed25519-dalek 2.2.0",
+ "futures-util",
+ "getrandom 0.2.17",
+ "hex",
+ "hmac 0.12.1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "commonty-buckets-files"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-limited",
+ "commonty-accounts-worker",
+ "commonty-buckets",
+ "commonty-storage",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssh-key",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "commonty-ci-client"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "blake3",
  "chacha20poly1305",
  "commonty-ci-core",
  "commonty-ci-workflow",
+ "commonty-control-jobs",
  "commonty-control-worker",
  "commonty-storage",
  "crypto_box",
@@ -1912,6 +1996,7 @@ version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
  "commonty-ci-core",
+ "commonty-control-jobs",
  "crypto_box",
  "ed25519-dalek 2.2.0",
  "getrandom 0.2.17",
@@ -1927,19 +2012,15 @@ dependencies = [
 name = "commonty-compute-box"
 version = "0.1.0"
 dependencies = [
- "chacha20poly1305",
  "commonty-accounts-worker",
  "commonty-compute-core",
  "commonty-control-worker",
- "commonty-games-core",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
  "hex",
- "hkdf 0.12.4",
  "libc",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "ssh-key",
 ]
 
@@ -1953,14 +2034,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-compute-program"
+version = "0.1.0"
+dependencies = [
+ "commonty-compute-box",
+ "commonty-compute-core",
+ "commonty-control-worker",
+ "commonty-games-box",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-control-agent"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "commonty-ci-client",
- "commonty-ci-workflow",
  "commonty-control-core",
+ "commonty-control-jobs",
  "commonty-control-worker",
+ "commonty-power",
  "commonty-provenance",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -1977,6 +2069,20 @@ name = "commonty-control-core"
 version = "0.1.0"
 
 [[package]]
+name = "commonty-control-jobs"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-control-worker",
+ "commonty-storage",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "commonty-control-worker"
 version = "0.1.0"
 dependencies = [
@@ -1985,7 +2091,6 @@ dependencies = [
  "commonty-accounts-core",
  "commonty-accounts-worker",
  "commonty-ci-core",
- "commonty-ci-workflow",
  "commonty-compute-core",
  "commonty-control-core",
  "commonty-provenance",
@@ -2016,6 +2121,8 @@ dependencies = [
 name = "commonty-decision-eval"
 version = "0.1.0"
 dependencies = [
+ "commonty-mail",
+ "commonty-monty",
  "commonty-monty-api",
  "serde",
  "serde_json",
@@ -2040,6 +2147,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-games-box"
+version = "0.1.0"
+dependencies = [
+ "chacha20poly1305",
+ "commonty-compute-box",
+ "commonty-games-core",
+ "hex",
+ "hkdf 0.12.4",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -2144,6 +2266,7 @@ dependencies = [
 name = "commonty-git-core"
 version = "0.1.0"
 dependencies = [
+ "commonty-accounts-order",
  "proptest",
 ]
 
@@ -2205,7 +2328,6 @@ dependencies = [
  "aes-gcm 0.10.3",
  "blake3",
  "commonty-mail-core",
- "commonty-monty",
  "commonty-monty-api",
  "commonty-storage",
  "ed25519-dalek 2.2.0",
@@ -2263,7 +2385,9 @@ dependencies = [
  "commonty-monty-w5",
  "commonty-monty-w8",
  "commonty-monty-w9",
+ "commonty-movies-monty",
  "commonty-pages-monty",
+ "commonty-photos-monty",
  "commonty-projects-monty",
  "serde_json",
 ]
@@ -2294,8 +2418,6 @@ name = "commonty-monty-w5"
 version = "0.1.0"
 dependencies = [
  "commonty-monty-api",
- "commonty-movies-core",
- "commonty-photos-core",
  "serde_json",
 ]
 
@@ -2318,6 +2440,8 @@ name = "commonty-movies-convert"
 version = "0.1.0"
 dependencies = [
  "commonty-movies-core",
+ "commonty-storage-convert",
+ "commonty-storage-ffmpeg",
  "getrandom 0.3.4",
  "libc",
 ]
@@ -2333,14 +2457,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-movies-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "commonty-movies-core",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-movies-store"
 version = "0.1.0"
 dependencies = [
  "blake3",
  "commonty-movies-core",
- "commonty-photos-core",
- "commonty-photos-store",
  "commonty-storage",
+ "commonty-storage-media",
  "serde",
  "serde_json",
  "tempfile",
@@ -2358,7 +2490,6 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-control-worker",
  "commonty-feed",
- "commonty-games-core",
  "commonty-storage",
  "commonty-transport",
  "ed25519-dalek 2.2.0",
@@ -2472,6 +2603,7 @@ name = "commonty-photos-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-storage-media",
  "hex",
  "proptest",
  "serde",
@@ -2497,6 +2629,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-photos-monty"
+version = "0.1.0"
+dependencies = [
+ "commonty-monty-api",
+ "commonty-photos-core",
+ "serde_json",
+]
+
+[[package]]
 name = "commonty-photos-render"
 version = "0.1.0"
 dependencies = [
@@ -2516,10 +2657,18 @@ name = "commonty-photos-store"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "commonty-accounts",
+ "commonty-accounts-core",
+ "commonty-accounts-keys",
+ "commonty-accounts-testing",
+ "commonty-accounts-worker",
  "commonty-photos-codecs",
  "commonty-photos-core",
  "commonty-photos-render",
  "commonty-storage",
+ "commonty-storage-media",
+ "commonty-storage-net",
+ "ed25519-dalek 2.2.0",
  "flate2",
  "hex",
  "image",
@@ -2529,6 +2678,10 @@ dependencies = [
  "serde_json",
  "tempfile",
 ]
+
+[[package]]
+name = "commonty-power"
+version = "0.1.0"
 
 [[package]]
 name = "commonty-projects-monty"
@@ -2582,10 +2735,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "commonty-storage-convert"
+version = "0.1.0"
+
+[[package]]
 name = "commonty-storage-core"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "commonty-storage-ffmpeg"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+]
+
+[[package]]
+name = "commonty-storage-media"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "commonty-storage",
+ "hex",
+ "tempfile",
 ]
 
 [[package]]
@@ -2600,10 +2775,9 @@ dependencies = [
  "commonty-accounts-guests",
  "commonty-accounts-worker",
  "commonty-feed",
- "commonty-games-core",
- "commonty-movies-convert",
  "commonty-network",
  "commonty-storage",
+ "commonty-storage-convert",
  "commonty-storage-core",
  "commonty-transport",
  "crypto_box",
@@ -11740,6 +11914,7 @@ dependencies = [
  "tokio",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]

@@ -672,7 +672,7 @@ fn a_stale_holder_in_the_list_does_not_block_the_move() {
     let x = (0..4).max_by_key(|i| pieces(&w.boxes[*i])).unwrap();
     let place = 100 + x as u64;
     let held = pieces(&w.boxes[x]) as u64;
-    for b in w.c.cat.bundles.values_mut() {
+    w.c.cat.bundles.change(|_| true, |b| {
         let st = b.stripe.as_mut().unwrap();
         let free = (100..104)
             .find(|p| !st.holders.iter().any(|h| h.place == *p))
@@ -682,7 +682,7 @@ fn a_stale_holder_in_the_list_does_not_block_the_move() {
             place: free,
             gen: 0,
         });
-    }
+    });
     w.c.set_drained(BTreeMap::from([(place, 0)])).unwrap();
     let d = w.c.drain(place).unwrap();
     assert_eq!((d.moved, d.no_room), (held, 0));

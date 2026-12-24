@@ -214,11 +214,16 @@ records noted      first of the 160 left: the record of a piece already sent,
                    when the box it went to has not confirmed it, up to 3
                    frames each and none to a box that is silent
 rebuilds           next; one starts only when
-                   all its frames are there, waits out a full minute, and what
+                   all its frames are there, waits out a full minute or a
+                   short refusal by the Worker, and what
                    it read stays on the box's disk until it is done
+an emptied disk    next: what else a box is to hold that answered without a
+                   piece, 2 frames asked for each and about 9 in all for one
+                   rebuilt; ended by four found in a row
 room and disks     of a box only the relay reaches: every 3 hours, every
                    hour for all of them together at most; disks once a day
 checks             60 at most, spread over the day, none while a rebuild waits
+                   or an emptied disk is gone through
 ```
 
 A box reached any other way is asked as always, at no cost here. Which stripes

@@ -10,7 +10,7 @@ use commonty_storage_core::durable::Holder;
 use commonty_storage_net::arbiter::FleetBox;
 use commonty_storage_net::config::{place_id, BoxConfig};
 use commonty_storage_net::listed::Listed;
-use commonty_storage_net::relay_budget::{RelayBudget, BOX};
+use commonty_storage_net::relay_budget::{Caps, RelayBudget, BOX};
 use commonty_storage_net::server::PieceServer;
 use commonty_storage_net::service::Repairer;
 use commonty_storage_net::wire::{hex, now, skip};
@@ -66,6 +66,8 @@ pub struct World {
     pub boxes: Vec<Box_>,
     pub listed: Arc<Listed>,
     pub stripes: Vec<Stripe>,
+    // each member's; the first is `owner` with `stripes`
+    pub members: Vec<([u8; 32], Vec<Stripe>)>,
     pub keys: Vec<[u8; 32]>,
     pub ends: Arc<std::sync::OnceLock<Ends>>,
     pub owner: [u8; 32],
@@ -122,10 +124,28 @@ fn relay(ends: Arc<std::sync::OnceLock<Ends>>, power: Arc<Faults>) -> String {
 }
 
 pub fn world(n: usize, stripes: u32) -> World {
+    laid(n, stripes, &|x, j| (j + x) % n)
+}
+
+// the same boxes for each stripe, which of its pieces each has going round
+pub fn mixed(n: usize, stripes: u32) -> World {
+    laid(n, stripes, &|x, j| ((j + x / n) % 3 + x) % n)
+}
+
+// piece `j` of stripe `x` on box `at(x, j)`
+pub fn laid(n: usize, stripes: u32, at_box: &dyn Fn(usize, usize) -> usize) -> World {
+    shared(n, BOX, &[(stripes, 2, 1)], &|_, x, j| at_box(x, j))
+}
+
+// the same for several members, each with so many stripes of k and m, piece `j`
+// of its stripe `x` on box `at(member, x, j)`: in the order their keys sort
+pub fn shared(n: usize, caps: Caps, members: &[(u32, u32, u32)], at_box: &dyn Fn(usize, usize, usize) -> usize) -> World {
     // power is cut by Faults, not by the disk: no need to wait for its flushes
     let memory = std::path::Path::new("/dev/shm");
     let dir = if memory.is_dir() { TempDir::new_in(memory) } else { TempDir::new() }.unwrap();
-    let keys = Keys::generate().unwrap();
+    let mut of: Vec<Keys> = members.iter().map(|_| Keys::generate().unwrap()).collect();
+    of.sort_by_key(|k| k.owner());
+    let owners: Vec<[u8; 32]> = of.iter().map(|k| k.owner()).collect();
     let box_keys: Vec<SigningKey> = (0..n).map(|i| SigningKey::from_bytes(&[i as u8 + 1; 32])).collect();
     let public: Vec<[u8; 32]> = box_keys.iter().map(|k| k.verifying_key().to_bytes()).collect();
     let listed = Arc::new(Listed::new(public.iter().enumerate().map(|(i, k)| FleetBox {
@@ -143,13 +163,13 @@ pub fn world(n: usize, stripes: u32) -> World {
         let (up, late) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)));
         let cfg: BoxConfig = serde_json::from_value(serde_json::json!({
             "listen": "127.0.0.1:0", "data": at, "key_file": dir.path().join(format!("box{i}.key")),
-            "owners": [hex(&keys.owner())], "name": format!("box{i}"), "relay": url,
+            "owners": owners.iter().map(|o| hex(o)).collect::<Vec<_>>(), "name": format!("box{i}"), "relay": url,
         })).unwrap();
-        let budget = Arc::new(RelayBudget::new(BOX));
+        let budget = Arc::new(RelayBudget::new(caps));
         let start = {
-            let (disk, key, owner, arbiter, listed, budget) = (disk.clone(), key.clone(), keys.owner(), arbiter.clone(), listed.clone(), budget.clone());
+            let (disk, key, owners, arbiter, listed, budget) = (disk.clone(), key.clone(), owners.clone(), arbiter.clone(), listed.clone(), budget.clone());
             Box::new(move || {
-                let server = PieceServer::new(disk.clone(), key.clone(), &[owner], &[], &[], 1 << 30)
+                let server = PieceServer::new(disk.clone(), key.clone(), &owners, &[], &[], 1 << 30)
                     .with_arbiter(arbiter.leases.key()).with_listed(listed.clone());
                 let mut repair = Repairer::new(&cfg, &key, disk.clone()).unwrap().with_listed(listed.clone()).with_relay_budget(budget.clone());
                 repair.arbiter = arbiter.clone();
@@ -158,35 +178,40 @@ pub fn world(n: usize, stripes: u32) -> World {
         };
         let (server, repair) = start();
         served.insert(hex(&public[i]), (Mutex::new(Arc::new(server)), up.clone(), late.clone()));
-        boxes.push(Box_ { start, space: Scoped::new(disk.clone(), &keys.owner()), disk, up, late, repair, budget });
+        boxes.push(Box_ { start, space: Scoped::new(disk.clone(), &owners[0]), disk, up, late, repair, budget });
     }
     assert!(ends.set(served).is_ok());
     let mut made = Vec::new();
-    for x in 0..stripes {
-        let data: Vec<u8> = x.to_le_bytes().repeat(100);
-        let bundle = *blake3::hash(&data).as_bytes();
-        let (len, pieces) = erasure::split(&data, 2, 1).unwrap();
-        let mut st = Stripe {
-            bundle, k: 2, m: 1, piece_len: len as u64, len: data.len() as u64,
-            fingerprints: vec![], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
-        };
-        for (j, p) in pieces.iter().enumerate() {
-            let at = (j + x as usize) % n;
-            let (file, fp) = piece::make(&bundle, j as u32, 2, 1, p);
-            st.fingerprints.push(fp);
-            st.roots.push(fp);
-            st.holders.push(Holder { piece: j as u64, place: place_id(&public[at]), gen: 0 });
-            boxes[at].space.put(&piece_name(&bundle, 2, 1, j as u32), &file).unwrap();
+    for (who, (keys, (stripes, k, m))) in of.iter().zip(members).enumerate() {
+        let space = |at: usize| Scoped::new(boxes[at].disk.clone(), &owners[who]);
+        let mut all = Vec::new();
+        for x in 0..*stripes {
+            let data: Vec<u8> = x.to_le_bytes().repeat(100);
+            let bundle = *blake3::hash(&data).as_bytes();
+            let (len, pieces) = erasure::split(&data, *k as usize, *m as usize).unwrap();
+            let mut st = Stripe {
+                bundle, k: *k, m: *m, piece_len: len as u64, len: data.len() as u64,
+                fingerprints: vec![], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
+            };
+            for (j, p) in pieces.iter().enumerate() {
+                let at = at_box(who, x as usize, j);
+                let (file, fp) = piece::make(&bundle, j as u32, *k, *m, p);
+                st.fingerprints.push(fp);
+                st.roots.push(fp);
+                st.holders.push(Holder { piece: j as u64, place: place_id(&public[at]), gen: 0 });
+                space(at).put(&piece_name(&bundle, *k, *m, j as u32), &file).unwrap();
+            }
+            st.sign(keys.signer());
+            for j in 0..pieces.len() {
+                space(at_box(who, x as usize, j)).put(&stripe_name(&bundle, *k, *m), &st.encode()).unwrap();
+            }
+            all.push(st);
         }
-        st.sign(keys.signer());
-        for j in 0..3 {
-            boxes[(j + x as usize) % n].space.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
-        }
-        made.push(st);
+        made.push(all);
     }
     // a box takes nothing signed in the second it started
     skip(2);
-    World { power, ends, _dir: dir, boxes, listed, stripes: made, keys: public, owner: keys.owner() }
+    World { power, ends, _dir: dir, boxes, listed, stripes: made[0].clone(), members: owners.iter().copied().zip(made).collect(), keys: public, owner: owners[0] }
 }
 
 impl World {
@@ -194,6 +219,18 @@ impl World {
     pub fn day(&self) -> Vec<Report> {
         self.midnight();
         self.rounds((DAY / ROUND - 1) as usize)
+    }
+
+    // one box starts anew, and is up
+    pub fn restart_one(&mut self, i: usize) {
+        let b = &mut self.boxes[i];
+        let (server, repair) = (b.start)();
+        *self.ends.get().unwrap()[&hex(&self.keys[i])].0.lock().unwrap() = Arc::new(server);
+        b.repair = repair;
+        b.up.store(true, Ordering::SeqCst);
+        let boxes = self.listed.boxes();
+        skip(2);
+        self.listed.replace(boxes);
     }
 
     // power is back: every box starts anew
@@ -229,6 +266,13 @@ impl World {
             skip(next.saturating_sub(now()));
         }
         out
+    }
+
+    // the pieces of one member that no box which is up has
+    pub fn lacks(&self, member: usize) -> usize {
+        let (owner, stripes) = &self.members[member];
+        let up: Vec<Scoped> = self.boxes.iter().filter(|b| b.up.load(Ordering::SeqCst)).map(|b| Scoped::new(b.disk.clone(), owner)).collect();
+        stripes.iter().map(|st| (0..st.n()).filter(|p| !up.iter().any(|b| good_piece(b, st, *p).is_some())).count()).sum()
     }
 
     pub fn missing(&self) -> usize {

@@ -4,17 +4,15 @@
 // current generation (published in the names table); a device opens it with
 // whichever generation the message names, so newer keys read older mail.
 
-use crate::sealed::{public_of, Error, Key};
+use crate::sealed::Key;
 use commonty_storage::keys::{GenKeys, Ring};
 
-const CONTEXT_MAIL: &str = "commonty mail 2026-12 inbox";
-
 pub fn mail_secret(g: &GenKeys) -> Key {
-    blake3::derive_key(CONTEXT_MAIL, &g.to_bytes())
+    g.mail_secret()
 }
 
-pub fn mail_public(g: &GenKeys) -> Result<Key, Error> {
-    public_of(&mail_secret(g))
+pub fn mail_public(g: &GenKeys) -> Key {
+    g.mail_public()
 }
 
 // the secret for a message sealed at generation `gen`, if this device has it

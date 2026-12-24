@@ -591,7 +591,7 @@ fn a_move_that_ends_early_is_committed_by_the_next_flush() {
     a.put("film", &body).unwrap();
     a.seal_open().unwrap();
     let (gen, naming) = (a.ring().current().1.data, *a.ring().naming());
-    for (b, rec) in a.cat.bundles.clone() {
+    for (&b, rec) in &a.cat.bundles.clone() {
         let file = dir.path().join("laptop/cache").join(hex(&b));
         let (old, mut new) = (std::fs::read(&file).unwrap(), Vec::new());
         for (n, r) in rec.chunks.iter().enumerate() {
@@ -1585,19 +1585,33 @@ fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
 }
 
 // A box that keeps the device's folder as it is when the first piece of this
-// bundle goes. Of this one: a sync deletes pieces of its own that it only tried
-// the boxes with
-struct Stops(Arc<MemStore>, std::path::PathBuf, String);
+// bundle goes, or (`true`) when the first catalog comes, which it does not take.
+// Of this bundle: a sync deletes pieces of its own that it only tried the boxes with
+struct Stops(Arc<MemStore>, std::path::PathBuf, String, bool);
+
+impl Stops {
+    fn stop(&self) {
+        let stopped = self.1.join("stopped");
+        if !stopped.exists() {
+            copy_folder(&self.1.join("laptop"), &stopped);
+        }
+    }
+}
 
 impl PieceStore for Stops {
-    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+        if self.3 && n.starts_with("index/") {
+            self.stop();
+            return Err(std::io::Error::other("gone"));
+        }
+        self.0.put(n, b)
+    }
     fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.get(n) }
     fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
     fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
     fn delete(&self, n: &str) -> std::io::Result<()> {
-        let stopped = self.1.join("stopped");
-        if n.starts_with("pieces/") && n.contains(&self.2) && !stopped.exists() {
-            copy_folder(&self.1.join("laptop"), &stopped);
+        if !self.3 && n.starts_with("pieces/") && n.contains(&self.2) {
+            self.stop();
         }
         self.0.delete(n)
     }
@@ -1623,7 +1637,7 @@ fn a_cleanup_cut_short_leaves_nothing_to_count_on_what_it_deleted() {
     let bundle = commonty_storage::stripe::hex(a.cat.bundles.keys().next().unwrap());
     for (i, b) in bs.iter().enumerate() {
         let r = rec(i);
-        a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Stops(b.clone(), dir.path().into(), bundle.clone())));
+        a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Stops(b.clone(), dir.path().into(), bundle.clone(), false)));
     }
     a.purge("f", "f").unwrap();
     a.sync().unwrap();
@@ -1779,4 +1793,423 @@ fn a_version_on_its_way_deleted_here_brings_nothing_older_back() {
     phone.sync().unwrap();
     a.sync().unwrap();
     assert!([&a, &desktop, &phone].iter().all(|c| c.list().is_empty()));
+}
+
+// A folder's new ratio, cut anew in a flush before any box was told of it, and
+// the laptop lost: a new device still reads the file
+#[test]
+fn a_ratio_no_box_was_told_of_leaves_the_file_readable() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(6);
+    let mut a = laptop(&dir, &bs);
+    a.put("x/f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    a.set_ratio("x", 4, 2).unwrap();
+    a.flush().unwrap();
+    assert_eq!(a.cat.bundles.values().filter_map(|b| b.stripe.as_ref()).map(|s| (s.k, s.m)).collect::<Vec<_>>(), [(4, 2)]);
+    let r = reader(&dir, &root(&a), &bs, "new");
+    assert_eq!(r.get("x/f").unwrap(), data(200_000, 1));
+}
+
+// The laptop opened again after a folder's ratio changed, with the boxes all
+// back: the next flush takes the old pieces away, and a new device reads the file
+fn old_pieces_go_after_a_restart(folder: &str, dir: &TempDir, bs: &[Arc<MemStore>]) {
+    let mut a = Client::open(&dir.path().join(folder)).unwrap();
+    attach(&mut a, bs);
+    let b = a.cat.bundles.values().next().unwrap();
+    assert!(b.old.is_some() && b.stripe.as_ref().is_some_and(|s| (s.k, s.m) == (4, 2)), "still on record");
+    a.flush().unwrap();
+    assert!(a.cat.bundles.values().all(|b| b.old.is_none()));
+    assert_eq!(pieces(bs), 6, "only the new ones are left");
+    let keys = root(&a);
+    drop(a);
+    assert_eq!(reader(dir, &keys, bs, "new").get("x/f").unwrap(), data(200_000, 1));
+}
+
+// A box away when the new pieces are told of, and the laptop closed: nothing
+// has gone yet, and the old pieces go once the box is back
+#[test]
+fn old_pieces_a_box_was_not_told_of_go_after_a_restart() {
+    for told in [0, 5] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(6);
+        let mut a = laptop(&dir, &bs);
+        a.put("x/f", &data(200_000, 1)).unwrap();
+        a.sync().unwrap();
+        let before = pieces(&bs);
+        let open = Arc::new(std::sync::atomic::AtomicUsize::new(told));
+        for (i, b) in bs.iter().enumerate() {
+            let r = rec(i);
+            a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(NoCatalogs(b.clone(), i, open.clone())));
+        }
+        a.set_ratio("x", 4, 2).unwrap();
+        a.flush().unwrap();
+        assert_eq!(pieces(&bs), before + 6, "{told} told: the old ones stay");
+        drop(a);
+        old_pieces_go_after_a_restart("laptop", &dir, &bs);
+    }
+}
+
+// The laptop stops between the save and the first box told (`true`), or
+// between the boxes told and the first old piece gone
+#[test]
+fn old_pieces_go_after_a_stop_on_either_side_of_the_telling() {
+    for untold in [true, false] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(6);
+        let mut a = laptop(&dir, &bs);
+        a.put("x/f", &data(200_000, 1)).unwrap();
+        a.sync().unwrap();
+        let bundle = commonty_storage::stripe::hex(a.cat.bundles.keys().next().unwrap());
+        for (i, b) in bs.iter().enumerate() {
+            let r = rec(i);
+            a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Stops(b.clone(), dir.path().into(), bundle.clone(), untold)));
+        }
+        a.set_ratio("x", 4, 2).unwrap();
+        a.flush().unwrap();
+        drop(a);
+        old_pieces_go_after_a_restart("stopped", &dir, &bs);
+    }
+}
+
+// The pieces in a ratio no catalog on the boxes names, nor any rule a new
+// device knows: the boxes' own lists say it
+#[test]
+fn a_ratio_only_the_boxes_know_is_found_in_their_lists() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(6);
+    let mut a = laptop(&dir, &bs);
+    a.put("x/f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    let mine = format!("index/{:016x}", a.cat.device);
+    let before = bs[0].get(&mine).unwrap();
+    a.set_ratio("x", 4, 2).unwrap();
+    a.sync().unwrap();
+    a.sync().unwrap();
+    assert_eq!(pieces(&bs), 6, "only the new ones are left");
+    for b in &bs {
+        b.put(&mine, &before).unwrap();
+    }
+    let r = reader(&dir, &root(&a), &bs, "new");
+    assert_eq!(r.get("x/f").unwrap(), data(200_000, 1));
+}
+
+// Does `do_it` once the catalog told is the one of this number, counted over all boxes
+type Once = std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>;
+// (`true`: a box that gives no catalog out)
+struct AtCatalog(Arc<MemStore>, Arc<(std::sync::atomic::AtomicUsize, Once)>, bool);
+
+impl PieceStore for AtCatalog {
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+        self.0.put(n, b)?;
+        if n.starts_with("index/") && !n.contains('.') && self.1 .0.fetch_sub(1, Ordering::SeqCst) == 1 {
+            let do_it = self.1 .1.lock().unwrap().take();
+            if let Some(f) = do_it {
+                f();
+            }
+        }
+        Ok(())
+    }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> {
+        if self.2 && n.starts_with("index/") { Err(std::io::Error::other("away")) } else { self.0.get(n) }
+    }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> std::io::Result<Vec<String>> { self.0.list_page(p, a, l) }
+    fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+fn cuts(c: &Client) -> Vec<((u32, u32), bool)> {
+    c.cat.bundles.values().map(|b| b.stripe.as_ref().map(|s| ((s.k, s.m), b.old.is_some())).unwrap()).collect()
+}
+
+// A folder with a file of an earlier ratio, on two devices
+fn two_with_a_file(dir: &TempDir, bs: &[Arc<MemStore>]) -> (Client, Client, (u32, u32)) {
+    let mut a = laptop(dir, bs);
+    a.put("x/f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    let b = join(dir, &mut a, bs, "phone");
+    a.sync().unwrap();
+    let first = cuts(&a)[0].0;
+    (a, b, first)
+}
+
+// The same at 4+2, and the laptop's clock past the time that was set
+fn two_at_six(dir: &TempDir, bs: &[Arc<MemStore>]) -> (Client, Client, (u32, u32)) {
+    let (mut a, mut b, first) = two_with_a_file(dir, bs);
+    a.set_ratio("x", 4, 2).unwrap();
+    for _ in 0..2 {
+        a.sync().unwrap();
+        b.sync().unwrap();
+    }
+    assert_eq!((cuts(&a), cuts(&b), pieces(bs)), (vec![((4, 2), false)], vec![((4, 2), false)], 6));
+    a.clock = Some(1_000_001);
+    (a, b, first)
+}
+
+// The laptop sets a ratio of more pieces, or of fewer, and the phone sets it
+// back at each catalog the laptop tells: every device reads the file after, by
+// one set
+#[test]
+fn a_ratio_set_back_by_another_device_meanwhile_leaves_the_file_readable() {
+    for fewer in [false, true] {
+        for at in 1.. {
+            let dir = TempDir::new().unwrap();
+            let bs = boxes(6);
+            let (mut a, b, (to, (k, m))) = if fewer {
+                let (a, b, first) = two_at_six(&dir, &bs);
+                (a, b, (first, (4, 2)))
+            } else {
+                let (a, b, first) = two_with_a_file(&dir, &bs);
+                (a, b, ((4, 2), first))
+            };
+            a.set_ratio("x", to.0 as u64, to.1 as u64).unwrap();
+            let b = Arc::new(std::sync::Mutex::new(b));
+            let phone = b.clone();
+            let back = move || {
+                let mut b = phone.lock().unwrap();
+                b.sync().unwrap();
+                b.clock = Some(1_000_002);
+                b.set_ratio("x", k as u64, m as u64).unwrap();
+                b.sync().unwrap();
+            };
+            let hook = Arc::new((std::sync::atomic::AtomicUsize::new(at), Once::new(Some(Box::new(back)))));
+            for (i, s) in bs.iter().enumerate() {
+                let r = rec(i);
+                a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(AtCatalog(s.clone(), hook.clone(), false)));
+            }
+            a.sync().unwrap();
+            if hook.1.lock().unwrap().is_some() {
+                assert!(at > 1);
+                break;
+            }
+            for _ in 0..6 {
+                b.lock().unwrap().sync().unwrap();
+                a.sync().unwrap();
+            }
+            let want = data(200_000, 1);
+            assert_eq!(b.lock().unwrap().get("x/f").unwrap(), want, "catalog {at}, the phone");
+            assert_eq!(a.get("x/f").unwrap(), want, "catalog {at}, the laptop");
+            assert_eq!(reader(&dir, &root(&a), &bs, "new").get("x/f").unwrap(), want, "catalog {at}, a new device");
+            assert_eq!(cuts(&a), cuts(&b.lock().unwrap()), "catalog {at}");
+            assert_eq!(cuts(&a), [((k, m), false)], "catalog {at}");
+            // How many pieces there are is not counted: where both cut a set
+            // at once each picks its own boxes, so a piece can be on two, and
+            // the one record names one of them. It takes room and nothing
+            // reads it
+        }
+    }
+}
+
+// A ratio of fewer pieces: a device that has not told a catalog with the new
+// set keeps the old pieces on the boxes, and in what the account is said to
+// take; a retired one does not
+#[test]
+fn old_pieces_wait_for_every_device_that_is_not_retired() {
+    for retire in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(6);
+        let (mut a, mut b, (k, m)) = two_at_six(&dir, &bs);
+        let before = a.stored_bytes();
+        a.set_ratio("x", k as u64, m as u64).unwrap();
+        a.sync().unwrap();
+        a.sync().unwrap();
+        let n = (k + m) as usize;
+        assert_eq!(pieces(&bs), 6 + n);
+        let both = a.stored_bytes();
+        assert!(both > before);
+        if retire {
+            a.retire("phone").unwrap();
+        } else {
+            b.sync().unwrap();
+            assert_eq!(pieces(&bs), n, "the laptop's catalog names it already");
+        }
+        a.sync().unwrap();
+        assert_eq!((pieces(&bs), cuts(&a)), (n, vec![((k, m), false)]));
+        assert!(a.stored_bytes() < both);
+    }
+}
+
+// A folder's setting made twice in one second, or by a device whose clock is
+// behind: the last one made is the one each device has
+#[test]
+fn the_last_setting_made_reaches_the_other_devices() {
+    use commonty_storage_core::history::Policy;
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let (mut a, mut b, _) = two_with_a_file(&dir, &bs);
+    a.clock = Some(1_000_000);
+    b.clock = Some(900_000);
+    let has = |c: &Client| (c.cat.ratios.iter().map(|s| s.value).collect::<Vec<_>>(), c.cat.keep.iter().map(|s| s.value).collect::<Vec<_>>());
+    let mut wrong = Vec::new();
+    for (by_a, ratio, secs) in [(true, (1, 1), 10), (true, (2, 1), 20), (false, (1, 1), 30), (true, (2, 1), 40)] {
+        let (from, to) = if by_a { (&mut a, &mut b) } else { (&mut b, &mut a) };
+        from.set_ratio("x", ratio.0, ratio.1).unwrap();
+        from.set_keep("x", Policy::KeepFor { secs }).unwrap();
+        from.sync().unwrap();
+        to.sync().unwrap();
+        from.sync().unwrap();
+        let want = (vec![ratio], vec![Policy::KeepFor { secs }]);
+        if has(&a) != want || has(&b) != want {
+            wrong.push((want, has(&a), has(&b)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+// A ratio of more pieces waits for no device to come back, only while one
+// tells that it is dropping that very set
+#[test]
+fn a_wider_set_waits_only_for_a_device_that_is_dropping_it() {
+    for dropping in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(6);
+        let (mut a, mut b, _) = two_with_a_file(&dir, &bs);
+        let before = pieces(&bs);
+        let mut say = |old: bool| {
+            let first = *b.cat.bundles.keys().next().unwrap();
+            let r = b.cat.bundles.get_mut(&first).unwrap();
+            r.old = old.then(|| commonty_storage::stripe::Stripe { k: 4, m: 2, ..r.stripe.clone().unwrap() });
+            b.cat.snapshot += 1;
+            let n = b.writes().now().count;
+            assert!(b.send_catalog(n).unwrap());
+        };
+        say(dropping);
+        a.set_ratio("x", 4, 2).unwrap();
+        a.sync().unwrap();
+        a.sync().unwrap();
+        assert_eq!((pieces(&bs), cuts(&a)), if dropping { (before + 6, vec![((4, 2), true)]) } else { (6, vec![((4, 2), false)]) });
+        say(false);
+        a.sync().unwrap();
+        a.sync().unwrap();
+        assert_eq!((pieces(&bs), cuts(&a)), (6, vec![((4, 2), false)]));
+        assert_eq!(reader(&dir, &root(&a), &bs, "new").get("x/f").unwrap(), data(200_000, 1));
+    }
+}
+
+// A box whose catalogs cannot be read: nothing goes
+#[test]
+fn old_pieces_wait_for_every_box_to_answer() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(6);
+    let (mut a, mut b, (k, m)) = two_at_six(&dir, &bs);
+    let n = (k + m) as usize;
+    a.set_ratio("x", k as u64, m as u64).unwrap();
+    a.sync().unwrap();
+    let r = rec(5);
+    b.attach(r.place, &r.region, &r.home, &r.name, Arc::new(AtCatalog(bs[5].clone(), Default::default(), true)));
+    b.sync().unwrap();
+    assert_eq!(pieces(&bs), 6 + n);
+    attach(&mut b, &bs);
+    b.sync().unwrap();
+    b.sync().unwrap();
+    assert_eq!(pieces(&bs), n);
+}
+
+// A device whose catalog names a set that is no longer on the boxes reads the
+// file by the other, and goes back to it
+#[test]
+fn a_set_gone_from_the_boxes_gives_way_to_the_one_kept() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(6);
+    let (mut a, _, (k, m)) = two_at_six(&dir, &bs);
+    a.set_ratio("x", k as u64, m as u64).unwrap();
+    a.sync().unwrap();
+    assert_eq!(cuts(&a), [((k, m), true)]);
+    for b in &bs {
+        for n in b.list("pieces/").unwrap() {
+            if n.contains(&format!(".{k}-{m}.")) {
+                b.delete(&n).unwrap();
+            }
+        }
+    }
+    assert_eq!(a.get("x/f").unwrap(), data(200_000, 1));
+    a.clock = Some(1_000_002);
+    a.set_ratio("x", 4, 2).unwrap();
+    drop(a);
+    let mut a = Client::open(&dir.path().join("laptop")).unwrap();
+    attach(&mut a, &bs);
+    a.sync().unwrap();
+    assert_eq!(cuts(&a), [((4, 2), false)]);
+    assert_eq!(a.get("x/f").unwrap(), data(200_000, 1));
+}
+
+// With no ratio set a device that never comes back holds nothing up: boxes
+// added one after another, and every bundle ends spread over them, in one set
+#[test]
+fn bundles_spread_over_new_boxes_with_a_device_away() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(4);
+    let mut a = laptop(&dir, &bs[..1]);
+    for i in 0..4u32 {
+        a.put(&format!("f{i}"), &data(200_000, i as u64 + 1)).unwrap();
+    }
+    a.sync().unwrap();
+    let away = join(&dir, &mut a, &bs[..1], "phone");
+    a.sync().unwrap();
+    assert!(a.devices().iter().any(|d| d.0 == away.cat.device && !d.2));
+    drop(away);
+    for (i, want) in [(1usize, (1, 1)), (2, (2, 1)), (3, (2, 1))] {
+        let r = rec(i);
+        a.attach(r.place, &r.region, &r.home, &r.name, bs[i].clone());
+        a.sync().unwrap();
+        a.sync().unwrap();
+        let all = cuts(&a);
+        assert!(all.iter().all(|c| *c == (want, false)), "{} boxes: {all:?}", i + 1);
+        // (three pieces are all the default has)
+        assert_eq!(pieces(&bs), all.len() * (i + 1).min(3));
+    }
+    let new = reader(&dir, &root(&a), &bs, "new");
+    for i in 0..4u32 {
+        assert_eq!(new.get(&format!("f{i}")).unwrap(), data(200_000, i as u64 + 1));
+    }
+}
+
+// Two devices widen the same bundle at once, one with a box fewer in reach, at
+// each catalog the other tells: the file stays readable, and ends in one set
+#[test]
+fn bundles_two_devices_widen_at_once_stay_readable() {
+    for at in 1.. {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(3);
+        let mut a = laptop(&dir, &bs[..1]);
+        let want = data(200_000, 1);
+        a.put("x/f", &want).unwrap();
+        a.sync().unwrap();
+        let b = Arc::new(std::sync::Mutex::new(join(&dir, &mut a, &bs[..1], "phone")));
+        a.sync().unwrap();
+        let (phone, two) = (b.clone(), bs[..2].to_vec());
+        let widen = move || {
+            let mut b = phone.lock().unwrap();
+            attach(&mut b, &two);
+            b.sync().unwrap();
+            b.sync().unwrap();
+        };
+        let hook = Arc::new((std::sync::atomic::AtomicUsize::new(at), Once::new(Some(Box::new(widen)))));
+        for (i, s) in bs.iter().enumerate() {
+            let r = rec(i);
+            a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(AtCatalog(s.clone(), hook.clone(), false)));
+        }
+        a.sync().unwrap();
+        if hook.1.lock().unwrap().is_some() {
+            assert!(at > 3);
+            break;
+        }
+        let new = reader(&dir, &root(&a), &bs, "new");
+        assert_eq!(new.get("x/f").unwrap(), want, "catalog {at}, a new device at once");
+        attach(&mut b.lock().unwrap(), &bs);
+        for _ in 0..4 {
+            b.lock().unwrap().sync().unwrap();
+            a.sync().unwrap();
+        }
+        assert_eq!(b.lock().unwrap().get("x/f").unwrap(), want, "catalog {at}, the phone");
+        assert_eq!(a.get("x/f").unwrap(), want, "catalog {at}, the laptop");
+        assert_eq!((cuts(&a), cuts(&b.lock().unwrap())), (vec![((2, 1), false)], vec![((2, 1), false)]), "catalog {at}");
+    }
 }
