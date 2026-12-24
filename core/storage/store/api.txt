@@ -271,6 +271,8 @@ crate::boxes: pub struct DirStore :: pub offline: AtomicBool
 crate::boxes: pub struct Scoped
 crate::boxes: pub trait PieceStore: Send + Sync
 crate::boxes: pub trait PieceStore: Send + Sync :: fn admit_recovery_certificate(&self, _name: &str, _bytes: &[u8]) -> io::Result<()>
+crate::boxes: pub trait PieceStore: Send + Sync :: fn ask_again(&self)
+crate::boxes: pub trait PieceStore: Send + Sync :: fn ask_again_hourly(&self)
 crate::boxes: pub trait PieceStore: Send + Sync :: fn authority_key(&self) -> io::Result<[u8; 32]>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn authorize_shared(&self, _namespace: &str, _commit: [u8; 32], _authorization: &[u8]) -> io::Result<()>
 crate::boxes: pub trait PieceStore: Send + Sync :: fn capacity_grant(&self, _namespace: &str) -> io::Result<u64>
