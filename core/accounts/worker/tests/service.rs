@@ -4102,3 +4102,84 @@ fn a_read_of_the_ledger_is_signed_for_its_account_and_time() {
         assert!(why.contains("ignature"), "{status} {why}");
     }
 }
+
+#[test]
+fn a_time_in_a_message_is_written_as_the_calendar_has_it() {
+    use commonty_accounts_worker::held::at_utc;
+    for (t, written) in [
+        (0, "1970-01-01 00:00"),
+        (951_827_696, "2000-02-29 12:34"),
+        (1_709_164_799, "2024-02-28 23:59"),
+        (1_735_689_599, "2024-12-31 23:59"),
+        (1_798_765_323, "2027-01-01 01:02"),
+        (4_102_444_800, "2100-01-01 00:00"),
+    ] {
+        assert_eq!(at_utc(t), written, "{t}");
+    }
+}
+
+#[test]
+fn a_hold_link_is_read_only_whole_and_only_under_the_users_key() {
+    use commonty_accounts_worker::held::{is_held, read_token, token, Ask, Held};
+    let users = SigningKey::from_bytes(&[92; 32]);
+    let ask = Ask { account: [1; 32], key: [2; 32], by: [3; 32], since: 4, expires: 5 };
+    let t = token(&users, &ask);
+    assert_eq!(read_token(&users.verifying_key(), &t), Some(ask));
+    assert_eq!(read_token(&SigningKey::from_bytes(&[93; 32]).verifying_key(), &t), None);
+    for bad in [String::new(), t[..t.len() - 4].to_string(), format!("{t}AAAA"), "A".repeat(401)] {
+        assert_eq!(read_token(&users.verifying_key(), &bad), None, "{bad}");
+    }
+    // a hold is of one ask: account, key, asker and time
+    let held = [Held { account: [1; 32], key: [2; 32], by: [3; 32], since: 4, expires: 5, dead: false }];
+    let p = |key: u8, by: u8, since| commonty_accounts_core::signin::Pending {
+        key: [key; 32], since, by: [by; 32], wait: 1, contestable: false, disputed: false,
+    };
+    assert!(is_held(&held, &[1; 32], &p(2, 3, 4)));
+    assert!(!is_held(&held, &[9; 32], &p(2, 3, 4)));
+    for other in [p(9, 3, 4), p(2, 9, 4), p(2, 3, 9)] {
+        assert!(!is_held(&held, &[1; 32], &other), "{other:?}");
+    }
+}
+
+// two asks at once: holding one says nothing of the other, and a link's page
+// is good until it expires
+#[test]
+fn a_hold_link_holds_its_own_ask_and_runs_out() {
+    use commonty_accounts_worker::held::{at_utc, read_token};
+    use commonty_accounts_worker::mailside::MailSide;
+    let mut w = World::new();
+    w.one(first_invite(OWNER)).unwrap();
+    w.batch(vec![signed(&names_act(OWNER, 1, Action::Claim(name("david"))), OWNER)], json!({ "email": "david@example.org" }))
+        .unwrap();
+    w.one(register(OWNER, 1, OWNER, 50)).unwrap();
+    let users = SigningKey::from_bytes(&[92; 32]);
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: users.clone(), link_origin: "https://commonty.org".into() }));
+    for (seq, key) in [(2, 51), (3, 52), (4, 53)] {
+        w.one(add_way(OWNER, 50, seq, key, DEVICE)).unwrap();
+    }
+    w.now = 1_798_765_323;
+    w.one(remove_way(OWNER, 52, 5, 51)).unwrap();
+    w.one(remove_way(OWNER, 52, 6, 53)).unwrap();
+    let tokens: Vec<String> = w.s.mail_due(w.now, w.now, &mut OsRng).iter()
+        .map(|d| serde_json::from_str::<Value>(&d.body).unwrap())
+        .filter_map(|b| b["message"].as_str().map(|m| serde_json::from_str::<Value>(m).unwrap()))
+        .filter(|m| m["op"] == "removal")
+        .map(|m| m["hold"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(tokens.len(), 2);
+    let asked = |w: &mut World, t: &str, at: u64| w.s.handle("GET", "/v1/is-this-you", Some(&format!("t={t}")), b"", at, &mut OsRng);
+    let now = w.now;
+    let first = asked(&mut w, &tokens[0], now);
+    let when = at_utc(now + commonty_accounts_core::signin::DAY);
+    assert!(first.body.contains(&when) && first.body.contains("david"), "{}", first.body);
+    assert_eq!(w.call("POST", "/v1/is-this-you", None, format!("t={}", tokens[0]).as_bytes()).status, 200);
+    assert_eq!(asked(&mut w, &tokens[1], now).body, asked(&mut w, &tokens[1], now).body);
+    assert!(asked(&mut w, &tokens[1], now).body.contains(&when), "the second ask is not held");
+    assert_ne!(asked(&mut w, &tokens[0], now).body, asked(&mut w, &tokens[1], now).body);
+    let expires = read_token(&users.verifying_key(), &tokens[1]).unwrap().expires;
+    assert_eq!(asked(&mut w, &tokens[1], expires - 1).status, 200);
+    assert_eq!(asked(&mut w, &tokens[1], expires).status, 410);
+    w.now = expires;
+    assert_eq!(w.call("POST", "/v1/is-this-you", None, format!("t={}", tokens[1]).as_bytes()).status, 410);
+    assert_eq!(w.s.held().len(), 1);
+}
