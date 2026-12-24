@@ -153,6 +153,11 @@ impl Doc {
         self.doc.oplog_vv().get(&self.peer).copied().unwrap_or(0)
     }
 
+    /// How many changes of a device's are here
+    pub fn counter_of(&self, device: &DeviceKey) -> i32 {
+        self.doc.oplog_vv().get(&peer_id(device, &self.id)).copied().unwrap_or(0)
+    }
+
     fn commit(&self) {
         self.doc.commit();
     }
@@ -252,6 +257,13 @@ impl Doc {
     // whether the last import left changes waiting for ones not yet here
     pub fn waiting(&self) -> bool {
         self.waiting
+    }
+
+    /// Whether every change an update carries is here already
+    pub fn holds(&self, bytes: &[u8]) -> Result<bool, Error> {
+        let m = LoroDoc::decode_import_blob_meta(bytes, true).map_err(corrupt)?;
+        let here = self.doc.oplog_vv();
+        Ok(m.partial_end_vv.iter().all(|(p, end)| here.get(p).is_some_and(|h| h >= end)))
     }
 
     pub fn version(&self) -> Vec<u8> {
