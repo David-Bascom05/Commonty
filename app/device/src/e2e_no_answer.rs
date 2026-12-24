@@ -109,7 +109,8 @@ fn with_every_service_silent_each_way_in_is_told_within_one_limit() {
     // from the server, whoever made the call and under whatever limit
     let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", silent.local_addr().unwrap());
-    let held: Arc<std::sync::Mutex<Vec<(Instant, Option<Instant>)>>> = Arc::default();
+    type Held = Vec<(Instant, Option<Instant>)>;
+    let held: Arc<std::sync::Mutex<Held>> = Arc::default();
     let log = held.clone();
     std::thread::spawn(move || {
         while let Ok((mut c, _)) = silent.accept() {
