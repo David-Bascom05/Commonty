@@ -204,3 +204,11 @@ fn two_devices_own_files_become_one() {
     let left = d.saves(APP).read(YOU).unwrap().unwrap();
     assert_eq!((left.others.len(), Personal::from_bytes(&left.bytes).unwrap()), (0, both));
 }
+
+#[test]
+fn a_locked_app_answers_nothing_and_asks_no_service() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    assert_eq!(handle(&d, &json!({ "do": "home" })).unwrap_err(), "locked");
+    assert_eq!(import_api(&d, &json!({ "do": "importApi", "format": "github", "repo": "me/x", "token": "x" })).unwrap_err(), "locked");
+}

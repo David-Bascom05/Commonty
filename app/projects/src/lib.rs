@@ -221,7 +221,8 @@ fn log_of(device: &Device, me: &str, team: &str, space: &str, money: bool) -> Sa
 
 /// The person's workspace of this sitting, with what other devices wrote
 fn with<T>(device: &Device, who: &str, f: impl FnOnce(&mut Workspace) -> T) -> Result<T, String> {
-    let sitting = device.this_sitting().ok_or("unlock first")?;
+    device.unlocked_here()?;
+    let sitting = device.this_sitting().ok_or("locked")?;
     read(&sitting, who)?;
     sitting
         .memory(|o: &mut Open| {
@@ -233,6 +234,7 @@ fn with<T>(device: &Device, who: &str, f: impl FnOnce(&mut Workspace) -> T) -> R
 }
 
 fn who(device: &Device) -> Result<String, String> {
+    device.unlocked_here()?;
     device.status().username.ok_or_else(|| "sign in first".into())
 }
 
@@ -245,6 +247,7 @@ pub fn handle(device: &Device, action: &Value) -> Result<Value, String> {
 /// each request built by the importer (to its own service only), the token
 /// dropped when this returns
 pub fn import_api(device: &Device, a: &Value) -> Result<Value, String> {
+    device.unlocked_here()?;
     let format = Format::parse(a["format"].as_str().unwrap_or("")).ok_or("not a format this app imports")?;
     let repo = a["repo"].as_str().unwrap_or("").trim().to_string();
     let token = Zeroizing::new(a["token"].as_str().unwrap_or("").trim().to_string());

@@ -124,16 +124,16 @@ export function chart(rows, relations, today, on, { px = 18, late = new Set() } 
   // the connectors: one svg in the flow under the rows (drawn, never a box in the way of the bars' labels)
   const NS = "http://www.w3.org/2000/svg";
   const canvas = document.createElementNS(NS, "svg");
-  canvas.setAttribute("class", "pj-gt-lines");
-  canvas.setAttribute("aria-hidden", "true");
-  canvas.setAttribute("width", String(width));
-  canvas.setAttribute("height", String(height));
+  canvas.classList.add("pj-gt-lines");
+  canvas.ariaHidden = "true";
+  canvas.style.cssText = `width:${width}px;height:${height}px`;
   const byId = new Map(rows.map((r) => [r.id, r]));
-  // the page's policy refuses a style attribute, not a style set
-  const mark = (tag, { style, ...attrs }) => {
+  // the page writes no attributes by hand (app/core's audit.rs): a line's
+  // points through its own list
+  const mark = (tag, points, style) => {
     const n = document.createElementNS(NS, tag);
     n.style.cssText = style;
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    for (const [x, at] of points) n.points.appendItem(Object.assign(canvas.createSVGPoint(), { x, y: at }));
     canvas.append(n);
   };
   for (const rel of relations) {
@@ -146,16 +146,11 @@ export function chart(rows, relations, today, on, { px = 18, late = new Set() } 
     const y2 = y.get(b.id);
     const colour = rel.aside ? "var(--danger)" : "var(--ink-off, #9AA6B4)";
     const bend = x1 + 6;
-    let d = `M${x1} ${y1}H${bend}`;
-    if (x2 - 6 >= bend) d += `V${y2}`;
-    else {
-      // the follower starts before the end: round by the gap between rows
-      const mid = y1 + (y2 > y1 ? ROW / 2 : -ROW / 2);
-      d += `V${mid}H${x2 - 8}V${y2}`;
-    }
-    d += `H${x2 - 1}`;
-    mark("path", { d, style: `fill:none;stroke:${colour};stroke-width:1.5${rel.aside ? ";stroke-dasharray:4 3" : ""}` });
-    mark("path", { d: `M${x2} ${y2}L${x2 - 6} ${y2 - 4}V${y2 + 4}Z`, style: `fill:${colour}` });
+    // the follower starts before the end: round by the gap between rows
+    const mid = y1 + (y2 > y1 ? ROW / 2 : -ROW / 2);
+    const turn = x2 - 6 >= bend ? [[bend, y2]] : [[bend, mid], [x2 - 8, mid], [x2 - 8, y2]];
+    mark("polyline", [[x1, y1], [bend, y1], ...turn, [x2 - 1, y2]], `fill:none;stroke:${colour};stroke-width:1.5${rel.aside ? ";stroke-dasharray:4 3" : ""}`);
+    mark("polygon", [[x2, y2], [x2 - 6, y2 - 4], [x2 - 6, y2 + 4]], `fill:${colour}`);
   }
   const body = el("div", { className: "pj-tl-body pj-gt-body", style: `width:${width}px;--today:${(toDays(today) - lo) * px}px` }, ruler(lo, hi, px), canvas, lines);
   const scroller = el("div", { className: "pj-tl-scroll" }, body);
