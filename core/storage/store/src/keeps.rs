@@ -279,8 +279,11 @@ impl Keeps {
         true
     }
 
-    /// What is done so far written down
+    /// What is done so far written down, while the sitting lasts
     pub fn save(&self) {
+        if self.over() {
+            return;
+        }
         let mut m = self.marks.lock().unwrap_or_else(|e| e.into_inner());
         write_marks(&self.dir, &m.0);
         m.1 = Instant::now();
@@ -295,7 +298,7 @@ impl Keeps {
         let mark = Mark { record: record_of(known), at: self.at, places, answered, head: self.head.clone() };
         let mut m = self.marks.lock().unwrap_or_else(|e| e.into_inner());
         m.0.insert(keep_name(&known.bundle, known.k, known.m), mark);
-        if m.1.elapsed() >= NOTE {
+        if m.1.elapsed() >= NOTE && !self.over() {
             write_marks(&self.dir, &m.0);
             m.1 = Instant::now();
         }

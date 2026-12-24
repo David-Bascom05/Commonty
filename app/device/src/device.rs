@@ -218,7 +218,8 @@ pub struct Parts {
     // Status::homes_short as the last sync found it; 0 for nothing to say
     homes_short: std::sync::atomic::AtomicUsize,
     // keep records are being signed beside the client
-    keeping: std::sync::atomic::AtomicBool,
+    // the sitting whose keep records are being signed; 0: none
+    keeping: std::sync::atomic::AtomicU64,
     // Status's files not on the boxes and saves not read, refreshed where
     // they change (note_lost, note_unread): status() answers from memory,
     // never from the disk. None for a file that could not be read: unknown,
@@ -1082,19 +1083,21 @@ impl Device {
     fn sign_keeps_behind(&self) {
         use std::sync::atomic::Ordering::SeqCst;
         const AT_ONCE: usize = 8;
-        let Ok(view) = self.read_copy() else { return };
-        if self.keeping.swap(true, SeqCst) {
+        let (Ok(view), Some(sitting)) = (self.read_copy(), self.session()) else { return };
+        // one of a sitting that ended signs nothing more, whatever box it
+        // still waits for: it holds up no other
+        if self.keeping.swap(sitting, SeqCst) == sitting {
             return;
         }
         let d = self.clone();
         std::thread::spawn(move || {
-            struct Ends(Device);
+            struct Ends(Device, u64);
             impl Drop for Ends {
                 fn drop(&mut self) {
-                    self.0.keeping.store(false, SeqCst);
+                    let _ = self.0.keeping.compare_exchange(self.1, 0, SeqCst, SeqCst);
                 }
             }
-            let _ends = Ends(d);
+            let _ends = Ends(d, sitting);
             use commonty_storage_net::relay_budget::background;
             let began = std::time::Instant::now();
             let due = background(|| view.keeps_due());
@@ -1104,7 +1107,12 @@ impl Device {
             }
             std::thread::scope(|sc| {
                 for _ in 0..AT_ONCE.min(due.due()) {
-                    sc.spawn(|| background(|| while !crate::hooks::stopping() && due.step() {}));
+                    sc.spawn(|| background(|| loop {
+                        crate::net::after_people();
+                        if crate::hooks::stopping() || !due.step() {
+                            break;
+                        }
+                    }));
                 }
             });
             due.save();
@@ -3570,6 +3578,38 @@ pub(crate) mod tests {
         // a clock set back: not known, and no reason to keep a change waiting
         set(now() + 9999);
         assert_eq!(d.view_age(), Some(VIEW_UNKNOWN));
+    }
+
+    // A pass over the keep records that a lock ends while a box holds up its
+    // last call: the next sitting's own pass does not wait for it
+    #[test]
+    fn a_sittings_keep_records_wait_for_no_pass_before_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, slow) = crate::testing::with_slow_box(tmp.path());
+        d.with_client_mut(|c| c.put("a.txt", b"a").map(|_| ()).map_err(|e| e.to_string())).unwrap();
+        let settled = |d: &Device| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while d.read_copy().unwrap().keeps_due().due() > 0 {
+                assert!(std::time::Instant::now() < until, "no pass ended");
+                crate::testing::until_whole(d);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        crate::testing::until_whole(&d);
+        assert!(d.with_client(|c| Ok(c.cat.bundles.values().any(|b| b.stripe.is_some()))).unwrap());
+        settled(&d);
+        fs::remove_file(d.read_copy().unwrap().dir().join("keeps-signed")).unwrap();
+        let ((out, is_out), (go, wait)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        slow.on_read("keep/", move || {
+            out.send(()).unwrap();
+            let _ = wait.recv();
+        });
+        crate::testing::until_whole(&d);
+        is_out.recv_timeout(std::time::Duration::from_secs(60)).unwrap();
+        d.lock(Why::Asked);
+        d.unlock(Some(crate::testing::PIN)).unwrap();
+        settled(&d);
+        drop(go);
     }
 
     // The first start of a version that keeps the time, on a device that
