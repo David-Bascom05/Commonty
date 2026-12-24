@@ -408,3 +408,68 @@ fn a_silent_box_ends_no_pass() {
     let text = std::fs::read_to_string(w.c.dir().join("keeps-signed")).unwrap();
     assert_eq!(text.lines().count(), 30, "the three that failed were not first");
 }
+
+/// A box emptied while a pass that began before works a stripe out on its
+/// older copy: the new record stands on every box, and names the new place
+#[test]
+fn a_pass_does_not_win_over_a_box_emptied_meanwhile() {
+    for at in ["stripes/", "pieces/", "keep/"] {
+        let mut w = world(4, 1);
+        run(&w.c.keeps_due(), 1);
+        doubled(&w);
+        std::fs::remove_file(w.c.dir().join("keeps-signed")).unwrap();
+        let st = w.c.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+        let name = keep_name(&st.bundle, st.k, st.m);
+        let from = st.holders[2].place;
+        let ((out, is_out), (go, wait)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let wait = Mutex::new(Some((out, wait)));
+        // the pass stops in this call until the box is empty
+        w.boxes[from as usize - 1].hook(move |n| {
+            if n.starts_with(at) {
+                let first = wait.lock().unwrap().take();
+                if let Some((out, wait)) = first {
+                    out.send(()).unwrap();
+                    let _ = wait.recv();
+                }
+            }
+            Ok(())
+        });
+        let pass = w.c.read_copy().keeps_due();
+        std::thread::scope(|sc| {
+            sc.spawn(|| run(&pass, 1));
+            is_out.recv().unwrap();
+            w.c.drain(from).unwrap();
+            drop(go);
+        });
+        let now = w.c.cat.bundles.values().find_map(|b| b.stripe.clone()).unwrap();
+        assert!(now.holders.iter().all(|h| h.place != from), "{at}: not emptied");
+        let newest = w.boxes.iter().filter_map(|b| Keep::decode(&b.inner.get(&name).ok()?).ok()).max_by_key(|k| k.rev).unwrap();
+        for h in &now.holders {
+            let there = read(&w.boxes[h.place as usize - 1], &name);
+            assert_eq!(there.rev, newest.rev, "{at}: an older decision at place {}", h.place);
+        }
+        for i in 0..now.n() as u64 {
+            let good = |p: u64| {
+                let b = w.boxes[p as usize - 1].inner.get(&piece_name(&now.bundle, now.k, now.m, i as u32));
+                b.is_ok_and(|b| b != b"damaged")
+            };
+            assert!(newest.kept.iter().any(|h| h.piece == i && h.place != from && good(h.place)), "{at}: piece {i} kept nowhere");
+        }
+    }
+}
+
+/// What an earlier version left in the marks' file is no mark: every stripe
+/// is due once, and none at the next look
+#[test]
+fn an_earlier_versions_marks_make_all_due_once() {
+    let w = world(3, 5);
+    let mut old = "1000000\n1 2 3 @00\n".to_string();
+    for st in w.c.cat.bundles.values().filter_map(|b| b.stripe.as_ref()) {
+        old.push_str(&format!("{} {}\n", keep_name(&st.bundle, st.k, st.m), "ab".repeat(16)));
+    }
+    std::fs::write(w.c.dir().join("keeps-signed"), old).unwrap();
+    let k = w.c.keeps_due();
+    assert_eq!(k.due(), 5);
+    run(&k, 2);
+    assert_eq!(w.c.keeps_due().due(), 0);
+}

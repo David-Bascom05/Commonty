@@ -106,6 +106,18 @@ impl Giving {
     }
 }
 
+// what people wait for on the network now (`promptly`)
+static PEOPLE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Before a small piece of work nobody waits for: once no person waits for
+/// the network, or a second on, as a long read is no reason never to begin
+pub fn after_people() {
+    let began = Instant::now();
+    while PEOPLE.load(std::sync::atomic::Ordering::SeqCst) > 0 && began.elapsed() < HURRIED {
+        std::thread::sleep(LOOK);
+    }
+}
+
 /// `f` for a person who waits: a box that does not answer what it has within
 /// `PROMPT` is away for the rest of it, as one that is off. Inside another
 /// it is a part of that one
@@ -113,6 +125,14 @@ pub fn promptly<T>(f: impl FnOnce() -> T) -> T {
     if GIVING.with(|g| g.borrow().is_some()) {
         return f();
     }
+    struct Asks;
+    impl Drop for Asks {
+        fn drop(&mut self) {
+            PEOPLE.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    PEOPLE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let _asks = Asks;
     Pass::within(Arc::new(Pass { giving: None, over: Default::default(), silent: Default::default() }), f)
 }
 

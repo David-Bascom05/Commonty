@@ -456,6 +456,7 @@ crate::net: impl Reach :: pub fn probe(&self) -> bool
 crate::net: impl Reach :: pub fn reset(&self)
 crate::net: impl State
 crate::net: impl commonty_storage::boxes::Carry for Along
+crate::net: pub fn after_people()
 crate::net: pub fn fleet_and_relays(url: &str, key: &Key, signer: Option<Arc<dyn commonty_storage::keys::KeySigner>>) -> Result<(Vec<BoxRec>, Vec<commonty_transport::RelaySpec>), String>
 crate::net: pub fn fleet_records(url: &str, key: &Key, signer: Option<Arc<dyn commonty_storage::keys::KeySigner>>) -> Result<Vec<BoxRec>, String>
 crate::net: pub fn heard_all()
