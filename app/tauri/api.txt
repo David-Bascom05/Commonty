@@ -156,6 +156,7 @@ crate::services::prelude: pub use commonty_app_pages::prelude::*
 crate::services::prelude: pub use commonty_app_passwords::prelude::*
 crate::services::prelude: pub use commonty_app_photos::prelude::*
 crate::smoke: pub fn audit(config: &tauri::Config) -> Vec<String>
+crate::smoke: pub fn began()
 crate::smoke: pub fn seen_status()
 crate::smoke: pub fn start()
 crate::tell: pub fn account(app: &tauri::AppHandle)

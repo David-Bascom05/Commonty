@@ -17,6 +17,10 @@ class Web(unittest.TestCase):
         r = subprocess.run(["node", "--test", "tests/web/markdown.test.mjs"], cwd=ROOT, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_the_screen_a_state_gives_and_the_settings_race(self):
+        r = subprocess.run(["node", "--test", "tests/web/app.test.mjs"], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

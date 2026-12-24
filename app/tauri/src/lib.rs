@@ -226,6 +226,7 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    smoke::began();
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
     commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE);

@@ -736,6 +736,14 @@ jobs:
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # empty off main, one word on it
           cargo test $NORUN "${p[@]}"
+      # the built app starts on each system: its page loads under its content
+      # policy and calls a command through the isolation frame (smoke.rs;
+      # Linux's is check-native-ui.sh's). It gives itself a minute
+      - name: The app starts
+        if: env.CARGO_CACHE_FRESH != 'true' && env.MODE == 'test'
+        timeout-minutes: 3
+        shell: bash
+        run: commonty-app --smoke
 
   # Windows' clippy beside Windows' tests. It reads their cache (the
   # dependencies' build scripts and macros, the registry) and saves none

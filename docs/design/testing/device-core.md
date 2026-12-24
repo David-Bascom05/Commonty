@@ -8,12 +8,10 @@ The three biggest holes:
 1. No test ran the real commands behind the window: the walk answers from
    a made-up account (`walk.rs`). Built first: the door test, which runs
    them on a locked app.
-2. The app is never started on Windows, the Macs or Android by any check.
-   `--smoke` says it is for every system; only Linux runs it. Android is
+2. The app is not started on Android by any check. Android is
    linted, and its emulator walk (`android-vm`) runs in no workflow.
-3. Nothing feeds the edges random input or random order: the agent's socket,
-   and lock against unlock. Both have Lean models or unit tests of chosen
-   cases, not of the Rust under arbitrary ones.
+3. Little feeds the edges random input or order. Built: the agent's socket,
+   and the text others wrote that the page draws (`kit/markdown.js`).
 
 ## 1. Promises
 
@@ -39,11 +37,11 @@ Data, access and keys first.
 | 2 | `core::audit` (15 tests), `smoke::tests::the_configuration_and_pages_built_in_pass_the_audit`, `--frame-test`, `--smoke` | a page trying to break out, beyond mail's frame |
 | 3 | `the_window_is_granted_exactly_the_commands_app_core_names`, `the_frame_allows_every_command_and_no_other`; **door test** | arguments: that what a page sends is what a command takes (the door test covers names and shapes of its rows, not the pages' own values) |
 | 4 | `core::lock` tests, `contract.rs` | the wiring: `lib.rs`'s window events and Android's once-a-second loop have no test; `oslock.rs` has one |
-| 5 | Lean `Agent/Edge.lean`, `Authorization.lean`; `app/agent` tests; `--agent-test` | the Rust against bytes nobody chose |
+| 5 | Lean `Agent/Edge.lean`, `Authorization.lean`; `app/agent` tests, `fuzz.rs` among them; `--agent-test` | |
 | 6 | device's `e2e` tests | a crash between taking an item and removing it (NOTES says it saves twice) |
 | 7 | `e2e_unlock.rs` | every other service that can be silent |
-| 8 | `services_are_called_once_each_in_the_order_registered` | that each of the trait's 10 calls has a sender and reaches every service; all 10 default to nothing |
-| 9 | walk's paint limits; `--smoke`'s 60 s | start-up itself |
+| 8 | `services_are_called_once_each_in_the_order_registered`, `tests/hooks.rs` | |
+| 9 | walk's paint limits; `--smoke`'s 60 s, which also says the time to the page's first call | a number to hold it to |
 
 The walk (`walk.rs`, 2,400 lines and a file a service; 25 to 40 minutes) is
 the only test of the screens. It is a test of the page against a second
@@ -113,9 +111,9 @@ Ranked by faults caught for the work and the seconds.
 | 2 | **Services hear everything**: each `hooks::Service` call has a sender, a fan-out and reaches a recording service; each crate that implements it is registered | promise 8; the dropped-calls shape | an hour; under 1 s | built |
 | 3 | **Agent socket under random bytes and requests**, seeded, on the real server with a counting backend: no crash, nothing run unasked or while locked | promise 5 | half a day; seconds | built |
 | 4 | **Lock against what is under way**: a lock wins over an unlock, no service keeps anything after it, no command answers during or across it | promise 4 | under 1 s | built |
-| 5 | **`--smoke` on Windows and the Macs** in `platforms` | an app that starts nowhere but Linux; files left out of a package | an hour, needs a queue run to prove; a minute a system | David or the coordinator |
-| 6 | **The page's own logic under node**: move `settle`, `settingsWrite`/`readStatus` and the changed-screen rules out of the DOM code and test them as functions | the settings and status races the walk finds in minutes | a day; under 1 s; no library | later |
-| 7 | **A start-up number**: count work before first paint (files read, commands called), not milliseconds | promise 9 | half a day, after David gives the number | question |
+| 5 | **`--smoke` on Windows and the Macs** in `platforms` | an app that starts nowhere but Linux | a minute a system | built, not yet run there |
+| 6 | **The page's own logic under node**: `settle`, `settingsWrite`/`readStatus` and the markdown drawing, on stand-ins (`tests/web`) | the settings and status races the walk finds in minutes; content left up on a lock | under 2 s; no library | built; the changed-screen rules later |
+| 7 | **A start-up number**: `--smoke` says the milliseconds from the start to the page's first call; to hold it to a number, count work (files read, commands called), not time | promise 9 | said now; the limit after David gives the number | question |
 | 8 | **Commands generic over the runtime**, so they run on Tauri's mock runtime in `cargo test` on every system, without a display | the door test on Windows and Mac | two days across four crates | later, when those crates are quiet |
 
 What should leave the walk, as these land: nothing is deleted yet. The walk's
