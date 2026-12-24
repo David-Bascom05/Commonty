@@ -4,7 +4,7 @@
 // the Worker's word. The log seen is kept (on disk too, `kept_at`), and
 // each fetch must extend it.
 
-use crate::transport::{Http, Transport};
+use crate::transport::{Answer, Http, Transport};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use commonty_accounts_core::log::{last_seq, Action, Entry, Key, HEARTBEAT_GAP};
@@ -105,7 +105,7 @@ impl Side {
 pub use commonty_accounts_worker::service::LogCopy;
 
 pub struct Users {
-    t: Box<dyn Transport>,
+    t: std::sync::Arc<dyn Transport>,
     owner: Key,
     admins: Vec<String>,
     // the log as last checked; never held across a call to the Worker
@@ -171,7 +171,7 @@ impl Users {
     // `admins`: fleet.json's adminKeys, which sign the first invite for it
     pub fn new(t: Box<dyn Transport>, owner: Key, admins: Vec<String>) -> Users {
         Users {
-            t,
+            t: t.into(),
             owner,
             admins,
             known: Mutex::new(Known { records: Vec::new(), st: State::new(owner), head: [0; 32], signed: None, forked: None, floor: None, unmended: None }),
@@ -210,12 +210,22 @@ impl Users {
         &self.admins
     }
 
+    // one request, waited for no longer than this thread's budget allows
+    fn send(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        if !crate::budget::bounded() {
+            return self.t.call(method, path, body);
+        }
+        let t = self.t.clone();
+        let (method, path, body) = (method.to_string(), path.to_string(), body.to_vec());
+        crate::budget::wait(move || t.call(&method, &path, &body)).unwrap_or_else(|| Err("no answer in time".into()))
+    }
+
     pub(crate) fn raw(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
         self.call(method, path, body)
     }
 
     fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Value, String> {
-        answer(self.t.call(method, path, body).map_err(|e| format!("{UNREACHABLE}: {e}"))?)
+        answer(self.send(method, path, body).map_err(|e| format!("{UNREACHABLE}: {e}"))?)
     }
 
     // the Worker's own word on whose fleet it serves: checked, not trusted
@@ -450,8 +460,7 @@ impl Users {
             // reads its own writes at once
             let at = from + new.len();
             let r = self
-                .t
-                .call("GET", &format!("/v1/log?from={at}&limit={PAGE}&fresh=1"), b"")
+                .send("GET", &format!("/v1/log?from={at}&limit={PAGE}&fresh=1"), b"")
                 .map_err(|e| format!("{UNREACHABLE}: {e}"))?;
             // the server or its edge failing says nothing about the log: no
             // answer, so the log held stands as when it is out of reach
@@ -1227,7 +1236,7 @@ impl Users {
         let body = json!({ "account": hex::encode(account), "by": hex::encode(by.public()), "at": now,
                            "signature": hex::encode(sig) })
             .to_string();
-        let r = self.t.call("POST", "/v1/tmdb", body.as_bytes())?;
+        let r = self.send("POST", "/v1/tmdb", body.as_bytes())?;
         if r.status == 404 {
             return Ok(None);
         }
@@ -1261,7 +1270,7 @@ impl Users {
 
     // the account's mail key as last published: (generation, key, sequence)
     pub fn mail_key(&self, account: &Key) -> Result<Option<(u64, Key, u64)>, String> {
-        let r = self.t.call("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
+        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
         if r.status == 404 {
             return Ok(None);
         }
@@ -1278,7 +1287,7 @@ impl Users {
     // devices now, and the signature is over this very key. A sender seals
     // only to such a key, whatever the users or mail Worker says.
     pub fn verified_mail_key(&self, st: &State, account: &Key) -> Result<(u64, Key), String> {
-        let r = self.t.call("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
+        let r = self.send("GET", &format!("/v1/mail-key/{}", hex::encode(account)), b"")?;
         if r.status == 404 {
             return Err("that member cannot receive mail yet".into());
         }
@@ -1525,12 +1534,12 @@ impl Users {
     }
 
     pub fn mailbox_put(&self, id: &str, body: &[u8]) -> Result<(), String> {
-        let r = self.t.call("PUT", &format!("/v1/mailbox/{id}"), body)?;
+        let r = self.send("PUT", &format!("/v1/mailbox/{id}"), body)?;
         answer(r).map(|_| ())
     }
 
     pub fn mailbox_get(&self, id: &str) -> Result<Option<Vec<u8>>, String> {
-        let r = self.t.call("GET", &format!("/v1/mailbox/{id}"), b"")?;
+        let r = self.send("GET", &format!("/v1/mailbox/{id}"), b"")?;
         if r.status == 404 {
             return Ok(None);
         }
@@ -1543,7 +1552,7 @@ impl Users {
     }
 
     pub fn mailbox_delete(&self, id: &str) -> Result<(), String> {
-        answer(self.t.call("DELETE", &format!("/v1/mailbox/{id}"), b"")?).map(|_| ())
+        answer(self.send("DELETE", &format!("/v1/mailbox/{id}"), b"")?).map(|_| ())
     }
 
     // A password for the account, asked for by one of its ways (`by`): the

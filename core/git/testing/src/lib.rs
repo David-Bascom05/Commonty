@@ -105,16 +105,17 @@ impl TestAgent {
         if let Some(d) = address.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        // the commands as cargo built them, beside the test, count as installed
-        if let Some(deps) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-            let target = deps.parent().map(Path::to_path_buf).unwrap_or(deps.clone());
+        // the commands as cargo built them count as installed: they are in
+        // the target folder, some levels above the test's own binary
+        if let Ok(exe) = std::env::current_exe() {
+            let above: Vec<PathBuf> = exe.ancestors().skip(1).take(6).map(Path::to_path_buf).collect();
             let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
             // and the tools on PATH, which a build sandbox's own store (that
             // its build user can write) would otherwise make the user's
             let names = ["git-remote-commonty", "git-lfs-commonty", "commonty-cli", "git", "git-lfs", "sh", "bash"];
             let built: Vec<PathBuf> = names
                 .iter()
-                .flat_map(|n| [deps.join(n), target.join(n)].into_iter().chain(path.iter().map(move |d| d.join(n))))
+                .flat_map(|n| above.iter().chain(path.iter()).map(move |d| d.join(n)))
                 .filter(|p| p.is_file())
                 .collect();
             let exec = std::process::Command::new("git")
