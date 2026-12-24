@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { change } from "./take.js";
 import { sender, unsaved } from "./edits.js";
 
 // an app with one page's edits: `mode` says what it does with the next command
@@ -37,8 +38,8 @@ for (const mode of ["behind", "breaks"]) test(`${mode}: all stay in order, over 
   a.mode = mode;
   a.s.push("p", { do: "split", block: "1", new: "n" });
   await a.s.flush();
-  a.s.push("p", text("n", "a"));
-  a.s.push("p", text("n", "ab"));
+  a.s.push("p", text("n", "a"), undefined, "");
+  a.s.push("p", text("n", "ab"), undefined, "a");
   a.s.push("q", text("9", "z"));
   await a.s.flush();
   assert.ok(a.s.waits("p") && a.s.waits("q") && a.s.pending());
@@ -109,9 +110,9 @@ test("typed on two drawings of the page: two commands, each naming its own", asy
   const sent = [];
   let taken = false;
   const s = sender(async (c) => { if (!taken) return { wait: "x" }; sent.push([c.on, c.edits.map((e) => e.text)]); return { done: c.edits.length }; }, () => {}, () => 1);
-  s.push("p", text("1", "a"), 1);
-  s.push("p", text("1", "ab"), 1);
-  s.push("p", text("1", "abc"), 2);
+  s.push("p", text("1", "a"), 1, "");
+  s.push("p", text("1", "ab"), 1, "a");
+  s.push("p", text("1", "abc"), 2, "ab");
   await s.flush();
   assert.deepEqual(s.pages(), ["p"]);
   taken = true;
@@ -129,6 +130,27 @@ test("a page is named as waiting until its edit is answered, also while that is 
   answer({ done: 1 });
   await done;
   assert.deepEqual([s.pages(), s.waits("p")], [[], false]);
+});
+
+// what the app makes of an edit: the one stretch in which the texts differ
+const stretch = (was, now) => { const { from, to, by } = change(was, now); return [now.slice(from, to + by), to - from]; };
+for (const [what, texts, sent] of [
+  ["typing on", ["abXcd", "abXYcd", "abXYZcd"], ["abXYZcd"]],
+  ["typing, then taking back", ["abXcd", "abXYcd", "abXcd"], ["abXcd"]],
+  ["deleting on, and typing there", ["abc", "ab", "abX"], ["abX"]],
+  ["at another place in the line", ["aXbcd", "aXbcdY", "aXbcdYZ"], ["aXbcd", "aXbcdYZ"]],
+  ["and back at the first", ["aXbcd", "aXbcdY", "aXWbcdY"], ["aXbcd", "aXbcdY", "aXWbcdY"]],
+]) test(`typed while nothing is taken: ${what}`, async () => {
+  let taken = false;
+  const got = [];
+  const s = sender(async (c) => { if (!taken) return { wait: "x" }; got.push(...c.edits.map((e) => e.text)); return { done: c.edits.length }; }, () => {}, () => 1);
+  let was = "abcd";
+  for (const t of texts) { s.push("p", text("1", t), 1, was); was = t; await s.flush(); }
+  taken = true;
+  await s.flush();
+  assert.deepEqual(got, sent);
+  // no edit writes anew what the person did not touch
+  got.reduce((a, b) => { const [ins, del] = stretch(a, b); assert.ok(ins.length + del <= 4, `${a} to ${b}`); return b; }, "abcd");
 });
 
 test("the line names what is so", () => {

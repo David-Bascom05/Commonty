@@ -5,7 +5,7 @@
 const high = (c) => c >= 0xd800 && c < 0xdc00;
 
 // the one stretch in which `now` differs from `was`
-function change(was, now) {
+export function change(was, now) {
   let from = 0;
   while (from < was.length && from < now.length && was[from] === now[from]) from++;
   if (from > 0 && high(was.charCodeAt(from - 1))) from--;

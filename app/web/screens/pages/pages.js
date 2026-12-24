@@ -61,8 +61,8 @@ const edits = sender(ask, (now) => {
 const flush = () => edits.flush();
 window.addEventListener("commonty-locked", () => { edits.empty(); mirrors.clear(); });
 
-function send(edit) {
-  edits.push(shown, edit, mirrors.get(shown)?.drawn);
+function send(edit, was) {
+  edits.push(shown, edit, mirrors.get(shown)?.drawn, was);
   if (framed) return;
   framed = true;
   requestAnimationFrame(() => { framed = false; flush(); });
@@ -731,7 +731,7 @@ function numberAt(mirror, i) {
 function plain(t) { return t.textContent.replace(/\u200b/g, ""); }
 
 function sendText(b, text) {
-  send({ do: "set_text", block: b.id, text });
+  send({ do: "set_text", block: b.id, text }, b.text ?? "");
   b.text = text;
 }
 

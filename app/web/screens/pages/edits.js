@@ -4,9 +4,17 @@
 // never the edit), or that one of them can never be taken (that one is set aside
 // with its text). A lock empties all of it
 "use strict";
+import { change } from "./take.js";
 
 const EVERY = 3000;
 const MOST = 500;
+
+// whether what makes `now` of `was` touches what the waiting edit changed
+function goesOn(last, was, now) {
+  if (last.was === undefined || was !== last.edit.text) return false;
+  const a = change(last.was, was), b = change(was, now);
+  return b.from <= a.to + a.by && b.to >= a.from;
+}
 
 // `ask` sends one command, `show` is told how things stand whenever that changes
 export function sender(ask, show, later = setTimeout) {
@@ -47,13 +55,15 @@ export function sender(ask, show, later = setTimeout) {
   function flush() { return running ??= run().finally(() => { running = null; }); }
   return {
     flush,
-    // `on`: as what the page was drawn when the person did it
-    push(page, edit, on) {
+    // `on`: as what the page was drawn when the person did it; `was`: a block's text before it
+    push(page, edit, on, was) {
       made++;
       const last = queue.length > going ? queue.at(-1) : null;
-      // typing on while nothing is taken: the newest text is enough, on the page it was typed on
-      if (last?.page === page && last.on === on && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block) last.edit = edit;
-      else queue.push({ page, edit, on });
+      const same = last?.page === page && last.on === on && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block;
+      // typing on at one place while nothing is taken: the newest text is enough. At
+      // another place it is an edit of its own: as one, the text between was written anew
+      if (same && goesOn(last, was, edit.text)) last.edit = edit;
+      else queue.push({ page, edit, on, was });
     },
     pages: () => [...new Set(queue.map((q) => q.page))],
     waits: (page) => queue.some((q) => q.page === page),
