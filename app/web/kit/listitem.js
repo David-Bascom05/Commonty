@@ -6,7 +6,7 @@ import { tileTone } from "./strength.js";
 // fires "pick". A list of them is `role="listbox"`, arrow keys moving along it (the page's own)
 class ListItem extends Kit {
   build() {
-    this.setAttribute("role", "option");
+    this.role = "option";
     this.tabIndex = 0;
     this.ariaSelected = String(Boolean(this.opt("selected", false)) && this.opt("selected") !== "false");
     const title = this.opt("title", "");

@@ -6,7 +6,7 @@ class Ring extends Kit {
   build() {
     const period = Math.max(1, Number(this.opt("period", 30)));
     const left = Math.max(0, Math.min(period, Number(this.opt("left", period))));
-    this.setAttribute("role", "timer");
+    this.role = "timer";
     this.ariaLabel = `${left} seconds left`;
     this.append(el("span", { className: "ring", style: `--p:${(left / period) * 100}%`, ariaHidden: "true" }), el("span", { className: "secs", text: `${left} s` }));
   }
