@@ -12,7 +12,9 @@
 //!
 //! The box's own code asks for root (its files and each computer's user), so
 //! this runs as root only, and says it did nothing otherwise: the games-fleet
-//! VM test (tests/games) runs it.
+//! VM test (tests/games) runs it. An example, for its own `main`: it stands
+//! in for the box's tools under their names. As root by hand:
+//! `cargo run -p commonty-app-games --example fleet_e2e`.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {}
