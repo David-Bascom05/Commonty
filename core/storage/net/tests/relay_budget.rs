@@ -12,7 +12,7 @@ use commonty_storage_net::relay_budget::{RelayBudget, BOX};
 use commonty_storage_net::remote::{RemoteStore, Route};
 use commonty_storage_net::wire::Op;
 use ed25519_dalek::SigningKey;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -34,24 +34,9 @@ fn relay_for(answer: impl Fn(&str) -> u16 + Send + Sync + 'static) -> (String, A
         for s in l.incoming().flatten() {
             let (count, answer) = (count.clone(), answer.clone());
             std::thread::spawn(move || {
-                // the whole request is read before the answer: closed with
-                // some of it unread the connection is reset, the sender gets
-                // no status, so it waits for nothing and asks again
-                let mut r = BufReader::new(&s);
-                let (mut path, mut len) = (String::new(), 0);
-                loop {
-                    let mut line = String::new();
-                    if r.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
-                    if path.is_empty() {
-                        path = line.split_whitespace().nth(1).unwrap_or("").to_string();
-                    } else if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        len = v.trim().parse().unwrap();
-                    }
-                }
-                r.read_exact(&mut vec![0; len]).unwrap();
-                let mut s = &s;
+                let mut s = s;
+                let head = whole_request(&mut s);
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
                 count.fetch_add(1, Ordering::SeqCst);
                 let status = answer(&path);
                 let body = b"not a box's answer";
@@ -61,6 +46,24 @@ fn relay_for(answer: impl Fn(&str) -> u16 + Send + Sync + 'static) -> (String, A
         }
     });
     (url, seen)
+}
+
+// a request read to its end, however many parts it comes in, and its head:
+// answered and closed with some of it unread, the sender may lose the answer
+fn whole_request(s: &mut std::net::TcpStream) -> String {
+    let (mut got, mut buf) = (Vec::new(), vec![0u8; 1 << 16]);
+    loop {
+        let n = s.read(&mut buf).unwrap_or(0);
+        got.extend_from_slice(&buf[..n]);
+        let head = got.windows(4).position(|w| w == b"\r\n\r\n").map(|at| String::from_utf8_lossy(&got[..at + 4]).to_string());
+        let whole = head.as_ref().is_some_and(|h| {
+            let len = h.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:")?.trim().parse::<usize>().ok());
+            got.len() >= h.len() + len.unwrap_or(0)
+        });
+        if n == 0 || whole {
+            return head.unwrap_or_default();
+        }
+    }
 }
 
 fn store(url: &str, to: [u8; 32], budget: &Arc<RelayBudget>) -> RemoteStore {
