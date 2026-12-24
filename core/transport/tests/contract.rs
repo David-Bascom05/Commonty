@@ -178,3 +178,28 @@ fn transport_errors_map_to_the_io_kinds_callers_match_on() {
     assert_eq!(kind(Error::Closed("x".into())), ErrorKind::ConnectionAborted);
     assert_eq!(commonty_transport::REFUSED, 403);
 }
+
+// A stream is its connection's: after either side closes, neither reads nor
+// writes it, so nobody goes on sending into a link that is gone
+#[tokio::test]
+async fn closing_a_connection_breaks_its_open_streams() {
+    let hub = Hub::new();
+    let (a, b, _, _) = pair(&hub);
+    let ours = a.dial(&b.addr(), ALPN).await.unwrap();
+    let theirs = b.accept().await.unwrap();
+    let mut out = ours.open().await.unwrap();
+    let mut far = theirs.accept().await.unwrap();
+    out.send.write_all(b"x").await.unwrap();
+    let mut one = [0u8; 1];
+    far.recv.read_exact(&mut one).await.unwrap();
+    // a read already waiting ends too
+    let waiting = tokio::spawn(async move {
+        let mut one = [0u8; 1];
+        out.recv.read(&mut one).await.map(|n| (n, out))
+    });
+    tokio::task::yield_now().await;
+    theirs.close("gone");
+    let got = tokio::time::timeout(WAIT, waiting).await.expect("the read ends").unwrap();
+    assert!(got.is_err(), "read a stream of a closed connection");
+    assert!(far.send.write_all(b"y").await.is_err(), "wrote a stream of a closed connection");
+}

@@ -1235,6 +1235,29 @@ sync). Three rules, each a test:
    asked of the boxes nearest first, one at a time, stopping once a read
    succeeds.
 
+   A box that vanishes without a word costs a read about a second, not the
+   transport's timeouts. A read is first asked in a hurry: a box from which
+   nothing at all arrives for a second, an acknowledgement included, is gone
+   around (another piece, the range rebuilt from k others) and left out of
+   hurried reads for 10 s, twice as long each time, at most 5 minutes. A slow
+   transfer is not silence. If the read cannot be served without it, it is
+   then waited for as before, so no read fails sooner than it did
+   (`a_read_does_not_wait_for_a_box_that_vanished`,
+   `a_silent_box_is_gone_around_and_waited_for_only_when_needed`). Not for a
+   box reached only by the plain network route.
+
+   Every other request (a sync, an upload, a box's repair) gives a box up
+   after 5 s of silence, then does not ask it over the transport for 5 s,
+   twice as long each time it stays silent and at most 10 s; any answer ends
+   it. A box that can also be reached through the Cloudflare relay goes there
+   meanwhile, and one dial in the background brings the direct path back, so
+   a silent box costs one wait and not one per request. While a request waits, a small datagram goes every 200 ms, which a
+   box's transport acknowledges whatever its disks are doing, so a box that
+   is only slow is never taken for silent
+   (`a_sync_and_an_upload_do_not_wait_long_for_a_box_that_vanished`,
+   `a_box_that_went_silent_is_asked_again_once_it_is_back`,
+   `a_silent_box_is_reached_through_the_relay_without_waiting_again`).
+
 What still asks every reachable box, and why: the sync (each device's
 catalog may be newest on any box, and this device's catalog is told to all
 of them so any one can be lost), uploads and repair (pieces go to distinct

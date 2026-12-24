@@ -18,6 +18,8 @@ Wrong access and lost records first.
 | 7 | No Cloudflare traffic per message while a direct path or a box relay works | transport.md, What it must show |
 | 8 | The relay stays in its caps: 200 frames a box a day, 100 a device; 1,000 a box's mailbox | cloudflare-budget.md, Per path caps |
 | 9 | A follower whose box is gone moves on: 1 s, doubling to 30 s | feed.md, Following |
+| 10 | A read that has other boxes to ask waits about 1 s for a box that vanished | storage.md, Reading on the device |
+| 11 | A box that is off is asked through the relay about 7 times an hour by each app or box that lasts | cloudflare-budget.md; backoff.rs |
 
 Not promised anywhere, and each should be. These are proposals for David:
 
@@ -34,12 +36,14 @@ Not promised anywhere, and each should be. These are proposals for David:
 | 1 | `transport.rs` (stranger, dropped key, foreign relay), `preaccept_memory.rs`, `Transport/Trust.lean` | |
 | 2 | `kept.rs` forged, stale and weak-key tests; `network-vm` | junk at the decoders, except by hand-picked cases |
 | 3 | `feed.rs` revoke tests, `router.rs`, `network-vm` | a revoke that crosses a partition |
-| 4 | `kept.rs` early-record tests (#454); `converge.rs` (new) | |
+| 4 | `kept.rs` early-record tests (#454); `converge.rs`, cuts and restarts included | more than two boxes |
 | 5 | `feed.rs` flood test, `hub.rs` hold and ask-again tests | |
 | 6 | `feed.rs` (in memory, 200 ms), `transport-nat` (2 s, through a relay) | loss, delay, a slow box |
 | 7 | `transport-nat` (frames counted), `workers/budget` | one house |
 | 8 | `relay_budget.rs`, `worker.test.mjs`, `budget.test.mjs` | |
-| 9 | `feed.rs` moves to the next box | the backoff; a half-dead connection; what was missed after a cut |
+| 9 | `feed.rs` moves to the next box; `a_worker_that_keeps_refusing_is_asked_less_and_less` | the box backoff; a half-dead connection; what a follower missed after a cut |
+| 10 | `a_read_does_not_wait_for_a_box_that_vanished`, `a_sync_and_an_upload_do_not_wait_long_for_a_box_that_vanished`, `a_silent_box_is_reached_through_the_relay_without_waiting_again` (real transport) | the plain network route |
+| 11 | `an_hour_with_a_box_off` (on demand, 1 h): app 7, two boxes 12 | the change feed, the book asks, `/storage/where` |
 
 Until `paths.rs`, nothing checked **which path** two nodes on one network
 take: `transport-nat` is two homes behind two NATs, `transport.rs` loopback.
@@ -114,24 +118,40 @@ queue; the whole network must stay under two minutes there.
    Limits held: 10 s in a house, 30 s across homes. About 4 s. So the
    transport itself does not send one house through the relay when both boxes
    say their house address or none; the open fault is above it, or in a
-   network these cases do not have. Still to add: a VPN as the default route,
-   two interfaces, a relay that goes away.
-3. **Cuts and restarts in (1)**: links drop and heal, a box restarts from its
-   file, followers reconnect. Promise: every follower has each change or a
-   `gap`, and boxes hold the same records. Would catch echo storms and missed
-   signals. Half a day; seconds. It should use `core/sim` for randomness and
-   scripts once that is on main.
-4. **Old beside new, in bytes**: frames and records as each release wrote
-   them, kept as files and decoded by this tree, and ours by the released
-   decoder. `network-mixed-feed` does one pair in VMs; this is every message
-   in milliseconds. Small.
-5. **The relay's stand-in held to the Worker**: one set of cases run against
-   `worker.js` and against `workers/storage/local.mjs`, a socket closing
-   mid-request among them. Small.
-6. **Junk at the decoders** (`wire.rs`, `Rec`, DNS, packets), with proptest,
-   which we have. Cheap; finds panics, none of which we have seen.
-7. **Count a quiet fleet**: boxes and a follower left alone for a simulated
-   day, frames counted, a budget on the number. After (3).
+   network these cases do not have. Also direct: a house whose machines have
+   a VPN holding the default route (one that carries nothing), or a second
+   interface with the same address on both. A punched path keeps carrying
+   bytes after the relay is gone.
+3. **Cuts and restarts in (1)** (built: `converge.rs`). The one link between
+   two boxes drops and heals, and a box restarts from its file, anywhere in
+   any order of records. Promise: both boxes end with the same records, and a
+   restart loses nothing it had kept that still stands. What a box held early
+   is in memory, so sources say it again after a restart, as devices do when
+   they reconnect. The in-process transport now ends a connection's streams
+   when it closes, as QUIC does (`transport/tests/contract.rs`). About 8 s
+   every run. A follower, across cuts of its link and restarts of its box,
+   hears of every change stored there or gets a `gap`, and with no restart
+   every change once (`feed/tests/cuts.rs`, 1 s). Not promised: a signal
+   from another box made while the two cannot reach each other. The hourly
+   resync finds it (feed.md, Following). A `gap` when a box link comes back
+   would close that, at one sync a follower for each relink.
+4. **Old beside new, in bytes** (built: `feed/tests/releases.rs`,
+   `network/tests/releases.rs`): frames and records as v0.46 wrote them, kept
+   in `releases/`, read by this tree and written back byte for byte, and the
+   records taken by a keeper. `network-mixed-feed` does one pair in VMs; this
+   is every message kind in milliseconds. Add a file at each release. Not yet:
+   the other direction for kinds newer than the release.
+5. **The relay's stand-in held to the Worker**: dropped. `local.mjs` runs
+   `worker.js` itself and fakes only the platform, and `socket.test.mjs`
+   already closes a box's socket under it. Checking the fake platform against
+   Cloudflare's needs `workerd`.
+6. **Junk at the decoders** (built: `network/tests/junk.rs`): feed frames,
+   records and a keeper given them, DNS questions, packets, written addresses;
+   2,000 cases each, random and near-valid bytes, 0.1 s. No panic found.
+7. **A quiet fleet** (built: `converge.rs`, `a_quiet_fleet_sends_nothing`):
+   two boxes that hold the same records send each other 0 bytes in a
+   simulated day. Not counted: QUIC's own keepalives, followers, what goes to
+   Cloudflare.
 
 Not worth it: Jepsen or Maelstrom (nothing here claims consensus); Antithesis
 or Shadow (cost, and (1) and (3) reach our code directly); a QUIC interop

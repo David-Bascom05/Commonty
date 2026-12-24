@@ -66,6 +66,7 @@ crate: pub trait Connection: Send + Sync :: fn accept(&self) -> BoxFuture<'_, Re
 crate: pub trait Connection: Send + Sync :: fn alpn(&self) -> &[u8]
 crate: pub trait Connection: Send + Sync :: fn close(&self, reason: &str)
 crate: pub trait Connection: Send + Sync :: fn closed(&self) -> BoxFuture<'_, ()>
+crate: pub trait Connection: Send + Sync :: fn heard(&self) -> u64
 crate: pub trait Connection: Send + Sync :: fn key(&self) -> NodeKey
 crate: pub trait Connection: Send + Sync :: fn max_datagram(&self) -> Option<usize>
 crate: pub trait Connection: Send + Sync :: fn open(&self) -> BoxFuture<'_, Result<Stream, Error>>
@@ -121,7 +122,11 @@ crate::mem: impl Connection for Side
 crate::mem: impl Hub
 crate::mem: impl Hub :: pub fn new() -> Arc<Hub>
 crate::mem: impl Hub :: pub fn node(self: &Arc<Hub>, key: NodeKey, trust: Arc<dyn Trust>, alpns: Vec<Vec<u8>>) -> Arc<MemTransport>
+crate::mem: impl Hub :: pub fn sent(&self) -> u64
 crate::mem: impl Transport for MemTransport
+crate::mem: impl<T: AsyncRead + Unpin> AsyncRead for Tied<T>
+crate::mem: impl<T: AsyncWrite + Unpin> AsyncWrite for Tied<T>
+crate::mem: impl<T> Tied<T>
 crate::mem: pub struct MemTransport
 crate::relay: #[derive(Clone)] pub struct RelayCert
 crate::relay: #[derive(Clone)] pub struct RelayCert :: pub cert: Vec<u8>

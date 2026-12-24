@@ -119,6 +119,19 @@ impl Drop for Running {
 /// long between its tries
 const NO_BOX_FOR: Duration = Duration::from_secs(30);
 const SOCKET_AGAIN: Duration = Duration::from_secs(120);
+// after a try that failed, twice as long each time, at most this, with up to a
+// quarter more at random so that a fleet does not come back all at once
+const SOCKET_MOST: Duration = Duration::from_secs(900);
+// a socket the Worker drops sooner than this counts as a failed try
+const SOCKET_HELD: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+enum Tried {
+    /// no request was made
+    Not,
+    Failed,
+    Held,
+}
 
 // While the feed follows no box, a hibernating socket at the storage Worker
 // (`/feed/socket`) carries the signals boxes send it there, sealed to this
@@ -129,65 +142,106 @@ async fn fallback(
     device: Arc<dyn commonty_storage::keys::DeviceKey>,
     pending: Arc<(Mutex<Pending>, Condvar)>,
 ) {
-    use futures_util::StreamExt;
-    let mut lost_since: Option<std::time::Instant> = None;
+    let box_answers = {
+        let follower = follower.clone();
+        move || follower.upgrade().map(|f| f.connected().is_some())
+    };
+    let attempt = move || socket(follower.clone(), storage.clone(), device.clone(), pending.clone());
+    while_no_box(box_answers, attempt).await
+}
+
+// When the socket is tried: `box_answers` is None once nothing follows any
+// more; `attempt` opens it and holds it, and is true if it made a request
+async fn while_no_box<F: std::future::Future<Output = Tried>>(box_answers: impl Fn() -> Option<bool>, attempt: impl Fn() -> F) {
+    let mut lost_since: Option<tokio::time::Instant> = None;
+    let mut pause = SOCKET_AGAIN;
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        let Some(f) = follower.upgrade() else { return };
-        if f.connected().is_some() {
-            lost_since = None;
+        match box_answers() {
+            None => return,
+            Some(true) => {
+                lost_since = None;
+                pause = SOCKET_AGAIN;
+                continue;
+            }
+            Some(false) => {}
+        }
+        let since = *lost_since.get_or_insert_with(tokio::time::Instant::now);
+        if since.elapsed() < NO_BOX_FOR {
             continue;
         }
-        let since = *lost_since.get_or_insert_with(std::time::Instant::now);
-        let base = storage.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let Some(base) = base.filter(|_| since.elapsed() >= NO_BOX_FOR) else { continue };
-        // only the configured storage Worker, only over TLS
-        let Some(host) = base.strip_prefix("https://").map(|h| h.trim_end_matches('/').to_string()).filter(|h| !h.is_empty() && !h.contains('/')) else {
-            continue;
-        };
-        let origin = format!("https://{host}");
-        let challenge = {
-            let origin = origin.clone();
-            tokio::task::spawn_blocking(move || -> Option<String> {
-                let text = ureq::get(&format!("{origin}/feed/challenge")).call().ok()?.body_mut().read_to_string().ok()?;
-                let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-                v["challenge"].as_str().map(str::to_string)
-            })
-            .await
-            .ok()
-            .flatten()
-        };
-        let Some(challenge) = challenge.filter(|c| c.len() < 200 && c.bytes().all(|b| b.is_ascii_hexdigit() || b == b'.')) else {
-            tokio::time::sleep(SOCKET_AGAIN).await;
-            continue;
-        };
-        let me = device.public();
-        let sig = device.sign(&commonty_feed::socket_message(&origin, &me, &challenge));
-        let url = format!("wss://{host}/feed/socket?device={}&challenge={challenge}&sig={}", hex::encode(me), hex::encode(sig));
-        drop(f);
-        let Ok((mut ws, _)) = tokio_tungstenite::connect_async(url.as_str()).await else {
-            tokio::time::sleep(SOCKET_AGAIN).await;
-            continue;
-        };
-        loop {
-            let next = tokio::time::timeout(Duration::from_secs(10), ws.next()).await;
-            if follower.upgrade().is_none_or(|f| f.connected().is_some()) {
-                break;
+        match attempt().await {
+            Tried::Not => {}
+            Tried::Held => {
+                pause = SOCKET_AGAIN;
+                tokio::time::sleep(pause).await;
             }
-            match next {
-                Err(_) => continue,
-                Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(b)))) => {
-                    let Some((_, _, topic)) = device.unseal(&b).ok().and_then(|p| commonty_feed::parse_signal(&p)) else { continue };
-                    let (lock, cv) = &*pending;
-                    lock.lock().unwrap_or_else(|e| e.into_inner()).topics.insert(topic as u8);
-                    cv.notify_all();
-                }
-                Ok(Some(Ok(_))) => {}
-                _ => break,
+            Tried::Failed => {
+                let part = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() % 1000);
+                tokio::time::sleep(pause + pause / 4 * part / 1000).await;
+                pause = (pause * 2).min(SOCKET_MOST);
             }
         }
-        let _ = ws.close(None).await;
-        tokio::time::sleep(SOCKET_AGAIN).await;
+    }
+}
+
+async fn socket(
+    follower: std::sync::Weak<Follower>,
+    storage: Arc<Mutex<Option<String>>>,
+    device: Arc<dyn commonty_storage::keys::DeviceKey>,
+    pending: Arc<(Mutex<Pending>, Condvar)>,
+) -> Tried {
+    use futures_util::StreamExt;
+    let base = storage.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let Some(base) = base else { return Tried::Not };
+    // only the configured storage Worker, only over TLS
+    let Some(host) = base.strip_prefix("https://").map(|h| h.trim_end_matches('/').to_string()).filter(|h| !h.is_empty() && !h.contains('/')) else {
+        return Tried::Not;
+    };
+    let origin = format!("https://{host}");
+    let challenge = {
+        let origin = origin.clone();
+        tokio::task::spawn_blocking(move || -> Option<String> {
+            let text = ureq::get(&format!("{origin}/feed/challenge")).call().ok()?.body_mut().read_to_string().ok()?;
+            let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+            v["challenge"].as_str().map(str::to_string)
+        })
+        .await
+        .ok()
+        .flatten()
+    };
+    let Some(challenge) = challenge.filter(|c| c.len() < 200 && c.bytes().all(|b| b.is_ascii_hexdigit() || b == b'.')) else {
+        return Tried::Failed;
+    };
+    let me = device.public();
+    let sig = device.sign(&commonty_feed::socket_message(&origin, &me, &challenge));
+    let url = format!("wss://{host}/feed/socket?device={}&challenge={challenge}&sig={}", hex::encode(me), hex::encode(sig));
+    let Ok((mut ws, _)) = tokio_tungstenite::connect_async(url.as_str()).await else {
+        return Tried::Failed;
+    };
+    let opened = tokio::time::Instant::now();
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(10), ws.next()).await;
+        if follower.upgrade().is_none_or(|f| f.connected().is_some()) {
+            break;
+        }
+        match next {
+            Err(_) => continue,
+            Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Binary(b)))) => {
+                let Some((_, _, topic)) = device.unseal(&b).ok().and_then(|p| commonty_feed::parse_signal(&p)) else { continue };
+                let (lock, cv) = &*pending;
+                lock.lock().unwrap_or_else(|e| e.into_inner()).topics.insert(topic as u8);
+                cv.notify_all();
+            }
+            Ok(Some(Ok(_))) => {}
+            _ => break,
+        }
+    }
+    let _ = ws.close(None).await;
+    if opened.elapsed() < SOCKET_HELD && follower.upgrade().is_some_and(|f| f.connected().is_none()) {
+        Tried::Failed
+    } else {
+        Tried::Held
     }
 }
 
@@ -499,4 +553,29 @@ pub fn push_handle(dir: &std::path::Path, storage: Option<&str>, device: Arc<dyn
     let handle = answer["handle"].as_str()?.to_string();
     let _ = std::fs::write(&file, serde_json::json!({ "token": token, "notify": notify, "handle": handle }).to_string());
     hex::decode(handle).ok()
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    // An hour with no box answering and a Worker that never takes the socket:
+    // how often it is asked
+    #[tokio::test(start_paused = true)]
+    async fn a_worker_that_keeps_refusing_is_asked_less_and_less() {
+        let tries = Arc::new(AtomicUsize::new(0));
+        let count = tries.clone();
+        let hour = while_no_box(
+            || Some(false),
+            move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                async { Tried::Failed }
+            },
+        );
+        let _ = tokio::time::timeout(Duration::from_secs(3600), hour).await;
+        let tries = tries.load(Ordering::SeqCst);
+        println!("the fallback socket was tried {tries} times in an hour");
+        assert!((4..=9).contains(&tries), "{tries}");
+    }
 }

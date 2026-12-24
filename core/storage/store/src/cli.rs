@@ -951,6 +951,12 @@ pub fn run(
 }
 
 // the whole program, for a binary that knows which other boxes there are
+/// The directory these arguments name, for what a host keeps beside the
+/// device's own state
+pub fn dir_named() -> Option<PathBuf> {
+    Cli::try_parse().ok().map(|c| c.dir.unwrap_or_else(default_dir))
+}
+
 pub fn main_with(
     open: &Opener,
     ranker: Option<Arc<dyn Ranker>>,

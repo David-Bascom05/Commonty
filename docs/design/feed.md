@@ -137,7 +137,11 @@ grants anything new.
   for a minute (a MAC, nothing stored), and the device signs the Worker's
   origin, its key and the challenge (`/feed/socket`); the object takes each
   challenge's time once. It syncs through the Cloudflare relay when a
-  sealed signal comes.
+  sealed signal comes. A try that fails (no challenge, no socket, or one
+  dropped within a minute) is made again after 120 s, twice as long each time,
+  at most 15 minutes, with up to a quarter more at random: a Worker that keeps
+  refusing is tried at most 9 times in an hour
+  (`a_worker_that_keeps_refusing_is_asked_less_and_less`).
 
 ## Push handles
 

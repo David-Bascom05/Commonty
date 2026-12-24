@@ -1,7 +1,8 @@
 // Which way two nodes' bytes go, on networks as houses have them
 // (docs/design/testing/network.md): real iroh, a real relay, Linux network
 // namespaces with their own NATs. Nodes in one house go straight to each
-// other's house address; behind two NATs they punch through; with UDP between
+// other's house address, VPN or second interface or not; behind two NATs they
+// punch through, and keep that way with the relay gone; with UDP between
 // the homes dropped they go through the relay. Each with a time limit.
 //
 // Needs `ip`, `nft` and `unshare`, and either unprivileged user namespaces or
@@ -42,6 +43,21 @@ fn one_house_with_no_address_said_goes_direct() {
 #[test]
 fn one_house_with_no_way_out_goes_direct() {
     case("one-house-cut-off");
+}
+
+#[test]
+fn one_house_behind_a_vpn_goes_direct() {
+    case("one-house-vpn");
+}
+
+#[test]
+fn one_house_with_a_second_interface_goes_direct() {
+    case("one-house-two-interfaces");
+}
+
+#[test]
+fn a_punched_path_outlives_the_relay() {
+    case("two-homes-relay-gone");
 }
 
 #[test]
@@ -158,9 +174,21 @@ fn inside(name: &str) {
     if name == "one-house-cut-off" {
         sh("ip -n h1 route del default\nip -n h2 route del default");
     }
+    // a VPN that has taken the default route and carries nothing here
+    if name == "one-house-vpn" {
+        for m in [1, 2] {
+            sh(&format!("ip -n h{m} link add vpn type veth peer name vpnend\nip -n h{m} link set vpnend up\nip -n h{m} addr add 10.8.0.{m}/24 dev vpn\nip -n h{m} link set vpn up\nip -n h{m} route replace default dev vpn"));
+        }
+    }
+    // a bridge for containers, with one address on both machines
+    if name == "one-house-two-interfaces" {
+        for m in [1, 2] {
+            sh(&format!("ip -n h{m} link add docker0 type bridge\nip -n h{m} addr add 172.17.0.1/16 dev docker0\nip -n h{m} link set docker0 up"));
+        }
+    }
     // the relay, with its address discovery
     let rt = tokio::runtime::Runtime::new().unwrap();
-    let (_relay, spec) = rt.block_on(relay());
+    let (relay, spec) = rt.block_on(relay());
 
     // the node in h2 listens and says where it is; the one in h1 dials it
     let test = std::thread::current().name().unwrap().to_string();
@@ -170,7 +198,7 @@ fn inside(name: &str) {
         c.args(["netns", "exec", ns]).arg(exe).args(["--exact", &test, "--nocapture"]);
         Running(c.env(CASE, name).env(NODE, args).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap())
     };
-    let cut_off = name == "one-house-cut-off";
+    let cut_off = name == "one-house-cut-off" || name == "one-house-vpn";
     let relayed = if cut_off { "-".to_string() } else { spec.to_string() };
     let mut listener = start("h2", format!("listen|{relayed}|"));
     let mut said = listener.line("addr ");
@@ -184,13 +212,18 @@ fn inside(name: &str) {
     let ms: u64 = ms.parse().unwrap();
     let (want, limit) = match name {
         // the other machine's house address, never the router's or the relay
-        "one-house" | "one-house-unsaid" | "one-house-cut-off" => ("direct 192.168.1.12:", 10_000),
+        n if n.starts_with("one-house") => ("direct 192.168.1.12:", 10_000),
         // the other home's router
-        "two-homes" => ("direct 20.0.0.20:", 30_000),
+        "two-homes" | "two-homes-relay-gone" => ("direct 20.0.0.20:", 30_000),
         _ => ("relayed https://20.0.0.1", 30_000),
     };
     assert!(path.starts_with(want), "{path}: wanted {want}");
     assert!(ms < limit, "{ms} ms to {path}, limit {limit}");
+    if name == "two-homes-relay-gone" {
+        rt.block_on(relay.shutdown()).unwrap();
+        dialer.0.stdin.as_mut().unwrap().write_all(b"gone\n").unwrap();
+        println!("path: {} with the relay gone", dialer.line("after: "));
+    }
 }
 
 // a child that does not outlive its parent's assertion
@@ -265,24 +298,27 @@ fn node() {
             println!("addr {}", t.addr().spec());
             std::io::stdout().flush().unwrap();
             let conn = t.accept().await.unwrap();
-            let mut s = conn.accept().await.unwrap();
-            let mut got = vec![];
-            s.recv.read_to_end(&mut got).await.unwrap();
-            s.send.write_all(&got).await.unwrap();
-            s.send.shutdown().await.unwrap();
-            conn.closed().await;
+            while let Ok(mut s) = conn.accept().await {
+                let mut got = vec![];
+                s.recv.read_to_end(&mut got).await.unwrap();
+                s.send.write_all(&got).await.unwrap();
+                s.send.shutdown().await.unwrap();
+            }
             return;
         }
         let to = NodeAddr::parse(public(other), addr).unwrap();
         let began = Instant::now();
         let conn = tokio::time::timeout(Duration::from_secs(30), t.dial(&to, ALPN)).await.expect("no connection in 30 s").unwrap();
         // bytes there and back, whichever way they go
-        let mut s = conn.open().await.unwrap();
-        s.send.write_all(b"hello").await.unwrap();
-        s.send.shutdown().await.unwrap();
-        let mut back = vec![];
-        s.recv.read_to_end(&mut back).await.unwrap();
-        assert_eq!(back, b"hello");
+        let echo = || async {
+            let mut s = conn.open().await.unwrap();
+            s.send.write_all(b"hello").await.unwrap();
+            s.send.shutdown().await.unwrap();
+            let mut back = vec![];
+            s.recv.read_to_end(&mut back).await.unwrap();
+            assert_eq!(back, b"hello");
+        };
+        echo().await;
         // the first path may be the relay's: a direct one is waited for, a
         // shorter while where there can be none
         let settle = Duration::from_secs(if std::env::var(CASE).unwrap() == "two-homes-no-udp" { 3 } else { 12 });
@@ -298,6 +334,16 @@ fn node() {
         };
         println!("path: {way} {}", began.elapsed().as_millis());
         std::io::stdout().flush().unwrap();
+        if std::env::var(CASE).unwrap() == "two-homes-relay-gone" {
+            std::io::stdin().read_line(&mut String::new()).unwrap();
+            // long enough to notice, then bytes again
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let again = Instant::now();
+            tokio::time::timeout(Duration::from_secs(10), echo()).await.expect("no bytes without the relay");
+            assert!(matches!(conn.path(), Path::Direct(_)), "{:?}", conn.path());
+            println!("after: {} ms", again.elapsed().as_millis());
+            std::io::stdout().flush().unwrap();
+        }
         conn.close("done");
         t.close().await;
     });

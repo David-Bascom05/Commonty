@@ -308,6 +308,9 @@ impl Hub {
             return 0;
         }
         let link_key = from.and_then(|id| self.st().links.get(&id).map(|(k, _)| *k));
+        // what the sender itself just said: the rest of what is kept now was
+        // waiting here, and the sender may not have it
+        let told: HashSet<[u8; 32]> = recs.iter().map(|r| *blake3::hash(r).as_bytes()).collect();
         let (kept, again) = match link_key.map(|k| k.0).or(device) {
             Some(k) => carry.take_from(recs, &k),
             None => carry.take_from(recs, &[0; 32]),
@@ -356,15 +359,21 @@ impl Hub {
                 }
                 fresh.push(r.clone());
             }
-            let links: Vec<Out> = st.links.iter().filter(|(id, _)| Some(**id) != from).map(|(_, (_, l))| l.tx.clone()).collect();
+            // each link, and whether it is the one these records came on
+            let links: Vec<(bool, Out)> = st.links.iter().map(|(id, (_, l))| (Some(*id) == from, l.tx.clone())).collect();
             (fresh, links)
         };
-        if !fresh.is_empty() {
-            for tx in links {
-                for f in wire::record_frames(fresh.clone()) {
-                    if !tx.send(f) {
-                        break;
-                    }
+        for (theirs, tx) in links {
+            let mut out = fresh.clone();
+            if theirs {
+                out.retain(|r| !told.contains(blake3::hash(r).as_bytes()));
+            }
+            if out.is_empty() {
+                continue;
+            }
+            for f in wire::record_frames(out) {
+                if !tx.send(f) {
+                    break;
                 }
             }
         }

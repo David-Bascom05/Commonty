@@ -8,6 +8,7 @@ use crate::server::PieceServer;
 use crate::wire::{Key, MOST_FRAME};
 use commonty_transport::{Conn, Kind, NodeAddr, NodeKey, Peer, Roster, Transport, Trust};
 use futures_util::future::BoxFuture;
+use commonty_storage::boxes::patience;
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex, RwLock};
@@ -27,6 +28,23 @@ const EXCHANGE: Duration = Duration::from_secs(180);
 // a box that does not answer on the transport by then is tried on the next
 // route
 const DIAL: Duration = Duration::from_secs(10);
+
+// A request is given up once nothing at all has arrived from the box for
+// this long: QUIET for a hurried one (boxes::patience), which has others to
+// ask, GONE for any other. While it waits a small datagram goes every PROBE,
+// which a box that is there acknowledges however long its disks take
+const QUIET: Duration = Duration::from_secs(1);
+const GONE: Duration = Duration::from_secs(5);
+const PROBE: Duration = Duration::from_millis(200);
+
+// a box given up on is not asked over the transport for AWAY_FIRST, twice as
+// long each time it stays so, at most AWAY_MOST; any answer ends it
+const AWAY_FIRST: Duration = Duration::from_secs(5);
+const AWAY_MOST: Duration = Duration::from_secs(10);
+
+fn gone() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "the box went silent")
+}
 
 // Who a box lets connect: the boxes of the fleet (by the signed boxes list
 // or its settings), the Worker's checkers, and the devices of owners it
@@ -286,6 +304,9 @@ pub struct Link {
     transport: RwLock<Option<Arc<dyn Transport>>>,
     rt: tokio::runtime::Handle,
     conns: Mutex<HashMap<NodeKey, Conn>>,
+    // the boxes given up on: until when they are not asked, and for how long
+    // the next time
+    away: Mutex<HashMap<NodeKey, (tokio::time::Instant, Duration)>>,
 }
 
 impl Link {
@@ -294,6 +315,7 @@ impl Link {
             transport: RwLock::new(None),
             rt,
             conns: Mutex::new(HashMap::new()),
+            away: Mutex::default(),
         })
     }
 
@@ -306,6 +328,7 @@ impl Link {
         self.transport.write().unwrap_or_else(|e| e.into_inner()).take();
         let mut conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
         for conn in conns.values() { conn.close("storage link cleared"); }
+        self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         conns.clear();
     }
 
@@ -346,21 +369,123 @@ impl Link {
             .remove(key);
     }
 
-    async fn once(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
+    // one frame on the box's connection, given up as `silent` once nothing
+    // has arrived from it for `quiet`
+    async fn once(&self, to: &NodeAddr, frame: &[u8], quiet: Duration) -> io::Result<Vec<u8>> {
         let c = self.conn(to).await?;
-        let mut s = c.open().await?;
-        s.send.write_all(frame).await?;
-        s.send.shutdown().await?;
-        read_frame(&mut s.recv).await
+        let answer = async {
+            let mut s = c.open().await?;
+            s.send.write_all(frame).await?;
+            s.send.shutdown().await?;
+            read_frame(&mut s.recv).await
+        };
+        let silence = async {
+            let (mut heard, mut since) = (c.heard(), tokio::time::Instant::now());
+            loop {
+                // a peer that takes no datagram is left to its own timeouts
+                let probed = c.send_datagram(Default::default()).is_ok();
+                tokio::time::sleep(PROBE).await;
+                if !probed || c.heard() != heard {
+                    (heard, since) = (c.heard(), tokio::time::Instant::now());
+                } else if since.elapsed() >= quiet {
+                    break;
+                }
+            }
+        };
+        tokio::select! {
+            a = answer => a,
+            _ = silence => Err(patience::silent()),
+        }
     }
 
-    async fn exchange_async(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
-        match self.once(to, frame).await {
-            Ok(a) => Ok(a),
-            // a kept connection may have ended: one new try on a fresh one
-            Err(_) => {
+    fn is_away(&self, key: &NodeKey) -> bool {
+        let away = self.away.lock().unwrap_or_else(|e| e.into_inner());
+        away.get(key).is_some_and(|(until, _)| tokio::time::Instant::now() < *until)
+    }
+
+    fn give_up(&self, key: &NodeKey) {
+        if let Some(c) = self.conns.lock().unwrap_or_else(|e| e.into_inner()).remove(key) {
+            c.close("silent");
+        }
+        let mut away = self.away.lock().unwrap_or_else(|e| e.into_inner());
+        let now = tokio::time::Instant::now();
+        // one pause at a time: requests given up together count once
+        let pause = match away.get(key) {
+            Some((until, last)) if now < *until => *last,
+            Some((_, last)) => (*last * 2).min(AWAY_MOST),
+            None => AWAY_FIRST,
+        };
+        away.insert(*key, (now + pause, pause));
+    }
+
+    // Whether the box was given up on and has not been reached since, for a
+    // caller with another way to it. Nobody waits to find out: once the pause
+    // is over, one dial goes in the background
+    pub fn down(self: &Arc<Link>, to: &NodeAddr) -> bool {
+        let mut away = self.away.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((until, pause)) = away.get_mut(&to.key) else { return false };
+        let now = tokio::time::Instant::now();
+        if now >= *until {
+            // held off while the dial runs, so that one goes at a time
+            *until = now + GONE;
+            let (link, to, pause) = (self.clone(), to.clone(), *pause);
+            self.rt.spawn(async move {
+                link.forget(&to.key);
+                let reached = matches!(tokio::time::timeout(GONE, link.conn(&to)).await, Ok(Ok(_)));
+                let mut away = link.away.lock().unwrap_or_else(|e| e.into_inner());
+                if reached {
+                    away.remove(&to.key);
+                } else {
+                    let pause = (pause * 2).min(AWAY_MOST);
+                    away.insert(to.key, (tokio::time::Instant::now() + pause, pause));
+                }
+            });
+        }
+        true
+    }
+
+    // whether there is a connection to use again, the box not being `down`
+    pub fn back(self: &Arc<Link>, to: &NodeAddr) -> bool {
+        !self.down(to) && self.conns.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&to.key)
+    }
+
+    async fn exchange_async(&self, to: &NodeAddr, frame: &[u8], hurry: bool) -> io::Result<Vec<u8>> {
+        if self.is_away(&to.key) {
+            return Err(if hurry { patience::silent() } else { gone() });
+        }
+        let answer = if hurry {
+            // the connection is kept: a box that was only slow goes on using it
+            tokio::time::timeout(QUIET, self.conn(to)).await.map_err(|_| patience::silent())??;
+            self.once(to, frame, QUIET).await
+        } else {
+            match self.once(to, frame, GONE).await {
+                Err(e) if !patience::was_silent(&e) && e.kind() != io::ErrorKind::TimedOut => {
+                    // a kept connection may have ended: one new try on a fresh one
+                    self.forget(&to.key);
+                    self.once(to, frame, GONE).await
+                }
+                r => r,
+            }
+        };
+        match answer {
+            Ok(a) => {
+                self.away.lock().unwrap_or_else(|e| e.into_inner()).remove(&to.key);
+                Ok(a)
+            }
+            Err(e) if hurry => {
+                if !patience::was_silent(&e) {
+                    self.forget(&to.key);
+                }
+                Err(e)
+            }
+            // silent, or no connection made in time
+            Err(e) if patience::was_silent(&e) || e.kind() == io::ErrorKind::TimedOut => {
+                self.give_up(&to.key);
+                Err(gone())
+            }
+            Err(e) => {
                 self.forget(&to.key);
-                self.once(to, frame).await
+                Err(e)
             }
         }
     }
@@ -368,9 +493,11 @@ impl Link {
     // one frame to the box at `to`, its answer back; waited on from a plain
     // thread (a caller inside some runtime gets one of its own for the wait)
     pub fn exchange(&self, to: &NodeAddr, frame: &[u8]) -> io::Result<Vec<u8>> {
+        // read here: the wait may be on a thread of its own
+        let hurry = patience::is_hurried();
         let wait = || {
             self.rt.block_on(async {
-                tokio::time::timeout(EXCHANGE, self.exchange_async(to, frame))
+                tokio::time::timeout(EXCHANGE, self.exchange_async(to, frame, hurry))
                     .await
                     .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no answer"))?
             })
