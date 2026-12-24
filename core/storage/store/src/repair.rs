@@ -1270,7 +1270,12 @@ pub fn run_box_names(
                         Word::Holds => { quiet.answered(&key); heard.push(*h); 0 }
                         Word::Lost => { quiet.answered(&key); LOST }
                         Word::Silent => silence(h.place).max(quiet.unanswered(key, now)),
-                        Word::NotAsked => silence(h.place).max(quiet.standing(&key)),
+                        // a box that answers now is asked before an old clock
+                        // of this piece there counts
+                        Word::NotAsked => match silence(h.place) {
+                            0 => 0,
+                            s => s.max(quiet.standing(&key)),
+                        },
                         Word::Away => {
                             // nor is it a place for a piece
                             places.iter_mut().filter(|p| p.id == h.place).for_each(|p| p.up = false);
