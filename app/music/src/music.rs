@@ -737,12 +737,10 @@ impl MusicExt for Device {
                     let store = Store(self);
                     let mine = Mine(&store);
                     let mut m = o.lib.write().unwrap_or_else(|e| e.into_inner());
-                    let mut s = m.settings().clone();
-                    (s.lookups, s.changed) = (on, now() as i64);
-                    m.set_settings(&mine, s)?;
+                    m.change_settings(&mine, now() as i64, &|s| s.lookups = on)?;
                 }
                 let m = o.lib.read().unwrap_or_else(|e| e.into_inner());
-                Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().lookups, "songs": m.tracks().count(), "trash": m.trash().len() }))
+                Ok(json!({ "smallCopies": m.library_settings().small_copies, "lookups": m.settings().looks_up(), "songs": m.tracks().count(), "trash": m.trash().len() }))
             }
             Some("lyrics") => {
                 let id = action["track"].as_str().ok_or("no track")?;

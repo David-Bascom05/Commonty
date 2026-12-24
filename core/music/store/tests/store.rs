@@ -405,6 +405,56 @@ fn merges_are_the_same_whatever_order_devices_meet() {
     assert!(!Queue { index: 2, ..q(1, "x", 0) }.valid());
 }
 
+// A person's change stands: twice in one second, and over a device whose
+// clock runs ahead. What nobody chose is off, also where an earlier default
+// said on, and stays off when something else is changed
+#[test]
+fn a_change_of_the_settings_stands_and_look_ups_are_off_until_chosen() {
+    let (lib, mine) = (Mem::default(), Mem::default());
+    let store = |b: &Mem| serde_json::from_slice::<commonty_music_store::mine::Settings>(&b.get("music/p/settings").unwrap()).unwrap();
+    let (d1, d2) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut one = own(d1.path(), 1);
+    assert!(!one.settings().looks_up());
+    for on in [true, false, true, false] {
+        one.change_settings(&Mine(&mine), 100, &|s| s.lookups = on).unwrap();
+        assert_eq!((one.settings().looks_up(), store(&mine).looks_up()), (on, on));
+    }
+    mine.put("music/p/settings", &serde_json::to_vec(&commonty_music_store::mine::Settings { lookups: true, changed: 9_000, ..Default::default() }).unwrap()).unwrap();
+    one.change_settings(&Mine(&mine), 101, &|s| s.lookups = false).unwrap();
+    assert_eq!((one.settings().looks_up(), store(&mine).looks_up(), store(&mine).changed), (false, false, 9_001));
+
+    let old = Mem::default();
+    old.put("music/p/settings", br#"{"lookups":true,"changed":0}"#).unwrap();
+    let mut two = own(d2.path(), 2);
+    two.refresh(&lib, &Mine(&old), &none, 1_000).unwrap();
+    assert!(!two.settings().looks_up());
+    two.change_settings(&Mine(&old), 100, &|s| s.history_paused = true).unwrap();
+    assert!(!two.settings().looks_up() && !store(&old).lookups && two.settings().history_paused);
+}
+
+// A person's own library takes a change however old the view is; only freeing
+// for good asks for a fresh one
+#[test]
+fn an_own_library_is_never_refused_for_an_old_view_but_freeing_is() {
+    struct Old<'a>(&'a Mem);
+    impl Blobs for Old<'_> {
+        fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.0.get(n) }
+        fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.0.put(n, b) }
+        fn delete(&self, n: &str) -> Result<(), String> { self.0.delete(n) }
+        fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.0.list(p) }
+        fn age(&self) -> Option<i64> { Some(10 * 86_400) }
+    }
+    let (d, mem) = (tempfile::tempdir().unwrap(), Mem::default());
+    let old = Old(&mem);
+    let mut m = own(d.path(), 1);
+    let id = add(&mut m, &old, &bytes(3000, 3), None, "Late");
+    m.remove(&old, &id, 1_000).unwrap();
+    m.restore(&old, &id).unwrap();
+    m.remove(&old, &id, 1_000).unwrap();
+    let e = m.purge(&old, &Mine(&mem), 1_000 + 40 * 86_400, &none).unwrap_err();
+    assert!(e.contains("catching up"), "{e}");
+}
+
 #[test]
 fn trash_keeps_thirty_days_then_frees_what_nothing_refers_to() {
     let d = tempfile::tempdir().unwrap();

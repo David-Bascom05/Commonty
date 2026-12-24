@@ -54,6 +54,7 @@ crate: impl Music :: pub fn cache_room(&mut self, cap: u64) -> Result<(), String
 crate: impl Music :: pub fn cache_start(&mut self, b: &dyn Blobs, track: &str, q: Quality, now: i64, cap: u64, ask: CacheAsk) -> Result<Option<String>, String>
 crate: impl Music :: pub fn cached(&self) -> &BTreeMap<String, Cached>
 crate: impl Music :: pub fn cached_bytes(&self) -> u64
+crate: impl Music :: pub fn change_settings(&mut self, mine: &Mine, now: i64, change: &dyn Fn(&mut Settings)) -> Result<(), String>
 crate: impl Music :: pub fn details(&self, mbid: &str) -> Option<&serde_json::Value>
 crate: impl Music :: pub fn download_done(&mut self, object: &str) -> Result<(), String>
 crate: impl Music :: pub fn download_part(&self, b: &dyn Blobs, object: &str, i: u64) -> Result<bool, String>
@@ -208,6 +209,7 @@ crate::mine: impl Servers :: pub fn active(&self) -> impl Iterator<Item = (&Stri
 crate::mine: impl Servers :: pub fn merge(&self, other: &Servers) -> Servers
 crate::mine: impl Servers :: pub fn valid(&self) -> bool
 crate::mine: impl Settings
+crate::mine: impl Settings :: pub fn looks_up(&self) -> bool
 crate::mine: impl Settings :: pub fn merge(&self, other: &Settings) -> Settings
 crate::mine: impl Subscriptions
 crate::mine: impl Subscriptions :: pub fn active(&self) -> impl Iterator<Item = (&String, &Sub)>

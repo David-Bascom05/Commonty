@@ -51,6 +51,9 @@
 .mu-btn:hover { border-color: var(--mu-muted); }
 .mu-start { margin: 16px 28px; padding: 28px; border-radius: 10px; background: rgba(255, 255, 255, .05); display: grid; gap: 8px; justify-items: start; }
 .mu-start h2 { font-size: 22px; }
+.mu-ask { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.mu-ask b { display: block; font-size: 14px; font-weight: 600; }
+.mu-ask small { color: var(--mu-muted); font-size: 13px; }
 .mu-start p { margin: 0; color: var(--mu-muted); max-width: 52ch; }
 .mu-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px 20px; }
 .mu-qt { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0; border: 0; border-radius: 6px; background: rgba(255, 255, 255, .08); color: #fff; overflow: hidden; cursor: pointer; font: 700 14px var(--sans); text-align: left; }
@@ -112,7 +115,6 @@
 .mu-ctl { width: 32px; height: 32px; border: 0; border-radius: 16px; background: none; color: #C9D7E6; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .mu-ctl:hover:not(:disabled) { color: #fff; }
 .mu-ctl:disabled { opacity: .4; cursor: default; }
-.mu-ctl.flip .icon { transform: scaleX(-1); }
 .mu-ctl.big { width: 36px; height: 36px; border-radius: 18px; background: #fff; color: #0F1F33; }
 .mu-prog { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 560px; font: 11px var(--mono); color: var(--mu-muted); }
 .mu-seek { flex: 1; height: 4px; appearance: none; border-radius: 2px; cursor: pointer; background: linear-gradient(to right, #fff var(--p, 0%), #33465C var(--p, 0%)); }
