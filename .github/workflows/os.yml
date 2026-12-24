@@ -298,6 +298,7 @@ jobs:
             checks: >-
               .#checks.x86_64-linux.monty-all
               .#checks.x86_64-linux.monty-api
+              .#checks.x86_64-linux.monty-corner
               .#checks.x86_64-linux.monty-docs
               .#checks.x86_64-linux.monty-eval
               .#checks.x86_64-linux.monty-ui
