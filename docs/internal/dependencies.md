@@ -109,6 +109,7 @@ dependency, (t) target-specific.
 | tokio-tungstenite, tungstenite | app, storage-net, transport-testing, control-agent, mail-box, passwords | websockets | **Keep**: untrusted frame parser; one stack (tokio-tungstenite wraps the same tungstenite) |
 | tokio-util | git-box | `ReaderStream` for a download body | **Keep**: in the tree through hyper's h2 and iroh anyway; one line here |
 | toml | git | reading a pushed package's Cargo.toml | **Keep**: untrusted parser |
+| ttf-parser | pdf (via ab_glyph in photos-render) | outlines and widths of the TrueType and OpenType fonts a PDF carries (and Tinos, the stand-in for Times) | **Keep**: font parser of untrusted files, safe Rust (see below, unmaintained); at 0.25 |
 | tracing-subscriber | network-testing, transport-testing | log output of two test programs | **Keep** |
 | tss-esapi | app-keystore (t Linux) | TPM | **Keep**: platform binding, keys |
 | ureq | 11 crates | blocking HTTPS | **Keep**: HTTP/TLS client parsing untrusted responses |

@@ -13,6 +13,11 @@ Public Sans (The Public Sans Project Authors) and IBM Plex Mono (IBM
   exported photo as the editor showed them. Sources:
   https://github.com/uswds/public-sans and https://github.com/IBM/plex
 
+Tinos (Copyright 2026 The Tinos Project Authors), under the SIL Open Font
+  License 1.1 (OFL-1.1.txt): the stand-in for Times when a PDF names it and
+  does not carry it, cut to the letters the standard encodings need. Version
+  1.340 from Google Fonts. Source: https://github.com/googlefonts/tinos
+
 On Linux, playing videos goes through GStreamer and its plugins. The .deb
 and .rpm packages ask the system for them. The AppImage carries its own
 copies, dynamically linked, taken from Ubuntu's packages:
