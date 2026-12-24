@@ -106,6 +106,7 @@ pub struct Parts {
     pub(crate) s3: Mutex<Option<crate::buckets::Address>>,
     // one change to what is published at a time (buckets.rs)
     pub(crate) publishing: Mutex<()>,
+    pub(crate) keys: Mutex<Option<std::sync::Arc<commonty_accounts_limited::store::Store>>>,
     pub pending: Mutex<Pending>,
     // a recovery key being replaced: the current one and the new one, in
     // memory only, between showing the new key and the person saying it is saved
@@ -382,6 +383,7 @@ impl Device {
             users: Mutex::new(None),
             s3: Mutex::new(None),
             publishing: Mutex::new(()),
+            keys: Mutex::new(None),
             pending: Mutex::new(Pending::None),
             replacing: Mutex::new(None),
             offering: Mutex::new(None),
@@ -1338,6 +1340,7 @@ impl Device {
         self.privnet.stop();
         // the S3 address answers no one while locked (buckets.rs)
         self.s3.lock().unwrap_or_else(|p| p.into_inner()).take();
+        self.keys.lock().unwrap_or_else(|p| p.into_inner()).take();
         self.net.stop_transport(epoch);
     }
 
