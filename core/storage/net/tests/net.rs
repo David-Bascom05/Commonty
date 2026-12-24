@@ -4373,6 +4373,7 @@ fn a_box_takes_a_second_piece_of_a_stripe_it_holds() {
 // on there, and with it every record has been looked at. The pass counts, as
 // the last full read of each piece and as the one a start waits for
 #[test]
+#[allow(deprecated)] // fetch_update supports the repository's Rust 1.85 MSRV.
 fn a_pass_with_a_round_cut_short_counts_as_whole() {
     let _scenario = scenario_resources();
     let (w, listed) = World::listed(3);
