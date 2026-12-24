@@ -79,6 +79,53 @@ struct World {
     arbiter: LocalArbiter,
 }
 
+// A box as the tests' devices see it. The boxes of a World share one disk, and
+// where the pieces go is settled by the boxes' free room when all else is
+// equal: asked one after the other they would differ by whatever is written
+// between, so each says the same. `Some`: this many GB, without asking the box
+struct Room(Arc<dyn PieceStore>, Option<u64>);
+
+const EVEN: (u64, u64) = (1 << 40, 1 << 41);
+
+impl PieceStore for Room {
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        match self.1 {
+            Some(gb) => Ok((gb << 30, EVEN.1)),
+            None => self.0.space().map(|_| EVEN),
+        }
+    }
+    fn free(&self) -> std::io::Result<u64> { self.space().map(|s| s.0) }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        if self.1.is_some() { return Ok(vec![]); }
+        Ok(self.0.disks()?.into_iter().map(|(disk, _, _, up)| (disk, EVEN.0, EVEN.1, up)).collect())
+    }
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> std::io::Result<()> { self.0.delete(n) }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> std::io::Result<Vec<String>> { self.0.list_page(p, a, l) }
+    fn ask_again(&self) { self.0.ask_again() }
+    fn ask_again_hourly(&self) { self.0.ask_again_hourly() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { self.0.takes_checkpoints() }
+    fn retention_capability(&self) -> std::io::Result<bool> { self.0.retention_capability() }
+    fn commit_recovery(&self, n: &str, b: &[u8], d: &[(String, [u8; 32])]) -> std::io::Result<()> { self.0.commit_recovery(n, b, d) }
+    fn commit_recovery_listed(&self, n: &str, b: &[u8], l: &commonty_storage::recovery_list::ListRef) -> std::io::Result<()> { self.0.commit_recovery_listed(n, b, l) }
+    fn retention_protected(&self, n: &str) -> std::io::Result<bool> { self.0.retention_protected(n) }
+    fn latch_protection(&self, n: &str) -> std::io::Result<()> { self.0.latch_protection(n) }
+    fn protection_receipt(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.protection_receipt(n) }
+    fn authority_key(&self) -> std::io::Result<[u8; 32]> { self.0.authority_key() }
+    fn shared_challenge(&self, n: &str) -> std::io::Result<[u8; 32]> { self.0.shared_challenge(n) }
+    fn authorize_shared(&self, n: &str, c: [u8; 32], a: &[u8]) -> std::io::Result<()> { self.0.authorize_shared(n, c, a) }
+    fn retirement_proof(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.retirement_proof(n) }
+    fn recovery_receipt(&self, n: &str, e: u64) -> std::io::Result<Vec<u8>> { self.0.recovery_receipt(n, e) }
+    fn admit_recovery_certificate(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.admit_recovery_certificate(n, b) }
+    fn reserve_capacity(&self, n: &str, d: u64) -> std::io::Result<u64> { self.0.reserve_capacity(n, d) }
+    fn capacity_grant(&self, n: &str) -> std::io::Result<u64> { self.0.capacity_grant(n) }
+    fn charged_usage(&self, n: &str) -> std::io::Result<u64> { self.0.charged_usage(n) }
+}
+
 impl World {
     // n independent homes, alternating between two geographic regions
     fn new(n: usize) -> World {
@@ -269,13 +316,17 @@ impl World {
     // the boxes as this device reaches them, with its own key (the recovery
     // key's while it is not in the account)
     fn attach(&self, c: &mut Client) {
+        self.attach_with(c, vec![None; self.boxes.len()]);
+    }
+
+    fn attach_with(&self, c: &mut Client, room: Vec<Option<u64>>) {
         for (i, b) in self.boxes.iter().enumerate() {
             c.attach(
                 place_id(&b.key.verifying_key().to_bytes()),
                 &b.region,
                 &b.home,
                 &format!("box{i}"),
-                Arc::new(self.space(i, c.access().signer)),
+                Arc::new(Room(Arc::new(self.space(i, c.access().signer)), room[i])),
             );
         }
     }
@@ -297,9 +348,9 @@ impl World {
                 Arc::new(self.space(j, Arc::new(self.boxes[i].key.clone())))
             };
             match store.free() {
-                Ok(f) => {
+                Ok(_) => {
                     p.up = true;
-                    p.free = f;
+                    p.free = EVEN.0;
                 }
                 Err(_) => p.up = false,
             }
@@ -4144,20 +4195,22 @@ fn what_a_boxs_store_refuses_is_refused() {
 }
 
 // A device's folder put back as it was between a save and its upload, no other
-// device: it goes on filling the bundle it had open, the boxes keep the pieces
+// device, and each piece meant for the box it went to before: it goes on filling the bundle it had open, the boxes keep the pieces
 // they have under that name, and what it holds goes under a new one
 #[test]
 fn a_box_keeps_the_piece_it_has_and_the_device_sends_under_a_new_name() {
-    after_an_older_folder(false);
+    after_an_older_folder(false, [3, 2, 1], [3, 2, 1]);
 }
 
 // the same through the path the app's uploader takes (upload.rs)
 #[test]
 fn the_uploader_sends_under_a_new_name_what_a_box_refuses() {
-    after_an_older_folder(true);
+    after_an_older_folder(true, [3, 2, 1], [3, 2, 1]);
 }
 
-fn after_an_older_folder(uploader: bool) {
+// `first` and `second`: the boxes' room at each of the two uploads, by which
+// the pieces are placed
+fn after_an_older_folder(uploader: bool, first: [u64; 3], second: [u64; 3]) {
     let _scenario = scenario_resources();
     use std::{fs, path::Path};
     let w = World::new(3);
@@ -4174,9 +4227,9 @@ fn after_an_older_folder(uploader: bool) {
             }
         }
     };
-    let open = || {
+    let open = |room: [u64; 3]| {
         let mut c = Client::open(&dir).unwrap();
-        w.attach(&mut c);
+        w.attach_with(&mut c, room.map(Some).to_vec());
         c
     };
     let save = |c: &mut Client, name: &str, bytes: &[u8]| {
@@ -4185,21 +4238,23 @@ fn after_an_older_folder(uploader: bool) {
     };
     let (one, three) = (vec![1u8; 3000], vec![3u8; 4000]);
 
-    let mut c = w.device("phone");
+    drop(w.device("phone"));
+    let mut c = open(first);
     save(&mut c, "zero.txt", b"zero");
     c.sync().unwrap();
     save(&mut c, "one.txt", &one);
     drop(c);
     let kept = w.dir.path().join("kept");
     copy(&dir, &kept);
-    let mut c = open();
+    let mut c = open(first);
     save(&mut c, "two.txt", &[2u8; 5000]);
-    c.sync().unwrap();
+    let report = c.sync().unwrap();
+    assert_eq!((report.flush, c.waiting_uploads()), (None, 0), "the boxes do not all have the first content");
     drop(c);
 
     fs::remove_dir_all(&dir).unwrap();
     copy(&kept, &dir);
-    let mut c = open();
+    let mut c = open(second);
     save(&mut c, "three.txt", &three);
     if uploader {
         c.upload_elsewhere = true;
@@ -4222,7 +4277,7 @@ fn after_an_older_folder(uploader: bool) {
     // read from the boxes, not from the device's own copy
     fs::remove_dir_all(dir.join("cache")).unwrap();
     fs::create_dir_all(dir.join("cache")).unwrap();
-    let c = open();
+    let c = open(second);
     for (name, bytes) in [("zero.txt", &b"zero"[..]), ("one.txt", &one), ("three.txt", &three)] {
         assert_eq!(c.get(name).map_err(|e| e.to_string()).as_deref(), Ok(bytes), "{name}");
     }

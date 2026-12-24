@@ -195,6 +195,30 @@ fn written_by(listed: &str) -> String {
     from.rsplit_once(')').map_or(from, |(d, _)| d).to_string()
 }
 
+fn write_from(c: &mut Client, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+    c.put_reader(&path(name)?, reader).map_err(|e| e.to_string())?;
+    c.save().map_err(|e| e.to_string())
+}
+
+fn read_range(c: &Client, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let p = path(name)?;
+    let l = c.list().into_iter().find(|l| l.path == p && !l.conflict).ok_or("no such file")?;
+    let mut r = c.reader(&l.name).map_err(|e| e.to_string())?;
+    r.seek(SeekFrom::Start(from)).map_err(|e| e.to_string())?;
+    let mut out = vec![0u8; len];
+    let mut got = 0;
+    while got < len {
+        let n = r.read(&mut out[got..]).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        got += n;
+    }
+    out.truncate(got);
+    Ok(out)
+}
+
 fn path(name: &str) -> Result<String, String> {
     let ok = !name.is_empty() && name.len() <= 200 && !name.contains("..") && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c));
     ok.then(|| format!("{FOLDER}{name}")).ok_or_else(|| format!("not a Passwords file: {name:?}"))
@@ -226,7 +250,7 @@ impl Store for DeviceStore {
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         if bytes.len() > MOST_BYTES {
             // a large attachment: whoever adds it has the file until this answers
-            return self.apply(&[(name.to_string(), Some(bytes.to_vec()))]);
+            return self.put_from(name, &mut &bytes[..]);
         }
         let p = path(name)?;
         self.saves(|s| s.save(&p, bytes, s.stamp(&p)?).map(|_| ()).map_err(|e| e.to_string()))
@@ -235,6 +259,24 @@ impl Store for DeviceStore {
     fn get(&self, name: &str) -> Result<Vec<u8>, String> {
         let p = path(name)?;
         self.saves(|s| s.read(&p)?.map(|t| t.bytes).ok_or_else(|| "no such file".into()))
+    }
+
+    // an attachment as it arrives: the member's storage takes it a piece at a time, one save at the end
+    fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+        self.with(|d| d.by("passwords").with_client_lent(|c| write_from(c, name, reader)))
+    }
+
+    // a piece of a file: the storage is taken for that piece only, so a slow reader holds nothing up
+    fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+        let p = path(name)?;
+        let stamp = self.saves(|s| s.stamp(&p))?.ok_or("no such file")?;
+        if stamp.waits() {
+            // not in storage yet: a small one, read whole
+            let all = self.get(name)?;
+            let from = (from as usize).min(all.len());
+            return Ok(all[from..from.saturating_add(len).min(all.len())].to_vec());
+        }
+        self.with(|d| d.with_client(|c| read_range(c, name, from, len)))
     }
 
     // an import's every file at once: one save of the member's storage
@@ -578,6 +620,99 @@ mod tests {
                 Phone(c) => c.lock().unwrap().get(&path(name)?).map_err(|e| e.to_string()),
             }
         }
+        fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+            match self {
+                Laptop(s, _) => s.put_from(name, reader),
+                Phone(c) => write_from(&mut c.lock().unwrap(), name, reader),
+            }
+        }
+        fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+            match self {
+                Laptop(s, _) => s.get_range(name, from, len),
+                Phone(c) => read_range(&c.lock().unwrap(), name, from, len),
+            }
+        }
+    }
+
+    // the two functions a large attachment goes by, on a storage client alone
+    mod by_client {
+        use super::*;
+
+        struct Mine(Mutex<Client>);
+
+        impl Store for Mine {
+            fn load(&self) -> Result<Vec<Stored>, String> {
+                read_all(&self.0.lock().unwrap())
+            }
+            fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+                put_as_before(&mut self.0.lock().unwrap(), name, bytes, None).map(|_| ())
+            }
+            fn delete(&self, name: &str) -> Result<(), String> {
+                self.0.lock().unwrap().delete(&path(name)?).map(|_| ()).map_err(|e| e.to_string())
+            }
+            fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+                self.0.lock().unwrap().get(&path(name)?).map_err(|e| e.to_string())
+            }
+            fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String> {
+                write_from(&mut self.0.lock().unwrap(), name, reader)
+            }
+            fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String> {
+                read_range(&self.0.lock().unwrap(), name, from, len)
+            }
+        }
+
+        fn two_devices(dir: &Path) -> (Mine, ()) {
+            (Mine(Mutex::new(Client::init(&dir.join("laptop"), "laptop").unwrap().0)), ())
+        }
+
+        // a file written from a reader and read back by pieces, through the member's own storage client:
+        // across the storage's own segments (a file past 4 MiB), from any place, and to its end
+        #[test]
+        fn a_big_file_goes_into_the_storage_and_comes_out_by_pieces() {
+            use commonty_passwords::vault::StoredFile;
+            use std::io::Read;
+            let tmp = tempfile::tempdir().unwrap();
+            let (a, _) = two_devices(tmp.path());
+            let plain: Vec<u8> = (0..9 * 1024 * 1024u64 + 17).map(|i| (i * 31 % 251) as u8).collect();
+            a.put_from("files/x/y", &mut std::io::Cursor::new(plain.clone())).unwrap();
+            // what a person's storage holds is the file, whole
+            assert!(a.get("files/x/y").unwrap() == plain);
+            let mut back = Vec::new();
+            StoredFile::new(Arc::new(a), "files/x/y".into(), plain.len() as u64).read_to_end(&mut back).unwrap();
+            assert!(back == plain, "read by pieces");
+            let a = Mine(Mutex::new(Client::open(&tmp.path().join("laptop")).unwrap()));
+            assert_eq!(a.get_range("files/x/y", 4 * 1024 * 1024 - 3, 10).unwrap(), &plain[4 * 1024 * 1024 - 3..4 * 1024 * 1024 + 7]);
+            assert_eq!(a.get_range("files/x/y", plain.len() as u64 - 4, 100).unwrap(), &plain[plain.len() - 4..], "to its end, no further");
+            assert!(a.get_range("files/x/none", 0, 10).is_err());
+        }
+    }
+
+    // a small attachment waits in core's saves for a moment: a download in that
+    // moment has it, by pieces too, and one replaced or deleted is not the old one
+    #[test]
+    fn an_attachment_not_yet_in_storage_is_read_by_pieces_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, _) = two_devices(tmp.path());
+        a.put("files/x/y", b"0123456789").unwrap();
+        assert_eq!(a.get_range("files/x/y", 3, 4).unwrap(), b"3456");
+        assert_eq!(a.get_range("files/x/y", 8, 100).unwrap(), b"89", "to its end, no further");
+        a.sync();
+        assert_eq!(a.get_range("files/x/y", 3, 4).unwrap(), b"3456");
+        a.put("files/x/y", b"abcdefghij").unwrap();
+        assert_eq!(a.get_range("files/x/y", 3, 4).unwrap(), b"defg");
+        // one that arrives while an older one waits is the one there is
+        a.put_from("files/x/y", &mut &b"streamed"[..]).unwrap();
+        assert_eq!(a.get_range("files/x/y", 0, 100).unwrap(), b"streamed");
+        a.delete("files/x/y").unwrap();
+        assert!(a.get_range("files/x/y", 0, 10).is_err());
+        // a large one: in storage at once, nothing of it waits in the saves
+        let plain: Vec<u8> = (0..9u32 << 20).map(|i| (i * 31 % 251) as u8).collect();
+        a.put_from("files/x/big", &mut &plain[..]).unwrap();
+        let Laptop(_, d) = &a else { unreachable!() };
+        assert!(!d.saves("passwords").here(FOLDER).unwrap().contains(&path("files/x/big").unwrap()));
+        let at = (4 << 20) - 3;
+        assert_eq!(a.get_range("files/x/big", at as u64, 10).unwrap(), &plain[at..at + 10]);
+        assert_eq!(a.get_range("files/x/big", plain.len() as u64 - 4, 100).unwrap(), &plain[plain.len() - 4..]);
     }
 
     // a laptop and a phone of one account, over the same boxes

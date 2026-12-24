@@ -188,7 +188,7 @@ WRITES = {
     "app/photos/src/photos.rs": (0, 12, "no: an import's originals are at their source until the boxes have them; captions, albums and favourites are in core's saves"),
     "app/photos/src/photos_albums.rs": (0, 3, "no: a shared album points at its adder's own copy"),
     "app/movies/src/movies.rs": (1, 9, "yes: ratings and lists, when storage refuses; the file: no, TMDB's token, asked again"),
-    "app/passwords/src/passwords.rs": (1, 1, "no: an import, or a large attachment, is still at its source; the file: made from the keys"),
+    "app/passwords/src/passwords.rs": (1, 2, "no: an import, or a large attachment, is still at its source until storage has it; the file: made from the keys"),
     "core/git/remote/src/notify.rs": (1, 0, "yes: which repositories are watched, on this device alone"),
     "core/git/remote/src/device.rs": (1, 0, "yes: the username, and the newest record seen of each repository"),
     "core/git/remote/src/repo.rs": (5, 0, "yes: a purge asked for and not finished; the rest: no, records the boxes have"),

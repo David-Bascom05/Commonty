@@ -11,8 +11,8 @@ use crate::keys::DeviceKeys;
 use crate::sso::{redirect_ok, App, Signins};
 use crate::tokens::{self, Claims, Sessions};
 use crate::vault::{iso, now_ms, Store, Vault, VaultError};
-use commonty_loopback::http::{decode, Request, Response};
-use commonty_loopback::server::{Ctx, Handler, State};
+use commonty_loopback::http::{decode, Request, Response, Spool};
+use commonty_loopback::server::{Ctx, Handler, Spooling, State};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine as _};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -403,11 +403,12 @@ impl Api {
                         let base = if base.is_empty() || base == ".." || base == "." { att.to_string() } else { base };
                         let file = if used.contains(&base) { format!("{att}-{base}") } else { base };
                         used.push(file.clone());
-                        let bytes = store.get(&format!("files/{id}/{att}")).map_err(|e| format!("an attachment could not be read: {e}"))?;
-                        total += bytes.len();
+                        // by the record's size, before a byte is read: a file of 500 MB is never held for this
+                        total += a["size"].as_u64().unwrap_or(0) as usize;
                         if total > crate::import::zip::MOST_TOTAL as usize {
                             return Err("the attachments are over 200 MB together: export without them".into());
                         }
+                        let bytes = store.get(&format!("files/{id}/{att}")).map_err(|e| format!("an attachment could not be read: {e}"))?;
                         files.push((format!("attachments/{id}/{file}"), bytes));
                     }
                 }
@@ -1180,17 +1181,6 @@ impl Api {
                     let c = self.sealed(o, &r, e)?;
                     ok(json!({ "object": "attachment-fileUpload", "attachmentId": att, "url": format!("{}/api/ciphers/{id}/attachment/{att}", self.base()), "fileUploadType": 0, "cipherResponse": c, "cipherMiniResponse": c }))
                 }
-                ("POST", ["ciphers", id, "attachment", att]) => {
-                    let id = own_item(&o.vault, id)?;
-                    // once: a second try, or another item's, finds nothing
-                    let p = o.pending.remove(*att).filter(|p| p.item == id && p.at.elapsed() < PENDING_FOR).ok_or_else(|| error(404, "No upload was asked for."))?;
-                    let data = multipart_data(req.header("content-type").unwrap_or(""), &req.body).ok_or_else(|| error(400, "A file was expected."))?;
-                    let sealed = crate::crypto::EncString::from_buffer(data).map_err(|e| error(400, &e.to_string()))?;
-                    let plain = p.key.decrypt(&sealed).map_err(|e| error(400, &e.to_string()))?;
-                    o.vault.add_attachment(store.as_ref(), &id, att, &p.name, &plain).map_err(vault_error)?;
-                    self.hub.sync_vault(&o.keys.user);
-                    Ok(Response::bare(200))
-                }
                 ("GET", ["ciphers", id, "attachment", att]) => {
                     let id = own_item(&o.vault, id)?;
                     let (r, _) = o.vault.item(&id).ok_or_else(|| error(404, "Resource not found."))?;
@@ -1369,6 +1359,67 @@ pub fn multipart_data<'a>(content_type: &str, body: &'a [u8]) -> Option<&'a [u8]
     }
 }
 
+/// Where the `data` part of a multipart form lies in a file: the byte it starts at and the byte
+/// after the last. Only the heads of the parts and the end of the form are read
+pub fn multipart_range(content_type: &str, body: &mut Spool) -> Option<(u64, u64)> {
+    let boundary = content_type.split(';').skip(1).find_map(|p| p.trim().strip_prefix("boundary="))?.trim_matches('"');
+    if boundary.is_empty() || boundary.len() > 200 {
+        return None;
+    }
+    let open = format!("--{boundary}");
+    let find = |hay: &[u8], needle: &[u8], from: usize| hay.get(from..).and_then(|h| h.windows(needle.len()).position(|w| w == needle)).map(|i| i + from);
+    // the parts before the file are small; their heads are in the first piece
+    let head = body.read_at(0, 16 * 1024).ok()?;
+    let mut at = find(&head, open.as_bytes(), 0)?;
+    let start = loop {
+        let head_start = at + open.len();
+        if head.get(head_start..head_start + 2) == Some(b"--") {
+            return None;
+        }
+        let head_end = find(&head, b"\r\n\r\n", head_start)?;
+        let part = String::from_utf8_lossy(&head[head_start..head_end]).to_ascii_lowercase();
+        let data_start = head_end + 4;
+        if part.contains("name=\"data\"") {
+            break data_start as u64;
+        }
+        // another part, small: up to the next boundary
+        at = find(&head, format!("\r\n{open}").as_bytes(), data_start)? + 2;
+    };
+    // the form ends with the closing boundary: the last one of the file
+    let close = format!("\r\n{open}");
+    let tail_from = body.len().saturating_sub(close.len() as u64 + 16);
+    let tail = body.read_at(tail_from, close.len() + 16).ok()?;
+    let end = tail_from + tail.windows(close.len()).rposition(|w| w == close.as_bytes())? as u64;
+    (end >= start).then_some((start, end))
+}
+
+/// What an upload names: the item and the attachment, from `POST /api/ciphers/<item>/attachment/<att>`
+fn upload_target(req: &Request, ctx: &Ctx) -> Option<(String, String)> {
+    if req.method != "POST" {
+        return None;
+    }
+    let rest = ctx.path.strip_prefix("/api/ciphers/")?;
+    let mut p = rest.split('/');
+    match (p.next(), p.next(), p.next(), p.next()) {
+        (Some(item), Some("attachment"), Some(att), None) if att != "v2" => Some((item.to_string(), att.to_string())),
+        _ => None,
+    }
+}
+
+/// A reader that counts what it gives
+struct Counting<'a, R> {
+    from: R,
+    n: &'a mut u64,
+}
+
+impl<R: std::io::Read> std::io::Read for Counting<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let k = self.from.read(out)?;
+        *self.n += k as u64;
+        Ok(k)
+    }
+}
+
 // an item the vault holds, by the id in a path
 fn known(v: &Vault, id: &str) -> Result<String, Response> {
     if v.item(id).is_some() {
@@ -1426,8 +1477,22 @@ fn config(base: &str) -> Value {
 
 impl Handler for Api {
     fn most_body(&self) -> usize {
-        // an attachment, sealed, with its form around it
-        crate::vault::MOST_ATTACHMENT as usize + 64 * 1024
+        // a file held whole (a file Send, sealed, with its form around it)
+        crate::vault::MOST_HELD as usize + 64 * 1024
+    }
+
+    // an attachment's upload is the one body kept in a file: only for a sender who is signed in
+    fn spool(&self, req: &Request, ctx: &Ctx) -> Option<Spooling> {
+        upload_target(req, ctx)?;
+        self.authed(req)?;
+        let dir = self.host.data_dir().unwrap_or_else(std::env::temp_dir).join("spool");
+        // the file, sealed (type, IV, MAC, a padding block), with its form around it
+        Some(Spooling { dir, most: crate::vault::MOST_ATTACHMENT + 64 * 1024 + 65 })
+    }
+
+    fn handle_spooled(&self, req: &Request, ctx: &Ctx, body: Spool) -> Response {
+        let Some((item, att)) = upload_target(req, ctx) else { return error(404, "Not found.") };
+        self.upload(req, &item, &att, body)
     }
 
     fn handle(&self, req: &Request, ctx: &Ctx) -> Response {
@@ -1493,24 +1558,83 @@ impl Handler for Api {
 }
 
 impl Api {
+    /// An attachment sent by an app (its body in a file): the sealed file is checked whole (its MAC)
+    /// before a byte of it is used, then opened into the member's storage a piece at a time. The
+    /// vault is held only to ask and to list, never while the file is written
+    fn upload(&self, req: &Request, item: &str, att: &str, mut body: Spool) -> Response {
+        let (store, pending, id) = {
+            let mut i = self.inner();
+            let Some(o) = i.open.as_mut() else { return error(401, "Passwords is closed") };
+            let id = match own_item(&o.vault, item) {
+                Ok(id) => id,
+                Err(r) => return r,
+            };
+            // once: a second try, or another item's, finds nothing
+            let Some(p) = o.pending.remove(att).filter(|p| p.item == id && p.at.elapsed() < PENDING_FOR) else { return error(404, "No upload was asked for.") };
+            (o.store.clone(), p, id)
+        };
+        let Some((from, to)) = multipart_range(req.header("content-type").unwrap_or(""), &mut body) else { return error(400, "A file was expected.") };
+        let len = to - from;
+        let verified = match body.range(from, to) {
+            Ok(r) => pending.key.verify_sealed(r, len).map_err(|e| error(400, &e.to_string())),
+            Err(_) => Err(error(500, "The upload could not be read.")),
+        };
+        let iv = match verified {
+            Ok(iv) => iv,
+            Err(r) => return r,
+        };
+        let file = Vault::attachment_file(&id, att);
+        let mut written = 0u64;
+        let put = (|| {
+            // past its head, the ciphertext: opened as it is read, counted as it is written
+            let mut r = body.range(from + 49, to).map_err(|e| e.to_string())?;
+            let mut plain = pending.key.open_stream(iv, &mut r, len - 49);
+            let mut counted = Counting { from: &mut plain, n: &mut written };
+            store.put_from(&file, &mut counted)
+        })();
+        if let Err(e) = put {
+            let _ = store.delete(&file);
+            return error(500, &format!("The file could not be kept: {e}"));
+        }
+        let mut i = self.inner();
+        let Some(o) = i.open.as_mut() else {
+            let _ = store.delete(&file);
+            return error(401, "Passwords is closed");
+        };
+        match o.vault.add_attachment_record(store.as_ref(), &id, att, &pending.name, written) {
+            Ok(_) => {
+                self.hub.sync_vault(&o.keys.user);
+                Response::bare(200)
+            }
+            Err(e) => vault_error(e),
+        }
+    }
+
     /// An attachment, encrypted under its key for the app that asked: at an
-    /// address given out for it once, for a minute
+    /// address given out for it once, for a minute. Sealed as it is sent, a piece at a time
     fn download(&self, rest: &str, req: &Request) -> Response {
         let none = || error(404, "Resource not found.");
         let Some((item, att)) = rest.split_once('/') else { return none() };
         let Some(token) = req.param("t") else { return none() };
-        let mut i = self.inner();
-        let Some(o) = i.open.as_mut() else { return error(401, "Passwords is closed") };
-        let Some((i2, a2, at)) = o.downloads.remove(&token) else { return none() };
-        if i2 != item || a2 != att || at.elapsed() >= DOWNLOAD_FOR {
-            return none();
-        }
-        let Ok((_, plain)) = o.vault.attachment(o.store.as_ref(), item, att) else { return none() };
-        let key = cipher::attachment_key(&o.keys.user_key, item, att);
-        match key.encrypt(&plain).to_buffer() {
-            Ok(b) => Response::text(200, "application/octet-stream", b).with("cache-control", "no-store").with("x-content-type-options", "nosniff"),
-            Err(_) => error(500, "The file could not be sealed."),
-        }
+        let (store, size, key) = {
+            let mut i = self.inner();
+            let Some(o) = i.open.as_mut() else { return error(401, "Passwords is closed") };
+            let Some((i2, a2, at)) = o.downloads.remove(&token) else { return none() };
+            if i2 != item || a2 != att || at.elapsed() >= DOWNLOAD_FOR {
+                return none();
+            }
+            let Some((_, size)) = o.vault.attachment_info(item, att) else { return none() };
+            (o.store.clone(), size, cipher::attachment_key(&o.keys.user_key, item, att))
+        };
+        let file = Vault::attachment_file(item, att);
+        let iv = crate::crypto::random::<16>();
+        let sealing = key.seal_stream(iv, size, || Ok(crate::vault::StoredFile::new(store.clone(), file.clone(), size)));
+        let Ok(mut sealing) = sealing else { return none() };
+        Response::new(200)
+            .with("content-type", "application/octet-stream")
+            .with("cache-control", "no-store")
+            .with("x-content-type-options", "nosniff")
+            .streamed(crate::crypto::sealed_len(size), move |w| std::io::copy(&mut sealing, w).map(|_| ()))
     }
 
     /// `<domain>/icon.png`: the cached icon, or the site's own, fetched once
