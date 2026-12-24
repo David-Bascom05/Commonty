@@ -2212,6 +2212,8 @@ pub(crate) mod tests {
     // What another device added, changed or deleted, in the app's folder or in
     // its hidden one: the app is told by its own name, and so is the window
     // of the first
+    // the test device is unix's (testing.rs)
+    #[cfg(unix)]
     #[test]
     fn an_app_is_told_of_its_own_files_a_sync_changed_or_deleted() {
         use std::collections::BTreeSet;
