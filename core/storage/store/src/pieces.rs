@@ -485,7 +485,7 @@ impl Files {
 }
 
 fn list<'a>(some: &mut Vec<&'a Version>, out: &mut Vec<(&'a Version, bool)>) {
-    let idx = Index { versions: some.iter().map(|v| Version::clone(v)).collect(), forgotten: Vec::new() };
+    let idx = Index { versions: some.iter().copied().cloned().collect(), forgotten: Vec::new() };
     out.extend(listing(&idx).iter().map(|e| (some[e.at as usize], e.conflict)));
     some.clear();
 }
@@ -509,7 +509,7 @@ mod tests {
     fn as_the_standard_one<H: Hold<u64>>() {
         let mut next = dice(7);
         let (mut map, mut plain) = (Map::<Hash, u64, H>::default(), BTreeMap::new());
-        let mut copies: Vec<(Map<Hash, u64, H>, BTreeMap<Hash, u64>)> = Vec::new();
+        let mut copies = Vec::new();
         let same = |map: &Map<Hash, u64, H>, plain: &BTreeMap<Hash, u64>| {
             assert_eq!(map.len(), plain.len());
             assert!(map.iter().eq(plain.iter()) && map.iter().len_hint() == plain.len());
@@ -620,9 +620,9 @@ mod tests {
     fn a_change_copies_one_piece() {
         let id = |i: u64| *blake3::hash(&i.to_le_bytes()).as_bytes();
         let mut map: Map<Hash, u64> = (0..100_000).map(|i| (id(i), i)).collect();
-        fn leaves<'a>(n: &'a Node<Hash, Plain<u64>>, out: &mut Vec<&'a Arc<Vec<(Hash, Plain<u64>)>>>) {
+        fn leaves(n: &Node<Hash, Plain<u64>>, out: &mut Vec<*const (Hash, Plain<u64>)>) {
             match n {
-                Node::Leaf(l) => out.push(l),
+                Node::Leaf(l) => out.push(l.as_ptr()),
                 Node::Fork(f) => f.iter().for_each(|n| leaves(n, out)),
             }
         }
@@ -631,7 +631,7 @@ mod tests {
         let (mut a, mut b) = (Vec::new(), Vec::new());
         leaves(&map.root, &mut a);
         leaves(&copy.root, &mut b);
-        assert_eq!(a.iter().zip(&b).filter(|(a, b)| !Arc::ptr_eq(a, b)).count(), 1);
+        assert_eq!(a.iter().zip(&b).filter(|(a, b)| a != b).count(), 1);
         let version = |i: u64| Version { id: VersionId { device: 1, seq: i }, path: format!("{i:06}").into_bytes(), parent: None, content: [0; 32], size: 0, time: 0, deleted: false };
         let mut versions: Versions = (0..10_000).map(|i| version(2 * i)).collect();
         let copy = versions.clone();
