@@ -170,9 +170,16 @@ fn the_power_cut_at_any_write_of_an_upload_loses_nothing() {
             c.sync().unwrap();
         }
         all_there(&mut c, &keys, &bs, &files, &when);
-        assert_eq!(c.cat.strays, [], "{when}");
+        // after a restart a first try's pieces of a bundle that is stored stay,
+        // noted: another device may know the bundle by now (clean_strays)
+        let mut noted = 0;
+        for x in &c.cat.strays {
+            let st = c.cat.bundles.get(&x.bundle).and_then(|b| b.stripe.as_ref()).unwrap_or_else(|| panic!("{when}: a note of no stored bundle"));
+            assert!(!st.holders.iter().any(|h| (h.piece, h.place) == (x.piece as u64, x.place)), "{when}: a note of a piece in use");
+            noted += bs[x.place as usize - 100].exists(&piece_name(&x.bundle, x.k, x.m, x.piece)).unwrap() as usize;
+        }
         let used: usize = c.cat.bundles.values().filter_map(|b| b.stripe.as_ref()).map(|st| st.holders.len()).sum();
-        assert_eq!(pieces(&bs), used, "{when}: what no file uses stays on the boxes");
+        assert_eq!(pieces(&bs), used + noted, "{when}: what no file uses stays on the boxes, and no note says so");
         if !cut {
             break;
         }
