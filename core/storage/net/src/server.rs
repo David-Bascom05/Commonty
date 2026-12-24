@@ -795,7 +795,7 @@ impl PieceServer {
             return Answer::status(Status::Bad, "not a usable name");
         }
         // a box's notes to itself (commonty_storage::repair::deliver)
-        let own_note = req.op == Op::Put && top(inner) == top(commonty_storage::repair::NOTES);
+        let own_note = req.op == Op::Put && [commonty_storage::repair::NOTES, commonty_storage::repair::EMPTIED].iter().any(|n| top(inner) == top(n));
         if reserved(&req.name) || own_note {
             return Answer::status(Status::Bad, "reserved name");
         }
@@ -1320,13 +1320,16 @@ impl PieceServer {
             if !st.valid(&self.signers_now(&owner)) || (st.bundle, st.k, st.m) != named {
                 return Answer::status(Status::Refused, "not signed by the owner");
             }
-            if let Ok(old) = self.store.get(name) {
-                if Stripe::decode(&old).is_ok_and(|o| o.rev > st.rev) {
-                    return Answer::status(Status::Refused, "an older record");
-                }
+            let old = self.store.get(name).ok().and_then(|b| Stripe::decode(&b).ok());
+            if old.as_ref().is_some_and(|o| o.rev > st.rev) {
+                return Answer::status(Status::Refused, "an older record");
             }
             if let Err(e) = self.store.put(name, body) {
                 return io_answer(e);
+            }
+            // what the sender found: this box's next round asks for the rest
+            for place in old.iter().flat_map(|o| commonty_storage::repair::emptied(o, &st)) {
+                let _ = self.store.put(&format!("{}{}", owner_prefix(&owner), commonty_storage::repair::emptied_name(place)), b"1");
             }
             self.file_staged(&owner, &st);
             return Answer::ok(vec![]);
