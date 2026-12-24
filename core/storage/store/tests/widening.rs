@@ -34,6 +34,8 @@ struct World {
     full: AtomicBool,
     // the first box has less room than the others
     other: AtomicBool,
+    // all have the same room, whatever they hold: each try picks as the last
+    even: AtomicBool,
     copy: Mutex<Option<(PathBuf, PathBuf)>>,
 }
 
@@ -76,6 +78,7 @@ impl PieceStore for Laptops {
     fn free(&self) -> Result<u64> { Ok(self.space()?.0) }
     fn space(&self) -> Result<(u64, u64)> {
         let (free, of) = self.call()?.space()?;
+        let free = if self.2.even.load(SeqCst) { of } else { free };
         let (full, less) = (self.1 == 2 && self.2.full.load(SeqCst), self.1 == 0 && self.2.other.load(SeqCst));
         Ok((if full { 0 } else if less { free / 2 } else { free }, of))
     }
@@ -314,6 +317,7 @@ fn a_folder_put_back_from_before_a_file_was_stored() {
     let dir = TempDir::new().unwrap();
     let bs: Vec<_> = (0..3).map(|_| Arc::new(MemStore::new(1 << 32))).collect();
     let w = Arc::new(World::default());
+    w.even.store(true, SeqCst);
     let home = dir.path().join("laptop");
     let (mut a, _) = Client::init(&home, "laptop").unwrap();
     attach_through(&mut a, &bs, &w);
@@ -327,13 +331,18 @@ fn a_folder_put_back_from_before_a_file_was_stored() {
     w.stops.store(true, SeqCst);
     a.put("f", &bytes()).unwrap();
     let _ = a.sync();
-    assert!(!a.cat.strays.is_empty());
+    let mut noted: Vec<_> = a.cat.strays.iter().map(|x| (x.piece as u64, x.place)).collect();
+    noted.sort();
     let older = dir.path().join("older");
     copy(&home, &older);
     w.stops.store(false, SeqCst);
     a.sync().unwrap();
     b.sync().unwrap();
     assert_eq!(b.get("f").unwrap(), bytes());
+    let st = b.cat.bundles.values().next().unwrap().stripe.clone().unwrap();
+    let mut held: Vec<_> = st.holders.iter().map(|h| (h.piece, h.place)).collect();
+    held.sort();
+    assert_eq!(((st.k, st.m), held), ((2, 1), noted), "stored where the first try noted its pieces");
     drop(a);
 
     w.full.store(true, SeqCst);
