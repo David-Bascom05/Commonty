@@ -263,6 +263,66 @@ pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>) {
 /// The place `with_slow_box` puts its box at
 pub const PLACE: u64 = 9;
 
+/// What a device knows of how new its view of storage is
+#[derive(Clone, Copy, Debug)]
+pub enum Known {
+    /// Its account has no box
+    NoBox,
+    /// New, and its one box gave no list yet
+    NeverAnswered,
+    /// It took in what the others wrote three days ago; its box gives no list
+    Silent,
+    /// The same, and a sync is due now
+    Due,
+    /// Started on the files of a version that kept no time
+    Before,
+}
+
+pub const KNOWN: [Known; 5] = [Known::NoBox, Known::NeverAnswered, Known::Silent, Known::Due, Known::Before];
+
+/// An unlocked device that knows so much, its last sync ended
+pub fn that_knows(dir: &Path, how: Known) -> Device {
+    let (d, slow) = match how {
+        Known::NoBox => {
+            let d = alone(dir);
+            d.unlock(Some(PIN)).unwrap();
+            until_whole(&d);
+            return d;
+        }
+        Known::NeverAnswered => {
+            let d = alone(dir);
+            d.unlock(Some(PIN)).unwrap();
+            let slow = std::sync::Arc::new(Slow::default());
+            let reach = std::sync::Arc::new(crate::net::Reach::new(slow.clone()));
+            d.with_client_mut(|c| {
+                c.attach(PLACE, "r", "h", "box", reach);
+                Ok(())
+            })
+            .unwrap();
+            (d, slow)
+        }
+        _ => with_slow_box(dir),
+    };
+    let file = d.read_copy().unwrap().dir().join(crate::device::TAKEN_IN);
+    if let Known::Before = how {
+        drop(d);
+        std::fs::remove_file(file).unwrap();
+        let d = again(dir);
+        d.unlock(Some(PIN)).unwrap();
+        return d;
+    }
+    slow.refuse(Some("index/"));
+    if !matches!(how, Known::NeverAnswered) {
+        std::fs::write(file, (crate::device::now() - 3 * 86_400).to_string()).unwrap();
+        d.inner().heard = 0;
+    }
+    assert!(!d.sync_whole().unwrap());
+    if let Known::Due = how {
+        d.sync_soon();
+    }
+    d
+}
+
 /// Synced until a sync was whole: what gave way before goes on
 pub fn until_whole(d: &Device) {
     for _ in 0..100 {

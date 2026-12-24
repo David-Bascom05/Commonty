@@ -210,6 +210,7 @@ crate::device: impl Device :: #[cfg(not(target_os = "android"))] pub fn export_t
 crate::device: impl Device :: #[cfg(target_os = "android")] pub fn is_unlocked(&self) -> bool
 crate::device: impl Device :: pub fn activity(&self)
 crate::device: impl Device :: pub fn after_unlock(&self)
+crate::device: impl Device :: pub fn change_age(&self) -> Option<u64>
 crate::device: impl Device :: pub fn change_pin(&self, now: &str, new: &str) -> Result<(), String>
 crate::device: impl Device :: pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String>
 crate::device: impl Device :: pub fn check_online(&self) -> Option<bool>
@@ -707,6 +708,12 @@ crate::testing: #[derive(Clone, Copy)] pub enum Kind
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Plain
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: Retaining
 crate::testing: #[derive(Clone, Copy)] pub enum Kind :: V046
+crate::testing: #[derive(Clone, Copy, Debug)] pub enum Known
+crate::testing: #[derive(Clone, Copy, Debug)] pub enum Known :: Before
+crate::testing: #[derive(Clone, Copy, Debug)] pub enum Known :: Due
+crate::testing: #[derive(Clone, Copy, Debug)] pub enum Known :: NeverAnswered
+crate::testing: #[derive(Clone, Copy, Debug)] pub enum Known :: NoBox
+crate::testing: #[derive(Clone, Copy, Debug)] pub enum Known :: Silent
 crate::testing: #[derive(Default)] pub struct Slow
 crate::testing: impl Authenticator for Plugged
 crate::testing: impl Slow
@@ -723,6 +730,7 @@ crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
 crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
 crate::testing: impl commonty_storage::boxes::PieceStore for Slow
 crate::testing: impl commonty_storage_net::disks::Handle for OldBox
+crate::testing: pub const KNOWN: [Known; 5]
 crate::testing: pub const PIN: &str
 crate::testing: pub const PLACE: u64
 crate::testing: pub fn again(dir: &Path) -> Device
@@ -735,6 +743,7 @@ crate::testing: pub fn pin() -> Option<Zeroizing<String>>
 crate::testing: pub fn runtime() -> tokio::runtime::Runtime
 crate::testing: pub fn second(d: &Device, dir: &Path, slow: &std::sync::Arc<Slow>) -> commonty_storage::client::Client
 crate::testing: pub fn ssh_key(dir: &Path) -> (PathBuf, String)
+crate::testing: pub fn that_knows(dir: &Path, how: Known) -> Device
 crate::testing: pub fn typed_groups(shown: &commonty_app_core::commands::Step) -> Zeroizing<String>
 crate::testing: pub fn until_whole(d: &Device)
 crate::testing: pub fn with_slow_box(dir: &Path) -> (Device, std::sync::Arc<Slow>)

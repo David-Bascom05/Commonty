@@ -1082,7 +1082,7 @@ impl Device {
         client.keep_prefixes = crate::reads::KEPT.iter().map(|p| p.to_string()).collect();
         self.views.changed(&client, inner.lock.epoch());
         inner.client = Some(client);
-        inner.synced = now();
+        inner.sync_ended(true);
         inner.heard = 0;
         let epoch = inner.lock.epoch();
         self.begin_sitting(epoch);
