@@ -178,6 +178,18 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      # the flake's inputs, which an evaluation of every check downloads on a
+      # fresh runner (disko, lanzaboote, sops-nix, the released tree and more,
+      # each pinned by flake.lock): fetched here first, a failed download tried
+      # again, three times at most, so the tests below download nothing
+      - name: The flake's inputs, from flake.lock
+        run: |
+          for try in 1 2 3; do
+            nix flake archive --no-write-lock-file "git+file://$PWD?shallow=1" > /dev/null && exit 0
+            echo "the flake's inputs did not all download (try $try of 3)"
+            sleep $((try * 20))
+          done
+          exit 1
       # the workflows' and the queue's own tests, once a queue run, on every
       # change. With nix: the VM tests' names vm.yml reads from the source are
       # nix's own
@@ -196,6 +208,7 @@ jobs:
           .#checks.x86_64-linux.public-facts
           .#checks.x86_64-linux.fleet-keys
           .#checks.x86_64-linux.storage-alone
+          .#checks.x86_64-linux.power-report
           .#checks.x86_64-linux.docs-links
           .#checks.x86_64-linux.no-addresses
           .#checks.x86_64-linux.scripts
@@ -209,6 +222,7 @@ jobs:
           .#checks.x86_64-linux.arm
           .#checks.x86_64-linux.storage-config
           .#checks.x86_64-linux.mail-config
+          .#checks.x86_64-linux.buckets-config
           .#checks.x86_64-linux.games-guest
           .#checks.x86_64-linux.ci-images
       # Commonty's own CI must take these workflows as they are written: a
@@ -263,6 +277,7 @@ jobs:
             checks: >-
               .#checks.x86_64-linux.accounts
               .#checks.x86_64-linux.accounts-worker
+              .#checks.x86_64-linux.buckets
               .#checks.x86_64-linux.ci
               .#checks.x86_64-linux.ci-engine
               .#checks.x86_64-linux.ci-windows-lean-capability

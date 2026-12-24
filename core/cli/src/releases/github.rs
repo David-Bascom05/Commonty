@@ -49,6 +49,17 @@ impl Default for Pace {
     }
 }
 
+impl Pace {
+    /// For a stand-in on this machine (the VM tests'): there is nobody to be
+    /// polite to, and a release's twenty-odd questions cost a second each
+    fn stand_in() -> Self {
+        Pace {
+            gap: Duration::ZERO,
+            ..Pace::default()
+        }
+    }
+}
+
 pub struct Client {
     api: String,
     token: String,
@@ -202,7 +213,7 @@ impl Client {
             if !loopback(&api) {
                 bail!("COMMONTY_GITHUB_API may only name http://127.0.0.1:<port>");
             }
-            return Ok(Client::new(&api, "", Pace::default()));
+            return Ok(Client::new(&api, "", Pace::stand_in()));
         }
         let token = match std::env::var("GH_TOKEN").or_else(|_| std::env::var("GITHUB_TOKEN")) {
             Ok(t) if !t.is_empty() => t,

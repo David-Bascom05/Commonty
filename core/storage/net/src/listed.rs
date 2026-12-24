@@ -46,6 +46,8 @@ pub struct Listed {
     // which boxes to ask for the book again and when, and who waits for that
     asks: Mutex<Asks>,
     wake: Condvar,
+    // how many requests each box has signed to this one since it started
+    spoke: Mutex<std::collections::HashMap<Key, u64>>,
 }
 
 pub type NameCheck = std::sync::Arc<dyn Fn(&commonty_storage::locate::Named) -> bool + Send + Sync>;
@@ -210,9 +212,14 @@ impl Listed {
 
     // a box asked this one something, its signature checked: it is up
     pub fn heard_from(&self, key: &Key) {
+        *self.spoke.lock().unwrap_or_else(|e| e.into_inner()).entry(*key).or_default() += 1;
         if self.asks().heard_from(key) {
             self.wake.notify_all();
         }
+    }
+
+    pub fn spoke(&self, key: &Key) -> u64 {
+        self.spoke.lock().unwrap_or_else(|e| e.into_inner()).get(key).copied().unwrap_or(0)
     }
 
     // sleeps `most`, or until a box waited for is heard from

@@ -74,6 +74,15 @@ impl Handler for Shared {
     fn most_body(&self) -> usize {
         self.0.most_body()
     }
+
+    // every method of the handler is forwarded: one left out would fall back to its default
+    fn spool(&self, req: &Request, ctx: &Ctx) -> Option<commonty_loopback::server::Spooling> {
+        self.0.spool(req, ctx)
+    }
+
+    fn handle_spooled(&self, req: &Request, ctx: &Ctx, body: commonty_loopback::http::Spool) -> Response {
+        self.0.handle_spooled(req, ctx, body)
+    }
 }
 
 /// Passwords on this device: its address, its running server, its API

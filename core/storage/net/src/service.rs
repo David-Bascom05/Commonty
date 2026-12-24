@@ -3,6 +3,7 @@ use crate::config::{place_for, place_id, BoxConfig};
 use crate::relay_budget::{sent_here, set_work, working, RelayBudget, Work};
 use crate::remote::{RemoteStore, Route};
 use crate::resource::{DiskSaid, Said};
+use crate::turns::Turns;
 use crate::removed::{Removed, UsersLog};
 use crate::wire::{hex, now, Key, MOST_FRAME};
 use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
@@ -202,6 +203,8 @@ pub struct Repairer {
     pub throttle: Arc<Throttle>,
     // how long a round asks the others: Round::MOST, or a test's
     pub round_most: Duration,
+    // and by which clock: its own, or a test's
+    pub round_clock: Option<commonty_storage::round::Clock>,
     // the TPM's signature over this box's key, given to the Worker until taken
     pub binding: Option<(u64, String)>,
     bound: std::sync::atomic::AtomicBool,
@@ -212,6 +215,10 @@ pub struct Repairer {
     pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>,
     // the stripes missing a piece, as this box's own records tell
     behind: Mutex<Behind>,
+    // boxes that may have lost all they held
+    searches: Mutex<Searches>,
+    // the stripes the last round went through: one of so many is looked after
+    went_through: std::sync::atomic::AtomicUsize,
     // boxes that did not take a record they were to have (repair::deliver)
     again: Mutex<commonty_storage::repair::Again>,
     // how long each holder has not served its piece (repair::Quiet)
@@ -238,6 +245,9 @@ pub struct Repairer {
     // each as last reached, kept while its ways stay the same
     listed: Option<Arc<crate::listed::Listed>>,
     listed_stores: Mutex<HashMap<Key, Reached>>,
+    // the boxes last found silent, each with what it had said by then
+    // and when it was last asked for having spoken
+    silent: Mutex<HashMap<Key, (u64, u64)>>,
     // when the last round began: the next reads in full the pieces whose
     // turn fell since (FullCheck)
     scan: Mutex<Option<Scan>>,
@@ -256,13 +266,36 @@ struct Behind {
     counting: usize,
     // as of the last whole reading of the records
     pieces: usize,
-    todo: std::collections::BTreeSet<(Key, String)>,
+    todo: Turns,
 }
+
+// A box that answered without a piece it was to hold may have lost them all, as
+// one with a new disk has: what else it is to hold, of the stripes whose
+// rebuild falls to this box, is asked for before anything is looked after
+#[derive(Default)]
+struct Search {
+    after: (Key, String),
+    read: bool,
+    todo: Turns,
+    // pieces it had after all, one after another
+    held: u32,
+}
+#[derive(Default)]
+struct Searches {
+    on: std::collections::BTreeMap<u64, Search>,
+    // a place whose search is over: not begun again on another box's word
+    // before this time
+    rest: HashMap<u64, u64>,
+}
+// so many pieces found in a row, and the box has not lost them all
+const HELD_ENOUGH: u32 = 4;
+const SEARCH_REST: u64 = 86_400;
 const BEHIND_PAGE: usize = 512;
 const BEHIND_A_ROUND: usize = 4096;
-const MOST_TODO: usize = 8192;
 // how long a round goes on beginning rebuilds, waiting out the relay's minutes
 const REBUILD_FOR: u64 = 200;
+// what a search leaves for the rebuild it may lead to
+const SEARCH_FRAMES: u32 = 20;
 // how long one may wait for its frames, a few minutes' caps in all
 const REBUILD_WAIT: u64 = 300;
 
@@ -273,6 +306,12 @@ struct Shared {
     budget: Arc<RelayBudget>,
     // the stripe of the round to look after, if any
     pick: Option<usize>,
+    // every stripe is asked after, for as long as there are frames to mend it
+    search: bool,
+    // what each box said of its pieces
+    said: std::cell::RefCell<Vec<(u64, bool)>>,
+    // the boxes that got an owner's account
+    accounts: std::cell::RefCell<std::collections::BTreeSet<(Key, u64)>>,
     at: std::cell::Cell<usize>,
     // this thread's frames when the stripe's turn came
     sent: std::cell::Cell<u64>,
@@ -283,6 +322,11 @@ impl Frames for Shared {
         let at = self.at.replace(self.at.get() + 1);
         let check = self.pick == Some(at) && self.budget.may_check(now());
         self.sent.set(sent_here());
+        if self.search {
+            let there = self.budget.left(now()) >= SEARCH_FRAMES && now() < self.until;
+            set_work(if there { Work::Rebuild(now() + REBUILD_WAIT) } else { Work::NoRelay });
+            return;
+        }
         set_work(if check { Work::Check } else { Work::NoRelay });
     }
     fn looked(&self) -> bool {
@@ -290,6 +334,12 @@ impl Frames for Shared {
     }
     fn notes(&self) -> bool {
         true
+    }
+    fn said(&self, place: u64, holds: bool) {
+        self.said.borrow_mut().push((place, holds));
+    }
+    fn owes_account(&self, owner: &Key, place: u64) -> bool {
+        self.accounts.borrow_mut().insert((*owner, place))
     }
     fn rebuild(&self, frames: u32) -> bool {
         let there = self.budget.left(now()) >= frames && now() < self.until;
@@ -311,6 +361,10 @@ struct Scan {
     completed_since: u64,
     cycle_started: u64,
     #[serde(default)] failed: bool,
+    // waiting, stuck and no room: as found by the pass so far, and by the
+    // last whole one
+    #[serde(default)] counted: [usize; 3],
+    #[serde(default)] last: [usize; 3],
 }
 
 // a listed box's store, and the ways it was made with
@@ -400,6 +454,9 @@ impl Repairer {
             Some(w) => Arc::new(w),
             None => Arc::new(LocalArbiter::new()?),
         };
+        let peer_cache = crate::resource::PeerCache::kept_in(cfg.state());
+        let quiet = commonty_storage::repair::Quiet::open(cfg.state(), "repair-quiet.json", cfg.time_scale);
+        quiet.was_off(peer_cache.off);
         Ok(Repairer {
             cfg: cfg.clone(),
             owners,
@@ -410,17 +467,20 @@ impl Repairer {
             // its own allowance; a daemon gives all its disks one (commonty-storage-box)
             throttle: Arc::new(Throttle::new(cfg.repair_rate)),
             round_most: commonty_storage::round::Round::MOST,
+            round_clock: None,
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
             told: Mutex::new(None),
             behind: Mutex::default(),
+            searches: Mutex::default(),
+            went_through: std::sync::atomic::AtomicUsize::new(32),
             again: Mutex::default(),
-            quiet: commonty_storage::repair::Quiet::open(cfg.state(), "repair-quiet.json", cfg.time_scale),
+            quiet,
             names,
             located: Mutex::new(HashMap::new()),
             relay: std::sync::OnceLock::new(),
             removed: Arc::new(Removed::load(cfg.state(), cfg.removed_grace)?),
-            peers: Arc::new(crate::resource::PeerCache::default()),
+            peers: Arc::new(peer_cache),
             users: cfg.users_log()?.map(Arc::new),
             closures: match cfg.users {
                 // beside removed.json, in the server's own state: with retention the
@@ -435,6 +495,7 @@ impl Repairer {
             link,
             listed: None,
             listed_stores: Mutex::new(HashMap::new()),
+            silent: Mutex::default(),
             scan: Mutex::new(None),
             startup_cycles: std::sync::atomic::AtomicU8::new(1),
             relay_budget: None,
@@ -623,6 +684,25 @@ impl Repairer {
         let members = self.members();
         let indices: Vec<_> = (0..members.stores.len()).collect();
         let hold = crate::resource::PeerCache::HOLD.div_f64(self.cfg.time_scale.max(1) as f64);
+        // a box found silent that has asked this one something since is up:
+        // it is asked now, whatever held its questions back
+        let spoke: Vec<u64> = members.ways.iter().map(|(key, _)| self.listed.as_ref().map_or(0, |l| l.spoke(key))).collect();
+        {
+            let mut silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
+            let (t, hour) = (now(), 3600 / self.cfg.time_scale.max(1));
+            for (i, (key, _)) in members.ways.iter().enumerate() {
+                // at once the first time, then hourly: a box that speaks but
+                // cannot be reached must not use up the relay's day
+                if let Some((then, asked)) = silent.get_mut(key).filter(|(then, asked)| *then != spoke[i] && t.saturating_sub(*asked) >= hour) {
+                    (*then, *asked) = (spoke[i], t);
+                    members.stores[i + 1].ask_again();
+                    for ((k, _), disk) in self.peer_disks.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+                        if k == key { disk.ask_again(); }
+                    }
+                    self.peers.again(key);
+                }
+            }
+        }
         let observed = crate::resource::poll(&indices, |i| {
             let st = &members.stores[*i];
             if *i == 0 { return (Said::of(st.free()), Said::Silent); }
@@ -745,6 +825,16 @@ impl Repairer {
                 let here = note(id, if asked { &word } else { &Said::NotAsked });
                 places.push(Place { id, up: up && here, free, ..base[i] });
                 stores.push(Some(st));
+            }
+        }
+        {
+            let mut silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
+            for (i, (key, _)) in members.ways.iter().enumerate() {
+                if silences.of(members.places[i + 1].id, t) == 0 {
+                    silent.remove(key);
+                } else {
+                    silent.entry(*key).or_insert((spoke[i], 0)).0 = spoke[i];
+                }
             }
         }
         Fleet { places, stores }
@@ -900,7 +990,10 @@ impl Repairer {
         let mut fleet = self.fleet();
         // the other boxes, asked for as long as a round may take and while
         // they answer (round.rs)
-        let asks = commonty_storage::round::Round::new(self.round_most);
+        let asks = match &self.round_clock {
+            Some(clock) => commonty_storage::round::Round::timed(self.round_most, clock.clone()),
+            None => commonty_storage::round::Round::new(self.round_most),
+        };
         let own: Vec<u64> = self.own_disks.iter().map(|(id, _)| *id).chain([self.my_place()]).collect();
         for (p, s) in fleet.places.iter().zip(&mut fleet.stores) {
             if !own.contains(&p.id) {
@@ -942,6 +1035,9 @@ impl Repairer {
         let frames = |pick: Option<usize>| Shared {
             budget: self.relay_budget.clone().unwrap_or_else(crate::relay_budget::global),
             pick,
+            search: false,
+            said: Default::default(),
+            accounts: Default::default(),
             at: Default::default(),
             sent: Default::default(),
             until: t + REBUILD_FOR,
@@ -951,23 +1047,22 @@ impl Repairer {
         let before = frames(None);
         let gone = self.gone();
         let mut again = self.again.lock().unwrap_or_else(|e| e.into_inner());
-        let first = again.first(&owners);
-        for owner in owners[first..].iter().chain(&owners[..first]) {
+        again.round(&owners, t, |owner, again| {
             // with no account to go by, no record can be judged: the notes stay
             let read = signers_read(&Scoped::new(self.stores[0].clone(), owner), owner);
-            let Some(signers) = read.ok().filter(|s| s.root.is_some() || !s.devices.is_empty()) else { continue };
+            let Some(signers) = read.ok().filter(|s| s.root.is_some() || !s.devices.is_empty()) else { return true };
             let over = || asks.over() || now() >= before.until;
-            r.add(&working(Work::Any, || deliver(&scoped(&fleet, owner), &signers, &silence, &gone, &before, &mut again, t, &over)));
-            if again.at.is_some() {
-                break;
-            }
-        }
+            r.add(&working(Work::Any, || deliver(&scoped(&fleet, owner), &signers, &silence, &gone, &before, again, t, &over)));
+            again.at.is_none()
+        });
         drop(again);
         self.rebuild_first(&fleet, &owners, &silence, t, &frames(None), &asks, &mut r);
+        let searching = r.put_off > 0 || self.search(&fleet, &owners, &silence, t, &Shared { search: true, ..frames(None) }, &asks, &mut r);
         // the regular scan, a stripe of it asked after over the relay
         let mut pick = [0u8; 1];
         let _ = getrandom::getrandom(&mut pick);
-        let frames = frames((r.put_off == 0).then_some(pick[0] as usize % 32));
+        let of = self.went_through.load(std::sync::atomic::Ordering::Relaxed).clamp(1, 32);
+        let frames = frames((!searching && r.put_off == 0).then_some(pick[0] as usize % of));
         let mut left = 32usize;
         let mut read_left = 512u64 << 20;
         let mut complete_cycle = true;
@@ -992,6 +1087,9 @@ impl Repairer {
                     left = left.saturating_sub(visited.max(1));
                     read_left = read_left.saturating_sub(bytes);
                     scan.failed |= part.scrub_pending;
+                    for (sum, n) in scan.counted.iter_mut().zip([part.waiting, part.stuck, part.no_room]) {
+                        *sum += n;
+                    }
                     r.add(&part);
                     scan.after = next;
                     if !done { complete_cycle = false; break; }
@@ -1003,6 +1101,8 @@ impl Repairer {
                 let _ = w.account(&a);
             }
         }
+        self.went_through.store(frames.at.get(), std::sync::atomic::Ordering::Relaxed);
+        self.lost(&frames.said.take());
         let cycle_failed = scan.failed;
         if complete_cycle {
             scan.owner.clear(); scan.after.clear();
@@ -1013,7 +1113,12 @@ impl Repairer {
             }
             scan.cycle_started = t;
             scan.failed = false;
-        } else { r.waiting += 1; }
+            scan.last = std::mem::take(&mut scan.counted);
+        }
+        // a round sees some of the records: what the others hold stands. A
+        // pass not done is no piece waiting (scrub_pending says it)
+        let stands = |i: usize| scan.last[i].max(scan.counted[i]);
+        (r.waiting, r.stuck, r.no_room) = (r.waiting.max(stands(0)), r.stuck.max(stands(1)), r.no_room.max(stands(2)));
         r.scrub_pending |= cycle_failed || !complete_cycle || self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0;
         let behind = self.behind.lock().unwrap_or_else(|e| e.into_inner()).pieces;
         if r.put_off > 0 || behind > 0 {
@@ -1024,6 +1129,10 @@ impl Repairer {
         }
         if let Err(e) = self.quiet.save(t) {
             eprintln!("repair holder clocks not durable: {e}"); r.waiting += 1;
+        }
+        // after the holders': the time off is counted from this one
+        if let Err(e) = self.peers.save(self.cfg.state(), t) {
+            eprintln!("repair: how long the others are silent not durable: {e}"); r.waiting += 1;
         }
         if let Ok(bytes) = serde_json::to_vec(scan) {
             if let Err(e) = commonty_storage::boxes::atomic_write(self.cfg.state(), "repair-scan.json", &bytes, None) {
@@ -1084,10 +1193,8 @@ impl Repairer {
                     Ok(m) => {
                         read += BEHIND_PAGE;
                         behind.counting += m.pieces;
-                        for name in m.mine {
-                            if behind.todo.len() < MOST_TODO {
-                                behind.todo.insert((owner, name));
-                            }
+                        for due in m.mine {
+                            behind.todo.add(&owner, due, owners.len());
                         }
                         match m.next {
                             Some(next) => behind.after.1 = next,
@@ -1108,6 +1215,7 @@ impl Repairer {
         if whole {
             behind.pieces = std::mem::take(&mut behind.counting);
             behind.after = Default::default();
+            behind.todo.read_whole();
         }
         let helpers = Helpers {
             spots: 0,
@@ -1120,28 +1228,141 @@ impl Repairer {
             frames,
         };
         let mut refused = 0;
-        while let Some((owner, name)) = behind.todo.pop_first() {
+        // one without frames lets those by that take fewer
+        let (mut below, mut back) = (u32::MAX, true);
+        while let Some(item) = behind.todo.next(below) {
+            let (owner, name) = (item.0, item.1 .1.clone());
             let space = scoped(fleet, &owner);
             let signers = signers_in(&Scoped::new(self.stores[0].clone(), &owner), &owner);
             let (mut part, _) = working(Work::Any, || run_box_names(&space, 0, &signers, silence, &helpers, std::slice::from_ref(&name)));
             // not looked at, the round is over: the next begins with it
             if part.stripes == 0 && asks.over() {
-                behind.todo.insert((owner, name));
+                behind.todo.put_back(item, back);
                 break;
             }
             part.stripes = 0;
             refused += part.lease_refused;
             r.add(&part);
             behind.pieces = behind.pieces.saturating_sub(part.rebuilt);
-            // no frames today, no time in this round, repair's own rate spent,
-            // or a Worker that grants nothing
             if part.put_off + part.throttled > 0 {
-                behind.todo.insert((owner, name));
+                below = item.2;
+                behind.todo.put_back(item, std::mem::take(&mut back));
             }
-            if part.put_off + part.throttled > 0 || refused >= 8 || now() >= frames.until {
+            // repair's own rate spent, a Worker that grants nothing, or no
+            // time in this round
+            if part.throttled > 0 || refused >= 8 || now() >= frames.until {
                 break;
             }
         }
+    }
+
+    // a box's own word that a piece it was to hold is not there
+    fn lost(&self, said: &[(u64, bool)]) {
+        let mut all = self.searches.lock().unwrap_or_else(|e| e.into_inner());
+        for (place, _) in said.iter().filter(|(p, holds)| !holds && !self.own_disks.iter().any(|(id, _)| id == p)) {
+            all.on.entry(*place).or_default();
+        }
+    }
+
+    // What a box that lost a piece is to hold besides, asked for and rebuilt at
+    // once: whether any is left for the next round
+    #[allow(clippy::too_many_arguments)]
+    fn search(&self, fleet: &Fleet, owners: &[Key], silence: &dyn Fn(u64) -> u64, t: u64, frames: &Shared, asks: &commonty_storage::round::Round, r: &mut Report) -> bool {
+        use commonty_storage::repair::EMPTIED;
+        let me = fleet.places[0].id;
+        let mut all = self.searches.lock().unwrap_or_else(|e| e.into_inner());
+        all.rest.retain(|_, until| *until > t);
+        // found by others (server.rs, put_from_box)
+        for owner in owners {
+            let local = Scoped::new(self.stores[0].clone(), owner);
+            for name in local.list(EMPTIED).unwrap_or_default() {
+                let place = name.strip_prefix(EMPTIED).and_then(|p| p.parse::<u64>().ok());
+                if let Some(p) = place.filter(|p| *p != me && !all.rest.contains_key(p) && !self.own_disks.iter().any(|(id, _)| id == p)) {
+                    all.on.entry(p).or_default();
+                }
+                let _ = local.delete(&name);
+            }
+        }
+        // one that fell silent is behind's (rebuild_first)
+        all.on.retain(|p, _| silence(*p) < URGENT_AFTER);
+        let helpers = Helpers {
+            spots: 0,
+            arbiter: self.arbiter.as_ref(),
+            throttle: &self.throttle,
+            now: t,
+            full: FullCheck { since: t, every: WEEK },
+            quiet: &self.quiet,
+            frames,
+        };
+        let mut over = false;
+        let places: Vec<u64> = all.on.keys().copied().collect();
+        for place in places {
+            let Some(s) = all.on.get_mut(&place) else { continue };
+            if !s.read {
+                self.read_for(s, owners, me, &|p| if p == place { u64::MAX } else { silence(p) });
+            }
+            while let Some(item) = (!over).then(|| s.todo.next(u32::MAX)).flatten() {
+                let (owner, name) = (item.0, item.1 .1.clone());
+                let space = scoped(fleet, &owner);
+                let signers = signers_in(&Scoped::new(self.stores[0].clone(), &owner), &owner);
+                let (mut part, _) = working(Work::Any, || run_box_names(&space, 0, &signers, silence, &helpers, std::slice::from_ref(&name)));
+                part.stripes = 0;
+                let said = frames.said.take();
+                let holds = said.iter().find(|(p, _)| *p == place).map(|x| x.1);
+                match holds {
+                    Some(true) => s.held += 1,
+                    Some(false) => s.held = 0,
+                    None => {}
+                }
+                let later = part.put_off + part.throttled + part.lease_refused > 0;
+                // no word of it: no frames left, or the round is over
+                let spent = holds.is_none() && frames.budget.left(now()) < SEARCH_FRAMES;
+                if later || spent || holds.is_none() && (asks.over() || now() >= frames.until) {
+                    s.todo.put_back(item, true);
+                    over = true;
+                }
+                r.add(&part);
+                // likely lost, and left for want of frames: the box says so
+                if spent && s.held == 0 {
+                    r.put_off += s.todo.len();
+                }
+                if s.held >= HELD_ENOUGH {
+                    s.todo = Turns::default();
+                    s.read = true;
+                }
+                over |= now() >= frames.until || asks.over();
+            }
+            if s.read && s.todo.is_empty() {
+                all.on.remove(&place);
+                all.rest.insert(place, t + SEARCH_REST);
+            }
+        }
+        !all.on.is_empty()
+    }
+
+    // a part of this box's records, for the stripes a search is to ask after
+    fn read_for(&self, s: &mut Search, owners: &[Key], me: u64, silence: &dyn Fn(u64) -> u64) {
+        let mut read = 0;
+        for owner in owners.iter().filter(|o| **o >= s.after.0).copied().collect::<Vec<_>>() {
+            if owner != s.after.0 {
+                s.after = (owner, String::new());
+            }
+            let local = Scoped::new(self.stores[0].clone(), &owner);
+            let signers = signers_in(&local, &owner);
+            loop {
+                if read >= BEHIND_A_ROUND {
+                    return;
+                }
+                let Ok(m) = missing(&local, me, &signers, silence, &s.after.1, BEHIND_PAGE) else { return };
+                read += BEHIND_PAGE;
+                m.mine.into_iter().for_each(|due| s.todo.add(&owner, due, owners.len()));
+                match m.next {
+                    Some(next) => s.after.1 = next,
+                    None => break,
+                }
+            }
+        }
+        s.read = true;
     }
 
     // the boxes that only the Cloudflare relay reaches now, by name

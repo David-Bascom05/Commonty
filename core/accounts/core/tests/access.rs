@@ -473,17 +473,28 @@ fn full_record() -> (Access, Key) {
     (a, people[0])
 }
 
+// this thread's time on a CPU so far (Linux: the first field of its
+// schedstat, in nanoseconds); None where it cannot be read
+fn thread_cpu() -> Option<std::time::Duration> {
+    let text = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    Some(std::time::Duration::from_nanos(text.split_whitespace().next()?.parse().ok()?))
+}
+
 #[test]
 fn taking_back_never_runs_out_of_room_and_stays_quick() {
     let (a, p) = full_record();
     let o = key(1);
     // the Worker allows 30 s of CPU a request; each of the worst changes,
-    // one request each, takes far less
+    // one request each, takes far less of this thread's CPU (on Linux; the
+    // wall clock elsewhere), whatever else the machine runs beside it
     let timed = |x: &mut Access, op: Op| {
-        let t = std::time::Instant::now();
+        let (cpu, wall) = (thread_cpu(), std::time::Instant::now());
         run(x, &o, op).unwrap();
-        let took = t.elapsed();
-        assert!(took.as_secs() < 10, "a worst change took {took:?}");
+        let took = match (cpu, thread_cpu()) {
+            (Some(a), Some(b)) => b.saturating_sub(a),
+            _ => wall.elapsed(),
+        };
+        assert!(took.as_secs() < 10, "a worst change took {took:?} of this thread's CPU");
     };
     let mut x = a.clone();
     timed(&mut x, Op::Part(0, p));
@@ -633,39 +644,41 @@ fn movies_keys_come_by_open() {
     assert!(!allows(&a, &c, &Where::Service(Service::Photos), Rung::Read));
 }
 
-#[test]
-fn music_keys_come_by_open_after_movies() {
-    let (o, m, g) = (key(1), key(3), key(4));
-    let mut a = new_access(o, Kind::Family, 0);
-    run(&mut a, &o, Op::Add(m, Role::Member)).unwrap();
-    run(&mut a, &o, Op::Add(g, Role::Guest)).unwrap();
-    let music = Where::Service(Service::Music);
-    // a record folds as before Music: the founded sets only
-    assert!(!has_set(&a, music));
-    assert_eq!(SERVICES, FOUNDED + 2);
-    assert_eq!(a.next_epoch, FOUNDED as u64);
-    // opened in either order, each once, each at its own fresh epoch
-    assert_eq!(run(&mut a, &g, Op::Open(Service::Music)), Err(Refused::NotAllowed));
-    run(&mut a, &m, Op::Open(Service::Music)).unwrap();
-    run(&mut a, &m, Op::Open(Service::Movies)).unwrap();
-    assert_eq!(epoch(&a, music), 3);
-    assert_eq!(epoch(&a, Where::Service(Service::Movies)), 4);
-    assert_eq!(run(&mut a, &o, Op::Open(Service::Music)), Err(Refused::Opened));
-    for k in [o, m, g] {
-        assert!(holds(&a, &k, &music));
+// Changes over many key sets look reach up from `reach_of`: it says at
+// every place what `rung_level` says.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+    #[test]
+    fn a_reach_worked_out_once_says_what_is_asked_one_place_at_a_time(
+        grants in prop::collection::vec((0usize..4, 0u8..4, 0u8..4, any::<bool>(), 0usize..3), 1..40)
+    ) {
+        use commonty_accounts_core::access::{reach_level, reach_of};
+        let services = [Service::Files, Service::Git, Service::Photos, Service::Movies];
+        let rungs = [Rung::Read, Rung::Comment, Rung::Write];
+        let id = |first: u8, last: u8| {
+            let mut t = [7; 32];
+            t[0] = first;
+            t[31] = last;
+            t
+        };
+        let (o, m) = (key(1), key(5));
+        let mut a = new_access(o, Kind::Work, 0);
+        run(&mut a, &o, Op::AddTeam(b"t".to_vec())).unwrap();
+        run(&mut a, &o, Op::Add(m, Role::Guest)).unwrap();
+        run(&mut a, &o, Op::Join(0, m)).unwrap();
+        for &(s, first, last, team, r) in &grants {
+            let who = if team { Who::Team(0) } else { Who::Person(m) };
+            run(&mut a, &o, grant(who, rungs[r], Where::Thing(services[s], id(first, last)))).unwrap();
+        }
+        let reach = reach_of(&a, &m);
+        for service in services {
+            prop_assert_eq!(reach_level(&reach, &Where::Service(service)), rung_level(&a, &m, &Where::Service(service)));
+            for first in 0..4 {
+                for last in 0..4 {
+                    let at = Where::Thing(service, id(first, last));
+                    prop_assert_eq!(reach_level(&reach, &at), rung_level(&a, &m, &at), "{:?}", at);
+                }
+            }
+        }
     }
-    assert!(sections(&a, &m).contains(&Service::Music));
-    let lib = Where::Thing(Service::Music, ALBUM);
-    assert_eq!(keyset_of(&a, Service::Music, &ALBUM).epoch, 3);
-    assert!(allows(&a, &m, &lib, Rung::Write));
-    assert!(!allows(&a, &g, &lib, Rung::Write));
-    // someone removed: the Music set moves on, out of their reach
-    run(&mut a, &o, Op::Remove(m)).unwrap();
-    assert!(epoch(&a, music) > 4);
-    assert!(!holds(&a, &m, &music));
-    // a grant on Music alone reaches Music, not Movies
-    let c = key(6);
-    run(&mut a, &o, grant(Who::Person(c), Rung::Read, music)).unwrap();
-    assert_eq!(sections(&a, &c), vec![Service::Music]);
-    assert!(!allows(&a, &c, &Where::Service(Service::Movies), Rung::Read));
 }

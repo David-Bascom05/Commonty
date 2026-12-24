@@ -833,6 +833,13 @@ pub fn run(
                     r.migrated
                 ),
             )?;
+            let wait = c.old_pieces_wait_for();
+            if !wait.is_empty() {
+                w(&mut out, format!(
+                    "The old pieces stay on the boxes until each of these devices has synced, or is retired: {}",
+                    wait.join(", ")
+                ))?;
+            }
         }
         Command::Upload => {
             let r = c.flush()?;

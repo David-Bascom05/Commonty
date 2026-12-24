@@ -466,6 +466,7 @@ crate::listed: impl Listed :: pub fn replace(&self, boxes: Vec<FleetBox>)
 crate::listed: impl Listed :: pub fn replace_at(&self, boxes: Vec<FleetBox>, at: u64)
 crate::listed: impl Listed :: pub fn set_names_ok(&self, check: NameCheck)
 crate::listed: impl Listed :: pub fn set_peers(&self, keys: Vec<Key>)
+crate::listed: impl Listed :: pub fn spoke(&self, key: &Key) -> u64
 crate::listed: impl Listed :: pub fn take_book(&self, mut other: Book) -> usize
 crate::listed: impl Listed :: pub fn take_declines(&self, declines: Vec<crate::copies::Decline>) -> usize
 crate::listed: impl Listed :: pub fn take_own(&self, mut own: crate::reach::Record)
@@ -836,9 +837,12 @@ crate::resource: impl Budget :: pub fn with_busy_wait(mut self, wait: Duration) 
 crate::resource: impl Default for PeerCache
 crate::resource: impl PeerCache
 crate::resource: impl PeerCache :: pub const HOLD: Duration
+crate::resource: impl PeerCache :: pub fn again(&self, key: &Key)
 crate::resource: impl PeerCache :: pub fn ask(&self, key: &Key, st: &dyn PieceStore, peers: usize, scale: u64) -> PeerObservation
 crate::resource: impl PeerCache :: pub fn forget(&self)
+crate::resource: impl PeerCache :: pub fn kept_in(dir: &std::path::Path) -> PeerCache
 crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), hold: Duration, fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
+crate::resource: impl PeerCache :: pub fn save(&self, dir: &std::path::Path, t: u64) -> std::io::Result<()>
 crate::resource: impl<T> Said<T>
 crate::resource: impl<T> Said<T> :: pub fn of(r: std::io::Result<T>) -> Said<T>
 crate::resource: pub const BUSY_WAIT: Duration
@@ -851,6 +855,7 @@ crate::resource: pub fn per_server() -> Budget
 crate::resource: pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
 crate::resource: pub fn repair_rounds() -> Arc<Semaphore>
 crate::resource: pub struct PeerCache
+crate::resource: pub struct PeerCache :: pub off: u64
 crate::resource: pub struct PeerCache :: pub silences: Mutex<Silences>
 crate::resource: pub struct PeerCache :: pub told: Mutex<HashMap<Key, Told>>
 crate::resource: pub type DiskSaid = (u64, u64, u64, bool)
@@ -1002,6 +1007,7 @@ crate::service: pub struct Repairer :: pub peers: Arc<crate::resource::PeerCache
 crate::service: pub struct Repairer :: pub places: Vec<commonty_storage_core::place::Place>
 crate::service: pub struct Repairer :: pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>
 crate::service: pub struct Repairer :: pub removed: Arc<Removed>
+crate::service: pub struct Repairer :: pub round_clock: Option<commonty_storage::round::Clock>
 crate::service: pub struct Repairer :: pub round_most: Duration
 crate::service: pub struct Repairer :: pub stores: Vec<Arc<dyn PieceStore>>
 crate::service: pub struct Repairer :: pub throttle: Arc<Throttle>
@@ -1046,6 +1052,15 @@ crate::tpm: pub fn spki_url(tpm: &str) -> String
 crate::tpm: pub fn take(kept: &mut Bindings, name: &str, key: &Key, at: u64) -> Result<(), String>
 crate::tpm: pub fn verify(tpm: &str, name: &str, key: &Key, at: u64, sig: &str) -> bool
 crate::tpm: pub type Bindings = std::collections::BTreeMap<String, Taken>
+crate::turns: #[derive(Default)] pub struct Turns
+crate::turns: impl Turns
+crate::turns: impl Turns :: pub fn add(&mut self, owner: &Key, due: Due, of: usize)
+crate::turns: impl Turns :: pub fn is_empty(&self) -> bool
+crate::turns: impl Turns :: pub fn len(&self) -> usize
+crate::turns: impl Turns :: pub fn next(&mut self, below: u32) -> Option<Item>
+crate::turns: impl Turns :: pub fn put_back(&mut self, (owner, at, frames): Item, first: bool)
+crate::turns: impl Turns :: pub fn read_whole(&mut self)
+crate::turns: pub type Item = (Key, At, u32)
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: Binding = 9
 crate::wire: #[derive(Clone, Copy, Debug, PartialEq, Eq)] #[repr(u8)] pub enum Op :: CapacityGrant = 20

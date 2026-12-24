@@ -10,6 +10,7 @@ pub mod allowance;
 pub mod android;
 pub mod apps;
 pub mod boxes;
+pub mod buckets;
 pub mod control;
 pub mod crash;
 pub mod device;
@@ -44,12 +45,22 @@ pub mod thread_cpu;
 #[cfg(all(test, unix))]
 mod e2e;
 #[cfg(all(test, unix))]
+mod e2e_no_answer;
+#[cfg(all(test, unix))]
+mod careless;
+#[cfg(test)]
+mod e2e_no_lock;
+#[cfg(all(test, unix))]
 mod e2e_adding;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
+#[cfg(all(test, unix))]
+mod client_held;
 #[cfg(all(test, unix))]
 mod e2e_close;
 #[cfg(all(test, unix))]
 mod e2e_homes;
 #[cfg(all(test, unix))]
 mod e2e_unlock;
+#[cfg(all(test, unix))]
+mod e2e_upgrade;
