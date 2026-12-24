@@ -52,7 +52,7 @@ dependency, (t) target-specific.
 | ed25519-dalek 2 | 24 crates | signatures | **Keep**: signatures; **Remove** from mail-box (unused) |
 | fast_image_resize | photos-render | resizing pictures within the walk's timing targets | **Keep** |
 | fastcdc | storage | content-defined chunking | **Keep**: data layout; a change of chunk boundaries is a data-format change |
-| flate2 | git, photos-store | zlib/deflate | **Keep**: compression |
+| flate2 | git, photos-store, pdf | zlib/deflate | **Keep**: compression |
 | fs2 | ci-executor | file locks, free disk space | **Replaced**: std `File::lock`/`try_lock` for the locks; free and total space through rustix's `statvfs`, as storage reads it. Unmaintained since 2018 |
 | futures-util | app, control-worker, network*, storage-net, transport*, feed | `BoxFuture`, `select`, `join_all`, `StreamExt`/`SinkExt` on websockets | **Keep** for now: in the tree through iroh and tokio-tungstenite anyway, and the sink/stream combinators on websockets are not worth rewriting; **Remove** from feed (unused) |
 | getrandom 0.2 / 0.3 / 0.4 | 16 crates; 0.4 in passwords | OS randomness; 0.4's `SysRng` is what rsa 0.10's key generation takes | **Keep**; one version where the crates around it allow (movies-convert alone uses 0.3) |
@@ -115,6 +115,7 @@ dependency, (t) target-specific.
 | ureq | 11 crates | blocking HTTPS | **Keep**: HTTP/TLS client parsing untrusted responses |
 | voprf 0.5 | accounts-worker | anonymous allowance tokens: RFC 9497 VOPRF, ristretto255-SHA512 (docs/design/addresses.md, Copies across homes; approved by David 2026-12-20) | **Keep**: crypto; already in the tree through opaque-ke |
 | wasm-bindgen, worker | accounts-worker, control-worker (t wasm) | Cloudflare Workers | **Keep**: unavoidable |
+| weezl | pdf (also via image/gif) | LZW, which PDFs use | **Keep**: decoder of untrusted data, bounded by the caller's output limit; at 0.1 |
 | windows, windows-sys, windows-future | agent, app*, ci-executor, storage (t Windows) | Windows bindings | **Keep**: platform binding |
 | x509-parser 0.18 | cli | Fulcio's certificates in build provenance (shared/provenance.rs); already resolved through rcgen, no new crate | **Keep**: untrusted-input parser |
 | zbus | app (t Linux) | logind (lock, sleep) | **Keep**: platform binding |

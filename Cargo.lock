@@ -2594,8 +2594,10 @@ dependencies = [
 name = "commonty-pdf"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "sha2 0.10.9",
  "ttf-parser",
+ "weezl",
 ]
 
 [[package]]

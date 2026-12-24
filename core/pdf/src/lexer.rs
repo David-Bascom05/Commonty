@@ -247,7 +247,7 @@ fn number(w: &[u8]) -> Option<TokenKind> {
     }
     if body.contains(&b'.') {
         let s = std::str::from_utf8(body).ok()?;
-        let v: f64 = s.parse().ok().or_else(|| if s.ends_with('.') { s[..s.len() - 1].parse().ok() } else { None })?;
+        let v: f64 = s.parse().ok().or_else(|| s.strip_suffix('.').and_then(|t| t.parse().ok()))?;
         return Some(TokenKind::Real(if neg { -v } else { v }));
     }
     // an integer too large for 64 bits reads as the largest, not as a word

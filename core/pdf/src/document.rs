@@ -4,9 +4,13 @@ use crate::cancel::Cancel;
 use crate::error::{Error, Result};
 use crate::limits::Limits;
 use crate::object::{Dict, ObjId, Object, Span};
-use crate::xref::Revision;
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use crate::filters;
+use crate::lexer::{Lexer, Token, TokenKind};
+use crate::object::{Name, StreamData};
+use crate::parse::{find, Parser};
+use crate::xref::{self, Entry, Revision, RevisionKind};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 /// `%PDF-1.7` and what follows it on the lines after (usually a comment of
 /// bytes above 127, which tells a transfer program the file is binary)
@@ -53,11 +57,43 @@ pub struct Document {
     revisions: Vec<Revision>,
     // the current view: each number's newest entry that is not free
     index: BTreeMap<u32, Located>,
+    // the objects of the file, read once, as `Parser::indirect` gave them
+    parsed: HashMap<u32, Arc<Object>>,
     trailer: Dict,
     warnings: Vec<Warning>,
     limits: Limits,
     // after the last revision's `%%EOF`: bytes the file carries that are none of it
     trailing: Span,
+    // object streams, opened when an object in one is asked for
+    objstms: Mutex<HashMap<u32, Arc<ObjStm>>>,
+    // objects of object streams, parsed when asked for
+    compressed: Mutex<HashMap<u32, Arc<Object>>>,
+}
+
+// an object stream's decoded bytes and where each object starts in them
+struct ObjStm {
+    data: Vec<u8>,
+    // (object number, offset from /First)
+    items: Vec<(u32, usize)>,
+    first: usize,
+}
+
+fn header_of(data: &[u8]) -> Result<Header> {
+    let window = &data[..data.len().min(1024)];
+    let at = find(window, 0, b"%PDF-").ok_or(Error::NotPdf)?;
+    let digit = |i: usize| data.get(at + i).filter(|b| b.is_ascii_digit()).map(|b| b - b'0');
+    let (major, minor) = (digit(5).unwrap_or(1), if data.get(at + 6) == Some(&b'.') { digit(7).unwrap_or(0) } else { 0 });
+    // the header line, and a comment line of high bytes after it
+    let mut lx = Lexer::new(data, at);
+    let _ = lx.next_raw();
+    let mut end = lx.pos;
+    lx.skip_space();
+    if data.get(lx.pos) == Some(&b'%') {
+        if let Some(t) = lx.next_raw() {
+            end = t.span.end;
+        }
+    }
+    Ok(Header { at, major, minor, span: Span::new(at, end) })
 }
 
 impl Document {
@@ -69,8 +105,332 @@ impl Document {
         if data.len() > limits.file_bytes {
             return Err(Error::Limit("file size"));
         }
-        let _ = (&data, &limits);
-        Err(Error::Unsupported("the parser is not written yet"))
+        let header = header_of(&data)?;
+        let data: Arc<[u8]> = data.into();
+        let mut warnings = vec![];
+        let mut doc = match Self::by_xref(&data, &header, &limits, cancel, &mut warnings) {
+            Ok(d) => d,
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(e @ Error::Limit(_)) => return Err(e),
+            Err(e) => {
+                warnings.push(Warning { at: 0, what: format!("the cross-reference data could not be read ({e}): the file was scanned") });
+                Self::by_scan(&data, &header, &limits, cancel, &mut warnings)?
+            }
+        };
+        doc.warnings = warnings;
+        if doc.trailer.contains_key(&Name::new("Encrypt")) {
+            return Err(Error::Encrypted);
+        }
+        if doc.root().is_none() {
+            return Err(Error::Syntax { at: 0, what: "the file has no document catalog" });
+        }
+        Ok(doc)
+    }
+
+    fn empty(data: Arc<[u8]>, header: Header, limits: Limits) -> Document {
+        Document {
+            data, header, revisions: vec![], index: BTreeMap::new(), parsed: HashMap::new(), trailer: Dict::new(),
+            warnings: vec![], limits, trailing: Span::default(), objstms: Mutex::new(HashMap::new()), compressed: Mutex::new(HashMap::new()),
+        }
+    }
+
+    // the cross-reference data as the file's end points to it, revision by revision
+    fn by_xref(data: &Arc<[u8]>, header: &Header, limits: &Limits, cancel: &Cancel, warnings: &mut Vec<Warning>) -> Result<Document> {
+        let (mut at, _) = xref::find_startxref(data).ok_or(Error::Syntax { at: data.len(), what: "no startxref" })?;
+        let mut newest_first: Vec<Revision> = vec![];
+        let mut seen = HashSet::new();
+        loop {
+            cancel.check()?;
+            if !seen.insert(at) {
+                warnings.push(Warning { at, what: "the /Prev chain leads back to itself".into() });
+                break;
+            }
+            if newest_first.len() >= limits.revisions {
+                return Err(Error::Limit("revisions"));
+            }
+            // offsets count from the header when bytes come before it
+            let rev = xref::read_section(data, at, limits, cancel).or_else(|e| if header.at > 0 { xref::read_section(data, at + header.at, limits, cancel) } else { Err(e) })?;
+            let prev = rev.prev;
+            newest_first.push(rev);
+            match prev {
+                Some(p) => at = p,
+                None => break,
+            }
+        }
+        let mut doc = Document::empty(data.clone(), header.clone(), limits.clone());
+        newest_first.reverse();
+        doc.revisions = newest_first;
+        // the current view: the newest entry of each number
+        let mut decided: HashSet<u32> = HashSet::new();
+        let mut view: BTreeMap<u32, (usize, Entry)> = BTreeMap::new();
+        for (i, rev) in doc.revisions.iter().enumerate().rev() {
+            for (n, e) in &rev.entries {
+                if decided.insert(*n) && !matches!(e, Entry::Free { .. }) {
+                    view.insert(*n, (i, *e));
+                }
+            }
+        }
+        doc.trailer = {
+            let mut t = Dict::new();
+            for rev in &doc.revisions {
+                for (k, v) in &rev.trailer {
+                    t.insert(k.clone(), v.clone());
+                }
+            }
+            t
+        };
+        doc.locate_all(view, cancel, warnings, true)?;
+        doc.trailing = Span::new(doc.revisions.last().map_or(0, |r| r.end).min(data.len()), data.len());
+        Ok(doc)
+    }
+
+    // each entry's object read where it should be, to know its bytes; an entry that leads to something
+    // else is a damaged cross-reference (the caller then scans the file)
+    fn locate_all(&mut self, view: BTreeMap<u32, (usize, Entry)>, cancel: &Cancel, warnings: &mut Vec<Warning>, strict: bool) -> Result<()> {
+        let data = self.data.clone();
+        let base = self.header.at;
+        let mut count = 0usize;
+        for (num, (rev, entry)) in view {
+            count += 1;
+            if count > self.limits.objects {
+                return Err(Error::Limit("objects"));
+            }
+            if count % 1024 == 0 {
+                cancel.check()?;
+            }
+            match entry {
+                Entry::InUse { offset, gen } => {
+                    let mut got = None;
+                    for off in [offset, offset.saturating_add(base)] {
+                        if off >= data.len() {
+                            continue;
+                        }
+                        let mut p = Parser::new(&data, off, self.limits.nesting);
+                        match p.indirect(&mut |_| None) {
+                            Ok(ind) if ind.id.num == num => {
+                                got = Some((ind, p.warnings));
+                                break;
+                            }
+                            Err(e @ Error::Limit(_)) => return Err(e),
+                            _ => {}
+                        }
+                    }
+                    let Some((ind, w)) = got else {
+                        if strict {
+                            return Err(Error::Syntax { at: offset, what: "a cross-reference entry leads to no such object" });
+                        }
+                        continue;
+                    };
+                    for (at, what) in w {
+                        if warnings.len() < 200 {
+                            warnings.push(Warning { at, what: format!("object {num}: {what}") });
+                        }
+                    }
+                    let id = ObjId::new(num, gen);
+                    self.index.insert(num, Located { id, location: Location::File { span: ind.span }, revision: rev });
+                    self.parsed.insert(num, Arc::new(ind.object));
+                }
+                Entry::InStream { stream, index } => {
+                    self.index.insert(num, Located { id: ObjId::new(num, 0), location: Location::InStream { stream, index }, revision: rev });
+                }
+                Entry::Free { .. } => {}
+            }
+        }
+        Ok(())
+    }
+
+    // a file with no cross-reference that can be read: every `n g obj` found by scanning, the last of each number standing
+    fn by_scan(data: &Arc<[u8]>, header: &Header, limits: &Limits, cancel: &Cancel, warnings: &mut Vec<Warning>) -> Result<Document> {
+        let mut doc = Document::empty(data.clone(), header.clone(), limits.clone());
+        let mut entries: BTreeMap<u32, Entry> = BTreeMap::new();
+        let mut trailers: Vec<Dict> = vec![];
+        let mut pos = header.at;
+        let mut count = 0usize;
+        while let Some(p) = find(data, pos, b"obj") {
+            count += 1;
+            if count % 1024 == 0 {
+                cancel.check()?;
+            }
+            pos = p + 3;
+            // `endobj` and words that merely contain `obj`
+            if p >= 3 && &data[p - 3..p] == b"end" || data.get(p + 3).is_some_and(|b| !crate::lexer::is_space(*b) && !crate::lexer::is_delim(*b)) {
+                continue;
+            }
+            // the two numbers before it
+            let mut s = p;
+            let back_num = |s: &mut usize| -> bool {
+                while *s > 0 && crate::lexer::is_space(data[*s - 1]) { *s -= 1; }
+                let e = *s;
+                while *s > 0 && data[*s - 1].is_ascii_digit() { *s -= 1; }
+                *s < e
+            };
+            if !back_num(&mut s) || !back_num(&mut s) {
+                continue;
+            }
+            let mut p2 = Parser::new(data, s, limits.nesting);
+            let Ok(ind) = p2.indirect(&mut |_| None) else { continue };
+            // go on after the object, not into its stream
+            pos = ind.span.end.max(pos);
+            if entries.len() >= limits.objects {
+                return Err(Error::Limit("objects"));
+            }
+            entries.insert(ind.id.num, Entry::InUse { offset: s, gen: ind.id.gen });
+            if let Object::Stream(st) = &ind.object {
+                if st.dict.get(&Name::new("Type")).and_then(Object::as_name).is_some_and(|n| n == "XRef") {
+                    trailers.push(st.dict.clone());
+                }
+            }
+        }
+        // `trailer` dictionaries
+        let mut at = header.at;
+        while let Some(t) = find(data, at, b"trailer") {
+            at = t + 7;
+            if let Ok(Object::Dict(d)) = Parser::new(data, at, limits.nesting).object() {
+                trailers.push(d);
+            }
+        }
+        let mut trailer = Dict::new();
+        for t in &trailers {
+            for (k, v) in t {
+                trailer.insert(k.clone(), v.clone());
+            }
+        }
+        let view = entries.iter().map(|(n, e)| (*n, (0usize, *e))).collect();
+        doc.revisions = vec![Revision {
+            kind: RevisionKind::Repaired, startxref: 0, startxref_span: Span::default(), xref_span: Span::default(),
+            trailer: trailer.clone(), trailer_span: Span::default(), prev: None, entries: entries.clone(), end: data.len(),
+        }];
+        doc.locate_all(view, cancel, warnings, false)?;
+        // objects in object streams: each stream found in the scan says which it holds
+        let streams: Vec<u32> = doc.index.iter().filter(|(n, _)| doc.parsed.get(n).and_then(|o| o.as_dict()).and_then(|d| d.get(&Name::new("Type"))).and_then(Object::as_name).is_some_and(|t| t == "ObjStm")).map(|(n, _)| *n).collect();
+        for sn in streams {
+            cancel.check()?;
+            let Ok(os) = doc.open_objstm(sn) else { continue };
+            for (i, (n, _)) in os.items.iter().enumerate() {
+                // an object of the file itself of the same number stands (it may be newer)
+                if !doc.index.contains_key(n) {
+                    entries.insert(*n, Entry::InStream { stream: sn, index: i as u32 });
+                    doc.index.insert(*n, Located { id: ObjId::new(*n, 0), location: Location::InStream { stream: sn, index: i as u32 }, revision: 0 });
+                }
+            }
+        }
+        doc.revisions[0].entries = entries;
+        if let std::collections::btree_map::Entry::Vacant(slot) = trailer.entry(Name::new("Root")) {
+            // the catalog is the object that says so
+            let root = doc.index.keys().copied().find(|n| doc.get(ObjId::new(*n, 0)).ok().and_then(|o| o.as_dict().and_then(|d| d.get(&Name::new("Type")).and_then(Object::as_name).map(|t| t == "Catalog"))).unwrap_or(false));
+            if let Some(n) = root {
+                slot.insert(Object::Ref(ObjId::new(n, 0)));
+            }
+        }
+        doc.trailer = trailer;
+        doc.trailing = Span::new(data.len(), data.len());
+        Ok(doc)
+    }
+
+    fn open_objstm(&self, num: u32) -> Result<Arc<ObjStm>> {
+        if let Some(o) = self.objstms.lock().unwrap_or_else(|e| e.into_inner()).get(&num) {
+            return Ok(o.clone());
+        }
+        let obj = self.parsed.get(&num).ok_or(Error::Missing(ObjId::new(num, 0)))?.clone();
+        let Object::Stream(s) = &*obj else { return Err(Error::Syntax { at: 0, what: "an object stream is no stream" }) };
+        let n = self.resolve_i64(s.dict.get(&Name::new("N"))).unwrap_or(0).clamp(0, self.limits.objects as i64) as usize;
+        let first = self.resolve_i64(s.dict.get(&Name::new("First"))).unwrap_or(0).max(0) as usize;
+        let bytes = self.stream_data(&obj, &Cancel::new())?;
+        let mut lx = Lexer::new(&bytes, 0);
+        let mut items = Vec::with_capacity(n.min(1 << 16));
+        for _ in 0..n {
+            let (Some(Token { kind: TokenKind::Int(num), .. }), Some(Token { kind: TokenKind::Int(off), .. })) = (lx.next_token(), lx.next_token()) else { break };
+            items.push((num.clamp(0, u32::MAX as i64) as u32, off.max(0) as usize));
+        }
+        let os = Arc::new(ObjStm { data: bytes, items, first });
+        self.objstms.lock().unwrap_or_else(|e| e.into_inner()).insert(num, os.clone());
+        Ok(os)
+    }
+
+    fn resolve_i64(&self, o: Option<&Object>) -> Option<i64> {
+        match o? {
+            Object::Ref(r) => self.get(*r).ok().and_then(|o| o.as_i64()),
+            o => o.as_i64(),
+        }
+    }
+
+    /// The catalog's reference, from the trailer
+    pub fn root(&self) -> Option<ObjId> {
+        self.trailer.get(&Name::new("Root"))?.as_ref()
+    }
+
+    /// An object by name. A reference to an object the file does not have
+    /// is an error here (`resolve` reads it as null, as the specification says)
+    pub fn get(&self, id: ObjId) -> Result<Arc<Object>> {
+        let loc = self.index.get(&id.num).ok_or(Error::Missing(id))?;
+        match &loc.location {
+            Location::File { .. } => self.parsed.get(&id.num).cloned().ok_or(Error::Missing(id)),
+            Location::InStream { stream, index } => {
+                if let Some(o) = self.compressed.lock().unwrap_or_else(|e| e.into_inner()).get(&id.num) {
+                    return Ok(o.clone());
+                }
+                let os = self.open_objstm(*stream)?;
+                // the entry's index, or the number where the index is wrong
+                let at = os.items.get(*index as usize).filter(|(n, _)| *n == id.num).or_else(|| os.items.iter().find(|(n, _)| *n == id.num)).ok_or(Error::Missing(id))?;
+                let mut p = Parser::new(&os.data, os.first.saturating_add(at.1), self.limits.nesting);
+                let o = Arc::new(p.object()?);
+                self.compressed.lock().unwrap_or_else(|e| e.into_inner()).insert(id.num, o.clone());
+                Ok(o)
+            }
+        }
+    }
+
+    /// An object, or what a reference leads to (a chain of them, bounded), or null
+    pub fn resolve(&self, o: &Object) -> Arc<Object> {
+        let mut cur = Arc::new(o.clone());
+        for _ in 0..32 {
+            let Object::Ref(r) = &*cur else { return cur };
+            cur = match self.get(*r) {
+                Ok(n) => n,
+                Err(_) => return Arc::new(Object::Null),
+            };
+        }
+        Arc::new(Object::Null)
+    }
+
+    /// The value of a key of a dictionary, with a reference followed
+    pub fn dict_get(&self, d: &Dict, key: &str) -> Option<Arc<Object>> {
+        d.get(&Name::new(key)).map(|o| self.resolve(o)).filter(|o| !matches!(**o, Object::Null))
+    }
+
+    /// The bytes a stream object carries, as written (filters not undone)
+    pub fn stream_raw(&self, o: &Object) -> Option<&[u8]> {
+        let Object::Stream(s) = o else { return None };
+        match &s.data {
+            StreamData::InFile(span) => span.of(&self.data),
+            StreamData::Owned(_) => None,
+        }
+    }
+
+    /// The data of a stream, its filters undone (up to a picture filter: see `filters::decode`)
+    pub fn stream_data(&self, o: &Object, cancel: &Cancel) -> Result<Vec<u8>> {
+        Ok(self.stream_decoded(o, cancel)?.data)
+    }
+
+    pub fn stream_decoded(&self, o: &Object, cancel: &Cancel) -> Result<filters::Decoded> {
+        let Object::Stream(s) = o else { return Err(Error::Syntax { at: 0, what: "not a stream" }) };
+        let raw: &[u8] = match &s.data {
+            StreamData::InFile(span) => span.of(&self.data).ok_or(Error::Syntax { at: span.start, what: "a stream past the end of the file" })?,
+            StreamData::Owned(v) => v,
+        };
+        // the entries of /Filter and /DecodeParms may be references
+        let mut dict = Dict::new();
+        for k in ["Filter", "F", "DecodeParms", "DP"] {
+            if let Some(v) = s.dict.get(&Name::new(k)) {
+                let v = self.resolve(v);
+                let v = match &*v {
+                    Object::Array(a) => Object::Array(a.iter().map(|x| (*self.resolve(x)).clone()).collect()),
+                    other => other.clone(),
+                };
+                dict.insert(Name::new(k), v);
+            }
+        }
+        filters::decode(raw, &filters::chain(&dict), &self.limits, cancel)
     }
 
     /// The file's bytes, as they were read: every `Span` here is an offset into them

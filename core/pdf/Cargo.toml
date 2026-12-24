@@ -7,6 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# zlib/deflate and LZW, both already in the tree (git, photos-store; image)
+flate2 = "1"
+weezl = "0.1"
 # reads TrueType and OpenType outlines; safe Rust, already in the tree (ab_glyph)
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "glyph-names"] }
 

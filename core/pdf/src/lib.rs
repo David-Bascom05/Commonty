@@ -23,6 +23,7 @@
 pub mod cancel;
 pub mod document;
 pub mod error;
+pub mod filters;
 pub mod fonts;
 pub mod lexer;
 pub mod limits;

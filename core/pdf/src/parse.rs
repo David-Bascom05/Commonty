@@ -41,10 +41,10 @@ impl<'a> Parser<'a> {
             return Err(Error::Limit("nesting"));
         }
         let Some(t) = self.lex.next_token() else { return Err(self.syntax("an object is missing")) };
-        self.from_token(t, depth)
+        self.object_of(t, depth)
     }
 
-    fn from_token(&mut self, t: Token, depth: usize) -> Result<Object> {
+    fn object_of(&mut self, t: Token, depth: usize) -> Result<Object> {
         if depth > self.max_nesting {
             return Err(Error::Limit("nesting"));
         }
@@ -96,7 +96,7 @@ impl<'a> Parser<'a> {
                             self.warnings.push((save, "an array is not closed"));
                             break;
                         }
-                        _ => items.push(self.from_token(t, depth + 1)?),
+                        _ => items.push(self.object_of(t, depth + 1)?),
                     }
                 }
                 Object::Array(items)
@@ -120,14 +120,13 @@ impl<'a> Parser<'a> {
                                     break;
                                 }
                                 Some(v) => {
-                                    if let Some(next) = (matches!(v.kind, TokenKind::Keyword(ref k) if !matches!(k.as_slice(), b"true" | b"false" | b"null"))).then_some(()) {
-                                        let _ = next;
+                                    if matches!(v.kind, TokenKind::Keyword(ref k) if !matches!(k.as_slice(), b"true" | b"false" | b"null")) {
                                         self.lex.pos = save_v;
                                         d.insert(Name(key), Object::Null);
                                         self.warnings.push((save_v, "a dictionary value is missing"));
                                         continue;
                                     }
-                                    let value = self.from_token(v, depth + 1)?;
+                                    let value = self.object_of(v, depth + 1)?;
                                     d.insert(Name(key), value);
                                 }
                                 None => break,

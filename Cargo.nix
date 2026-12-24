@@ -9920,10 +9920,18 @@ rec {
         libName = "commonty_pdf";
         dependencies = [
           {
+            name = "flate2";
+            packageId = "flate2";
+          }
+          {
             name = "ttf-parser";
             packageId = "ttf-parser";
             usesDefaultFeatures = false;
             features = [ "std" "glyph-names" ];
+          }
+          {
+            name = "weezl";
+            packageId = "weezl";
           }
         ];
         devDependencies = [

@@ -2,6 +2,7 @@
 crate: pub mod cancel
 crate: pub mod document
 crate: pub mod error
+crate: pub mod filters
 crate: pub mod fonts
 crate: pub mod lexer
 crate: pub mod limits
@@ -40,14 +41,21 @@ crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Warning :: pu
 crate::document: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Warning :: pub what: String
 crate::document: impl Document
 crate::document: impl Document :: pub fn data(&self) -> &[u8]
+crate::document: impl Document :: pub fn dict_get(&self, d: &Dict, key: &str) -> Option<Arc<Object>>
+crate::document: impl Document :: pub fn get(&self, id: ObjId) -> Result<Arc<Object>>
 crate::document: impl Document :: pub fn header(&self) -> &Header
 crate::document: impl Document :: pub fn limits(&self) -> &Limits
 crate::document: impl Document :: pub fn locate(&self, num: u32) -> Option<&Located>
 crate::document: impl Document :: pub fn located(&self) -> impl Iterator<Item = &Located>
 crate::document: impl Document :: pub fn open(data: Vec<u8>, limits: Limits, cancel: &Cancel) -> Result<Document>
 crate::document: impl Document :: pub fn raw(&self, num: u32) -> Option<&[u8]>
+crate::document: impl Document :: pub fn resolve(&self, o: &Object) -> Arc<Object>
 crate::document: impl Document :: pub fn revisions(&self) -> &[Revision]
+crate::document: impl Document :: pub fn root(&self) -> Option<ObjId>
 crate::document: impl Document :: pub fn size(&self) -> u32
+crate::document: impl Document :: pub fn stream_data(&self, o: &Object, cancel: &Cancel) -> Result<Vec<u8>>
+crate::document: impl Document :: pub fn stream_decoded(&self, o: &Object, cancel: &Cancel) -> Result<filters::Decoded>
+crate::document: impl Document :: pub fn stream_raw(&self, o: &Object) -> Option<&[u8]>
 crate::document: impl Document :: pub fn trailer(&self) -> &Dict
 crate::document: impl Document :: pub fn trailing(&self) -> Span
 crate::document: impl Document :: pub fn warnings(&self) -> &[Warning]
@@ -64,6 +72,12 @@ crate::error: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Error :: Unsupport
 crate::error: impl fmt::Display for Error
 crate::error: impl std::error::Error for Error
 crate::error: pub type Result<T> = std::result::Result<T, Error>
+crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded
+crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded :: pub damaged: bool
+crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded :: pub data: Vec<u8>
+crate::filters: #[derive(Clone, Debug, PartialEq)] pub struct Decoded :: pub image: Option<(Name, Dict)>
+crate::filters: pub fn chain(dict: &Dict) -> Vec<(Name, Dict)>
+crate::filters: pub fn decode(raw: &[u8], chain: &[(Name, Dict)], limits: &Limits, cancel: &Cancel) -> Result<Decoded>
 crate::fonts: pub const TINOS_BOLD: &[u8]
 crate::fonts: pub const TINOS_BOLD_ITALIC: &[u8]
 crate::fonts: pub const TINOS_ITALIC: &[u8]
@@ -187,3 +201,5 @@ crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub startxref_span: 
 crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub trailer: Dict
 crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub trailer_span: Span
 crate::xref: #[derive(Clone, Debug)] pub struct Revision :: pub xref_span: Span
+crate::xref: pub fn find_startxref(data: &[u8]) -> Option<(usize, Span)>
+crate::xref: pub fn read_section(data: &[u8], at: usize, limits: &Limits, cancel: &Cancel) -> Result<Revision>
