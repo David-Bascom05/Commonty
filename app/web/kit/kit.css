@@ -44,6 +44,7 @@
   --shadow-card: 0 1px 2px rgba(22, 48, 79, .05), 0 12px 32px rgba(22, 48, 79, .07);
   --shadow-pop: 0 2px 4px rgba(22, 48, 79, .08), 0 12px 32px rgba(22, 48, 79, .16);
   --header: 60px;
+  --t-xs: 12px; --t-sm: 14px; --t: 15px; --t-md: 17px; --t-lg: 20px; --t-xl: 26px;
 }
 
 *, *::before, *::after { box-sizing: border-box; }

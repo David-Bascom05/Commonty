@@ -14,6 +14,7 @@ import "../../kit/repohead.js";
 import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
+import "../../kit/select.js";
 import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
 
 // ---- addresses
@@ -572,13 +573,11 @@ function cloneBox(p, host, repo) {
 // how closely the person follows a repository (git.md, Notifications)
 function watchBox(p, host) {
   if (host.web) return null;
-  const pick = el("select", { className: "watch", ariaLabel: "Watch", title: "What you hear of" },
-    el("option", { value: "all", text: "All activity" }),
-    el("option", { value: "participating", text: "Participating and mentions" }),
-    el("option", { value: "ignore", text: "Ignore" }));
+  const pick = el("c-select", { label: "Watch", bare: true, size: "small", title: "What you hear of", options: [
+    { value: "all", label: "All activity" }, { value: "participating", label: "Participating and mentions" }, { value: "ignore", label: "Ignore" }] });
   host.data.watch(p.owner, p.repo).then((w) => { pick.value = w.level; }).catch(() => {});
   pick.addEventListener("change", () => host.data.watch(p.owner, p.repo, pick.value).then(() => host.toast("Watching changed"), (e) => host.fail(e)));
-  return el("label", { className: "watch-box" }, icon("bell", 16), pick);
+  return el("span", { className: "watch-box" }, icon("bell", 16), pick);
 }
 
 // the bell: what the person has not read yet
@@ -939,10 +938,10 @@ function branches(p, host, root) {
     };
     if (mine) {
       const name = el("input", { ariaLabel: "Branch name", placeholder: "Branch name", autocomplete: "off", spellcheck: false });
-      const from = el("select", { ariaLabel: "From" });
+      const from = el("c-select", { label: "From" });
       const said = el("span", { className: "said", role: "alert" });
       form.append(el("label", {}, el("span", { className: "label", text: "Name" }), name),
-        el("label", {}, el("span", { className: "label", text: "From" }), from),
+        from,
         el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Create branch" }),
           el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => { form.hidden = true; } })), said);
       form.onsubmit = async (e) => {
@@ -958,7 +957,7 @@ function branches(p, host, root) {
           draw();
         } catch (err) { said.textContent = String(err); }
       };
-      form.fillFrom = () => from.replaceChildren(...all.map((b) => el("option", { value: b.name, text: b.name, selected: b.name === repo.defaultBranch })));
+      form.fillFrom = () => from.update({ options: all.map((b) => ({ value: b.name })), value: repo.defaultBranch });
     }
     host.data.branches(p.owner, p.repo).then((b) => {
       all = [...b].sort((a, z) => (a.name === repo.defaultBranch ? -1 : z.name === repo.defaultBranch ? 1 : (z.commit?.committer?.time ?? 0) - (a.commit?.committer?.time ?? 0)));
@@ -1131,19 +1130,19 @@ function releases(p, host, root) {
         el("span", { className: "grow" }), el("span", { className: "size", text: size(a.size) })))) : null))
       : [el("div", { className: "card" }, nothing("No releases yet"))]));
     if (mine) {
-      const tag = el("select", { ariaLabel: "Tag" });
+      const tag = el("c-select", { label: "Tag" });
       const title = el("input", { ariaLabel: "Release name", placeholder: "Name", autocomplete: "off" });
       const notes = el("textarea", { ariaLabel: "Notes", placeholder: "What changed (Markdown)", rows: 6 });
       const pre = el("input", { type: "checkbox" });
       const said = el("span", { className: "said", role: "alert" });
-      form.append(el("label", {}, el("span", { className: "label", text: "Tag" }), tag),
+      form.append(tag,
         el("label", {}, el("span", { className: "label", text: "Name" }), title),
         el("label", {}, el("span", { className: "label", text: "Notes" }), notes),
         el("label", { className: "check" }, pre, el("span", { text: "Pre-release" })),
         el("div", { className: "buttons" }, el("button", { type: "submit", className: "gbtn primary", text: "Publish release" }),
           el("button", { type: "button", className: "gbtn", text: "Cancel", onclick: () => { form.hidden = true; } })), said);
       host.data.tags(p.owner, p.repo).then((t) => {
-        tag.replaceChildren(...(t.length ? t.map((x) => el("option", { value: x.name, text: x.name })) : [el("option", { value: "", text: "Push a tag first" })]));
+        tag.options = t.length ? t.map((x) => ({ value: x.name })) : [{ value: "", label: "Push a tag first" }];
       }).catch(() => {});
       form.onsubmit = async (e) => {
         e.preventDefault();
@@ -1429,8 +1428,8 @@ function newIssue(p, host, root) {
 function newPull(p, host, root) {
   if (p.owner !== host.me()) { problem("Not found", root); return; }
   repoPage(p, host, root, "pulls", (main, repo) => {
-    const base = el("select", { id: "pull-base", ariaLabel: "Into" });
-    const head = el("select", { id: "pull-head", ariaLabel: "From" });
+    const base = el("c-select", { id: "pull-base", label: "Into" });
+    const head = el("c-select", { id: "pull-head", label: "From" });
     const title = el("input", { id: "pull-title", ariaLabel: "Title", placeholder: "Title", autocomplete: "off", maxLength: 256 });
     const body = el("textarea", { id: "pull-body", ariaLabel: "Description", placeholder: "Description (Markdown)", rows: 10 });
     const draft = el("input", { type: "checkbox" });
@@ -1438,9 +1437,8 @@ function newPull(p, host, root) {
     const go = el("button", { type: "submit", className: "gbtn primary big", text: "Open pull request" });
     // a fork's pull request goes into its original by default (git.md, Forks)
     const [fo, fr] = (repo.forkOf ?? "").split("/");
-    const target = repo.forkOf ? el("select", { id: "pull-target", ariaLabel: "Repository" },
-      el("option", { value: "original", text: repo.forkOf, selected: true }),
-      el("option", { value: "here", text: `${p.owner}/${repo.name}` })) : null;
+    const target = repo.forkOf ? el("c-select", { id: "pull-target", label: "Repository", value: "original",
+      options: [{ value: "original", label: repo.forkOf }, { value: "here", label: `${p.owner}/${repo.name}` }] }) : null;
     const intoOriginal = () => target?.value === "original";
     let named = false;
     title.addEventListener("input", () => { named = true; });
@@ -1462,9 +1460,7 @@ function newPull(p, host, root) {
       } catch (err) { said.textContent = String(err); go.disabled = false; }
     } }, el("h1", { text: "New pull request" }),
       el("div", { className: "compare" }, icon("pull", 16),
-        target ? el("label", {}, el("span", { className: "label", text: "Repository" }), target) : null,
-        el("label", {}, el("span", { className: "label", text: "Into" }), base),
-        el("span", { className: "arrow", text: "←" }), el("label", {}, el("span", { className: "label", text: "From" }), head)),
+        target, base, el("span", { className: "arrow", text: "←" }), head),
       title, body,
       el("label", { className: "check" }, draft, el("span", { text: "Draft" })),
       said,
@@ -1473,13 +1469,13 @@ function newPull(p, host, root) {
     const bases = () => (intoOriginal() ? host.data.branches(fo, fr, true) : host.data.branches(p.owner, p.repo, true)).then((bs) => {
       const names = bs.map((b) => b.name);
       const into = names.includes(repo.defaultBranch) ? repo.defaultBranch : names[0];
-      base.replaceChildren(...names.map((n) => el("option", { value: n, text: n, selected: n === into })));
+      base.update({ options: names.map((n) => ({ value: n })), value: into });
     }).catch((e) => { said.textContent = String(e); });
     target?.addEventListener("change", bases);
     Promise.all([host.data.branches(p.owner, p.repo, true), bases()]).then(([bs]) => {
       const names = bs.map((b) => b.name);
       const from = p.head && names.includes(p.head) ? p.head : names.find((n) => n !== repo.defaultBranch) ?? repo.defaultBranch;
-      head.replaceChildren(...names.map((n) => el("option", { value: n, text: n, selected: n === from })));
+      head.update({ options: names.map((n) => ({ value: n })), value: from });
       fill();
     }).catch((e) => { said.textContent = String(e); });
   });
@@ -1602,8 +1598,8 @@ function thread(p, host, root) {
             return el("div", { className: "check-row" }, el("c-badge", { text: cw, tone: ct }), el("b", { text: k.name }), el("span", { className: "mono wf", text: k.workflow }));
           }) : [el("span", { className: "note", text: "No checks on this revision" })])));
         if (t.merge && !host.readOnly) {
-          const method = el("select", { ariaLabel: "How to merge" },
-            el("option", { value: "merge", text: "Merge commit" }), el("option", { value: "squash", text: "Squash and merge" }), el("option", { value: "rebase", text: "Rebase and merge" }));
+          const method = el("c-select", { label: "How to merge", bare: true, size: "small", options: [
+            { value: "merge", label: "Merge commit" }, { value: "squash", label: "Squash and merge" }, { value: "rebase", label: "Rebase and merge" }] });
           const said = el("span", { className: "said", role: "alert" });
           const go = el("button", { type: "button", className: "gbtn primary", text: "Merge", disabled: !t.merge.ready || Boolean(t.below) || t.draft, onclick: async () => {
             go.disabled = true;

@@ -434,6 +434,8 @@ in
           pkgs.python3
           pkgs.curl
         ];
+        # a dropdown is measured in a system font, and Chromium ends without one
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts.minimal ]; };
       }
       ''
         bash ${./git/site-test.sh} ${./git} ${pkgs.callPackage ../app/git-site.nix { }} ${pkgs.chromium}/bin/chromium > log
