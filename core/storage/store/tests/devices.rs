@@ -1568,3 +1568,64 @@ fn a_catalog_known_by_its_mark_is_not_read_again_for_a_box_without_one() {
     }
     assert_eq!(counted[1].index_gets.load(Ordering::SeqCst), before);
 }
+
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        if e.path().is_dir() {
+            copy_folder(&e.path(), &to.join(e.file_name()));
+        } else {
+            std::fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+// A box that keeps the device's folder as it is when the first piece goes
+struct Stops(Arc<MemStore>, std::path::PathBuf);
+
+impl PieceStore for Stops {
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+    fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> std::io::Result<()> {
+        let stopped = self.1.join("stopped");
+        if n.starts_with("pieces/") && !stopped.exists() {
+            copy_folder(&self.1.join("laptop"), &stopped);
+        }
+        self.0.delete(n)
+    }
+    fn list(&self, p: &str) -> std::io::Result<Vec<String>> { self.0.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> std::io::Result<Vec<String>> { self.0.list_page(p, a, l) }
+    fn free(&self) -> std::io::Result<u64> { self.0.free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> { self.0.disks() }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+// A crash in the middle of a cleanup, and what it deleted saved again: the
+// bundle that went is not counted on
+#[test]
+fn a_cleanup_cut_short_leaves_nothing_to_count_on_what_it_deleted() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let (mut a, _) = init_client(&dir.path().join("laptop"), "laptop");
+    for (i, b) in bs.iter().enumerate() {
+        let r = rec(i);
+        a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Stops(b.clone(), dir.path().into())));
+    }
+    a.put("f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    a.purge("f", "f").unwrap();
+    a.sync().unwrap();
+    assert_eq!(a.gc().unwrap().deleted, 1);
+    let keys = root(&a);
+    drop(a);
+    let mut a = Client::open(&dir.path().join("stopped")).unwrap();
+    attach(&mut a, &bs);
+    a.put("f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    assert_eq!(reader(&dir, &keys, &bs, "new").get("f").unwrap(), data(200_000, 1));
+}
