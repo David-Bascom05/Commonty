@@ -4,8 +4,10 @@ crate: pub fn register()
 crate: pub mod mail
 crate: pub mod prelude
 crate::fetchers: pub fn name(d: &Device, boxes: &[BoxSeen])
+crate::lists: impl Cache
 crate::lists: impl Mergeable for List
 crate::lists: impl Mergeable for Training
+crate::lists: impl OfSitting for Cache
 crate::mail: impl KeySigner for Signer
 crate::mail: impl MailExt for Device
 crate::mail: pub const FILTER: &str

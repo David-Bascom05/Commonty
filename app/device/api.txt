@@ -590,6 +590,7 @@ crate::saves: impl Saves :: pub fn update<T: Mergeable>(&self, name: &str, chang
 crate::saves: impl Saves :: pub fn update_joined(&self, name: &str, join: Join, change: &mut Change) -> Result<Option<Vec<u8>>, String>
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
 crate::saves: impl Saves :: pub fn waits(&self) -> bool
+crate::saves: impl Saves :: pub fn waits_since(&self, name: &str) -> Option<u64>
 crate::saves: impl std::fmt::Display for NotSaved
 crate::saves: impl std::fmt::Display for Stamp
 crate::saves: impl std::str::FromStr for Stamp

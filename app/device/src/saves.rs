@@ -466,6 +466,10 @@ impl Folder {
     }
 
     // each file the boxes do not have, oldest first
+    fn waits_since(&self, name: &str) -> Option<u64> {
+        self.held(&mut guard(&self.state)).get(&file_of(name)).map(|k| k.at)
+    }
+
     fn heads(&self) -> Vec<(String, Kept)> {
         let mut out: Vec<(String, Kept)> = self.held(&mut guard(&self.state)).iter().map(|(f, k)| (f.clone(), k.head())).collect();
         out.sort_by_key(|(_, k)| k.at);
@@ -1244,6 +1248,13 @@ impl Saves {
     /// then its own list and files are all there is. Asks no disk
     pub fn waits(&self) -> bool {
         self.folder().waits(Some(self.app))
+    }
+
+    /// When the change to `name` still held here was saved, in ms, each later
+    /// than the one before; None when nothing is held. Reads nothing: what a
+    /// copy kept in memory is checked against
+    pub fn waits_since(&self, name: &str) -> Option<u64> {
+        self.folder().waits_since(name)
     }
 
     /// What of this app's the boxes do not have yet, oldest first

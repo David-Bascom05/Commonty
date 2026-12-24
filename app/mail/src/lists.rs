@@ -5,8 +5,9 @@
 //! way or not. Mail taken in is written with the client that took it.
 use crate::mail::{message_file, spam_text, FILTER, INDEX};
 use commonty_app_core::message;
+use commonty_app_device::sitting::OfSitting;
 use commonty_app_core::spam;
-use commonty_mail::index::{Entry, Index};
+use commonty_mail::index::{Entry, Filter, Index};
 use commonty_mail::summary::Checks;
 use commonty_app_device::device::Device;
 use commonty_storage::client::Client;
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use commonty_storage::merged::{self, Mergeable, Merged};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::Arc;
 
 /// how many of the list's older versions the repair looks through before it
 /// rebuilds what is left from the messages themselves
@@ -77,6 +79,22 @@ fn load_last(c: &Client, file: &Path) -> Last {
         .unwrap_or_default()
 }
 
+// the same without the list, which only a device that cannot read its own needs
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Noted {
+    at: String,
+    pending: Vec<Entry>,
+}
+
+fn load_noted(c: &Client, file: &Path) -> Noted {
+    std::fs::read(file)
+        .ok()
+        .and_then(|b| c.device_key().unseal(&b).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
 fn save_last(c: &Client, file: &Path, last: &Last) {
     let sealed = serde_json::to_vec(last)
         .map_err(|e| e.to_string())
@@ -86,18 +104,6 @@ fn save_last(c: &Client, file: &Path, last: &Last) {
     if let Err(e) = sealed.and_then(|b| std::fs::write(&part, b).and_then(|()| std::fs::rename(&part, file)).map_err(|e| e.to_string())) {
         eprintln!("mail: this device's copy of the list not kept: {e}");
     }
-}
-
-/// The list to show: every version merged, else (not readable here yet) the
-/// last one this device had. True when it is that older one
-pub(crate) fn shown(c: &Client, file: &Path) -> (Index, bool) {
-    show(c, file, read_index(c).map(|r| r.0))
-}
-
-/// The same with what this device saved and storage does not have yet
-pub(crate) fn here(d: &Device, file: &Path) -> Result<(Index, bool), String> {
-    let read = crate::drafts::saves(d).record::<List>(INDEX).map(|l| l.map(|l| l.0).unwrap_or_default());
-    d.with_client(|c| Ok(show(c, file, read)))
 }
 
 /// The list changed by the person: kept on this device when it returns
@@ -136,24 +142,181 @@ fn changed<T: Mergeable, R>(d: &Device, name: &str, f: impl FnOnce(Option<&T>) -
     }
 }
 
-fn show(c: &Client, file: &Path, read: Result<Index, String>) -> (Index, bool) {
-    let mut last = load_last(c, file);
-    let (mut index, behind) = match read {
-        Ok(index) => {
-            let at = c.heads_of(INDEX).iter().map(|v| format!("{}.{} ", v.id.device, v.id.seq)).collect::<String>();
-            if last.at != at {
-                (last.at, last.index) = (at, index.clone());
-                save_last(c, file, &last);
-            }
-            (index, false)
+/// The list as last read in this sitting, so that nothing is decrypted or
+/// parsed again while it has not changed
+#[derive(Default)]
+pub(crate) struct Cache {
+    at: String,
+    index: Arc<Index>,
+    /// the list a look for new mail last saw through (settled, caught up,
+    /// repaired): none of that is due while it stands
+    pub settled: Option<String>,
+    /// how many times the list was read (counted by the tests)
+    pub reads: u32,
+}
+
+impl OfSitting for Cache {
+    const APP: &'static str = "mail";
+}
+
+/// The versions of the list there are now
+pub(crate) fn heads(c: &Client) -> String {
+    c.heads_of(INDEX).iter().map(|v| format!("{}.{} ", v.id.device, v.id.seq)).collect()
+}
+
+/// Which list this is: what storage has, and the change that waits to go there
+pub(crate) fn stamp(d: &Device) -> Result<String, String> {
+    let waits = crate::drafts::saves(d).waits_since(INDEX);
+    d.with_client(|c| Ok(format!("{}{waits:?}", heads(c))))
+}
+
+impl Cache {
+    pub(crate) fn get(&self, at: &str) -> Option<Arc<Index>> {
+        (!at.is_empty() && self.at == at).then(|| self.index.clone())
+    }
+
+    /// `at`: the stamp from before the read, so that a change made meanwhile
+    /// is read at the next look
+    pub(crate) fn put(&mut self, at: String, read: &Read) {
+        self.reads += 1;
+        if read.whole {
+            (self.at, self.index) = (at, read.index.clone());
         }
-        Err(_) => (std::mem::take(&mut last.index), true),
+    }
+}
+
+pub(crate) struct Read {
+    pub index: Arc<Index>,
+    /// it is the older list this device had
+    pub behind: bool,
+    /// it is all of the list, and may be shown again while it stands
+    whole: bool,
+}
+
+/// The list in storage to show: every version merged, else (not readable here
+/// yet) the last one this device had. Deleted messages are still in it (`gone`)
+#[cfg(test)]
+pub(crate) fn shown(c: &Client, file: &Path) -> Read {
+    show(c, file, read_index(c).map(|(index, from)| (index, from.unread == 0)))
+}
+
+/// The same with what this device saved and storage does not have yet
+pub(crate) fn here(d: &Device, file: &Path) -> Result<Read, String> {
+    let read = crate::drafts::saves(d).record::<List>(INDEX).map(|l| l.map(|l| l.0).unwrap_or_default());
+    // several versions are joined by `record`, which does not say whether all
+    // could be read: only one is kept
+    d.with_client(|c| Ok(show(c, file, read.map(|index| (index, c.heads_of(INDEX).len() <= 1)))))
+}
+
+fn show(c: &Client, file: &Path, read: Result<(Index, bool), String>) -> Read {
+    let noted = load_noted(c, file);
+    let at = heads(c);
+    let (mut index, behind, whole, pending) = match read {
+        Ok((index, whole)) => {
+            if noted.at != at {
+                save_last(c, file, &Last { at, index: index.clone(), pending: noted.pending.clone() });
+            }
+            (index, false, whole, noted.pending)
+        }
+        Err(_) => {
+            let last = load_last(c, file);
+            (last.index, true, false, last.pending)
+        }
     };
-    for e in last.pending {
+    let whole = whole && pending.is_empty();
+    for e in pending {
         index.add(e);
     }
-    without_deleted(c, &mut index);
-    (index, behind)
+    Read { index: Arc::new(index), behind, whole }
+}
+
+/// Whether a message's file was deleted: asked of the messages on the way to
+/// the screen, never of every file
+pub(crate) fn gone(c: &Client, e: &Entry) -> bool {
+    let file = message_file(e);
+    c.heads_of(&file).is_empty() && c.versions_of(&file).iter().any(|v| v.deleted)
+}
+
+/// The most message texts one page of a search reads
+pub(crate) const BODIES: usize = 300;
+
+pub(crate) struct Page<'a> {
+    pub entries: Vec<&'a Entry>,
+    /// where the next page goes on from; none when every message was looked at
+    pub next: Option<String>,
+    /// message texts read, each one a decryption
+    pub bodies: usize,
+}
+
+// where an entry stands in the list, newest first: what a page goes on from,
+// so that mail coming in meanwhile neither repeats nor skips one
+fn place(e: &Entry) -> String {
+    format!("{}.{}", e.received, e.id)
+}
+
+fn placed(at: &str) -> Option<(u64, &str)> {
+    let (received, id) = at.split_once('.')?;
+    Some((received.parse().ok()?, id))
+}
+
+/// The entries `filter` shows. With a `limit`, at most that many, from
+/// `after` on, and a search gives up reading texts at `BODIES`: what a screen
+/// asks for costs the same however large the mailbox is. Without one, all
+pub(crate) fn page<'a>(c: &Client, index: &'a Index, filter: &Filter, text: Option<&str>, after: Option<&str>, limit: Option<usize>) -> Page<'a> {
+    let text = text.map(str::to_lowercase).filter(|t| !t.is_empty());
+    let limit = limit.map(|l| l.max(1));
+    let mut out = Page { entries: Vec::new(), next: None, bodies: 0 };
+    let mut last: Option<&Entry> = None;
+    let after = after.and_then(placed);
+    let rest = index.list(filter).into_iter().filter(|e| after.is_none_or(|a| (e.received, e.id.as_str()) < a));
+    for e in rest {
+        if limit.is_some_and(|l| out.entries.len() >= l) {
+            out.next = last.map(place);
+            break;
+        }
+        if gone(c, e) {
+            continue;
+        }
+        let found = match &text {
+            None => true,
+            Some(t) => {
+                message::decode_header(&e.subject).to_lowercase().contains(t)
+                    || e.from.to_lowercase().contains(t)
+                    || e.from_address.to_lowercase().contains(t)
+                    || {
+                        if limit.is_some() && out.bodies >= BODIES {
+                            out.next = last.map(place);
+                            break;
+                        }
+                        out.bodies += 1;
+                        c.get(&message_file(e)).map(|raw| message::text_of(&raw).to_lowercase().contains(t)).unwrap_or(false)
+                    }
+            }
+        };
+        if found {
+            out.entries.push(e);
+        }
+        last = Some(e);
+    }
+    out
+}
+
+/// Every label in use, on whatever page its message is
+pub(crate) fn labels(c: &Client, index: &Index) -> Vec<String> {
+    let mut all: BTreeSet<&str> = BTreeSet::new();
+    for e in &index.entries {
+        for l in &e.labels {
+            if l != "filtered" && !all.contains(l.as_str()) && !gone(c, e) {
+                all.insert(l);
+            }
+        }
+    }
+    all.into_iter().map(String::from).collect()
+}
+
+/// Unread messages that are not spam
+pub(crate) fn unread(c: &Client, index: &Index) -> usize {
+    index.entries.iter().filter(|e| !e.read && e.spam != Some(true) && !gone(c, e)).count()
 }
 
 /// Kept on this device until the list can be written: `keep` adds them then
@@ -167,13 +330,18 @@ pub(crate) fn hold(c: &Client, file: &Path, entries: impl IntoIterator<Item = En
     save_last(c, file, &last);
 }
 
+/// Whether entries wait on this device for the list to be writable
+pub(crate) fn pending(c: &Client, file: &Path) -> bool {
+    !load_noted(c, file).pending.is_empty()
+}
+
 /// The list to write on, with what was taken in while it could not be read
 pub(crate) fn caught_up(c: &mut Client, file: &Path) -> Result<(Index, Merged<List>), String> {
     let (mut index, from) = read_index(c)?;
-    let mut last = load_last(c, file);
-    if last.pending.is_empty() {
+    if load_noted(c, file).pending.is_empty() {
         return Ok((index, from));
     }
+    let mut last = load_last(c, file);
     let mut added = false;
     for e in last.pending.drain(..) {
         added |= index.add(e);
@@ -203,13 +371,6 @@ pub(crate) fn write_index(c: &mut Client, from: &Merged<List>, index: &Index) ->
 pub(crate) fn filter_of(c: &Client) -> Result<spam::Filter, String> {
     let r: Merged<Training> = merged::read(c, FILTER).map_err(|e| kept(FILTER, e))?;
     Ok(r.value.map(|f| f.0).unwrap_or_default())
-}
-
-fn without_deleted(c: &Client, index: &mut Index) {
-    let gone = c.deleted_under("mail/");
-    if !gone.is_empty() {
-        index.entries.retain(|e| !gone.contains(&message_file(e)));
-    }
 }
 
 /// Both files' conflict copies folded in. One that cannot be read is left

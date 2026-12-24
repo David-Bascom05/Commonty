@@ -85,7 +85,10 @@ export const mail = {
     screen.tabs = el("c-tabs", { tabs: [{ key: "inbox", label: "Inbox" }, { key: "drafts", label: "Drafts" }, { key: "sent", label: "Sent" }, { key: "spam", label: "Spam" }], active: view.folder });
     screen.tabs.addEventListener("change", (e) => pick({ folder: e.detail }));
     screen.protection = el("c-notice", { tone: "warn", hidden: true });
-    screen.items = el("div", { className: "items" });
+    screen.items = el("div", { className: "items", onscroll: () => {
+      const i = screen?.items;
+      if (i && i.scrollTop + i.clientHeight * 2 > i.scrollHeight) more();
+    } });
     const list = el("section", { className: "list", ariaLabel: "Messages" },
       el("div", { className: "list-head" }, screen.title, el("label", { className: "show", dataset: { monty: "mail.filters" } }, icon("filter", 16), show, icon("down", 14))),
       el("div", { className: "phone-tabs" }, screen.tabs),
@@ -146,6 +149,9 @@ function drawFolders() {
     item("Manage addresses", "plus", false, () => go("addresses"), 0, "small manage"));
 }
 
+// the rows asked for at a time: a mailbox of any size draws a page
+const PAGE = 100;
+
 // the list from the device at once, then new mail behind it
 async function load() {
   await read();
@@ -153,22 +159,58 @@ async function load() {
 }
 
 async function read() {
-  screen.title.textContent = screen.query ? `“${screen.query}”` : folderName();
+  screen.title.textContent = screen.title.title = screen.query ? `“${screen.query}”` : folderName();
   // beside the list, never before it: a draft from another device may still
   // be on its way
   readDrafts(screen);
+  const mine = screen;
+  // read again after something changed: as many rows as are shown
+  const look = `${JSON.stringify(filter(mine.query))}`;
+  const limit = mine.look === look ? Math.max(PAGE, mine.entries.length) : PAGE;
+  const asked = mine.asked = (mine.asked ?? 0) + 1;
+  // no page of the list before goes under this one
+  mine.next = null;
+  mine.paging = false;
   let l;
-  try { l = await invoke("mail", { action: { do: "list", filter: filter(screen.query) } }); }
+  try { l = await invoke("mail", { action: { do: "list", filter: { ...filter(mine.query), limit } } }); }
   catch (e) { fail(e); return; }
-  if (!screen) return;
+  if (screen !== mine || mine.asked !== asked) return;
+  mine.look = look;
+  mine.next = l.next ?? null;
   screen.entries = l.entries;
   screen.protection.hidden = !l.protectionWarning;
   screen.protection.textContent = l.protectionWarning || "";
   screen.unread = l.unread;
   screen.addresses = l.addresses;
-  for (const e of l.entries) for (const x of e.labels) if (x !== "filtered") view.labels.add(x);
+  for (const x of l.labels ?? []) view.labels.add(x);
   drawFolders();
   drawList();
+  fill();
+}
+
+// a search that has not found a page yet goes on through older mail
+function fill() {
+  if (screen?.next && screen.query && screen.entries.length < PAGE) more();
+}
+
+// the next page, under the rows there are
+async function more() {
+  const mine = screen;
+  if (!mine?.next || mine.paging || view.folder === "drafts") return;
+  mine.paging = true;
+  const asked = mine.asked;
+  let l;
+  try { l = await invoke("mail", { action: { do: "list", filter: { ...filter(mine.query), limit: PAGE, after: mine.next } } }); }
+  catch (e) { fail(e); }
+  if (screen !== mine || mine.asked !== asked) return;
+  mine.paging = false;
+  if (!l) return;
+  mine.next = l.next ?? null;
+  const from = mine.entries.length;
+  mine.entries.push(...l.entries);
+  // a page that found nothing changes nothing, unless it was the last
+  if (l.entries.length || !mine.next) drawList(from);
+  fill();
 }
 
 async function readDrafts(mine) {
@@ -197,10 +239,13 @@ async function takeIn() {
   }
 }
 
-function drawList() {
+// `from`: rows from there on are added, those above stay as they are
+function drawList(from = 0) {
   const items = screen.items;
   if (view.folder === "drafts") { drawDrafts(); return; }
   if (!screen.entries.length) {
+    // still looking: nothing is said yet
+    if (screen.next) { items.replaceChildren(); return; }
     const empty = view.folder === "inbox" && !view.to && !view.label && view.show === "all" && !screen.query;
     items.replaceChildren(el("div", { className: "nothing" }, icon(view.folder === "sent" ? "sent" : "inbox", 40),
       el("b", { text: empty ? "Inbox is empty" : "Nothing here" }),
@@ -208,9 +253,10 @@ function drawList() {
     return;
   }
   const rows = [];
-  let day = null;
-  for (const e of screen.entries) {
-    const today = isToday(e.received) ? "Today" : "Earlier";
+  const dayOf = (e) => (isToday(e.received) ? "Today" : "Earlier");
+  let day = from ? dayOf(screen.entries[from - 1]) : null;
+  for (const e of screen.entries.slice(from)) {
+    const today = dayOf(e);
     if (today !== day) { day = today; rows.push(el("span", { className: "day", text: today })); }
     const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${screen.open === e.id ? " on" : ""}`, onclick: () => open(e.id) },
       el("span", { className: "top" }, el("span", { className: "who", text: who(e), title: who(e) }),
@@ -219,7 +265,8 @@ function drawList() {
     row.dataset.id = e.id;
     rows.push(row);
   }
-  items.replaceChildren(...rows);
+  if (from) items.append(...rows);
+  else items.replaceChildren(...rows);
 }
 
 function drawDrafts() {
@@ -242,12 +289,21 @@ async function open(id) {
   screen.open = id;
   for (const r of screen.items.querySelectorAll(".msg")) r.classList.toggle("on", r.dataset.id === id);
   let m;
-  try { m = await invoke("mail", { action: { do: "open", id } }); }
+  try { m = await invoke("mail", { action: { do: "open", id, quietly: true } }); }
   catch (e) { fail(e); return; }
   if (!screen || screen.open !== id) return;
   screen.message = m;
   const e = screen.entries.find((x) => x.id === id);
-  if (e && !e.read) { e.read = true; screen.unread = Math.max(0, (screen.unread ?? 1) - 1); drawList(); drawFolders(); }
+  if (!m.entry.read) {
+    m.entry.read = true;
+    // marked behind the message shown, which never waits for a sync; one
+    // not marked shows as unread at the next look
+    invoke("mail", { action: { do: "mark", id, read: true, spam: null } }).catch(() => {});
+    if (m.entry.spam !== true) screen.unread = Math.max(0, (screen.unread ?? 1) - 1);
+    if (e) e.read = true;
+    screen.items.querySelector(`.msg[data-id="${CSS.escape(id)}"]`)?.classList.remove("unread");
+    drawFolders();
+  }
   screen.root.classList.add("reading");
   if (phone.matches) $("header").update({ sub: true });
   drawReader();
