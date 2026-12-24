@@ -13,7 +13,8 @@ pub mod host;
 pub mod net;
 pub mod nettool;
 pub mod runtool;
-#[cfg(unix)]
+// Linux's: namespaces, Landlock and a seccomp filter; the other systems' come when they are built and tested
+#[cfg(target_os = "linux")]
 pub mod sandbox;
 pub mod toolbox;
 use commonty_ai::rules::{check, Decision, Mode, Request, Rules};

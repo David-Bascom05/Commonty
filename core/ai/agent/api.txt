@@ -1,6 +1,6 @@
 # commonty-ai-agent: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: #[cfg(target_os = "linux")] pub mod files
-crate: #[cfg(unix)] pub mod sandbox
+crate: #[cfg(target_os = "linux")] pub mod sandbox
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer :: Later
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer :: No
@@ -118,10 +118,13 @@ crate::nettool: pub struct NetTools<F: Fetch>
 crate::nettool: pub struct NetTools<F: Fetch> :: pub fetch: F
 crate::nettool: pub trait Fetch
 crate::nettool: pub trait Fetch :: fn get(&mut self, url: &str) -> Result<String, String>
+crate::runtool: impl Sandbox for NoSandbox
 crate::runtool: impl<S: Sandbox> Tools for RunTools<S>
 crate::runtool: pub const MAX_COMMAND: usize
 crate::runtool: pub const MAX_OUTPUT: usize
 crate::runtool: pub fn bound(mut s: String) -> String
+crate::runtool: pub fn no_commands_here() -> Option<&'static str>
+crate::runtool: pub struct NoSandbox
 crate::runtool: pub struct Outcome
 crate::runtool: pub struct Outcome :: pub code: i32
 crate::runtool: pub struct Outcome :: pub output: String

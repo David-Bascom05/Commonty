@@ -462,10 +462,11 @@ impl AiDevice for Device {
                         let tools = commonty_ai_agent::toolbox::Toolbox::default()
                             .with(Box::new(commonty_ai_agent::filetools::FileTools { folder }))
                             .with(Box::new(commonty_ai_agent::nettool::NetTools { fetch: SessionFetch }))
-                            .with(Box::new(commonty_ai_agent::runtool::RunTools { sandbox: commonty_ai_agent::sandbox::ProcessSandbox { folder: root, seconds: 120, memory: 2 << 30, network: commonty_ai_agent::sandbox::Network::Cut, files: commonty_ai_agent::sandbox::Files::Confined, path: "/usr/bin:/bin".into() } }));
+                            .with(run_tools(root));
                         let made = commonty_ai_agent::host::Made { model: Box::new(ProviderModel { app: self.1.clone(), key, model }), tools: Box::new(tools), member: commonty_ai::rules::Rules::default(), program: None, mode: *mode, max_turns: 20 };
                         let id = ai.sessions.start(made, now(), |f| self.0.behind("ai", move |_| f())).map_err(|e| format!("{e:?}"))?;
-                        Ok(json!({ "session": id }))
+                        // said at the start, plainly, where no command can run
+                        Ok(json!({ "session": id, "runsCommands": commonty_ai_agent::runtool::no_commands_here().is_none(), "note": commonty_ai_agent::runtool::no_commands_here() }))
                     }
                     Sdk::SessionSend { session, message } => {
                         ai.sessions.send(session, message).map_err(|e| format!("{e:?}"))?;
@@ -717,4 +718,17 @@ mod tests {
             assert!(commonty_ai::sdk::parse(&again).is_ok(), "{c}");
         }
     }
+}
+
+/// The Run tool of a local session: Linux's sandbox, or on a system that has none a tool that
+/// refuses every command and says so
+#[cfg(target_os = "linux")]
+fn run_tools(root: std::path::PathBuf) -> Box<dyn commonty_ai_agent::Tools + Send> {
+    use commonty_ai_agent::sandbox::{Files, Network, ProcessSandbox};
+    Box::new(commonty_ai_agent::runtool::RunTools { sandbox: ProcessSandbox { folder: root, seconds: 120, memory: 2 << 30, network: Network::Cut, files: Files::Confined, path: "/usr/bin:/bin".into() } })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_tools(_: std::path::PathBuf) -> Box<dyn commonty_ai_agent::Tools + Send> {
+    Box::new(commonty_ai_agent::runtool::RunTools { sandbox: commonty_ai_agent::runtool::NoSandbox })
 }
