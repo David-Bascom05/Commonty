@@ -332,7 +332,10 @@ fn a_retried_upload_leaves_no_stray_pieces() {
     a.flush().unwrap();
     bs[0].offline.store(false, Ordering::SeqCst);
     a.flush().unwrap();
-    assert!(a.cat.strays.is_empty());
+    // a recovery commit told of the bundle while box 0 was away: the note of
+    // its piece stays with the bundle. Without one no box was told yet
+    let noted: Vec<u64> = a.cat.strays.iter().map(|x| x.place).collect();
+    assert_eq!(noted, if commonty_storage::protection::ON { vec![1] } else { vec![] });
     let st = a
         .cat
         .bundles

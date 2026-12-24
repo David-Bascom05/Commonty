@@ -394,3 +394,54 @@ fn a_widening_that_fails_again_and_again_keeps_one_note_a_piece() {
     timed(&mut a, "with them");
     assert_eq!(a.cat.strays.len(), before + 10_000);
 }
+
+// A box takes a piece of a new file, and is away when the file is stored on
+// others and the boxes are told: that one piece stays there, and goes with
+// the file
+#[test]
+fn a_piece_on_a_box_away_at_the_next_try_goes_with_the_file() {
+    let dir = TempDir::new().unwrap();
+    let bs: Vec<_> = (0..4).map(|_| Arc::new(MemStore::new(1 << 32))).collect();
+    let w = Arc::new(World::default());
+    let (mut a, recovery) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+    attach_through(&mut a, &bs[..3], &w);
+    a.sync().unwrap();
+    w.stops.store(true, SeqCst);
+    a.put("f", &bytes()).unwrap();
+    let _ = a.sync();
+    let held = |i: usize| bs[i].list("pieces/").unwrap();
+    let left = held(0);
+    assert_eq!((left.len(), held(1).len(), held(2).len()), (1, 1, 0));
+
+    bs[0].offline.store(true, SeqCst);
+    w.stops.store(false, SeqCst);
+    attach_through(&mut a, &bs, &w);
+    a.sync().unwrap();
+    bs[0].offline.store(false, SeqCst);
+    for _ in 0..2 {
+        a.sync().unwrap();
+    }
+    assert_eq!(held(0), left, "the first try's piece, and no other");
+    let bundle = *a.cat.bundles.keys().next().unwrap();
+    let piece: u32 = left[0].rsplit('.').next().unwrap().parse().unwrap();
+    assert_eq!(a.cat.strays, [Stray { bundle, k: 2, m: 1, piece, place: 1 }]);
+    assert_eq!((held(1).len(), held(2).len(), held(3).len()), (1, 1, 1));
+    let mut new = Client::create(&dir.path().join("new"), "new", Keys::from_recovery(&recovery).unwrap()).unwrap();
+    attach(&mut new, &bs);
+    new.sync().unwrap();
+    assert_eq!(new.get("f").unwrap(), bytes());
+    drop(new);
+
+    a.purge("f", "f").unwrap();
+    // the cleanup waits for every device that may use the bundle, once it
+    // knows of them
+    a.sync().unwrap();
+    for d in a.cat.devices.keys().copied().collect::<Vec<_>>() {
+        if d != a.cat.device {
+            a.cat.retired.insert(d);
+        }
+    }
+    a.gc().unwrap();
+    assert!((0..4).all(|i| held(i).is_empty()), "{:?}", (0..4).map(held).collect::<Vec<_>>());
+    assert!(a.cat.strays.is_empty());
+}
