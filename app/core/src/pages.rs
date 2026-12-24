@@ -677,10 +677,10 @@ impl Pages {
         let key = (id, block.to_string());
         let (real, placed) = (self.real(id, block), self.placed.get(&key).cloned());
         let d = self.page_doc(page)?;
+        // deleted since: another
+        let placed = placed.filter(|p| d.blocks().iter().any(|b| b.id == *p));
         let (parent, i, text) = match d.behind(&real) {
             Some((parent, i, has)) => (parent, i, diff(&has, text).2),
-            // the page may have it in a block the window knew by another name
-            None if placed.is_none() && d.blocks().iter().any(|b| plain(b).contains(text)) => return Ok(()),
             None => (None, usize::MAX, text.to_string()),
         };
         let into = match placed {
@@ -1612,20 +1612,33 @@ pub(crate) mod tests {
             }
         }
         let (_, mut p, page, ids) = three();
-        // where the block was; a block nobody knows: at the end; one the page has already: not again
+        // where the block was; a block nobody knows: at the end, also words another line has
         takes_away(&mut p[0], &page, &ids, false);
-        for (block, text) in [(ids[1].as_str(), "two and more"), ("new-9", "from before"), ("new-8", "three")] {
+        for (block, text) in [(ids[1].as_str(), "two and more"), ("new-9", "from before"), ("new-8", "ok"), ("new-6", "ok"), ("new-5", "three")] {
             let r = on(&mut p[0], &page, 1, json!([{ "do": "set_text", "block": block, "text": text }]));
             assert_eq!((&r["done"], &r["why"]), (&json!(1), &Value::Null));
         }
-        assert_eq!(texts(&mut p[0], &page), "one| and more|three|from before");
+        assert_eq!(texts(&mut p[0], &page), "one| and more|three|from before|ok|ok|three");
         // what carries no words is refused as before, and what follows it goes on
         let r = on(&mut p[0], &page, 1, json!([{ "do": "set_type", "block": "new-7", "type": "bullet" }]));
         assert_eq!((&r["done"], r["why"].is_string()), (&json!(0), true));
         // the drawing it is on now: no block of its own
         let (_, n) = drawn(&mut p[0], &page, None);
         on(&mut p[0], &page, n, json!([{ "do": "set_text", "block": ids[0], "text": "one!" }]));
-        assert_eq!(texts(&mut p[0], &page), "one!| and more|three|from before");
+        assert_eq!(texts(&mut p[0], &page), "one!| and more|three|from before|ok|ok|three");
+    }
+
+    // the block made for such a text was deleted since: what follows gets another
+    #[test]
+    fn text_whose_new_block_was_deleted_gets_another() {
+        let (_, mut p, page, ids) = three();
+        let types = |p: &mut Pages, text: &str| on(p, &page, 1, json!([{ "do": "set_text", "block": ids[0], "text": text }]));
+        types(&mut p[0], "one t");
+        let made = p[0].pages[&unhex(&page).unwrap()].blocks()[1].id.clone();
+        edit(&mut p[0], &page, json!([{ "do": "delete_block", "block": made }]));
+        let r = types(&mut p[0], "one to");
+        assert_eq!((&r["done"], &r["why"]), (&json!(1), &Value::Null));
+        assert_eq!(texts(&mut p[0], &page), "one| to|two|three");
     }
 
     // the pages are opened anew after a lock: a drawing from before names none

@@ -121,8 +121,8 @@ function takeLater() {
   late = true;
   if (!composing) setTimeout(() => { if (late) takeIn(); }, 300);
 }
-const takeIn = () => reads.again(take);
-async function take() {
+const takeIn = () => reads.again(readNew);
+async function readNew() {
   late = false;
   const v = view;
   if (!v?.title.isConnected) return;
