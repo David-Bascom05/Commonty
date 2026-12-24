@@ -2,28 +2,43 @@
 use commonty_compute_box::host::{work_as, Config, Host, Record};
 use commonty_compute_box::order::Order;
 use serde_json::json;
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{fs, os::unix::fs::MetadataExt, path::PathBuf, sync::Mutex};
 
 const ID: &str = "0123456789abcdef";
 
+/// A stand-in program, wherever this system keeps it (a build sandbox has no
+/// /bin/true)
+fn found(name: &str) -> String {
+    let path = std::env::var_os("PATH").unwrap();
+    let at = std::env::split_paths(&path).map(|d| d.join(name)).find(|p| p.is_file()).unwrap();
+    at.into_os_string().into_string().unwrap()
+}
+
 fn host(name: &str, trashed: Option<u64>) -> (PathBuf, Mutex<Host>) {
-    host_with(name, trashed, "/bin/true")
+    host_with(name, trashed, &found("true"))
 }
 fn host_with(name: &str, trashed: Option<u64>, systemd_run: &str) -> (PathBuf, Mutex<Host>) {
     let d = std::env::temp_dir().join(format!("compute-again-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(d.join("offered")).unwrap();
     fs::write(d.join("offered/nixos.qcow2"), b"image").unwrap();
+    // the computer's user is the one running the test: a build sandbox maps
+    // no other to hand a disk to
+    // (root has none of its own in the computers' range, and may hand to any)
+    let uid = match fs::metadata(&d).unwrap().uid() {
+        0 => 100,
+        own => own,
+    };
     let c: Config = serde_json::from_value(json!({
-        "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
+        "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [uid, uid + 1],
         "state": d.join("state"), "run": d.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": d.join("offered"), "nested": false,
-        "attach": "/a", "systemd_run": systemd_run, "systemctl": "/bin/false", "mkfs_fat": "/bin/true", "mcopy": "/bin/true",
+        "attach": "/a", "systemd_run": systemd_run, "systemctl": found("false"), "mkfs_fat": found("true"), "mcopy": found("true"),
         "cpu_millis": 8000, "memory": 64u64 << 30,
     })).unwrap();
     let mut h = Host::open(c).unwrap();
     let r: Record = serde_json::from_value(json!({
         "settings": {"id": ID, "name": "dev", "os": "nixos", "cpuMillis": 1000, "memory": 1u64 << 30, "rootBytes": 8u64 << 30, "homeBytes": 1u64 << 30, "where": "myHardwareOnly"},
-        "user": "u", "ssh_keys": [], "uid": 100, "generation": 1, "backing": "/x", "running": false, "saves": 0, "trashed": trashed
+        "user": "u", "ssh_keys": [], "uid": uid, "generation": 1, "backing": "/x", "running": false, "saves": 0, "trashed": trashed
     })).unwrap();
     h.state.computers.insert(ID.into(), r);
     fs::write(d.join("state/keys").join(ID), b"k").unwrap();
@@ -81,7 +96,7 @@ fn a_rebuild_works_each_time_it_is_asked() {
 fn a_disk_set_aside_outlives_a_half_written_one() {
     for order in [Order::Rebuild { id: ID.into(), os: None, wipe: false }, Order::Start { id: ID.into() }] {
         // no disk can be made and nothing starts
-        let (d, h) = host_with("half", None, "/bin/false");
+        let (d, h) = host_with("half", None, &found("false"));
         let disks = d.join("state/computers").join(ID);
         fs::create_dir_all(&disks).unwrap();
         fs::write(disks.join("root.qcow2.old"), b"old").unwrap();

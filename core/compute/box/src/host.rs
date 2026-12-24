@@ -155,12 +155,18 @@ pub fn create_file(path: &Path, bytes: &[u8], uid: u32, mode: u32) -> Result<(),
         .open(path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
-    // the service's own files are its own already: a chown to its uid as a
-    // group is refused where its group is another (a build sandbox's)
-    if uid != own_uid() {
-        fchown(&f, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
-    }
+    give(&f, uid)?;
     f.set_permissions(fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())
+}
+
+/// Hands a file or folder to `uid`. The service's own are its own already: a
+/// chown to its uid as a group is refused where its group is another (a build
+/// sandbox's)
+fn give(f: &fs::File, uid: u32) -> Result<(), String> {
+    if uid != own_uid() {
+        fchown(f, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Written whole or not at all, by way of a new file beside it
@@ -652,7 +658,7 @@ impl Job {
         create_file(&d.key(), &key, uid, 0o400)?;
         fs::create_dir(d.vm()).map_err(|e| e.to_string())?;
         let vm = fs::File::open(d.vm()).map_err(|e| e.to_string())?;
-        fchown(&vm, Some(uid), Some(uid)).map_err(|e| e.to_string())?;
+        give(&vm, uid)?;
         vm.set_permissions(fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
         Ok(d)
     }
@@ -737,7 +743,7 @@ impl Job {
             run(cp)?;
         }
         let f = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&img).map_err(|e| e.to_string())?;
-        fchown(&f, Some(r.uid), Some(r.uid)).map_err(|e| e.to_string())?;
+        give(&f, r.uid)?;
         f.set_permissions(fs::Permissions::from_mode(0o400)).map_err(|e| e.to_string())?;
         fs::rename(&img, d.seed()).map_err(|e| e.to_string())?;
         fs::remove_dir_all(&tmp).map_err(|e| e.to_string())
