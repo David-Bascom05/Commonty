@@ -9,6 +9,7 @@ crate: pub mod allowance
 crate: pub mod apps
 crate: pub mod ask_pace
 crate: pub mod boxes
+crate: pub mod buckets
 crate: pub mod control
 crate: pub mod crash
 crate: pub mod device
@@ -37,7 +38,7 @@ crate::account: impl Device :: pub fn admin(&self, a: &Admin) -> Result<serde_js
 crate::account: impl Device :: pub fn ask_again(&self, p: &Option<Zeroizing<String>>) -> Result<(), String>
 crate::account: impl Device :: pub fn bound(&self) -> Option<Bound>
 crate::account: impl Device :: pub fn check_standing(&self, key: &dyn KeySigner) -> Result<(), String>
-crate::account: impl Device :: pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration)) -> bool
+crate::account: impl Device :: pub fn confirm_standing(&self, before: u64, pause: &dyn Fn(Duration), offline: &dyn Fn(bool)) -> bool
 crate::account: impl Device :: pub fn contest_after_sync(&self)
 crate::account: impl Device :: pub fn fresh_state(&self) -> Result<State, String>
 crate::account: impl Device :: pub fn keep_device_public(&self, key: &Key)
@@ -111,6 +112,7 @@ crate::android: pub fn push_address(vapid: Option<&str>) -> Option<Value>
 crate::android: pub fn push_woken() -> bool
 crate::android: pub fn save(name: &str, mime: &str, bytes: &[u8]) -> Result<(), String>
 crate::android: pub fn scan(prompt: &str) -> Result<String, String>
+crate::android: pub fn test_fleet() -> Option<String>
 crate::android: pub fn testing() -> bool
 crate::android: pub fn unlocked(now: bool)
 crate::android: pub fn vpn_start(config: &str) -> Option<i32>
@@ -135,6 +137,27 @@ crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> R
 crate::boxes: impl Device :: pub fn storage_usage(&self) -> Result<Usage, String>
 crate::boxes: pub fn seen(c: &Client) -> Vec<BoxSeen>
 crate::boxes: pub fn settle(c: &mut Client)
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Answer { id: u64, yes: bool }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Forget { name: String }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Key { bucket: String, name: String, under: String, may: May, asks: bool }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: List {}
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Make { name: String }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Publish { name: String, host: String, listing: bool }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: String }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Unpublish { name: String }
+crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Waiting {}
+crate::buckets: impl Device
+crate::buckets: impl Holds for Arc<Device>
+crate::buckets: impl<H: Holds> Keep for Kept<H>
+crate::buckets: impl<H: Holds> Spaces for Own<H>
+crate::buckets: pub const PORT: u16
+crate::buckets: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
+crate::buckets: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String>
+crate::buckets: pub struct Address
+crate::buckets: pub trait Holds: Clone + Send + Sync + 'static
+crate::buckets: pub trait Holds: Clone + Send + Sync + 'static :: fn device(&self) -> &Device
 crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added
 crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added :: pub box_key: String
 crate::control: #[derive(Clone, Serialize, Deserialize)] pub struct Added :: pub seed: String
@@ -145,9 +168,11 @@ crate::control: #[derive(Serialize)] pub struct AdminBox :: pub owner: Option<St
 crate::control: #[derive(Serialize)] pub struct AdminBox :: pub problem: Option<String>
 crate::control: #[derive(Serialize)] pub struct JoinedBox
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub added: u64
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub battery_percent: Option<u8>
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub key: String
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub lifecycle: String
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub notice: Option<String>
+crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub on_battery: bool
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub placed: u64
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub release: u64
 crate::control: #[derive(Serialize)] pub struct JoinedBox :: pub seen: u64
@@ -251,6 +276,7 @@ crate::device: impl Device :: pub fn with_client<T>(&self, f: impl FnOnce(&Clien
 crate::device: impl Device :: pub fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T>
 crate::device: impl Device :: pub fn with_client_away_soon<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Result<Option<T>, String>
 crate::device: impl Device :: pub fn with_client_home<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String>
+crate::device: impl Device :: pub fn with_client_if_home<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T>
 crate::device: impl Device :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_parts(dir: &Path, store: Box<dyn KeyStore>, cfg: Config, security: Option<Box<dyn Authenticator>>, passkey: Option<Box<dyn Authenticator>>) -> Device
 crate::device: impl Device :: pub fn with_store(dir: &Path, store: Box<dyn KeyStore>) -> Device
@@ -707,9 +733,11 @@ crate::testing: #[derive(Clone, Copy)] pub enum Kind :: V046
 crate::testing: impl Authenticator for Plugged
 crate::testing: impl World
 crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
+crate::testing: impl World :: pub fn device_asking(&self, name: &str, transport: Arc<dyn Transport>, users_url: Option<String>) -> Device
 crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
 crate::testing: impl commonty_storage_net::disks::Handle for OldBox
 crate::testing: pub const PIN: &str
+crate::testing: pub fn again(dir: &Path) -> Device
 crate::testing: pub fn alone(dir: &Path) -> Device
 crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate
 crate::testing: pub fn cli() -> PathBuf

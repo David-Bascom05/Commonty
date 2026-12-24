@@ -168,12 +168,15 @@ impl Device {
                     let bytes=content.export_recovery_roots()?;
                     if bytes.len()>commonty_storage::recovery::MAX_ENVELOPE/8{return Err("shared root checkpoint exceeds auxiliary metadata budget".into());}
                     write_in(&turn, &root, &roots_path,&bytes)?;
-                    let mut accepted=0;
-                    for store in client.cat.boxes.iter().filter_map(|b|client.store(b.place)) {
-                        if store.get_range(&backup,0,(commonty_storage::recovery::MAX_ENVELOPE/8+1) as u64).ok().as_deref()==Some(bytes.as_slice()) || store.put(&backup,&bytes).is_ok(){accepted+=1;}
+                    // a list of no roots is not kept: a missing one reads so
+                    if content.remembers_recovery_roots() {
+                        let mut accepted=0;
+                        for store in client.cat.boxes.iter().filter_map(|b|client.store(b.place)) {
+                            if store.get_range(&backup,0,(commonty_storage::recovery::MAX_ENVELOPE/8+1) as u64).ok().as_deref()==Some(bytes.as_slice()) || store.put(&backup,&bytes).is_ok(){accepted+=1;}
+                        }
+                        if accepted==0{return Err("shared remembered roots need a reachable recovery disk".into());}
+                        client.retain_recovery_auxiliary(&backup,&bytes).map_err(|e|e.to_string())?;
                     }
-                    if accepted==0{return Err("shared remembered roots need a reachable recovery disk".into());}
-                    client.retain_recovery_auxiliary(&backup,&bytes).map_err(|e|e.to_string())?;
                     commit_when_it_can(client);
                 }
                 result

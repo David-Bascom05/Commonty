@@ -51,6 +51,7 @@ pub fn from_cell(c: &Cell) -> Value {
 
 fn column_ok(def: &Value) -> Result<(), String> {
     let kind = def["type"].as_str().ok_or("a column has a type")?;
+    if def.to_string().len() > crate::pages::MAX_TEXT { return Err("that column's settings are too long".into()); }
     if !TYPES.contains(&kind) { return Err("not a column type".into()); }
     let name = def["name"].as_str().ok_or("a column has a name")?;
     if name.is_empty() || name.chars().count() > 80 { return Err("a column's name is 1 to 80 characters".into()); }

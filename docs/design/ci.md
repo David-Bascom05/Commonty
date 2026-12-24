@@ -519,6 +519,9 @@ failed", never cancelled or failed. A job whose `if:` uses `always()`,
 Within a matrix, GitHub's `fail-fast` alone says what happens to the other
 legs.
 
+A job sent to a box by hand has no run: its owner stops it (the app's
+`stopJob`), and nothing it made is collected.
+
 Threats: a box lies that a step failed (it could as well report the job
 failed; it changes only its own job's run); another account stops a job
 (`job-stop` takes the box owner's proof, as `job-send`); a stopped box's late

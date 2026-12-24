@@ -13,6 +13,7 @@ workers/storage/worker.js 2 the slot ration in memory, the relay voucher (none k
 core/accounts/worker/src/glue.rs 1 password logins counted per source, in memory
 core/control/worker/src/glue.rs 1 join-code and challenge sources, counted in memory only
 core/git/box/src/http.rs 1 a box behind its tunnel, rate limits in memory; not a Worker
+core/buckets/files/src/boxserve.rs 1 a box behind its tunnel, abuse limits in memory; not a Worker
 '
 failed=0
 readers=0
