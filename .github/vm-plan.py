@@ -123,7 +123,12 @@ def build(where, asked):
 def run(where, check):
     with open(f"{where}/{check}.json") as f:
         t = json.load(f)
-    subprocess.run(["nix", "copy", "--from", "https://cache.nixos.org", "--stdin"], input="\n".join(t["cached"]), text=True, check=True)
+    # a lookup the cache drops is asked for again, not remembered as a miss
+    for left in (2, 1, 0):
+        got = subprocess.run(["nix", "copy", "--option", "narinfo-cache-negative-ttl", "0", "--from", "https://cache.nixos.org", "--stdin"],
+                             input="\n".join(t["cached"]), text=True, check=not left)
+        if not got.returncode:
+            break
     for i in t["shares"]:
         subprocess.run(f"zstd -dcq '{where}/{i}.zst' | sudo \"$(command -v nix-store)\" --import > /dev/null", shell=True, check=True)
     here = os.environ["RUNNER_TEMP"]
