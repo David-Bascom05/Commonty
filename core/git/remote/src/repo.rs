@@ -2011,7 +2011,9 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     }
     fresh.none_unseen(c, to)?;
     // read while the old name still has its record
-    let secrets = crate::secrets::held(c, repo)?;
+    let environments = crate::environments::list(c, repo)?;
+    let names: Vec<String> = environments.iter().map(|e| e.name.clone()).collect();
+    let secrets = crate::secrets::held(c, repo, &names)?;
     let on_failure = crate::secrets::on_failure(c, repo);
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository")?;
@@ -2099,6 +2101,9 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         let mut a = area(c, to, false);
         a.put_all(None, &private_runs)?;
         a.done()?;
+    }
+    for environment in environments {
+        crate::environments::set(c, to, environment)?;
     }
     crate::secrets::renamed(c, repo, to, secrets)?;
     if on_failure.is_some() {

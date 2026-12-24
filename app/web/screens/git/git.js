@@ -15,7 +15,7 @@ import "../../kit/repohead.js";
 import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
-import { ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
+import { approvals, ciData, ciSettings, liveRun, summaryOf } from "./ci.js";
 
 // ---- addresses
 
@@ -988,6 +988,7 @@ function actions(p, host, root) {
     const mine = !host.web && !host.readOnly && p.owner === host.me();
     const list = el("div", { className: "card rrows" }, loading());
     main.append(el("div", { className: "tools" }, el("h1", { text: "Runs" })), list);
+    main.insertBefore(approvals(p, host), list);
     let runs = [];
     const save = async (run, o) => {
       try { const r = await host.data.saveRun(p.repo, run.run, o.name); host.toast(`Saved to ${r.path}`); }

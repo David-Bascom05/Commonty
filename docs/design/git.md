@@ -519,8 +519,33 @@ group runs, one more waits and takes the place of any that waited before, and
 `cancel-in-progress` stops the running one, the new one starting once its boxes
 have stopped. A replaced run that had not started leaves no record. Groups are
 kept by the device that queues the runs, so runs raised on two devices are not
-grouped together. A job that is never sent (one with an environment, today)
-keeps its group.
+grouped together. A job that is never sent (one with OIDC, today) or waits for
+approval keeps its group.
+
+#### Environments
+
+An environment is a record of one repository, kept and signed like its secrets,
+in the owner's private storage: a name, the branches that may deploy to it
+(patterns; `refs/tags/...` for tags; none means the default branch only), and
+whether the owner must approve each run. A secret may belong to an environment:
+a job is given it only when it names that environment and passes its rules, and
+it replaces a repository secret of the same name, as on GitHub. They are set in
+the repository's CI settings in the app.
+
+The device that sends the job decides, before anything leaves it
+(`core/git/remote/src/environments.rs`):
+
+- the run's ref, as that device worked it out, must match the environment's
+  patterns, else the job fails, saying why, and nothing is sent;
+- no pull request's run passes, the owner's own included;
+- where approval is asked for, the job waits until the owner approves that run
+  in the app, under Runs (no command and no program's key approves);
+- it goes only to the owner's own hardware;
+- a job naming an environment that has no record fails, rather than run as if
+  it were guarded; one whose record cannot be read waits.
+
+A renamed repository keeps its environments and their secrets; a deleted one
+loses them.
 
 Not yet: waiting for a change without polling (the change feed), logs and
 re-runs of a job by these commands, and use without the app unlocked (Limited

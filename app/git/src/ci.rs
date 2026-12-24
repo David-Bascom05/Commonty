@@ -259,15 +259,36 @@ impl Ci<'_> {
 
     /// What a queued job may read: the secrets its text names that its ref
     /// and workflow may have. None for a fork's pull request
+    fn secret_names(&self, local: &commonty_git::app::Local, spec: &commonty_git::dispatch::JobSpec) -> Result<std::collections::BTreeSet<String>, String> {
+        let source = git_in(&local.bare(&spec.repo), &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
+        commonty_ci_workflow::secrets::referenced(&source, &spec.job_name)
+    }
+
+    /// What a job about to be sent gets. The caller has passed it through
+    /// `gated`, which is what lets it have its environment's
     fn secrets_of(&self, local: &commonty_git::app::Local, spec: &commonty_git::dispatch::JobSpec) -> Result<Vec<(String, Zeroizing<String>, String)>, String> {
         if spec.fork || spec.secrets == "none" {
             return Ok(vec![]);
         }
-        let source = git_in(&local.bare(&spec.repo), &["show", &format!("{}:{}", spec.commit, spec.workflow)])?;
-        let names = commonty_ci_workflow::secrets::referenced(&source, &spec.job_name)?;
+        let names = self.secret_names(local, spec)?;
         let git_ref = spec.context.github["ref"].as_str().unwrap_or_default();
-        let given = self.git_beside(|c| commonty_git::secrets::for_job(c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork))?;
+        let given = self.git_beside(|c| commonty_git::secrets::for_job(c, &spec.repo, &names, git_ref, &spec.workflow, spec.fork, spec.environment.as_deref()))?;
         Ok(given.into_iter().map(|g| (g.name, g.value, g.reference)).collect())
+    }
+
+    /// The waiting jobs that may be sent (environments.rs). A refused one
+    /// fails, saying why
+    fn gated(&self, queue: &commonty_git::dispatch::Queue, waiting: Vec<commonty_git::dispatch::JobSpec>) -> Result<Vec<commonty_git::dispatch::JobSpec>, String> {
+        if waiting.iter().all(|s| s.environment.is_none()) {
+            return Ok(waiting);
+        }
+        let (go, refused) = self.git_change(|c| commonty_git::environments::sift(c, queue, waiting))?;
+        for (spec, why) in refused {
+            self.unrun_run(&spec, "failure", &why)?;
+            queue.take(&spec.job)?;
+            self.report_run(&spec, false, BTreeMap::new())?;
+        }
+        Ok(go)
     }
 
     /// The queued jobs that run on this account's own hardware, each sent to
@@ -275,7 +296,7 @@ impl Ci<'_> {
     fn send_queued(&self, control: &Control, local: &commonty_git::app::Local) -> Result<(), String> {
         let queue = commonty_git::dispatch::Queue::at(&local.dir);
         let runs = queue.runs();
-        let waiting: Vec<_> = queue.list().into_iter().filter(goes_home).filter(|s| !runs.waits(s)).collect();
+        let waiting = self.gated(&queue, queue.list().into_iter().filter(goes_home).filter(|s| !runs.waits(s)).collect())?;
         if waiting.is_empty() {
             return Ok(());
         }
@@ -461,7 +482,13 @@ impl Ci<'_> {
             Some(spec) => {
                 let me = self.bound().filter(|b| !b.joining).map(|b| b.username).ok_or("not signed in")?;
                 let local = crate::local::local(self, &self.dir.join("git"), &me);
-                self.secrets_of(&local, spec)?.into_iter().map(|s| s.1.to_string()).collect()
+                if spec.fork || spec.secrets == "none" {
+                    vec![]
+                } else {
+                    let names = self.secret_names(&local, spec)?;
+                    let values = self.with_client_mut(|c| commonty_git::secrets::values(c, &spec.repo, &names, spec.environment.as_deref()))?;
+                    values.into_iter().map(|v| v.to_string()).collect()
+                }
             }
             None => vec![],
         };
@@ -559,16 +586,21 @@ impl Ci<'_> {
     /// The record of a job stopped for another's failure: neither cancelled
     /// nor failed, so nobody looks for a second fault
     fn stopped_run(&self, spec: &commonty_git::dispatch::JobSpec, because: &str) -> Result<(), String> {
+        self.unrun_run(spec, "stopped", &format!("stopped, because {because} failed"))
+    }
+
+    /// The record of a job that was never sent, its log saying why
+    fn unrun_run(&self, spec: &commonty_git::dispatch::JobSpec, conclusion: &str, why: &str) -> Result<(), String> {
         let tmp = self.dir.join("ci-tmp");
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let log = tmp.join(format!("{}.stopped", &spec.job[..16]));
-        std::fs::write(&log, format!("stopped, because {because} failed\n")).map_err(|e| e.to_string())?;
+        std::fs::write(&log, format!("{why}\n")).map_err(|e| e.to_string())?;
         let run = commonty_git::ci::Run {
             run: spec.job[..32].to_string(),
             commit: spec.commit.clone(),
             workflow: spec.workflow.clone(),
             job: spec.name.clone().unwrap_or_else(|| spec.job_name.clone()),
-            conclusion: "stopped".into(),
+            conclusion: conclusion.into(),
             started: now(),
             finished: now(),
         };
@@ -809,10 +841,11 @@ fn goes_public(spec: &commonty_git::dispatch::JobSpec) -> bool {
 }
 
 /// Whether it goes to the owner's own hardware now: approved, with a runner
-/// image, and needing nothing the sender cannot give yet (an OIDC token, an
-/// environment). A secret goes only this way
+/// image, and needing nothing the sender cannot give yet (an OIDC token). A
+/// secret goes only this way. One that names an environment then passes
+/// `gated`
 fn goes_home(spec: &commonty_git::dispatch::JobSpec) -> bool {
-    spec.runs != "wait" && !goes_public(spec) && !spec.oidc && spec.environment.is_none() && spec.image.is_some()
+    spec.runs != "wait" && !goes_public(spec) && !spec.oidc && spec.image.is_some()
 }
 
 impl Ci<'_> {
@@ -1202,13 +1235,17 @@ mod sender_tests {
         assert!(!goes_public(&vm) && goes_home(&vm));
         let windows = spec(&["windows-latest"]);
         assert!(!goes_public(&windows) && goes_home(&windows));
-        for hold in ["wait", "oidc", "environment", "macos"] {
+        // one that names an environment is never a public box's: it goes home,
+        // where the environment's rules are asked
+        let mut deploy = spec(&["ubuntu-24.04"]);
+        deploy.environment = Some("production".into());
+        assert!(!goes_public(&deploy) && goes_home(&deploy));
+        for hold in ["wait", "oidc", "macos"] {
             let mut s = spec(if hold == "macos" { &["no-such-label"] } else { &["ubuntu-24.04"] });
             s.runs = "owner-hardware".into();
             match hold {
                 "wait" => s.runs = "wait".into(),
                 "oidc" => s.oidc = true,
-                "environment" => s.environment = Some("production".into()),
                 _ => {}
             }
             assert!(!goes_public(&s) && !goes_home(&s), "{hold}");

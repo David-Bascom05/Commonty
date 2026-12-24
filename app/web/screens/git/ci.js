@@ -5,6 +5,8 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
+import "../../kit/button.js";
+import "../../kit/field.js";
 import { markdown } from "../../kit/markdown.js";
 import { says } from "../../kit/failure.js";
 
@@ -13,7 +15,13 @@ export function ciData(call, wrote) {
     runSummary: (r, run) => call({ do: "runSummary", repo: r, run }),
     secrets: (r) => call({ do: "secrets", repo: r }),
     setSecret: (r, name, value, branches, workflows) => wrote(call({ do: "secretSet", repo: r, name, value, branches, workflows })),
-    deleteSecret: (r, name) => wrote(call({ do: "secretDelete", repo: r, name })),
+    deleteSecret: (r, name, environment) => wrote(call({ do: "secretDelete", repo: r, name, environment: environment ?? null })),
+    environments: (r) => call({ do: "environments", repo: r }),
+    setEnvironment: (r, name, branches, approve) => wrote(call({ do: "environmentSet", repo: r, name, branches, approve })),
+    deleteEnvironment: (r, name) => wrote(call({ do: "environmentDelete", repo: r, name })),
+    setEnvironmentSecret: (r, environment, name, value) => wrote(call({ do: "secretSet", repo: r, name, value, environment })),
+    environmentWaiting: (r) => call({ do: "environmentWaiting", repo: r }),
+    approveRun: (r, run, environment) => wrote(call({ do: "environmentApprove", repo: r, run, environment })),
     onFailure: (r, choice) => call({ do: "onFailure", repo: r, choice: choice ?? null }),
   };
 }
@@ -104,4 +112,84 @@ function onFailureCard(p, host) {
     el("p", { className: "note", text: "A workflow that says otherwise is followed." })), select);
 }
 
-export const ciSettings = (p, host) => [secretsCard(p, host), onFailureCard(p, host)];
+// a button that asks once more before it deletes
+function twice(host, what, done) {
+  let asked = false;
+  const b = el("c-button", { variant: "secondary", label: "Delete", onclick: async () => {
+    if (!asked) { asked = true; b.update({ label: `Delete ${what}?`, variant: "danger" }); return; }
+    b.disabled = true;
+    try { await done(); }
+    catch (e) { host.fail(e); b.disabled = false; }
+  } });
+  return b;
+}
+
+// the environments jobs name, each with who may deploy to it and its secrets
+function environmentsCard(p, host) {
+  const rows = el("div", { className: "rrows" }, el("span", { className: "note", text: "Loading" }));
+  let all = [];
+  const load = () => host.data.environments(p.repo).then((e) => { all = e; draw(); })
+    .catch((e) => rows.replaceChildren(el("span", { className: "note", text: String(e) })));
+  const draw = () => rows.replaceChildren(...(all.length ? all.flatMap((env) => {
+    const who = env.branches.length ? env.branches.join(", ") : "the default branch";
+    const name = el("c-field", { label: `Secret name for ${env.name}`, placeholder: "DEPLOY_TOKEN", className: "mono" });
+    const value = el("c-field", { label: `Secret value for ${env.name}`, lines: 2, className: "mono secret" });
+    const add = el("form", { onsubmit: async (e) => {
+      e.preventDefault();
+      try { await host.data.setEnvironmentSecret(p.repo, env.name, name.value.trim(), value.value); host.toast(`Saved ${name.value.trim()}`); load(); }
+      catch (err) { host.fail(err); }
+    } }, name, value, el("div", { className: "buttons" }, el("c-button", { type: "submit", variant: "secondary", label: "Save secret" })));
+    return [el("div", { className: "rrow" }, el("div", { className: "what" }, el("span", { className: "head" }, el("b", { className: "mono", text: env.name })),
+      el("span", { className: "by" }, el("span", { text: `${who}${env.approve ? "; each run waits for your approval" : ""}` }))),
+      twice(host, env.name, async () => { await host.data.deleteEnvironment(p.repo, env.name); host.toast("Environment deleted"); await load(); })),
+    ...env.secrets.map((s) => el("div", { className: "rrow ci-of" }, el("div", { className: "what" }, el("span", { className: "head" }, el("span", { className: "mono", text: s }))),
+      twice(host, s, async () => { await host.data.deleteSecret(p.repo, s, env.name); host.toast("Secret deleted"); await load(); }))),
+    el("details", {}, el("summary", { text: `Add a secret to ${env.name}` }), add)];
+  }) : [el("span", { className: "note", text: "No environments" })]));
+  const name = el("c-field", { label: "Environment name", placeholder: "production", className: "mono" });
+  const branches = el("c-field", { label: "Branches that may deploy", placeholder: "the default branch" });
+  const approve = el("c-check", { label: "Each run waits for your approval", checked: false });
+  const said = el("span", { className: "said", role: "alert" });
+  const form = el("form", { onsubmit: async (e) => {
+    e.preventDefault();
+    said.textContent = "";
+    try {
+      await host.data.setEnvironment(p.repo, name.value.trim(), list(branches.value), approve.checked);
+      host.toast(`Saved ${name.value.trim()}`);
+      name.value = ""; branches.value = ""; approve.checked = false;
+      load();
+    } catch (err) { said.textContent = String(err); }
+  } }, name, branches, approve,
+    el("div", { className: "buttons" }, el("c-button", { type: "submit", label: "Save environment" })), said);
+  load();
+  return el("section", { className: "card set ci-secrets" }, el("h2", { text: "Environments" }),
+    el("p", { className: "note", text: "A job that names one runs only from a branch it allows, on your own boxes, and never for a pull request." }), rows, el("h3", { text: "New environment" }), form);
+}
+
+// the runs held for the owner's approval; nothing is shown when there is none
+export function approvals(p, host) {
+  const box = el("div", { className: "card rrows", hidden: true });
+  const load = () => host.data.environmentWaiting(p.repo).then((waiting) => {
+    // one button a run and environment, however many jobs wait
+    const held = new Map();
+    for (const w of waiting) {
+      const at = `${w.run} ${w.environment}`;
+      held.set(at, { ...w, jobs: [...(held.get(at)?.jobs ?? []), w.job] });
+    }
+    box.hidden = !held.size;
+    box.replaceChildren(...[...held.values()].map((w) => {
+      const approve = el("c-button", { label: `Approve for ${w.environment}`, onclick: async () => {
+        approve.disabled = true;
+        try { await host.data.approveRun(p.repo, w.run, w.environment); host.toast("Approved"); await load(); }
+        catch (e) { host.fail(e); approve.disabled = false; }
+      } });
+      return el("div", { className: "rrow" }, el("div", { className: "what" },
+        el("span", { className: "head" }, el("c-badge", { text: "Waiting", tone: "blue" }), el("b", { text: w.jobs.join(", ") })),
+        el("span", { className: "by" }, el("span", { className: "mono", text: `${w.branch} ${w.commit.slice(0, 7)}` }))), approve);
+    }));
+  }).catch((e) => host.fail(e));
+  load();
+  return box;
+}
+
+export const ciSettings = (p, host) => [secretsCard(p, host), environmentsCard(p, host), onFailureCard(p, host)];

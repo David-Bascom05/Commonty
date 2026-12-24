@@ -446,3 +446,4 @@ c-repohead .forked a { color: var(--link); }
 .git .run-summary { margin-top: 8px; padding: 10px 14px; border: 1px solid var(--edge); border-radius: var(--r); }
 .git .set .grow-row.ci-fails { flex-direction: column; align-items: flex-start; gap: 4px; }
 .git .ci-secrets p.note, .git .ci-fails p.note { margin: 0; }
+.git .ci-secrets .rrows .ci-of { padding-left: 16px; }

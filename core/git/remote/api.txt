@@ -9,6 +9,7 @@ crate: pub mod ci
 crate: pub mod collabapp
 crate: pub mod device
 crate: pub mod dispatch
+crate: pub mod environments
 crate: pub mod gitcli
 crate: pub mod gixops
 crate: pub mod helper
@@ -75,6 +76,11 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: C
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Delete { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: DeleteBranch { repo: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Describe { repo: String, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: EnvironmentApprove { repo: String, run: String, environment: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: EnvironmentDelete { repo: String, name: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: EnvironmentSet { repo: String, name: String, branches: Vec<String>, approve: bool}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: EnvironmentWaiting { repo: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Environments { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Fork { owner: String, repo: String, name: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Images { repo: String, reference: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Issue { owner: Option<String>, repo: String, number: u64}
@@ -122,8 +128,8 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: R
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Runs { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Search { q: String, page: Option<usize>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SearchCode { q: String, page: Option<usize>, repo: Option<String>}
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SecretDelete { repo: String, name: String }
-crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SecretDelete { repo: String, name: String, environment: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SecretSet { repo: String, name: String, value: String, branches: Vec<String>, workflows: Vec<String>, environment: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Secrets { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SetIssue { owner: Option<String>, repo: String, number: u64, field: String, key: String, value: String}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tags { repo: String }
@@ -389,6 +395,33 @@ crate::dispatch: pub struct Dispatch<'a> :: pub settings: &'a Settings
 crate::dispatch: pub struct Dispatch<'a> :: pub who: Who
 crate::dispatch: pub struct Queue
 crate::dispatch: pub type Dispatched = (Vec<JobSpec>, Vec<(String, String)>)
+crate::environments: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Environment
+crate::environments: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Environment :: pub approve: bool
+crate::environments: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Environment :: pub branches: Vec<String>
+crate::environments: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Environment :: pub name: String
+crate::environments: #[derive(Debug, PartialEq, Eq)] pub enum Gate
+crate::environments: #[derive(Debug, PartialEq, Eq)] pub enum Gate :: Go
+crate::environments: #[derive(Debug, PartialEq, Eq)] pub enum Gate :: Refuse(String)
+crate::environments: #[derive(Debug, PartialEq, Eq)] pub enum Gate :: Wait
+crate::environments: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Waiting
+crate::environments: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Waiting :: pub branch: String
+crate::environments: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Waiting :: pub commit: String
+crate::environments: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Waiting :: pub environment: String
+crate::environments: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Waiting :: pub job: String
+crate::environments: #[derive(Debug, PartialEq, Eq, Serialize)] pub struct Waiting :: pub run: String
+crate::environments: impl Record
+crate::environments: pub const MOST: usize
+crate::environments: pub fn approve(c: &mut dyn Storage, queue: &crate::dispatch::Queue, repo: &str, run: &str, environment: &str) -> Result<(), String>
+crate::environments: pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
+crate::environments: pub fn gate(c: &mut dyn Storage, spec: &crate::dispatch::JobSpec, approved: bool) -> Result<Gate, String>
+crate::environments: pub fn get(c: &mut dyn Storage, repo: &str, name: &str) -> Result<Option<Environment>, String>
+crate::environments: pub fn judge(environment: &Environment, git_ref: &str, default_branch: &str, pull: bool, approved: bool) -> Gate
+crate::environments: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Environment>, String>
+crate::environments: pub fn name_ok(name: &str) -> bool
+crate::environments: pub fn set(c: &mut dyn Storage, repo: &str, environment: Environment) -> Result<(), String>
+crate::environments: pub fn sift(c: &mut dyn Storage, queue: &crate::dispatch::Queue, jobs: Vec<crate::dispatch::JobSpec>) -> Result<Sifted, String>
+crate::environments: pub fn waiting(c: &mut dyn Storage, queue: &crate::dispatch::Queue, repo: &str) -> Result<Vec<Waiting>, String>
+crate::environments: pub type Sifted = (Vec<crate::dispatch::JobSpec>, Vec<(crate::dispatch::JobSpec, String)>)
 crate::gitcli: #[derive(Clone, Default)] pub struct Git
 crate::gitcli: #[derive(Clone, Default)] pub struct Git :: pub dir: Option<PathBuf>
 crate::gitcli: impl Drop for KeptPack
@@ -821,6 +854,8 @@ crate::runs: #[derive(Debug, Default, PartialEq)] pub struct Moved :: pub stoppe
 crate::runs: impl Live
 crate::runs: impl Live :: pub fn words(&self) -> String
 crate::runs: impl Runs
+crate::runs: impl Runs :: pub fn approve(&self, key: &str, environment: &str) -> Result<(), String>
+crate::runs: impl Runs :: pub fn approved(&self, spec: &JobSpec) -> Result<bool, String>
 crate::runs: impl Runs :: pub fn artifacts_commit(&self, spec: &JobSpec, bare: &Path) -> Result<Option<String>, String>
 crate::runs: impl Runs :: pub fn at(app_dir: &Path) -> Runs
 crate::runs: impl Runs :: pub fn failing(&self, spec: &JobSpec, queue: &Queue, now: u64) -> Result<Moved, String>
@@ -844,18 +879,22 @@ crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Nam
 crate::secrets: pub const MOST: usize
 crate::secrets: pub fn choice(word: &str) -> Option<OnFailure>
 crate::secrets: pub fn delete(c: &mut dyn Storage, repo: &str, name: &str) -> Result<(), String>
-crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool) -> Result<Vec<Given>, String>
-crate::secrets: pub fn held(c: &mut dyn Storage, repo: &str) -> Result<Vec<Held>, String>
+crate::secrets: pub fn delete_in(c: &mut dyn Storage, repo: &str, environment: &str, name: &str) -> Result<(), String>
+crate::secrets: pub fn for_job(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, git_ref: &str, workflow: &str, fork: bool, environment: Option<&str>) -> Result<Vec<Given>, String>
+crate::secrets: pub fn held(c: &mut dyn Storage, repo: &str, environments: &[String]) -> Result<Vec<Held>, String>
 crate::secrets: pub fn list(c: &mut dyn Storage, repo: &str) -> Result<Vec<Named>, String>
+crate::secrets: pub fn list_in(c: &mut dyn Storage, repo: &str, environment: &str) -> Result<Vec<Named>, String>
 crate::secrets: pub fn on_failure(c: &mut dyn Storage, repo: &str) -> Option<OnFailure>
 crate::secrets: pub fn renamed(c: &mut dyn Storage, repo: &str, to: &str, held: Vec<Held>) -> Result<(), String>
 crate::secrets: pub fn set(c: &mut dyn Storage, repo: &str, name: &str, value: &str, branches: &[String], workflows: &[String], now: u64) -> Result<(), String>
+crate::secrets: pub fn set_in(c: &mut dyn Storage, repo: &str, environment: &str, name: &str, value: &str, now: u64) -> Result<(), String>
 crate::secrets: pub fn set_on_failure(c: &mut dyn Storage, repo: &str, to: Option<OnFailure>) -> Result<(), String>
+crate::secrets: pub fn values(c: &mut dyn Storage, repo: &str, names: &std::collections::BTreeSet<String>, environment: Option<&str>) -> Result<Vec<Zeroizing<String>>, String>
 crate::secrets: pub struct Given
 crate::secrets: pub struct Given :: pub name: String
 crate::secrets: pub struct Given :: pub reference: String
 crate::secrets: pub struct Given :: pub value: Zeroizing<String>
-crate::secrets: pub struct Held(Named, Zeroizing<String>)
+crate::secrets: pub struct Held(Named, Zeroizing<String>, Option<String>)
 crate::serve: impl Drop for Scratch
 crate::serve: impl Read for Scratch
 crate::serve: pub fn handle(with: With, local: &Local, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String>
