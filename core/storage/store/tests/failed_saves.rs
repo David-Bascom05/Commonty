@@ -73,7 +73,8 @@ fn at_every_step(change: Change) {
                 c.sync().unwrap();
                 assert_eq!(seen(&client_synced(&dir, "new", &bs)), now, "step {step}, a new device");
                 if !done {
-                    change(&mut c).unwrap();
+                    // only the save after it told as failed: that one again
+                    if now == before { change(&mut c).unwrap() } else { c.save().unwrap() }
                     let after = seen(&c);
                     assert!(after != before);
                     drop(c);
