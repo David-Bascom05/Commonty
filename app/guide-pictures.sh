@@ -14,19 +14,27 @@ picture() {
     Files) echo apps/files/list ;;
     FileViewer) echo apps/files/open ;;
     FilesBuckets) echo apps/files/buckets ;;
+    RecoveryShow) echo start-here/recovery-key ;;
+    Home) echo start-here/home ;;
+    SettingsDevice) echo start-here/this-device ;;
+    AddDevice) echo start-here/add-device ;;
+    AddDeviceAsks) echo start-here/approve ;;
+    Locked) echo start-here/locked ;;
   esac
 }
 
 # as the walk calls it after each step (WALK_SHOT)
 if [ "${1:-}" = --shot ]; then
   p=$(picture "$2")
-  [ -z "$p" ] || import -window root -crop 1280x800+0+0 +repage -resize 960x -strip -colors 128 "PNG8:$guide/$p.png"
+  [ -z "$p" ] && exit 0
+  sleep 3 # painted, and any passing notice gone
+  import -window root -crop 1280x800+0+0 +repage -resize 960x -strip -colors 128 "PNG8:$guide/$p.png"
   exit 0
 fi
 
 export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 LIBGL_ALWAYS_SOFTWARE=1
 status=0
-WALK_SECTIONS=files WALK_UNTIL=FilesBuckets WALK_SHOT="sh $here/guide-pictures.sh --shot" \
+WALK_SECTIONS=files,settings WALK_UNTIL=Locked WALK_SHOT="sh $here/guide-pictures.sh --shot" \
   xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- "${APP:-$here/../target/debug/commonty-app}" --walk || status=$?
 # 2 is the walk stopped where it was told to
 [ "$status" = 2 ]

@@ -1,54 +1,32 @@
 ---
 title: Join with an invite
-description: Make your Commonty account from a friend's invite, and save your recovery key.
+description: Make your Commonty account from your invite, and save your recovery key.
 ---
 
-Commonty is invite only for now: a member sends you an invite, and you make your account with it in the app.
+Commonty is invite only for now. With an invite you make your account in the app, in a few minutes.
 
 ## Make your account
 
-1. Open the app and choose **Join with an invite**.
-2. Paste the code from your invite.
-3. Pick a username. It's public, so people can find and share with you, and it's your mail address too.
-4. Save your recovery key: print it, or write it down somewhere safe.
-5. If the app asks, type back parts of the key to show it's saved, and set a PIN for this device.
+1. [Install the app](install.md) and open it.
+2. Choose **Join with an invite**.
+3. In **Invite code or link**, paste what your invite says. Click **Continue**.
+4. Under **Choose a username**, type a **Username**. It is public, so people can find and share with you, and it is your mail address too. Click **Continue**.
+5. **Save your recovery key**: click **Print**, or write it down. Then click **I've saved it**.
+6. **Check your recovery key**: type the two groups the app asks for, from your copy.
+7. If there is a **Set a device PIN** field, choose a PIN for this device.
+8. Click **Create account**.
 
-Your keys are made on this device and stay on your devices. Your password never reaches us.
+![The recovery key, shown once, with Print and I've saved it](recovery-key.png)
 
-## Your recovery key
+Your keys are made on this device and stay on your devices.
 
-> **Keep your recovery key.** It's the only way back in if you lose every device, and nobody, including us, can reset it.
+## If something goes wrong
 
-## Sign in on another device
+- You closed the app part way: open it and start from your invite again. Your username is held for you for a while.
+- A group you typed is not accepted: click **Show the key again** and compare your copy.
 
-You don't need your username or password, only a device that's already signed in.
+## Next
 
-### A new phone
-
-1. On your computer, open **Settings → Account → Add a device**. It shows a square code at once.
-2. On the phone, install Commonty, open it and tap **Scan a code from your computer**.
-3. Both screens show the same six-digit number. If they match, press **Approve** on the computer.
-
-The phone is in, and opens with your fingerprint, face or PIN from then on.
-
-No camera, or it won't read the code? Tap **Type the code instead** and type the letters shown under the square.
-
-### A new computer
-
-1. On the new computer, choose **Show a code for a signed-in device**.
-2. On a signed-in phone or computer, open **Settings → Account → Add a device**. Scan the new computer's code, or type it under **Or the new device shows a code**.
-3. Check that both screens show the same number, then press **Approve**.
-
-You can also start on the signed-in device and type its code on the new computer: choose **Type a code from a signed-in device**.
-
-### Keep your account yours
-
-- A code works for 5 minutes, for one device.
-- Nothing gets in until you press **Approve**. If you didn't start this, or the numbers differ, press **No**.
-- If your new device says the code was already used, press **No** and make a new one: someone else may have seen it.
-
-### Older versions
-
-Update both devices to the same release if you can. If your signed-in device is older and says no device is waiting, the new device offers to take your username instead.
-
-You can also sign in with your password or your recovery key.
+- [Your first day](first-day.md)
+- [Look after your recovery key](recovery-key.md)
+- [Sign in on another device](add-a-device.md)

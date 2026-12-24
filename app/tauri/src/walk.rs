@@ -1197,7 +1197,7 @@ fn desktop() -> Vec<Step> {
         // the guides, from the menu: there at once, searched, a link followed, and back
         s("Docs", "window.__docs = -1; window.__at = document.querySelector('c-header').opt('service', ''); const t = performance.now(); new MutationObserver((_, o) => { if (document.querySelector('.doc-page h1')) { window.__docs = performance.now() - t; o.disconnect(); } }).observe(document.getElementById('view'), { childList: true, subtree: true }); __w.menu('Docs')", "=(window.__note = `the first page in ${Math.round(window.__docs)} ms`) && window.__docs >= 0 && document.querySelectorAll('.doc-entry').length >= 3 && document.querySelector('.doc-entry[aria-current=page]')"),
         s("DocsSearch", "__w.type('.doc-side input', 'recovery key')", "=document.querySelector('.doc-entry small')"),
-        s("DocsLink", "__w.type('.doc-side input', ''); __w.click('.doc-entry', 'Install the app'); __w.click('.doc-link', 'Sign in on another device')", "=document.querySelector('.doc-page h1')?.textContent === 'Join with an invite'"),
+        s("DocsLink", "__w.type('.doc-side input', ''); __w.click('.doc-entry', 'Install the app'); __w.click('.doc-link', 'Sign in on another device')", "=document.querySelector('.doc-page h1')?.textContent === 'Sign in on another device'"),
         s("DocsBack", "__w.click('.doc-side .back-link'); setTimeout(() => __w.click('.doc-side .back-link'), 100); setTimeout(() => __w.click('.doc-side .back-link'), 200)", "=!document.querySelector('.docs-page') && document.querySelector('c-header')"),
         s("Mail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("MailRead", "__w.click('.mail .msg')", ".reader .text-body"),
