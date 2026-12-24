@@ -997,6 +997,9 @@ fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
         if over.is_none() { break; }
     }
     if let Some(read) = over { o.lib.write().unwrap_or_else(|e| e.into_inner()).apply_over(read)?; }
+    // what an add left with no entry, once its time has passed
+    let now = commonty_app_device::device::now() as i64;
+    if let Err(e) = o.lib.write().unwrap_or_else(|e| e.into_inner()).free_unused(b, now) { eprintln!("movies: files not freed yet: {e}"); }
     send_unsent(o, mine)
 }
 

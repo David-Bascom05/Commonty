@@ -322,3 +322,51 @@ fn going_over_an_overtaken_read_does_not_bring_back_what_this_device_freed() {
     m.apply_over(back).unwrap();
     assert!(m.library().titles.is_empty() && m.library().videos.is_empty(), "freed here, not brought back by an older read");
 }
+
+// A store that takes `left` more writes and then no more, as a full disk
+struct Fills<'a> { mem: &'a Mem, left: std::sync::atomic::AtomicUsize }
+impl Fills<'_> {
+    fn room(&self) -> Result<(), String> {
+        self.left.fetch_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1)).map(drop).map_err(|_| "no storage space".into())
+    }
+}
+impl Blobs for Fills<'_> {
+    fn get(&self, n: &str) -> Result<Vec<u8>, String> { self.mem.get(n) }
+    fn put(&self, n: &str, b: &[u8]) -> Result<(), String> { self.room()?; self.mem.put(n, b) }
+    fn delete(&self, n: &str) -> Result<(), String> { self.room()?; self.mem.delete(n) }
+    fn list(&self, p: &str) -> Result<Vec<(String, String)>, String> { self.mem.list(p) }
+    fn age(&self) -> Option<i64> { Some(0) }
+}
+
+// Adding a video stopped by a full disk at any write leaves no file for good:
+// what has no entry is freed in time, and a video that was added keeps its own
+#[test]
+fn files_of_a_video_not_added_are_freed() {
+    const WEEKS: i64 = 8 * 86_400;
+    for n in 0.. {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Mem::default();
+        let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "family1").unwrap();
+        let file = bytes(2 << 20, 7);
+        let f2 = file.clone();
+        let open = move || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(f2.clone()))) };
+        let mut a = adding("Charade (1963).mp4", file.len() as u64);
+        a.subtitles = vec![("en".into(), "WEBVTT".into())];
+        let t = m.title_for(&lib, a.kind, &a.title, a.year, 100).unwrap();
+        let full = Fills { mem: &lib, left: n.into() };
+        let added = m.add_file(&full, &open, a, &t, 100).is_ok();
+        // an app before this one fails to empty Trash on a mark whose file is not there
+        if let Ok(marks) = lib.get("movies/marks") {
+            let marks: std::collections::BTreeMap<String, i64> = serde_json::from_slice(&marks).unwrap();
+            for name in marks.keys() { assert!(lib.get(name).is_ok(), "write {n}: {name} marked and not written"); }
+        }
+        drop(m);
+        let mut m = Movies::open(dir.path(), [1; 32], [2; 32], "family1").unwrap();
+        m.refresh(&lib, &Mine(&Mem::default())).unwrap();
+        m.free_unused(&lib, 100 + WEEKS).unwrap();
+        m.free_unused(&lib, 100 + 2 * WEEKS).unwrap();
+        let files = lib.list("movies/o/").unwrap().len() + lib.list("movies/s/").unwrap().len();
+        assert_eq!(files, if added { 2 } else { 0 }, "write {n}");
+        if added { break; }
+    }
+}

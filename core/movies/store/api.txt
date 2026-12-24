@@ -36,6 +36,7 @@ crate: impl Movies :: pub fn due(&self, now: i64) -> Vec<&Title>
 crate: impl Movies :: pub fn fetch(from: Snapshot, b: &dyn Blobs, mine: &Mine) -> Result<Fetched, String>
 crate: impl Movies :: pub fn fetch_art(&self, b: &dyn Blobs)
 crate: impl Movies :: pub fn flush_kept(&self)
+crate: impl Movies :: pub fn free_unused(&mut self, b: &dyn Blobs, now: i64) -> Result<(), String>
 crate: impl Movies :: pub fn keep_art(&self, name: &str, bytes: Vec<u8>) -> Arc<Vec<u8>>
 crate: impl Movies :: pub fn keep_head(&self, r: &Opening, bytes: Vec<u8>) -> Arc<Vec<u8>>
 crate: impl Movies :: pub fn library(&self) -> &Library
