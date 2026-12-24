@@ -238,18 +238,6 @@ mod tests {
     use commonty_storage::client::{finish_join, request_join};
     use std::sync::Arc;
 
-    // the sync's work, as the device runs it, on documents held in a cell instead of the sitting's memory
-    fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Client) {
-        open_if_kept(state, dir, client);
-        let Some(o) = state.as_mut() else { return };
-        let cell = std::cell::RefCell::new(&mut o.pages);
-        let mut b = Boxes { client, dir: &o.dir, seal: o.seal };
-        let with = |f: &mut dyn FnMut(&mut Pages)| f(&mut cell.borrow_mut());
-        if let Err(e) = sync_unlocked(&with, &mut b).and_then(|_| b.client.save().map_err(|e| e.to_string())) {
-            eprintln!("pages: left for the next sync: {e}");
-        }
-    }
-
     fn rec(i: usize) -> BoxRec {
         BoxRec { place: i as u64 + 1, path: format!("mem:{}", i + 1), region: format!("r{i}"), home: format!("h{i}"), name: format!("b{i}") }
     }

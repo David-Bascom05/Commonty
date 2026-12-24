@@ -165,13 +165,6 @@ fn not_signed(bytes: &[u8], id: &DocId, dev: &DeviceKey, seq: u64) -> bool {
 }
 
 /// Everything about syncing that Pages remembers
-struct Pulling {
-    ctx_start: (u64, Vec<u8>),
-    fresh: Vec<DocId>,
-    side_is_new: bool,
-    taken: usize,
-}
-
 #[derive(Default)]
 pub struct Syncing {
     // this device's changes in each document that are in storage, and journaled
@@ -207,6 +200,8 @@ pub struct Syncing {
     // see `read_own_first`
     behind: bool,
     pub(super) said: Option<String>,
+    // see `Pages::remote`
+    remote: u64,
     flusher: Flusher,
     // what has been taken from the boxes' objects, and refused
     ledgers: HashMap<DocId, Ledger>,
@@ -230,11 +225,6 @@ pub struct Syncing {
     snapped_for: u64,
     // what could not be read or was refused, newest last, to be said
     problems: Vec<String>,
-    // how many objects from other devices the pulls have taken in: the window asks this (and only this) to know
-    // whether the open page may have changed
-    remote: u64,
-    // a pull in steps, between its first and its last
-    pulling: Option<Pulling>,
     // objects refused, with where the list of pages and the account stood: tried again
     // once either has changed, never marked seen
     refused_at: HashMap<String, (u64, Vec<u8>)>,
@@ -430,37 +420,16 @@ impl Pages {
             };
             let signed = update::seal_with(id, self.kind_of(&id), seq, at, &body, me, &|m| o.sign(m));
             let packed = update::pack(&signed, &body);
-            out.push(Step { path: object_path(&id, &me, seq), after: After::Pushed { id, to, seq, len: packed.len() as u64 }, bytes: Some(packed) });
+            let path = object_path(&id, &me, seq);
+            o.put(&path, &packed)?;
+            self.sync.pushed.insert(id, to);
+            self.sync.own_seq.insert(id, seq);
+            self.sync.seen.insert(path);
+            let c = self.sync.since.entry(id).or_default();
+            c.0 += 1;
+            c.1 += packed.len() as u64;
+            n += 1;
         }
-        out
-    }
-
-    /// A step that went (its object written, or deleted): what this device now knows
-    pub fn done(&mut self, step: &Step) {
-        match &step.after {
-            After::Pushed { id, to, seq, len } => {
-                self.sync.pushed.insert(*id, *to);
-                self.sync.own_seq.insert(*id, *seq);
-                self.sync.seen.insert(step.path.clone());
-                let c = self.sync.since.entry(*id).or_default();
-                c.0 += 1;
-                c.1 += len;
-            }
-            After::Snapshot { id, n, covered, revoked } => {
-                self.sync.seen.insert(step.path.clone());
-                self.sync.snap_seq.insert(*id, *n);
-                self.sync.snaps.entry(*id).or_default().push((*n, *covered));
-                self.sync.since.insert(*id, (0, 0));
-                self.sync.snapshot_due.remove(id);
-                for w in revoked { self.sync.snapped.insert((*id, *w)); }
-            }
-            After::Deleted { id, seq } => { self.sync.deleted_upto.insert(*id, *seq); }
-        }
-    }
-
-    /// After a push's objects were written: the flush is over, and every document is kept whole on this device
-    /// (`compacted`: what the snapshots' writing said, returned once that is kept)
-    pub fn finish_push(&mut self, o: &mut dyn Objects, compacted: Result<(), String>) -> Result<(), String> {
         self.sync.flusher.flushed();
         // the journal goes once the whole documents are on the disk (`save`)
         let compacted = self.compact(o);
@@ -473,17 +442,15 @@ impl Pages {
     /// Snapshots where a document has grown past the design's limits or a
     /// device that wrote in it has been removed; covered update objects of
     /// this device's that are thirty days old go
-    pub fn plan_compact(&mut self, o: &dyn Objects) -> Vec<Step> {
+    fn compact(&mut self, o: &mut dyn Objects) -> Result<(), String> {
         let me = o.device();
         let at = o.chain().position();
-        let chain = o.chain();
-        let mut out = vec![];
         for id in self.all_ids() {
             let (count, bytes) = self.sync.since.get(&id).copied().unwrap_or((0, 0));
             if !(self.sync.snapshot_due.contains(&id) || layout::should_compact(count, bytes)) { continue; }
             let Some(d) = self.doc_ref(&id) else { continue };
-            let Ok(mut body) = d.snapshot() else { continue };
-            if body.len() > MAX_UPDATE { let Ok(b) = d.shallow() else { continue }; body = b; }
+            let mut body = d.snapshot().map_err(err)?;
+            if body.len() > MAX_UPDATE { body = d.shallow().map_err(err)?; }
             if body.len() > MAX_UPDATE { continue; }
             let Some(n) = self.next(&id, &me, Put::Snapshot) else { continue };
             let signed = update::seal_with(id, self.kind_of(&id), n, at, &body, me, &|m| o.sign(m));
@@ -512,7 +479,7 @@ impl Pages {
                 if names.iter().all(|(_, p)| o.delete(p).is_ok()) { self.sync.deleted_upto.insert(id, covered - 1); }
             }
         }
-        out
+        Ok(())
     }
 
     /// What this device kept could not be read, and is told once: until its
@@ -613,12 +580,6 @@ impl Pages {
         self.sync.remote
     }
 
-    /// Other devices' updates and snapshots (and this device's own, on a
-    /// fresh start), each checked before it is taken; one that fails is left
-    /// out, counted in `refused`, and never read again. Returns how many
-    /// were taken. Done at once, for a caller that holds the pages while it
-    /// does it; a sync that must not hold them over storage's answers does
-    /// the same in steps (`pull_begin`, `pull_wanted`, `pull_apply`, `pull_end`)
     pub fn pull(&mut self, o: &dyn Objects) -> Result<usize, String> {
         let chain = o.chain();
         let side = sidebar_id(PRIVATE);
@@ -628,34 +589,6 @@ impl Pages {
         let mut fresh: Vec<DocId> = vec![];
         // the sidebar read back from storage, not one this device already holds (with edits of its own to send)
         let side_is_new = !self.sidebars.contains_key(PRIVATE);
-        self.sync.pulling = Some(Pulling { ctx_start, fresh: vec![], side_is_new, taken: 0 });
-    }
-
-    /// The objects to ask storage for in `pass` (0, then 1 for what was refused for want of the page list or
-    /// the account, which the first pass may have brought): their paths, the sidebar first, snapshots before the
-    /// updates after them. Reads this device's own memory and the catalog, never an object
-    pub fn pull_wanted(&self, o: &dyn Objects, pass: usize) -> Vec<String> {
-        let Some(st) = &self.sync.pulling else { return vec![] };
-        let side = sidebar_id(PRIVATE);
-        let chain = o.chain();
-        let now = self.context(&chain);
-        let mut found: Vec<(DocId, Put, DeviceKey, u64, String)> = o.list(ROOT).into_iter()
-            .filter(|p| !self.sync.seen.contains(p))
-            .filter(|p| match self.sync.refused_at.get(p) {
-                // refused before and nothing it could wait on has changed: not asked again
-                Some(c) => if pass == 0 { *c != st.ctx_start } else { *c != now },
-                None => pass == 0,
-            })
-            .filter_map(|p| parse_path(&p).map(|(d, w, v, s)| (d, w, v, s, p)))
-            .collect();
-        found.sort_by(|a, b| ((a.0 != side), &a.0, (a.1 == Put::Update), &a.2, a.3).cmp(&((b.0 != side), &b.0, (b.1 == Put::Update), &b.2, b.3)));
-        found.into_iter().map(|f| f.4).collect()
-    }
-
-    /// What storage answered for `pull_wanted`'s paths, each checked and taken or refused. CPU and memory only
-    pub fn pull_apply(&mut self, o: &dyn Objects, got: Vec<(String, Result<Vec<u8>, String>)>) -> Result<(), String> {
-        let chain = o.chain();
-        let me = o.device();
         let mut taken = 0;
         let mut given = HashSet::new();
         // a second pass: what was refused for want of the page list or the account, which this
@@ -672,7 +605,7 @@ impl Pages {
             }
             for (id, what, dev, seq, path) in std::mem::take(&mut found) {
                 // an object that cannot be read now is asked for again next time, and said
-                let bytes = match got {
+                let bytes = match o.get(&path) {
                     Ok(b) => b,
                     Err(e) => {
                         self.sync.seen.remove(&path);
@@ -729,7 +662,9 @@ impl Pages {
                     continue;
                 }
                 given.insert(id);
+                // one more thing from another device taken in (or waiting for what it builds on): the window asks only this
                 let (waiting, at) = (doc.waiting(), doc.version());
+                self.sync.remote += 1;
                 if !self.sync.waits.contains_key(&path) {
                     let (entry, size) = ((id, body), signed.header.body_len as usize);
                     if self.sync.journal.contains(&entry) {
@@ -759,20 +694,8 @@ impl Pages {
                     if dev == me { let s = self.sync.snap_seq.entry(id).or_insert(0); *s = (*s).max(seq); }
                 }
                 taken += 1;
+            }
         }
-        if let Some(st) = self.sync.pulling.as_mut() {
-            st.taken += taken;
-            st.fresh.extend(fresh);
-        }
-        Ok(())
-    }
-
-    /// The last step: what a document read back from this device's own objects settles, and the snapshots due
-    pub fn pull_end(&mut self, o: &dyn Objects) -> Result<usize, String> {
-        let chain = o.chain();
-        let side = sidebar_id(PRIVATE);
-        let Some(st) = self.sync.pulling.take() else { return Ok(0) };
-        let (fresh, side_is_new, taken) = (st.fresh, st.side_is_new, st.taken);
         // a document read back from this device's own objects has nothing of
         // its own to send: what it holds was already written
         let mut back = fresh;
