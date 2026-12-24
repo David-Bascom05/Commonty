@@ -87,4 +87,4 @@
 .adding .two { display: flex; gap: 10px; }
 .adding .two > * { flex: 1; }
 
-.meta .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--link); cursor: pointer; }
+.settings .meta .linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--link); cursor: pointer; }
