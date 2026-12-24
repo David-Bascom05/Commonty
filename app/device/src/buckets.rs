@@ -20,7 +20,7 @@ use commonty_buckets::public::List;
 use commonty_buckets::store::{Bucket, Failed};
 use commonty_buckets_files::publish::{list, publish, send, withdraw, Publication};
 use commonty_buckets_files::{Files, Spaces};
-use commonty_storage::keys::seal_to;
+use commonty_storage::keys::{seal_to, DeviceKey};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -80,25 +80,33 @@ pub(crate) fn state_name(device: &Device, what: &str) -> Result<String, String> 
 
 /// A file sealed to this device, None if it was never written.
 fn load_sealed(device: &Device, name: &str) -> Result<Option<Vec<u8>>, String> {
+    let key = device.with_client(|c| Ok(c.device_key()))?;
+    load(&device.dir, name, key.as_ref())
+}
+
+fn load(dir: &std::path::Path, name: &str, key: &dyn DeviceKey) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
-    let file = match std::fs::File::open(device.dir.join(name)) {
+    let file = match std::fs::File::open(dir.join(name)) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
     };
     let mut sealed = Vec::new();
     file.take(LIMIT).read_to_end(&mut sealed).map_err(|e| e.to_string())?;
-    let key = device.with_client(|c| Ok(c.device_key()))?;
     Ok(Some(key.unseal(&sealed).map_err(|e| e.to_string())?))
 }
 
 pub(crate) fn save_sealed(device: &Device, name: &str, bytes: &[u8]) -> Result<(), String> {
     let key = device.with_client(|c| Ok(c.device_key()))?;
+    save(&device.dir, name, key.as_ref(), bytes)
+}
+
+fn save(dir: &std::path::Path, name: &str, key: &dyn DeviceKey, bytes: &[u8]) -> Result<(), String> {
     let sealed = seal_to(&key.seal_public(), bytes).map_err(|e| e.to_string())?;
     if sealed.len() as u64 >= LIMIT {
         return Err("too much for this device to keep".into());
     }
-    commonty_storage::boxes::atomic_write(&device.dir, name, &sealed, None).map_err(|e| e.to_string())
+    commonty_storage::boxes::atomic_write(dir, name, &sealed, None).map_err(|e| e.to_string())
 }
 
 /// A sealed file of this device's: `what` it holds.
@@ -113,6 +121,24 @@ impl<H: Holds> Keep for Kept<H> {
     fn save(&self, state: &[u8]) -> Result<(), String> {
         let device = self.0.device();
         save_sealed(device, &state_name(device, self.1)?, state)
+    }
+}
+
+/// The keys' sealed file, for a store that outlives the call that opened it
+/// without holding the device
+struct KeptKeys {
+    dir: std::path::PathBuf,
+    name: String,
+    key: Arc<dyn DeviceKey>,
+}
+
+impl Keep for KeptKeys {
+    fn load(&self) -> Result<Option<Vec<u8>>, String> {
+        load(&self.dir, &self.name, self.key.as_ref())
+    }
+
+    fn save(&self, state: &[u8]) -> Result<(), String> {
+        save(&self.dir, &self.name, self.key.as_ref(), state)
     }
 }
 
@@ -163,14 +189,19 @@ fn keys_from_the_buckets_file(device: &Device) -> Result<(), String> {
 /// This computer's one key store, the same for every service it checks keys
 /// for, opened once a sitting. A lock drops it, and every secret with it.
 pub fn keys<H: Holds>(held: &H) -> Result<Arc<KeyStore>, String> {
-    let device = held.device();
+    keys_of(held.device())
+}
+
+pub fn keys_of(device: &Device) -> Result<Arc<KeyStore>, String> {
     let slot = || device.keys.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(up) = slot().as_ref() {
         return Ok(up.clone());
     }
     let sitting = device.sitting().ok_or("Commonty is locked")?;
     keys_from_the_buckets_file(device)?;
-    let opened = Arc::new(KeyStore::open(Box::new(Kept(held.clone(), "keys")))?);
+    let key = device.with_client(|c| Ok(c.device_key()))?;
+    let kept = KeptKeys { dir: device.dir.clone(), name: state_name(device, "keys")?, key };
+    let opened = Arc::new(KeyStore::open(Box::new(kept))?);
     let mut slot = slot();
     if device.sitting() != Some(sitting) {
         return Err("Commonty is locked".into());
