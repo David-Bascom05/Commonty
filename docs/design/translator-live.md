@@ -42,6 +42,42 @@ translator (translator.md).
 - **Solid words are never taken back.** Words still open are not shown: with
   only the likely ones shown, 18 to 30% of them changed, to gain 0.3 to 0.5 s.
 
+## What the times leave out
+
+"Solid after 0.95 s" starts where the sound given to the listener stood when
+the text handed to the translator first held the word, and stops when its
+translation is final. The listener's computing is in it; its wait for enough
+sound to know the word is not. Nor are the microphone, the screen's drawing or
+Bluetooth: the sound is a recording fed in at real speed. A translated word is
+matched by its share of the line, not by its meaning.
+
+On an English meeting whose words have known times (AMI ES2004a, 613 moments)
+the same moments give:
+
+| | Median | Slowest tenth |
+| --- | --- | --- |
+| Our clock | 0.99 s | 1.91 s |
+| From the end of the spoken word | 1.68 s | 2.59 s |
+
+The Mandarin talk has no such word times; with the 0.44 s below it is about
+1.4 s, an estimate.
+
+**The whole path as the app has it**, five minutes each way on the Pixel 9: the
+engine in one process, the phone's own voice in another, following the engine's
+events live by the rule under "The spoken output". From the end of the spoken
+word, median and slowest tenth:
+
+| | Mandarin to English | English to Mandarin |
+| --- | --- | --- |
+| Read, every word | 1.8 / 3.0 s | 2.0 / 3.3 s |
+| Read, the newest word each time words became final | 1.4 / 2.4 s | 1.6 / 2.6 s |
+| Heard, every word | 2.9 / 4.9 s | 3.8 / 6.1 s |
+
+0.44 s of each Mandarin figure is estimated. The playing was counted, not
+sounded. No word was left as text only, no sound was lost, and it was never
+said to be behind. It took 1.65 to 1.7 GB when loaded and up to 2.2 GB in use,
+and left at least 1,073 MB free; the skin reached 38.9 C.
+
 ## The plan for one second
 
 From a word said to its translation on the screen, live on the phone, ten
@@ -189,6 +225,13 @@ laptop GPU with the same layout):
   sound. It takes about 235 MB and gives back all but 40 MB when closed; a
   second opening did not add to that by more than 3 MB.
 
+  Live on the Pixel 9 beside the translator for 30 minutes: 3,773 runs of the
+  model, one for every 480 ms of sound, median 113 ms, two over 240 ms (the
+  slower, 277 ms, closed the recording), none over 480 ms. While sound came it
+  was never more than 286 ms behind, no later at the end than at the start,
+  and no sound was missing. Words were solid after 0.96 s (median), 1.51 s for
+  the slowest tenth; the phone's skin reached 41.2 C.
+
 - **ONNX Runtime is built from source**, 1.32.0, with only the operators this
   model uses and without the part that reports to Microsoft, which their own
   Android build has switched on. `native/offline.sh` looks at the finished
@@ -199,8 +242,9 @@ laptop GPU with the same layout):
   was measured is under "Who speaks".
 - The screens are built on the stand-in (feature `stand-in`), which keeps the
   same contract tests.
-- **`unload` gives the memory back.** Shown on a laptop, three times loaded
-  and closed; not yet on the phone.
+- **`unload` gives the memory back.** On the Pixel 9, twice in each of
+  two runs: loaded in 7.8 to 10.0 s, all but 105 to 122 MB given back, and the
+  next talk worked.
 - **The models are a pack** (`pack.json`): five files, 1.18 GB, each with its
   size, hash and licence. Where it is downloaded from is not decided.
 
@@ -342,8 +386,41 @@ them. From a word said to its translation heard, without Bluetooth:
 | The rule above, silence not cut | 3.6 s | 6.4 s | 7.2 s |
 | The rule above | 2.8 s | 4.5 s | 5.4 s |
 
+The other way, ten minutes of an English meeting (AMI ES2004a) heard in Mandarin
+(`cmn-cn-x-ccc-local`, measured alone), pieces up to a mark or from 7
+characters on:
+
+| | Median | Slowest tenth | Furthest behind |
+| --- | --- | --- | --- |
+| The rule above, silence not cut | 6.2 s | 9.7 s | 7.8 s, and 2.2% of the words as text only |
+| The rule above | 3.6 s | 5.3 s | 4.7 s |
+
+The listener's part is taken as 0.69 s here and as 0.44 s for Mandarin speech.
+
 - **The goal of 2 s is not met.** 1.8 s (median) pass before a piece can be
   spoken; the rest is speaking it and the line before it.
+- **Where that time goes** (means, Mandarin to English / English to Mandarin):
+  listener 0.44 / 0.69 s, until the translation is final 1.13 / 1.13 s,
+  collecting the piece 0.28 / 0.31 s, the voice's first sound 0.08 / 0.08 s,
+  waiting behind the piece before 0.56 / 0.87 s, speaking the words before it
+  in its piece 0.55 / 0.66 s.
+- **Words are not spoken before they are final.** Replayed from the same runs,
+  speaking each word when it is first written gains 0.71 s, and 27 / 31% of the
+  words then differ from the final text; with two newer words behind it the
+  gain is 0.15 / 0.36 s for 5 / 16%. Speaking early only what the translator is
+  sure of gains less:
+
+  | Sure of | Gain (mean) | Words that differ |
+  | --- | --- | --- |
+  | 99% | 0.07 / 0.01 s | 1.9 / 0.2% |
+  | 95% | 0.14 / 0.03 s | 4.1 / 0.4% |
+  | 90% | 0.20 / 0.06 s | 6.0 / 1.1% |
+  | 80% | 0.30 / 0.11 s | 9.2 / 3.5% |
+  | 60% | 0.50 / 0.29 s | 17.8 / 10.5% |
+
+  18 of 50 such words at 80%, judged by hand, changed the meaning. How sure it
+  was comes from a laptop, which wrote exactly what the phone had written in
+  78% of the requests, so part of the difference is the laptop's.
 - Nobody has listened to the speech with its silence cut.
 - The voice itself is quick: first sound after 77 ms (median) beside the
   translator, 100 ms for the slowest tenth.
