@@ -116,7 +116,7 @@ pub trait PhotosImportExt {
     fn photos_import_run(&self, found: Vec<Found>);
     fn photos_resume(&self);
     fn photos_import_pending(&self, list: Vec<Pending>, stage: &str);
-    fn already_in(&self, f: &Pending) -> bool;
+    fn already_in(&self, f: &Pending) -> Option<[u8; 32]>;
 }
 
 impl PhotosImportExt for Device {
@@ -286,7 +286,13 @@ impl PhotosImportExt for Device {
                 at += 1;
                 let f = &list[i];
                 if let Err(e) = f.unchanged() { set(&|p| { p.failed.push(e.clone()); p.done += 1; }); list[i].size = u64::MAX; continue; }
-                if self.already_in(f) { set(&|p| p.done += 1); list[i].size = u64::MAX; continue; }
+                if let Some(id) = self.already_in(f) {
+                    // in before the stop, its albums not yet joined
+                    for album in &f.albums { albums.entry(album.clone()).or_default().push(id); }
+                    set(&|p| p.done += 1);
+                    list[i].size = u64::MAX;
+                    continue;
+                }
                 if f.size >= BIG { batch.push((i, Bring::Big(f.path.clone(), f.upload(Vec::new())))); held = BIG; continue; }
                 match std::fs::read(&f.path) {
                     Ok(bytes) => {
@@ -346,10 +352,10 @@ impl PhotosImportExt for Device {
 
     // whether a listed file is in the library already (an import stopped
     // after it was brought in, before the list was written)
-    fn already_in(&self, f: &Pending) -> bool {
-        let Ok(p) = crate::photos::library_of(self) else { return false };
+    fn already_in(&self, f: &Pending) -> Option<[u8; 32]> {
+        let p = crate::photos::library_of(self).ok()?;
         let lib = p.read().unwrap_or_else(|e| e.into_inner());
-        lib.library().items.values().any(|i| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken))
+        lib.library().items.iter().find(|(_, i)| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken)).and_then(|(id, _)| commonty_photos_core::fingerprint::parse(id))
     }
 }
 

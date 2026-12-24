@@ -917,7 +917,9 @@ pub fn read_log_with(bytes: &[u8], snapshot: u64, open: Option<&OpenRecord>) -> 
         first.is_some_and(|p| get_record(&p, gens, keys).is_ok())
     };
     let (gens, keys) = match said {
-        Some(form) if of == snapshot && (form == now || open.is_none() || reads(form)) => {
+        // (with no first record there is nothing to try the form on: an older
+        // app's log that no save has gone into yet)
+        Some(form) if of == snapshot && (form == now || open.is_none() || framed(bytes, HEAD).is_none() || reads(form)) => {
             out.whole = HEAD;
             form
         }
@@ -1010,6 +1012,23 @@ impl Catalog {
 #[cfg(test)]
 mod log_tests {
     use super::*;
+
+    // what 0.11 left after sign-up: its form, this catalog's, nothing saved
+    #[test]
+    fn an_older_apps_log_with_no_record_yet_is_read_as_empty() {
+        let sealed: &OpenRecord = &|_| None;
+        for magic in [LOG_MAGIC_02, LOG_MAGIC_01] {
+            let head = [&magic[..], &3u64.to_le_bytes()].concat();
+            // bare, and with a first record a crash cut short
+            for log in [head.clone(), [&head[..], &[9u8; 20]].concat()] {
+                let read = read_log_with(&log, 3, Some(sealed)).unwrap();
+                assert_eq!((read.records.len(), read.whole, read.damaged), (0, HEAD, false));
+            }
+        }
+        // a later form is still refused, empty or not
+        let later = [&b"CTYLOG04"[..], &3u64.to_le_bytes()].concat();
+        assert!(read_log_with(&later, 3, Some(sealed)).is_err());
+    }
 
     #[test]
     fn a_newer_versions_log_is_an_error_not_an_empty_one() {
