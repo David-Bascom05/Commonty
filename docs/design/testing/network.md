@@ -118,8 +118,10 @@ queue; the whole network must stay under two minutes there.
    Limits held: 10 s in a house, 30 s across homes. About 4 s. So the
    transport itself does not send one house through the relay when both boxes
    say their house address or none; the open fault is above it, or in a
-   network these cases do not have. Still to add: a VPN as the default route,
-   two interfaces, a relay that goes away.
+   network these cases do not have. Also direct: a house whose machines have
+   a VPN holding the default route (one that carries nothing), or a second
+   interface with the same address on both. A punched path keeps carrying
+   bytes after the relay is gone.
 3. **Cuts and restarts in (1)** (built: `converge.rs`). The one link between
    two boxes drops and heals, and a box restarts from its file, anywhere in
    any order of records. Promise: both boxes end with the same records, and a
@@ -127,8 +129,12 @@ queue; the whole network must stay under two minutes there.
    is in memory, so sources say it again after a restart, as devices do when
    they reconnect. The in-process transport now ends a connection's streams
    when it closes, as QUIC does (`transport/tests/contract.rs`). About 8 s
-   every run. Still to add: followers reconnecting, each with every change or
-   a `gap`.
+   every run. A follower, across cuts of its link and restarts of its box,
+   hears of every change stored there or gets a `gap`, and with no restart
+   every change once (`feed/tests/cuts.rs`, 1 s). Not promised: a signal
+   from another box made while the two cannot reach each other. The hourly
+   resync finds it (feed.md, Following). A `gap` when a box link comes back
+   would close that, at one sync a follower for each relink.
 4. **Old beside new, in bytes** (built: `feed/tests/releases.rs`,
    `network/tests/releases.rs`): frames and records as v0.46 wrote them, kept
    in `releases/`, read by this tree and written back byte for byte, and the
