@@ -16,6 +16,8 @@
   # the microphone (cpal) and the ggml engine's CMake build (Dictation)
   alsa-lib,
   cmake,
+  libx11,
+  libxtst,
   # libudev: security keys over USB HID (app/authn, hidapi)
   udev,
   webkitgtk_4_1,
@@ -232,7 +234,8 @@ let
     # the tray icon's library is opened at run time
     # and git after the system's own, for Git
     preFixup = ''
-      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator ]})
+      # Dictation types and holds its shortcut through the X libraries it opens at run time (typex)
+      gappsWrapperArgs+=(--prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ libayatana-appindicator libx11 libxtst ]})
       gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ git ]})
     '';
     meta.mainProgram = "commonty-app";

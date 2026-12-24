@@ -38,16 +38,42 @@ pub trait Host {
     fn note(&mut self, what: &str);
 }
 
-#[derive(Default)]
 pub struct Dictator {
     /// the app the chord was pressed in, until it is released
     target: Option<String>,
+    /// when the chord went down, if it is down
+    pressed: Option<std::time::Duration>,
+    /// a tap started the recording: the next press ends it
+    toggled: bool,
+    /// the press that ended a tapped recording: its release means nothing
+    ignore_up: bool,
+    began: std::time::Instant,
+}
+
+impl Default for Dictator {
+    fn default() -> Dictator {
+        Dictator { target: None, pressed: None, toggled: false, ignore_up: false, began: std::time::Instant::now() }
+    }
 }
 
 impl Dictator {
+    /// An edge now. Hold to talk, or tap (a press shorter than `session::TAP`) to start and press again to stop.
     pub fn edge<H: Host>(&mut self, h: &mut H, e: Edge) {
+        let at = self.began.elapsed();
+        self.edge_at(h, e, at);
+    }
+
+    /// An edge at `at` (time since the first one's clock started): the rule, apart from the clock, for tests.
+    pub fn edge_at<H: Host>(&mut self, h: &mut H, e: Edge, at: std::time::Duration) {
         match e {
+            Edge::Down if self.toggled => {
+                // the second press of a tap: stop now
+                self.toggled = false;
+                self.ignore_up = true;
+                self.finish(h);
+            }
             Edge::Down => {
+                self.pressed = Some(at);
                 let app = h.active_app();
                 // a password manager, or whatever the account said never for
                 if h.account().mode_for(app.as_deref()).is_none() {
@@ -62,37 +88,49 @@ impl Dictator {
                 self.target = app;
             }
             Edge::Up => {
+                if std::mem::take(&mut self.ignore_up) {
+                    return;
+                }
                 if !h.recording() {
                     return;
                 }
-                let app = self.target.take();
-                let mode = h.account().mode_for(app.as_deref()).unwrap_or(Mode::Raw);
-                let text = match h.finish(app.as_deref()) {
-                    Ok(t) => t,
-                    Err(e) => {
-                        h.note(&e);
-                        return;
-                    }
-                };
-                if text.is_empty() {
+                let held = at.saturating_sub(self.pressed.take().unwrap_or(at));
+                if held < crate::session::TAP {
+                    self.toggled = true;
                     return;
                 }
-                // focus moved while it was recognised: it is in history, and typed nowhere
-                if h.active_app() != app {
-                    h.note("The keyboard moved to another app: what you said is in your history");
-                    return;
-                }
-                match h.type_text(&text, mode) {
-                    Ok(()) => {}
-                    Err(TypeError::Refused(why)) => h.note(&why),
-                    Err(TypeError::Unsuitable) => {
-                        // the clipboard, for the text only a paste can carry; never into a terminal
-                        if mode == Mode::Code {
-                            h.note("That text cannot be typed into a terminal key by key");
-                        } else if let Err(e) = h.paste_text(&text) {
-                            h.note(&e);
-                        }
-                    }
+                self.finish(h);
+            }
+        }
+    }
+
+    fn finish<H: Host>(&mut self, h: &mut H) {
+        let app = self.target.take();
+        let mode = h.account().mode_for(app.as_deref()).unwrap_or(Mode::Raw);
+        let text = match h.finish(app.as_deref()) {
+            Ok(t) => t,
+            Err(e) => {
+                h.note(&e);
+                return;
+            }
+        };
+        if text.is_empty() {
+            return;
+        }
+        // focus moved while it was recognised: it is in history, and typed nowhere
+        if h.active_app() != app {
+            h.note("The keyboard moved to another app: what you said is in your history");
+            return;
+        }
+        match h.type_text(&text, mode) {
+            Ok(()) => {}
+            Err(TypeError::Refused(why)) => h.note(&why),
+            Err(TypeError::Unsuitable) => {
+                // the clipboard, for the text only a paste can carry; never into a terminal
+                if mode == Mode::Code {
+                    h.note("That text cannot be typed into a terminal key by key");
+                } else if let Err(e) = h.paste_text(&text) {
+                    h.note(&e);
                 }
             }
         }
@@ -163,10 +201,13 @@ mod tests {
         Some(n.into())
     }
 
+    const S: std::time::Duration = std::time::Duration::from_secs(1);
+
+    /// held for a second: hold to talk
     fn press_release(f: &mut Fake) {
         let mut d = Dictator::default();
-        d.edge(f, Edge::Down);
-        d.edge(f, Edge::Up);
+        d.edge_at(f, Edge::Down, std::time::Duration::ZERO);
+        d.edge_at(f, Edge::Up, S);
     }
 
     #[test]
@@ -225,5 +266,30 @@ mod tests {
         let mut e = Fake { app: vec![app("Firefox")], said: String::new(), ..Default::default() };
         press_release(&mut e);
         assert!(e.typed.is_empty(), "nothing said, nothing typed");
+    }
+
+    #[test]
+    fn a_tap_starts_and_the_next_press_stops_and_a_hold_stops_on_release() {
+        let ms = std::time::Duration::from_millis;
+        let mut f = Fake { app: vec![app("Firefox")], said: "tapped".into(), ..Default::default() };
+        let mut d = Dictator::default();
+        d.edge_at(&mut f, Edge::Down, ms(0));
+        d.edge_at(&mut f, Edge::Up, ms(120));
+        assert!(f.recording && f.finished.is_empty(), "a quick press leaves it listening");
+        d.edge_at(&mut f, Edge::Down, ms(5000));
+        assert!(!f.recording, "the next press stops it");
+        assert_eq!(f.typed, [("tapped".to_string(), Mode::Clean)]);
+        d.edge_at(&mut f, Edge::Up, ms(5100));
+        assert_eq!(f.typed.len(), 1, "the release of the stopping press does nothing more");
+        // and the next hold is a hold again
+        d.edge_at(&mut f, Edge::Down, ms(9000));
+        d.edge_at(&mut f, Edge::Up, ms(9000) + S);
+        assert_eq!(f.typed.len(), 2);
+        // exactly at the limit is a hold, just under is a tap
+        let mut g = Fake { app: vec![app("Firefox")], said: "x".into(), ..Default::default() };
+        let mut e = Dictator::default();
+        e.edge_at(&mut g, Edge::Down, ms(0));
+        e.edge_at(&mut g, Edge::Up, crate::session::TAP);
+        assert!(!g.recording, "a hold of the tap's length stops on release");
     }
 }

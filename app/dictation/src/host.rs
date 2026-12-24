@@ -69,6 +69,7 @@ impl<P: Platform> Host for Hosted<'_, P> {
     }
 
     fn note(&mut self, what: &str) {
-        eprintln!("dictation: {what}");
+        // told in the window (the Record page, Settings beside the shortcut), not only logged
+        notice(self.device, plain(what));
     }
 }

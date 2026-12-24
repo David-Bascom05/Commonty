@@ -65,6 +65,11 @@ int ce_llama_chat(ce_llama * l, const char * system, const char * user, int max_
     } else {
         for (auto & m : msgs) { prompt += m.content; prompt += "\n"; }
     }
+    // A model whose template has a thinking mode (Qwen3.5) thinks before it answers unless the template's
+    // own switch says not to: that is eighty seconds and a thousand tokens for a cleaned sentence on a
+    // laptop's CPU, and the answer comes wrapped in the thinking. The switch is the empty think block the
+    // template writes itself when thinking is off.
+    if (tmpl && std::strstr(tmpl, "<think>") && prompt.find("<think>") == std::string::npos) prompt += "<think>\n\n</think>\n\n";
     int n = -llama_tokenize(l->vocab, prompt.c_str(), prompt.size(), nullptr, 0, true, true);
     if (n <= 0) return -1;
     std::vector<llama_token> toks(n);

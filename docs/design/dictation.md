@@ -836,6 +836,25 @@ part.
    transcription with claims, transcripts in Files' search, Movies'
    subtitles for videos without any.
 
+## First use on Linux
+
+What a person does, on a Linux computer with an X11 session, from the app's first start to words in a text
+field (checked here against the real models, on four CPU cores, no GPU):
+
+1. Commonty Settings, Apps: Dictation is on; its screen opens on Record.
+2. Record shows the speech model's card: Whisper large-v3-turbo, 574 MB, from
+   `huggingface.co/ggerganov/whisper.cpp` at a pinned commit, checked against its SHA-256 as it arrives (7 s here).
+   Two optional ones follow: voice detection (0.9 MB, `huggingface.co/ggml-org/whisper-vad`) and the clean-up model
+   (Qwen3.5 2B, 1.3 GB, `huggingface.co/unsloth/Qwen3.5-2B-GGUF`). Without the clean-up model the text is typed as heard.
+3. The person holds Ctrl+Alt+Space in any app (the default; Settings changes it), speaks, and lets go: the text is typed
+   into that app. A press shorter than a third of a second starts it and the next press ends it. Eleven seconds of
+   speech took 13 to 17 s on four CPU cores, 10 s of it recognition; the first use adds 4 s for loading the models.
+4. When something is missing the person is told on the Record page and beside the shortcut in Settings: no model yet,
+   a shortcut another program holds, no microphone, text that could not be typed.
+
+Not in this part: Wayland sessions (the portals, next), Windows and macOS, the clipboard fallback, a GPU (Vulkan: built, not
+run), the Android input method.
+
 ## Translate mode (Live Translator)
 
 Live Translator is its own feature with its own engine crate (a separate

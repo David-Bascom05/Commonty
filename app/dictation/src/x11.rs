@@ -16,7 +16,11 @@ use std::time::Duration;
 /// Begins the hotkey for this sitting, once, if there is an X display.
 pub fn start_hotkey(device: &Device) {
     // a Wayland session has the portal layer (wayland.rs); a grab on Xwayland would only see X windows
-    if std::env::var_os("DISPLAY").is_none() || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland") {
+    if std::env::var_os("DISPLAY").is_none() {
+        hotkey_state(device, "This session has no X11 display and no portal, so the shortcut is not available");
+        return;
+    }
+    if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland") {
         return;
     }
     let Ok(s) = sitting(device) else { return };
@@ -61,6 +65,7 @@ fn run(sitting: &Sitting) {
         if held.as_ref().map(|h| h.0.as_str()) != Some(settings.hotkey.as_str()) {
             held = Hotkey::grab(None, &settings.hotkey).ok().map(|h| (settings.hotkey.clone(), h));
             if held.is_none() {
+                hotkey_state(device, &format!("{} could not be taken: another program holds it, or it is not a shortcut. Choose another in Settings.", settings.hotkey));
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             }
@@ -68,6 +73,7 @@ fn run(sitting: &Sitting) {
         if platform.typer.is_none() {
             platform.typer = Typer::open(None).ok();
         }
+        hotkey_state(device, if platform.typer.is_some() { "on" } else { "The shortcut is held, but this session does not let Dictation type (no XTEST)" });
         let Some((_, hk)) = held.as_mut() else { continue };
         let edge = match hk.next(Duration::from_millis(500)) {
             Some(XEdge::Down) => Edge::Down,

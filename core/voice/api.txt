@@ -113,9 +113,11 @@ crate::dictator: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Edge :: U
 crate::dictator: #[derive(Debug, PartialEq, Eq)] pub enum TypeError
 crate::dictator: #[derive(Debug, PartialEq, Eq)] pub enum TypeError :: Refused(String)
 crate::dictator: #[derive(Debug, PartialEq, Eq)] pub enum TypeError :: Unsuitable
-crate::dictator: #[derive(Default)] pub struct Dictator
+crate::dictator: impl Default for Dictator
 crate::dictator: impl Dictator
 crate::dictator: impl Dictator :: pub fn edge<H: Host>(&mut self, h: &mut H, e: Edge)
+crate::dictator: impl Dictator :: pub fn edge_at<H: Host>(&mut self, h: &mut H, e: Edge, at: std::time::Duration)
+crate::dictator: pub struct Dictator
 crate::dictator: pub trait Host
 crate::dictator: pub trait Host :: fn account(&self) -> Account
 crate::dictator: pub trait Host :: fn active_app(&mut self) -> Option<String>

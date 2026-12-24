@@ -93,9 +93,21 @@ function recordBar(redraw) {
   };
   const note = el("input", { className: "dic-search", placeholder: "Your own note, at this moment", ariaLabel: "A note", maxLength: 2000,
     onkeydown: async (e) => { if (e.key === "Enter" && note.value.trim() && recording) { try { await ask({ do: "note", text: note.value }); note.value = ""; } catch (x) { fail(x); } } } });
-  const bar = el("div", { className: "dic-bar" }, pick, button, time, hint, note);
+  const problem = el("p", { className: "dic-hint dic-problem", role: "status", hidden: true });
+  const bar = el("div", { className: "dic-bar" }, pick, button, time, hint, problem, note);
+  const told = async () => {
+    try {
+      const s = await ask({ do: "status" });
+      // the shortcut's own state, or what last went wrong with a recording it started
+      const text = s.notice ?? (s.hotkey && s.hotkey !== "on" && s.hotkey !== "" ? s.hotkey : "");
+      problem.textContent = text;
+      problem.hidden = !text;
+    } catch { /* the page is not shown now */ }
+  };
   watchers.add(paint);
-  const poll = setInterval(() => { if (!bar.isConnected) { clearInterval(poll); watchers.delete(paint); } else paint(); }, 500);
+  const poll = setInterval(() => { if (!bar.isConnected) { clearInterval(poll); clearInterval(tell); watchers.delete(paint); } else paint(); }, 500);
+  const tell = setInterval(told, 2000);
+  told();
   paint();
   return bar;
 }
@@ -153,12 +165,14 @@ function modelsCard(redraw) {
       const { models } = await ask({ do: "models" });
       const need = models.filter((m) => !m.ready);
       if (!need.length) { clearInterval(timer); card.replaceChildren(); redraw?.(); return; }
-      card.replaceChildren(el("p", { className: "dic-hint", text: "Dictation needs its models on this device. They are checked as they arrive and never leave it." }),
-        ...need.map((m) => el("div", { className: "dic-model" },
-          el("span", { className: "dic-name", text: `${m.name} · ${(m.size / 1e6).toFixed(0)} MB` }),
+      const busy = models.some((m) => m.got !== null && m.got !== undefined);
+      const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`);
+      card.replaceChildren(el("p", { className: "dic-hint", text: "Dictation needs a speech model on this device before it can hear you. Models are downloaded once, checked as they arrive, and used only on this device." }),
+        ...need.sort((a, b) => Number(b.required) - Number(a.required)).map((m) => el("div", { className: "dic-model" },
+          el("span", { className: "dic-name", text: `${m.name} · ${size(m.size)} · from ${m.from}${m.required ? "" : " · optional"}` }),
           m.got !== null && m.got !== undefined
             ? el("span", { className: "dic-meta", text: `${Math.round((m.got / m.size) * 100)}%` })
-            : el("button", { type: "button", className: "dic-new", text: "Download", onclick: async () => { try { await ask({ do: "download", role: m.role }); clearInterval(timer); timer = setInterval(paint, 1000); paint(); } catch (e) { fail(e); } } }))));
+            : el("button", { type: "button", className: "dic-new", text: "Download", disabled: busy, onclick: async () => { try { await ask({ do: "download", role: m.role }); clearInterval(timer); timer = setInterval(paint, 1000); paint(); } catch (e) { fail(e); } } }))));
     } catch (e) { fail(e); }
   };
   paint();

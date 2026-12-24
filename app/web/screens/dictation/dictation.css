@@ -67,3 +67,4 @@
 
 .dic-field { font: 500 14px var(--sans); border: 1px solid #D5D2C9; border-radius: var(--r-sm); background: #fff; color: var(--ink); padding: 7px 10px; min-width: 0; max-width: 220px; }
 .dic-keep { display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+.dic-problem { color: var(--danger); }
