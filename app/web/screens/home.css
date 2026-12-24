@@ -2,6 +2,7 @@
 
 .home-page { flex: 1; display: flex; flex-direction: column; align-items: center; padding: 110px 20px 40px; gap: 40px; }
 .home-page h1 { font-size: 40px; font-weight: 800; letter-spacing: -0.02em; color: var(--navy); text-align: center; }
+.home-page .home-across { position: absolute; left: 0; right: 0; height: 0; }
 .home-page .big-search { display: flex; align-items: center; gap: 14px; width: 620px; max-width: 100%; height: 56px; padding: 0 20px; background: var(--paper); border: 1px solid var(--edge); border-radius: var(--r-xl); color: var(--ink-3); box-shadow: 0 1px 2px rgba(22, 48, 79, .05), 0 10px 28px rgba(22, 48, 79, .08); }
 .home-page .big-search .icon { width: 20px; height: 20px; }
 .home-page .big-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: 17px var(--sans); color: var(--ink); }

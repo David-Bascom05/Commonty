@@ -234,7 +234,7 @@ pub(crate) const DESKTOP: &[(&str, &str, &str)] = &[
      "=[...document.querySelectorAll('.results .sect h2')].map((h) => h.textContent).join() === 'Files,Git' && [...document.querySelectorAll('.results .empty')].every((e) => e.textContent === 'Nothing found')"),
     ("SpaceGitOnly", "import('./space.js').then((m) => m.pickSpace('b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3')).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Git'"),
     // Home keeps the order HomeKeys left it in: Git moved to after Photos
-    ("SpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git,Movies,Music,Projects,Games,Computers'"),
+    ("SpaceOwn", "import('./space.js').then((m) => m.pickSpace(null)).then(() => __w.click('c-header .home'))", "=[...document.querySelectorAll('.home-page .app > span:last-child')].map((a) => a.textContent).join() === 'Mail,Files,Photos,Git,Movies,Music,Projects,Games,Computers,Passwords'"),
     // the header's switcher (header A): a pill beside the initial, its menu
     // the person's own space, then Family, then Organisations
     ("SpaceSwitcher", "__w.click('c-header .space')", "=!document.querySelector('c-header .spaces').hidden && [...document.querySelectorAll('c-header .spaces .group')].map((g) => g.textContent).join() === 'Family,Organisations' && document.querySelector('c-header .spaces [role=menuitemradio] .sname').textContent === 'david'"),

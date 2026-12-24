@@ -120,7 +120,10 @@ export const home = {
       apps);
     rows?.disconnect();
     rows = new ResizeObserver(() => evenRows(apps));
-    rows.observe(drawn);
+    // told by a line as wide as the page, whose size the rows never change
+    const across = el("div", { className: "home-across" });
+    drawn.append(across);
+    rows.observe(across);
     return drawn;
   },
 };
