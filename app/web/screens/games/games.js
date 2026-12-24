@@ -335,8 +335,8 @@ function endingRow(s, again) {
     el("p", {}, el("b", { text: e.late ? "The game has saved now, and stopped." : "The game has not confirmed that it saved." })),
     e.late ? null : el("p", { className: "spec", text: e.what === "delete" ? "If you delete it now, the last kept world is what stays." : "What was played since its last save may be lost." }),
     el("div", { className: "row" },
-      e.may ? el("button", { type: "button", text: HOW[e.what][e.late ? 0 : 1], onclick: () => end(s, e.what, again, true) }) : null,
-      el("button", { type: "button", className: "quiet", text: "Keep it running", onclick: () => {
+      e.may ? el("button", { type: "button", className: "quiet", text: HOW[e.what][e.late ? 0 : 1], onclick: () => end(s, e.what, again, true) }) : null,
+      el("button", { type: "button", text: "Keep it running", onclick: () => {
         ending.delete(s.id);
         redrawHead(s.id, again);
         ask({ do: "keep", id: s.id }).catch(fail);
