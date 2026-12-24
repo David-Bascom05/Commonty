@@ -31,6 +31,8 @@ people's homes, so private things open only in code installed on the device.
 - The device's key is kept where the system allows: the TPM on Windows and
   Linux, the login keychain on Mac (the Secure Enclave needs a paid Apple
   account), the Android keystore.
+  A secret longer than 128 bytes (Passwords' keys) is sealed under a key of
+  its own in the same file, and the TPM seals that key (`keystore/src/long.rs`).
 - The app makes its own encrypted connections to the boxes, directly where it
   can (in the house now, through routers later) and through the relay where it
   cannot. No system VPN.
