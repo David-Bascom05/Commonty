@@ -2121,7 +2121,15 @@ fn desktop() -> Vec<Step> {
         // leaves the tile and the next use is a first one again
         s("PasswordsOff", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsFirstUse", "__w.click('.apps .app[data-key=passwords]')", "=document.querySelector('.locked.over .state')?.textContent.includes('Set up Passwords') && !!document.querySelector('.locked.over form c-button')"),
-        s("PasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('.pw-rn')?.textContent === 'Bank' && !document.querySelector('.locked.over')"),
+        // the first use holds nothing: the first screen with its three actions, the sidebar with All picked and no
+        // Items, Sends or Emergency; a login is added from it, the list and its detail follow, search that
+        // finds nothing says so, "/" goes to the search, and the settings page holds Emergency access
+        s("PasswordsStarted", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=document.querySelector('.pw-first h1')?.textContent === 'Your passwords start here' && document.querySelectorAll('.pw-act').length === 3 && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !/\\b(Items|Sends|Emergency)\\b/.test(document.querySelector('.pw').innerText) && !document.querySelector('.locked.over')"),
+        s("PasswordsAddLogin", "__w.click('.pw-act c-button', 'Add a login')", "=!!document.querySelector('.pw-name-input')"),
+        s("PasswordsSaved", "__w.type('.pw-name-input', 'Bank'); __w.click('.pw-ihead c-button', 'Save')", "=/^\\d{3} \\d{3}$/.test(document.querySelector('.pw-totp')?.textContent ?? '') && document.querySelector('c-listitem[aria-selected=true] .title')?.textContent === 'Bank' && document.querySelector('c-sidenav [aria-selected=true] .count')?.textContent === '1'"),
+        s("PasswordsSearchNone", "__w.type('#pw-search input', 'zzzz')", "=document.querySelector('.pw-none p')?.textContent === 'Nothing matches “zzzz”' && !!document.querySelector('.pw-none c-button')"),
+        s("PasswordsSearchClear", "__w.click('.pw-none c-button')", "=!!document.querySelector('c-listitem') && !document.querySelector('.pw-none')"),
+        s("PasswordsSlash", "document.activeElement?.blur(); document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))", "=!!document.activeElement?.closest('#pw-search')"),
         // an entry or a Send being typed and not saved: leaving it any way asks first (Save, Discard, Keep
         // editing); nothing changed asks nothing; another app and back keeps it, the Passwords closing drops it
         s("PasswordsCleanEdit", "__w.click('.pw-ihead c-button', 'Edit')", "=!!document.querySelector('.pw-name-input')"),
@@ -2129,9 +2137,9 @@ fn desktop() -> Vec<Step> {
         s("PasswordsTyped", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 2')", "=document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
         s("PasswordsCancelAsks", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && ['Save', 'Discard', 'Keep editing'].every((t) => [...document.querySelectorAll('.c-popup c-button')].some((b) => b.textContent.trim() === t)) && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
         s("PasswordsKeep", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup') && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
-        s("PasswordsNewAsks", "__w.click('.pw-head c-button', 'New item')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
+        s("PasswordsNewAsks", "__w.click('.pw-top c-button', 'New')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && document.querySelector('.pw-name-input')?.value === 'Bank 2'"),
         s("PasswordsKeepNew", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup')"),
-        s("PasswordsTabAsks", "__w.click('.pw-tab', 'Sends')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && !!document.querySelector('.pw-tab.on') && document.querySelector('.pw-tab.on').textContent === 'Items'"),
+        s("PasswordsTabAsks", "__w.click('c-sidenav button', 'Logins')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?' && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All')"),
         s("PasswordsKeepTab", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup')"),
         s("PasswordsLockAsks", "import('./app.js').then((m) => m.lock())", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsKeepLock", "__w.click('.c-popup c-button', 'Keep editing')", "=!document.querySelector('.c-popup') && !!document.querySelector('.pw-name-input')"),
@@ -2143,29 +2151,29 @@ fn desktop() -> Vec<Step> {
         s("PasswordsDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && document.querySelector('.pw-it h1')?.textContent === 'Bank'"),
         s("PasswordsTypedAgain", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 3'); __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsSaveIt", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && /Saved/.test(document.body.innerText)"),
-        s("PasswordsSendTyped", "__w.click('.pw-tab', 'Sends')", "=!!document.querySelector('.pw-head c-button')"),
-        s("PasswordsSendNew", "__w.click('.pw-head c-button', 'New Send')", "=!!document.querySelector('.pw-name-input')"),
+        s("PasswordsSendTyped", "__w.click('c-sidenav button', 'Shared links')", "=!!document.querySelector('.pw-none c-button')"),
+        s("PasswordsSendNew", "__w.click('.pw-none c-button')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsSendTypedText", "__w.type('.pw-name-input', 'Note'); __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this Send?' && !!document.querySelector('.pw-name-input')"),
         s("PasswordsSendDiscard", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
-        s("PasswordsItemsTab", "__w.click('.pw-tab', 'Items')", "=document.querySelector('.pw-tab.on')?.textContent === 'Items' && !!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsItemsTab", "__w.click('c-sidenav button', 'All')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !!document.querySelector('.pw-ihead c-button')"),
         // a save that worked counts as saved though the list cannot be read again; two questions are one; typed during
         // a slow save stays (a new entry's second save carries the id the first one got); Save pressed twice saves once
         s("PasswordsEditForFail", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 7'); import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'breakItems' } }))", "=document.querySelector('.pw-name-input')?.value === 'Bank 7'"),
-        s("PasswordsTabAsksAgain", "__w.click('.pw-tab', 'Sends')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
-        s("PasswordsSaveListFails", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && document.querySelector('.pw-tab.on')?.textContent === 'Sends'"),
-        s("PasswordsBackToItems", "__w.click('.pw-tab', 'Items')", "=document.querySelector('.pw-tab.on')?.textContent === 'Items' && !!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsTabAsksAgain", "__w.click('c-sidenav button', 'Logins')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
+        s("PasswordsSaveListFails", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input') && document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('Logins')"),
+        s("PasswordsBackToItems", "__w.click('c-sidenav button', 'All')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent.includes('All') && !!document.querySelector('.pw-ihead c-button')"),
         s("PasswordsOneQuestion", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 8'); for (let i = 0; i < 3; i++) window.dispatchEvent(new CustomEvent('commonty-leaving', { detail: 'lock' }))", "=document.querySelectorAll('.c-popup').length === 1 && document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsOneAnswer", "__w.click('.c-popup c-button', 'Keep editing')", "=document.querySelectorAll('.c-popup').length === 0 && document.querySelector('.pw-name-input')?.value === 'Bank 8'"),
         s("PasswordsDiscardEight", "__w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsDiscardEightDone", "__w.click('.c-popup c-button', 'Discard')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
         s("PasswordsSlowOn", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'slow', on: true } }))", "=true"),
-        s("PasswordsNewForSlow", "__w.click('.pw-head c-button', 'New item')", "=!!document.querySelector('.pw-name-input')"),
+        s("PasswordsNewForSlow", "__w.click('.pw-top c-button', 'New')", "=!!document.querySelector('.pw-name-input')"),
         s("PasswordsSlowSave", "__w.type('.pw-name-input', 'N1'); __w.click('.pw-ihead c-button', 'Save'); __w.click('.pw-ihead c-button', 'Save'); __w.type('.pw-name-input', 'N1!')", "=/Saved/.test(document.body.innerText) && document.querySelector('.pw-name-input')?.value === 'N1!'"),
         s("PasswordsSlowCounts", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'counts' } }).then((c) => { document.body.dataset.saves = c.saves; document.body.dataset.lastId = c.lastId; }))", "=document.body.dataset.lastId === '' && Number(document.body.dataset.saves) >= 1"),
         s("PasswordsSlowStillDirty", "document.body.dataset.before = document.body.dataset.saves; __w.click('.pw-ihead c-button', 'Cancel')", "=document.querySelector('.c-popup h2')?.textContent === 'Save this entry?'"),
         s("PasswordsSlowSaveAgain", "__w.click('.c-popup c-button', 'Save')", "=!document.querySelector('.c-popup') && !document.querySelector('.pw-name-input')"),
         s("PasswordsSlowCountsAgain", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'counts' } }).then((c) => { document.body.dataset.saves = c.saves; document.body.dataset.lastId = c.lastId; }))", "=document.body.dataset.lastId === '44444444-4444-4444-8444-444444444444' && Number(document.body.dataset.saves) === Number(document.body.dataset.before) + 1"),
-        s("PasswordsSlowOff", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'slow', on: false } })); __w.click('.pw-row', 'Bank')", "=!!document.querySelector('.pw-ihead c-button')"),
+        s("PasswordsSlowOff", "import('./app.js').then((m) => m.invoke('passwords', { action: { do: 'slow', on: false } })); __w.click('c-listitem', 'Bank')", "=!!document.querySelector('.pw-ihead c-button')"),
         // the lock pressed with another app on screen (here() is none): Save from the question really stores the
         // entry and the lock goes on; a save that fails leaves the app unlocked with the text still there
         s("PasswordsHomeTyped", "__w.click('.pw-ihead c-button', 'Edit'); __w.type('.pw-name-input', 'Bank 6')", "=document.querySelector('.pw-name-input')?.value === 'Bank 6'"),
@@ -2193,7 +2201,7 @@ fn desktop() -> Vec<Step> {
         s("PasswordsHomeAgain", "import('./app.js').then((m) => m.go('home'))", "=!!document.querySelector('.apps .app[data-key=passwords]')"),
         s("PasswordsUnlockAgain", "__w.click('.apps .app[data-key=passwords]')", "=!!document.querySelector('.locked.over c-pin input')"),
         s("PasswordsOpenedAgain", "__w.type('.locked.over c-pin input', '123456'); __w.click('.locked.over form c-button button')", "=!!document.querySelector('.pw-settings') && !document.querySelector('.locked.over')"),
-        s("PasswordsSettings", "__w.click('.pw-settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
+        s("PasswordsSettings", "document.activeElement?.blur(); __w.click('.pw-settings')", "=document.querySelector('.pw-set-head h1')?.textContent === 'Passwords settings' && ['Stay open after unlock', 'Website icons', 'Bitwarden apps', 'Import and export', 'Emergency access', 'Turn off on this device'].every((t) => [...document.querySelectorAll('.pw-set c-row .title')].some((r) => r.textContent === t))"),
         s("PasswordsOldLink", "import('./app.js').then((m) => m.go('settings', { tab: 'passwords' }))", "=!!document.querySelector('.pw-set-head h1')"),
         s("PasswordsNoTab", "import('./app.js').then((m) => m.go('settings', { tab: 'device' }))", "=!!document.querySelector('c-sidenav') && !document.querySelector('c-sidenav').tabs.some((t) => t.label === 'Passwords')"),
         // the app's mark is the padlock where the apps are listed too, and the Lock action is not it
