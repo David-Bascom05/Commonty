@@ -114,6 +114,16 @@ fn relay(ends: Arc<std::sync::OnceLock<Ends>>, power: Arc<Faults>) -> String {
 }
 
 pub fn world(n: usize, stripes: u32) -> World {
+    laid(n, stripes, &|x, j| (j + x) % n)
+}
+
+// the same boxes for each stripe, which of its pieces each has going round
+pub fn mixed(n: usize, stripes: u32) -> World {
+    laid(n, stripes, &|x, j| ((j + x / n) % 3 + x) % n)
+}
+
+// piece `j` of stripe `x` on box `at(x, j)`
+pub fn laid(n: usize, stripes: u32, at_box: &dyn Fn(usize, usize) -> usize) -> World {
     // power is cut by Faults, not by the disk: no need to wait for its flushes
     let memory = std::path::Path::new("/dev/shm");
     let dir = if memory.is_dir() { TempDir::new_in(memory) } else { TempDir::new() }.unwrap();
@@ -163,7 +173,7 @@ pub fn world(n: usize, stripes: u32) -> World {
             fingerprints: vec![], roots: vec![], signer: [0; 32], signature: [0; 64], rev: 1, holders: vec![],
         };
         for (j, p) in pieces.iter().enumerate() {
-            let at = (j + x as usize) % n;
+            let at = at_box(x as usize, j);
             let (file, fp) = piece::make(&bundle, j as u32, 2, 1, p);
             st.fingerprints.push(fp);
             st.roots.push(fp);
@@ -172,7 +182,7 @@ pub fn world(n: usize, stripes: u32) -> World {
         }
         st.sign(keys.signer());
         for j in 0..3 {
-            boxes[(j + x as usize) % n].space.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
+            boxes[at_box(x as usize, j)].space.put(&stripe_name(&bundle, 2, 1), &st.encode()).unwrap();
         }
         made.push(st);
     }
