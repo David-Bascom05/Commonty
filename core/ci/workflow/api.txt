@@ -260,6 +260,7 @@ crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserial
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub name: String
 crate::graph: #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)] pub struct Resolved :: pub needs: Map<String, Value>
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready
+crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub concurrency: Option<Concurrency>
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub environment: Option<String>
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub job: String
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub leg: usize
@@ -267,6 +268,9 @@ crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub name: S
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub resolved: Resolved
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub runs_on: Vec<String>
 crate::graph: #[derive(Clone, Debug, PartialEq)] pub struct Ready :: pub timeout_minutes: Option<u64>
+crate::graph: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Concurrency
+crate::graph: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Concurrency :: pub cancel: bool
+crate::graph: #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)] pub struct Concurrency :: pub group: String
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState :: Invalid(String)
 crate::graph: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub enum JobState :: Legs(Vec<Leg>)
@@ -288,6 +292,7 @@ crate::graph: impl Conclusion :: pub fn word(self) -> &'static str
 crate::graph: impl Graph
 crate::graph: impl Graph :: pub fn advance(&self, progress: &mut Progress, base: &Contexts) -> Result<Vec<Ready>, String>
 crate::graph: impl Graph :: pub fn conclusion(&self, progress: &Progress) -> Result<Option<Conclusion>, String>
+crate::graph: impl Graph :: pub fn concurrency(&self, base: &Contexts) -> Result<Option<Concurrency>, String>
 crate::graph: impl Graph :: pub fn counts(&self, job: &str) -> bool
 crate::graph: impl Graph :: pub fn needed(&self, job: &str) -> bool
 crate::graph: impl Graph :: pub fn parse(workflow: &[u8]) -> Result<Graph, String>

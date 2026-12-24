@@ -840,6 +840,7 @@ crate::runs: impl Runs :: pub fn prove(&self, spec: &JobSpec, names: BTreeSet<St
 crate::runs: impl Runs :: pub fn report(&self, spec: &JobSpec, conclusion: Conclusion, outputs: BTreeMap<String, String>, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: impl Runs :: pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: impl Runs :: pub fn to_stop(&self, spec: &JobSpec) -> Option<Option<String>>
+crate::runs: impl Runs :: pub fn waits(&self, spec: &JobSpec) -> bool
 crate::runs: pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::Value>
 crate::runs: pub fn report_of(artifacts: &[u8]) -> Report
 crate::runs: pub fn summary(log: &[u8], artifacts: &[u8]) -> Option<String>
