@@ -107,6 +107,9 @@
 .games-page .row select { width: auto; }
 
 /* a server's page */
+.games-page .ending { margin-top: 16px; }
+.games-page .ending p { margin: 0; }
+.games-page .ending .row { margin-top: 10px; }
 .server-page .back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: var(--s4); }
 .spanel { display: grid; grid-template-columns: 220px 1fr; gap: 28px; padding: 24px 28px; background: var(--paper); border-radius: var(--r-lg);
   box-shadow: var(--shadow-card); margin-bottom: var(--s6); }

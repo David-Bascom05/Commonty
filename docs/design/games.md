@@ -503,6 +503,11 @@ Built:
   packet to the server's address over the device's network (the app's own
   stack, or the system's), which wakes an asleep server, and the page shows
   it starting until it says it runs.
+- Stop, Restart and Delete ask the game, through its box, to stop its own
+  way first, for 20 seconds at most. A box that hangs up, does not answer
+  or says anything else than stopped ends nothing: the page says "The game
+  has not confirmed that it saved", with "Stop anyway" and "Keep it
+  running" (which starts a game that stopped late).
 - Worlds in storage (`app/tauri/src/games_worlds.rs`): a pass every five
   minutes while the app runs, one at a time and at most eight servers,
   asks each of the owner's servers' boxes for its backups and takes the

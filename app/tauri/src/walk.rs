@@ -963,6 +963,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
         crate::walk_movies::set(&value);
         crate::walk_music::set(&value);
         crate::walk_projects::set(&value);
+        crate::walk_games::set(&value);
         crate::walk_pages::set(&value);
         crate::walk_crash::world(&value);
         if let Some(on) = value["photosOpenFails"].as_bool() {
@@ -1797,6 +1798,11 @@ fn desktop() -> Vec<Step> {
         s("GameMods", "__w.click('.server-page c-tabs button', 'Mods'); setTimeout(() => { __w.type('.gsection input[type=search]', 'bepinex'); document.querySelector('.gsection input[type=search]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); setTimeout(() => __w.click('.gsection .plist button', 'Add'), 400); }, 300)", "=[...document.querySelectorAll('.gsection .plist li span:first-child')].some((n) => n.textContent.includes('BepInExPack_Valheim')) && [...document.querySelectorAll('.gsection button')].filter((b) => b.textContent === 'Turn off').length === 2"),
         // the kept worlds, newest first, and a deleted server's beside them
         s("GameWorlds", "__w.click('.server-page c-tabs button', 'Worlds')", "=document.querySelectorAll('.gsection ul.plist')[0]?.children.length === 2 && [...document.querySelectorAll('.gsection h3')].some((h) => h.textContent === 'From oldworld, deleted') && [...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Back up now')"),
+        // the game does not say it saved: nothing ends until the person says so
+        s("GameUnsaved", "__w.world({ gamesSilent: true }).then(() => __w.click('.server-page .spanel button', 'Stop'))", "=document.querySelector('.server-page .ending b')?.textContent === 'The game has not confirmed that it saved.' && [...document.querySelectorAll('.ending button')].map((b) => b.textContent).join() === 'Stop anyway,Keep it running' && document.querySelector('.server-page .state-word')?.textContent === 'running'"),
+        s("GameKeptOn", "__w.click('.ending button', 'Keep it running')", "=!document.querySelector('.ending') && [...document.querySelectorAll('.server-page .spanel button')].some((b) => b.textContent === 'Stop')"),
+        s("GameDeleteUnsaved", "__w.click('.server-page .spanel button', 'Delete'); setTimeout(() => __w.click('.server-page .spanel button', 'Delete it'), 100)", "=document.querySelector('.ending .spec')?.textContent.includes('the last kept world is what stays') && [...document.querySelectorAll('.ending button')].map((b) => b.textContent).join() === 'Delete anyway,Keep it running'"),
+        s("GameStopped", "__w.click('.ending button', 'Keep it running'); __w.world({ gamesSilent: false }).then(() => __w.click('.server-page .spanel button', 'Stop'))", "=!document.querySelector('.ending') && document.querySelector('.server-page .state-word')?.textContent === 'stopped' && [...document.querySelectorAll('.server-page .spanel button')].some((b) => b.textContent === 'Start')"),
         s("GameInvited", "__w.click('.server-page .back'); setTimeout(() => __w.click('.games-page .server', 'craft'), 300)", "=document.querySelector('.server-page .spanel h2')?.textContent === 'craft' && document.querySelector('.server-page .spanel .desc')?.textContent.includes(\"sam's\") && ![...document.querySelectorAll('.server-page c-tabs button')].some((b) => b.textContent === 'Console' || b.textContent === 'Worlds') && !document.querySelector('.gsection button')?.textContent.includes('Invite')"),
         // a member invited chips in, and takes it back
         s("GameChipIn", "__w.click('.server-page c-tabs button', 'Chip in'); setTimeout(() => __w.click('.gsection button', 'Chip in'), 300)", "=[...document.querySelectorAll('.gsection button')].some((b) => b.textContent === 'Take back mine')"),

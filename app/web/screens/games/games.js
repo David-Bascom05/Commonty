@@ -274,7 +274,7 @@ function doing(label, action, done, quiet = true) {
 function confirmed(label, sure, action, done) {
   const wrap = el("span", { className: "row confirm" });
   const first = el("button", { type: "button", className: "quiet", text: label, onclick: () => wrap.replaceChildren(
-    doing(sure, action, done, false), el("button", { type: "button", className: "quiet", text: "Keep it", onclick: () => wrap.replaceChildren(first) })) });
+    typeof action === "function" ? el("button", { type: "button", text: sure, onclick: action }) : doing(sure, action, done, false), el("button", { type: "button", className: "quiet", text: "Keep it", onclick: () => wrap.replaceChildren(first) })) });
   wrap.append(first);
   return wrap;
 }
@@ -284,6 +284,48 @@ const guestLists = new Map();
 
 // a server's thing as the guests command names it
 const thingOf = (s) => (s.thing ? { thing: s.thing } : { name: s.name });
+
+// a server on its way to end, by server id: the game waited for to say it
+// saved, or the person asked, as it has not (docs/design/games.md)
+const ending = new Map();
+const HOW = { stop: ["Stop", "Stop anyway"], restart: ["Restart", "Restart anyway"], delete: ["Delete", "Delete anyway"] };
+
+function redrawHead(id, again) {
+  const at = [...document.querySelectorAll(".server-page .spanel")].find((p) => p.dataset.id === id);
+  const s = pages.get(id);
+  if (at && s) at.replaceWith(head(s, again));
+}
+
+async function end(s, what, again, anyway = false) {
+  const mine = { what, waits: true, anyway };
+  ending.set(s.id, mine);
+  redrawHead(s.id, again);
+  try {
+    const r = await ask({ do: what, id: s.id, anyway });
+    if (r.unsaved) ending.set(s.id, { what, unsaved: true, may: r.anyway }); else ending.delete(s.id);
+  } catch (e) { ending.delete(s.id); fail(e); }
+  redrawHead(s.id, again);
+  if (!ending.has(s.id)) again();
+}
+
+// in place of the buttons: what is waited for, or the question
+function endingRow(s, again) {
+  const e = ending.get(s.id);
+  if (e.waits) {
+    return el("div", { className: "ending", role: "status" }, el("p", { text: e.anyway ? "On its way…" : "Waiting for the game to save, for 20 seconds at most…" }),
+      el("div", { className: "row" }, el("button", { type: "button", className: "quiet", disabled: true, text: HOW[e.what][0] })));
+  }
+  return el("div", { className: "ending", role: "alert" },
+    el("p", {}, el("b", { text: "The game has not confirmed that it saved." })),
+    el("p", { className: "spec", text: e.what === "delete" ? "If you delete it now, the last kept world is what stays." : "What was played since its last save may be lost." }),
+    el("div", { className: "row" },
+      e.may ? el("button", { type: "button", text: HOW[e.what][1], onclick: () => end(s, e.what, again, true) }) : null,
+      el("button", { type: "button", className: "quiet", text: "Keep it running", onclick: () => {
+        ending.delete(s.id);
+        redrawHead(s.id, again);
+        ask({ do: "keep", id: s.id }).catch(fail);
+      } })));
+}
 
 function playersSection(s, again) {
   const can = s.can;
@@ -343,7 +385,8 @@ function settingsSection(s, again) {
     try {
       const r = await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: auto.checked, autoStopMins: Number(after.value),
         backupMins: Number(every.value), updateOnStart: update.checked });
-      toast(r.restarted ? "Saved: the server restarts, world kept" : "Saved");
+      toast(r.restarted ? "Saved: the server restarts, world kept" : r.unsaved ? "Saved: not restarted yet" : "Saved");
+      if (r.unsaved) { ending.set(s.id, { what: "restart", unsaved: true, may: r.anyway }); redrawHead(s.id, again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); }
       again();
     } catch (err) { fail(err); }
   } }, box,
@@ -396,7 +439,7 @@ function modsSection(s, again) {
   const results = el("ul", { className: "plist" });
   const restart = el("div", { className: "row restart", hidden: true },
     el("span", { text: "Restart the server to use the change." }),
-    doing("Restart", { do: "restart", id: s.id }, () => { restart.hidden = true; again(); }, false));
+    el("button", { type: "button", text: "Restart", onclick: () => { restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); } }));
   const changed = () => { if (s.state.state === "running") restart.hidden = false; again(); };
   const q = el("input", { type: "search", placeholder: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : "mods"}`, ariaLabel: "Search mods" });
   q.addEventListener("keydown", async (e) => {
@@ -455,12 +498,12 @@ function head(s, again) {
   const actions = st === "trash"
     ? [doing("Restore", { do: "restore", id: s.id }, again, false), confirmed("Delete forever", "Delete forever", { do: "purge", id: s.id }, () => go("games"))]
     : [
-      s.can.startStop ? (up ? doing("Stop", { do: "stop", id: s.id }, again) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
-      s.can.startStop && st === "running" ? doing("Restart", { do: "restart", id: s.id }, again) : null,
+      s.can.startStop ? (up ? el("button", { type: "button", className: "quiet", text: "Stop", onclick: () => end(s, "stop", again) }) : doing("Start", { do: "start", id: s.id }, again, false)) : null,
+      s.can.startStop && st === "running" ? el("button", { type: "button", className: "quiet", text: "Restart", onclick: () => end(s, "restart", again) }) : null,
       join,
-      owner ? confirmed("Delete", "Delete it", { do: "delete", id: s.id }, again) : null,
+      owner ? confirmed("Delete", "Delete it", () => end(s, "delete", again)) : null,
     ];
-  return el("div", { className: "spanel" }, cover(g),
+  return el("div", { className: "spanel", dataset: { id: s.id } }, cover(g),
     el("div", { className: "body" },
       el("h2", { text: s.name }),
       el("p", { className: "desc" }, stateWord(s.state), ` · ${g?.name ?? s.game}${s.owner ? ` · ${s.owner}'s` : ""}`),
@@ -468,7 +511,7 @@ function head(s, again) {
       s.unheard && st === "running" ? el("p", { className: "spec", text: "This is the computer it runs on: its box has not answered, so whether the game itself is up is not known." }) : null,
       el("div", { className: "join" }, el("label", {}, el("span", { className: "lab", text: "Address" }), copyable(addr))),
       el("p", { className: "spec", text: `Needs the Commonty app's network on. ${g?.join ?? "Paste the address where the game asks for a server."}` }),
-      el("div", { className: "row" }, ...actions)));
+      ending.has(s.id) ? endingRow(s, again) : el("div", { className: "row" }, ...actions)));
 }
 
 function serverPage(s, again, tab, pick) {
