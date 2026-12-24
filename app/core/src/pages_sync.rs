@@ -392,6 +392,7 @@ impl Pages {
         // its own objects are read first (`read_own_first`)
         if !self.caught_up(o) { return Ok(0); }
         self.give_all_back()?;
+        self.free_pages()?;
         // a name listed is taken, also by a put that said no and by one the app
         // ended after: what follows goes under the next
         if !self.sync.numbered { self.number_on(o); }
@@ -673,9 +674,9 @@ impl Pages {
                 };
                 self.part(&id)?;
                 let created = !self.pages.contains_key(&id) && kind != DocKind::Sidebar;
+                self.looked.insert(id, false);
                 let doc = if kind == DocKind::Sidebar { self.sidebar(PRIVATE).ok() } else {
                     if created { self.pages.insert(id, Doc::new(id, &self.device).map_err(err)?); fresh.push(id); }
-                    self.looked.insert(id, false);
                     self.pages.get_mut(&id)
                 };
                 let Some(doc) = doc else { continue };

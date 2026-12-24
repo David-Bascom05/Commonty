@@ -399,6 +399,9 @@ Risks, and what meets them:
   same block. Its limit: a device that has only a copy without the older
   history leaves the block deleted until one with the whole history has
   brought it back.
+- A page made in a page, or moved there, by a device that did not know it
+  was deleted stands at the top level of its section, with all that is in
+  it. What the deletion had seen in the page goes with it.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,

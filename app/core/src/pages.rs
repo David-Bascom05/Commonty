@@ -187,7 +187,7 @@ impl Pages {
 
     pub fn handle(&mut self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
-            Some("open") => Ok(self.open()),
+            Some("open") => { self.free_pages()?; Ok(self.open()) }
             Some("behind") => Ok(json!({ "behind": self.held() })),
             Some("read") => self.read_for(action),
             Some("add_page") => self.add_page(action),
@@ -279,6 +279,19 @@ impl Pages {
 
     // no window still edits a drawing older than the page
     fn at_newest(&self, id: &DocId) -> bool { self.views.get(id).is_none_or(|v| v.iter().all(|v| v.doc.is_none())) }
+
+    /// Pages another device put in a page while it was deleted here stand at the
+    /// top level of their section
+    pub(crate) fn free_pages(&mut self) -> Result<(), String> {
+        if self.behind() { return Ok(()); }
+        for d in self.sidebars.values_mut() {
+            let id = d.id();
+            if self.looked.get(&id) == Some(&true) { continue; }
+            if d.free_pages().map_err(err)? { self.touched.push(id); }
+            self.looked.insert(id, true);
+        }
+        Ok(())
+    }
 
     /// The same for every page the window edits as it is, or not at all
     pub(crate) fn give_all_back(&mut self) -> Result<(), String> {
@@ -1667,6 +1680,55 @@ pub(crate) mod tests {
             assert!(texts(&mut d, &page) == has, "{rounds} {both}, joined: {:?}", d.problems());
             assert!(c.problems().is_empty() && d.problems().is_empty(), "{rounds} {both}: {:?} {:?}", c.problems(), d.problems());
             assert!(w.files.borrow().values().all(|b| b.len() < update::MAX_UPDATE + 1_000));
+        }
+    }
+
+    // A page goes on one device while another makes a page in it, or moves one
+    // there: that one stands at the top level on every device with all that is in
+    // it, also where all of them end before they show it. What the deletion had
+    // seen in the page goes with it
+    #[test]
+    fn a_page_put_in_a_page_that_goes_stands_at_the_top() {
+        for moved in [true, false] {
+            for ends in [true, false] {
+                let w = World::default();
+                let links = vec![vec![public(1), public(2), public(3)]];
+                let mut m = [1, 2, 3].map(|n| mem(&w, n, links.clone()));
+                let mut p = [Pages::new(m[0].device()), Pages::new(m[1].device()), Pages::new(m[2].device())];
+                let add = |p: &mut Pages, parent: Option<&str>, title: &str| {
+                    let id = p.handle(&json!({ "do": "add_page", "section": "private", "parent": parent })).unwrap()["id"].as_str().unwrap().to_string();
+                    edit(p, &id, json!([{ "do": "set_title", "title": title }]));
+                    id
+                };
+                let tree = |p: &mut Pages| {
+                    let t = p.handle(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().clone();
+                    let name = |id: &Value| t.iter().find(|n| n["id"] == *id).map_or(String::new(), |n| n["title"].as_str().unwrap().to_string());
+                    let mut v: Vec<String> = t.iter().map(|n| format!("{}/{}", name(&n["parent"]), n["title"].as_str().unwrap())).collect();
+                    v.sort();
+                    v.join(" ")
+                };
+                let a = add(&mut p[0], None, "A");
+                add(&mut p[0], Some(&a), "Known");
+                let b = add(&mut p[0], None, "B");
+                add(&mut p[0], Some(&b), "InB");
+                p[0].push(&mut m[0]).unwrap();
+                for i in [1, 2] { p[i].pull(&m[i]).unwrap(); }
+                assert_eq!(tree(&mut p[1]), "/A /B A/Known B/InB");
+                let want = if moved { p[1].handle(&json!({ "do": "move_page", "page": b, "parent": a })).unwrap(); "/B B/InB" }
+                    else { let n = add(&mut p[1], Some(&a), "New"); add(&mut p[1], Some(&n), "InNew"); "/B /New B/InB New/InNew" };
+                p[0].handle(&json!({ "do": "delete_page", "page": a })).unwrap();
+                for i in [0, 1] { p[i].push(&mut m[i]).unwrap(); }
+                for i in 0..3 {
+                    p[i].pull(&m[i]).unwrap();
+                    if ends { p[i].save(&mut m[i], true).unwrap(); p[i] = Pages::new(m[i].device()); assert!(p[i].restore(&m[i]).unwrap()); }
+                }
+                for (i, p) in p.iter_mut().enumerate() { assert_eq!(tree(p), want, "moved {moved}, ends {ends}, on {i}"); }
+                for _ in 0..3 { for i in 0..3 { p[i].push(&mut m[i]).unwrap(); p[i].pull(&m[i]).unwrap(); } }
+                for i in 0..3 {
+                    assert_eq!(p[i].push(&mut m[i]).unwrap(), 0, "nothing more to do on {i}");
+                    assert_eq!(tree(&mut p[i]), want, "once, moved {moved}, ends {ends}, on {i}");
+                }
+            }
         }
     }
 

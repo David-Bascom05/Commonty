@@ -464,7 +464,7 @@ impl Doc {
             if gone {
                 if past.as_ref().is_none_or(|p| p.0 != last) { past = self.before(last).map(|d| (last, d)); }
                 let (parent, i) = past.as_ref().map_or((TreeParentId::Root, usize::MAX), |(_, d)| stood(&d.get_tree("blocks"), &t, top));
-                self.undelete(n)?;
+                self.undelete("blocks", n)?;
                 let max = t.children_num(parent).unwrap_or(0) - (t.parent(n) == Some(parent)) as usize;
                 t.mov_to(n, parent, i.min(max)).map_err(corrupt)?;
                 meta.insert("back", true).map_err(corrupt)?;
@@ -522,7 +522,7 @@ impl Doc {
 
     // The engine moves no deleted block, but takes such a move from others: so
     // it is written out as a change of this device and taken in
-    fn undelete(&self, block: TreeID) -> Result<(), Error> {
+    fn undelete(&self, tree: &str, node: TreeID) -> Result<(), Error> {
         self.commit();
         let tips: Vec<ID> = self.doc.oplog_frontiers().iter().collect();
         let after = |i: &ID| self.doc.get_change(*i).map(|c| c.lamport + (i.counter - c.id.counter) as u32 + 1);
@@ -533,8 +533,8 @@ impl Doc {
         let change = serde_json::json!({ "schema_version": 1, "start_version": {}, "peers": null, "changes": [{
             "id": format!("{n}@{}", self.peer), "timestamp": now, "msg": null,
             "deps": tips.iter().map(|i| i.to_string()).collect::<Vec<_>>(), "lamport": tips.iter().filter_map(after).max().unwrap_or(0),
-            "ops": [{ "container": "cid:root-blocks:Tree", "counter": n,
-                "content": { "type": "move", "target": block.to_string(), "parent": null, "fractional_index": "80" } }] }] });
+            "ops": [{ "container": format!("cid:root-{tree}:Tree"), "counter": n,
+                "content": { "type": "move", "target": node.to_string(), "parent": null, "fractional_index": "80" } }] }] });
         self.doc.import_json_updates(change.to_string()).map_err(corrupt)?;
         Ok(())
     }
@@ -677,6 +677,39 @@ impl Doc {
         self.pages_tree().delete(tree_id(id)?).map_err(corrupt)?;
         self.commit();
         Ok(())
+    }
+
+    /// Pages made in a deleted page, or moved there, that no deletion of it had
+    /// seen: they go to the top level with all that is in them. Worked out from
+    /// the document alone, as for blocks (`give_back`), so all devices make the
+    /// same of it. Whether anything was changed
+    pub fn free_pages(&mut self) -> Result<bool, Error> {
+        self.commit();
+        let t = self.pages_tree();
+        let mut seen: BTreeMap<TreeID, Option<VersionVector>> = BTreeMap::new();
+        let mut free = vec![];
+        for n in t.nodes() {
+            if !t.is_node_deleted(&n).unwrap_or(false) { continue; }
+            // from the page up to the one that was deleted itself
+            let mut line = vec![n];
+            while let Some(TreeParentId::Node(p)) = t.parent(line[line.len() - 1]) { line.push(p); }
+            let Some(top) = line.pop().filter(|_| !line.is_empty()) else { continue };
+            // (a shortened copy may not say: then it stays deleted)
+            let at = match seen.entry(top) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => e.insert(t.get_last_move_id(&top).and_then(|i| self.at(i).ok())),
+            };
+            let Some(at) = at else { continue };
+            let unseen = |n: &TreeID, at: &VersionVector| t.get_last_move_id(n).is_some_and(|i| !at.includes_id(i));
+            // the outermost: what is in it comes with it
+            if unseen(&n, at) && !line[1..].iter().any(|p| unseen(p, at)) { free.push((n, top, at.clone())); }
+        }
+        for (n, top, mut at) in free.iter().cloned() {
+            // another device may have deleted it too, and have seen the page
+            for d in self.deletions(top, &at)? { at.merge(&self.at(d)?); }
+            if t.get_last_move_id(&n).is_some_and(|i| !at.includes_id(i)) { self.undelete("pages", n)?; }
+        }
+        Ok(!free.is_empty())
     }
 
     pub fn pages(&self) -> Vec<PageNode> {
