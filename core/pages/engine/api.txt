@@ -55,6 +55,8 @@ crate: impl Doc :: pub fn every_page(&self) -> Vec<(String, String)>
 crate: impl Doc :: pub fn follow(&mut self, other: &Doc) -> Result<bool, Error>
 crate: impl Doc :: pub fn free_pages(&mut self) -> Result<bool, Error>
 crate: impl Doc :: pub fn give_back(&mut self) -> Result<bool, Error>
+crate: impl Doc :: pub fn gone_rows(&self) -> BTreeMap<String, BTreeMap<String, Value>>
+crate: impl Doc :: pub fn gone_schema(&self) -> BTreeMap<String, serde_json::Value>
 crate: impl Doc :: pub fn history(&self) -> Result<Vec<Version>, Error>
 crate: impl Doc :: pub fn holds(&self, bytes: &[u8]) -> Result<bool, Error>
 crate: impl Doc :: pub fn id(&self) -> DocId
@@ -77,6 +79,8 @@ crate: impl Doc :: pub fn peek_some(&self, from: i32) -> Result<Option<(i32, Vec
 crate: impl Doc :: pub fn peer(&self) -> u64
 crate: impl Doc :: pub fn place(&self, was: &Doc, id: &str, at: usize, ahead: bool) -> Option<usize>
 crate: impl Doc :: pub fn put_back(&mut self, page: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn put_back_row(&mut self, row: &str) -> Result<(), Error>
+crate: impl Doc :: pub fn put_back_schema(&mut self, prop: &str) -> Result<(), Error>
 crate: impl Doc :: pub fn put_entry(&mut self, map: &str, key: &str, v: &serde_json::Value) -> Result<(), Error>
 crate: impl Doc :: pub fn reaches(&self, ends: &[u8]) -> bool
 crate: impl Doc :: pub fn redo(&mut self) -> Result<bool, Error>

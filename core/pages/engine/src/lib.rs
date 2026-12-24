@@ -802,16 +802,31 @@ impl Doc {
         Ok(())
     }
 
+    /// Takes a row off the table: its cells stay, so it can be put back
     pub fn delete_row(&mut self, row: &str) -> Result<(), Error> {
         let order = self.doc.get_movable_list("order");
-        let rows = self.doc.get_map("rows");
-        let ids = self.order();
-        if let Some(i) = ids.iter().position(|r| r == row) {
-            order.delete(i, 1).map_err(corrupt)?;
+        // (it is there twice where two devices put it back)
+        for i in (0..order.len()).rev() {
+            if self.order_at(&order, i).as_deref() == Some(row) { order.delete(i, 1).map_err(corrupt)?; }
         }
-        rows.delete(row).map_err(corrupt)?;
+        // marked too: moved on another device meanwhile, it would be in the order again
+        self.doc.get_map("gone_rows").insert(row, true).map_err(corrupt)?;
         self.commit();
         Ok(())
+    }
+
+    /// A deleted row at the end of the table, with its cells
+    pub fn put_back_row(&mut self, row: &str) -> Result<(), Error> {
+        if !self.gone_rows().contains_key(row) { return Err(Error::Refused("no such row".into())); }
+        self.doc.get_map("gone_rows").delete(row).map_err(corrupt)?;
+        let order = self.doc.get_movable_list("order");
+        if !(0..order.len()).any(|i| self.order_at(&order, i).as_deref() == Some(row)) { order.push(row).map_err(corrupt)?; }
+        self.commit();
+        Ok(())
+    }
+
+    fn order_at(&self, order: &loro::LoroMovableList, i: usize) -> Option<String> {
+        match order.get(i)? { ValueOrContainer::Value(LoroValue::String(s)) => Some(s.to_string()), _ => None }
     }
 
     pub fn set_cell(&mut self, row: &str, prop: &str, v: &Value) -> Result<(), Error> {
@@ -827,15 +842,25 @@ impl Doc {
     pub fn order(&self) -> Vec<String> {
         let LoroValue::List(l) = self.doc.get_movable_list("order").get_value() else { return vec![] };
         let mut seen = std::collections::BTreeSet::new();
-        // a row deleted on one device while moved on another is in the map no more
-        let rows = self.doc.get_map("rows");
+        let (rows, gone) = (self.doc.get_map("rows"), self.doc.get_map("gone_rows"));
         l.iter()
             .filter_map(|v| v.as_string().map(|s| s.to_string()))
-            .filter(|s| rows.get(s).is_some() && seen.insert(s.clone()))
+            .filter(|s| rows.get(s).is_some() && gone.get(s).is_none() && seen.insert(s.clone()))
             .collect()
     }
 
     pub fn rows(&self) -> BTreeMap<String, BTreeMap<String, Value>> {
+        let on: std::collections::BTreeSet<String> = self.order().into_iter().collect();
+        self.all_rows().into_iter().filter(|(k, _)| on.contains(k)).collect()
+    }
+
+    /// The deleted rows
+    pub fn gone_rows(&self) -> BTreeMap<String, BTreeMap<String, Value>> {
+        let on: std::collections::BTreeSet<String> = self.order().into_iter().collect();
+        self.all_rows().into_iter().filter(|(k, _)| !on.contains(k)).collect()
+    }
+
+    fn all_rows(&self) -> BTreeMap<String, BTreeMap<String, Value>> {
         self.commit();
         let LoroValue::Map(m) = self.doc.get_map("rows").get_deep_value() else { return BTreeMap::new() };
         m.iter()
@@ -854,11 +879,28 @@ impl Doc {
         self.commit();
         Ok(())
     }
+    /// Takes a column off the table: what it was and its cells stay
     pub fn remove_schema(&mut self, prop: &str) -> Result<(), Error> {
-        self.doc.get_map("schema").delete(prop).map_err(corrupt)?;
+        let schema = self.doc.get_map("schema");
+        if let Some(was) = schema.get(prop) {
+            self.doc.get_map("gone").insert(prop, was.get_deep_value()).map_err(corrupt)?;
+        }
+        schema.delete(prop).map_err(corrupt)?;
         self.commit();
         Ok(())
     }
+
+    /// The deleted columns
+    pub fn gone_schema(&self) -> BTreeMap<String, serde_json::Value> {
+        let here = self.schema();
+        map_json(&self.doc.get_map("gone").get_deep_value()).into_iter().filter(|(k, _)| !here.contains_key(k)).collect()
+    }
+
+    pub fn put_back_schema(&mut self, prop: &str) -> Result<(), Error> {
+        let was = self.gone_schema().remove(prop).ok_or_else(|| Error::Refused("no such column".into()))?;
+        self.set_schema(prop, &was)
+    }
+
     pub fn schema(&self) -> BTreeMap<String, serde_json::Value> {
         map_json(&self.doc.get_map("schema").get_deep_value())
     }

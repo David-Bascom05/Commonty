@@ -311,7 +311,8 @@ async function databaseView(page, spaces, wrap) {
         onclick: () => { state.mode = m; draw(); } }, t)));
     area.replaceChildren(
       board ?? el("div", { className: "dbscroll" }, el("table", { className: "dbtable" }, el("thead", {}, head), el("tbody", {}, ...body))),
-      ...(d.rows.length ? [] : [el("div", { className: "empty", text: state.find ? "No row matches" : "No rows yet" })]));
+      ...(d.rows.length ? [] : [el("div", { className: "empty", text: state.find ? "No row matches" : "No rows yet" })]),
+      ...(d.deleted ? [el("button", { type: "button", className: "plain-btn", onclick: () => deletedInTable(page, draw) }, icon("trash", 14), "Deleted")] : []));
   };
   // the bar is not drawn again: the search field keeps the focus while it finds
   holder.append(
@@ -660,20 +661,34 @@ function deletePage(page) {
     } });
 }
 
-// the deleted pages of a section, each put back with what was in it
-async function deletedPages(section) {
-  let list;
-  try { list = (await ask({ do: "deleted", section })).pages; } catch (e) { fail(e); return; }
-  const p = popup({ title: "Deleted pages", className: "pages-pop small", body: el("div", { className: "pgone" }, ...list.map((g) => el("div", { className: "pgonerow" },
-    g.icon ? el("span", { className: "emoji", text: g.icon, ariaHidden: "true" }) : icon(g.kind === "database" ? "all" : "file", 16),
-    el("span", { className: "what" }, el("b", { text: g.title || "Untitled" }),
-      el("span", { text: [new Date(g.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }), g.inside ? `${g.inside} page${g.inside === 1 ? "" : "s"} inside` : ""].filter(Boolean).join(" · ") })),
+// what was deleted, each with its way back: { icon, title, more, back }
+function goneList(title, list) {
+  const p = popup({ title, className: "pages-pop small", body: el("div", { className: "pgone" }, ...list.map((g) => el("div", { className: "pgonerow" }, g.icon,
+    el("span", { className: "what" }, el("b", { text: g.title || "Untitled" }), g.more ? el("span", { text: g.more }) : null),
     el("button", { type: "button", className: "c-btn quiet", text: "Put back", ariaLabel: `Put back ${g.title || "Untitled"}`, onclick: async (e) => {
-      e.currentTarget.disabled = true;
-      try { await ask({ do: "put_back", page: g.id }); } catch (err) { e.target.disabled = false; fail(err); return; }
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { await g.back(); } catch (err) { b.disabled = false; fail(err); return; }
       p.close();
-      go("pages", { page: g.id });
     } })))) });
+}
+async function deletedPages(section) {
+  try {
+    const { pages: list } = await ask({ do: "deleted", section });
+    goneList("Deleted pages", list.map((g) => ({ title: g.title,
+      icon: g.icon ? el("span", { className: "emoji", text: g.icon, ariaHidden: "true" }) : icon(g.kind === "database" ? "all" : "file", 16),
+      more: [new Date(g.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }), g.inside ? `${g.inside} page${g.inside === 1 ? "" : "s"} inside` : ""].filter(Boolean).join(" · "),
+      back: async () => { await ask({ do: "put_back", page: g.id }); go("pages", { page: g.id }); } })));
+  } catch (e) { fail(e); }
+}
+async function deletedInTable(page, redraw) {
+  try {
+    const d = await ask({ do: "db_deleted", page });
+    const back = (edit) => async () => { await ask({ do: "db_edit", page, edits: [edit] }); redraw(); };
+    goneList("Deleted in this table", [
+      ...d.columns.map((c) => ({ title: c.name, more: "Column", icon: icon("all", 16), back: back({ do: "put_back_column", column: c.id }) })),
+      ...d.rows.map((r) => ({ title: r.name, more: "Row", icon: icon("file", 16), back: back({ do: "put_back_row", row: r.id }) }))]);
+  } catch (e) { fail(e); }
 }
 
 // a Markdown file made into a new page

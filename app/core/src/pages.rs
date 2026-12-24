@@ -204,6 +204,7 @@ impl Pages {
             Some("comment_add" | "comment_reply" | "comment_resolve") => self.comment(action),
             Some("comment_list") => self.comment_list(action),
             Some("db_read") => self.db_read(action),
+            Some("db_deleted") => self.db_deleted(action),
             Some("db_edit") => self.db_edit(action),
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
             Some("move_page") => self.move_page(action),
@@ -1830,6 +1831,45 @@ pub(crate) mod tests {
         for p in [&table, &page] { a.handle(&json!({ "do": "put_back", "page": p })).unwrap(); }
         assert_eq!(a.handle(&json!({ "do": "db_read", "page": table })).unwrap()["rows"][0]["cells"]["name"], "milk");
         assert_eq!(a.handle(&json!({ "do": "comment_list", "page": page })).unwrap()["threads"].as_array().unwrap().len(), 1);
+    }
+
+    // A row or a column goes on one device while another writes in it, and two
+    // devices put it back: the words are there, and it is there once
+    #[test]
+    fn a_row_that_goes_while_another_writes_in_it_keeps_what_was_written() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let page = a.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        let db = |p: &mut Pages, e: Value| p.handle(&json!({ "do": "db_edit", "page": page, "edits": e })).map(|_| ());
+        let cell = |row: &str, prop: &str, v: &str| json!({ "do": "set_cell", "row": row, "prop": prop, "value": v });
+        db(&mut a, json!([{ "do": "add_column", "column": "c", "def": { "name": "Note", "type": "text" } }, { "do": "add_row", "row": "r1" }, cell("r1", "name", "milk"), { "do": "add_row", "row": "r2" }, cell("r2", "name", "tea")])).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        db(&mut a, json!([{ "do": "delete_row", "row": "r1" }, { "do": "remove_column", "column": "c" }])).unwrap();
+        db(&mut b, json!([cell("r1", "name", "milk, two"), cell("r2", "c", "green")])).unwrap();
+        let mut round = |a: &mut Pages, b: &mut Pages| for _ in 0..2 { a.push(&mut ma).unwrap(); b.push(&mut mb).unwrap(); a.pull(&ma).unwrap(); b.pull(&mb).unwrap(); };
+        round(&mut a, &mut b);
+        let shown = |p: &mut Pages| p.handle(&json!({ "do": "db_read", "page": page })).unwrap()["rows"].as_array().unwrap().iter()
+            .map(|r| format!("{} {}", r["cells"]["name"].as_str().unwrap(), r["cells"]["c"].as_str().unwrap_or("-"))).collect::<Vec<_>>();
+        for p in [&mut a, &mut b] {
+            assert_eq!(p.handle(&json!({ "do": "db_deleted", "page": page })).unwrap()["rows"][0]["name"], "milk, two");
+            db(p, json!([{ "do": "put_back_row", "row": "r1" }, { "do": "put_back_column", "column": "c" }])).unwrap();
+        }
+        round(&mut a, &mut b);
+        for p in [&mut a, &mut b] { assert_eq!(shown(p), ["tea green", "milk, two -"]); }
+        // moved on one while it goes on the other: it is deleted, and is put back once
+        let id = unhex(&page).unwrap();
+        a.pages.get_mut(&id).unwrap().move_row(0, 1).unwrap();
+        db(&mut b, json!([{ "do": "delete_row", "row": "r2" }])).unwrap();
+        round(&mut a, &mut b);
+        for p in [&mut a, &mut b] { assert_eq!(shown(p), ["milk, two -"]); }
+        db(&mut b, json!([{ "do": "put_back_row", "row": "r2" }])).unwrap();
+        round(&mut a, &mut b);
+        for p in [&mut a, &mut b] { let mut v = shown(p); v.sort(); assert_eq!(v, ["milk, two -", "tea green"]); }
+        // put back on both: deleted once, it is gone
+        db(&mut a, json!([{ "do": "delete_row", "row": "r1" }])).unwrap();
+        round(&mut a, &mut b);
+        for p in [&mut a, &mut b] { assert_eq!(shown(p), ["tea green"]); }
     }
 
     // Two devices delete it, neither knowing of the other, and it has come back

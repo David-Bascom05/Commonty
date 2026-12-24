@@ -405,6 +405,9 @@ Risks, and what meets them:
 - Deleting a page takes it off the list and deletes nothing in it. Each
   section lists its deleted pages, and one put back stands where it stood
   with all that was in it.
+- A deleted row or column of a table is in nothing that reads the table,
+  and keeps its cells: the table lists what was deleted, and it is put back
+  with them. A row deleted on one device and moved on another is deleted.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,
