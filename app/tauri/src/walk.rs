@@ -961,6 +961,8 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_arrive();
         }
         crate::walk_movies::set(&value);
+        crate::walk_music::set(&value);
+        crate::walk_projects::set(&value);
         crate::walk_pages::set(&value);
         crate::walk_crash::world(&value);
         if let Some(on) = value["photosOpenFails"].as_bool() {
@@ -1324,6 +1326,11 @@ fn desktop() -> Vec<Step> {
         s("MusicBack", "document.querySelector('.music-tab .link-back').click()", "=document.querySelector('.mu-page') && document.querySelector('.mu-now > span:last-child b')?.textContent === 'Harbour Lights'"),
         // Settings remembers the tab it was last on: back on Account, then Home
         s("MusicSettingsReset", "import('./app.js').then((m) => { m.go('settings', { tab: 'account' }); setTimeout(() => m.go('home'), 300); })", "=document.querySelector('.home-page')"),
+        // a person's first look: nothing in the library, and the songs they add
+        s("MusicEmpty", "__w.world({ musicEmpty: true }).then(() => import('./app.js')).then((m) => m.go('music', { view: { kind: 'home' } }))", "=document.querySelector('.mu-start h2')?.textContent === 'Add your music' && !document.querySelector('.mu-card')"),
+        s("MusicAddMenu", "document.querySelector('.mu-start .mu-play').click()", "=[...document.querySelectorAll('.mu-pop button')].map((b) => b.textContent)[0] === 'Add songs…'"),
+        s("MusicFirstSongs", "document.querySelector('.mu-pop button').click()", "=document.querySelectorAll('.mu-qt').length >= 2 && !document.querySelector('.mu-start') && !document.querySelector('.mu-pop')"),
+        s("MusicLeft", "import('./app.js').then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
         // Movies (movies.md, Instant): the library drawn from this device,
         // a show opened in the ribbon, Play on its next episode, a seek
         s("Movies", "window.__movies = { first: -1, play: -1, seek: -1 }; import('./app.js').then((m) => m.go('movies'))", "=document.querySelector('.mv-hero') && document.querySelectorAll('.mv-card').length > 8 && window.__movies.first >= 0"),
@@ -1867,6 +1874,11 @@ fn desktop() -> Vec<Step> {
         s("ProjectsFieldBoard", "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); setTimeout(() => { __w.click('.pj-seg button', 'Board'); setTimeout(() => { const g = document.querySelector('.pj-bar select[aria-label=\"Group\"]'); g.value = [...g.options].find((o) => o.textContent === 'Area').value; g.dispatchEvent(new Event('change', { bubbles: true })); }, 300); }, 300)", "=(() => { const c = [...document.querySelectorAll('.pj-colhead .name')].map((n) => n.textContent); return ['Gate', 'App', 'Docs'].every((o) => c.includes(o)); })()"),
         s("ProjectsRecurring", "__w.click('.pj-nav-item', 'Settings'); setTimeout(() => { __w.type('.pj-settings input[aria-label=\"Recurring issue\"]', 'Water the plants'); document.querySelector('.pj-settings input[aria-label=\"Recurring issue\"]').parentElement.querySelector('c-button button').click(); }, 600)", "=[...document.querySelectorAll('.pj-settings c-row')].some((r) => r.textContent.includes('Water the plants') && r.textContent.includes('Every Monday'))"),
         s("ProjectsCommentEdit", "__w.click('.pj-settings .back-link'); setTimeout(() => { __w.click('.pj-nav-item', 'Inbox'); setTimeout(() => { __w.click('.pj-note-row .ttl', 'Gate refuses expired tickets'); setTimeout(() => { __w.click('.pj-comment .pj-edit', 'Edit'); __w.type('.pj-comment .pj-comment-in', 'The clock was off by an hour.'); __w.click('.pj-comment c-button button', 'Save'); }, 500); }, 400); }, 400)", "=[...document.querySelectorAll('.pj-comment p')].some((p) => p.textContent === 'The clock was off by an hour.') && !document.querySelector('.pj-comment .pj-comment-in')"),
+        // a person's first look: no team yet, one made, its first issue
+        s("ProjectsEmpty", "__w.world({ projectsEmpty: true }).then(() => import('./app.js')).then((m) => m.go('projects', { place: { kind: 'mine' } }))", "=document.querySelector('.pj-first h2')?.textContent === 'Start a team' && !document.querySelector('.pj-row')"),
+        s("ProjectsFirstTeam", "__w.click('.pj-first c-button button', 'New team'); setTimeout(() => { __w.type('.c-veil input[aria-label=\"Name\"]', 'House'); __w.click('.c-veil c-button button', 'Create team'); }, 400)", "=document.querySelector('.pj-title')?.textContent === 'House · Issues' && !document.querySelector('.c-veil')"),
+        s("ProjectsFirstIssue", "document.querySelector('.pj-new').click(); setTimeout(() => { __w.type('.pj-in-title', 'Bleed the radiators'); __w.click('.c-veil c-button button', 'Create'); }, 400)", "=document.querySelector('#toast')?.textContent === 'HOU-1 made' && [...document.querySelectorAll('.pj-row')].some((r) => r.textContent.includes('Bleed the radiators')) && !document.querySelector('.c-veil')"),
+        s("ProjectsLeft", "__w.world({ projectsEmpty: false }).then(() => import('./app.js')).then((m) => m.go('home'))", "=document.querySelector('.home-page')"),
         // Computers (docs/design/compute.md): the cards with what each is
         // doing now and Trash, never a game server; New computer in a popup
         // over the blurred page with the header still working, the room of

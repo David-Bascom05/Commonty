@@ -2,6 +2,7 @@
 // no covers (every picture is the drawn card), a player that plays nothing
 // and says where it is (what the real player says, music.rs `status_json`)
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 const SONGS: [(&str, &str, &str, &str, u64, bool); 5] = [
@@ -15,7 +16,18 @@ const SONGS: [(&str, &str, &str, &str, u64, bool); 5] = [
 // the player: its queue, where it is, whether it plays
 static PLAYER: Mutex<Option<(Vec<String>, usize, bool)>> = Mutex::new(None);
 
+// a library with nothing in it, until songs are added (`musicEmpty`)
+static EMPTY: AtomicBool = AtomicBool::new(false);
+
+pub fn set(value: &Value) {
+    if let Some(on) = value["musicEmpty"].as_bool() { EMPTY.store(on, Ordering::SeqCst); }
+}
+
 fn library() -> Value {
+    if EMPTY.load(Ordering::SeqCst) {
+        return json!({ "token": "walk", "songs": [], "albums": [], "artists": [], "playlists": [], "loose": [], "trash": 0,
+            "import": { "running": false, "done": 0, "total": 0, "added": 0, "failed": [] }, "player": null });
+    }
     let songs: Vec<Value> = SONGS.iter().enumerate().map(|(i, (id, title, artist, album, ms, lyrics))|
         json!({ "id": id, "title": title, "artist": artist, "album": album, "ms": ms, "art": null, "lyrics": lyrics, "added": 100 + i })).collect();
     json!({
@@ -52,7 +64,11 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "refresh" | "remove" => Ok(json!({ "ok": true })),
         "status" => Ok(status()),
         "importState" => Ok(library()["import"].clone()),
-        "importPick" => Ok(library()["import"].clone()),
+        // what was picked is in the library at once
+        "importPick" => {
+            EMPTY.store(false, Ordering::SeqCst);
+            Ok(json!({ "running": true, "done": 0, "total": SONGS.len(), "added": 0, "failed": [] }))
+        }
         "play" => {
             let queue: Vec<String> = action["tracks"].as_array().ok_or("no tracks")?.iter().filter_map(|t| t.as_str().map(str::to_string)).collect();
             let start = action["start"].as_u64().unwrap_or(0) as usize;

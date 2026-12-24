@@ -12,6 +12,22 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
 static WORLD: Mutex<Option<Workspace>> = Mutex::new(None);
+// a person who has no team yet, while the walk says so (`projectsEmpty`)
+static FIRST: Mutex<Option<Workspace>> = Mutex::new(None);
+
+pub fn set(value: &Value) {
+    if let Some(on) = value["projectsEmpty"].as_bool() {
+        *FIRST.lock().unwrap_or_else(|e| e.into_inner()) = on.then(|| {
+            let access = LocalAccess::with(vec![(Person { account: "david".into(), name: "David".into(), kind: Kind::Person }, Rung::Owner)]);
+            access.add_device("david", "walk-device");
+            let mut n = 1u64 << 32;
+            commonty_projects::in_memory_with("david", "walk-device", access, Box::new(move || {
+                n += 1;
+                format!("{n:032x}")
+            }))
+        });
+    }
+}
 
 const DAY: i64 = 86_400;
 const HOUR: i64 = 3_600;
@@ -185,6 +201,9 @@ fn extras(w: &mut Workspace) {
 }
 
 pub fn projects(action: &Value) -> Result<Value, String> {
+    if let Some(w) = FIRST.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        return w.handle(action, now());
+    }
     let mut g = WORLD.lock().unwrap_or_else(|e| e.into_inner());
     if g.is_none() {
         *g = Some(seed());
