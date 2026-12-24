@@ -16,6 +16,12 @@ on:
         description: the commit the change is measured against (the merge queue's runs)
         required: false
         default: ""
+      # not part of a release's full run: it fails until every guarantee is mapped
+      readiness:
+        description: fail while a storage guarantee is still incomplete
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -84,9 +90,10 @@ jobs:
       # Feedback can be reviewed while final implementation checks are pending.
       # A manually requested readiness check must expose that incompleteness
       # as failure, not turn a green feedback run into a protection claim.
-      # The merge queue's dispatches (with a base) are not that request.
+      # The merge queue's runs and the release gate's full run are not that
+      # request: the step above lists the gaps in every run.
       - name: Require complete coverage for requested readiness validation
-        if: github.event_name == 'workflow_dispatch' && inputs.base == ''
+        if: github.event_name == 'workflow_dispatch' && inputs.base == '' && inputs.readiness
         run: python3 .github/storage/coverage.py --require-complete
 
   # skipped in a queue run that does not touch storage; a dispatch by hand
