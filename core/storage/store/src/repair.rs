@@ -774,6 +774,15 @@ impl Quiet {
         now.saturating_sub(e.0).saturating_mul(self.scale)
     }
 
+    /// This box was itself off for so long: no holder's silence
+    pub fn was_off(&self, secs: u64) {
+        let mut m = self.since.lock().unwrap_or_else(|e| e.into_inner());
+        if secs > 0 && !m.is_empty() {
+            m.values_mut().for_each(|(first, last)| (*first, *last) = (first.saturating_add(secs), last.saturating_add(secs)));
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     // not asked now: as long as it was when last asked
     fn standing(&self, key: &str) -> u64 {
         let m = self.since.lock().unwrap_or_else(|e| e.into_inner());
@@ -825,6 +834,13 @@ pub struct Silences {
     at: BTreeMap<u64, Heard>,
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Kept {
+    pub at: u64,
+    started: u64,
+    silent: BTreeMap<u64, (u64, Option<u64>)>,
+}
+
 #[derive(Clone, Copy)]
 struct Heard {
     // the last answer, or, with nothing against the place since, the last
@@ -839,6 +855,19 @@ struct Heard {
 impl Silences {
     pub fn new(started: u64) -> Silences {
         Silences { started, round: 0, at: BTreeMap::new() }
+    }
+
+    /// To be kept over a restart: for how long each has been silent, not since
+    /// when, so the time this box is itself off counts against nobody
+    pub fn keep(&self, now: u64) -> Kept {
+        let ago = |t: u64| now.saturating_sub(t);
+        Kept { at: now, started: ago(self.started), silent: self.at.iter().map(|(p, h)| (*p, (ago(h.from), h.vain.map(ago)))).collect() }
+    }
+
+    pub fn kept(k: &Kept, now: u64) -> Silences {
+        let since = |ago: u64| now.saturating_sub(ago);
+        let at = k.silent.iter().map(|(p, (from, vain))| (*p, Heard { from: since(*from), vain: vain.map(since), unasked: 0 })).collect();
+        Silences { started: since(k.started), round: 0, at }
     }
 
     // a round begins: what the last one did not ask no longer holds

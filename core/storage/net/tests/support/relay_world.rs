@@ -221,6 +221,18 @@ impl World {
         self.rounds((DAY / ROUND - 1) as usize)
     }
 
+    // one box starts anew, and is up
+    pub fn restart_one(&mut self, i: usize) {
+        let b = &mut self.boxes[i];
+        let (server, repair) = (b.start)();
+        *self.ends.get().unwrap()[&hex(&self.keys[i])].0.lock().unwrap() = Arc::new(server);
+        b.repair = repair;
+        b.up.store(true, Ordering::SeqCst);
+        let boxes = self.listed.boxes();
+        skip(2);
+        self.listed.replace(boxes);
+    }
+
     // power is back: every box starts anew
     pub fn restart(&mut self) {
         self.power.disarm();

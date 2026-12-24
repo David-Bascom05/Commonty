@@ -452,6 +452,9 @@ impl Repairer {
             Some(w) => Arc::new(w),
             None => Arc::new(LocalArbiter::new()?),
         };
+        let peer_cache = crate::resource::PeerCache::kept_in(cfg.state());
+        let quiet = commonty_storage::repair::Quiet::open(cfg.state(), "repair-quiet.json", cfg.time_scale);
+        quiet.was_off(peer_cache.off);
         Ok(Repairer {
             cfg: cfg.clone(),
             owners,
@@ -469,12 +472,12 @@ impl Repairer {
             searches: Mutex::default(),
             went_through: std::sync::atomic::AtomicUsize::new(32),
             again: Mutex::default(),
-            quiet: commonty_storage::repair::Quiet::open(cfg.state(), "repair-quiet.json", cfg.time_scale),
+            quiet,
             names,
             located: Mutex::new(HashMap::new()),
             relay: std::sync::OnceLock::new(),
             removed: Arc::new(Removed::load(cfg.state(), cfg.removed_grace)?),
-            peers: Arc::new(crate::resource::PeerCache::default()),
+            peers: Arc::new(peer_cache),
             users: cfg.users_log()?.map(Arc::new),
             closures: match cfg.users {
                 // beside removed.json, in the server's own state: with retention the
@@ -1120,6 +1123,10 @@ impl Repairer {
         }
         if let Err(e) = self.quiet.save(t) {
             eprintln!("repair holder clocks not durable: {e}"); r.waiting += 1;
+        }
+        // after the holders': the time off is counted from this one
+        if let Err(e) = self.peers.save(self.cfg.state(), t) {
+            eprintln!("repair: how long the others are silent not durable: {e}"); r.waiting += 1;
         }
         if let Ok(bytes) = serde_json::to_vec(scan) {
             if let Err(e) = commonty_storage::boxes::atomic_write(self.cfg.state(), "repair-scan.json", &bytes, None) {

@@ -840,7 +840,9 @@ crate::resource: impl PeerCache :: pub const HOLD: Duration
 crate::resource: impl PeerCache :: pub fn again(&self, key: &Key)
 crate::resource: impl PeerCache :: pub fn ask(&self, key: &Key, st: &dyn PieceStore, peers: usize, scale: u64) -> PeerObservation
 crate::resource: impl PeerCache :: pub fn forget(&self)
+crate::resource: impl PeerCache :: pub fn kept_in(dir: &std::path::Path) -> PeerCache
 crate::resource: impl PeerCache :: pub fn observe(&self, key: (crate::wire::Key, [u8; 32]), hold: Duration, fetch: impl FnOnce() -> PeerObservation) -> PeerObservation
+crate::resource: impl PeerCache :: pub fn save(&self, dir: &std::path::Path, t: u64) -> std::io::Result<()>
 crate::resource: impl<T> Said<T>
 crate::resource: impl<T> Said<T> :: pub fn of(r: std::io::Result<T>) -> Said<T>
 crate::resource: pub const BUSY_WAIT: Duration
@@ -853,6 +855,7 @@ crate::resource: pub fn per_server() -> Budget
 crate::resource: pub fn poll<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R>
 crate::resource: pub fn repair_rounds() -> Arc<Semaphore>
 crate::resource: pub struct PeerCache
+crate::resource: pub struct PeerCache :: pub off: u64
 crate::resource: pub struct PeerCache :: pub silences: Mutex<Silences>
 crate::resource: pub struct PeerCache :: pub told: Mutex<HashMap<Key, Told>>
 crate::resource: pub type DiskSaid = (u64, u64, u64, bool)
