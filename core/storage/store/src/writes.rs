@@ -19,7 +19,7 @@ pub struct Written {
     pub last: Option<Instant>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Writes {
     at: Mutex<Written>,
     more: Condvar,

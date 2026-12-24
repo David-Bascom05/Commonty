@@ -83,6 +83,7 @@ FILES = {
     "tests/photos/samples.sh": (".github/workflows/app.yml", "bash tests/photos/samples.sh"),
     "tests/movies/walk-film.sh": ("app/check-native-ui.sh", "tests/movies/walk-film.sh"),
     "tests/fixtures/test-library/make.sh": None,  # makes a fixture
+    "tests/android/signin.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
@@ -186,9 +187,12 @@ class Checks(unittest.TestCase):
     @unittest.skipUnless(shutil.which("nix") or os.environ.get("VM_PLAN_NEEDS_NIX"), "no nix")
     def test_the_names_read_are_the_flake_s(self):
         def flake(apply):
-            return json.loads(subprocess.run(
+            done = subprocess.run(
                 ["nix", "eval", "--json", "--no-write-lock-file", f"git+file://{ROOT}?shallow=1#checks.x86_64-linux",
-                 "--apply", apply], capture_output=True, text=True, check=True).stdout)
+                 "--apply", apply], capture_output=True, text=True)
+            # what nix said, when it failed: its exit status alone told nobody why
+            self.assertEqual(done.returncode, 0, f"nix eval --apply {apply!r} ended with {done.returncode}:\n{done.stderr[-6000:]}")
+            return json.loads(done.stdout)
 
         read = checks()
         self.assertEqual(sorted(read), sorted(flake("builtins.attrNames")))

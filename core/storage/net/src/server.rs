@@ -7,6 +7,7 @@ use commonty_storage::piece;
 use commonty_storage::repair::Receipt;
 use commonty_storage::spot;
 use commonty_storage::stripe::{
+    OTHER_PIECE,
     keep_name, parse_stripe_name, piece_name, stripe_name, unhex, Keep, Stripe,
 };
 use commonty_storage_core::order::Hash;
@@ -15,6 +16,7 @@ use std::collections::{HashMap, HashSet, BTreeMap};
 use std::fs;
 use std::io;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 // how far a request's clock may be from the box's, and how long its nonce is kept
 pub const SKEW: u64 = 120;
@@ -156,10 +158,16 @@ pub struct PieceServer {
     // the copies this box places and holds (copies.rs), once they run
     pub copies: std::sync::OnceLock<Arc<crate::copies::Copies>>,
     nonces: Mutex<ReplayCache>,
+    // held from looking at a piece to putting it, so two puts under one name
+    // cannot both find it free; by the name, so other pieces do not wait
+    piece_puts: [Mutex<()>; 32],
     // the nonces seen before this server started are gone: nothing signed
     // at or before its first second is taken
     started: std::sync::atomic::AtomicU64,
     staged_limit: u64,
+    // since when each piece in `incoming/` has waited: when it was seen
+    // first, and how old it was then
+    staged: Mutex<HashMap<String, (Instant, Duration)>>,
     // the key repair receipts are signed with (the storage Worker's)
     arbiter: Option<Key>,
     // the box's name and its TPM key's signature over this key (tpm.rs)
@@ -200,6 +208,13 @@ pub fn own_fingerprint(file: &[u8]) -> Option<(Hash, piece::Header)> {
     let fp = *blake3::hash(head).as_bytes();
     let (h, _) = piece::verify(file, &fp).ok()?;
     Some((fp, h))
+}
+
+// whether `held`, what is under `inner`, is a sound piece of that name and not
+// `body`. A piece that no longer matches its own header can be replaced
+fn other_piece(held: io::Result<Vec<u8>>, inner: &str, body: &[u8]) -> bool {
+    let Some(named) = parse_piece_name(inner) else { return false };
+    held.is_ok_and(|held| held != body && own_fingerprint(&held).is_some_and(|(_, h)| (h.bundle, h.k, h.m, h.index) == named))
 }
 
 fn staged_name(name: &str) -> String {
@@ -266,6 +281,8 @@ fn io_answer(e: io::Error) -> Answer {
     match e.kind() {
         io::ErrorKind::NotFound => Answer::status(Status::NotFound, "no such blob"),
         io::ErrorKind::InvalidInput => Answer::status(Status::Bad, &e.to_string()),
+        // the store's own no; the system's is a disk that is not as it should be
+        io::ErrorKind::PermissionDenied if e.raw_os_error().is_none() => Answer::status(Status::Refused, &e.to_string()),
         _ => Answer::status(Status::Failed, &e.to_string()),
     }
 }
@@ -300,9 +317,11 @@ impl PieceServer {
             roles,
             listed: None,
             copies: std::sync::OnceLock::new(),
+            piece_puts: Default::default(),
             nonces: Mutex::new(ReplayCache::new(REQUEST_ROOM)),
             started: std::sync::atomic::AtomicU64::new(now()),
             staged_limit,
+            staged: Mutex::new(HashMap::new()),
             arbiter: None,
             binding: None,
             disk: 0,
@@ -611,7 +630,11 @@ impl PieceServer {
         // read and checked outside the lock the other owners' requests wait
         // on; a newer one a put stored meanwhile stays
         let space = Scoped::new(self.store.clone(), owner);
-        let found = crate::service::signers_in(&space, owner);
+        // a disk that did not answer says nothing of the account: nobody
+        // signs this time, and it is read again the next
+        let Ok(found) = crate::service::signers_read(&space, owner) else {
+            return Signers { owner: *owner, root: None, devices: vec![] };
+        };
         let mut all = self.signers.lock().unwrap_or_else(|e| e.into_inner());
         all.entry(*owner).or_insert(found).clone()
     }
@@ -771,7 +794,9 @@ impl PieceServer {
         if !shape_ok(req) {
             return Answer::status(Status::Bad, "not a usable name");
         }
-        if reserved(&req.name) {
+        // a box's notes to itself (commonty_storage::repair::deliver)
+        let own_note = req.op == Op::Put && top(inner) == top(commonty_storage::repair::NOTES);
+        if reserved(&req.name) || own_note {
             return Answer::status(Status::Bad, "reserved name");
         }
         if let (Some(owner), Some(gate)) = (owner.as_ref(), self.roots.as_ref()) {
@@ -1015,7 +1040,20 @@ impl PieceServer {
             Op::Put if role == Role::Owner && top(inner) == "keep" => {
                 return self.put_keep(owner, &req.name, inner, &req.body)
             }
-            Op::Put if role == Role::Owner => s.put(&req.name, &req.body).map(|_| vec![]),
+            // one name, one content: a device whose folder is older than
+            // the box may not put other bytes over a sound piece. Said as
+            // Refused with a text of its own: a status this version adds
+            // would not open for a client that does not know it
+            Op::Put if role == Role::Owner => {
+                let _one = parse_piece_name(inner).map(|_| {
+                    let at = blake3::hash(req.name.as_bytes()).as_bytes()[0] as usize % self.piece_puts.len();
+                    self.piece_puts[at].lock().unwrap_or_else(|e| e.into_inner())
+                });
+                if other_piece(s.get(&req.name), inner, &req.body) {
+                    return Answer::status(Status::Refused, OTHER_PIECE);
+                }
+                s.put(&req.name, &req.body).map(|_| vec![])
+            }
             Op::Put => return self.put_from_box(owner, &req.name, inner, &req.body),
             Op::Spot => return self.spot(owner, inner, req.a, req.b),
             Op::Binding | Op::Reach | Op::Home | Op::Place => return Answer::status(Status::Bad, "answered above"),
@@ -1264,7 +1302,10 @@ impl PieceServer {
                     if self.staged_bytes().saturating_add(body.len() as u64) > self.staged_limit {
                         return Answer::status(Status::Refused, "too much waiting for records");
                     }
-                    self.store.put(&staged_name(name), body)
+                    let staged = staged_name(name);
+                    // before it is written, so no round takes it for an old one
+                    self.staged.lock().unwrap_or_else(|e| e.into_inner()).insert(staged.clone(), (Instant::now(), Duration::ZERO));
+                    self.store.put(&staged, body)
                 }
             };
             return match r {
@@ -1415,11 +1456,33 @@ impl PieceServer {
         self.public.as_ref().map_or(Ok(0), |g| g.sweep_checked(&self.store, crate::wire::now()))
     }
 
-    // pieces that waited a day for a record that never came
+    // Pieces that waited a day for a record that never came stop counting
+    // against the limit; whoever rebuilt one sends it again. Their bytes are
+    // kept as long as any removed bytes are (retention).
     pub fn expire_staged(&self) -> usize {
-        // Staging also passes through retention. A local mtime is not expiry
-        // authorization; successful promotion removes only its live alias.
-        0
+        self.expire_staged_after(Duration::from_secs(STAGED_FOR))
+    }
+
+    fn expire_staged_after(&self, wait: Duration) -> usize {
+        let mut since = self.staged.lock().unwrap_or_else(|e| e.into_inner());
+        let names = self.store.list(STAGED).unwrap_or_default();
+        let listed: HashSet<&str> = names.iter().map(String::as_str).collect();
+        since.retain(|name, _| listed.contains(name.as_str()));
+        let mut gone = 0;
+        for name in &names {
+            // one from before this server started is as old as its file; a
+            // file that cannot be asked starts its day now
+            let (seen, already) = *since.entry(name.clone()).or_insert_with(|| {
+                let written = std::fs::metadata(self.store.root().join(name)).and_then(|m| m.modified());
+                let already = written.ok().and_then(|at| at.elapsed().ok()).unwrap_or_default();
+                (Instant::now(), already)
+            });
+            if already + seen.elapsed() >= wait && self.store.delete(name).is_ok() {
+                since.remove(name);
+                gone += 1;
+            }
+        }
+        gone
     }
 
     fn spot(&self, owner: Option<Key>, inner: &str, index: u64, leaf: u64) -> Answer {
@@ -1573,6 +1636,83 @@ pub fn move_to_owner_space(root: &std::path::Path, owners: &[Key]) -> io::Result
         }
     }
     Ok(moved)
+}
+
+#[cfg(test)]
+mod staged_tests {
+    use super::*;
+
+    // rebuilt piece `i` of one stripe, sent to `s` by another box before its record
+    fn send(s: &PieceServer, i: u32) -> Status {
+        let owner = [3; 32];
+        let (body, _) = piece::make(&[7; 32], i, 2, 1, &vec![i as u8; 4096]);
+        let inner = piece_name(&[7; 32], 2, 1, i);
+        s.put_from_box(Some(owner), &format!("{}{inner}", owner_prefix(&owner)), &inner, &body).status
+    }
+    fn server(dir: &std::path::Path) -> PieceServer {
+        let store = Arc::new(DirStore::create_local(dir).unwrap());
+        // room for one such piece, not two
+        PieceServer::new(store, SigningKey::from_bytes(&[8; 32]), &[], &[], &[], 6000)
+    }
+    fn waiting(s: &PieceServer) -> Vec<String> {
+        s.store.list(STAGED).unwrap()
+    }
+    fn written_days_ago(dir: &std::path::Path, name: &str, days: u64) {
+        let file = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
+    }
+
+    // Stale pieces stayed for good (the clean-up did nothing), and once they
+    // added up to the limit the box refused every later one.
+    #[test]
+    fn a_piece_whose_record_never_came_makes_room_after_a_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = server(dir.path());
+        assert_eq!(send(&s, 0), Status::Ok);
+        assert_eq!(send(&s, 1), Status::Refused);
+        assert_eq!(s.expire_staged(), 0, "not yet a day");
+        assert_eq!(s.expire_staged_after(Duration::ZERO), 1);
+        assert!(waiting(&s).is_empty());
+        assert_eq!(send(&s, 1), Status::Ok);
+    }
+
+    // after a restart its age is the file's; one sent again counts from then,
+    // though the bytes the box kept from before are older
+    #[test]
+    fn a_waiting_piece_is_timed_across_a_restart_and_from_when_it_was_last_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(send(&server(dir.path()), 0), Status::Ok);
+        let restarted = server(dir.path());
+        assert_eq!(restarted.expire_staged(), 0);
+        let name = waiting(&restarted).remove(0);
+        written_days_ago(dir.path(), &name, 2);
+        assert_eq!(server(dir.path()).expire_staged(), 1);
+        let s = server(dir.path());
+        assert_eq!(send(&s, 0), Status::Ok);
+        written_days_ago(dir.path(), &name, 2);
+        assert_eq!(s.expire_staged(), 0, "it has just arrived");
+    }
+}
+
+#[cfg(test)]
+mod other_piece_tests {
+    use super::*;
+
+    // a sound piece stays; the same bytes again, and a piece that rotted, are taken
+    #[test]
+    fn only_a_sound_piece_keeps_its_name_from_other_content() {
+        let bundle = [7u8; 32];
+        let piece = |byte: u8| commonty_storage::pipeline::pieces(&bundle, &[byte; 1000], 2, 1).unwrap().1.remove(0).file;
+        let name = commonty_storage::stripe::piece_name(&bundle, 2, 1, 0);
+        let (held, other) = (piece(1), piece(2));
+        assert!(other_piece(Ok(held.clone()), &name, &other));
+        assert!(!other_piece(Ok(held.clone()), &name, &held), "the same piece again");
+        let mut rotted = held.clone();
+        *rotted.last_mut().unwrap() ^= 1;
+        assert!(!other_piece(Ok(rotted), &name, &held), "a rotted piece is replaced");
+        assert!(!other_piece(Err(io::ErrorKind::NotFound.into()), &name, &other));
+        assert!(!other_piece(Ok(held), "index/0000000000000001", &other), "not a piece");
+    }
 }
 
 #[cfg(test)]
