@@ -44,6 +44,10 @@ pub mod thread_cpu;
 #[cfg(all(test, unix))]
 mod e2e;
 #[cfg(all(test, unix))]
+mod e2e_no_answer;
+#[cfg(test)]
+mod e2e_no_lock;
+#[cfg(all(test, unix))]
 mod e2e_adding;
 #[cfg(all(test, unix))]
 mod e2e_recovery;

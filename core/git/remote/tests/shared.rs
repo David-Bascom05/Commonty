@@ -47,7 +47,9 @@ fn private_git_packs_and_settings_survive_founder_leaving() {
     owner_ring.publish(&transport).unwrap();
     member_ring.publish(&transport).unwrap();
     for _ in 0..3 { owner_ring.sync(&users, &transport, &record).unwrap(); member_ring.sync(&users, &transport, &record).unwrap(); }
-    let boxes: Vec<_> = (1..=3).map(|i| {let store=Arc::new(MemStore::retaining(16 << 20));store.trust_shared(fleet,Speaker::public(&key(77))).unwrap();BoxStore { home:Some(i as u64),region:Some(1),disk:[i;32],store }}).collect();
+    // a box trusts the names service for shared recovery only with home-loss
+    // protection (commonty_storage::protection); the files go up either way
+    let boxes: Vec<_> = (1..=3).map(|i| {let store=Arc::new(MemStore::retaining(16 << 20));if commonty_storage::protection::ON {store.trust_shared(fleet,Speaker::public(&key(77))).unwrap();}BoxStore { home:Some(i as u64),region:Some(1),disk:[i;32],store }}).collect();
     let namespace = Namespace { record: hex::encode(record), service: "git".into(), thing: hex::encode([8;32]) };
     let work = tempfile::tempdir().unwrap();
     git(work.path(), &["init", "-q", "-b", "main"]);
