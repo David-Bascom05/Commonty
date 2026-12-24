@@ -326,9 +326,6 @@ def ci(s):
                 jobs.append(dict(ran, name="walk", conclusion="cancelled"))
         for j in jobs:
             j["run_id"] = r["id"]
-            # the step app-required runs for what it passed
-            if wf == "app.yml" and ok and j["name"] == GATES[wf]:
-                j["steps"] = j["steps"] + [{"name": "proven test", "conclusion": "success"}]
         r["attempts"][str(r["run_attempt"])] = jobs + [{"name": "queue-runs", "conclusion": "neutral",
                                                          "runner_name": "", "steps": []}]
         r.update(status="completed", conclusion="success" if ok else "failure", updated_at=stamp())
