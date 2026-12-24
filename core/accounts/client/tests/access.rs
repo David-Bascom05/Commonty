@@ -246,6 +246,13 @@ fn a_record_is_read_page_by_page_and_a_page_that_cannot_be_is_refused() {
         got
     };
 
+    // what a device offers its box: each record it has checked, whole
+    let reader = through();
+    assert!(reader.access_held().is_empty());
+    reader.access_read(&rec, &d, &dev).unwrap();
+    let held = reader.access_held();
+    assert_eq!(held.iter().map(|(k, c)| (*k, c.len())).collect::<Vec<_>>(), vec![(rec, 5)]);
+
     // two changes a page: each page is asked for where the last one ended
     let two = |_: u64, v: &mut serde_json::Value| v["changes"].as_array_mut().unwrap().truncate(2);
     assert_eq!(read(Box::new(two)).unwrap(), 5);
