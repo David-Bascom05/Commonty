@@ -9,7 +9,7 @@ use commonty_app_core::spam;
 use commonty_mail::index::{Entry, Index};
 use commonty_mail::summary::Checks;
 use commonty_app_device::device::Device;
-use commonty_app_device::sitting::OfSitting;
+use commonty_app_device::sitting::{OfSitting, Sitting};
 use commonty_storage::client::Client;
 use commonty_storage::keys::seal_to;
 use serde::{Deserialize, Serialize};
@@ -97,16 +97,25 @@ pub(crate) fn shown(c: &Client, file: &Path) -> (Index, bool) {
     (Arc::unwrap_or_clone(list).0, behind)
 }
 
-/// The versions of the list this device's sealed copy was found to hold with
-/// nothing pending, so that it is not unsealed at each look
+/// This device's sealed copy, as it was last seen in this sitting: opened at
+/// a look only if the list cannot be read or something is held in it, and
+/// written behind the window
 #[derive(Default)]
-struct Settled {
+struct Copied {
+    // the versions of the list it holds, known only while nothing is held in it
     at: Option<String>,
-    // counts what was held: a look begun before says nothing of it
-    held: u64,
+    writing: bool,
 }
 
-impl OfSitting for Settled {
+impl OfSitting for Copied {
+    const APP: &'static str = "mail";
+}
+
+/// One at a time reads and writes the sealed copy
+#[derive(Default)]
+struct Writing;
+
+impl OfSitting for Writing {
     const APP: &'static str = "mail";
 }
 
@@ -114,20 +123,55 @@ impl OfSitting for Settled {
 pub(crate) fn here(d: &Device, file: &Path) -> Result<(Arc<List>, bool), String> {
     let read = crate::drafts::saves(d).record::<List>(INDEX).map(Option::unwrap_or_default);
     let sitting = d.this_sitting().ok_or("locked")?;
-    let (settled, held) = sitting.memory(|s: &mut Settled| (s.at.clone(), s.held)).ok_or("locked")?;
-    d.with_client(|c| {
-        let at = heads(c);
-        let mut read = read;
-        if let Some(list) = read.as_mut().ok().filter(|_| settled.as_ref() == Some(&at)) {
-            drop_deleted(c, list);
-            return Ok((std::mem::take(list), false));
+    let copied = sitting.memory(|s: &mut Copied| s.at.clone()).ok_or("locked")?;
+    d.with_client(|c| match (read, copied) {
+        (Ok(mut list), Some(at)) => {
+            if at != heads(c) {
+                copy_behind(d, file);
+            }
+            drop_deleted(c, &mut list);
+            Ok((list, false))
         }
-        let (list, behind) = show(c, file, read);
-        let nothing_waits = !behind && load_last(c, file).pending.is_empty();
-        sitting.memory(|s: &mut Settled| if nothing_waits && s.held == held { s.at = Some(at) });
-        Ok((list, behind))
+        (read, _) => sitting.memory(|_: &mut Writing| {
+            let shown = show(c, file, read);
+            let last = load_last(c, file);
+            let at = (!shown.1 && last.pending.is_empty()).then_some(last.at);
+            sitting.memory(|s: &mut Copied| s.at = at);
+            shown
+        }).ok_or_else(|| "locked".into()),
     })
 }
+
+// the sealed copy made the list as it is now, unless that is being done: of
+// many changes one after another the last is what counts
+fn copy_behind(d: &Device, file: &Path) {
+    let first = |s: &Sitting| s.memory(|s: &mut Copied| !std::mem::replace(&mut s.writing, true)) == Some(true);
+    if !d.this_sitting().is_some_and(|s| first(&s)) {
+        return;
+    }
+    let file = file.to_path_buf();
+    let begun = d.behind("mail", move |s| {
+        // marks come one after another: written once they rest
+        std::thread::sleep(REST);
+        s.memory(|s: &mut Copied| s.writing = false);
+        let copy = s.device().with_client(|c| Ok(s.memory(|_: &mut Writing| {
+            let Ok((index, _)) = read_index(c) else { return };
+            let mut last = load_last(c, &file);
+            last.at = heads(c);
+            last.index = index;
+            save_last(c, &file, &last);
+            let at = last.pending.is_empty().then_some(last.at);
+            s.memory(|s: &mut Copied| s.at = at);
+        })));
+        if let Err(e) = copy {
+            eprintln!("mail: this device's copy of the list not kept: {e}");
+        }
+    });
+    if !begun {
+        d.this_sitting().and_then(|s| s.memory(|s: &mut Copied| s.writing = false));
+    }
+}
+const REST: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 2 });
 
 fn heads(c: &Client) -> String {
     c.heads_of(INDEX).iter().map(|v| format!("{}.{} ", v.id.device, v.id.seq)).collect()
@@ -205,10 +249,11 @@ fn hold(c: &Client, file: &Path, entries: impl IntoIterator<Item = Entry>) {
 
 /// `hold`, and the next look at the list finds them
 pub(crate) fn hold_here(d: &Device, c: &Client, file: &Path, entries: impl IntoIterator<Item = Entry>) {
-    hold(c, file, entries);
-    if let Some(s) = d.this_sitting() {
-        s.memory(|s: &mut Settled| *s = Settled { at: None, held: s.held + 1 });
-    }
+    let Some(s) = d.this_sitting() else { return hold(c, file, entries) };
+    s.memory(|_: &mut Writing| {
+        hold(c, file, entries);
+        s.memory(|s: &mut Copied| s.at = None);
+    });
 }
 
 /// The list to write on, with what was taken in while it could not be read
