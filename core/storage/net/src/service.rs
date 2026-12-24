@@ -238,6 +238,9 @@ pub struct Repairer {
     // each as last reached, kept while its ways stay the same
     listed: Option<Arc<crate::listed::Listed>>,
     listed_stores: Mutex<HashMap<Key, Reached>>,
+    // the boxes last found silent, each with what it had said by then
+    // and when it was last asked for having spoken
+    silent: Mutex<HashMap<Key, (u64, u64)>>,
     // when the last round began: the next reads in full the pieces whose
     // turn fell since (FullCheck)
     scan: Mutex<Option<Scan>>,
@@ -435,6 +438,7 @@ impl Repairer {
             link,
             listed: None,
             listed_stores: Mutex::new(HashMap::new()),
+            silent: Mutex::default(),
             scan: Mutex::new(None),
             startup_cycles: std::sync::atomic::AtomicU8::new(1),
             relay_budget: None,
@@ -623,6 +627,25 @@ impl Repairer {
         let members = self.members();
         let indices: Vec<_> = (0..members.stores.len()).collect();
         let hold = crate::resource::PeerCache::HOLD.div_f64(self.cfg.time_scale.max(1) as f64);
+        // a box found silent that has asked this one something since is up:
+        // it is asked now, whatever held its questions back
+        let spoke: Vec<u64> = members.ways.iter().map(|(key, _)| self.listed.as_ref().map_or(0, |l| l.spoke(key))).collect();
+        {
+            let mut silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
+            let (t, hour) = (now(), 3600 / self.cfg.time_scale.max(1));
+            for (i, (key, _)) in members.ways.iter().enumerate() {
+                // at once the first time, then hourly: a box that speaks but
+                // cannot be reached must not use up the relay's day
+                if let Some((then, asked)) = silent.get_mut(key).filter(|(then, asked)| *then != spoke[i] && t.saturating_sub(*asked) >= hour) {
+                    (*then, *asked) = (spoke[i], t);
+                    members.stores[i + 1].ask_again();
+                    for ((k, _), disk) in self.peer_disks.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+                        if k == key { disk.ask_again(); }
+                    }
+                    self.peers.again(key);
+                }
+            }
+        }
         let observed = crate::resource::poll(&indices, |i| {
             let st = &members.stores[*i];
             if *i == 0 { return (Said::of(st.free()), Said::Silent); }
@@ -745,6 +768,16 @@ impl Repairer {
                 let here = note(id, if asked { &word } else { &Said::NotAsked });
                 places.push(Place { id, up: up && here, free, ..base[i] });
                 stores.push(Some(st));
+            }
+        }
+        {
+            let mut silent = self.silent.lock().unwrap_or_else(|e| e.into_inner());
+            for (i, (key, _)) in members.ways.iter().enumerate() {
+                if silences.of(members.places[i + 1].id, t) == 0 {
+                    silent.remove(key);
+                } else {
+                    silent.entry(*key).or_insert((spoke[i], 0)).0 = spoke[i];
+                }
             }
         }
         Fleet { places, stores }

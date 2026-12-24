@@ -7,7 +7,7 @@
 mod relay_world;
 use commonty_storage::boxes::PieceStore;
 use commonty_storage_net::relay_budget::{Urgency, BOOK, BOX, CHECKS};
-use commonty_storage_net::wire::now;
+use commonty_storage_net::wire::{now, skip};
 use commonty_storage_core::disks::disk_place;
 use relay_world::{world, CLOCK};
 use std::sync::atomic::Ordering;
@@ -59,4 +59,86 @@ fn a_disk_pulled_behind_the_relay_is_missed_after_a_day() {
     w.rounds(96);
     assert!(silent() >= 86_400 - 900, "{}", silent());
     assert_eq!(r.silence(w.place(1), now()), 0);
+}
+
+// A box that was gone and is heard from is asked again in the next round,
+// whatever held its questions back
+#[test]
+fn a_box_heard_from_counts_as_back_in_the_next_round() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 8);
+    w.midnight();
+    w.boxes[3].up.store(false, Ordering::SeqCst);
+    w.rounds(12);
+    let r = &w.boxes[0].repair;
+    r.peers.forget();
+    r.round();
+    assert!(r.silence(w.place(3), now()) >= 600);
+    // it is back, and its own round asks the others
+    w.boxes[3].up.store(true, Ordering::SeqCst);
+    w.boxes[3].repair.round();
+    // a minute later, with the relay frames of a new minute
+    skip(60);
+    r.round();
+    // answered in this round: a second or two at most since
+    let silent = r.silence(w.place(3), now());
+    assert!(silent < 60, "{silent}");
+}
+
+// A piece rebuilt once and let go again is not rebuilt on what was last heard
+// of the box that was gone: that box is asked first
+#[test]
+fn a_rebuilt_piece_let_go_is_not_rebuilt_before_its_first_holder_is_asked() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 8);
+    w.midnight();
+    w.boxes[3].up.store(false, Ordering::SeqCst);
+    w.rounds(95);
+    assert_eq!(w.missing(), 0, "rebuilt elsewhere");
+    for b in &w.boxes[..3] {
+        b.repair.peers.forget();
+        b.repair.round();
+    }
+    // it is back but has not been heard from, and every rebuilt copy is let go
+    w.boxes[3].up.store(true, Ordering::SeqCst);
+    assert!(w.let_go(3) > 0);
+    // a minute later, with the relay frames of a new minute
+    skip(60);
+    let rebuilt: usize = w.boxes[..3].iter().map(|b| {
+        b.repair.peers.forget();
+        b.repair.round().rebuilt
+    }).sum();
+    assert_eq!(rebuilt, 0);
+}
+
+// Back, and its rebuilt copies let go one after another, as a box of 0.46
+// does: nothing is sent again, and the relay frames a real loss needs stay
+#[test]
+fn a_box_back_behind_the_relay_is_not_rebuilt_again_and_costs_few_frames() {
+    let _one = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world(4, 8);
+    w.midnight();
+    w.boxes[3].up.store(false, Ordering::SeqCst);
+    w.rounds(95);
+    assert_eq!(w.missing(), 0, "rebuilt elsewhere");
+    w.midnight();
+    w.boxes[3].up.store(true, Ordering::SeqCst);
+    let before: Vec<u64> = w.boxes.iter().map(|b| b.budget.counts().0).collect();
+    let (mut rebuilt, mut gone) = (0, 0);
+    for _ in 0..12 {
+        gone += w.let_go(3);
+        rebuilt += w.rounds(1).iter().map(|r| r.rebuilt).sum::<usize>();
+    }
+    let frames: Vec<u64> = w.boxes.iter().zip(&before).map(|(b, n)| b.budget.counts().0 - n).collect();
+    println!("{gone} copies let go, {rebuilt} rebuilt, {frames:?} frames in three hours");
+    assert!(gone > 0);
+    // of the day's 200
+    assert!(frames[..3].iter().all(|f| *f <= 50), "{frames:?}");
+    // a box really lost the same day is still rebuilt that day
+    w.boxes[1].up.store(false, Ordering::SeqCst);
+    let lost = w.missing();
+    w.rounds(48);
+    println!("{rebuilt} rebuilt again; then {lost} lost and {} still missing", w.missing());
+    assert!(lost > 0);
+    assert_eq!((rebuilt, w.missing()), (0, 0));
 }

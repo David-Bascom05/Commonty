@@ -152,6 +152,8 @@ impl PieceStore for Watched {
     fn space(&self) -> io::Result<(u64, u64)> { self.ask(|s| s.space()) }
     fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { self.ask(|s| s.disks()) }
     fn takes_checkpoints(&self) -> io::Result<bool> { self.ask(|s| s.takes_checkpoints()) }
+    fn ask_again(&self) { self.inner.ask_again() }
+    fn ask_again_hourly(&self) { self.inner.ask_again_hourly() }
     fn retention_capability(&self) -> io::Result<bool> { self.ask(|s| s.retention_capability()) }
     fn commit_recovery(&self, name: &str, bytes: &[u8], dependencies: &[(String, [u8; 32])]) -> io::Result<()> { self.ask(|s| s.commit_recovery(name, bytes, dependencies)) }
     fn commit_recovery_listed(&self, name: &str, bytes: &[u8], list: &ListRef) -> io::Result<()> { self.ask(|s| s.commit_recovery_listed(name, bytes, list)) }
