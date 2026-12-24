@@ -153,7 +153,7 @@ service! {
         Approve = "approve", "Approve pull requests", Comment, Part, writes true, stores false, risky true;
         Release = "release", "Make releases", Write, Thing, writes true, stores true, risky true;
         Package = "package", "Publish and delete packages", Write, Thing, writes true, stores true, risky true;
-        Workflow = "workflow", "Change workflows", Write, Thing, writes true, stores true, risky true;
+        Workflow = "workflow", "Change and run workflows", Write, Thing, writes true, stores true, risky true;
     }
 }
 

@@ -29,6 +29,7 @@ pub fn grant(actions: &[B], made: u64) -> Grant {
         ends: made + DEFAULT_LIFE,
         from: vec![],
         max_bytes: 1 << 30,
+        job: None,
     }
 }
 

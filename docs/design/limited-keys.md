@@ -27,7 +27,7 @@ now, then the key's own limits.
 | --- | --- |
 | list, read, fetch | Read |
 | comment or review, edit or close a pull request or issue, approve, open a pull request | Comment |
-| add, overwrite, delete; create, push, force-push or delete a branch; merge (queueing is merging); set a check on a commit | Write |
+| add, overwrite, delete; create, push, force-push or delete a branch; merge (queueing is merging); set a check on a commit; make a release (a CI job's key only) | Write |
 
 No action needs Manage or Owner, so no key shares, changes settings, or
 deletes a bucket or repository. Setting a check and approving count as risky:
@@ -177,7 +177,8 @@ Surveyed 2026-12-22 across the branches.
 | Computers and sites (compute.md, planned) | "limited devices" | yes, by proof | Build on this. |
 | Buckets (buckets.md) | none | yes | With buckets. |
 | Git push by agents (git-host-gaps) | device keys only | yes, service `repo` | With that work. |
-| CI job token, OIDC grants (ci.md) | one job, signed by the owner's device, checked by the Worker | no | Already narrower than a key and ends with its job; OIDC's form is the clouds'. |
+| CI job token (git.md, Job tokens) | a key marked as a job's | yes, service `repo` | Not listed among a person's keys: under its run, with Stop. |
+| OIDC grants (ci.md) | one job, signed by the owner's device, checked by the Worker | no | Already narrower than a key and ends with its job; OIDC's form is the clouds'. |
 | CI secrets, provider keys, game tokens, RCON | other services' secrets | no | Not keys to Commonty. |
 | CI brokers (compute.md, ci.md) | planned | no | They hold third parties' credentials, not ours. |
 | Dictation, Monty | none of their own | nothing to do | Monty's actions are the agent's requests. |

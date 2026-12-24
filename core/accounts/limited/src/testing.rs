@@ -59,6 +59,7 @@ pub fn conformance<A: Actions>(mut serve: impl FnMut(&Trial<A>) -> bool) {
                 ends: NOW + DEFAULT_LIFE,
                 from: vec![],
                 max_bytes: 1 << 30,
+                job: None,
             };
             let good = list_with(grant(vec![def.id.into()]), &id);
             let others: Vec<String> = all.iter().filter(|a| *a != def.id).cloned().collect();

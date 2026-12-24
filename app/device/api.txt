@@ -150,11 +150,13 @@ crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Unpublish { nam
 crate::buckets: #[derive(Debug, Deserialize)] pub enum Action :: Waiting {}
 crate::buckets: impl Device
 crate::buckets: impl Holds for Arc<Device>
+crate::buckets: impl Keep for KeptKeys
 crate::buckets: impl<H: Holds> Keep for Kept<H>
 crate::buckets: impl<H: Holds> Spaces for Own<H>
 crate::buckets: pub const PORT: u16
 crate::buckets: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
 crate::buckets: pub fn keys<H: Holds>(held: &H) -> Result<Arc<KeyStore>, String>
+crate::buckets: pub fn keys_of(device: &Device) -> Result<Arc<KeyStore>, String>
 crate::buckets: pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String>
 crate::buckets: pub struct Address
 crate::buckets: pub trait Holds: Clone + Send + Sync + 'static

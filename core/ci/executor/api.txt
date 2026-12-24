@@ -143,7 +143,7 @@ crate::engine: pub fn event_env(executable: &mut yaml_serde::Value, input: &Inpu
 crate::engine: pub fn inert(value: &str) -> bool
 crate::engine: pub fn inherit_steps(executable: &mut yaml_serde::Value, job: &str, workspace: &Path) -> Result<Vec<String>, String>
 crate::engine: pub fn oidc_env(executable: &mut yaml_serde::Value, job: &str, secrets: &BTreeMap<String, String>) -> Result<(), String>
-crate::engine: pub fn report_step(executable: &mut yaml_serde::Value, job: &str, helper: &str) -> Result<(), String>
+crate::engine: pub fn report_step(executable: &mut yaml_serde::Value, job: &str, helper: &str, token: bool) -> Result<(), String>
 crate::engine: pub fn run(tools: &Tools, workspace: &Path, input: &Input, secrets: &BTreeMap<String, String>, log: &Path, failing: &mut dyn FnMut()) -> Result<Verdict, String>
 crate::engine: pub fn write_git_config(workspace: &Path, redirects: &[(String, String)]) -> Result<(), String>
 crate::guest: #[cfg(target_os = "linux")] pub mod cloud_hypervisor
@@ -164,7 +164,7 @@ crate::guest: pub const INHERITED: &str
 crate::guest: pub fn blob_scope(job: &str, purpose: &str) -> [u8; 32]
 crate::guest: pub fn cache_home() -> Option<std::path::PathBuf>
 crate::guest: pub fn collect_artifacts(tools: &Tools, workspace: &Path) -> Result<(), String>
-crate::guest: pub fn collect_report(artifacts: &Path) -> Result<(), String>
+crate::guest: pub fn collect_report(artifacts: &Path, workspace: &Path) -> Result<(), String>
 crate::guest: pub fn execute(request: &Request, tools: &Tools, source: &Path, root: &Path, mut wire: impl Write) -> Result<(), String>
 crate::guest: pub fn homes(workspace: &Path) -> std::path::PathBuf
 crate::guest: pub fn receive(wire: impl Read, directory: &Path, capacity: u64) -> Result<Output, String>

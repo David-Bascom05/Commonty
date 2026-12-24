@@ -71,6 +71,79 @@ mod sig {
     }
 }
 
+/// The job's own token under the name the box knows it by: the engine would
+/// send one named `GITHUB_TOKEN` on to GitHub
+pub const JOB_TOKEN: &str = "COMMONTY_JOB_TOKEN";
+
+/// What a job's `permissions:` ask of its repository
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Permissions {
+    pub contents_read: bool,
+    pub contents_write: bool,
+    pub pull_requests: bool,
+    pub issues: bool,
+    pub checks: bool,
+}
+
+impl Permissions {
+    pub const READ: Permissions = Permissions { contents_read: true, contents_write: false, pull_requests: false, issues: false, checks: false };
+}
+
+/// The job's `permissions:`, else the workflow's; with neither it reads. As on
+/// GitHub, a list that is given grants what it names and nothing else
+pub fn permissions(source: &[u8], job: &str) -> Result<Permissions, String> {
+    let doc: yaml_serde::Value = yaml_serde::from_slice(source).map_err(|e| e.to_string())?;
+    let job = doc.get("jobs").and_then(|j| j.get(job)).ok_or("no such job")?;
+    let Some(given) = job.get("permissions").or_else(|| doc.get("permissions")) else { return Ok(Permissions::READ) };
+    if let Some(word) = given.as_str() {
+        return match word {
+            "read-all" => Ok(Permissions::READ),
+            "write-all" => Ok(Permissions { contents_read: true, contents_write: true, pull_requests: true, issues: true, checks: true }),
+            _ => Err(format!("permissions: {word}")),
+        };
+    }
+    let map = given.as_mapping().ok_or("permissions: a word or a list")?;
+    let of = |name: &str| map.get(yaml_serde::Value::String(name.into())).and_then(yaml_serde::Value::as_str);
+    let writes = |name: &str| of(name) == Some("write");
+    Ok(Permissions {
+        contents_read: matches!(of("contents"), Some("read" | "write")),
+        contents_write: writes("contents"),
+        pull_requests: writes("pull-requests"),
+        issues: writes("issues"),
+        checks: writes("checks"),
+    })
+}
+
+/// How much of a job's token may never be shown together
+pub const FRAGMENT: usize = 12;
+
+/// `bytes` with every run of `FRAGMENT` or more of a token's own characters
+/// replaced by `***`: a token split over lines, or around anything, is not
+/// left to be put together again
+pub fn mask_parts(bytes: &[u8], token: &str) -> Vec<u8> {
+    let parts: std::collections::HashSet<&[u8]> = token.as_bytes().windows(FRAGMENT).collect();
+    let mut hidden = vec![false; bytes.len()];
+    for (i, w) in bytes.windows(FRAGMENT).enumerate() {
+        if parts.contains(w) {
+            hidden[i..i + FRAGMENT].fill(true);
+        }
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    for (i, b) in bytes.iter().enumerate() {
+        if !hidden[i] {
+            out.push(*b);
+        } else if i == 0 || !hidden[i - 1] {
+            out.extend_from_slice(b"***");
+        }
+    }
+    out
+}
+
+/// Whether any such part of the token is in `bytes`
+pub fn holds_part(bytes: &[u8], token: &str) -> bool {
+    mask_parts(bytes, token) != bytes
+}
+
 /// GitHub's rules: letters, digits and `_`, not starting with a digit or
 /// `GITHUB_`; kept upper case, as names do not differ by case.
 pub fn name_ok(name: &str) -> bool {
@@ -80,6 +153,7 @@ pub fn name_ok(name: &str) -> bool {
         && !name.starts_with(|c: char| c.is_ascii_digit())
         && !name.starts_with("GITHUB_")
         && !name.starts_with("ACTIONS_")
+        && name != JOB_TOKEN
 }
 
 fn aad(r: &SecretRecord) -> Vec<u8> {
@@ -372,6 +446,20 @@ pub fn settings(account: Option<&SettingsRecord>, repo: Option<&SettingsRecord>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_token_split_over_two_lines_shows_no_part() {
+        let token = "a-made-up-token-for-this-test-only-aaaa";
+        let (a, b) = token.split_at(19);
+        for log in [format!("t={a}\n{b}\n"), format!("{a}\\n{b}"), format!("one {a}\nbetween\ntwo {b} end")] {
+            let out = String::from_utf8(mask_parts(log.as_bytes(), token)).unwrap();
+            assert!(!out.contains(a) && !out.contains(b) && out.contains("***"), "{out}");
+            assert!(holds_part(log.as_bytes(), token));
+        }
+        assert_eq!(mask_parts(token.as_bytes(), token), b"***");
+        assert!(!holds_part(b"nothing of it, not even a-made-up", token));
+    }
+
 
     fn device() -> SigningKey {
         SigningKey::from_bytes(&[3; 32])

@@ -25,14 +25,34 @@ export function ciData(call, wrote) {
   };
 }
 
+// what the tokens of a run's jobs may do, each with Stop
+function tokensOf(p, host, run) {
+  const box = el("div", { className: "ci-of", hidden: true });
+  const draw = ({ jobs = [] } = {}) => {
+    const mine = jobs.filter((j) => j.run === run.run);
+    box.hidden = !mine.length;
+    box.replaceChildren(...mine.map((j) => {
+      const stop = el("button", { type: "button", className: "out", text: "Stop", ariaLabel: `Stop the token of ${j.name}`, onclick: async () => {
+        stop.disabled = true;
+        try { draw(await host.data.stopJobToken(j.id)); host.toast("Token stopped"); }
+        catch (e) { host.fail(e); stop.disabled = false; }
+      } });
+      return el("div", { className: "outs" }, el("span", { text: `Token of ${j.name}: ${j.actions.map((a) => a.replace(/^repo\./, "").replaceAll("-", " ")).join(", ")}` }), stop);
+    }));
+  };
+  host.data.jobTokens?.().then(draw).catch((e) => host.fail(e));
+  return box;
+}
+
 // a run not yet over: it has no record to read or delete
-export function liveRun(run, commitLink) {
+export function liveRun(run, commitLink, p, host) {
   const failed = run.conclusion !== "running";
   return el("div", { className: "rrow" },
     el("div", { className: "what" },
       el("span", { className: "head" }, el("c-badge", { text: failed ? "Failed" : "Running", tone: failed ? "red" : "blue" }),
         run.job ? el("b", { text: run.job }) : null, el("span", { className: "wf mono", text: run.workflow, title: run.workflow })),
-      el("span", { className: "by" }, commitLink, failed && run.conclusion !== "failed" ? el("span", { text: run.conclusion.replace(/^failed, /, "") }) : null)));
+      el("span", { className: "by" }, commitLink, failed && run.conclusion !== "failed" ? el("span", { text: run.conclusion.replace(/^failed, /, "") }) : null),
+      host ? tokensOf(p, host, run) : null));
 }
 
 // a button that shows the summary under the run, and hides it again

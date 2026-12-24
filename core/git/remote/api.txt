@@ -3,6 +3,7 @@ crate: pub fn local_only()
 crate: pub mod actions
 crate: pub mod app
 crate: pub mod area
+crate: pub mod asks
 crate: pub mod caches
 crate: pub mod changes
 crate: pub mod checks
@@ -15,7 +16,9 @@ crate: pub mod gitcli
 crate: pub mod gixops
 crate: pub mod helper
 crate: pub mod images
+crate: pub mod jobtoken
 crate: pub mod lfs
+crate: pub mod limited
 crate: pub mod manual
 crate: pub mod mirrors
 crate: pub mod notify
@@ -238,6 +241,33 @@ crate::area: pub trait Area :: fn lfs_put(&mut self, oid: &str, file: &Path) -> 
 crate::area: pub trait Area :: fn names(&mut self, dir: &str) -> Vec<String>
 crate::area: pub trait Area :: fn packs(&mut self) -> Vec<String>
 crate::area: pub trait Area :: fn put_all(&mut self, pack: Option<(&str, &[u8])>, records: &[(String, Vec<u8>)]) -> Result<(), String>
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Need
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Need :: Comment
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Need :: Edit
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Need :: OpenPull(String)
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Need :: Push(String)
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Need :: Release
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq, Deserialize)] pub enum Ask
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq, Deserialize)] pub enum Ask :: Comment { number: u64, text: String }
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq, Deserialize)] pub enum Ask :: NewIssue { title: String, body: String}
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq, Deserialize)] pub enum Ask :: NewPull { title: String, body: String, base: String, head: String, draft: bool}
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq, Deserialize)] pub enum Ask :: Push { branch: String, bundle: String }
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq, Deserialize)] pub enum Ask :: Release { tag: String, name: String, notes: String, prerelease: bool, files: Vec<String>}
+crate::asks: #[derive(Clone, Debug, PartialEq, Eq, Deserialize)] pub enum Ask :: SetIssue { number: u64, field: String, key: String, value: String}
+crate::asks: #[derive(Debug, Default)] pub struct Asked
+crate::asks: #[derive(Debug, Default)] pub struct Asked :: pub asks: Vec<Result<Ask, String>>
+crate::asks: impl Ask
+crate::asks: impl Ask :: pub fn need(&self) -> Need
+crate::asks: pub const MOST: usize
+crate::asks: pub fn carry(c: &mut dyn Storage, local: &Local, job: &Job, asked: &Asked, may: &dyn Fn(&mut dyn Storage, &Need) -> Result<(), String>) -> Result<Vec<String>, String>
+crate::asks: pub fn left(files: &[(&str, &[u8])]) -> Vec<u8>
+crate::asks: pub fn read(artifacts: &[u8]) -> Asked
+crate::asks: pub struct Job<'a>
+crate::asks: pub struct Job<'a> :: pub id: &'a str
+crate::asks: pub struct Job<'a> :: pub now: u64
+crate::asks: pub struct Job<'a> :: pub passed: bool
+crate::asks: pub struct Job<'a> :: pub repo: &'a str
+crate::asks: pub struct Job<'a> :: pub token: &'a str
 crate::caches: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Cache
 crate::caches: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Cache :: pub created: u64
 crate::caches: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Cache :: pub deleted: bool
@@ -481,6 +511,7 @@ crate::images: pub fn save(c: &mut dyn Storage, owner: &str, yaml: &str, visibil
 crate::images: pub fn shown(e: &Entry) -> Value
 crate::images: pub fn update_git(c: &mut dyn Storage, owner: &str, name: &str, bare: &Path, public_repo: bool, commit: &str, now: u64) -> Result<Entry, String>
 crate::images: pub fn usable(c: &dyn Storage, owner: &str) -> Vec<Entry>
+crate::jobtoken: pub fn permissions(c: &mut dyn Storage, local: &Local, spec: &JobSpec) -> Result<Option<Permissions>, String>
 crate::lfs: impl Transfer
 crate::lfs: pub const AGENT: &str
 crate::lfs: pub fn fetch(c: &mut dyn Storage, repo: &str, oid: &str, size: u64, dest: &Path) -> Result<(), String>
@@ -488,6 +519,33 @@ crate::lfs: pub fn install()
 crate::lfs: pub fn run(input: impl BufRead, out: &mut impl Write) -> Result<(), String>
 crate::lfs: pub fn setup(git: &Git)
 crate::lfs: pub fn store(c: &mut dyn Storage, local: &Local, repo: &str, oid: &str, file: &Path) -> Result<(), String>
+crate::limited: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May
+crate::limited: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub delete: bool
+crate::limited: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub force: bool
+crate::limited: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub packages: bool
+crate::limited: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub pulls: bool
+crate::limited: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub releases: bool
+crate::limited: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub workflows: bool
+crate::limited: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub write: bool
+crate::limited: impl May
+crate::limited: pub const MOST_PUSH: u64
+crate::limited: pub fn door(checker: &Checker, ask: &Ask<Repository>, now: &Now) -> Option<Permit<Repository>>
+crate::limited: pub fn give_id(c: &mut dyn Storage, dir: &Path, repo: &str) -> Result<[u8; 16], String>
+crate::limited: pub fn grant(name: &str, repos: &[[u8; 16]], may: May, life: u64, now: u64) -> Grant
+crate::limited: pub fn id_of(c: &mut dyn Storage, repo: &str) -> Option<[u8; 16]>
+crate::limited: pub fn job_grant(j: &Job) -> Option<Grant>
+crate::limited: pub fn may(keys: &Store, id: &str, thing: [u8; 32], action: Repository, part: &str, adds: u64, time: u64) -> Option<Permit<Repository>>
+crate::limited: pub fn part(refname: &str) -> &str
+crate::limited: pub fn thing(rid: &[u8; 16]) -> [u8; 32]
+crate::limited: pub struct Job<'a>
+crate::limited: pub struct Job<'a> :: pub branch: &'a str
+crate::limited: pub struct Job<'a> :: pub deploys: bool
+crate::limited: pub struct Job<'a> :: pub life: u64
+crate::limited: pub struct Job<'a> :: pub name: &'a str
+crate::limited: pub struct Job<'a> :: pub now: u64
+crate::limited: pub struct Job<'a> :: pub permissions: Permissions
+crate::limited: pub struct Job<'a> :: pub rid: [u8; 16]
+crate::limited: pub struct Job<'a> :: pub run: &'a str
 crate::manual: pub fn start(c: &mut dyn Storage, local: &Local, repo: &str, workflow: &str, asked: Option<&str>, given: &BTreeMap<String, String>) -> Result<Value, String>
 crate::manual: pub fn workflows(c: &mut dyn Storage, local: &Local, repo: &str, asked: Option<&str>) -> Result<Value, String>
 crate::mirrors: pub fn held(dirs: &[PathBuf]) -> u64
@@ -844,6 +902,7 @@ crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub commit: String
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub failed: Option<String>
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub repo: String
+crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub run: String
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub running: usize
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Live :: pub workflow: String
 crate::runs: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Notice

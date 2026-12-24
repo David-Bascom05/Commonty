@@ -174,6 +174,7 @@ crate::rules: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub
 crate::rules: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub actions: Vec<String>
 crate::rules: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub ends: u64
 crate::rules: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub from: Vec<Net>
+crate::rules: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub job: Option<String>
 crate::rules: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub level: Level
 crate::rules: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub made: u64
 crate::rules: #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)] pub struct Grant :: pub max_bytes: u64

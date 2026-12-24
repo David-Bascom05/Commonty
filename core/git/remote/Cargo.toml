@@ -12,6 +12,7 @@ getrandom = "0.2"
 zeroize = "1"
 commonty-git-core = { path = "../core" }
 commonty-git-view = { path = "../view" }
+commonty-accounts-limited = { path = "../../accounts/limited" }
 commonty-ci-workflow = { path = "../../ci/workflow" }
 commonty-ci-core = { path = "../../ci/core" }
 gix = { version = "0.91", default-features = false, features = ["sha1"] }

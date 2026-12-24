@@ -12,6 +12,7 @@ mod e2e_queue;
 mod e2e_restore;
 pub mod ci;
 pub mod git;
+pub mod jobtoken;
 pub mod keys;
 pub mod gitworld;
 pub mod local;
@@ -25,6 +26,7 @@ use prelude::*;
 pub mod prelude {
     pub use crate::ci::CiExt;
     pub use crate::git::GitExt;
+    pub use crate::jobtoken::JobTokens;
     pub use crate::shared::SharedGitExt;
 }
 

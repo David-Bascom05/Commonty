@@ -40,6 +40,7 @@ fn grant(actions: &[&str]) -> Grant {
         ends: 1000 + DEFAULT_LIFE,
         from: vec![],
         max_bytes: 100,
+        job: None,
     }
 }
 

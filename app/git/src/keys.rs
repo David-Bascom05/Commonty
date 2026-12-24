@@ -44,6 +44,9 @@ pub enum Action {
     },
     Replace { id: String },
     Stop { id: String },
+    /// the tokens of CI jobs that are out, and one stopped
+    Jobs {},
+    StopJob { id: String },
 }
 
 struct Own<H>(H);
@@ -114,7 +117,7 @@ fn reaches_git(g: &Grant) -> bool {
 pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String> {
     held.device().unlocked_here()?;
     let keys = keys(held)?;
-    if !keys.keys().iter().any(|(_, g, _)| reaches_git(g)) {
+    if !keys.keys().iter().any(|(_, g, _)| reaches_git(g) && g.job.is_none()) {
         return Ok(());
     }
     address(held, keys.clone(), port)?;
@@ -125,8 +128,25 @@ pub fn serve<H: Holds>(held: &H, port: u16) -> Result<(), String> {
 pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String> {
     held.device().unlocked_here()?;
     let keys = keys(held)?;
-    let at = address(held, keys.clone(), port)?;
     let now = now()?;
+    // a job's token lets no program in: nothing is served for these
+    if matches!(action, Action::Jobs {} | Action::StopJob { .. }) {
+        let is_job = |id: &str| keys.keys().iter().any(|(k, g, _)| k == id && g.job.is_some());
+        if let Action::StopJob { id } = &action {
+            if !is_job(id) {
+                return Err("no such job's token".into());
+            }
+            keys.stop(id, now)?;
+        }
+        let jobs: Vec<Value> = keys
+            .keys()
+            .into_iter()
+            .filter(|(_, g, _)| g.ends > now)
+            .filter_map(|(id, g, _)| Some(json!({ "id": id, "run": g.job?, "name": g.name, "actions": g.actions })))
+            .collect();
+        return Ok(json!({ "jobs": jobs }));
+    }
+    let at = address(held, keys.clone(), port)?;
     let owner = Own(held.clone());
     // the repositories, each with its id if it has one
     let listed = || {
@@ -156,13 +176,14 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
         }
         Action::Replace { id } => made = Some(keys.replace(&id, now)?),
         Action::Stop { id } => keys.stop(&id, now)?,
+        Action::Jobs {} | Action::StopJob { .. } => {}
     }
     let mine = listed()?;
     let repos: Vec<&String> = mine.iter().map(|(name, _)| name).collect();
     let shown: Vec<Value> = keys
         .keys()
         .into_iter()
-        .filter(|(_, g, _)| reaches_git(g))
+        .filter(|(_, g, _)| reaches_git(g) && g.job.is_none())
         .map(|(id, g, last_used)| {
             let reaches = |rid: &[u8; 16]| g.reach.iter().any(|x| x.thing == thing(rid));
             let of: Vec<&String> = mine.iter().filter(|(_, rid)| rid.as_ref().is_some_and(&reaches)).map(|(n, _)| n).collect();

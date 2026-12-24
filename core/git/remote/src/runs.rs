@@ -87,6 +87,8 @@ pub struct Moved {
 /// has failed once a job that counts has, whatever still runs
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Live {
+    /// the run's key, as a job's token names it
+    pub run: String,
     pub repo: String,
     pub commit: String,
     pub workflow: String,
@@ -111,7 +113,7 @@ pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::Value> {
         .runs()
         .live(repo)
         .iter()
-        .map(|l| serde_json::json!({ "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true }))
+        .map(|l| serde_json::json!({ "run": l.run, "commit": l.commit, "workflow": l.workflow, "job": l.failed, "conclusion": l.words(), "live": true }))
         .collect()
 }
 
@@ -249,7 +251,8 @@ impl Runs {
             let parts: Vec<_> = path.components().filter(|c| *c != std::path::Component::CurDir).collect();
             let plain = parts.len() > 1
                 && parts.iter().all(|c| matches!(c, std::path::Component::Normal(n) if !n.eq_ignore_ascii_case(".git")))
-                && parts[0].as_os_str() != FOLDER;
+                && parts[0].as_os_str() != FOLDER
+                && parts[0].as_os_str() != commonty_ci_workflow::report::ASKS;
             if !plain || !entry.header().entry_type().is_file() {
                 continue;
             }
@@ -600,14 +603,19 @@ impl Runs {
             .into_iter()
             .flatten()
             .flatten()
-            .filter_map(|e| self.load(e.file_name().to_str()?.strip_suffix(".json")?).ok()?)
-            .filter_map(|run| {
+            .filter_map(|e| {
+                let name = e.file_name();
+                let key = name.to_str()?.strip_suffix(".json")?;
+                Some((key.to_string(), self.load(key).ok()??))
+            })
+            .filter_map(|(key, run)| {
                 let spec = run.jobs.values().next()?;
                 // the leg failing by a step is still on its box, and counts
                 // as failed, not as still running
                 let failing = usize::from(run.failing.as_ref().is_some_and(|j| run.out.contains_key(j)));
                 (spec.repo == repo).then(|| {
                     Live {
+                        run: key,
                         repo: repo.into(),
                         commit: spec.commit.clone(),
                         workflow: spec.workflow.clone(),

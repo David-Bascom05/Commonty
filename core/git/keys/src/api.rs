@@ -21,10 +21,11 @@ fn needs(req: &Request) -> Option<(String, Action, String)> {
     use Request::*;
     let (repo, action) = match req {
         GitReleases { repo } | GitReleaseDownload { repo, .. } | GitPackages { repo } | GitPackageDownload { repo, .. }
-        | GitRuns { repo } | GitChecks { repo, .. } | GitRunOutput { repo, .. } => (repo, Action::Fetch),
+        | GitRuns { repo } | GitChecks { repo, .. } | GitWorkflows { repo, .. } | GitRunOutput { repo, .. } => (repo, Action::Fetch),
         // a release's files go up first, as objects of the repository
         GitLfsUpload { repo, .. } | GitReleasePublish { repo, .. } | GitReleaseDelete { repo, .. } => (repo, Action::Release),
         GitPackagePublish { repo, .. } | GitPackageDelete { repo, .. } => (repo, Action::Package),
+        GitRunWorkflow { repo, .. } | GitRerun { repo, .. } => (repo, Action::Workflow),
         GitTalk { action } => return talk(action),
         _ => return None,
     };

@@ -77,7 +77,7 @@ function form(repos, only, act) {
     ["pulls", "Issues and pull requests", "Open, edit and comment. Never merge or approve."],
     ["releases", "Releases", "Publish and delete releases and their files."],
     ["packages", "Packages", "Publish and delete packages."],
-    ["workflows", "Workflows", "Push changes to their files. They run with the repository's secrets."],
+    ["workflows", "Workflows", "Run them, and push changes to their files. They run with the repository's secrets."],
   ].map(([field, label, hint]) => [field, ...choose(label, hint)]);
   forceLine.hidden = removeLine.hidden = true;
   write.addEventListener("change", () => { forceLine.hidden = removeLine.hidden = !write.checked; });

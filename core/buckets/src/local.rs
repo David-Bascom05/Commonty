@@ -176,6 +176,7 @@ impl Local {
                 ends: now.saturating_add(life),
                 from: Vec::new(),
                 max_bytes,
+                job: None,
             },
             now,
         )

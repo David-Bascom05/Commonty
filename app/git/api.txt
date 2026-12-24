@@ -4,6 +4,7 @@ crate: pub fn register()
 crate: pub mod ci
 crate: pub mod git
 crate: pub mod gitworld
+crate: pub mod jobtoken
 crate: pub mod keys
 crate: pub mod local
 crate: pub mod prelude
@@ -64,11 +65,21 @@ crate::gitworld: pub static BOX_MS: std::sync::atomic::AtomicU64
 crate::gitworld: pub struct World
 crate::gitworld: pub struct World :: pub root: PathBuf
 crate::gitworld: pub struct World :: pub username: String
+crate::jobtoken: #[derive(Serialize, Deserialize, Clone)] pub struct Token
+crate::jobtoken: #[derive(Serialize, Deserialize, Clone)] pub struct Token :: pub id: String
+crate::jobtoken: #[derive(Serialize, Deserialize, Clone)] pub struct Token :: pub secret: String
+crate::jobtoken: impl JobTokens for Device
+crate::jobtoken: pub trait JobTokens
+crate::jobtoken: pub trait JobTokens :: fn job_asks(&self, spec: &JobSpec, job: &str, token: &Option<Token>, passed: bool, artifacts: &[u8]) -> Result<Vec<String>, String>
+crate::jobtoken: pub trait JobTokens :: fn job_token(&self, local: &commonty_git::app::Local, spec: &JobSpec, life: u64) -> Result<Option<(Token, Zeroizing<String>)>, String>
+crate::jobtoken: pub trait JobTokens :: fn stop_token(&self, token: &Option<Token>) -> Result<(), String>
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Jobs {}
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Key { name: String, repos: Vec<String>, write: bool, force: bool, delete: bool, pulls: bool, releases: bool, packages: bool, workflows: bool, ends: Option<u64>}
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: List {}
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Replace { id: String }
 crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: Stop { id: String }
+crate::keys: #[derive(Debug, Deserialize)] pub enum Action :: StopJob { id: String }
 crate::keys: impl<H: Holds> Own<H>
 crate::keys: impl<H: Holds> Owner for Own<H>
 crate::keys: pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, String>
@@ -79,6 +90,7 @@ crate::local: pub fn local(device: &Device, dir: &Path, username: &str) -> Local
 crate::local: pub fn site() -> String
 crate::prelude: pub use crate::ci::CiExt
 crate::prelude: pub use crate::git::GitExt
+crate::prelude: pub use crate::jobtoken::JobTokens
 crate::prelude: pub use crate::shared::SharedGitExt
 crate::shared: impl SharedGitExt for Device
 crate::shared: pub trait SharedGitExt

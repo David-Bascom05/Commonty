@@ -82,6 +82,10 @@ pub struct Grant {
     pub from: Vec<Net>,
     /// Bytes its writes may hold at once. Zero stores nothing.
     pub max_bytes: u64,
+    /// A CI job's key: the run it belongs to. It is shown under that run, not
+    /// among its maker's own, and lets no program in
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
