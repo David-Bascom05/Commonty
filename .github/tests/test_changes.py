@@ -1,314 +1,193 @@
 #!/usr/bin/env python3
-# The rules of .github/changes.py: which jobs a pull request's change needs,
-# and that main always runs everything. Run: python3 -B .github/tests/test_changes.py
+# The rules of .github/changes.py: what a run needs, and that an earlier pass
+# counts only for the same inputs, in a run of this repository.
+# Run: python3 -B .github/tests/test_changes.py
+import json
 import os
-import subprocess
 import sys
 import unittest
+from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.dirname(HERE))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import changes  # noqa: E402
 import units  # noqa: E402
 
-PURE = "core/photos/core"  # stands for a crate with no code for one system
-SYSTEM_CRATE = "core/storage/store"
+NOW, THEN, BASE = "c" * 40, "a" * 40, "b" * 40
+QUEUE, MAIN = "refs/heads/queue/7", "refs/heads/main"
 
 
-def decide(files, head=None, base=None, lines=None, system_crates=(SYSTEM_CRATE,)):
-    head, base, lines = head or {}, base or {}, lines or {}
-
-    def tree(d):
-        return ["#[cfg(windows)]\nfn x() {}\n"] if d in system_crates else ["fn x() {}\n"]
-
-    reasons = []
-
-    def reasons_of(fs):
-        reasons.extend(changes.platform_reasons(
-            fs, lambda f: head.get(f, "fn f() { 1 + 1 }\n"), lambda f: base.get(f),
-            lambda f: lines.get(f, ["    let a = 1;"]), tree))
-        return reasons
-
-    out = changes.plan(files, reasons_of)
-    return out, reasons
+def run(number, sha=THEN, title="", branch="main", repo=1):
+    return {"id": number, "head_sha": sha, "display_title": title, "head_branch": branch,
+            "head_repository": {"id": repo}, "repository": {"id": 1}}
 
 
-class Plan(unittest.TestCase):
-    def test_the_flake_checks_skip_only_notes_and_proofs(self):
-        for f in ("core/git/remote/src/lib.rs", "Cargo.lock", "tests/default.nix", "workers/mail/worker.js",
-                  ".github/workflows/os.yml", ".github/changes.py"):
-            self.assertTrue(decide([f])[0]["rust_checks"], f)
-        for f in ("README.md", "docs/design/ci.md", "proofs/model/a.lean", ".github/workflows/app.yml"):
-            self.assertFalse(decide([f])[0]["rust_checks"], f)
+class Case(unittest.TestCase):
+    def plan(self, workflow, files=None, runs=(), jobs=None, since=(), before=None, ref=MAIN, event="workflow_dispatch"):
+        """A run of NOW: a complete one, or of a change to files; runs is
+        GitHub's record, jobs each run's {name: conclusion}, since what
+        differs from THEN, before what THEN's own run was of"""
+        def between(a, b):
+            return {(BASE, NOW): files, (THEN, NOW): None if since is None else list(since), (BASE, THEN): before}[(a, b)]
 
-    def test_web_only_runs_linux_alone(self):
-        out, _ = decide(["app/web/photos.js", "app/web/app.css", "app/web/index.html"])
-        self.assertTrue(out["app"])
-        self.assertFalse(out["platforms"])
-        self.assertFalse(out["packaging"])
+        def gh(path, key):
+            if key == "workflow_runs":
+                return list(runs)
+            return [{"name": n, "conclusion": c} for n, c in (jobs or {})[int(path.split("/")[2])].items()]
 
-    def test_walk_script_and_frames_run_linux_alone(self):
-        out, _ = decide(["app/tauri/src/walk_layout.js", "app/isolation/index.js", "app/site/git.js",
-                         "app/check-native-ui.sh"])
-        self.assertTrue(out["app"])
-        self.assertFalse(out["platforms"])
-
-    def test_docs_skip_the_app(self):
-        out, _ = decide(["docs/design/ci.md", "core/storage/NOTES.md", "app/NOTES.md", "README.md"])
-        for job in ("app", "platforms", "android", "packaging"):
-            self.assertFalse(out[job], job)
-
-    def test_workers_and_boxes_skip_the_app(self):
-        out, _ = decide(["workers/site/index.js", "os/base/default.nix"])
-        self.assertFalse(out["app"])
-        self.assertFalse(out["platforms"])
-        self.assertTrue(out["boxes"])
-
-    def test_the_mail_worker_runs_the_e2e_on_linux(self):
-        out, _ = decide(["workers/mail/index.js"])
-        self.assertTrue(out["app"])
-        self.assertFalse(out["platforms"])
-
-    def test_fleet_json_is_data_on_every_system(self):
-        out, _ = decide(["fleet/fleet.json"])
-        self.assertTrue(out["app"])
-        self.assertFalse(out["platforms"])
-
-    def test_native_shell_needs_every_system(self):
-        for f in ("app/tauri/src/oslock.rs", "app/tauri/tauri.conf.json", "app/tauri/capabilities/main.json",
-                  "app/tauri/Cargo.toml", "app/tauri/build.rs"):
-            out, why = decide([f, "app/web/x.js"])
-            self.assertTrue(out["platforms"], f)
-            self.assertEqual(why[0][0], f)
-
-    def test_dependencies_and_ci_need_every_system(self):
-        for f in ("Cargo.lock", "Cargo.toml", ".github/workflows/app.yml", ".github/changes.py",
-                  ".github/tests/test_changes.py"):
-            out, _ = decide([f])
-            self.assertTrue(out["app"], f)
-            self.assertTrue(out["platforms"], f)
-
-    def test_pure_rust_body_change_runs_linux_alone(self):
-        out, why = decide([f"{PURE}/src/grid.rs"])
-        self.assertTrue(out["app"])
-        self.assertFalse(out["platforms"], why)
-
-    def test_rust_with_file_system_or_paths_needs_every_system(self):
-        for text in ("use std::fs;", "fn f(p: &Path) {}", "let t = tempfile::tempdir();", "std::env::var(\"X\")",
-                     "Command::new(\"git\")", "let now = Instant::now();", "let s = \"a\\r\\n\";",
-                     "unsafe { x() }", "#[cfg(target_os = \"macos\")]", "if cfg!(windows) {}"):
-            f = f"{PURE}/src/grid.rs"
-            out, _ = decide([f], head={f: text})
-            self.assertTrue(out["platforms"], text)
-
-    def test_rust_that_had_system_code_before_needs_every_system(self):
-        f = f"{PURE}/src/grid.rs"
-        out, _ = decide([f], base={f: "#[cfg(unix)]\nfn gone() {}\n"})
-        self.assertTrue(out["platforms"])
-
-    def test_android_cfg_alone_is_the_same_on_every_desktop(self):
-        f = f"{PURE}/src/grid.rs"
-        out, _ = decide([f], head={f: "#[cfg(not(target_os = \"android\"))]\nfn a() {}\nconst D: bool = cfg!(desktop);\n"})
-        self.assertFalse(out["platforms"])
-
-    def test_crate_with_code_for_one_system_needs_every_system(self):
-        out, why = decide([f"{SYSTEM_CRATE}/src/plain.rs"])
-        self.assertTrue(out["platforms"])
-        self.assertIn("has code for one system", why[0][1])
-
-    def test_public_api_change_needs_every_system(self):
-        f = f"{PURE}/src/grid.rs"
-        for line in ("pub fn rows(n: u32) -> u32 {", "pub struct Grid {", "impl Grid {",
-                     "#[derive(Clone, Debug)]", "    pub(crate) fn x() {}", "macro_rules! m {"):
-            out, _ = decide([f], lines={f: [line]})
-            self.assertTrue(out["platforms"], line)
-
-    def test_other_files_of_a_crate_need_every_system(self):
-        for f in (f"{PURE}/tests/fixture.json", f"{PURE}/Cargo.toml", f"{PURE}/build.rs", "app/new-thing.txt"):
-            out, _ = decide([f])
-            self.assertTrue(out["platforms"], f)
-
-    def test_walk_runs_on_linux_unless_it_has_code_for_one_system(self):
-        f = "app/tauri/src/walk_movies.rs"
-        out, _ = decide([f], head={f: "use std::fs;\n#[cfg(target_os = \"android\")]\nfn a() {}\n"})
-        self.assertFalse(out["platforms"])
-        out, _ = decide([f], head={f: "#[cfg(windows)]\nfn a() {}\n"})
-        self.assertTrue(out["platforms"])
-        out, _ = decide(["app/tauri/src/walk.rs"])
-        self.assertFalse(out["platforms"])
-
-    def test_one_platform_file_among_web_files_needs_every_system(self):
-        out, _ = decide(["app/web/a.js", "app/web/b.css", "app/tauri/src/commands.rs"])
-        self.assertTrue(out["platforms"])
-
-    def test_unknown_range_runs_everything(self):
-        out, _ = decide(None)
-        self.assertTrue(all(out.values()), out)
-
-    def test_a_manifest_or_the_lock_checks_cargo_nix(self):
-        for files in (["app/keystore/Cargo.toml"], ["Cargo.lock"], ["Cargo.nix"], ["Cargo.toml"]):
-            out, _ = decide(files)
-            self.assertTrue(out["cargo_nix"], files)
-        out, _ = decide(["app/web/app.css", "core/photos/core/src/lib.rs"])
-        self.assertFalse(out["cargo_nix"])
-
-    def test_an_icon_or_the_logo_is_checked(self):
-        for f in ("app/logo/logo.svg", "app/tauri/icons/icon.ico", "workers/site/static/icon.svg", "os/installer/splash-efi.png"):
-            out, _ = decide([f])
-            self.assertTrue(out["cargo_nix"], f)
-
-    def test_the_vm_tests_run_for_all_but_notes_and_proofs(self):
-        for files in (["docs/design/ci.md", "README.md", "core/storage/NOTES.md"], ["proofs/code/Foo.lean"]):
-            out, _ = decide(files)
-            self.assertFalse(out["vm"], files)
-        for files in (["core/storage/store/src/lib.rs"], ["os/base/default.nix"], ["tests/ci/queue.sh"],
-                      ["app/web/app.css"], ["workers/site/index.js"], ["fleet/fleet.json"], ["flake.lock"],
-                      [".github/workflows/vm.yml"], [".github/changes.py"], [".github/tests/test_workflows.py"],
-                      # anything under .github: the workflows and scripts decide what runs
-                      [".github/workflows/app.yml"], [".github/queue.py"], [".github/vm-plan.py"],
-                      [".github/proven.py"], [".github/actions/vm-test/action.yml"], [".github/storage/x.py"],
-                      ["docs/design/ci.md", "core/ci/executor/src/vm.rs"]):
-            out, _ = decide(files)
-            self.assertTrue(out["vm"], files)
-
-    def test_android_and_packaging(self):
-        out, _ = decide(["app/keystore/src/lib.rs"])
-        self.assertTrue(out["android"])
-        out, _ = decide(["app/tauri/tauri.conf.json"])
-        self.assertTrue(out["packaging"])
-        out, _ = decide(["app/clean-linux-video.sh"])
-        self.assertTrue(out["packaging"])
-        self.assertFalse(out["platforms"])
+        units_of = changes.units_of.__wrapped__
+        with mock.patch.object(changes, "between", between), mock.patch.object(changes, "gh", gh), \
+                mock.patch.object(changes, "units_of", units_of), mock.patch.object(changes, "git", lambda *a: ""):
+            base = BASE if files is not None else ""
+            return changes.plan(workflow, base, NOW, event, QUEUE if base and ref == MAIN and event == "workflow_dispatch" else ref)
 
 
-class Tree(unittest.TestCase):
-    """the rules against this repository's own crates"""
+class Asked(Case):
+    def test_a_complete_run_asks_for_everything(self):
+        app = self.plan("app")
+        self.assertEqual(set(app["linux"].split()) | set(changes.STORAGE), set(changes.NAMES.values()))
+        self.assertEqual(sorted(s for m in json.loads(app["walk"]) for s in m["sections"].split(",")), sorted(units.SECONDS))
+        self.assertEqual([p["os"] for p in json.loads(app["platforms"])], ["windows-latest", "macos-latest", "macos-15-intel"])
+        for p in json.loads(app["platforms"]):
+            self.assertEqual(p["units"].split(), changes.DESKTOP)
+        self.assertEqual((app["mode"], app["android"]), ("test", "true"))
+        for wf in ("os", "storage", "proofs"):
+            self.assertEqual(set(self.plan(wf).values()), {"test", "true"}, wf)
+        asked = [t["check"] for t in json.loads(self.plan("vm")["vm"])]
+        self.assertEqual(sorted(asked), sorted(n for n in changes.tests() if not n.startswith("ci-vm-windows")))
+        self.assertEqual(asked[0], "ci-vm-ubuntu-full")
 
-    def test_crates_are_found_by_their_longest_folder(self):
-        self.assertIn("app/tauri", changes.APP)
-        self.assertEqual(changes.crate_of("app/core/src/lib.rs", changes.APP), "app/core")
-        self.assertIsNone(changes.crate_of("app/web/app.js", changes.APP))
+    def test_notes_start_nothing(self):
+        files = ["docs/design/ci.md", "proofs/README.md"]
+        app = self.plan("app", files)
+        self.assertEqual((app["linux"], app["walk"], app["platforms"], app["lint"], app["android"]), ("commonty-monty-docs", "[]", "[]", "", "false")
+                         if "commonty-monty-docs" in app["linux"] else ("", "[]", "[]", "", "false"))
+        self.assertEqual(self.plan("vm", files)["vm"], "[]")
+        self.assertEqual(self.plan("storage", files)["tests"], "false")
 
-    def test_the_native_shell_has_code_for_one_system(self):
-        self.assertTrue(changes.has_system_code("app/tauri", changes.tree_texts))
+    def test_storage_starts_its_own_tests_and_no_screen(self):
+        files = ["core/storage/store/src/lib.rs"]
+        self.assertEqual(self.plan("storage", files)["tests"], "true")
+        app = self.plan("app", files)
+        self.assertEqual((app["linux"], app["platforms"], app["walk"]), ("", "[]", "[]"))
+        asked = [t["check"] for t in json.loads(self.plan("vm", files)["vm"])]
+        self.assertIn("storage-boxes", asked)
+        self.assertNotIn("storage-mixed", asked)
+        self.assertTrue(all(changes.tests()[t] == "storage" for t in asked), asked)
 
+    def test_a_long_vm_test_starts_for_its_own_files(self):
+        asked = [t["check"] for t in json.loads(self.plan("vm", ["tests/storage/storage-mixed.py"])["vm"])]
+        self.assertIn("storage-mixed", asked)
 
-class Main(unittest.TestCase):
-    def test_a_push_to_main_is_known(self):
-        self.assertTrue(changes.main_push({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}))
-        self.assertFalse(changes.main_push({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/heads/main"}))
-        self.assertFalse(changes.main_push({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/tags/app-v1"}))
-        self.assertFalse(changes.main_push({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/other"}))
+    def test_a_file_no_area_names_starts_every_vm_test_but_the_long(self):
+        asked = {t["check"] for t in json.loads(self.plan("vm", ["flake.lock"])["vm"])}
+        self.assertEqual(asked, {n for n in changes.tests() if not n.startswith("ci-vm-windows")} - set(changes.LONG))
 
-    def run_changes(self, env):
-        head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True,
-                              cwd=changes.ROOT).stdout.strip()
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")} | env
-        # an empty range: nothing changed between HEAD and HEAD
-        r = subprocess.run([sys.executable, "-B", os.path.join(changes.ROOT, ".github/changes.py"), head, head],
-                           capture_output=True, text=True, check=True, env=env, cwd=changes.ROOT)
-        return dict(line.split("=", 1) for line in r.stdout.splitlines())
+    def test_every_area_is_a_folder_of_tests(self):
+        for path, areas in changes.AREAS.items():
+            self.assertTrue(os.path.exists(os.path.join(changes.ROOT, path)), path)
+            self.assertLessEqual(set(areas), set(changes.tests().values()), path)
+        self.assertLessEqual(set(changes.LONG + changes.NEXT), set(changes.tests()))
 
-    # the lists (units.py's): every unit and the whole walk, or none
-    LISTS = ("units", "app_units", "sections")
+    def test_main_builds_caches_and_tests_nothing(self):
+        for kw in ({"event": "push"}, {"event": "schedule"}):
+            app = self.plan("app", **kw)
+            self.assertEqual((app["mode"], app["walk"], app["lint"]), ("cache", "[]", ""))
+        self.assertNotIn("macos", self.plan("app", event="push")["platforms"])
+        self.assertIn("macos-15-intel", self.plan("app", event="schedule")["platforms"])
+        # the queue's dispatch after a merge says a base; a complete run none
+        self.assertEqual(changes.plan("storage", BASE, NOW, ref=MAIN)["mode"], "cache")
+        self.assertEqual(self.plan("storage")["mode"], "test")
 
-    def test_main_runs_everything_whatever_the_range(self):
-        out = self.run_changes({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"})
-        # every job
-        self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"true"}, out)
-        self.assertIn("commonty-app", out["units"].split())
-        self.assertIn("commonty-storage-core", out["units"].split())
-        self.assertEqual(out["sections"], "", "the whole walk")
+    def test_a_base_is_a_full_commit_id(self):
+        for base in ("main", "a" * 12, "A" * 40, "a" * 40 + "\nx"):
+            with self.assertRaises(SystemExit):
+                changes.plan("os", base, NOW, ref=QUEUE)
 
-    def test_a_queue_run_with_nothing_changed_runs_nothing(self):
-        out = self.run_changes({"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/queue/1",
-                                "CHANGES_TREE": "true"})
-        self.assertEqual({v for k, v in out.items() if k not in self.LISTS}, {"false"}, out)
-        self.assertEqual({out[k] for k in self.LISTS}, {""}, out)
-
-
-
-class AppPlan(unittest.TestCase):
-    # app.yml's plan step: the queue's run is the only run a pull request
-    # gets, so it runs everything the change needs, a Linux bundle for a
-    # change to the packaging included (once left to the pull request's own)
-    def outputs(self, **over):
-        with open(os.path.join(os.path.dirname(HERE), "workflows", "app.yml")) as f:
-            text = f.read()
-        plan = text[text.index("      - id: plan"):]
-        run = plan[plan.index("        run: |"):]
-        script = run[:run.index("\n\n")].replace("$GITHUB_OUTPUT", "/dev/null")
-        env = {"APP": "true", "PLATFORMS": "true", "ANDROID": "true", "PACKAGING": "true", "QUEUE": "true",
-               "OFF_MAIN": "true", "TESTS": "true", "MAIN": "false", "APP_TAG": "false", "DISPATCH": "false",
-               "LINUX_PROVEN": "false", "WALK_PROVEN": "false", "PLATFORMS_PROVEN": "false", "ANDROID_PROVEN": "false",
-               # a unit to test and a section to walk (units.py)
-               "UNITS": "commonty-app", "WALK": "true"}
-        body = "\n".join(l[10:] for l in script.splitlines()[1:])
-        r = subprocess.run(["bash", "-c", body], env=dict(env, **over), capture_output=True, text=True, check=True)
-        return dict(l.split("=", 1) for l in r.stdout.split())
-
-    def test_the_queue_runs_what_the_change_needs(self):
-        self.assertEqual(self.outputs(), {"run_linux": "true", "run_walk": "true", "run_platforms": "true",
-                                          "run_android": "true", "run_bundle": "true", "run_lint": "true"})
-        self.assertEqual(self.outputs(PACKAGING="false")["run_bundle"], "false")
-        # Windows' lint runs where Windows' tests do, and not where main only
-        # builds a proven tree for its cache
-        self.assertEqual(self.outputs(PLATFORMS="false")["run_lint"], "false")
-        self.assertEqual(self.outputs(PLATFORMS_PROVEN="true")["run_lint"], "false")
-        self.assertEqual(self.outputs(OFF_MAIN="false", TESTS="false", MAIN="true", PLATFORMS_PROVEN="true")["run_lint"], "false")
-        self.assertEqual(self.outputs(PLATFORMS="false")["run_platforms"], "false")
-
-    def test_a_proven_tree_skips_its_jobs_off_main(self):
-        out = self.outputs(LINUX_PROVEN="true", PLATFORMS_PROVEN="true")
-        self.assertEqual((out["run_linux"], out["run_platforms"]), ("false", "false"))
-
-    def test_main_tests_only_in_a_full_run(self):
-        # main's cache builds run no walk; a full run by hand (a dispatch on
-        # main with no base) skips nothing, not even a proven tree's job
-        cache = self.outputs(OFF_MAIN="false", TESTS="false", MAIN="true", QUEUE="false", ANDROID_PROVEN="true")
-        self.assertEqual((cache["run_walk"], cache["run_android"]), ("false", "false"))
-        full = self.outputs(OFF_MAIN="false", TESTS="true", MAIN="true", QUEUE="false", DISPATCH="true",
-                            LINUX_PROVEN="true", WALK_PROVEN="true", PLATFORMS_PROVEN="true", ANDROID_PROVEN="true")
-        self.assertEqual(full, {"run_linux": "true", "run_walk": "true", "run_platforms": "true",
-                                "run_android": "true", "run_bundle": "true", "run_lint": "true"})
-
-    def test_the_workflow_reads_no_pull_request_labels(self):
-        with open(os.path.join(os.path.dirname(HERE), "workflows", "app.yml")) as f:
-            text = f.read()
-        for word in ("QUEUED", "PR_NUMBER", "pull-requests: read"):
-            self.assertNotIn(word, text)
+    def test_every_path_a_job_reads_is_there(self):
+        for jobs in (*changes.JOBS.values(), {"vm": changes.VM_JOB, "plan": changes.PLAN}):
+            for job, paths in jobs.items():
+                for p in set(paths) - set(changes.RUST):
+                    self.assertTrue(os.path.exists(os.path.join(changes.ROOT, p)), f"{job}: {p}")
 
 
-class Apt(unittest.TestCase):
-    # every apt install goes through .github/apt-install.sh: it updates from
-    # Ubuntu's lists alone (a third party's answering 403 failed them all) and
-    # does not wait out a stalled mirror
-    def test_no_workflow_installs_with_apt_itself(self):
-        github = os.path.dirname(HERE)
-        files = [os.path.join(d, f) for d, _, names in os.walk(github) for f in names if f.endswith(".yml")]
-        for path in sorted(files):
-            with open(path) as f:
-                for n, line in enumerate(f, 1):
-                    for own in ("apt-get update", "apt-get install", "apt install"):
-                        self.assertNotIn(own, line, f"{path}:{n} runs apt itself, not through .github/apt-install.sh")
+class Passed(Case):
+    """An earlier pass stands for the same inputs, and for nothing else"""
 
-    def test_a_release_never_reads_the_kept_packages(self):
-        with open(os.path.join(os.path.dirname(HERE), "workflows", "release.yml")) as f:
-            self.assertNotIn("actions/apt", f.read())
+    def storage(self, **kw):
+        kw = {"runs": [run(1)], "jobs": {1: {"tests (false)": "success", "tests (true)": "success"}}, **kw}
+        return self.plan("storage", **kw)["tests"]
 
-class CiWindows(unittest.TestCase):
-    # os.yml checks core/ci's Windows crates only when a change reaches them
-    def test_only_a_change_that_reaches_core_ci_s_windows_crates(self):
-        names, deps = units.graph()
-        self.assertTrue(changes.ci_windows(None, deps))
-        self.assertTrue(changes.ci_windows(["core/ci/executor/src/vm.rs"], deps))
-        self.assertTrue(changes.ci_windows(["Cargo.lock"], deps))
-        self.assertTrue(changes.ci_windows([".github/workflows/os.yml"], deps))
-        # a crate the executor depends on
-        dep = sorted(deps["core/ci/executor"])[0]
-        self.assertTrue(changes.ci_windows([f"{dep}/src/lib.rs"], deps), dep)
-        self.assertFalse(changes.ci_windows(["app/web/screens/home.js", "docs/design/ci.md"], deps))
-        self.assertFalse(changes.ci_windows(["core/photos/core/src/lib.rs"], deps))
+    def test_a_pass_on_the_same_inputs_is_not_run_again(self):
+        self.assertEqual(self.storage(), "false")
+        self.assertEqual(self.storage(since=["app/web/app.js", "docs/design/ci.md"]), "false")
+        # wherever it ran in this repository: the queue, a branch, a tag
+        for branch in ("queue/7", "some-branch", "app-v0.14"):
+            self.assertEqual(self.storage(runs=[run(1, branch=branch)]), "false", branch)
+
+    def test_any_doubt_runs_it(self):
+        for why, kw in {
+            "an input changed": {"since": ["core/storage/store/src/lib.rs"]},
+            "its workflow changed": {"since": [".github/workflows/storage.yml"]},
+            "the plan changed": {"since": [".github/changes.py"]},
+            "a commit GitHub does not give": {"since": None},
+            "a fork's run": {"runs": [run(1, repo=2)]},
+            "main's cache build": {"runs": [run(1, title=f"storage queue/base {BASE}")]},
+            "one of the matrix failed": {"jobs": {1: {"tests (false)": "success", "tests (true)": "failure"}}},
+            "cancelled": {"jobs": {1: {"tests (false)": "success", "tests (true)": "cancelled"}}},
+            "skipped": {"jobs": {1: {"tests": "skipped"}}},
+            "still going": {"jobs": {1: {"tests (false)": "success", "tests (true)": None}}},
+            "no record": {"runs": []},
+        }.items():
+            self.assertEqual(self.storage(**kw), "true", why)
+
+    def test_the_newest_result_decides(self):
+        ok, bad = {"tests (true)": "success"}, {"tests (true)": "failure"}
+        self.assertEqual(self.storage(runs=[run(1), run(2)], jobs={1: ok, 2: bad}), "true")
+        self.assertEqual(self.storage(runs=[run(1), run(2)], jobs={1: bad, 2: ok}), "false")
+        # one that left the job out says nothing
+        self.assertEqual(self.storage(runs=[run(1), run(2)], jobs={1: ok, 2: {"tests": "skipped"}}), "false")
+
+    def test_a_queue_run_vouches_only_for_the_units_it_tested(self):
+        kw = {"runs": [run(1, branch="queue/7", title=f"app queue/base {BASE}")], "jobs": {1: {"linux": "success"}}}
+        linux = self.plan("app", before=["app/git/src/lib.rs"], **kw)["linux"].split()
+        self.assertNotIn("commonty-app-git", linux)
+        self.assertIn("commonty-app-mail", linux)
+
+    def test_a_changed_unit_runs_with_every_unit_built_from_it(self):
+        kw = {"runs": [run(1)], "jobs": {1: {"linux": "success"}}}
+        self.assertEqual(self.plan("app", **kw)["linux"], "")
+        linux = self.plan("app", since=["core/photos/core/src/lib.rs"], **kw)["linux"].split()
+        self.assertIn("commonty-photos-core", linux)
+        self.assertIn("commonty-app-photos", linux)
+        self.assertNotIn("commonty-mail-core", linux)
+
+    def test_a_system_that_passed_is_not_run_again(self):
+        # the names GitHub gives the jobs
+        with open(os.path.join(changes.ROOT, ".github/workflows/app.yml")) as f:
+            self.assertIn("name: platforms (${{ matrix.os }})", f.read())
+        kw = {"runs": [run(1)], "jobs": {1: {"platforms (windows-latest)": "success", "platforms (macos-latest)": "failure"}}}
+        self.assertEqual([p["os"] for p in json.loads(self.plan("app", **kw)["platforms"])], ["macos-latest", "macos-15-intel"])
+        # how a machine is set up is read by every job
+        self.assertEqual(len(json.loads(self.plan("app", since=[".github/apt-install.sh"], **kw)["platforms"])), 3)
+
+    def test_a_vm_test_that_passed_is_compared_there(self):
+        kw = {"runs": [run(1)], "jobs": {1: {"vm (git-vm)": "success", "vm (mail-vm)": "failure"}}}
+        bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", since=["core/git/src/lib.rs"], **kw)["vm"])}
+        self.assertEqual((bases["git-vm"], bases["mail-vm"], bases["games-vm"]), (THEN, "", ""))
+        bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", since=["docs/design/ci.md"], **kw)["vm"])}
+        self.assertNotIn("git-vm", bases)
+        self.assertIn("mail-vm", bases)
+        bases = {t["check"]: t["base"] for t in json.loads(self.plan("vm", since=["tests/prebuilt.sh"], **kw)["vm"])}
+        self.assertEqual(bases["git-vm"], "")
+
+
+class Desktops(unittest.TestCase):
+    def test_code_for_one_system_is_seen(self):
+        for line in ('#[cfg(windows)]', '#[cfg(not(unix))]', 'if cfg!(target_os = "macos") {', '#[cfg(all(test, target_os = "linux"))]',
+                     '#[cfg_attr(windows, x)]'):
+            self.assertEqual(bool(changes.DESKTOP_CFG.search(line)), "cfg_attr" not in line, line)
+        for line in ("#[cfg(test)]", "let windows = 3;", "#[cfg(feature = \"x\")]"):
+            self.assertFalse(changes.DESKTOP_CFG.search(line), line)
 
 
 if __name__ == "__main__":

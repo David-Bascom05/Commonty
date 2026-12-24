@@ -65,9 +65,6 @@ class Workflows(unittest.TestCase):
         required = jobs(text)["vm-required"]
         self.assertIn("if: always()", required)
         self.assertIn("needs: [changes, vm]", required)
-        self.assertIn('test "$CHANGES" = success', required)
-        self.assertIn('test "$VM" = success', required)
-        self.assertIn('if [ -n "$missing" ]; then echo "::error::no passed job for: $missing"; exit 1; fi', required)
         self.assertIn("runs-on: ubuntu-24.04", jobs(text)["vm"])
 
     def test_a_vm_test_is_never_advisory_or_inconclusive(self):

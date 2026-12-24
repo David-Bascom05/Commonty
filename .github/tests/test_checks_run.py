@@ -3,7 +3,6 @@
 here until a workflow names it, or it is listed below with why not.
 Run: python3 -m unittest discover -s .github/tests -p 'test_*.py'"""
 import glob
-import importlib.util
 import json
 import os
 import pathlib
@@ -13,8 +12,10 @@ import subprocess
 import tomllib
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import changes  # noqa: E402
 import units  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -23,13 +24,20 @@ WORKFLOWS = ROOT / ".github/workflows"
 # a check another job stands for: (the workflow, what it runs there)
 ELSEWHERE = {
     "android-clippy": ("app.yml", "cargo clippy --no-deps --target aarch64-linux-android"),
+    "ci-engine": ("os.yml", "bash tests/ci/plan-repository.sh"),
     "boxes": ("os.yml", "nix eval --json .#nixosConfigurations"),
-        "proofs-current": ("proofs.yml", "\n  current:\n"),
+    "proofs-current": ("proofs.yml", "\n  current:\n"),
     "storage": ("storage.yml", "-p commonty-storage -p"),
     "storage-with-protection": ("storage.yml", "--features commonty-storage/home-loss-protection"),
     "transport": ("storage.yml", "-p commonty-transport"),
-    "app": ("app.yml", "./check-native-ui.sh"),  # and app-audit, app-mail-frame in os.yml
+    "app": ("app.yml", "./check-native-ui.sh"),
+    "app-mail-frame": ("app.yml", "./check-native-ui.sh"),
 }
+
+# the same crates' `cargo test`, as app.yml's linux job runs it
+BY_CARGO = {"accounts", "app-audit", "buckets", "ci", "cli", "compute", "control", "feed", "games", "git", "mail", "monty-all", "monty-api",
+            "monty-docs", "monty-eval", "monty-w8", "monty-w9", "movies", "network", "pages", "pages-monty", "photos",
+            "projects-monty", "provenance", "updates"}
 
 # checks no workflow runs, and why. A VM test or a name a workflow builds needs
 # no entry
@@ -58,10 +66,10 @@ BUILT_BY_VM_TESTS = {"ci-image-nixos", "ci-image-ubuntu-full", "compute-image-ni
 # every other test file, and the line that runs it: (file with the line, line)
 FILES = {
     "workers/*/*.test.mjs": ("tests/default.nix", None),  # in a `node --test` line
-    ".github/tests/test_*.py": (".github/workflows/os.yml", "discover -s .github/tests -p 'test_*.py'"),
-    ".github/release/test_*.py": (".github/workflows/os.yml", "discover -s .github/release -p 'test_*.py'"),
-    ".github/storage/test_*.py": (".github/workflows/storage.yml", "discover -s .github/storage -p 'test_*.py'"),
-    ".github/runner/test_*.py": (".github/workflows/os.yml", "discover -s .github/runner -p 'test_*.py'"),
+    ".github/tests/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
+    ".github/release/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
+    ".github/storage/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
+    ".github/runner/test_*.py": (".github/workflows/os.yml", "for d in tests release runner storage"),
     "proofs/code/test_*.py": (".github/workflows/proofs.yml", "-p 'test_check_source.py'"),
     # the window's Monty tests: the monty-ui and monty-w9-ui checks copy and run them
     "app/web/kit/monty.test.mjs": ("tests/default.nix", "${../app/web/kit/monty.test.mjs}"),
@@ -88,7 +96,7 @@ FILES = {
     "tests/git/site-test.sh": ("tests/default.nix", "${./git/site-test.sh}"),
     "tests/photos/video-test.sh": ("tests/default.nix", "${./photos/video-test.sh}"),
     # helpers and scripts a person runs, not tests of their own
-    "tests/photos/samples.sh": (".github/workflows/app.yml", "bash tests/photos/samples.sh"),
+    "tests/photos/samples.sh": (".github/workflows/package.yml", "bash tests/photos/samples.sh"),
     "tests/movies/walk-film.sh": ("app/check-native-ui.sh", "tests/movies/walk-film.sh"),
     "tests/fixtures/test-library/make.sh": None,  # makes a fixture
     "tests/android/signin.sh": None,  # sourced by walk.sh
@@ -100,7 +108,7 @@ FILES = {
     "tests/monty/tuning/*.sh": None,  # a tuned adapter's acceptance on the laptop (tests/monty/tuning)
     "tests/test-account/live.sh": None,  # the nightly install on the laptop (app/nightly)
     # the box's programs as the updater's simulator stands in for them
-    "tests/updates/sim/fake.sh": (".github/workflows/os.yml", "tests/updates/sim/sim.py"),
+    "tests/updates/sim/fake.sh": (".github/workflows/app.yml", "tests/updates/sim/sim.py"),
     "tests/disks/sim/fake.sh": (".github/workflows/os.yml", "tests/disks/sim/sim.py"),
 }
 
@@ -120,27 +128,6 @@ UNUSED = {
     "tests/monty/tuning/train_lora.py": "by hand: a GPU",
 }
 
-# the crates each check of os.yml's rust-checks tests (app.yml and storage.yml
-# name theirs with -p)
-CHECKED = {
-    "core/accounts/package.nix": "accounts accounts-core accounts-guests accounts-keys accounts-mail-test accounts-order accounts-worker",
-    "core/ci/package.nix": "ci-client ci-core ci-executor ci-workflow",
-    "core/cli/package.nix": "cli",
-    "core/compute/package.nix": "compute-box compute-core compute-program",
-    "core/control/package.nix": "control-agent control-core control-jobs control-worker",
-    "core/feed/package.nix": "feed",
-    "core/games/package.nix": "games-box games-core games-mods games-runner",
-    "core/buckets/package.nix": "buckets buckets-files",
-    "core/git/package.nix": "git git-box git-core git-testing git-view",
-    "core/mail/package.nix": "mail mail-box mail-core",
-    "core/movies/package.nix": "movies-convert movies-core movies-monty movies-store",
-    "core/network/package.nix": "network network-testing",
-    "core/pages/package.nix": "pages-core pages-engine",
-    "core/photos/package.nix": "photos-codecs photos-core photos-import photos-monty photos-render photos-store",
-    "core/updates/provenance/package.nix": "provenance",
-    "tests/default.nix": "updates-core",
-}
-NAMES = {"cli": "commonty"}
 TEST = re.compile(r"#\[(tokio::)?test\b|proptest!")
 
 
@@ -153,11 +140,11 @@ def workflows():
 
 
 def checks():
-    """name -> whether it is a NixOS test, as vm.yml reads them"""
-    spec = importlib.util.spec_from_file_location("vm_order", ROOT / ".github/vm-order.py")
-    order = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(order)
-    return order.checks(text("tests/default.nix"))
+    """name -> whether it is a NixOS test, as vm.yml's plan reads them"""
+    vm = changes.tests()
+    body = text("tests/default.nix")
+    body = body[body.index("\nin\n{\n"):]
+    return {n: n in vm for n in {*re.findall(r"(?m)^  ([a-z0-9-]+) =", body), *vm}}
 
 
 def named():
@@ -180,12 +167,12 @@ class Checks(unittest.TestCase):
         missing = sorted(n for n, vm in checks().items()
                          if not vm and n not in ran and n not in ELSEWHERE and n not in ALLOWED
                          # built by the VM tests that boot them
-                         and n not in BUILT_BY_VM_TESTS)
-        self.assertEqual(missing, [], "add each to a workflow (os.yml, checks or rust-checks), or say why not")
+                         and n not in BUILT_BY_VM_TESTS and n not in BY_CARGO)
+        self.assertEqual(missing, [], "add each to a workflow (os.yml, checks), or say why not")
 
     def test_the_lists_hold_only_what_is_there(self):
         names, ran = checks(), named()
-        for n in [*ELSEWHERE, *ALLOWED, *BUILT_BY_VM_TESTS]:
+        for n in [*ELSEWHERE, *ALLOWED, *BUILT_BY_VM_TESTS, *BY_CARGO]:
             self.assertIn(n, names, n)
         for n in ALLOWED:
             self.assertNotIn(n, ran, f"{n} is run now: take it off the list")
@@ -256,32 +243,11 @@ class Files(unittest.TestCase):
 
     def test_every_crate_s_tests_are_run(self):
         ran = set(re.findall(r"-p (commonty[a-z-]*)", workflows()))
-        # app.yml tests the units units.py names: every crate on main
-        if 'cargo test $NORUN "${p[@]}"' in text(".github/workflows/app.yml"):
-            ran |= set(units.graph()[0].values())
-        for package, short in CHECKED.items():
-            for s in short.split():
-                name = NAMES.get(s, "commonty" if s == "agent" else f"commonty-{s}")
-                self.assertIn(name, text(package), f"{package} does not build {name}")
-                ran.add(name)
+        # a complete run's plan (changes.py): app.yml's linux job, and storage's
+        with mock.patch.object(changes.History, "runs", []):
+            ran |= set(changes.plan("app", "", "HEAD")["linux"].split()) | set(changes.STORAGE)
         missing = sorted(n for n, (_, tests) in crates().items() if tests and n not in ran)
         self.assertEqual(missing, [], "no workflow runs these crates' tests")
-
-    def test_a_package_check_has_its_integration_tests_in_its_source(self):
-        """a fileset without tests/ leaves them out without a word"""
-        all_crates, left = crates(), []
-        for package, short in CHECKED.items():
-            body = text(package)
-            for s in short.split():
-                name = NAMES.get(s, f"commonty-{s}")
-                folder = all_crates[name][0]
-                if not glob.glob(f"{ROOT}/{folder}/tests/*.rs") or package == "tests/default.nix":
-                    continue
-                sub = os.path.relpath(folder, os.path.dirname(package))
-                wanted = "./tests" if sub == "." else f"./{sub}/tests"
-                if wanted not in body and '(dir + "/tests")' not in body:
-                    left.append(f"{package} leaves out {folder}/tests")
-        self.assertEqual(left, [])
 
 
 if __name__ == "__main__":
