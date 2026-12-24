@@ -1152,12 +1152,11 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
 - That can leave a box with two pieces, one of them also elsewhere. No copy is
   let go for a box that holds another piece of the stripe, and two pieces that
   are on one box alone are spread again once a box has room.
+- For 20 minutes after a box sent a rebuilt piece, no other piece of that
+  stripe is taken from another box, which picks again in its next round
+  (`server.rs`, `arrives`). That memory is gone when the box starts again.
   Boxes of 0.46 find no room there; a newer one does it for them after twice
   the wait.
-  A disk that holds a piece of a stripe takes no other of it from a box, unless
-  what it holds are doubles; and for 20 minutes after a box sent one, no other
-  of that stripe from another box, which picks again in its next round
-  (`server.rs`, `put_from_box`). That memory is gone when the box starts again.
 - A round ends whatever the other boxes do. One that stops answering while it
   runs, or costs it a minute in vain, is not asked again in it: each piece of
   it then counts as not answered for, as after an ask in vain. Only a small question left unanswered does that,

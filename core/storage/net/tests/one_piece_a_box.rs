@@ -4,8 +4,7 @@
 mod relay_frames;
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::repair::{good_piece, LocalArbiter};
-use commonty_storage::stripe::{piece_name, stripe_name};
-use commonty_storage_core::durable::Holder;
+use commonty_storage::stripe::piece_name;
 use commonty_storage_net::relay_budget::{Caps, RelayBudget};
 use commonty_storage_net::wire::{skip, Op};
 use relay_frames::*;
@@ -99,24 +98,4 @@ fn no_box_ends_with_two_pieces_of_a_stripe() {
     println!("whole after {whole:?} days; two pieces on one box in {} of 60", doubled.borrow().len());
     assert!(whole.is_some(), "{} pieces not back", w.unlisted());
     assert!(doubled.borrow().is_empty(), "two pieces on one box: {} of 60 stripes", doubled.borrow().len());
-}
-
-// Box 3 holds piece 1, which box 1 holds too: a double. It takes piece 2, as
-// when no other box has room (docs/design/storage.md); while piece 1 is there
-// alone, it does not
-#[test]
-fn a_box_with_only_a_double_takes_another_piece() {
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    let w = lost_two(2, Arc::new(|_| Way::Through));
-    let to = w.boxes[3].repair.my_place();
-    for (x, double) in [(0, true), (1, false)] {
-        let mut st = w.stripes[x].clone();
-        let name = piece_name(&st.bundle, 2, 2, 1);
-        w.boxes[3].space.put(&name, &w.boxes[1].space.get(&name).unwrap()).unwrap();
-        st.holders.retain(|h| double || h.piece != 1);
-        st.holders.push(Holder { piece: 1, place: to, gen: 1 });
-        st.rev += 1;
-        w.boxes[3].space.put(&stripe_name(&st.bundle, 2, 2), &st.encode()).unwrap();
-        assert_eq!(sends(&w, 0, x, 2).is_ok(), double, "stripe {x}");
-    }
 }

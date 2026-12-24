@@ -152,6 +152,11 @@ fn arrives(set: Arriving, index: u32, from: Key, t: u64) -> bool {
     }
 }
 
+// it was not written after all
+fn not_taken(set: &Arriving) {
+    ARRIVED.lock().unwrap_or_else(|e| e.into_inner()).remove(set);
+}
+
 // A box keeps any owner's encrypted pieces and signed records, each owner's
 // under its own prefix ("o/<owner>/", boxes::owner_prefix). It is set up with
 // no owner: it learns an owner's key from the owner's account record, which
@@ -1316,17 +1321,13 @@ impl PieceServer {
             if (h.bundle, h.k, h.m, h.index) != (bundle, k, m, index) {
                 return Answer::status(Status::Refused, "piece filed under another name");
             }
-            // One piece of a stripe a disk, but for a disk that holds only
-            // doubles (repair.rs, `crowded`); and of two boxes that send two
-            // pieces, the second waits until it may have heard of the first.
-            // A box told no picks again in its next round
+            // of two boxes that send two pieces of a stripe, the second waits
+            // until it may have heard of the first. A box told no picks again
+            // in its next round
             let set = (self.me, owner, bundle, k, m);
             let fits = |st: &Stripe| st.fingerprints.get(index as usize) == Some(&fp);
             let held = self.record(&owner, &bundle, k, m);
-            let on = |i: u32| held.iter().flat_map(|st| &st.holders).filter(move |h| h.piece == i as u64).count();
-            let other = |i: u32| i != index && on(i) < 2
-                && self.store.exists(&format!("{}{}", owner_prefix(&owner), piece_name(&bundle, k, m, i))).unwrap_or(true);
-            if held.as_ref().is_none_or(fits) && ((0..k + m).any(other) || !arrives(set, index, from, now())) {
+            if held.as_ref().is_none_or(fits) && !arrives(set, index, from, now()) {
                 return Answer::status(Status::Refused, "this box takes another piece of that stripe");
             }
             let r = match held {
@@ -1336,6 +1337,7 @@ impl PieceServer {
                 Some(_) => return Answer::status(Status::Refused, "not the owner's piece"),
                 None => {
                     if self.staged_bytes().saturating_add(body.len() as u64) > self.staged_limit {
+                        not_taken(&set);
                         return Answer::status(Status::Refused, "too much waiting for records");
                     }
                     let staged = staged_name(name);
@@ -1347,7 +1349,7 @@ impl PieceServer {
             return match r {
                 Ok(()) => Answer::ok(vec![]),
                 Err(e) => {
-                    ARRIVED.lock().unwrap_or_else(|e| e.into_inner()).remove(&set);
+                    not_taken(&set);
                     io_answer(e)
                 }
             };
@@ -1683,10 +1685,13 @@ mod staged_tests {
 
     // rebuilt piece `i` of one stripe, sent to `s` by another box before its record
     fn send(s: &PieceServer, i: u32) -> Status {
+        send_from(s, [9; 32], i)
+    }
+    fn send_from(s: &PieceServer, from: Key, i: u32) -> Status {
         let owner = [3; 32];
         let (body, _) = piece::make(&[7; 32], i, 2, 1, &vec![i as u8; 4096]);
         let inner = piece_name(&[7; 32], 2, 1, i);
-        s.put_from_box([9; 32], Some(owner), &format!("{}{inner}", owner_prefix(&owner)), &inner, &body).status
+        s.put_from_box(from, Some(owner), &format!("{}{inner}", owner_prefix(&owner)), &inner, &body).status
     }
     fn server(dir: &std::path::Path) -> PieceServer {
         let store = Arc::new(DirStore::create_local(dir).unwrap());
@@ -1713,6 +1718,18 @@ mod staged_tests {
         assert_eq!(s.expire_staged_after(Duration::ZERO), 1);
         assert!(waiting(&s).is_empty());
         assert_eq!(send(&s, 1), Status::Ok);
+    }
+
+    // a piece there was no room for keeps no other box's piece out
+    #[test]
+    fn a_piece_not_taken_holds_up_no_other_box() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(DirStore::create_local(dir.path()).unwrap());
+        let mut s = PieceServer::new(store, SigningKey::from_bytes(&[11; 32]), &[], &[], &[], 0);
+        assert_eq!(send_from(&s, [9; 32], 0), Status::Refused);
+        s.staged_limit = 1 << 20;
+        assert_eq!(send_from(&s, [10; 32], 1), Status::Ok);
+        assert_eq!(send_from(&s, [9; 32], 0), Status::Refused, "now another's is there");
     }
 
     // after a restart its age is the file's; one sent again counts from then,
