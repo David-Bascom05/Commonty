@@ -202,7 +202,9 @@ impl Client {
             if !loopback(&api) {
                 bail!("COMMONTY_GITHUB_API may only name http://127.0.0.1:<port>");
             }
-            return Ok(Client::new(&api, "", Pace::default()));
+            // a test's stand-in has no limit to keep
+            let gap = Duration::ZERO;
+            return Ok(Client::new(&api, "", Pace { gap, ..Pace::default() }));
         }
         let token = match std::env::var("GH_TOKEN").or_else(|_| std::env::var("GITHUB_TOKEN")) {
             Ok(t) if !t.is_empty() => t,
