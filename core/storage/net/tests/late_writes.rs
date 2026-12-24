@@ -634,3 +634,12 @@ fn writes_that_land_late() {
     }
     assert_eq!(n, 0);
 }
+
+// the first seeds of note, with only catalog writes held back
+#[test]
+#[ignore = "by hand"]
+fn kept_seeds() {
+    let seeds = [2, 3, 6, 7, 22];
+    let (wrong, ..) = walks(&seeds, &holding(30, Some("catalog".into())));
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
