@@ -83,6 +83,8 @@ jobs:
           done
           exit 1
       - name: The workflows', the release's, the runner's and the storage list's own tests
+        env:
+          VM_PLAN_NEEDS_NIX: 1
         run: |
           for d in tests release runner storage; do python3 -B -m unittest discover -s ".github/$d" -p 'test_*.py'; done
       - name: The storage guarantees, and what tests each

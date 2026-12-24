@@ -7,7 +7,6 @@ import json
 import os
 import pathlib
 import re
-import shutil
 import subprocess
 import tomllib
 import sys
@@ -181,7 +180,8 @@ class Checks(unittest.TestCase):
         for n in ran:
             self.assertIn(n, names, f"a workflow names {n}, which is no check")
 
-    @unittest.skipUnless(shutil.which("nix") or os.environ.get("VM_PLAN_NEEDS_NIX"), "no nix")
+    # 4 GB and a minute: never beside other work on somebody's own machine
+    @unittest.skipUnless(os.environ.get("VM_PLAN_NEEDS_NIX"), "evaluates every check: os.yml's checks job does")
     def test_the_names_read_are_the_flake_s(self):
         def flake(apply):
             done = subprocess.run(
