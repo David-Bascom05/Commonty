@@ -286,7 +286,8 @@ pub fn that_knows(dir: &Path, how: Known) -> Device {
         Known::NoBox => {
             let d = alone(dir);
             d.unlock(Some(PIN)).unwrap();
-            until_whole(&d);
+            // with no box to list, none is ever whole
+            d.sync_whole().unwrap();
             return d;
         }
         Known::NeverAnswered => {

@@ -3573,6 +3573,21 @@ pub(crate) mod tests {
     // How old this device's view is: by its own syncs, from the moment one
     // began to ask, and only by one that took in what the boxes gave
     #[test]
+    fn a_change_goes_by_the_last_sync_where_the_view_is_older() {
+        use crate::testing::{that_knows, Known, KNOWN};
+        for how in KNOWN {
+            let tmp = tempfile::tempdir().unwrap();
+            let d = that_knows(tmp.path(), how);
+            assert!(d.change_age().is_some_and(|a| a < 60 * 60), "{how:?}: {:?}", d.change_age());
+            match how {
+                Known::NoBox | Known::NeverAnswered => assert_eq!(d.view_age(), None, "{how:?}"),
+                Known::Silent | Known::Due => assert!(d.view_age().unwrap() > 2 * 86_400, "{how:?}"),
+                Known::Before => {}
+            }
+        }
+    }
+
+    #[test]
     fn the_views_age_is_of_this_devices_own_syncs() {
         let tmp = tempfile::tempdir().unwrap();
         let d = crate::testing::alone(tmp.path());
