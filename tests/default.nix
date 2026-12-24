@@ -601,7 +601,9 @@ in
     in
     assert !(storageOf service { } none).commonty.buckets.enable;
     assert box.commonty.buckets.enable;
-    assert settings.listen == "127.0.0.1:7495" && settings.tunnelled;
+    # not the front door's port: one box can be both
+    assert box.commonty.storage.copies.front == "127.0.0.1:7495";
+    assert settings.listen == "127.0.0.1:7496" && settings.tunnelled;
     assert settings.fleet == service.usersOwner && settings.names_key == service.usersNamesKey;
     assert (builtins.head settings.sites).host == "files.example.invalid" && (builtins.head settings.sites).cap == 0;
     assert unit.DynamicUser && unit.StateDirectory == "commonty-buckets";
