@@ -56,6 +56,10 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         vec!["mail"]
     } else if name.starts_with("git/") {
         vec!["git"]
+    } else if name.starts_with(".commonty/pages") {
+        vec!["pages"]
+    } else if name.starts_with(".commonty/passwords/") {
+        vec!["passwords"]
     } else if name.starts_with(commonty_app_core::apps::FOLDER) {
         vec!["home", "settings"]
     } else {
@@ -166,5 +170,26 @@ pub fn within<T: Send + 'static>(deadline: Duration, f: impl FnOnce() -> Result<
         Ok(r) => r,
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!("the boxes did not answer within {} seconds", deadline.as_secs())),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err("the read stopped".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::services_of;
+
+    // each app's own records redraw its own screen, not Settings or Home
+    #[test]
+    fn a_changed_file_names_the_screens_that_show_it() {
+        for (name, screens) in [
+            (".commonty/pages/d/u/k/1", &["pages"][..]),
+            (".commonty/pages-prefs", &["pages"]),
+            (".commonty/passwords/items/a.json", &["passwords"]),
+            (commonty_app_core::apps::FILE, &["home", "settings"]),
+            (commonty_app_core::apps::ORDER_FILE, &["home", "settings"]),
+            ("mail/in/1", &["mail"]),
+            ("notes.txt", &["files", "home"]),
+        ] {
+            assert_eq!(services_of(name), screens, "{name}");
+        }
     }
 }

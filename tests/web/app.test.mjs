@@ -97,3 +97,32 @@ test("settings are written one at a time in order, and a status read carries the
     for (const read of reads) assert.deepEqual(read.got, read.then, why("a status read from before a write"));
   }
 });
+
+// the page told of another device's change (`commonty-changed`)
+const changedCode = text.slice(text.indexOf('window.addEventListener("commonty-changed"'), text.indexOf('window.addEventListener("commonty-reach"'));
+function hear(screen, services, focus = null) {
+  const did = { drawn: 0, own: null, bell: 0 };
+  let heard;
+  const window = { addEventListener: (_, f) => { heard = f; }, dispatchEvent: () => did.bell++ };
+  const view = { scrollTop: 40 };
+  const current = screen && { name: "x", params: {}, screen: { frame: "app", ...screen, ...(screen.own ? { changed: (s) => { did.own = s; } } : {}) } };
+  const go = () => { did.drawn++; view.scrollTop = 0; };
+  new Function("window", "CustomEvent", "current", "document", "$", "go", changedCode)(
+    window, class {}, current, { activeElement: focus }, () => view, go);
+  heard({ detail: { services } });
+  return { ...did, at: view.scrollTop };
+}
+
+test("another device's change redraws the screen that shows it, where it was, and no other", () => {
+  assert.deepEqual(hear({ service: "Pages" }, ["pages"]), { drawn: 1, own: null, bell: 0, at: 40 });
+  assert.equal(hear({ service: "Commonty" }, ["home"]).drawn, 1);
+  assert.equal(hear({ service: "Settings" }, ["pages"]).drawn, 0);
+  assert.equal(hear({ service: "Files" }, ["mail", "bell"]).drawn, 0);
+  assert.equal(hear({ service: "Files" }, ["mail", "bell"]).bell, 1);
+  // not under the person's typing
+  const typing = { matches: (s) => s.includes("contenteditable") };
+  assert.equal(hear({ service: "Pages" }, ["pages"], typing).drawn, 0);
+  // a screen with its own `changed` decides for itself
+  assert.deepEqual(hear({ service: "Passwords", own: true }, ["passwords"]), { drawn: 0, own: ["passwords"], bell: 0, at: 40 });
+  assert.equal(hear(null, ["files"]).drawn, 0);
+});
