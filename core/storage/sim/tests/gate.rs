@@ -38,6 +38,18 @@ fn a_seed_is_one_exact_run() {
 }
 
 #[test]
+fn a_seed_is_one_exact_run_on_the_real_client() {
+    let model = Storage { real: true, together: true, ..of(Config { steps: 120, ..Default::default() }) };
+    // the first once ended one way or the other by the client's random ids
+    for seed in [3494].into_iter().chain(0..100) {
+        let first = run_seed(&model, seed, true);
+        for _ in 0..3 {
+            assert_eq!(first, run_seed(&model, seed, true), "SIM_SEED={seed}");
+        }
+    }
+}
+
+#[test]
 fn saves_and_deletions_keep_everything_without_faults() {
     let cfg = Config { devices: 1, space: false, renames: false, faults: Faults::NONE, ..Default::default() };
     never(cfg, 400, |_| true);
@@ -56,7 +68,7 @@ fn one_device_loses_nothing_outright_under_every_fault_without_renames() {
 #[test]
 fn the_real_client_does_as_the_index_does() {
     // neither side thins history: the real client here never does
-    let fast = Storage { keep_all: true, ..of(Config { devices: 1, ..Default::default() }) };
+    let fast = Storage { keep_all: true, together: true, ..of(Config { devices: 1, ..Default::default() }) };
     let real = Storage { real: true, ..fast };
     // how it ended and which files, whatever the conflict copies are called
     let end = |m: &Storage, seed| {
@@ -97,6 +109,28 @@ fn several_real_clients_do_as_their_indexes_do() {
         for seed in range {
             assert_eq!(end(&fast, seed), end(&real, seed), "SIM_SEED={seed}");
         }
+    }
+}
+
+#[test]
+fn a_wiped_or_rotted_box_changes_nothing_on_the_real_client() {
+    // under every fault, the client thinning its own history. A walk ends with
+    // a device that joins then, and reads every file from the boxes
+    let real = Storage { real: true, together: true, ..of(Config { steps: 120, ..Default::default() }) };
+    let sham = Storage { sham: true, ..real };
+    let end = |m: &Storage, seed| {
+        let o = run_seed(m, seed, true);
+        (o.kind(), o.story.iter().find(|l| l.starts_with("at the end: ")).cloned())
+    };
+    for range in gate_seeds(150) {
+        for seed in range {
+            assert_eq!(end(&real, seed), end(&sham, seed), "SIM_SEED={seed}");
+        }
+    }
+    let seen = measure(&real, 0..150).coverage;
+    for what in ["box_wipes", "box_rots", "repairs"] {
+        let n = seen.get(what).copied().unwrap_or(0);
+        assert!(n >= 20, "{what}: only {n} in 150 runs: {seen:?}");
     }
 }
 

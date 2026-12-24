@@ -9847,7 +9847,7 @@ rec {
         ];
         features = {
         };
-        resolvedDefaultFeatures = [ "home-loss-protection" ];
+        resolvedDefaultFeatures = [ "counted" "home-loss-protection" "seeded-chance" ];
       };
       "commonty-storage-core" = rec {
         crateName = "commonty-storage-core";
@@ -10086,10 +10086,15 @@ rec {
           {
             name = "commonty-storage";
             packageId = "commonty-storage";
+            features = [ "counted" "seeded-chance" ];
           }
           {
             name = "commonty-storage-core";
             packageId = "commonty-storage-core";
+          }
+          {
+            name = "rayon";
+            packageId = "rayon";
           }
           {
             name = "tempfile";

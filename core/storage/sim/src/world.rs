@@ -7,10 +7,8 @@
 use crate::content::Content;
 use commonty_sim::{Fail, Model, Run};
 use crate::remote::{Faulty, Files, Replica, Trouble};
-use crate::real::{Account, Real};
-use commonty_storage::boxes::MemStore;
+use crate::real::Account;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use crate::script::{self, Config, Step, Trouble as T};
 use crate::shared::{Call, SpaceFiles, RECORD, THING};
 use commonty_accounts_core::access::Rung;
@@ -82,6 +80,10 @@ pub struct Storage {
     /// devices tell the boxes of their files only as they sync, when they
     /// take in the others' too: the client does no other
     pub together: bool,
+    /// the real client's boxes are never wiped or rotted, though they are
+    /// looked over and repaired as if they were about to be: what the harm
+    /// changes is what differs from such a run
+    pub sham: bool,
 }
 
 impl Model for Storage {
@@ -97,20 +99,25 @@ impl Model for Storage {
             let s = script::generate(seed, &Config { steps: 0, ..self.cfg });
             Shape { devices: s.devices, names: s.names, dirs: s.dirs }
         });
-        let (real, whole, keep_all, together) = (self.real, self.whole, self.keep_all, self.together);
+        let (real, whole, keep_all, together, sham) = (self.real, self.whole, self.keep_all, self.together, self.sham);
+        // the client's ids and keys from the seed too: two files made at one
+        // name in one second are told apart by them
+        if real {
+            commonty_storage::crypto::seeded::seed(seed);
+        }
         let mut account = real.then(|| Account::new(whole));
-        let stores = account.as_ref().map(|a| a.boxes.clone()).unwrap_or_default();
         let make = |d| -> Box<dyn Files> {
             match &mut account {
                 Some(a) if shape.devices > 1 => Box::new(a.device(d)),
-                Some(_) => Box::new(Real::of(whole)),
+                Some(a) => Box::new(a.lone()),
                 None => Box::new(Replica::new(d)),
             }
         };
         let mut w = World::new(shape, make, run);
-        w.stores = stores;
+        w.account = account;
         w.keep_all = keep_all;
         w.together = together;
+        w.sham = sham;
         let result = w.all(steps);
         let spanned = (w.now - T0) * 1000;
         w.run.spanned(spanned);
@@ -197,8 +204,11 @@ impl Boxed {
 struct World<'r> {
     keep_all: bool,
     together: bool,
-    // the real client's boxes; none where devices merge indexes
-    stores: Vec<Arc<MemStore>>,
+    sham: bool,
+    // the real client's account and boxes; none where devices merge indexes
+    account: Option<Account>,
+    // the box harmed or away since every device last found nothing to repair
+    hurt: Option<usize>,
     run: &'r mut Run,
     now: u64,
     devices: Vec<Device>,
@@ -254,7 +264,7 @@ impl<'r> World<'r> {
         let devices = (0..shape.devices)
             .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), gone: BTreeMap::new(), gone_dirs: BTreeMap::new(), binned: BTreeMap::new(), delete_them: true, rung: Some(Rung::Write), known_rung: Some(Rung::Write), refused: BTreeSet::new(), coming: BTreeMap::new(), tree_of: None, looked: None, sent: [None; BOXES], taken: [None; BOXES] })
             .collect();
-        let mut w = World { keep_all: false, together: false, stores: Vec::new(),
+        let mut w = World { keep_all: false, together: false, sham: false, account: None, hurt: None,
             now: T0,
             devices,
             space: SpaceFiles::default(),
@@ -372,7 +382,8 @@ impl<'r> World<'r> {
         let gen = dev.own.generation();
         let Some(replica) = dev.own.replica() else {
             // a box that stopped listening hears again after a while
-            for (b, store) in self.boxes.iter_mut().zip(&self.stores) {
+            let stores = self.account.iter().flat_map(|a| &a.boxes);
+            for (b, store) in self.boxes.iter_mut().zip(stores) {
                 b.deaf = b.deaf.saturating_sub(1);
                 store.offline.store(b.deaf > 0, Ordering::SeqCst);
             }
@@ -396,9 +407,79 @@ impl<'r> World<'r> {
         }
     }
 
+    // Harm to one of the real client's boxes. Its pieces are two of three, so
+    // one box may be harmed or away at a time: before another is, every
+    // device brings the first back to order, or this harm is passed over
+    fn harm(&mut self, on: usize, what: u8) {
+        if !self.before_harm(on) {
+            self.run.count("harm_passed_over");
+            return;
+        }
+        let at = self.run.at() % 64;
+        let Some(account) = &self.account else { return };
+        match what {
+            0 | 1 if self.sham => {}
+            0 | 1 => {
+                account.harm(on, what == 0, at);
+                self.run.count(if what == 0 { "box_wipes" } else { "box_rots" });
+                self.run.say(|| format!("box {on} {}", if what == 0 { "is wiped" } else { "rots" }));
+            }
+            _ => {
+                self.boxes[on].deaf = what as u32 * 2 + 2;
+                account.boxes[on].offline.store(true, Ordering::SeqCst);
+                self.run.say(|| format!("box {on} goes away for a while"));
+            }
+        }
+    }
+
+    fn before_harm(&mut self, on: usize) -> bool {
+        if self.hurt.is_some_and(|h| h != on) {
+            self.heal();
+            if self.hurt.is_some() {
+                return false;
+            }
+        }
+        self.hurt = Some(on);
+        true
+    }
+
+    fn heal(&mut self) {
+        for b in &mut self.boxes {
+            b.deaf = 0;
+        }
+        for store in self.account.iter().flat_map(|a| &a.boxes) {
+            store.offline.store(false, Ordering::SeqCst);
+        }
+        for d in 0..self.devices.len() {
+            self.sync(d);
+        }
+        let mut whole = true;
+        for dev in &mut self.devices {
+            whole &= dev.own.repair();
+        }
+        if whole {
+            self.hurt = None;
+            self.run.count("repairs");
+        }
+    }
+
+    // what a device that joins now reads from the boxes, against what the
+    // first one lists. Nothing is repaired first: one box may still be harmed
+    fn newcomer(&mut self, listed: &[(Spot, u64)]) -> Result<(), Fail<Kind>> {
+        let n = self.devices.len() as u64 + 1;
+        let Some(account) = &mut self.account else { return Ok(()) };
+        let new = account.device(n);
+        let mut read: Vec<(Spot, u64)> = new.files().into_iter().map(|(path, c, _)| (Spot::own(&plain_conflict(&path)), c.id)).collect();
+        read.sort();
+        if read != listed {
+            return Err(self.failure(Kind::Lost, format!("a new device reads {read:?} from the boxes, device 0 lists {listed:?}")));
+        }
+        Ok(())
+    }
+
     // the boxes told away from a sync, which the client never does
     fn tell_unasked(&mut self, d: usize, fault: u64) {
-        if !self.together && self.stores.is_empty() {
+        if !self.together && self.account.is_none() {
             self.publish(d, fault);
         }
     }
@@ -826,12 +907,14 @@ impl<'r> World<'r> {
                 let d = dev as usize % n;
                 self.crash(d, calls as u32)?;
             }
+            Step::Box { which, what } if self.account.is_some() => self.harm(which as usize % BOXES, what),
             Step::Box { which, what } => {
+                // held against the client, the mirror syncs where it would
+                if self.together {
+                    self.before_harm(which as usize % BOXES);
+                }
                 let b = &mut self.boxes[which as usize % BOXES];
-                if let Some(store) = self.stores.get(which as usize % BOXES) {
-                    b.deaf = what as u32 * 2 + 2;
-                    store.offline.store(true, Ordering::SeqCst);
-                } else if what == 0 {
+                if what == 0 {
                     b.index = Rc::default();
                     b.wipes += 1;
                     self.run.count("box_wipes");
@@ -870,6 +953,15 @@ impl<'r> World<'r> {
             Step::Answer { dev, delete } => self.devices[dev as usize % n].delete_them = delete,
             Step::Thin { dev } => {
                 let d = dev as usize % n;
+                // the client's upkeep: its history thinned, its boxes looked over
+                if self.account.is_some() {
+                    if !self.keep_all {
+                        self.devices[d].own.thin();
+                        self.devices[d].looked = None;
+                    }
+                    self.devices[d].own.repair();
+                    return Ok(());
+                }
                 if !self.keep_all {
                     self.thin(d)?;
                 }
@@ -1032,9 +1124,12 @@ impl<'r> World<'r> {
             return Ok(());
         }
         let dev = &self.devices[d];
-        // nothing done and nothing stored since the folder was last read
+        // nothing done and nothing stored since the folder was last read. A
+        // deletion may still be new to Trash's check: how often a store's count
+        // moves is its own affair
         if dev.looked == Some((dev.own.generation(), dev.space_seen)) {
             self.run.add("exact_checks", (!self.mixed(d)) as u64);
+            self.check_trash(d)?;
             self.look(d);
             return Ok(());
         }
@@ -1129,6 +1224,10 @@ impl<'r> World<'r> {
         }
         self.tell_unasked(d, self.run.at() as u64);
         self.read(d);
+        // a deletion the program ended before committing never happened: the
+        // file shows again, and Trash owes it nothing
+        let dev = &mut self.devices[d];
+        dev.binned.retain(|s, c| dev.view.files.get(s).is_none_or(|f| f.0 != *c));
         Ok(())
     }
 
@@ -1177,7 +1276,7 @@ impl<'r> World<'r> {
         for b in &mut self.boxes {
             b.deaf = 0;
         }
-        for store in &self.stores {
+        for store in self.account.iter().flat_map(|a| &a.boxes) {
             store.offline.store(false, Ordering::SeqCst);
         }
         self.run.say(|| "the faults stop".into());
@@ -1223,6 +1322,7 @@ impl<'r> World<'r> {
         if let Some(d) = (1..all.len()).find(|d| all[*d] != all[0]) {
             return Err(self.failure(Kind::Disagree, format!("device 0 lists {:?}, device {d} {:?}", all[0], all[d])));
         }
+        self.newcomer(&all[0])?;
         for dev in &self.devices {
             for s in &dev.refused {
                 if let Some(Staged::File { stage: Some(id), .. }) = dev.stage.staged(s) {

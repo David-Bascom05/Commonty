@@ -69,6 +69,8 @@ crate::durable: impl Model for Durable
 crate::durable: impl World
 crate::real: impl Account
 crate::real: impl Account :: pub fn device(&mut self, n: u64) -> Real
+crate::real: impl Account :: pub fn harm(&self, on: usize, wipe: bool, at: usize)
+crate::real: impl Account :: pub fn lone(&mut self) -> Real
 crate::real: impl Account :: pub fn new(whole: bool) -> Account
 crate::real: impl Default for Real
 crate::real: impl Files for Real
@@ -112,9 +114,11 @@ crate::remote: pub trait Files :: fn generation(&self) -> u64
 crate::remote: pub trait Files :: fn holds(&self, content: Content) -> bool
 crate::remote: pub trait Files :: fn listing(&self) -> Listing
 crate::remote: pub trait Files :: fn read(&self, path: &str) -> Option<Content>
+crate::remote: pub trait Files :: fn repair(&mut self) -> bool
 crate::remote: pub trait Files :: fn replica(&mut self) -> Option<&mut Replica>
 crate::remote: pub trait Files :: fn set_time(&mut self, now: u64)
 crate::remote: pub trait Files :: fn sync(&mut self)
+crate::remote: pub trait Files :: fn thin(&mut self)
 crate::remote: pub trait Files :: fn trash(&self) -> Vec<(String, VersionId, Content)>
 crate::remote: pub trait Files :: fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore))
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults
@@ -244,6 +248,7 @@ crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub cfg: Config
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub keep_all: bool
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub real: bool
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub sham: bool
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub shape: Option<Shape>
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub together: bool
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub whole: bool

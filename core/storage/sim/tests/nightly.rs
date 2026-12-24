@@ -87,6 +87,33 @@ fn nightly() {
             let (steps, o) = shrink(&boxes, seed).expect("it failed once");
             panic!("the client and harmed boxes: SIM_SEED={seed}\n{}", story(seed, &steps, &o));
         }
+        // and the real client: one device and several as the mirror does, and
+        // with boxes wiped and rotted as without
+        let end = |m: &Storage, seed| {
+            let o = run_seed(m, seed, true);
+            (o.kind(), o.story.iter().find(|l| l.starts_with("at the end: ")).map(|l| l.split(", ").count()))
+        };
+        let one = Storage { cfg: Config { devices: 1, ..all }, keep_all: true, together: true, ..Default::default() };
+        let many = Storage { cfg: Config { steps: 60, faults: Faults { boxes: false, ..Faults::ALL }, ..all }, ..one };
+        let harmed = Storage { cfg: all, real: true, together: true, ..Default::default() };
+        let pairs = [
+            ("one real client and its mirror", one, Storage { real: true, ..one }),
+            ("real clients and their mirrors", many, Storage { real: true, ..many }),
+            ("boxes harmed and not", harmed, Storage { sham: true, ..harmed }),
+        ];
+        for (name, a, b) in pairs {
+            let parted = Mutex::new(None::<u64>);
+            run_many(&a, next..next + 1000, |seed, _| {
+                if end(&a, seed) != end(&b, seed) {
+                    let mut first = parted.lock().unwrap_or_else(|e| e.into_inner());
+                    *first = Some(first.map_or(seed, |s| s.min(seed)));
+                }
+            });
+            if let Some(seed) = parted.into_inner().unwrap_or_else(|e| e.into_inner()) {
+                let (x, y) = (run_seed(&a, seed, true), run_seed(&b, seed, true));
+                panic!("{name}: SIM_SEED={seed}\n{}\n{}", story(seed, &[] as &[commonty_storage_sim::Step], &x), story(seed, &[] as &[commonty_storage_sim::Step], &y));
+            }
+        }
         // and stores that give no answer. The two copies made at once for a
         // silent box are known (tests/silent.rs)
         let quiet = Silent::default();

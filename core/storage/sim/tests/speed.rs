@@ -2,7 +2,7 @@
 //! machine; how fast they are simulated is printed and has no limit. Meant
 //! for a release build (the storage workflow runs it so).
 use commonty_sim::{measure, run_many};
-use commonty_storage_sim::{Config, Faults, Storage, OPS_PER_YEAR};
+use commonty_storage_sim::{Config, Storage, OPS_PER_YEAR};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -51,7 +51,8 @@ fn a_year_of_traffic_costs_what_it_did() {
     assert!(moved.is_empty(), "the cost of a year moved: {}", moved.join("; "));
 }
 
-/// Three devices on the real client, by hand:
+/// Up to three devices on the real client, under every fault, boxes wiped and
+/// rotted among them, by hand:
 /// `cargo test --release -p commonty-storage-sim --test speed -- --ignored --nocapture`.
 /// Prints the time and how the walks ended, each kind with its lowest seed.
 /// The drive's known faults are among them, so nothing is asserted: the gate
@@ -59,8 +60,7 @@ fn a_year_of_traffic_costs_what_it_did() {
 #[test]
 #[ignore = "by hand: ten thousand walks on the real client"]
 fn ten_thousand_walks_on_the_real_client() {
-    let faults = Faults { boxes: false, ..Faults::ALL };
-    let model = Storage { cfg: Config { faults, ..Default::default() }, real: true, keep_all: true, together: true, ..Default::default() };
+    let model = Storage { cfg: Config::default(), real: true, together: true, ..Default::default() };
     let ended: Mutex<BTreeMap<String, (u64, u64)>> = Mutex::default();
     let began = std::time::Instant::now();
     run_many(&model, 0..10_000, |seed, o| {

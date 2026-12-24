@@ -275,6 +275,13 @@ pub trait Files {
     /// Where there is no index to merge: what this device holds to the
     /// boxes, and theirs from them, as it does it itself
     fn sync(&mut self) {}
+    /// The client's own look over its boxes, rebuilding what is missing or
+    /// bad. True if nothing is left to do
+    fn repair(&mut self) -> bool {
+        true
+    }
+    /// The client's own thinning of history
+    fn thin(&mut self) {}
 }
 
 impl Files for Replica {

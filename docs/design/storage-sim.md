@@ -318,13 +318,28 @@ Several devices are one account on the same three boxes in memory: the first
 makes it, the others join with its recovery key, and each learns of the
 others' files by its own sync. Held to the mirror with `together` set, where a
 device tells the boxes of its files only as it syncs, as the client does.
-Three devices for 60 steps agree on 1,500 seeds for each of: refused calls,
-lost answers, crashes, wrong clocks and syncs midway. With boxes harmed they
-differ, because the mirror wipes a box and the real boxes are only off.
 
-10,000 walks of up to 200 steps with three devices take about 90 s on 4 cores,
-and the rate rises with the cores (3.8 times from 1 to 4). Run by hand:
+The client's ids and keys come from the seed (`seeded-chance`, a feature for
+tests, `core/rust.nix`): which of two files made at one name in one second
+keeps it is told by them.
+
+In these walks a box is wiped, has a byte of every piece flipped, or is off
+for a while. Its pieces are two of three, so one box may be harmed at a time:
+before another is, every device syncs and repairs, or the harm is passed over.
+Each walk ends with a device that joins then and reads every file from the
+boxes, which must be what the first device lists. A wiped or rotted box must
+change nothing: the gate and the long run compare each walk with its `sham`,
+which repairs at the same steps and harms nothing.
+
+10,000 walks of up to 200 steps with up to three devices take about 150 s on 4
+cores, and the rate rises with the cores (3.8 times from 1 to 4). Run by hand:
 `cargo test --release -p commonty-storage-sim --test speed -- --ignored --nocapture`.
+
+The mirror stays for long histories. The client's cost per operation grows with
+what it has stored (three devices: 1.3 ms an operation after 95, 3 ms after
+450, 11 ms after 1,800, 42 ms after 7,500), so a year of a household, 21,900
+operations, is seconds in the mirror and more than 15 minutes of a thread in
+the client.
 
 ## Harmed boxes
 
@@ -392,8 +407,8 @@ Not done:
 - The speed target of 40 simulated years a second: 7 to 15 on 4 cores. See A
   year of traffic.
 - The fast mode still mirrors the client's commit rules; the real-client mode
-  compares them. See The real client's speed. Left before the mirror can go:
-  wiped boxes under the real client, and the speed.
+  compares them. See The real client's speed: the walks run on the client,
+  long histories on the mirror.
 - Slow disks, and who may read what beyond the drive's side.
 - The drive's and Trash's bugs belong to the drive rewrite. The gate asserts
   only what holds with them standing: as each is fixed, its test in `found.rs`

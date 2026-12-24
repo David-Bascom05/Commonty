@@ -12,6 +12,8 @@ rust-version.workspace = true
 home-loss-protection = []
 # tests only: counts the work a call does (keys::CHECKED)
 counted = []
+# a test's seeded chance (crypto::seeded), so that a seed is one run
+seeded-chance = []
 
 [dependencies]
 commonty-storage-core = { path = "../core" }

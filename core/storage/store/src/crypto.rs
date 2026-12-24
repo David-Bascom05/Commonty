@@ -36,8 +36,36 @@ pub fn key_commit(key: &Key) -> Hash {
 
 pub fn random_bytes<const N: usize>() -> Result<[u8; N], Error> {
     let mut b = [0u8; N];
+    #[cfg(feature = "seeded-chance")]
+    if seeded::fill(&mut b) {
+        return Ok(b);
+    }
     getrandom::getrandom(&mut b).map_err(|e| Error::Io(std::io::Error::other(e.to_string())))?;
     Ok(b)
+}
+
+/// A test's own chance in place of the system's, on the thread that asks for
+/// it, so that a seed is one run. Never in a release
+#[cfg(feature = "seeded-chance")]
+pub mod seeded {
+    use std::cell::Cell;
+
+    thread_local! {
+        static NEXT: Cell<Option<(u64, u64)>> = const { Cell::new(None) };
+    }
+
+    pub fn seed(seed: u64) {
+        NEXT.with(|n| n.set(Some((seed, 0))));
+    }
+
+    pub(super) fn fill(out: &mut [u8]) -> bool {
+        NEXT.with(|n| {
+            let Some((seed, at)) = n.get() else { return false };
+            n.set(Some((seed, at + 1)));
+            blake3::Hasher::new().update(&seed.to_le_bytes()).update(&at.to_le_bytes()).finalize_xof().fill(out);
+            true
+        })
+    }
 }
 
 // XChaCha20-Poly1305 with a random nonce, bound to `aad`: nonce, ciphertext, tag

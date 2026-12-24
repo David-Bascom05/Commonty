@@ -13,7 +13,7 @@ use crate::remote::{Files, Replica};
 use commonty_drive::client::{file, Own};
 use commonty_drive::store::{DriveStore, Listing, Root, Spot, StageId, StoreError};
 use commonty_drive::VersionId;
-use commonty_storage::boxes::MemStore;
+use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::Client;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -42,9 +42,7 @@ impl Real {
 
     /// With every byte of each file, so chunking and pieces of real sizes run
     pub fn of(whole: bool) -> Real {
-        let mut lone = Account::new(whole).device(1);
-        lone.lone = true;
-        lone
+        Account::new(whole).lone()
     }
 }
 
@@ -59,6 +57,26 @@ pub struct Account {
 impl Account {
     pub fn new(whole: bool) -> Account {
         Account { boxes: (0..3).map(|_| Arc::new(MemStore::retaining(1 << 32))).collect(), recovery: None, whole }
+    }
+
+    /// Harm to one box: everything on it gone, or a byte of every piece
+    pub fn harm(&self, on: usize, wipe: bool, at: usize) {
+        let store = &self.boxes[on];
+        if wipe {
+            store.wipe();
+        } else {
+            for name in store.list("pieces/").unwrap_or_default() {
+                // past the end of a short piece: its first byte
+                let _ = store.tamper(&name, at) || store.tamper(&name, 0);
+            }
+        }
+    }
+
+    /// The only device of its account, which uploads now and then by itself
+    pub fn lone(&mut self) -> Real {
+        let mut only = self.device(1);
+        only.lone = true;
+        only
     }
 
     pub fn device(&mut self, n: u64) -> Real {
@@ -208,6 +226,14 @@ impl Files for Real {
     }
     fn replica(&mut self) -> Option<&mut Replica> {
         None
+    }
+    fn repair(&mut self) -> bool {
+        self.gen += 1;
+        matches!(self.client.repair(false), Ok(r) if r.waiting == 0 && r.stuck == 0 && r.no_room == 0)
+    }
+    fn thin(&mut self) {
+        let _ = self.client.thin_history();
+        self.gen += 1;
     }
     fn sync(&mut self) {
         // a box off or two: what could not be sent goes at a later sync

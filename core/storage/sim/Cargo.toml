@@ -13,7 +13,7 @@ home-loss-protection = ["commonty-storage/home-loss-protection"]
 
 [dependencies]
 commonty-storage-core = { path = "../core" }
-commonty-storage = { path = "../store", features = ["counted"] }
+commonty-storage = { path = "../store", features = ["counted", "seeded-chance"] }
 commonty-drive = { path = "../../drive" }
 commonty-sim = { path = "../../sim" }
 commonty-accounts-core = { path = "../../accounts/core" }
