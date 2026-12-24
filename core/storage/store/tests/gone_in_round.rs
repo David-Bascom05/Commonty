@@ -260,8 +260,7 @@ fn a_box_that_answers_but_serves_no_piece_is_gone_in_time() {
 }
 
 // More stripes than a round gets to, beside a box that hangs: the next goes
-// on where it stopped, each is looked at in its turn, and those it did not
-// get to are waiting
+// on where it stopped, and each is looked at in its turn
 #[test]
 fn a_round_cut_short_goes_on_where_it_stopped() {
     let w = world_of(70);
@@ -275,8 +274,8 @@ fn a_round_cut_short_goes_on_where_it_stopped() {
         let (r, n) = w.page(2, T, &[(1, &hangs), (3, &well)], 0, &mut after, 32);
         assert!((2..32).contains(&n), "{n} stripes");
         assert_eq!(r.stripes, n);
-        // those left, and in each looked at the piece of the box that hangs
-        assert_eq!(r.waiting, 32.min(70 - looked), "{r:?}");
+        // in each looked at, the piece of the box that hangs, and no more
+        assert_eq!(r.waiting, n, "{r:?}");
         looked += n;
         assert_eq!(after.is_empty(), looked == 70);
         assert!(well.heard.lock().unwrap().len() >= looked, "passed one over");
@@ -294,7 +293,7 @@ fn a_stripe_that_takes_the_round_alone_does_not_hold_up_the_rest() {
     for i in 0..40 {
         let late = [0, 2].map(|b| Arc::new(Way { takes: HANG, ..Way::to(&w, b, usize::MAX, HANG) }));
         let (r, n) = w.page(2, T, &[(1, &late[0]), (3, &late[1])], 0, &mut after, 32);
-        assert_eq!((n, r.waiting, r.rebuilt), (1, 32.min(40 - i), 0), "{r:?}");
+        assert_eq!((n, r.waiting, r.rebuilt), (1, 1, 0), "{r:?}");
         assert!(r.scrub_pending, "passed unlooked at, and the cycle counts as whole");
         assert_eq!(after.is_empty(), i == 39);
     }
@@ -371,4 +370,20 @@ fn a_box_that_misses_one_answer_is_asked_on() {
     let r = run_box(&fleet, me, &w.c.signers(), &|_| 0, &h);
     assert_eq!((r.rebuilt, r.missing_pieces), (0, 1), "{r:?}");
     assert_eq!(once.1.load(SeqCst), STRIPES as usize);
+}
+
+// The records a round did not come to are no pieces waiting: the next round
+// goes on with them
+#[test]
+fn records_a_round_did_not_reach_are_not_waiting() {
+    let w = world();
+    // healthy boxes, each answer late: the round is over before the records are
+    let ways = [0, 2, 3].map(|i| Arc::new(Way { takes: HANG, ..Way::to(&w, i, usize::MAX, HANG) }));
+    let mut after = String::new();
+    let (r, looked) = w.page(2, T, &[(1, &ways[0]), (3, &ways[1]), (4, &ways[2])], 0, &mut after, 32);
+    assert!(looked < STRIPES as usize, "{looked}");
+    assert_eq!((r.waiting, r.stuck, r.no_room, r.rebuilt), (0, 0, 0, 0), "{r:?}");
+    // and the next goes on after the last looked at: not all were seen, and
+    // none of those left was passed
+    assert!(!r.scrub_pending && !after.is_empty(), "{r:?}");
 }

@@ -7,6 +7,7 @@ const allowed = new Set([
   "open_thing",
   "unlock",
   "lock",
+  "leave",
   "activity",
   "sign_in",
   "manage",
@@ -36,6 +37,7 @@ const allowed = new Set([
   "network",
   "computers",
   "crash",
+  "buckets",
   "passwords",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {

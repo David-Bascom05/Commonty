@@ -451,3 +451,43 @@ fn a_new_members_first_file_is_on_a_second_device_within_half_a_minute() {
     laptop.lock(Why::Asked);
     rt.shutdown_background();
 }
+
+#[test]
+fn the_s3_address_answers_only_while_unlocked() {
+    use crate::buckets::{act, serve as start, Action};
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), serde_json::json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World {
+        url: url.clone(),
+        owner,
+        admins: vec![admin_public],
+        boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")),
+        tmp,
+    };
+    let out = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let invite = out.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let device = Arc::new(w.device("laptop"));
+    device.sign_in(&SignIn::Hold { invite, name: "ann".into() }).unwrap();
+    device.test_sign_up(pin()).unwrap();
+
+    let view = act(&device, 0, Action::List {}).unwrap();
+    let at: std::net::SocketAddr = view["address"].as_str().unwrap().strip_prefix("http://").unwrap().parse().unwrap();
+    std::net::TcpStream::connect(at).unwrap();
+
+    device.lock(Why::Asked);
+    // the listener is closed as its runtime goes, which is not waited for
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::net::TcpStream::connect(at).is_ok() {
+        assert!(std::time::Instant::now() < until, "still listening after a lock");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(act(&device, 0, Action::List {}).is_err());
+    assert!(start(&device, 0).is_err());
+    assert!(device.s3.lock().unwrap().is_none());
+}

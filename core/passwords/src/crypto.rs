@@ -5,7 +5,8 @@
 //! binary form for attachments, key stretching, the KDFs of password
 //! exports, and Send keys. Only what V1 accounts use: no COSE, no type 0
 
-use aes::cipher::{block_padding::Pkcs7, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
+use aes::cipher::{block_padding::Pkcs7, Block, BlockModeDecrypt, BlockModeEncrypt, KeyIvInit};
+use std::io::Read;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -158,6 +159,57 @@ impl SymKey {
         m.update(ct);
         m.verify_slice(mac).map_err(|_| Error::Mac)?;
         Dec::new(&self.enc.into(), &(*iv).into()).decrypt_padded_vec::<Pkcs7>(ct).map(Zeroizing::new).map_err(|_| Error::Decrypt)
+    }
+
+    /// The MAC a sealed file's binary form carries, over its IV and `ct`, read a piece at a time
+    fn mac_over(&self, iv: &[u8; 16], mut ct: impl Read) -> std::io::Result<[u8; 32]> {
+        let mut m = <HmacSha256 as KeyInit>::new_from_slice(&self.mac).expect("any key length");
+        m.update(iv);
+        let mut buf = vec![0u8; PIECE];
+        loop {
+            let n = ct.read(&mut buf)?;
+            if n == 0 {
+                return Ok(m.finalize().into_bytes().into());
+            }
+            m.update(&buf[..n]);
+        }
+    }
+
+    /// A sealed file (the binary form: 2, IV, MAC, ciphertext, `len` bytes in `file`) checked, never
+    /// held: its MAC first, over all of it, in constant time. Then `open_stream` reads its plain bytes
+    pub fn verify_sealed(&self, mut file: impl Read, len: u64) -> Result<[u8; 16], Error> {
+        if len < 49 + 16 || (len - 49) % 16 != 0 {
+            return Err(Error::Format("too short"));
+        }
+        let mut head = [0u8; 49];
+        file.read_exact(&mut head).map_err(|_| Error::Format("too short"))?;
+        if head[0] != 2 {
+            return Err(Error::Format("a type this server does not take"));
+        }
+        let iv: [u8; 16] = head[1..17].try_into().expect("16");
+        let mac = self.mac_over(&iv, file.take(len - 49)).map_err(|_| Error::Format("unreadable"))?;
+        if !same(&mac, &head[17..49]) {
+            return Err(Error::Mac);
+        }
+        Ok(iv)
+    }
+
+    /// The plain bytes of the ciphertext in `ct` (`ct_len` bytes, after the 49 of the head), a piece at a
+    /// time. Only for a file `verify_sealed` passed: a padding that is wrong ends the reading with an error
+    pub fn open_stream<R: Read>(&self, iv: [u8; 16], ct: R, ct_len: u64) -> Opening<R> {
+        Opening { dec: Dec::new(&self.enc.into(), &iv.into()), from: ct, left: ct_len, ready: Vec::new(), at: 0, done: false }
+    }
+
+    /// A plain file of `plain_len` bytes, sealed as the binary form, read a piece at a time: the head
+    /// (with the MAC, which comes first) from one pass over `plain` made by `again`, the ciphertext
+    /// from a second. What `plain` yields must be the same both times
+    pub fn seal_stream<R: Read>(&self, iv: [u8; 16], plain_len: u64, mut again: impl FnMut() -> std::io::Result<R>) -> std::io::Result<Sealing<R>> {
+        let mac = self.mac_over(&iv, Sealing::body(self, iv, again()?, plain_len))?;
+        let mut head = Vec::with_capacity(49);
+        head.push(2);
+        head.extend_from_slice(&iv);
+        head.extend_from_slice(&mac);
+        Ok(Sealing { head, at: 0, body: Sealing::body(self, iv, again()?, plain_len) })
     }
 
     pub fn decrypt_str(&self, s: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
@@ -380,6 +432,129 @@ pub fn pbkdf2_sha256(secret: &[u8], salt: &[u8], iterations: u32, out: &mut [u8;
     u.zeroize();
 }
 
+const PIECE: usize = 64 * 1024;
+
+/// What a sealed file of `plain` bytes comes to: type, IV, MAC and whole blocks, one of them padding
+pub fn sealed_len(plain: u64) -> u64 {
+    49 + (plain / 16 + 1) * 16
+}
+
+/// A sealed file's plain bytes (`SymKey::open_stream`)
+pub struct Opening<R> {
+    dec: Dec,
+    from: R,
+    left: u64,
+    ready: Vec<u8>,
+    at: usize,
+    done: bool,
+}
+
+impl<R: Read> Read for Opening<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let bad = |m: &'static str| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
+        while self.at == self.ready.len() {
+            if self.done {
+                return Ok(0);
+            }
+            if self.left == 0 {
+                return Err(bad("a sealed file with nothing in it"));
+            }
+            let n = (self.left as usize).min(PIECE);
+            let mut buf = vec![0u8; n];
+            self.from.read_exact(&mut buf)?;
+            self.left -= n as u64;
+            for block in buf.chunks_exact_mut(16) {
+                let mut b: Block<Dec> = <[u8; 16]>::try_from(&*block).expect("16").into();
+                self.dec.decrypt_block(&mut b);
+                block.copy_from_slice(&b);
+            }
+            if self.left == 0 {
+                // the last block carries the padding: PKCS7, n bytes of n
+                let pad = *buf.last().expect("a block") as usize;
+                if pad == 0 || pad > 16 || buf[buf.len() - pad..].iter().any(|&c| c as usize != pad) {
+                    return Err(bad("a padding that is wrong"));
+                }
+                buf.truncate(buf.len() - pad);
+                self.done = true;
+            }
+            self.ready = buf;
+            self.at = 0;
+        }
+        let n = out.len().min(self.ready.len() - self.at);
+        out[..n].copy_from_slice(&self.ready[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+/// The ciphertext of a plain stream, a piece at a time
+pub struct Encrypting<R> {
+    enc: Enc,
+    from: R,
+    plain_left: u64,
+    ready: Vec<u8>,
+    at: usize,
+    done: bool,
+}
+
+impl<R: Read> Read for Encrypting<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.at == self.ready.len() {
+            if self.done {
+                return Ok(0);
+            }
+            // whole blocks, and at the end the last (maybe empty) one with its padding
+            let n = (self.plain_left as usize).min(PIECE);
+            let mut buf = vec![0u8; n];
+            self.from.read_exact(&mut buf)?;
+            self.plain_left -= n as u64;
+            if self.plain_left == 0 {
+                let pad = 16 - n % 16;
+                buf.extend(std::iter::repeat_n(pad as u8, pad));
+                self.done = true;
+            } else if n % 16 != 0 {
+                return Err(std::io::Error::other("a piece that is not whole blocks"));
+            }
+            for block in buf.chunks_exact_mut(16) {
+                let mut b: Block<Enc> = <[u8; 16]>::try_from(&*block).expect("16").into();
+                self.enc.encrypt_block(&mut b);
+                block.copy_from_slice(&b);
+            }
+            self.ready = buf;
+            self.at = 0;
+        }
+        let n = out.len().min(self.ready.len() - self.at);
+        out[..n].copy_from_slice(&self.ready[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+/// A plain file sealed (`SymKey::seal_stream`): head, then ciphertext
+pub struct Sealing<R> {
+    head: Vec<u8>,
+    at: usize,
+    body: Encrypting<R>,
+}
+
+impl<R: Read> Sealing<R> {
+    fn body(key: &SymKey, iv: [u8; 16], from: R, plain_len: u64) -> Encrypting<R> {
+        Encrypting { enc: Enc::new(&key.enc.into(), &iv.into()), from, plain_left: plain_len, ready: Vec::new(), at: 0, done: false }
+    }
+}
+
+impl<R: Read> Read for Sealing<R> {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.at < self.head.len() {
+            let n = out.len().min(self.head.len() - self.at);
+            out[..n].copy_from_slice(&self.head[self.at..self.at + n]);
+            self.at += n;
+            return Ok(n);
+        }
+        self.body.read(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,6 +566,57 @@ mod tests {
     const USER_KEY: [u8; 64] = [109,128,172,147,206,123,134,95,16,36,155,113,201,18,186,230,216,212,173,188,74,11,134,131,137,242,105,178,105,126,52,139,248,91,215,21,128,91,226,222,165,67,251,34,83,81,77,147,225,76,13,41,102,45,183,218,106,89,254,208,251,101,130,10];
     const PROTECTED_USER_KEY: &str = "4.f+VbbacRhO2q4MOUSdt1AIjQ2FuLAvg4aDxJMXAh3VxvbmUADj8Ct/R7XEpPUqApmbRS566jS0eRVy8Sk08ogoCdj1IFN9VsIky2i2X1WHK1fUnr3UBmXE3tl2NPBbx56U+h73S2jNTSyet2W18Jg2q7/w8KIhR3J41QrG9aGoOTN93to3hb5W4z6rdrSI0e7GkizbwcIA0NH7Z1JyAhrjPm9+tjRjg060YbEbGaWTAOkZWfgbLjr8bY455DteO2xxG139cOx7EBo66N+YhjsLi0ozkeUyPQkoWBdKMcQllS7jCfB4fDyJA05ALTbk74syKkvqFxqwmQbg+aVn+dcw==";
     const PROTECTED_PRIVATE_KEY: &str = "2.GyQfUYWW6Byy4UV5icFLxg==|EMiU7OTF79N6tfv3+YUs5zJhBAgqv6sa5YCoPl6yAETh7Tfk+JmbeizxXFPj5Q1X/tcVpDZl/3fGcxtnIxg1YtvDFn7j8uPnoApOWhCKmwcvJSIkt+qvX3lELNBwZXozSiy7PbQ0JbCMe2d4MkimR5k8+lE9FB3208yYK7nOJhlrsUCnOekCYEU9/4NCMA8tz8SpITx/MN4JJ1TQ/KjPJYLt+3JNUxK47QlgREWQvyVzCRt7ZGtcgIJ/U1qycAWMpEg9NkuV8j5QRA1S7VBsA6qliJwys5+dmTuIOmOMwdKFZDc4ZvWoRkPp2TSJBu7L8sSAgU6mmDWac8iQ+9Ka/drdfwYLrH8GAZvURk79tSpRrT7+PAFe2QdUtliUIyiqkh8iJVjZube4hRnEsRuX9V9b+UdtAr6zAj7mugO/VAu5T9J38V79V2ohG3NtXysDeKLXpAlkhjllWXeq/wret2fD4WiwqEDj0G2A/PY3F3OziIgp0UKc00AfqrPq8OVK3A+aowwVqdYadgxyoVCKWJ8unJeAXG7MrMQ9tHpzF6COoaEy7Wwoc17qko33zazwLZbfAjB4oc8Ea26jRKnJZP56sVZAjOSQQMziAsA08MRaa/DQhgRea1+Ygba0gMft8Dww8anN2gQBveTZRBWyqXYgN3U0Ity5gNauT8RnFk9faqVFt2Qxnp0JgJ+PsqEt5Hn4avBRZQQ7o8VvPnxYLDKFe3I2m6HFYFWRhOGeDYxexIuaiF2iIAYFVUmnDuWpgnUiL4XJ3KHDsjkPzcV3z4D2Knr/El2VVXve8jhDjETfovmmN28+i2e29PXvKIymTskMFpFCQPc7wBY/Id7pmgb3SujKYNpkAS2sByDoRir0my49DDGfta0dENssJhFd3x+87fZbEj3cMiikg2pBwpTLgmfIUa5cVZU2s8JZ9wu7gaioYzvX+elHa3EHLcnEUoJTtSf9kjb+Nbq4ktMgYAO2wIC96t1LvmqK4Qn2cOdw5QNlRqALhqe5V31kyIcwRMK0AyIoOPhnSqtpYdFiR3LDTvZA8dU0vSsuchCwHNMeRUtKvdzN/tk+oeznyY/mpakUESN501lEKd/QFLtJZsDZTtNlcA8fU3kDtws4ZIMR0O5+PFmgQFSU8OMobf9ClUzy/wHTvYGyDuSwbOoPeS955QKkUKXCNMj33yrPr+ioHQ1BNwLX3VmMF4bNRBY/vr+CG0/EZi0Gwl0kyHGl0yWEtpQuu+/PaROJeOraWy5D1UoZZhY4n0zJZBt1eg3FZ2rhKv4gdUc50nZpeNWE8pIqZ6RQ7qPJuqfF1Z+G73iOSnLYCHDiiFmhD5ivf9IGkTAcWcBsQ/2wcSj9bFJr4DrKfsbQ4CkSWICWVn/W+InKkO6BTsBbYmvte5SvbaN+UOtiUSkHLBCCr8273VNgcB/hgtbUires3noxYZJxoczr+i7vdlEgQnWEKrpo0CifsFxGwYS3Yy2K79iwvDMaLPDf73zLSbuoUl6602F2Mzcjnals67f+gSpaDvWt7Kg9c/ZfGjq8oNxVaXJnX3gSDsO+fhwVAtnDApL+tL8cFfxGerW4KGi9/74woH+C3MMIViBtNnrpEuvxUW97Dg5nd40oGDeyi/q+8HdcxkneyFY=|JYdol19Yi+n1r7M+06EwK5JCi2s/CWqKui2Cy6hEb3k=";
+
+    fn plain_of(n: usize) -> Vec<u8> {
+        (0..n).map(|i| (i * 7 % 251) as u8).collect()
+    }
+
+    // what a file sealed a piece at a time is, byte for byte, what `encrypt` makes of it whole, and
+    // opens by pieces to what it was: at every length near a block and a piece
+    #[test]
+    fn a_file_sealed_and_opened_by_pieces_is_the_file_sealed_whole() {
+        let key = SymKey::new();
+        for n in [0usize, 1, 15, 16, 17, 31, 32, 1000, PIECE - 1, PIECE, PIECE + 1, 2 * PIECE, 2 * PIECE + 5, 300_007] {
+            let plain = plain_of(n);
+            let iv = random::<16>();
+            let whole = key.encrypt_with_iv(&plain, iv).to_buffer().unwrap();
+            assert_eq!(whole.len() as u64, sealed_len(n as u64), "{n}");
+            let mut sealing = key.seal_stream(iv, n as u64, || Ok(std::io::Cursor::new(plain.clone()))).unwrap();
+            let mut sealed = Vec::new();
+            sealing.read_to_end(&mut sealed).unwrap();
+            assert_eq!(sealed, whole, "sealed by pieces, {n}");
+            // and back, and the checks
+            let got_iv = key.verify_sealed(std::io::Cursor::new(&whole), whole.len() as u64).unwrap();
+            assert_eq!(got_iv, iv);
+            let mut open = key.open_stream(iv, std::io::Cursor::new(&whole[49..]), whole.len() as u64 - 49);
+            let mut back = Vec::new();
+            open.read_to_end(&mut back).unwrap();
+            assert_eq!(back, plain, "opened by pieces, {n}");
+        }
+    }
+
+    #[test]
+    fn a_sealed_file_altered_or_cut_is_refused_before_a_byte_is_used() {
+        let key = SymKey::new();
+        let sealed = key.encrypt(&plain_of(5000)).to_buffer().unwrap();
+        let check = |b: &[u8], k: &SymKey| k.verify_sealed(std::io::Cursor::new(b), b.len() as u64);
+        assert!(check(&sealed, &key).is_ok());
+        for at in [0usize, 1, 17, 49, 100, sealed.len() - 1] {
+            let mut b = sealed.clone();
+            b[at] ^= 1;
+            assert!(check(&b, &key).is_err(), "a byte changed at {at}");
+        }
+        assert!(check(&sealed[..sealed.len() - 16], &key).is_err(), "a block cut");
+        assert!(check(&sealed[..sealed.len() - 1], &key).is_err(), "a byte cut");
+        assert_eq!(check(&sealed, &SymKey::new()), Err(Error::Mac), "another key");
+        // a good MAC over a padding that is wrong still ends the reading with an error
+        let iv = random::<16>();
+        let mut ct = Enc::new(&key.enc.into(), &iv.into()).encrypt_padded_vec::<Pkcs7>(&plain_of(40));
+        let last = ct.len() - 16;
+        ct[last..].copy_from_slice(&[0u8; 16]);
+        let mut open = key.open_stream(iv, std::io::Cursor::new(&ct), ct.len() as u64);
+        assert!(open.read_to_end(&mut Vec::new()).is_err());
+    }
 
     #[test]
     fn bitwarden_vectors_open() {

@@ -132,18 +132,18 @@ impl Blobs for Store<'_> {
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
-            return self.0.save_file(name, bytes);
+            return self.0.by("photos").save_file(name, bytes);
         }
-        self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.by("photos").with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+        self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
     }
     // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| merged::update(c, name, join, change))
+        self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
         self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
@@ -151,7 +151,7 @@ impl Blobs for Store<'_> {
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.by("photos").with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
@@ -163,10 +163,10 @@ impl Blobs for Store<'_> {
 
 // one bundle up through the upload steps, the client held only between them
 pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(), String> {
-    let p = up.prepare().map_err(|e| e.to_string())?;
-    if !d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
+    let p = up.prepare().map_err(|e| d.write_failed(e))?;
+    if !d.by("photos").with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| d.write_failed(e)))? { return Err("the upload was taken meanwhile".into()); }
     p.send().map_err(|e| e.to_string())?;
-    for w in d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
+    for w in d.by("photos").with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| d.write_failed(e)))? { eprintln!("upload: {w}"); }
     Ok(())
 }
 
@@ -192,7 +192,7 @@ impl<'a> Sending<'a> {
     fn abort(&self) {
         if let Some(d) = self.session.lock().unwrap_or_else(|e| e.into_inner()).take() {
             self.aborts.aborted();
-            let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
+            let _ = self.d.by("photos").with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
         }
     }
 
@@ -221,9 +221,9 @@ impl Blobs for Sending<'_> {
         if !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
         commonty_app_device::plans::changed(&self.d.dir, name);
         let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| e.to_string())).map_err(|e| self.failed(e))?); }
+        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| self.d.write_failed(e))).map_err(|e| self.failed(e))?); }
         let Some(d) = g.as_mut() else { return Err("no save under way".into()) };
-        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| e.to_string()))?;
+        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| self.d.write_failed(e)))?;
         let mut buf = vec![0u8; 4 << 20];
         let out = (|| loop {
             // a killed program, or a lock, stops it here
@@ -237,7 +237,7 @@ impl Blobs for Sending<'_> {
             if n == 0 { return Ok(()); }
             let mut at=0;
             while at<n {
-                let (used,up) = self.d.with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| e.to_string()))?;
+                let (used,up) = self.d.by("photos").with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| self.d.write_failed(e)))?;
                 at+=used;
                 if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
             }
@@ -252,20 +252,20 @@ impl Blobs for Sending<'_> {
         // a session given up since the last: what was stored before it is
         // not on the boxes, and a later session is given up with it
         if !self.aborts.clean() {
-            if let Some(d) = session { let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) }); }
+            if let Some(d) = session { let _ = self.d.by("photos").with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) }); }
             self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
             return Err("a send to the boxes stopped part way".into());
         }
         let Some(mut d) = session else { return Ok(()) };
-        let last = self.d.with_client_mut_bg(|c| Ok(c.direct_last(&mut d)))?;
+        let last = self.d.by("photos").with_client_mut_bg(|c| Ok(c.direct_last(&mut d)))?;
         if let Some(up) = last {
             if let Err(e) = self.send(up) {
                 self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst);
-                let _ = self.d.with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
+                let _ = self.d.by("photos").with_client_mut_bg(|c| { c.direct_abort(d); Ok(()) });
                 return Err(e);
             }
         }
-        self.d.with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| e.to_string()))
+        self.d.by("photos").with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| self.d.write_failed(e)))
     }
 }
 
@@ -276,9 +276,10 @@ static WRITERS: Mutex<()> = Mutex::new(());
 /// One writer of the library at a time (imports, the mending pass).
 pub fn writer() -> std::sync::MutexGuard<'static, ()> { WRITERS.lock().unwrap_or_else(|e| e.into_inner()) }
 
-/// What `photos_bring` did: each file's result with its original's hash,
-/// and whether a send to the boxes failed.
-pub type Brought = (Vec<(Added, Option<[u8; 32]>)>, bool);
+/// What `photos_bring` did: each file's result with its original's hash and
+/// whether this device lacked the room for it, and whether a send to the
+/// boxes failed.
+pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool);
 
 /// A file to bring into Photos: held whole, or too large to (read from its
 /// path in parts).
@@ -395,6 +396,18 @@ pub trait PhotosExt {
     fn video_bytes(&self, path: &str, start: u64, len: u64) -> Result<Played, String>;
 }
 
+// What became of a file the person added, for the page (added.js)
+fn added_json(name: &str, a: &Added) -> Value {
+    match a {
+        Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),
+        Added::Failed(e) => not_added(name, e),
+    }
+}
+
+fn not_added(name: &str, why: &str) -> Value {
+    json!({ "name": name, "error": why.strip_prefix(name).and_then(|w| w.strip_prefix(": ")).unwrap_or(why) })
+}
+
 impl PhotosExt for Device {
     /// Every Photos call first: refused while the device is locked.
     /// Never waits on a client out on the network (a sync): Photos reads
@@ -447,25 +460,28 @@ impl PhotosExt for Device {
         let _one = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
         let b = Sending::new(self);
         let now = commonty_app_device::device::now() as i64;
-        let mut out: Vec<(Added, Option<[u8; 32]>)> = Vec::new();
+        let mut out: Vec<(Added, Option<[u8; 32]>, bool)> = Vec::new();
         let mut ready: Vec<(store::Ready, [u8; 32])> = Vec::new();
-        let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
+        let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
             let (rs, hashes): (Vec<store::Ready>, Vec<[u8; 32]>) = std::mem::take(ready).into_iter().unzip();
+            let before = self.refused_for_room();
             let added = p.write().unwrap_or_else(|e| e.into_inner()).finish(&b, rs, now)?;
-            out.extend(added.into_iter().zip(hashes).map(|(a, h)| (a, Some(h))));
+            let full = self.refused_for_room() != before;
+            out.extend(added.into_iter().zip(hashes).map(|(a, h)| { let room = full && matches!(a, Added::Failed(_)); (a, Some(h), room) }));
             Ok(())
         };
         for f in files {
             // a killed program, or a lock, stops between files
             if let Err(e) = self.photos_unlocked() { finish(&mut ready, &mut out)?; return Err(e); }
-            let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
+            let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
                 let hash = made.hash();
                 if ready.iter().any(|(r, _)| r.may_match(&made)) { finish(ready, out)?; }
                 let placed = p.read().unwrap_or_else(|e| e.into_inner()).place(&b, &mut made)?;
                 self.photos_unlocked()?;
+                let before = self.refused_for_room();
                 match store::store(&b, made, placed) {
                     Ok(r) => ready.push((r, hash)),
-                    Err(e) => { finish(ready, out)?; out.push((Added::Failed(e), Some(hash))); }
+                    Err(e) => { let room = self.refused_for_room() != before; finish(ready, out)?; out.push((Added::Failed(e), Some(hash), room)); }
                 }
                 Ok(())
             };
@@ -477,7 +493,7 @@ impl PhotosExt for Device {
                     let opener: Opener = &open;
                     match store::make_big(&fp_key, opener, up) {
                         Ok(made) => step(made, &mut ready, &mut out)?,
-                        Err(e) => { finish(&mut ready, &mut out)?; out.push((Added::Failed(format!("{name}: {e}")), None)); }
+                        Err(e) => { finish(&mut ready, &mut out)?; out.push((Added::Failed(format!("{name}: {e}")), None, false)); }
                     }
                 }
             }
@@ -515,20 +531,19 @@ impl PhotosExt for Device {
         use std::io::Read;
         let mut results=Vec::new();
         for path in paths {
+            let name=path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_default();
             let prepared=(||->Result<Bring,String>{
                 let file=std::fs::File::open(&path).map_err(|e|e.to_string())?;let metadata=file.metadata().map_err(|e|e.to_string())?;
                 let modified=metadata.modified().ok().and_then(|time|time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0,|time|time.as_secs() as i64);
-                let mut up=Upload{name:path.file_name().map(|name|name.to_string_lossy().into_owned()).unwrap_or_default(),bytes:vec![],from:Some("added".into()),modified,given:Default::default()};
+                let mut up=Upload{name:name.clone(),bytes:vec![],from:Some("added".into()),modified,given:Default::default()};
                 if metadata.len()>=commonty_photos_store::library::BIG{return Ok(Bring::Big(path.clone(),up));}
                 file.take(commonty_photos_store::library::BIG+1).read_to_end(&mut up.bytes).map_err(|e|e.to_string())?;
                 if up.bytes.len() as u64>=commonty_photos_store::library::BIG{up.bytes.clear();up.bytes.shrink_to_fit();Ok(Bring::Big(path.clone(),up))}else{Ok(Bring::Whole(up))}
             })();
-            match prepared {
-                Err(error)=>results.push(json!({"error":error})),
-                Ok(file)=>{let (added,_)=self.photos_bring(vec![file])?;for (result,_) in added {results.push(match result {
-                    commonty_photos_store::Added::Entry{id,shared}=>json!({"id":hex::encode(id),"shared":shared}),
-                    commonty_photos_store::Added::Failed(error)=>json!({"error":error}),
-                });}},
+            // one that fails says so by its name, and the next is tried
+            match prepared.and_then(|file|self.photos_bring(vec![file])) {
+                Err(error)=>results.push(not_added(&name,&error)),
+                Ok((added,_))=>results.extend(added.iter().map(|(a,..)|added_json(&name,a))),
             }
         }
         Ok(json!(results))
@@ -538,12 +553,10 @@ impl PhotosExt for Device {
     /// live check and the end-to-end tests)
     fn photos_add(&self, files: Vec<(String, Vec<u8>, i64)>) -> Result<Value, String> {
         self.photos_unlocked()?;
+        let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
         let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();
         let (added, _) = self.photos_bring(ups)?;
-        Ok(json!(added.iter().map(|(a, _)| match a {
-            commonty_photos_store::Added::Entry { id, shared } => json!({ "id": hex::encode(id), "shared": shared }),
-            commonty_photos_store::Added::Failed(e) => json!({ "error": e }),
-        }).collect::<Vec<_>>()))
+        Ok(json!(added.iter().zip(&names).map(|((a, ..), name)| added_json(name, a)).collect::<Vec<_>>()))
     }
 
     /// The tiles of the month the window opened or asked for, fetched
@@ -827,5 +840,24 @@ mod tests {
             // above every decoder's own rank (PRIMARY + 1); FFmpeg's MARGINAL
             assert!(nv > 257 && sw == 64, "{codec}: {r:?}");
         }
+    }
+
+    // one file is gone when it is read: the page hears its name and why, and
+    // the one after it is still added (added.test.mjs has the words)
+    #[cfg(all(unix, not(target_os = "android")))]
+    #[test]
+    fn a_picked_file_that_fails_is_named_and_the_next_is_added() {
+        use commonty_app_device::testing::{alone, PIN};
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(&tmp.path().join("app"));
+        d.unlock(Some(PIN)).unwrap();
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_pixel(64, 48, image::Rgb([90, 120, 30])).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        std::fs::write(tmp.path().join("here.jpg"), jpeg).unwrap();
+        let r = d.photos_add_paths(["gone.jpg", "here.jpg"].map(|n| tmp.path().join(n)).to_vec()).unwrap();
+        assert_eq!(r[0], json!({ "name": "gone.jpg", "error": "No such file or directory (os error 2)" }));
+        assert!(r[1]["id"].is_string(), "{r}");
+        // storage's own refusals begin with the name: said once
+        assert_eq!(not_added("a.jpg", "a.jpg: busy"), json!({ "name": "a.jpg", "error": "busy" }));
     }
 }

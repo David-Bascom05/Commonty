@@ -191,7 +191,9 @@ acting on old observations. An asymmetric partition can still create two
 executors; safety must come from effect enforcement, never perfect detection.
 
 The cooperative agent starts installed service adapters, supervises them
-locally and sends bounded readiness evidence. On reconnect it reports accepted
+locally and sends bounded readiness evidence. One that does not start or stop
+is logged and tried again at the next turn; it holds up no other in the plan,
+nor the reports. On reconnect it reports accepted
 assignments and pending results before new work is admitted. Reconcile exact
 assignment IDs, reclaim superseded authority and release only reservations
 whose semantics permit it. Neither a report nor a heartbeat changes policy.

@@ -2698,3 +2698,24 @@ fn slow_mode_reaches_the_plan_and_writes_nothing_optional() {
     let r = normal.report(&c, &envelope(&c, 1, 11, 2, 7300, &quiet()), 7300, &key(1)).unwrap();
     assert!(!r.payload.contains("slow_until"));
 }
+
+#[test]
+fn a_box_on_battery_is_kept_apart_from_what_it_observed() {
+    let (mut e, c) = setup();
+    let says = |on_battery, battery_percent| {
+        let mut r = quiet();
+        r.observed = Some(Observed { kvm: true, on_battery, battery_percent, ..Default::default() });
+        r
+    };
+    e.report(&c, &envelope(&c, 1, 11, 1, 100, &says(true, Some(40))), 100, &key(1)).unwrap();
+    assert_eq!(e.on_battery.get(&1), Some(&Some(40)));
+    // the controller before this one opens what is kept: no node names a
+    // field it does not know
+    assert!(!serde_json::to_string(&e.state).unwrap().contains("battery"));
+    // a change is written, the same again is a heartbeat's
+    let less = serde_json::to_string(&says(true, Some(35))).unwrap();
+    assert!(!e.heartbeat_only(1, &less));
+    e.report(&c, &envelope(&c, 1, 11, 2, 160, &says(false, None)), 160, &key(1)).unwrap();
+    assert!(e.on_battery.is_empty());
+    assert!(!serde_json::to_string(&e).unwrap().contains("battery"));
+}
