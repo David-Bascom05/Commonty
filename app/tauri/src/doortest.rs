@@ -16,6 +16,7 @@
 use crate::services::prelude::*;
 use commonty_app_core::commands::WHILE_LOCKED;
 use commonty_app_device::device::Device;
+use commonty_app_device::hooks::{self, Service};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,6 +61,31 @@ fn fail(why: String) -> ! {
     crate::testexit::end(1);
 }
 
+/// A service that, asked to, does not finish forgetting until it is let:
+/// meanwhile a lock is under way, for as long as the calls made in it take
+struct Hold;
+
+// whether the next forget is held, and whether one is held now
+static HOLD: (Mutex<(bool, bool)>, Condvar) = (Mutex::new((false, false)), Condvar::new());
+
+fn hold() -> std::sync::MutexGuard<'static, (bool, bool)> {
+    HOLD.0.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Service for Hold {
+    fn forget(&self, _: &Device, _: u64) {
+        let mut h = hold();
+        if !h.0 {
+            return;
+        }
+        h.1 = true;
+        HOLD.1.notify_all();
+        // never past the lock's own wait, which would end the app
+        let h = HOLD.1.wait_timeout_while(h, Duration::from_secs(8), |h| h.0);
+        drop(h.unwrap_or_else(|e| e.into_inner()));
+    }
+}
+
 /// A device set up before per-device keys (as agenttest's), with the marked
 /// file in its storage, whose services are a port nothing listens on
 pub fn device(dir: &Path) -> Device {
@@ -95,6 +121,7 @@ pub fn device(dir: &Path) -> Device {
         transport_relays: Vec::new(),
         domain: "commonty.org".into(),
     };
+    hooks::register("door-test", &Hold);
     let open = || Device::with_parts(dir, Box::new(commonty_app_keystore::FileStore::new(dir.join("keys"))), cfg(), None, None);
     // the first unlock of such a device makes its key under the PIN given
     let first = open();
@@ -471,6 +498,55 @@ fn locked_round(window: &tauri::WebviewWindow, when: &str, n: &mut u64, bad: &mu
     }
 }
 
+/// While a lock is under way (it waits for a service to forget) every
+/// command a locked window may not call is refused, and none waits for the
+/// lock: one call of each, since the gate goes by the command
+fn during_a_lock(window: &tauri::WebviewWindow, app: &tauri::AppHandle, n: &mut u64, bad: &mut Vec<String>) {
+    let mut say = |why: String| {
+        eprintln!("door test: during a lock: {why}");
+        bad.push(format!("during a lock: {why}"));
+    };
+    *n += 1;
+    if !matches!(ask(window, *n, "unlock", &json!({ "pin": PIN })), Some((true, _))) {
+        return say("the PIN no longer unlocks".into());
+    }
+    hold().0 = true;
+    *n += 1;
+    let locking = *n;
+    let script = format!("window.__TAURI__.core.invoke('lock').then(() => window.__TAURI__.core.invoke('set_setting', {{ name: 'door-test', value: {{ n: {locking}, ok: true, text: '' }} }}));");
+    if window.eval(script).is_err() {
+        return say("the page took no call".into());
+    }
+    let held = HOLD.1.wait_timeout_while(hold(), CALL_MOST, |h| !h.1).unwrap_or_else(|e| e.into_inner());
+    if !held.0 .1 {
+        return say("the lock never asked the services to forget".into());
+    }
+    drop(held);
+    let mut seen = std::collections::BTreeSet::new();
+    for (command, args) in calls() {
+        if WHILE_LOCKED.contains(&command) || !seen.insert(command) {
+            continue;
+        }
+        *n += 1;
+        match ask(window, *n, command, &args) {
+            Some((false, text)) if text == "locked" => {}
+            other => say(format!("{command}: not refused as locked: {other:?}")),
+        }
+    }
+    // nothing above waited the lock out: it is still under way
+    if SAID.0.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|a| a.0 == locking) {
+        say("the lock did not wait for the service that was forgetting".into());
+    }
+    hold().0 = false;
+    HOLD.1.notify_all();
+    if !matches!(wait(locking), Some((true, _))) {
+        say("lock did not come back".into());
+    }
+    if app.state::<Device>().status().unlocked {
+        say("still unlocked".into());
+    }
+}
+
 pub fn run(app: tauri::AppHandle) {
     if !on() {
         return;
@@ -506,6 +582,7 @@ pub fn run(app: tauri::AppHandle) {
             bad.push("still unlocked after lock".into());
         }
         locked_round(&window, "after a lock", &mut n, &mut bad, &mut refused);
+        during_a_lock(&window, &app, &mut n, &mut bad);
         for r in OTHER_REFUSALS.iter().filter(|r| !refused.iter().any(|t| t.contains(*r))) {
             bad.push(format!("no call is refused with {r:?} any more: take it out of OTHER_REFUSALS"));
             eprintln!("door test: {}", bad[bad.len() - 1]);

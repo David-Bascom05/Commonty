@@ -202,6 +202,10 @@ fn every_service_is_registered() {
                 "{}: {who} is a Service that is never registered",
                 path.display()
             );
+            // the shell's own are for its tests
+            if crate_name == "tauri" {
+                continue;
+            }
             let call = format!("commonty_app_{crate_name}::register();");
             assert!(registered.contains(&call), "services.rs does not register commonty-app-{crate_name} ({who})");
         }

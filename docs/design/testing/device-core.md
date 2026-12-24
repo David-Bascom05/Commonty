@@ -112,7 +112,7 @@ Ranked by faults caught for the work and the seconds.
 | 1 | **Door test**: every call, locked, real everything | promise 1 and 3; this week's `754e413` | done; 10 s, before the walk | built |
 | 2 | **Services hear everything**: each `hooks::Service` call has a sender, a fan-out and reaches a recording service; each crate that implements it is registered | promise 8; the dropped-calls shape | an hour; under 1 s | built |
 | 3 | **Agent socket under random bytes and requests**, seeded, on the real server with a counting backend: no crash, nothing run unasked or while locked | promise 5 | half a day; seconds | built |
-| 4 | **Lock against unlock in every order**, seeded: a lock always wins, idle and clock rules hold | promise 4 | an hour; under 1 s | next |
+| 4 | **Lock against what is under way**: a lock wins over an unlock, no service keeps anything after it, no command answers during or across it | promise 4 | under 1 s | built |
 | 5 | **`--smoke` on Windows and the Macs** in `platforms` | an app that starts nowhere but Linux; files left out of a package | an hour, needs a queue run to prove; a minute a system | David or the coordinator |
 | 6 | **The page's own logic under node**: move `settle`, `settingsWrite`/`readStatus` and the changed-screen rules out of the DOM code and test them as functions | the settings and status races the walk finds in minutes | a day; under 1 s; no library | later |
 | 7 | **A start-up number**: count work before first paint (files read, commands called), not milliseconds | promise 9 | half a day, after David gives the number | question |
@@ -160,3 +160,6 @@ the run does not make.
 A lock while a call runs: every other command answers through
 `Device::in_one_sitting`, which says `locked` if the sitting it was asked in
 is over (tested in `sitting.rs`), and a test holds every command to it.
+The door test also holds a lock under way (a service of its own that does
+not finish forgetting) and makes one call of each command in it: each is
+refused, and none waits for the lock.
