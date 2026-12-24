@@ -236,6 +236,8 @@ pub struct Adding {
     pub duration_ms: u64,
     /// subtitles that came with it or in it, as WebVTT: language and text
     pub subtitles: Vec<(String, String)>,
+    /// text tracks it holds that could not be read, each its language and why
+    pub unread: Vec<(String, String)>,
 }
 
 impl Movies {
@@ -475,11 +477,14 @@ impl Movies {
         for (n, (lang, text)) in a.subtitles.iter().enumerate().take(32) {
             if text.len() > commonty_movies_core::subtitles::MOST_FILE { continue; }
             b.put(&subtitle_name(&id, n), text.as_bytes())?;
+            // kept on this device too: a subtitle is read while a sync or a
+            // slow box holds storage, and must not wait for it
+            let _ = self.disk.put(&subtitle_name(&id, n), text.as_bytes());
             subtitles.push((lang.clone(), subtitle_name(&id, n)));
         }
         let (season, episode) = if t.kind == Kind::Show { (Some(a.parsed.season.unwrap_or(1)), a.parsed.episode) } else { (None, None) };
         let v = Video { id: id.clone(), content: content.clone(), name: a.name, size: len, duration_ms: a.duration_ms, container: a.container,
-            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles, trashed: None };
+            tracks: a.tracks, parsed: a.parsed, title: title.to_string(), season, episode, added: now, copy: None, subtitles, unread: a.unread, trashed: None };
         Self::put_json(b, &video_name(&id), &v)?;
         self.local.lib.videos.insert(id.clone(), v);
         self.local.prints.insert(fp, content);
@@ -553,8 +558,14 @@ impl Movies {
     pub fn subtitle(&self, b: &dyn Blobs, video: &str, n: usize) -> Result<(String, String), String> {
         let v = self.local.lib.videos.get(video).ok_or("no such video")?;
         let (lang, name) = v.subtitles.get(n).ok_or("no such subtitle")?;
+        // this device's own copy first (kept at import, or at the first read
+        // here of one that came from another device); storage only after
+        if let Some(text) = self.disk.get(name).filter(|t| t.len() <= commonty_movies_core::subtitles::MOST_FILE) {
+            return Ok((lang.clone(), String::from_utf8_lossy(&text).into_owned()));
+        }
         let text = b.get(name)?;
         if text.len() > commonty_movies_core::subtitles::MOST_FILE { return Err("a subtitle too large".into()); }
+        let _ = self.disk.put(name, &text);
         Ok((lang.clone(), String::from_utf8_lossy(&text).into_owned()))
     }
 
@@ -1027,6 +1038,7 @@ impl Movies {
                 let first = self.local.marked.get(name).copied().unwrap_or(now);
                 if now.saturating_sub(*at) < GRACE || now.saturating_sub(first) < GRACE { continue; }
                 b.delete(name)?;
+                if name.starts_with("movies/s/") { self.disk.remove(name); }
             }
             done.push(name.clone());
         }

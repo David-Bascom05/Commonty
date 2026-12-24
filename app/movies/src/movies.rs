@@ -681,14 +681,23 @@ impl MoviesExt for Device {
                 let found = local.as_ref().and_then(|f| commonty_movies_core::probe::probe(&container, f)).unwrap_or_default();
                 // its subtitles: sidecar files beside it, and a Matroska file's text tracks
                 let mut subtitles = sidecars(&path);
+                // text tracks the file holds that this cannot read, each said (the player's
+                // Subtitles menu shows them as unreadable, never leaves them out)
+                let mut unread: Vec<(String, String)> = Vec::new();
                 if matches!(container.as_str(), "mkv" | "webm") {
                     if let Some(f) = &local {
                         for t in commonty_movies_core::subtitles::mkv_text(f) {
-                            if !t.cues.is_empty() { subtitles.push((t.language, commonty_movies_core::subtitles::vtt(&t.cues))); }
+                            if let Some(why) = t.unread { unread.push((t.language, why)); }
+                            else if !t.cues.is_empty() { subtitles.push((t.language, commonty_movies_core::subtitles::vtt(&t.cues))); }
                         }
                     }
+                } else {
+                    // a kind of file whose text tracks are not read here (MP4's mov_text)
+                    for t in found.tracks.iter().filter(|t| t.kind == "text" && !commonty_movies_core::subtitles::is_image(&t.codec) && !t.codec.is_empty() && t.codec != "text") {
+                        unread.push((t.language.clone(), format!("{} subtitles in a .{container} file", t.codec)));
+                    }
                 }
-                let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms, subtitles };
+                let adding = Adding { name: file.clone(), size, parsed, kind, title: name.clone(), year, container, tracks: found.tracks, duration_ms: found.duration_ms, subtitles, unread };
                 let ms = adding.duration_ms;
                 m.add_file(b, &opener, adding, &title, now)?;
                 let wants_still = m.library().titles.get(&title).is_some_and(|t| t.still.is_none());
@@ -1066,6 +1075,8 @@ fn video_json(m: &Movies, v: &library::Video, now: i64) -> Value {
             w if w >= 3800 => Some("4K"), w if w >= 1900 => Some("1080p"), w if w >= 1260 => Some("720p"), w if w > 0 => Some("SD"), _ => None }),
         "mime": commonty_movies_core::probe::mime(&v.tracks, v.container == "webm"),
         "subs": v.subtitles.iter().map(|(lang, _)| lang).collect::<Vec<_>>(),
+        // text tracks in it this could not read: language and why
+        "unread": v.unread.iter().map(|(lang, why)| json!({ "lang": lang, "why": why })).collect::<Vec<_>>(),
         // picture subtitles inside the file, burned in by a converter
         "burn": v.tracks.iter().filter(|t| t.kind == "text").enumerate()
             .filter(|(_, t)| commonty_movies_core::subtitles::is_image(&t.codec)).map(|(i, t)| json!({ "n": i, "lang": t.language })).collect::<Vec<_>>() })
