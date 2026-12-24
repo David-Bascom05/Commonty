@@ -518,6 +518,10 @@ has the app open: each looks after it syncs, and the time of the last run is
 kept with the repository, so another device does not run it again. A time that
 came due while no device was looking is run once, late, however many were
 missed. A schedule seen for the first time starts from then.
+Two devices that look at the same moment name the run and its jobs the same
+(from the repository, the workflow file, the cron line, the minute it came due
+and a secret kept with the repository, so that nobody else can name it): the
+controller takes each job once, and the other device drops its run.
 
 Not yet: logs of a job, or one job's re-run alone, by these commands, and use without the app unlocked. Line
 conversations have no screen.

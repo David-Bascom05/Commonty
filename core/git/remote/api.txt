@@ -348,6 +348,7 @@ crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] 
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub name: Option<String>
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub needs: Vec<String>
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub oidc: bool
+crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub once: Option<String>
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub public: bool
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub pull: Option<u64>
 crate::dispatch: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobSpec :: pub queued: u64
@@ -386,6 +387,7 @@ crate::dispatch: pub struct Dispatch<'a> :: pub account_mode: SecretMode
 crate::dispatch: pub struct Dispatch<'a> :: pub actions: Option<&'a commonty_ci_workflow::actions::Lock>
 crate::dispatch: pub struct Dispatch<'a> :: pub allowance_left: bool
 crate::dispatch: pub struct Dispatch<'a> :: pub now: u64
+crate::dispatch: pub struct Dispatch<'a> :: pub once: Option<&'a str>
 crate::dispatch: pub struct Dispatch<'a> :: pub pull: Option<PullSource>
 crate::dispatch: pub struct Dispatch<'a> :: pub repo: &'a Repo
 crate::dispatch: pub struct Dispatch<'a> :: pub settings: &'a Settings
@@ -827,6 +829,7 @@ crate::runs: impl Runs :: pub fn at(app_dir: &Path) -> Runs
 crate::runs: impl Runs :: pub fn failing(&self, spec: &JobSpec, queue: &Queue, now: u64) -> Result<Moved, String>
 crate::runs: impl Runs :: pub fn forget(&self, repo: &str, commit: &str) -> Result<(), String>
 crate::runs: impl Runs :: pub fn keep_artifacts(&self, spec: &JobSpec, tar: &[u8]) -> Result<(), String>
+crate::runs: impl Runs :: pub fn leave(&self, spec: &JobSpec, queue: &Queue) -> Result<(), String>
 crate::runs: impl Runs :: pub fn live(&self, repo: &str) -> Vec<Live>
 crate::runs: impl Runs :: pub fn notices(&self) -> Vec<Notice>
 crate::runs: impl Runs :: pub fn prove(&self, spec: &JobSpec, names: BTreeSet<String>, queue: &Queue, now: u64) -> Result<Moved, String>
@@ -837,7 +840,7 @@ crate::runs: pub fn cards(dir: &std::path::Path, repo: &str) -> Vec<serde_json::
 crate::runs: pub fn report_of(artifacts: &[u8]) -> Report
 crate::runs: pub fn summary(log: &[u8], artifacts: &[u8]) -> Option<String>
 crate::runs: pub struct Runs
-crate::schedules: pub fn tick(c: &mut dyn Storage, local: &Local, name: &str, now: u64) -> Result<usize, String>
+crate::schedules: pub fn tick(c: &mut dyn Storage, local: &Local, repo_name: &str, now: u64) -> Result<usize, String>
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub branches: Vec<String>
 crate::secrets: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Named :: pub name: String

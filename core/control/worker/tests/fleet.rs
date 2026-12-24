@@ -603,6 +603,7 @@ fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
         delivery: obj(1),
         source: obj(2),
         sent: 0,
+        once: false,
     };
     let send = |e: &mut Engine, by: u8, n: &JobNotice| own(e, &signer, &key(by), "job-send", serde_json::to_string(n).unwrap(), &w);
     // the box shows its CI key for its owner
@@ -623,6 +624,18 @@ fn a_private_job_goes_from_the_owner_to_its_box_by_notices_only() {
     ask(&mut engine, &signer, &key(90), "job-report", serde_json::to_string(&report).unwrap(), None, &w.fleet).unwrap();
     let status: serde_json::Value = serde_json::from_str(&own(&mut engine, &signer, &key(60 + 90), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), &w).unwrap()).unwrap();
     assert_eq!(status["reports"][0]["state"], "candidate");
+    // a job every device names the same (a schedule's) is sent once: a
+    // second send of it is refused, to this box or another of the owner's
+    let once = JobNotice { once: true, ..notice(7, 90) };
+    send(&mut engine, 60 + 90, &once).unwrap();
+    let told = ask(&mut engine, &signer, &key(90), "job-take", "null".into(), None, &w.fleet).unwrap();
+    assert!(!told.contains("once"), "a box is told nothing of it: {told}");
+    for to in [90, 91] {
+        let again = JobNotice { once: true, ..notice(7, to) };
+        assert!(send(&mut engine, 60 + to, &again).unwrap_err().contains("job-taken"));
+    }
+    ask(&mut engine, &signer, &key(90), "job-report", serde_json::to_string(&JobReport { job: once.job.clone(), state: "failed".into(), outputs: vec![], at: 0, ran_seconds: None }).unwrap(), None, &w.fleet).unwrap();
+    assert!(send(&mut engine, 60 + 90, &once).unwrap_err().contains("job-taken"), "after it reported");
     assert_eq!(status["transport"], "{\"encryption_key\":\"k\"}");
     assert!(own(&mut engine, &signer, &key(60 + 91), "job-status", serde_json::to_string(&hexkey(90)).unwrap(), &w).is_err());
     // reported, it no longer waits
@@ -692,6 +705,7 @@ fn a_box_added_again_starts_with_an_empty_jobs_mailbox() {
         delivery: ObjectRef { oid: hex::encode([1u8; 32]), size: 1 },
         source: ObjectRef { oid: hex::encode([2u8; 32]), size: 1 },
         sent: 0,
+        once: false,
     };
     own(&mut engine, &signer, &key(60 + 95), "job-send", serde_json::to_string(&notice).unwrap(), &w).unwrap();
     // the box leaves and is added again (another ownership): nothing of the
@@ -744,7 +758,7 @@ fn an_owner_request_needs_a_current_device_of_the_owning_account() {
     let notice = commonty_control_worker::jobs::JobNotice {
         assignment: String::new(),
         job: hex::encode([5u8; 32]), box_key: hexkey(80), space: hex::encode([7u8; 32]),
-        delivery: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([1u8; 32]), size: 1 }, source: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([2u8; 32]), size: 1 }, sent: 0,
+        delivery: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([1u8; 32]), size: 1 }, source: commonty_control_worker::jobs::ObjectRef { oid: hex::encode([2u8; 32]), size: 1 }, sent: 0, once: false,
     };
     assert_eq!(code(own(&mut engine, &signer, &key(60 + 80), "job-send", serde_json::to_string(&notice).unwrap(), &w)), Some((403, "not-allowed".into())));
 }

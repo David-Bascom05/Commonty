@@ -16,6 +16,11 @@ fn random() -> Result<[u8; 32], String> {
     Ok(b)
 }
 
+/// A job id given (64 hex digits), for a job not to be named at random
+pub fn named(job: &str) -> Option<[u8; 32]> {
+    hex::decode(job).ok()?.try_into().ok()
+}
+
 /// What the device keeps of a public job from making it to reading its results
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,7 +38,11 @@ impl Made {
     /// `input` as the workflow says it; its job, source (the revision) and
     /// visibility are filled here
     pub fn new(mut input: Input, subject: &dyn Subject) -> Result<Made, String> {
-        let job = hex::encode(random()?);
+        // a job every device names the same keeps the name it came with
+        let job = match named(&input.job) {
+            Some(_) => input.job.clone(),
+            None => hex::encode(random()?),
+        };
         input.job = job.clone();
         input.source = format!("git:{}", input.revision);
         input.private = false;

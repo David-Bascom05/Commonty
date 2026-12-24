@@ -150,6 +150,7 @@ crate::public: impl Made :: pub fn input_digest(&self) -> Result<String, String>
 crate::public: impl Made :: pub fn kept(&self, assignment: &JobAssignment) -> Kept
 crate::public: impl Made :: pub fn manifest_digest(&self) -> String
 crate::public: impl Made :: pub fn new(mut input: Input, subject: &dyn Subject) -> Result<Made, String>
+crate::public: pub fn named(job: &str) -> Option<[u8; 32]>
 crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Evidence
 crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Evidence :: pub grant: Signed
 crate::start: #[derive(Clone, Debug, Serialize, Deserialize)] pub struct Evidence :: pub input: Signed

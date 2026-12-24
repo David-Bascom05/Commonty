@@ -105,6 +105,11 @@ impl Control {
     }
 }
 
+// the controller has this job from another device
+fn taken(e: &str) -> bool {
+    e.contains("job-taken")
+}
+
 /// The Worker's refusal, as words a person reads
 fn refusal(body: &str) -> String {
     let t = body.trim();
@@ -805,7 +810,7 @@ impl Device {
             resolved: None, cache: None,
         };
         let input = for_box(input, image, &job.runs_on, &offer, box_key)?;
-        let (kept, sent) = self.send_to_box(&control, &a, &offer, input, &bare, String::new(), &[])?;
+        let (kept, sent) = self.send_to_box(&control, &a, &offer, input, &bare, String::new(), &[], false)?;
         let job = kept.job.clone();
         self.remember(Pending {
             kept, repo: repo.into(), box_key: box_key.into(), revision,
@@ -843,6 +848,7 @@ impl Device {
         bare: &std::path::Path,
         assignment: String,
         secrets: &[(String, Zeroizing<String>, String)],
+        once: bool,
     ) -> Result<(commonty_ci_client::private::Kept, u64), String> {
         use commonty_ci_client::private;
         let box_key = a.box_key.as_str();
@@ -890,7 +896,7 @@ impl Device {
             ))
         })?;
         let notice = commonty_control_worker::jobs::JobNotice {
-            job: prepared.kept.job.clone(), box_key: box_key.into(), space, delivery, source, assignment, sent: 0,
+            job: prepared.kept.job.clone(), box_key: box_key.into(), space, delivery, source, assignment, sent: 0, once,
         };
         self.owner_call(control, a, "job-send", serde_json::to_string(&notice).map_err(|e| e.to_string())?)?;
         Ok((prepared.kept.clone(), at))
@@ -968,6 +974,9 @@ impl Device {
                     }
                 };
                 let mut input = public_input(&spec).ok_or("no runner image")?;
+                if spec.once.is_some() {
+                    input.job = spec.job.clone();
+                }
                 input.private = true;
                 input.cache = cache_of(&spec);
                 input.network = commonty_ci_client::Network::Outbound;
@@ -982,7 +991,7 @@ impl Device {
                 let check = commonty_git::dispatch::assignment(&spec, &local.username, &a.box_key, now()).sign_with(key.public(), &sign)?;
                 let stub = serde_json::json!({ "assignment": check, "event": spec.event }).to_string();
                 let secrets = self.secrets_of(local, &spec)?;
-                let (kept, sent) = self.send_to_box(control, a, offer, input, &bare, stub, &secrets)?;
+                let (kept, sent) = self.send_to_box(control, a, offer, input, &bare, stub, &secrets, spec.once.is_some())?;
                 self.remember(Pending {
                     kept, repo: spec.repo.clone(), box_key: a.box_key.clone(), revision: spec.commit.clone(),
                     workflow: spec.workflow.clone(), job_name: spec.job_name.clone(), sent, spec: Some(spec.clone()),
@@ -994,6 +1003,8 @@ impl Device {
                     loads.entry(a.box_key.clone()).or_default().add(size_on(image, &spec.runs_on, offer), image.box_licence);
                     queue.take(&spec.job)?;
                 }
+                // another device sent it: the run is that device's
+                Err(e) if spec.once.is_some() && taken(&e) => queue.runs().leave(&spec, &queue)?,
                 Err(e) => eprintln!("job {} of {}: not sent: {e}", spec.job_name, spec.repo),
             }
         }
@@ -1578,6 +1589,7 @@ impl Device {
                     self.save_public_pending(&list)?;
                     queue.take(&spec.job)?;
                 }
+                Err(e) if spec.once.is_some() && taken(&e) => queue.runs().leave(&spec, &queue)?,
                 Err(e) => eprintln!("public job {}: not submitted: {e}", spec.job_name),
             }
         }

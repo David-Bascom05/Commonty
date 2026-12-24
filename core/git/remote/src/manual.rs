@@ -79,7 +79,7 @@ pub fn start(c: &mut dyn Storage, local: &Local, repo: &str, workflow: &str, ask
     let event = Event::dispatch(&a.repo, &a.git_ref, &a.commit, &path, &inputs, &local.username);
     // a new failure of this commit is said again
     crate::dispatch::Queue::at(&local.dir).runs().forget(repo, &a.commit)?;
-    let jobs = crate::queue::raise_events(c, local, repo, &a.repo, &a.bare, vec![event], None)?;
+    let jobs = crate::queue::raise_events(c, local, repo, &a.repo, &a.bare, vec![event], None, None)?;
     if jobs == 0 {
         return Err("it started no job: see the workflow".into());
     }

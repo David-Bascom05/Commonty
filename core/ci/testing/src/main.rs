@@ -482,6 +482,7 @@ fn private_send(root: &Path, repo: &Path, image: &str) {
         delivery,
         source,
         sent: now,
+        once: false,
     };
     fs::write(root.join("notice.json"), serde_json::to_vec(&notice).unwrap()).unwrap();
     fs::write(root.join("kept.json"), serde_json::to_vec(&prepared.kept).unwrap()).unwrap();

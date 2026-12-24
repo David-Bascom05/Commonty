@@ -80,7 +80,11 @@ pub fn prepare(
     // what the job may read, sealed with the delivery to the owner's box
     secrets: &[(String, zeroize::Zeroizing<String>, String)],
 ) -> Result<Prepared, String> {
-    let job_bytes = random::<32>()?;
+    // a job every device names the same keeps the name it came with
+    let job_bytes = match crate::public::named(&input.job) {
+        Some(id) => zeroize::Zeroizing::new(id),
+        None => random::<32>()?,
+    };
     let job = hex::encode(*job_bytes);
     input.job = job.clone();
     input.secrets = secrets.iter().map(|s| s.2.clone()).collect();
