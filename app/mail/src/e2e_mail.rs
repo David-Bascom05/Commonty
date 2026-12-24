@@ -329,8 +329,14 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     assert_eq!(ann.test_box_fetch(ann_box), 0);
 
     // member mail: sealed on ann's device, end to end to bob
-    ann.mail(&Mail::Send { to: "bob@commonty.org".into(), subject: "lunch".into(), body: "thursday at noon?".into(), confirm: None, files: vec![], draft: None })
-        .unwrap();
+    // a sync under way holds up neither the message nor her copy of it
+    let lunch = Mail::Send { to: "bob@commonty.org".into(), subject: "lunch".into(), body: "thursday at noon?".into(), confirm: None, files: vec![], draft: None };
+    let (sent, ..) = commonty_app_device::testing::with_a_sync_out(ann, || {
+        let sent = ann.mail(&lunch).unwrap();
+        assert_eq!(list(ann, MailFilter { sent: true, ..MailFilter::default() })["entries"][0]["subject"], "lunch");
+        sent
+    });
+    assert_eq!(sent, json!({ "ok": true }), "her copy is kept");
     assert!(ann.mail(&Mail::Send { to: "nobody".into(), subject: "x".into(), body: "y".into(), confirm: None, files: vec![], draft: None }).is_err());
     assert_eq!(bob.test_box_fetch(bob_box), 1);
     let l = list(bob, MailFilter { members_only: true, ..MailFilter::default() });
@@ -798,6 +804,34 @@ fn a_draft_is_saved_while_locked_and_is_there_after_the_unlock() {
     assert_eq!(ann.mail(&Mail::DraftLastOpen).unwrap()["id"], id.as_str());
     let open = ann.mail(&Mail::DraftOpen { id: id.clone() }).unwrap();
     assert_eq!((open["body"].as_str(), open["others"].clone()), (Some("half a sentence"), json!([])));
+}
+
+// Every call of a draft while a sync has the client: none waits, none is refused
+#[test]
+fn a_draft_waits_for_no_sync() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = world(tmp.path());
+    let (ann, _) = &w.member("ann");
+    let text = |body: &str| DraftText { to: "bob".into(), body: body.into(), ..DraftText::default() };
+    let save = |id: &str, body: &str, on: &Value| ann.mail(&Mail::DraftSave { id: id.into(), text: text(body), on: serde_json::from_value(on.clone()).unwrap() }).unwrap()["stamp"].clone();
+    let body = |id: &str| ann.mail(&Mail::DraftOpen { id: id.into() }).unwrap()["body"].clone();
+    let ids = ["a", "b"].map(|c| c.repeat(32));
+    let old = save(&ids[0], "one", &Value::Null);
+    ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
+    commonty_app_device::testing::with_a_sync_out(ann, || {
+        // one storage has, one it has never heard of
+        save(&ids[0], "one, two", &old);
+        let new = save(&ids[1], "three", &Value::Null);
+        ann.mail(&Mail::DraftKeepOpen { open: Some(json!({ "id": ids[1], "field": "body", "at": 5 })) }).unwrap();
+        assert_eq!((body(&ids[0]), body(&ids[1])), (json!("one, two"), json!("three")));
+        assert_eq!(ann.mail(&Mail::DraftLastOpen).unwrap()["id"], ids[1].as_str());
+        assert_eq!(ann.mail(&Mail::Drafts).unwrap().as_array().unwrap().len(), 2);
+        let draft = DraftRef { id: ids[1].clone(), stamp: serde_json::from_value(new).unwrap() };
+        ann.mail(&Mail::DraftRemove { draft }).unwrap();
+        assert_eq!(ann.mail(&Mail::Drafts).unwrap().as_array().unwrap().len(), 1);
+    });
+    ann.with_client_mut(|c| Ok(commonty_app_device::saves::folder(&ann.storage_dir()).give(c, true))).unwrap();
+    assert_eq!((body(&ids[0]), body(&ids[1])), (json!("one, two"), Value::Null));
 }
 
 // What the person does to mail while a sync has the client, and mail that
