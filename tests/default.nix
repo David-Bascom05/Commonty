@@ -934,8 +934,22 @@ in
       ''
         cp ${../app/web/monty/model.js} model.js
         cp ${../app/web/monty/model.test.mjs} model.test.mjs
-        HOME=$TMPDIR node --test model.test.mjs
+        cp ${../app/web/monty/place.js} place.js
+        cp ${../app/web/monty/place.test.mjs} place.test.mjs
+        HOME=$TMPDIR node --test model.test.mjs place.test.mjs
         touch $out
+      '';
+  # his corner in a real Chromium: tucked, not one pixel of him, and brought
+  # back by mouse, keyboard and touch (tests/window/corner.mjs)
+  monty-corner =
+    pkgs.runCommand "monty-corner"
+      {
+        nativeBuildInputs = [ pkgs.nodejs ];
+      }
+      ''
+        HOME=$TMPDIR node ${./window/corner.mjs} ${../app/web} ${pkgs.chromium}/bin/chromium > log
+        cat log
+        mv log $out
       '';
   # what Settings, Devices and the other W9 apps publish to Monty
   monty-w9 = pkgs.callPackage ../core/monty/w9/package.nix { runTests = true; };
