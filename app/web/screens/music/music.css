@@ -46,7 +46,7 @@
 .mu-h1 { padding: 24px 28px 0; font-size: 28px; }
 .mu-homehead { position: relative; display: flex; align-items: center; gap: 12px; padding: 16px 20px 4px; }
 .mu-homehead .mu-chips { padding: 0; }
-.grow { flex: 1; }
+.mu-page .grow { flex: 1; }
 .mu-btn { height: 36px; padding: 0 16px; border: 1px solid var(--mu-line); border-radius: 18px; background: transparent; color: #fff; font: 600 14px var(--sans); cursor: pointer; }
 .mu-btn:hover { border-color: var(--mu-muted); }
 .mu-start { margin: 16px 28px; padding: 28px; border-radius: 10px; background: rgba(255, 255, 255, .05); display: grid; gap: 8px; justify-items: start; }
