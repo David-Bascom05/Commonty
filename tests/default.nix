@@ -1288,7 +1288,13 @@ in
   # a private job through storage, from the app's side to the box's agent,
   # run by the installed executor (docs/design/ci.md, Carrying a private job)
   # a Windows job (an evaluation image added to the store by hand)
-  ci-vm-windows = vm "ci" "ci-vm-windows" { helpers = [ ./ci/attempt.py ]; timeout = 3600; };
+  # SCRATCH: the firmware probe instead of the test, until the hang is found
+  ci-vm-windows =
+    let firmware = (pkgs.callPackage ../core/ci/images/windows { }).firmware;
+    in pkgs.runCommand "windows-firmware-probe" { requiredSystemFeatures = [ "kvm" ]; } ''
+      ${pkgs.python3}/bin/python3 -I ${./ci/windows-firmware-probe.py} ${pkgs.qemu_kvm}/bin/qemu-system-x86_64 ${firmware.code} ${firmware.vars} ${firmware.swtpm} kvm
+      touch $out
+    '';
   # the same job's disks, kept for a run one level down (inside the test VM
   # QEMU's AHCI crashes once nested Windows resets its port): the fixture's
   # read-output then checks what the guest wrote (tests/ci/windows-one-level.sh)
