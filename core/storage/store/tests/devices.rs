@@ -1582,19 +1582,33 @@ fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
 }
 
 // A box that keeps the device's folder as it is when the first piece of this
-// bundle goes. Of this one: a sync deletes pieces of its own that it only tried
-// the boxes with
-struct Stops(Arc<MemStore>, std::path::PathBuf, String);
+// bundle goes, or (`true`) when the first catalog comes, which it does not take.
+// Of this bundle: a sync deletes pieces of its own that it only tried the boxes with
+struct Stops(Arc<MemStore>, std::path::PathBuf, String, bool);
+
+impl Stops {
+    fn stop(&self) {
+        let stopped = self.1.join("stopped");
+        if !stopped.exists() {
+            copy_folder(&self.1.join("laptop"), &stopped);
+        }
+    }
+}
 
 impl PieceStore for Stops {
-    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> { self.0.put(n, b) }
+    fn put(&self, n: &str, b: &[u8]) -> std::io::Result<()> {
+        if self.3 && n.starts_with("index/") {
+            self.stop();
+            return Err(std::io::Error::other("gone"));
+        }
+        self.0.put(n, b)
+    }
     fn get(&self, n: &str) -> std::io::Result<Vec<u8>> { self.0.get(n) }
     fn get_range(&self, n: &str, o: u64, l: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
     fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
     fn delete(&self, n: &str) -> std::io::Result<()> {
-        let stopped = self.1.join("stopped");
-        if n.starts_with("pieces/") && n.contains(&self.2) && !stopped.exists() {
-            copy_folder(&self.1.join("laptop"), &stopped);
+        if !self.3 && n.starts_with("pieces/") && n.contains(&self.2) {
+            self.stop();
         }
         self.0.delete(n)
     }
@@ -1620,7 +1634,7 @@ fn a_cleanup_cut_short_leaves_nothing_to_count_on_what_it_deleted() {
     let bundle = commonty_storage::stripe::hex(a.cat.bundles.keys().next().unwrap());
     for (i, b) in bs.iter().enumerate() {
         let r = rec(i);
-        a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Stops(b.clone(), dir.path().into(), bundle.clone())));
+        a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Stops(b.clone(), dir.path().into(), bundle.clone(), false)));
     }
     a.purge("f", "f").unwrap();
     a.sync().unwrap();
@@ -1792,4 +1806,65 @@ fn a_ratio_no_box_was_told_of_leaves_the_file_readable() {
     assert_eq!(a.cat.bundles.values().filter_map(|b| b.stripe.as_ref()).map(|s| (s.k, s.m)).collect::<Vec<_>>(), [(4, 2)]);
     let r = reader(&dir, &root(&a), &bs, "new");
     assert_eq!(r.get("x/f").unwrap(), data(200_000, 1));
+}
+
+// The laptop opened again after a folder's ratio changed, with the boxes all
+// back: the next flush takes the old pieces away, and a new device reads the file
+fn old_pieces_go_after_a_restart(folder: &str, dir: &TempDir, bs: &[Arc<MemStore>]) {
+    let mut a = Client::open(&dir.path().join(folder)).unwrap();
+    attach(&mut a, bs);
+    let b = a.cat.bundles.values().next().unwrap();
+    assert!(b.old.is_some() && b.stripe.as_ref().is_some_and(|s| (s.k, s.m) == (4, 2)), "still on record");
+    a.flush().unwrap();
+    assert!(a.cat.bundles.values().all(|b| b.old.is_none()));
+    assert_eq!(pieces(bs), 6, "only the new ones are left");
+    let keys = root(&a);
+    drop(a);
+    assert_eq!(reader(dir, &keys, bs, "new").get("x/f").unwrap(), data(200_000, 1));
+}
+
+// A box away when the new pieces are told of, and the laptop closed: nothing
+// has gone yet, and the old pieces go once the box is back
+#[test]
+fn old_pieces_a_box_was_not_told_of_go_after_a_restart() {
+    for told in [0, 5] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(6);
+        let mut a = laptop(&dir, &bs);
+        a.put("x/f", &data(200_000, 1)).unwrap();
+        a.sync().unwrap();
+        let before = pieces(&bs);
+        let open = Arc::new(std::sync::atomic::AtomicUsize::new(told));
+        for (i, b) in bs.iter().enumerate() {
+            let r = rec(i);
+            a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(NoCatalogs(b.clone(), i, open.clone())));
+        }
+        a.set_ratio("x", 4, 2).unwrap();
+        a.flush().unwrap();
+        assert_eq!(pieces(&bs), before + 6, "{told} told: the old ones stay");
+        drop(a);
+        old_pieces_go_after_a_restart("laptop", &dir, &bs);
+    }
+}
+
+// The laptop stops between the save and the first box told (`true`), or
+// between the boxes told and the first old piece gone
+#[test]
+fn old_pieces_go_after_a_stop_on_either_side_of_the_telling() {
+    for untold in [true, false] {
+        let dir = TempDir::new().unwrap();
+        let bs = boxes(6);
+        let mut a = laptop(&dir, &bs);
+        a.put("x/f", &data(200_000, 1)).unwrap();
+        a.sync().unwrap();
+        let bundle = commonty_storage::stripe::hex(a.cat.bundles.keys().next().unwrap());
+        for (i, b) in bs.iter().enumerate() {
+            let r = rec(i);
+            a.attach(r.place, &r.region, &r.home, &r.name, Arc::new(Stops(b.clone(), dir.path().into(), bundle.clone(), untold)));
+        }
+        a.set_ratio("x", 4, 2).unwrap();
+        a.flush().unwrap();
+        drop(a);
+        old_pieces_go_after_a_restart("stopped", &dir, &bs);
+    }
 }
