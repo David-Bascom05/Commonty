@@ -265,6 +265,10 @@ pub struct Faults {
     armed: AtomicBool,
     crashed: AtomicBool,
     pub steps: AtomicU64,
+    /// the file system gives a file no second name (Android)
+    pub no_links: AtomicBool,
+    /// no room for a bundle's copy under another name
+    pub no_room: AtomicBool,
 }
 
 impl Faults {

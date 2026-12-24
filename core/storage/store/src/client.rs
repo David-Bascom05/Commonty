@@ -345,6 +345,12 @@ pub struct Client {
     // writes pieces of them yet (clean_strays). Not kept on the disk: one
     // from an earlier start may have been told of since
     untold: Mutex<HashSet<Hash>>,
+    // bundles that have the name they go to the boxes under (`name_to_send`)
+    own_name: HashSet<Hash>,
+    // the names waiting bundles get when it is their turn, by the ones they have
+    next_name: HashMap<Hash, Hash>,
+    // files of names given up, to go once the catalog on the disk has the new
+    old_files: Vec<Hash>,
     // what the boxes listed when old pieces last had to wait (drop_migrated)
     looked: BTreeSet<String>,
     reached: Vec<u64>,
@@ -945,6 +951,9 @@ impl Client {
             writes: Default::default(),
             in_vain: Default::default(),
             untold: Default::default(),
+            own_name: Default::default(),
+            next_name: Default::default(),
+            old_files: Vec::new(),
             looked: Default::default(),
             reached: Vec::new(),
             coming: Default::default(),
@@ -1326,6 +1335,9 @@ impl Client {
             c.saved = Some(quiet_hash(&c.cat));
         }
         c.attach_known_boxes();
+        if !read.damaged {
+            c.drop_second_files();
+        }
         // a bundle whose file is longer than its record is closed at the
         // length on record, and the file left as it is
         for b in c.cat.bundles.values_mut().filter(|b| b.state == BundleState::Open) {
@@ -2556,6 +2568,9 @@ impl Client {
             writes: self.writes.clone(),
             in_vain: self.in_vain.clone(),
             untold: Default::default(),
+            own_name: Default::default(),
+            next_name: Default::default(),
+            old_files: Vec::new(),
             looked: Default::default(),
             reached: self.reached.clone(),
             coming: self.coming.clone(),
@@ -2800,6 +2815,46 @@ impl Client {
         Ok(())
     }
 
+    // A closed bundle gets the name it goes to the boxes under, another than
+    // it was filled under, on the disk before anything of it is sent. A folder
+    // put back from an older copy, or a copy of it used elsewhere, has the
+    // bundle still open and closes it with other content: that goes under a
+    // name of its own. A bundle with notes of an attempt at it keeps its name:
+    // pieces may be on the boxes under it, and its content is settled. One
+    // bundle at a time, when it is its turn: where a second name is a copy, a
+    // small disk has room for one. With no room for that either it goes under
+    // the name it has
+    pub(crate) fn name_to_send(&mut self, id: &Hash) -> Result<Hash, Error> {
+        if self.has_its_name(id) {
+            return Ok(*id);
+        }
+        use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+        match self.move_bundle(id) {
+            Err(Error::Io(e)) if matches!(e.kind(), StorageFull | QuotaExceeded) && self.cat.bundles.contains_key(id) => {
+                self.own_name.insert(*id);
+                Ok(*id)
+            }
+            done => done,
+        }
+    }
+
+    // the name `id` goes to the boxes under, now or once it is its turn
+    pub(crate) fn name_ahead(&mut self, id: &Hash) -> Result<Hash, Error> {
+        if self.has_its_name(id) {
+            return Ok(*id);
+        }
+        if let Some(new) = self.next_name.get(id) {
+            return Ok(*new);
+        }
+        let new: Hash = random_bytes()?;
+        self.next_name.insert(*id, new);
+        Ok(new)
+    }
+
+    fn has_its_name(&self, id: &Hash) -> bool {
+        self.own_name.contains(id) || self.cat.strays.iter().any(|x| x.bundle == *id)
+    }
+
     /// The step of a send that tells: this device's catalog to every place,
     /// which signals the other devices (during a long upload too: what is not
     /// up yet reads as on its way there, arrival.rs). `count`:
@@ -2870,31 +2925,97 @@ impl Client {
         Ok(())
     }
 
-    // The bundle `id` holds here, under a new name, waiting to be sent. The new
-    // name's copy is on the disk and in the catalog before the old one goes.
-    // Nothing on a box is deleted: the pieces under the old name stay, and the
-    // notes of an attempt at it are dropped so clean_strays leaves them
-    fn move_bundle(&mut self, id: &Hash) -> Result<(), Error> {
-        let Some(mut rec) = self.cat.bundles.get(id).filter(|b| b.state != BundleState::Stored && b.len > 0).cloned() else {
-            return Ok(());
+    // What bundle `id` holds here under a new name, waiting to be sent; the
+    // name it has then. The new name's file is on the disk and in the catalog
+    // before the old one goes. Nothing on a box is deleted: the pieces under
+    // the old name stay, and the notes of an attempt at it are dropped so
+    // clean_strays leaves them
+    fn move_bundle(&mut self, id: &Hash) -> Result<Hash, Error> {
+        let Some(len) = self.cat.bundles.get(id).filter(|b| b.state != BundleState::Stored && b.len > 0).map(|b| b.len) else {
+            return Ok(*id);
         };
-        let old = self.cache_path(id);
-        let bytes = fs::read(&old)?;
-        let bytes = bytes.get(..rec.len as usize).ok_or(Error::Corrupt("bundle missing from the cache"))?;
-        rec.id = random_bytes()?;
-        atomic_write(&self.dir, &format!("cache/{}", hex(&rec.id)), bytes, self.faults.as_deref())?;
-        rec.state = BundleState::Sealed;
-        rec.stripe = None;
-        rec.old = None;
-        for loc in self.cat.chunks.values_mut().filter(|l| l.bundle == *id) {
-            loc.bundle = rec.id;
+        if !fs::metadata(self.cache_path(id)).is_ok_and(|m| m.len() >= len) {
+            // not whole here: the upload finds that, and `set_apart` keeps
+            // what there is
+            self.own_name.insert(*id);
+            return Ok(*id);
         }
-        self.cat.bundles.remove(id);
-        self.made(rec.id);
-        self.cat.bundles.insert(rec.id, rec);
+        let new = match self.next_name.get(id) {
+            Some(new) => *new,
+            None => random_bytes()?,
+        };
+        if let Err(e) = self.also_as(id, &new, len) {
+            if !self.faults.as_ref().is_some_and(|f| f.crashed()) {
+                let _ = self.dir.remove(self.cache_path(&new));
+            }
+            return Err(e);
+        }
+        for loc in self.cat.chunks.values_mut().filter(|l| l.bundle == *id) {
+            loc.bundle = new;
+        }
+        if let Some(rec) = self.cat.bundles.remove(id) {
+            self.cat.bundles.insert(new, BundleRec { id: new, state: BundleState::Sealed, stripe: None, old: None, ..rec });
+        }
+        self.made(new);
+        self.next_name.remove(id);
+        self.own_name.insert(new);
         self.cat.strays.retain(|x| x.bundle != *id);
+        self.old_files.push(*id);
+        self.unsaved = true;
         self.save()?;
-        let _ = self.dir.remove(old);
+        for old in std::mem::take(&mut self.old_files) {
+            let _ = self.dir.remove(self.cache_path(&old));
+        }
+        Ok(new)
+    }
+
+    // The file of a bundle the catalog does not know goes when a bundle it
+    // knows has the same bytes: a stop while a bundle got its name leaves two.
+    // Any other file stays
+    fn drop_second_files(&self) {
+        let Ok(dir) = fs::read_dir(self.dir.join("cache")) else { return };
+        let known: HashSet<String> = self.cat.bundles.keys().map(|b| hex(b)).collect();
+        for e in dir.flatten() {
+            let Ok(name) = e.file_name().into_string() else { continue };
+            if name.len() != 64 || known.contains(&name) {
+                continue;
+            }
+            let Ok(len) = e.metadata().map(|m| m.len()) else { continue };
+            let same = self.cat.bundles.keys().map(|b| self.cache_path(b))
+                .filter(|p| len > 0 && fs::metadata(p).is_ok_and(|m| m.len() == len))
+                .any(|p| matches!((fs::read(p), fs::read(e.path())), (Ok(a), Ok(b)) if a == b));
+            if same && !self.cat.chunks.values().any(|l| hex(&l.bundle) == name) {
+                let _ = self.dir.remove(e.path());
+            }
+        }
+    }
+
+    // A bundle's file under a second name too: the same file where the file
+    // system can do that, else a copy
+    fn also_as(&self, id: &Hash, new: &Hash, len: u64) -> Result<(), Error> {
+        let old = self.cache_path(id);
+        let linked = {
+            let _turn = self.dir.writing()?;
+            if let Some(f) = &self.faults {
+                f.step()?;
+            }
+            if self.faults.as_ref().is_some_and(|f| f.no_links.load(std::sync::atomic::Ordering::SeqCst)) {
+                Err(std::io::ErrorKind::PermissionDenied.into())
+            } else {
+                fs::hard_link(&old, self.cache_path(new)).and_then(|()| crate::boxes::sync_dir(&self.dir.join("cache")))
+            }
+        };
+        if linked.is_err() {
+            let bytes = fs::read(&old)?;
+            let bytes = bytes.get(..len as usize).ok_or(Error::Corrupt("bundle missing from the cache"))?;
+            // the catalog is written whole right after it, beside the one there
+            let catalog = fs::metadata(self.dir.join("catalog")).map_or(0, |m| m.len());
+            let tight = crate::boxes::disk_space(&self.dir).is_ok_and(|(free, _)| free < len + 2 * catalog + (1 << 20));
+            if tight || self.faults.as_ref().is_some_and(|f| f.no_room.load(std::sync::atomic::Ordering::SeqCst)) {
+                return Err(Error::Io(std::io::ErrorKind::StorageFull.into()));
+            }
+            atomic_write(&self.dir, &format!("cache/{}", hex(new)), bytes, self.faults.as_deref())?;
+        }
         Ok(())
     }
 
@@ -5041,6 +5162,7 @@ impl Client {
             if eff != target {
                 report.warnings.push(shortfall(eff, target));
             }
+            let id = self.name_to_send(&id)?;
             let warning = match self.upload(&id, eff) {
                 // the next flush sends it, under its new name
                 Err(e) if name_taken(&e) => {
@@ -5946,8 +6068,8 @@ impl Client {
             })
             .map(|b| b.id)
             .collect();
-        for id in taken_names {
-            self.move_bundle(&id)?;
+        for id in &taken_names {
+            self.move_bundle(id)?;
         }
         // the catalog of a device retired by hand is not taken in any more
         for c in theirs.values() {

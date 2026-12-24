@@ -196,6 +196,8 @@ crate::boxes: #[cfg(windows)] pub fn disk_space(dir: &Path) -> io::Result<(u64, 
 crate::boxes: #[derive(Debug)] pub struct Absent(pub String)
 crate::boxes: #[derive(Debug)] pub struct NotAsked(pub String)
 crate::boxes: #[derive(Default)] pub struct Faults
+crate::boxes: #[derive(Default)] pub struct Faults :: pub no_links: AtomicBool
+crate::boxes: #[derive(Default)] pub struct Faults :: pub no_room: AtomicBool
 crate::boxes: #[derive(Default)] pub struct Faults :: pub steps: AtomicU64
 crate::boxes: #[derive(Default)] pub struct MemStore
 crate::boxes: #[derive(Default)] pub struct MemStore :: pub capacity: AtomicU64
@@ -830,8 +832,8 @@ crate::client::recovery_client: impl Record
 crate::client::upload: impl Client
 crate::client::upload: impl Client :: pub fn finish_upload(&mut self, mut p: Prepared) -> Result<Vec<String>, Error>
 crate::client::upload: impl Client :: pub fn start_upload(&mut self, p: &Prepared) -> Result<bool, Error>
-crate::client::upload: impl Client :: pub fn take_upload(&self) -> Option<Upload>
-crate::client::upload: impl Client :: pub fn take_upload_after(&self, after: Option<&Hash>) -> Option<Upload>
+crate::client::upload: impl Client :: pub fn take_upload(&mut self) -> Option<Upload>
+crate::client::upload: impl Client :: pub fn take_upload_after(&mut self, after: Option<&Hash>) -> Option<Upload>
 crate::client::upload: impl Client :: pub fn waiting_uploads(&self) -> usize
 crate::client::upload: impl Drop for Kept
 crate::client::upload: impl Drop for Sending
