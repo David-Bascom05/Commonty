@@ -9,7 +9,10 @@ use crate::{
 use bytes::Bytes;
 use futures_util::future::BoxFuture;
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex};
+use std::task::{Context, Poll};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{mpsc, watch, Mutex};
 
 const PIPE: usize = 256 << 10;
@@ -158,6 +161,59 @@ fn pair(a: NodeKey, a_sees: Peer, b: NodeKey, b_sees: Peer, alpn: &[u8]) -> (Con
     (Arc::new(ours), Arc::new(theirs))
 }
 
+// One half of a stream: it ends with its connection, as a QUIC stream does
+struct Tied<T> {
+    half: T,
+    // resolves when either side closes; None once it has
+    closing: Option<BoxFuture<'static, ()>>,
+}
+
+impl<T> Tied<T> {
+    fn new(half: T, closed: &watch::Sender<bool>) -> Tied<T> {
+        let mut closed = closed.subscribe();
+        let closing = Box::pin(async move {
+            // both sides let go without closing: the stream goes on
+            if closed.wait_for(|c| *c).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        });
+        Tied { half, closing: Some(closing) }
+    }
+
+    // wakes the caller when the connection closes
+    fn check(&mut self, cx: &mut Context<'_>) -> std::io::Result<()> {
+        if self.closing.as_mut().is_some_and(|c| c.as_mut().poll(cx).is_pending()) {
+            return Ok(());
+        }
+        self.closing = None;
+        Err(std::io::ErrorKind::ConnectionReset.into())
+    }
+}
+
+impl<T: AsyncRead + Unpin> AsyncRead for Tied<T> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        self.check(cx)?;
+        Pin::new(&mut self.half).poll_read(cx, buf)
+    }
+}
+
+impl<T: AsyncWrite + Unpin> AsyncWrite for Tied<T> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, data: &[u8]) -> Poll<std::io::Result<usize>> {
+        self.check(cx)?;
+        Pin::new(&mut self.half).poll_write(cx, data)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.check(cx)?;
+        Pin::new(&mut self.half).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        self.check(cx)?;
+        Pin::new(&mut self.half).poll_shutdown(cx)
+    }
+}
+
 fn ended() -> Error {
     Error::Closed("connection closed".into())
 }
@@ -183,6 +239,8 @@ impl Connection for Side {
             let (a, b) = tokio::io::duplex(PIPE);
             let (ar, aw) = tokio::io::split(a);
             let (br, bw) = tokio::io::split(b);
+            let (ar, br) = (Tied::new(ar, &self.closed), Tied::new(br, &self.closed));
+            let (aw, bw) = (Tied::new(aw, &self.closed), Tied::new(bw, &self.closed));
             self.streams_out
                 .send(Stream {
                     send: Box::new(bw) as SendHalf,

@@ -123,6 +123,9 @@ crate::mem: impl Hub
 crate::mem: impl Hub :: pub fn new() -> Arc<Hub>
 crate::mem: impl Hub :: pub fn node(self: &Arc<Hub>, key: NodeKey, trust: Arc<dyn Trust>, alpns: Vec<Vec<u8>>) -> Arc<MemTransport>
 crate::mem: impl Transport for MemTransport
+crate::mem: impl<T: AsyncRead + Unpin> AsyncRead for Tied<T>
+crate::mem: impl<T: AsyncWrite + Unpin> AsyncWrite for Tied<T>
+crate::mem: impl<T> Tied<T>
 crate::mem: pub struct MemTransport
 crate::relay: #[derive(Clone)] pub struct RelayCert
 crate::relay: #[derive(Clone)] pub struct RelayCert :: pub cert: Vec<u8>

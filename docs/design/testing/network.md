@@ -36,13 +36,13 @@ Not promised anywhere, and each should be. These are proposals for David:
 | 1 | `transport.rs` (stranger, dropped key, foreign relay), `preaccept_memory.rs`, `Transport/Trust.lean` | |
 | 2 | `kept.rs` forged, stale and weak-key tests; `network-vm` | junk at the decoders, except by hand-picked cases |
 | 3 | `feed.rs` revoke tests, `router.rs`, `network-vm` | a revoke that crosses a partition |
-| 4 | `kept.rs` early-record tests (#454); `converge.rs` (new) | |
+| 4 | `kept.rs` early-record tests (#454); `converge.rs`, cuts and restarts included | more than two boxes |
 | 5 | `feed.rs` flood test, `hub.rs` hold and ask-again tests | |
 | 6 | `feed.rs` (in memory, 200 ms), `transport-nat` (2 s, through a relay) | loss, delay, a slow box |
 | 7 | `transport-nat` (frames counted), `workers/budget` | one house |
 | 8 | `relay_budget.rs`, `worker.test.mjs`, `budget.test.mjs` | |
-| 9 | `feed.rs` moves to the next box | the backoff; a half-dead connection; what was missed after a cut |
-| 10 | `a_read_does_not_wait_for_a_box_that_vanished` (real transport) | the plain network route; a sync or upload beside the box |
+| 9 | `feed.rs` moves to the next box; `a_worker_that_keeps_refusing_is_asked_less_and_less` | the box backoff; a half-dead connection; what a follower missed after a cut |
+| 10 | `a_read_does_not_wait_for_a_box_that_vanished`, `a_sync_and_an_upload_do_not_wait_long_for_a_box_that_vanished`, `a_silent_box_is_reached_through_the_relay_without_waiting_again` (real transport) | the plain network route |
 | 11 | `an_hour_with_a_box_off` (on demand, 1 h): app 7, two boxes 12 | the change feed, the book asks, `/storage/where` |
 
 Until `paths.rs`, nothing checked **which path** two nodes on one network
@@ -120,11 +120,15 @@ queue; the whole network must stay under two minutes there.
    say their house address or none; the open fault is above it, or in a
    network these cases do not have. Still to add: a VPN as the default route,
    two interfaces, a relay that goes away.
-3. **Cuts and restarts in (1)**: links drop and heal, a box restarts from its
-   file, followers reconnect. Promise: every follower has each change or a
-   `gap`, and boxes hold the same records. Would catch echo storms and missed
-   signals. Half a day; seconds. It should use `core/sim` for randomness and
-   scripts once that is on main.
+3. **Cuts and restarts in (1)** (built: `converge.rs`). The one link between
+   two boxes drops and heals, and a box restarts from its file, anywhere in
+   any order of records. Promise: both boxes end with the same records, and a
+   restart loses nothing it had kept that still stands. What a box held early
+   is in memory, so sources say it again after a restart, as devices do when
+   they reconnect. The in-process transport now ends a connection's streams
+   when it closes, as QUIC does (`transport/tests/contract.rs`). About 8 s
+   every run. Still to add: followers reconnecting, each with every change or
+   a `gap`.
 4. **Old beside new, in bytes**: frames and records as each release wrote
    them, kept as files and decoded by this tree, and ours by the released
    decoder. `network-mixed-feed` does one pair in VMs; this is every message

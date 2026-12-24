@@ -8,6 +8,11 @@
 //
 // The cases are the same on every machine and every run. More of them:
 // NETSIM_CASES=100000 cargo test -p commonty-network --test converge
+//
+// The same holds when the link between the boxes drops and heals and a box
+// restarts from its file on the way. What a box held early is in memory only,
+// so after a restart the sources that told it say it again, as they do when
+// they connect again.
 
 use commonty_accounts::transport::Local;
 use commonty_accounts::Users;
@@ -22,13 +27,16 @@ use commonty_network::kept::{self, Keeper, Ledger, Rec, Signers};
 use commonty_storage::account::{Account, Member};
 use commonty_storage::keys::{GenKeys, Keys};
 use commonty_transport::mem::Hub as Switch;
-use commonty_transport::{Kind, NodeAddr, NodeKey, Peer, Roster, Transport};
+use commonty_transport::{Conn, Error, Kind, NodeAddr, NodeKey, Peer, Roster, Transport};
 use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRng, TestRunner};
 use serde_json::json;
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type Key = [u8; 32];
@@ -191,43 +199,144 @@ async fn settle() {
     tokio::time::sleep(Duration::from_secs(5)).await;
 }
 
+type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+// One box's end of the link between them: nothing connects while it is cut,
+// and every connection it made or took can be closed
+struct End {
+    inner: Arc<dyn Transport>,
+    cut: Arc<AtomicBool>,
+    conns: Mutex<Vec<Conn>>,
+}
+
+impl End {
+    fn drop_all(&self) {
+        for c in self.conns.lock().unwrap().drain(..) {
+            c.close("the link dropped");
+        }
+    }
+}
+
+impl Transport for End {
+    fn key(&self) -> NodeKey {
+        self.inner.key()
+    }
+    fn addr(&self) -> NodeAddr {
+        self.inner.addr()
+    }
+    fn dial<'a>(&'a self, to: &'a NodeAddr, alpn: &'a [u8]) -> Boxed<'a, Result<Conn, Error>> {
+        Box::pin(async move {
+            if self.cut.load(Ordering::SeqCst) {
+                return Err(Error::Unreachable("cut".into()));
+            }
+            let c = self.inner.dial(to, alpn).await?;
+            self.conns.lock().unwrap().push(c.clone());
+            Ok(c)
+        })
+    }
+    fn accept(&self) -> Boxed<'_, Option<Conn>> {
+        Box::pin(async move {
+            let c = self.inner.accept().await?;
+            self.conns.lock().unwrap().push(c.clone());
+            Some(c)
+        })
+    }
+    fn close(&self) -> Boxed<'_, ()> {
+        self.inner.close()
+    }
+}
+
+struct Running {
+    hub: Arc<Hub>,
+    keeper: Arc<Keeper>,
+    end: Arc<End>,
+    tasks: [tokio::task::JoinHandle<()>; 2],
+}
+
+impl Running {
+    fn stop(&self) {
+        self.tasks.iter().for_each(|t| t.abort());
+        self.hub.close_all();
+        self.end.drop_all();
+    }
+}
+
+// What happens to the fleet before a turn
+#[derive(Clone, Copy, Debug)]
+enum Fault {
+    None,
+    Cut,
+    Heal,
+    Restart(bool),
+}
+
 // what each of the two boxes holds after the telling
-async fn told(h: &History, order: &[(&'static str, &Step, bool, bool)]) -> Vec<BTreeSet<Vec<u8>>> {
+async fn told(h: &History, order: &[(&'static str, &Step, bool, bool)], faults: &[Fault]) -> Vec<BTreeSet<Vec<u8>>> {
     let (switch, roster) = (Switch::new(), Roster::new());
     let ids = [NodeKey(public(&key(50))), NodeKey(public(&key(51)))];
     for id in ids {
         roster.set(id, Peer { kind: Kind::Box, name: "box".into(), owner: String::new() });
     }
-    let mut boxes = vec![];
-    for id in ids {
-        let t: Arc<dyn Transport> = switch.node(id, roster.clone(), vec![ALPN.to_vec()]);
+    let dir = tempfile::tempdir().unwrap();
+    let cut = Arc::new(AtomicBool::new(false));
+    let start = |n: usize| {
+        let id = ids[n];
+        let inner: Arc<dyn Transport> = switch.node(id, roster.clone(), vec![ALPN.to_vec()]);
+        let end = Arc::new(End { inner, cut: cut.clone(), conns: Mutex::default() });
         let hub = Hub::new(id, Arc::new(NoReads), None, None);
-        let keeper = Arc::new(Keeper::new(h.signers.clone(), None));
+        let keeper = Arc::new(Keeper::open(h.signers.clone(), Some(dir.path().join(format!("box{n}"))), now()));
         hub.set_carry(keeper.clone());
-        let (h2, t2) = (hub.clone(), t.clone());
+        let (h2, t2) = (hub.clone(), end.clone());
         let accept = tokio::spawn(async move {
             while let Some(c) = t2.accept().await {
                 tokio::spawn(h2.clone().handle(c));
             }
         });
         let all: Vec<NodeAddr> = ids.iter().map(|k| NodeAddr::new(*k)).collect();
-        let links = tokio::spawn(hub.clone().keep_links(t, Arc::new(move || all.clone())));
-        boxes.push((hub, keeper, [accept, links]));
-    }
+        let links = tokio::spawn(hub.clone().keep_links(end.clone(), Arc::new(move || all.clone())));
+        Running { hub, keeper, end, tasks: [accept, links] }
+    };
+    let mut boxes = [start(0), start(1)];
     settle().await;
-    for (_, step, second_box, wait) in order {
-        let (hub, step) = (boxes[usize::from(*second_box)].0.clone(), (*step).clone());
+    for (i, (_, step, second_box, wait)) in order.iter().enumerate() {
+        match faults.get(i).copied().unwrap_or(Fault::None) {
+            Fault::None => {}
+            Fault::Cut => {
+                cut.store(true, Ordering::SeqCst);
+                boxes.iter().for_each(|b| b.end.drop_all());
+                settle().await;
+            }
+            Fault::Heal => cut.store(false, Ordering::SeqCst),
+            Fault::Restart(second) => {
+                let n = usize::from(second);
+                settle().await;
+                boxes[n].stop();
+                let kept: BTreeSet<Vec<u8>> = boxes[n].keeper.all().into_iter().collect();
+                boxes[n] = start(n);
+                let read: BTreeSet<Vec<u8>> = boxes[n].keeper.all().into_iter().collect();
+                // all but what has been outdated since, as a chain under a
+                // recovery key the log says was replaced
+                let lost: Vec<String> = kept.difference(&read).filter(|r| h.truth().contains(*r)).map(|r| name(r)).collect();
+                assert!(lost.is_empty(), "a restart lost {lost:?}");
+                settle().await;
+                for (_, step, _, _) in order[..i].iter().filter(|t| usize::from(t.2) == n) {
+                    let (hub, step) = (boxes[n].hub.clone(), (*step).clone());
+                    tokio::task::spawn_blocking(move || hub.offer(step)).await.unwrap();
+                }
+                settle().await;
+            }
+        }
+        let (hub, step) = (boxes[usize::from(*second_box)].hub.clone(), (*step).clone());
         tokio::task::spawn_blocking(move || hub.offer(step)).await.unwrap();
         if *wait {
             settle().await;
         }
     }
-    settle().await;
-    let held = boxes.iter().map(|(_, k, _)| k.all().into_iter().collect()).collect();
-    for (hub, _, tasks) in &boxes {
-        hub.close_all();
-        tasks.iter().for_each(|t| t.abort());
-    }
+    cut.store(false, Ordering::SeqCst);
+    // long enough for a link to be made again
+    tokio::time::sleep(Duration::from_secs(300)).await;
+    let held = boxes.iter().map(|b| b.keeper.all().into_iter().collect()).collect();
+    boxes.iter().for_each(Running::stop);
     held
 }
 
@@ -250,9 +359,17 @@ fn name(r: &[u8]) -> String {
 }
 
 fn check(h: &History, truth: &BTreeSet<Vec<u8>>, order: &[(&'static str, &Step, bool, bool)]) -> Result<(), String> {
-    for (n, held) in run(told(h, order)).iter().enumerate() {
+    check_with(h, truth, order, &[])
+}
+
+fn check_with(h: &History, truth: &BTreeSet<Vec<u8>>, order: &[(&'static str, &Step, bool, bool)], faults: &[Fault]) -> Result<(), String> {
+    for (n, held) in run(told(h, order, faults)).iter().enumerate() {
         if held != truth {
-            let story: Vec<String> = order.iter().map(|(s, _, b, w)| format!("  {s} tells box {}{}", usize::from(*b) + 1, if *w { ", done" } else { "" })).collect();
+            let story: Vec<String> = order
+                .iter()
+                .enumerate()
+                .map(|(i, (s, _, b, w))| format!("  {:?}: {s} tells box {}{}", faults.get(i).copied().unwrap_or(Fault::None), usize::from(*b) + 1, if *w { ", done" } else { "" }))
+                .collect();
             let missing: Vec<String> = truth.difference(held).map(|r| name(r)).collect();
             let extra: Vec<String> = held.difference(truth).map(|r| name(r)).collect();
             return Err(format!("box {} lacks {missing:?}, has besides {extra:?} after:\n{}", n + 1, story.join("\n")));
@@ -279,6 +396,25 @@ fn boxes_end_up_with_every_record_whatever_order_it_comes_in() {
     let steps = h.sources.iter().map(|s| s.1.len()).sum();
     let result = runner(cases(200)).run(&telling(steps), |t| {
         check(&h, &truth, &interleave(&h, &t)).map_err(TestCaseError::fail)
+    });
+    if let Err(e) = result {
+        panic!("{e}");
+    }
+}
+
+#[test]
+fn boxes_end_up_with_every_record_across_cuts_and_restarts() {
+    let h = History::new();
+    let truth = h.truth();
+    let steps = h.sources.iter().map(|s| s.1.len()).sum();
+    let fault = prop_oneof![
+        6 => Just(Fault::None),
+        1 => Just(Fault::Cut),
+        1 => Just(Fault::Heal),
+        1 => any::<bool>().prop_map(Fault::Restart),
+    ];
+    let result = runner(cases(100)).run(&(telling(steps), prop::collection::vec(fault, steps)), |(t, faults)| {
+        check_with(&h, &truth, &interleave(&h, &t), &faults).map_err(TestCaseError::fail)
     });
     if let Err(e) = result {
         panic!("{e}");
@@ -359,4 +495,19 @@ fn a_changed_access_page_is_never_held() {
     assert_eq!((refused, k.early_held()), (vec![kept::Refused::Forged], 0));
     let (_, refused) = k.take(std::slice::from_ref(page), now());
     assert_eq!((refused, k.early_held()), (vec![kept::Refused::Early], 1));
+}
+
+// A box told a record before what it needs, which then comes from the other
+// box over their one link: the record goes to that box too, though the batch
+// that let it in came from there
+#[test]
+fn a_record_let_in_by_the_other_box_goes_to_it() {
+    let h = History::new();
+    let order = told_as(
+        &h,
+        &[("users log", false, true), ("users log", false, true), ("alice's chain", false, true), ("alice's invite list", true, true), ("controller", false, true), ("controller", false, true), ("bob's chain", false, true), ("bob's chain", false, true), ("acme's access record", false, true), ("guests ledger", false, true)],
+    );
+    let mut faults = vec![Fault::None; order.len()];
+    faults[0] = Fault::Cut;
+    check_with(&h, &h.truth(), &order, &faults).unwrap();
 }
