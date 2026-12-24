@@ -190,9 +190,10 @@ export const photoEdit = {
     }
 
     // where the person is in what they did
-    const to = (way) => { stepped(); const r = history[way](); if (!r) return; recipe = r; marks.let(); paint(); controls(); buttons(); };
+    // (what is in hand is put down first: words being typed are a step too)
+    const to = (way) => { stepped(); marks.let(); const r = history[way](); if (!r) return; recipe = r; paint(); controls(); buttons(); };
     const undo = act("Undo", "undo", () => to("undo"), "Ctrl+Z"), redo = act("Redo", "redo", () => to("redo"), "Ctrl+Shift+Z");
-    const revert = el("c-button", { label: "Revert to original", variant: "secondary", size: "tiny", onclick: () => { stepped(); recipe = plain(); marks.let(); paint(); controls(); ed.done(); } });
+    const revert = el("c-button", { label: "Revert to original", variant: "secondary", size: "tiny", onclick: () => { stepped(); marks.let(); recipe = plain(); paint(); controls(); ed.done(); } });
     const save = el("c-button", { label: "Save", size: "tiny", onclick: () => done() });
     const unsaved = () => Boolean(src) && !same(recipe, saved);
     function buttons() {
