@@ -461,10 +461,22 @@ impl Music {
         Some(OfflineFile { dir: self.parts_dir.clone(), key: part_key(&self.cache_key, &object), object, size, last: Mutex::new(None) })
     }
 
-    fn writable(b: &dyn Blobs) -> Result<(), String> {
+    /// This device's view of storage is no older than `LAG`: asked before
+    /// freeing for good, and before a change to a shared library
+    fn fresh(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {
             Some(a) if a <= LAG => Ok(()),
             _ => Err("Music is catching up with your other devices; try again in a moment".into()),
+        }
+    }
+
+    /// A person's own library takes a change however old the view is: it is
+    /// theirs alone, and what another device wrote is folded in at the next
+    /// refresh. A shared library asks for a fresh view
+    fn writable(&self, b: &dyn Blobs) -> Result<(), String> {
+        match self.lib {
+            access::Library::Personal(_) => Ok(()),
+            access::Library::Shared(_) => Self::fresh(b),
         }
     }
 
@@ -843,7 +855,7 @@ impl Music {
     /// beside it; the cover and lyrics; the entry last, after its bytes.
     pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags,
         small: Option<&dyn Fn() -> std::io::Result<Box<dyn Read>>>, now: i64) -> Result<String, String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Add)?;
         let io = |e: std::io::Error| e.to_string();
         let (mut fp, mut hash, mut len) = (fingerprint::Hasher::new(&self.fp_key), blake3::Hasher::new(), 0u64);
@@ -913,7 +925,7 @@ impl Music {
     /// A small copy made later for a track without one (a change of the
     /// entry: the edit right).
     pub fn set_small(&mut self, b: &dyn Blobs, track: &str, small: &dyn Fn() -> std::io::Result<Box<dyn Read>>) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Edit)?;
         let mut t = self.entry(track).cloned().ok_or("no such track")?;
         self.put_small_object(b, &t.track.original, small)?;
@@ -924,7 +936,7 @@ impl Music {
     /// Tags (and cover, lyrics flag) changed by someone with the edit right:
     /// the entry written alone.
     pub fn edit(&mut self, b: &dyn Blobs, track: &str, f: impl FnOnce(&mut Track)) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Edit)?;
         let e = self.entry(track).cloned().ok_or("no such track")?;
         let mut t = e.track.clone();
@@ -935,7 +947,7 @@ impl Music {
 
     /// Lyrics kept with a track (looked up by someone with the edit right).
     pub fn set_lyrics(&mut self, b: &dyn Blobs, track: &str, l: StoredLyrics) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Edit)?;
         if l.plain.as_ref().map_or(0, String::len) > tags::MAX_LYRICS { return Err("lyrics too long".into()); }
         let e = self.entry(track).cloned().ok_or("no such track")?;
@@ -953,7 +965,7 @@ impl Music {
 
     /// What MusicBrainz said of a release or artist, kept in the library.
     pub fn set_details(&mut self, b: &dyn Blobs, mbid: &str, d: serde_json::Value) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Edit)?;
         let d = self.signed(d);
         Self::put_json(b, &name(Library::looked_up(mbid))?, &d)?;
@@ -964,7 +976,7 @@ impl Music {
 
     /// The library's settings: owners and admins only.
     pub fn set_library_settings(&mut self, b: &dyn Blobs, s: LibrarySettings) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         let manager = match &self.lib {
             access::Library::Personal(o) => *o == self.me,
             access::Library::Shared(_) => matches!(self.standing.role, Some(rights::Role::Owner | rights::Role::Admin)) && self.standing.rung >= Some(Rung::Write),
@@ -979,7 +991,7 @@ impl Music {
 
     /// Removing: into Trash (the delete right), kept `TRASH_DAYS`.
     pub fn remove(&mut self, b: &dyn Blobs, track: &str, now: i64) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Trash)?;
         let e = self.entry(track).cloned().ok_or("no such track")?;
         if e.trashed.is_some() { return Ok(()); }
@@ -987,7 +999,7 @@ impl Music {
     }
 
     pub fn restore(&mut self, b: &dyn Blobs, track: &str) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Restore)?;
         let e = self.entry(track).cloned().ok_or("no such track")?;
         if e.trashed.is_none() { return Ok(()); }
@@ -1007,7 +1019,7 @@ impl Music {
     /// them. Anything unsure is kept: a mark from the future (a clock that
     /// disagrees) frees nothing at all. Owner only in a shared library.
     pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String> {
-        Self::writable(b)?;
+        Self::fresh(b)?;
         if !self.may_free() { return Err("only an owner empties Trash".into()); }
         // nothing is destroyed on a stale view of the access record
         let stale_view = |m: &Music| matches!(m.lib, access::Library::Shared(_)) && now.saturating_sub(m.record_seen) > RECORD_LAG;
@@ -1420,6 +1432,20 @@ impl Music {
         let n = Personal::queue();
         let merged = Self::write_own(mine, n.as_str(), &|there: Option<Queue>| match there { Some(there) => q.merge(&there), None => q.clone() })?;
         self.local.own.queue = Some(match &self.local.own.queue { Some(h) => h.merge(&merged), None => merged });
+        self.save()
+    }
+
+    /// A person's own change of their settings, over what is stored: it
+    /// stands however soon it follows another, and whatever the clocks say
+    pub fn change_settings(&mut self, mine: &Mine, now: i64, change: &dyn Fn(&mut Settings)) -> Result<(), String> {
+        let here = self.local.own.settings.clone();
+        self.local.own.settings = Self::write_own(mine, Personal::settings().as_str(), &|there: Option<Settings>| {
+            let mut s = there.map_or_else(|| here.clone(), |t| here.merge(&t));
+            s.lookups = s.looks_up();
+            s.changed = now.max(s.changed.saturating_add(1));
+            change(&mut s);
+            s
+        })?;
         self.save()
     }
 

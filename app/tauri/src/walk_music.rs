@@ -78,7 +78,7 @@ pub fn music(action: &Value) -> Result<Value, String> {
         "subsonic" => Ok(json!({ "supported": true, "on": false, "trust": [], "hasCertificate": false })),
         "lookup" | "lookupState" => Ok(json!({ "running": false, "lyrics": 0, "covers": 0, "asked": 0 })),
         "podcasts" => Ok(json!({ "feeds": [] })),
-        "prefs" => Ok(json!({ "smallCopies": true, "songs": SONGS.len(), "trash": 0 })),
+        "prefs" => Ok(json!({ "smallCopies": true, "lookups": action["lookups"].as_bool().unwrap_or(false), "songs": SONGS.len(), "trash": 0 })),
         _ => Err("no such action".into()),
     }
 }

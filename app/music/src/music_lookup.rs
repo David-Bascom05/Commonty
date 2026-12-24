@@ -51,7 +51,7 @@ pub(crate) fn run(lib: &RwLock<Music>, b: &dyn Blobs, fetch: &dyn Fetch, tried: 
     let mut rep = Report::default();
     let read = || lib.read().unwrap_or_else(|e| e.into_inner());
     let write = || lib.write().unwrap_or_else(|e| e.into_inner());
-    if !read().settings().lookups { return rep; }
+    if !read().settings().looks_up() { return rep; }
     let mut pace = Pace::default();
     let mut ask = |rep: &mut Report| { sleep(pace.wait(now())); rep.asked += 1; };
     // lyrics
@@ -204,6 +204,8 @@ mod tests {
         let audio = vec![7u8; 5000];
         let open = || -> std::io::Result<Box<dyn std::io::Read>> { Ok(Box::new(std::io::Cursor::new(audio.clone()))) };
         m.add_file(mem, &open, &read, Tags::default(), None, 100).unwrap();
+        assert!(!m.settings().looks_up(), "off until the person turns them on");
+        m.change_settings(&commonty_music_store::Mine(mem), 1, &|s| s.lookups = true).unwrap();
         RwLock::new(m)
     }
 
@@ -249,10 +251,7 @@ mod tests {
         assert_eq!(fetch.asked.borrow().len(), 2);
         // look-ups off: no service is asked, whatever is missing
         let mine = commonty_music_store::Mine(&mem);
-        let mut s = lib.read().unwrap().settings().clone();
-        s.lookups = false;
-        s.changed = 5;
-        lib.write().unwrap().set_settings(&mine, s).unwrap();
+        lib.write().unwrap().change_settings(&mine, 5, &|s| s.lookups = false).unwrap();
         tried.clear();
         assert_eq!(run(&lib, &mem, &fetch, &mut tried, &Instant::now, &|_| {}), Report::default());
         assert_eq!(fetch.asked.borrow().len(), 2);
