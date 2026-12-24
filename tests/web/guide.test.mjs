@@ -46,14 +46,15 @@ test("every button a guide names in bold is on a screen", () => {
   const web = join(root, "app", "web");
   const screens = files(web).filter((f) => /\.(js|html)$/.test(f) && !/^(vendor|guide|screens\/docs)\/|\.test\./.test(f))
     .map((f) => readFileSync(join(web, f), "utf8")).join("\n");
-  const shown = new Set([...screens.matchAll(/"((?:\\.|[^"\\\n])*)"|`((?:\\.|[^`\\])*)`|'((?:\\.|[^'\\\n])*)'/g)].map((m) => m[1] ?? m[2] ?? m[3]));
+  // a whole string as written: "Name", 'Name' or `Name`
+  const shown = (name) => [`"${name}"`, `'${name}'`, `\`${name}\``].some((q) => screens.includes(q));
   // in developers/, bold is also other things (commands, GitHub's words)
   for (const [id, page] of pages) {
     if (id.startsWith("developers/")) continue;
     for (const [, bold] of page.body.matchAll(/\*\*([^*]+)\*\*/g)) {
       // a whole sentence in bold is stress, not a name
       if (/[.!?]$/.test(bold)) continue;
-      for (const name of bold.split(" → ")) assert.ok(shown.has(name) || OTHERS.includes(name), `${id}: no screen says "${name}"`);
+      for (const name of bold.split(" → ")) assert.ok(shown(name) || OTHERS.includes(name), `${id}: no screen says "${name}"`);
     }
   }
 });

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Renews the guides' pictures from the real screens: the walk (--walk) on its
+# made-up account, photographed at the steps below. Needs the app built
+# (cargo build -p commonty-app), git-remote-commonty on PATH, Xvfb, a D-Bus
+# session and ImageMagick.
+#   app/guide-pictures.sh
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+guide=$here/../docs/guide
+
+# the walk's step: the picture it becomes
+picture() {
+  case $1 in
+    Files) echo apps/files/list ;;
+    FileViewer) echo apps/files/open ;;
+    FilesBuckets) echo apps/files/buckets ;;
+  esac
+}
+
+# as the walk calls it after each step (WALK_SHOT)
+if [ "${1:-}" = --shot ]; then
+  p=$(picture "$2")
+  [ -z "$p" ] || import -window root -crop 1280x800+0+0 +repage -resize 960x -strip -colors 128 "PNG8:$guide/$p.png"
+  exit 0
+fi
+
+export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 LIBGL_ALWAYS_SOFTWARE=1
+status=0
+WALK_SECTIONS=files WALK_UNTIL=FilesBuckets WALK_SHOT="sh $here/guide-pictures.sh --shot" \
+  xvfb-run -a -s "-screen 0 1280x900x24" dbus-run-session -- "${APP:-$here/../target/debug/commonty-app}" --walk || status=$?
+# 2 is the walk stopped where it was told to
+[ "$status" = 2 ]

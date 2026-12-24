@@ -1481,6 +1481,7 @@ fn desktop() -> Vec<Step> {
         s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
         s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
         s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.ftable .frow', 'notes.txt'), 500)", ".viewer .page"),
+        s("FilesBuckets", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); setTimeout(() => __w.click('.files-top c-button button', 'Buckets'), 700)", "=document.querySelectorAll('.buckets c-row').length >= 1 && document.querySelector('.buckets form')"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
         s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),
