@@ -1,0 +1,29 @@
+---
+title: Look through photos and videos
+description: Open a picture, read its details, mark favourites and add a caption.
+---
+
+![One photo, large, with its details beside it](photo.png)
+
+## See one
+
+1. Click a picture. The arrow keys move to the one before or after.
+2. **Details** shows when it was taken and, if the file says so, the camera, size and place.
+3. Type in **Caption** to describe it. It is saved when you leave the box.
+4. Click **Back** to return to where you were.
+
+A video plays when you open it.
+
+## Mark a favourite
+
+1. Open the photo.
+2. Click **Favourite** at the top. Point at a button to see its name.
+3. All your favourites are under **Favourites**.
+
+## If something goes wrong
+
+- A video says it cannot play here yet: click **Download** to save the original, and play it with another program.
+
+## Related
+
+- [Edit a photo](edit-a-photo.md)
