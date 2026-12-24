@@ -17,18 +17,24 @@ pub struct CredentialManager;
 const HELPER: &str = "org.commonty.app.Passkeys";
 
 // one call to the helper: `method(Context, String) -> String`
+// what a person reads of a failed call into Java; the log has what happened
+fn jni_failed(e: jni::errors::Error) -> String {
+    eprintln!("passkeys: {e}");
+    "The phone could not do that. Restart it, then try again.".into()
+}
+
 fn call(method: &str, request: &str) -> Result<String, String> {
     let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| e.to_string())?;
-    let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(jni_failed)?;
+    let mut env = vm.attach_current_thread().map_err(jni_failed)?;
     let context = unsafe { JObject::from_raw(ctx.context().cast()) };
     // a thread Rust started sees only the system's classes: the app's own
     // come through the app's class loader
     let loader = env
         .call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
         .and_then(|v| v.l())
-        .map_err(|e| e.to_string())?;
-    let name = env.new_string(HELPER).map_err(|e| e.to_string())?;
+        .map_err(jni_failed)?;
+    let name = env.new_string(HELPER).map_err(jni_failed)?;
     let class = env
         .call_method(
             &loader,
@@ -37,9 +43,9 @@ fn call(method: &str, request: &str) -> Result<String, String> {
             &[JValue::Object(&name)],
         )
         .and_then(|v| v.l())
-        .map_err(|e| e.to_string())?;
+        .map_err(jni_failed)?;
     let class = JClass::from(class);
-    let req = env.new_string(request).map_err(|e| e.to_string())?;
+    let req = env.new_string(request).map_err(jni_failed)?;
     let out = env
         .call_static_method(
             &class,
@@ -57,7 +63,7 @@ fn call(method: &str, request: &str) -> Result<String, String> {
     };
     let s: String = env
         .get_string(&JString::from(out))
-        .map_err(|e| e.to_string())?
+        .map_err(jni_failed)?
         .into();
     Ok(s)
 }

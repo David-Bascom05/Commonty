@@ -35,6 +35,7 @@ let
     "disks/data-disks-2" = "shutdown within 60 s";
     "disks/data-disks-3" = "shutdown within 60 s";
     "disks/dead-disk" = "shutdown within 60 s";
+    "disks/disk-back" = "shutdown within 60 s";
     "storage/disks" = "shutdown within 60 s";
     # security tests whose proof is who is refused, or what stays sealed or
     # isolated: run against the code exactly as it ships
@@ -931,7 +932,7 @@ in
       }
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
-          ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} > $out
+          ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} > $out
       '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };

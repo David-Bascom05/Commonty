@@ -156,7 +156,7 @@ fn a_round_over_a_thousand_stripes_holds_a_stripe_at_a_time() {
     let owner = c.signers();
     let arbiter = LocalArbiter::from_seed([5; 32]);
     let throttle = Throttle::new(0);
-    let helpers = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck::ALWAYS, quiet: &commonty_storage::repair::Quiet::default() };
+    let helpers = Helpers { spots: 0, arbiter: &arbiter, throttle: &throttle, now: 2_000_000, full: FullCheck::ALWAYS, quiet: &commonty_storage::repair::Quiet::default(), frames: &commonty_storage::repair::Unmetered };
     let mut rebuilt = 0;
     let mut stripes = 0;
     for me in 1..3 {
