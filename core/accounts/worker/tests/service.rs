@@ -3584,3 +3584,462 @@ fn a_full_mailbox_says_how_long_to_wait() {
     w.now += MAILBOX_SECS - 100;
     assert_eq!(w.call("PUT", &format!("/v1/mailbox/{}", "f".repeat(32)), None, b"x").status, 200);
 }
+
+// The guests ledger (guestbook.rs) as devices reach it.
+
+// a request as the object's glue takes it: rows read and listed, asked again
+fn asked(w: &mut World, path: &str, body: &Value) -> Result<Value, (u16, String)> {
+    for _ in 0..4 {
+        let r = w.call("POST", path, None, body.to_string().as_bytes());
+        if r.need.is_empty() && r.list.is_none() {
+            return if r.status == 200 { Ok(serde_json::from_str(&r.body).unwrap()) } else { Err((r.status, r.body)) };
+        }
+        for k in r.need {
+            let v = w.store.0.get(&k).cloned();
+            w.s.supply(&k, v);
+        }
+        if let Some(p) = r.list {
+            let rows = w.store.0.iter().filter(|(k, _)| k.starts_with(&p)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            w.s.guestbook_rows(rows);
+        }
+    }
+    panic!("asked to read forever")
+}
+
+fn guest_step(w: &mut World, account: u8, by: u8, at: u64, act: Value) -> Result<Value, (u16, String)> {
+    use commonty_accounts_worker::guestbook::{step_bytes, Act};
+    let a: Act = serde_json::from_value(act.clone()).unwrap();
+    let sig = signing(by).sign(&step_bytes(&fleet(), &public(account), &public(by), &a, at));
+    let body = json!({ "account": hex::encode(public(account)), "by": hex::encode(public(by)), "act": act, "time": at,
+        "signature": hex::encode(sig.to_bytes()) });
+    asked(w, "/v1/guests", &body)
+}
+
+fn guest_read(w: &mut World, account: u8, by: u8) -> Result<Value, (u16, String)> {
+    use commonty_accounts_worker::guestbook::read_bytes;
+    let at = w.now;
+    let sig = signing(by).sign(&read_bytes(&fleet(), &public(account), &public(by), at));
+    let body = json!({ "account": hex::encode(public(account)), "by": hex::encode(public(by)), "time": at,
+        "signature": hex::encode(sig.to_bytes()) });
+    asked(w, "/v1/guests/read", &body)
+}
+
+fn ledger_of(v: Value) -> Value {
+    assert_eq!(v["k"], "guests");
+    serde_json::from_str(v["body"].as_str().unwrap()).unwrap()
+}
+
+const LINK: [u8; 32] = [88; 32];
+
+fn link_token() -> String {
+    hex::encode(commonty_accounts_guests::link_key(&LINK).verifying_key().to_bytes())
+}
+
+// ann invites a guest to the names log; it takes a name and signs in
+fn gus_in(w: &mut World, ann_seq: u64) {
+    w.one(signed(&names_act(1, ann_seq, Action::InviteGuest(public(5))), 51)).unwrap();
+    w.one(signed(&names_act(5, 1, Action::Claim(name("gus"))), 5)).unwrap();
+    w.one(register(5, 1, 70, 71)).unwrap();
+}
+
+fn accept() -> Value {
+    let proof = commonty_accounts_guests::prove(&LINK, &public(5));
+    json!({ "do": "accept", "token": link_token(), "name": "Gus", "proof": hex::encode(proof) })
+}
+
+fn guests_world() -> (World, Key) {
+    use commonty_accounts_worker::mailside::MailSide;
+    let (mut w, acme) = org_world();
+    w.s.set_mail(Some(MailSide { names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: String::new() }));
+    gus_in(&mut w, 2);
+    (w, acme)
+}
+
+#[test]
+fn a_guest_step_is_taken_only_from_a_device_that_speaks_for_its_account_now() {
+    let (mut w, _) = guests_world();
+    let game = commonty_accounts_guests::game_thing(&public(OWNER), "craft");
+    let invite = json!({ "do": "invite", "thing": game, "token": link_token() });
+    let now = w.now;
+    let refused_as = |r: Result<Value, (u16, String)>, status: u16, why: &str| {
+        let (s, body) = r.unwrap_err();
+        assert!(s == status && body.contains(why), "{s} {body} is not {status} {why}");
+    };
+    // five minutes of clock and no more
+    for at in [now + 301, now - 301] {
+        refused_as(guest_step(&mut w, OWNER, 50, at, invite.clone()), 400, "clock");
+    }
+    // another account's device, a key that is no device, no such account
+    assert!(guest_step(&mut w, OWNER, 51, now, invite.clone()).is_err());
+    assert!(guest_step(&mut w, OWNER, OWNER, now, invite.clone()).is_err());
+    assert!(guest_step(&mut w, 99, 50, now, invite.clone()).is_err());
+    assert!(guest_read(&mut w, OWNER, 51).is_err());
+    // a member who does not manage it, and a guest
+    refused_as(guest_step(&mut w, 1, 51, now, invite.clone()), 409, "NotManager");
+    refused_as(guest_step(&mut w, 5, 71, now, invite.clone()), 409, "NotMember");
+    let l = ledger_of(guest_step(&mut w, OWNER, 50, now + 300, invite).unwrap());
+    assert_eq!((l["guests"].clone(), l["grants"].clone()), (json!([]), json!([])));
+    assert_eq!(w.store.0.keys().filter(|k| k.starts_with("~guests/")).count(), 1);
+    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    assert_eq!(l["guests"][0]["key"], hex::encode(public(5)));
+    assert_eq!(l["grants"][0]["thing"], game);
+    assert_eq!(l["grants"][0]["by"], hex::encode(public(OWNER)));
+    // the link's row went, the grant has its own
+    let rows: Vec<&String> = w.store.0.keys().filter(|k| k.starts_with("~guests/")).collect();
+    assert!(rows.len() == 1 && rows[0].starts_with("~guests/g"), "{rows:?}");
+    // the ledger is for members' devices
+    assert_eq!(ledger_of(guest_read(&mut w, 1, 51).unwrap()), l);
+    refused_as(guest_read(&mut w, 5, 71), 403, "only members");
+    // unchanged facts sign nothing new and write nothing
+    let before = w.store.0.clone();
+    assert_eq!(ledger_of(guest_read(&mut w, OWNER, 50).unwrap()), l);
+    assert_eq!(w.store.0, before);
+    // after a restart the same ledger is read back from its rows
+    let back = w.restarted();
+    w.s = back;
+    w.s.set_mail(Some(commonty_accounts_worker::mailside::MailSide {
+        names: SigningKey::from_bytes(&[91; 32]), users: SigningKey::from_bytes(&[92; 32]), link_origin: String::new() }));
+    assert_eq!(ledger_of(guest_read(&mut w, OWNER, 50).unwrap()), l);
+    // the guest's account closed: its grants go at the next read
+    w.one(signed(&names_act(5, 2, Action::Close), 71)).unwrap();
+    let after = ledger_of(guest_read(&mut w, OWNER, 50).unwrap());
+    assert_eq!((after["guests"].clone(), after["grants"].clone()), (json!([]), json!([])));
+    assert!(after["version"].as_u64() > l["version"].as_u64());
+    assert!(w.store.0.keys().all(|k| !k.starts_with("~guests/")));
+}
+
+#[test]
+fn a_member_who_is_removed_takes_the_guests_they_invited() {
+    let (mut w, _) = guests_world();
+    let game = commonty_accounts_guests::game_thing(&public(1), "craft");
+    let now = w.now;
+    guest_step(&mut w, 1, 51, now, json!({ "do": "invite", "thing": game, "token": link_token() })).unwrap();
+    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    assert_eq!(l["grants"].as_array().unwrap().len(), 1);
+    w.one(signed(&names_act(OWNER, 4, Action::Remove(public(1))), 50)).unwrap();
+    let after = ledger_of(guest_read(&mut w, OWNER, 50).unwrap());
+    assert_eq!(after["grants"], json!([]));
+    assert!(guest_read(&mut w, 1, 51).is_err());
+}
+
+#[test]
+fn an_organisations_game_is_shared_by_those_it_lets_manage_everything() {
+    let (mut w, acme) = guests_world();
+    let rec = org_rec(&acme);
+    let game = commonty_accounts_guests::game_thing(&acme, "craft");
+    let invite = json!({ "do": "invite", "thing": game, "token": link_token() });
+    let now = w.now;
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    assert!(guest_step(&mut w, 1, 51, now, invite.clone()).is_err(), "not yet hers to share");
+    let g = |rung: &str| json!({"do": "grant", "who": {"person": hex::encode(public(1))}, "rung": rung, "at": "everything"});
+    w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, g("write"))).unwrap();
+    assert!(guest_step(&mut w, 1, 51, now, invite.clone()).is_err(), "write is not managing");
+    w.post("/v1/access", change(&w, &rec, 2, OWNER, 50, g("manage"))).unwrap();
+    guest_step(&mut w, 1, 51, now, invite).unwrap();
+    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    assert_eq!(l["grants"][0]["thing"], game);
+    // taken back in the organisation: the guest's grant goes with it
+    w.post("/v1/access", change(&w, &rec, 3, OWNER, 50, g("write"))).unwrap();
+    assert_eq!(ledger_of(guest_read(&mut w, OWNER, 50).unwrap())["grants"], json!([]));
+}
+
+#[test]
+fn guest_steps_are_counted_by_the_hour() {
+    use commonty_accounts_worker::guestbook::RATE;
+    let (mut w, _) = guests_world();
+    let game = commonty_accounts_guests::game_thing(&public(OWNER), "craft");
+    w.now = 7200;
+    let invite = |n: u32| {
+        let mut t = [3u8; 32];
+        t[..4].copy_from_slice(&n.to_le_bytes());
+        json!({ "do": "invite", "thing": game, "token": hex::encode(t) })
+    };
+    for n in 0..RATE {
+        guest_step(&mut w, OWNER, 50, 7200, invite(n)).unwrap();
+    }
+    assert_eq!(guest_step(&mut w, OWNER, 50, 7200, invite(RATE)).unwrap_err().0, 429);
+    w.now = 7200 + 3599;
+    assert_eq!(guest_step(&mut w, OWNER, 50, 7200 + 3599, invite(RATE)).unwrap_err().0, 429);
+    w.now = 7200 + 3600;
+    guest_step(&mut w, OWNER, 50, 7200 + 3600, invite(RATE)).unwrap();
+}
+
+#[test]
+fn a_months_start_and_its_last_second_fall_in_their_months() {
+    use commonty_accounts_worker::allowance as al;
+    for year in 1970..2420u32 {
+        for m in 1..=12u32 {
+            let month = year * 100 + m;
+            let start = al::month_start(month);
+            assert_eq!(al::month_of(start), month);
+            if start > 0 {
+                assert_eq!(al::month_of(start - 1), al::prev_month(month), "before {month}");
+                let days = (start - al::month_start(al::prev_month(month))) / 86_400;
+                assert!((28..=31).contains(&days), "{month}: {days}");
+            }
+        }
+    }
+    assert_eq!(al::month_start(202603), 1_772_323_200);
+    assert_eq!(al::month_start(200003), 951_868_800);
+    for (month, ok) in [(197001, true), (999912, true), (196912, false), (1000001, false), (202600, false), (202613, false)] {
+        assert_eq!(al::month_ok(month), ok, "{month}");
+    }
+    assert_eq!((al::BOXES_EVERY, al::GRACE, al::SKEW, al::CHECKS_AN_HOUR), (3600, 172_800, 300, 4));
+    // a token of last month counts for the first two days of this one
+    let march = al::month_start(202603);
+    assert!(al::accepted(202602, march + al::GRACE - 1) && !al::accepted(202602, march + al::GRACE));
+}
+
+#[test]
+fn a_token_is_read_only_in_its_one_form() {
+    use commonty_accounts_worker::allowance::{self as al, Token};
+    let t = Token::dummy(202612, &mut OsRng).to_string();
+    let parts: Vec<&str> = t.split('.').collect();
+    assert_eq!(Token::parse(&t).unwrap().to_string(), t);
+    let (i, o) = (parts[1].to_uppercase(), parts[2].to_uppercase());
+    for bad in [
+        format!("{t}.0"),
+        format!("2026120.{}.{}", parts[1], parts[2]),
+        format!("+02612.{}.{}", parts[1], parts[2]),
+        format!("202613.{}.{}", parts[1], parts[2]),
+        format!("202612.{i}.{}", parts[2]),
+        format!("202612.{}.{o}", parts[1]),
+    ] {
+        assert!(Token::parse(&bad).is_none(), "{bad}");
+    }
+    let mut p = al::blind(202612, 2, &mut OsRng).unwrap();
+    let (ev, proof) = al::evaluate(&[5; 32], 202612, &p.blinded, &mut OsRng).unwrap();
+    let key = al::month_key(&[5; 32], 202612).unwrap();
+    assert_eq!(al::finish(&p, &key, &ev, &proof).unwrap().len(), 2);
+    assert!(al::finish(&p, &key, &ev[..1], &proof).unwrap_err().contains("number"));
+    p.states.pop();
+    assert!(al::finish(&p, &key, &ev, &proof).unwrap_err().contains("number"));
+}
+
+// what is signed names every field, and a box's entry is this exact text
+#[test]
+fn the_allowances_signed_bytes_name_every_field() {
+    use commonty_accounts_worker::allowance as al;
+    let base = al::issue_bytes(&[1; 32], &[2; 32], 3, 202601, &[[4; 32]]);
+    for other in [
+        al::issue_bytes(&[9; 32], &[2; 32], 3, 202601, &[[4; 32]]),
+        al::issue_bytes(&[1; 32], &[9; 32], 3, 202601, &[[4; 32]]),
+        al::issue_bytes(&[1; 32], &[2; 32], 9, 202601, &[[4; 32]]),
+        al::issue_bytes(&[1; 32], &[2; 32], 3, 202602, &[[4; 32]]),
+        al::issue_bytes(&[1; 32], &[2; 32], 3, 202601, &[[9; 32]]),
+    ] {
+        assert_ne!(base, other);
+    }
+    assert!(base.starts_with(al::ISSUE_CONTEXT));
+    let e = |s: &[&str]| al::check_bytes(&[1; 32], 3, &s.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+    assert_ne!(e(&["ab", "c"]), e(&["a", "bc"]));
+    assert_ne!(e(&["a"]), al::check_bytes(&[9; 32], 3, &["a".into()]));
+    assert_ne!(e(&["a"]), al::check_bytes(&[1; 32], 9, &["a".into()]));
+    assert!(e(&[]).starts_with(al::CHECK_CONTEXT));
+    assert_eq!(al::box_message("home1", &[0xab; 32], 7), format!("commonty storage box v1\nhome1\n{}\n7", "ab".repeat(32)));
+}
+
+// the local service reads the storage Worker's list over HTTP
+#[test]
+fn the_boxes_list_is_what_the_storage_worker_answers_with_200() {
+    use std::io::{Read, Write};
+    let serve = |status: &'static str| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/storage/boxes", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            let mut got = vec![];
+            let mut buf = [0u8; 1024];
+            while !got.ends_with(b"{}") {
+                let n = c.read(&mut buf).unwrap();
+                assert!(n > 0);
+                got.extend_from_slice(&buf[..n]);
+            }
+            write!(c, "HTTP/1.1 {status}\r\ncontent-length: 4\r\nconnection: close\r\n\r\nlist").unwrap();
+            String::from_utf8(got).unwrap()
+        });
+        (commonty_accounts_worker::allowance::fetch_boxes(&url), h.join().unwrap())
+    };
+    let (text, asked) = serve("200 OK");
+    assert_eq!(text.as_deref(), Some("list"));
+    assert!(asked.starts_with("POST /storage/boxes "), "{asked}");
+    assert_eq!(serve("503 Service Unavailable").0, None);
+}
+
+#[test]
+fn a_box_is_answered_up_to_each_limit_and_no_further() {
+    use commonty_accounts_worker::allowance::{self as al, Token};
+    let mut w = World::new();
+    owner_in(&mut w);
+    let seed = [44u8; 32];
+    let storage = SigningKey::from_bytes(&[93; 32]);
+    w.s.set_allowance(Some(seed), Some(storage.verifying_key().to_bytes()));
+    w.s.set_allowance_storage(Some("https://storage.invalid/".into()));
+    w.now = al::month_start(202603) + 100;
+    let entry = |n: &str, k: &SigningKey| {
+        let key = k.verifying_key().to_bytes();
+        json!({ "name": n, "key": hex::encode(key), "at": 7, "sig": hex::encode(storage.sign(al::box_message(n, &key, 7).as_bytes()).to_bytes()) })
+    };
+    let check = |w: &mut World, name: &str, k: &SigningKey, time: u64, entries: &[String]| {
+        let sig = k.sign(&al::check_bytes(&k.verifying_key().to_bytes(), time, entries));
+        let body = json!({ "box": entry(name, k), "time": time, "entries": entries, "signature": hex::encode(sig.to_bytes()) });
+        for _ in 0..4 {
+            let r = w.call("POST", "/v1/allowance/check", None, body.to_string().as_bytes());
+            if r.need.is_empty() && r.list.is_none() {
+                return (r.status, r.body);
+            }
+            for k in r.need {
+                let v = w.store.0.get(&k).cloned();
+                w.s.supply(&k, v);
+            }
+            if let Some(p) = r.list {
+                let keys = w.store.0.keys().filter(|k| k.starts_with(&p)).cloned().collect();
+                w.s.supply_list(&p, keys);
+            }
+        }
+        panic!("asked to read forever")
+    };
+    let pad = || (0..al::BATCH).map(|_| Token::dummy(202603, &mut OsRng).to_string()).collect::<Vec<_>>();
+    let (a, b) = (SigningKey::from_bytes(&[94; 32]), SigningKey::from_bytes(&[95; 32]));
+    let (long, longer) = ("n".repeat(64), "n".repeat(65));
+    let listed = |w: &mut World| {
+        let at = w.now;
+        w.s.set_allowance_boxes(&json!({ "boxes": [entry(&long, &a), entry("home2", &b), entry(&longer, &b)] }).to_string(), at);
+    };
+    listed(&mut w);
+    let now = w.now;
+    let due = |w: &World, at| w.s.allowance_boxes_due("/v1/allowance/check", at);
+    assert_eq!(due(&w, now + al::BOXES_EVERY - 1), None);
+    assert_eq!(due(&w, now + al::BOXES_EVERY).as_deref(), Some("https://storage.invalid/storage/boxes"));
+    // the box's clock, and a name of 64 at most
+    for time in [now - al::SKEW - 1, now + al::SKEW + 1] {
+        assert_eq!(check(&mut w, "home2", &b, time, &pad()).0, 400, "{time}");
+    }
+    let r = check(&mut w, &longer, &b, now, &pad());
+    assert!(r.1.contains("ignature"), "{r:?}");
+    let r = check(&mut w, &long, &a, now + al::SKEW, &pad());
+    assert_eq!(r.0, 200, "{r:?}");
+    for _ in 1..al::CHECKS_AN_HOUR {
+        assert_eq!(check(&mut w, &long, &a, now, &pad()).0, 200);
+    }
+    // another box in between does not reset the first's count
+    assert_eq!(check(&mut w, "home2", &b, now - al::SKEW, &pad()).0, 200);
+    assert_eq!(check(&mut w, &long, &a, now, &pad()).0, 429);
+    // the list counts for twice the reading interval, and no longer
+    w.now = now + 2 * al::BOXES_EVERY - 1;
+    let at = w.now;
+    assert_eq!(check(&mut w, &long, &a, at, &pad()).0, 200, "a new hour");
+    w.now += 1;
+    assert_eq!(check(&mut w, &long, &a, at, &pad()).0, 503);
+    // last month's spent tokens stay while they can still count
+    w.now = al::month_start(202603) + 10;
+    listed(&mut w);
+    let old = "~ts:202602:aa".to_string();
+    let older = "~ts:202601:bb".to_string();
+    w.store.0.insert(old.clone(), "1".into());
+    w.store.0.insert(older.clone(), "1".into());
+    let back = w.restarted();
+    w.s = back;
+    w.s.set_allowance(Some(seed), Some(storage.verifying_key().to_bytes()));
+    listed(&mut w);
+    let at = w.now;
+    assert_eq!(check(&mut w, &long, &a, at, &pad()).0, 200);
+    assert!(w.store.0.contains_key(&old) && !w.store.0.contains_key(&older));
+    // a key is published only for the months whose tokens count
+    let key = |w: &mut World, q: &str| w.s.allowance_key(Some(q), al::month_start(202603) + al::GRACE).status;
+    assert_eq!((key(&mut w, "month=202603"), key(&mut w, "month=202602"), key(&mut w, "month=202001")), (200, 404, 404));
+}
+
+// A finish that was not made from this login's answer opens nothing, and
+// does not start the count of guesses again.
+#[test]
+fn a_password_login_finishes_only_with_what_its_own_password_made() {
+    let mut w = World::new();
+    owner_in(&mut w);
+    let pw = b"correct horse battery staple";
+    let (upload, _, cid) = register_password(&mut w, 50, 1, pw).unwrap();
+    let add = add_way(OWNER, 50, 2, 70, PASSWORD);
+    w.batch(vec![add], json!({ "password": B64.encode(&upload), "password_cid": cid })).unwrap();
+    let login = |w: &mut World| {
+        let start = password::client_login_start(&mut OsRng, pw).unwrap();
+        let a = w.post("/v1/password/login", json!({ "name": "david", "request": B64.encode(&start.message) })).unwrap();
+        let resp = B64.decode(a["response"].as_str().unwrap()).unwrap();
+        let (fin, _, _) = password::client_login_finish(&mut OsRng, &start.state, pw, &resp).unwrap();
+        (a["id"].clone(), fin, a["left"].as_u64().unwrap())
+    };
+    let finish = |w: &mut World, id: &Value, fin: &[u8]| w.post("/v1/password/finish", json!({ "id": id, "finalization": B64.encode(fin) }));
+    let (first, fin, left) = login(&mut w);
+    let (second, _, _) = login(&mut w);
+    refused(finish(&mut w, &second, &fin), "wrong password");
+    refused(finish(&mut w, &second, &fin), "that login is over");
+    refused(finish(&mut w, &first, &[0; 64]), "wrong password");
+    let (third, fin, after) = login(&mut w);
+    assert_eq!(after, left - 2, "a refused finish leaves the guesses spent");
+    finish(&mut w, &third, &fin).unwrap();
+    assert_eq!(login(&mut w).2, u64::from(FREE_GUESSES) - 1, "a right one starts the count again");
+}
+
+// Fleet orders and members' signatures, judged against the replayed log
+// (fleet.rs; the control Worker's use of it)
+#[test]
+fn a_fleet_order_is_taken_only_whole_fresh_and_from_a_current_admins_device() {
+    use commonty_accounts_core::policy::Purpose;
+    use commonty_accounts_worker::fleet::{admin_bytes, verify_admin, verify_member, AdminCommand, AuthorityCache, FRESH_SECONDS};
+    let mut w = World::new();
+    owner_in(&mut w);
+    ann_in(&mut w);
+    let records = w.records();
+    let n = records.len() as u64;
+    let mut cache = AuthorityCache::new(fleet(), admins());
+    cache.append(&records).unwrap();
+    assert_eq!(cache.count(), n);
+    assert_eq!(hex::encode(cache.head()), records.last().unwrap().hash);
+    let st = cache.current().unwrap();
+    let now = 10_000;
+    let order = |account: u8, by: u8| {
+        let mut a = AdminCommand { fleet: fleet(), account: public(account), by: public(by), names_count: n, sequence: 5,
+            issued_at: now, expires_at: now + FRESH_SECONDS, scope: [7; 32], signature: String::new() };
+        a.signature = hex::encode(signing(by).sign(&admin_bytes(&a)).to_bytes());
+        a
+    };
+    let judged = |a: &AdminCommand| verify_admin(st, a, &fleet(), n, &[7; 32], now, 4);
+    let good = order(OWNER, 50);
+    assert_eq!(judged(&good), Ok(()));
+    assert!(verify_admin(st, &good, &[1; 32], n, &[7; 32], now, 4).is_err(), "another fleet");
+    assert!(verify_admin(st, &good, &fleet(), n, &[8; 32], now, 4).is_err(), "another action");
+    assert!(verify_admin(st, &good, &fleet(), n - 1, &[7; 32], now, 4).is_err(), "a log not yet read");
+    assert!(verify_admin(st, &good, &fleet(), n + 1, &[7; 32], now, 4).is_ok());
+    assert!(verify_admin(st, &good, &fleet(), n, &[7; 32], now, 5).is_err(), "a sequence used");
+    assert!(verify_admin(st, &good, &fleet(), n, &[7; 32], now + FRESH_SECONDS + 1, 4).is_err(), "expired");
+    assert!(judged(&order(2, 61)).is_err(), "a member is no admin");
+    assert!(judged(&order(OWNER, 61)).is_err(), "another account's device");
+    let mut unsigned = good.clone();
+    unsigned.sequence += 1;
+    assert!(judged(&unsigned).is_err(), "changed after signing");
+
+    let sig = hex::encode(signing(61).sign(b"do it").to_bytes());
+    let member = |account: u8, by: u8, bytes: &[u8]| verify_member(st, &public(account), &public(by), bytes, &sig, Purpose::ContentWrite, now);
+    assert_eq!(member(2, 61, b"do it"), Ok(()));
+    assert!(member(2, 61, b"do that").is_err());
+    assert!(member(OWNER, 61, b"do it").is_err());
+    assert!(member(99, 61, b"do it").is_err());
+
+    // the pin: the log is read on only if it passes through the same entry
+    let head = cache.head();
+    let pinned = |count: u64, head: Key| {
+        let mut c = AuthorityCache::new(fleet(), admins());
+        c.pin(count, head)?;
+        Ok::<_, String>(c)
+    };
+    assert!(pinned(0, [1; 32]).is_err());
+    assert!(cache.pin(n, head).is_err(), "only before a replay");
+    let mut c = pinned(n, head).unwrap();
+    c.append(&records[..2]).unwrap();
+    assert!(c.current().is_err(), "behind the pin");
+    c.append(&records[2..]).unwrap();
+    assert!(c.current().is_ok());
+    let mut other = pinned(n, [1; 32]).unwrap();
+    other.append(&records[..2]).unwrap();
+    assert!(other.append(&records[2..]).unwrap_err().contains("persisted pin"));
+    assert_eq!(other.count(), 2, "nothing of a refused page is kept");
+}
