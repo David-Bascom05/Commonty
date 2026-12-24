@@ -7,7 +7,10 @@ crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: 
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: FalseDone
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Hidden
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Lost
+crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: OverHalf
+crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: OverRoom
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: StartAfterStop
+crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Stopped
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Twice
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: TwoCopies
 crate::computers: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: WrongBox
@@ -15,11 +18,12 @@ crate::computers: #[derive(Clone, Debug)] pub enum Step
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: Agent { b: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: AgentRestart { b: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: Away { b: u64 }
+crate::computers: #[derive(Clone, Debug)] pub enum Step :: Count { b: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: Days { seconds: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: Finish { b: u64, which: u64, fails: bool }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: LoseAnswer { b: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: LoseAsk { b: u64, reached: bool }
-crate::computers: #[derive(Clone, Debug)] pub enum Step :: Member { what: u64, computer: u64 }
+crate::computers: #[derive(Clone, Debug)] pub enum Step :: Member { what: u64, computer: u64, size: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: Reboot { b: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: Replay { b: u64, which: u64 }
 crate::computers: #[derive(Clone, Debug)] pub enum Step :: ServiceRestart { b: u64 }

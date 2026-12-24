@@ -36,7 +36,7 @@ fn no_order_is_lost_doubled_or_falsely_told_as_done() {
     let covered = covered.into_inner().unwrap();
     println!("{covered:?}");
     // the faults and the work really happen
-    for what in ["order begun", "told as done", "told as failed", "order taken already", "order waits for its computer", "restore", "order replayed", "agreed", "box rebooted", "box away over a day"] {
+    for what in ["order begun", "told as done", "told as failed", "order taken already", "order waits for its computer", "restore", "order replayed", "agreed", "box rebooted", "box away over a day", "a box counted differently"] {
         assert!(covered.get(what).copied().unwrap_or(0) > 20, "{what}: {:?}", covered.get(what));
     }
 }
@@ -48,10 +48,10 @@ fn no_order_is_lost_doubled_or_falsely_told_as_done() {
 fn a_stop_for_a_box_away_over_a_day_is_not_forgotten() {
     let agent = Step::Agent { b: 0 };
     let done = Step::Finish { b: 0, which: 0, fails: false };
-    let mut steps = vec![Step::Member { what: 0, computer: 0 }];
+    let mut steps = vec![Step::Member { what: 0, computer: 0, size: 0 }];
     // create, then start, taken and done
     steps.extend([agent.clone(), agent.clone(), done.clone(), agent.clone(), agent.clone(), done.clone(), agent.clone()]);
-    steps.push(Step::Member { what: 2, computer: 0 });
+    steps.push(Step::Member { what: 2, computer: 0, size: 0 });
     steps.extend([Step::Wait { seconds: 86_401 }, Step::Reboot { b: 0 }]);
     let outcome = run_script(&Orders { steps: steps.len() }, 0, &steps, true);
     assert!(outcome.failure.is_none(), "{}", story(0, &steps, &outcome));
@@ -63,8 +63,8 @@ fn a_stop_for_a_box_away_over_a_day_is_not_forgotten() {
 #[test]
 fn an_order_taken_and_offered_again_late_is_not_told_as_never_done() {
     let agent = Step::Agent { b: 0 };
-    let create = Step::Member { what: 0, computer: 1 };
-    let steps = vec![create, agent.clone(), agent.clone(), Step::AgentRestart { b: 0 }, agent.clone(), Step::Wait { seconds: 126 }, agent.clone(), Step::Member { what: 8, computer: 1 }, agent, Step::Member { what: 5, computer: 1 }];
+    let create = Step::Member { what: 0, computer: 1, size: 0 };
+    let steps = vec![create, agent.clone(), agent.clone(), Step::AgentRestart { b: 0 }, agent.clone(), Step::Wait { seconds: 126 }, agent.clone(), Step::Member { what: 8, computer: 1, size: 0 }, agent, Step::Member { what: 5, computer: 1, size: 0 }];
     let outcome = run_script(&Orders { steps: steps.len() }, 0, &steps, true);
     assert!(outcome.failure.is_none(), "{}", story(0, &steps, &outcome));
 }
@@ -75,9 +75,9 @@ fn an_order_taken_and_offered_again_late_is_not_told_as_never_done() {
 fn a_box_that_comes_back_starts_nothing_the_member_stopped() {
     let agent = Step::Agent { b: 0 };
     let finish = Step::Finish { b: 0, which: 0, fails: false };
-    let create = Step::Member { what: 0, computer: 1 };
+    let create = Step::Member { what: 0, computer: 1, size: 0 };
     let made = [create, agent.clone(), agent.clone(), finish.clone(), agent.clone(), agent.clone(), finish.clone()];
-    let stop = Step::Member { what: 2, computer: 1 };
+    let stop = Step::Member { what: 2, computer: 1, size: 0 };
     let mut steps = made.to_vec();
     steps.extend([Step::Away { b: 0 }, stop, Step::Reboot { b: 0 }, finish]);
     for b in [0, 1] {

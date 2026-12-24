@@ -192,6 +192,7 @@ crate::compute: impl Computers :: pub fn close_owner(&mut self, owner: &[u8; 32]
 crate::compute: impl Computers :: pub fn confirm(&mut self, box_id: u64, held: &[String], now: u64) -> bool
 crate::compute: impl Computers :: pub fn create(&mut self, owner: &[u8; 32], member: &str, ask: &Ask, on: &Candidate, now: u64) -> Result<(), String>
 crate::compute: impl Computers :: pub fn forget(&mut self, now: u64)
+crate::compute: impl Computers :: pub fn may_change(&self, owner: &str, id: &str, what: &str, boxes: &[Candidate], policy: &Policy) -> Result<(), String>
 crate::compute: impl Computers :: pub fn of<'a>(&'a self, owner: &'a str) -> impl Iterator<Item = (&'a String, &'a Kept)>
 crate::compute: impl Computers :: pub fn outcomes(&mut self, box_id: u64, done: &[Done]) -> Result<bool, String>
 crate::compute: impl Computers :: pub fn pending(&self, id: &str, k: &Kept) -> Option<String>
@@ -221,6 +222,7 @@ crate::compute: pub const NO_ROOM: &str
 crate::compute: pub const OPERATION: &str
 crate::compute: pub const OSES: &[&str]
 crate::compute: pub const OVERHEAD: u64
+crate::compute: pub const RESTORE_PAST_HALF: &str
 crate::compute: pub const SIGNED_FOR: u64
 crate::compute: pub const WAIT: u64
 crate::compute: pub fn image_of(k: &Kept) -> String

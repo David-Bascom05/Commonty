@@ -10,8 +10,11 @@
 //! the service's start of computers left running (main.rs, `restore`), and the
 //! work that needs a VM (create, start, stop, resize, rebuild).
 //!
-//! Held throughout: never two running copies, never a start after a stop, and
-//! the only copy of a disk is never cleared.
+//! Held throughout: never two running copies, never a start after a stop, the
+//! only copy of a disk is never cleared, My hardware only never takes more
+//! than half of what the member's boxes have, a box's computers never more
+//! than the room it gives them, and no computer is stopped unless its member
+//! asked or something of it failed.
 //!
 //! Simulated: VMs, the clock, when each piece of work ends, work failing,
 //! answers lost both ways, the service and the agent restarting, boxes
@@ -21,7 +24,7 @@ use commonty_compute_box::computer::Os;
 use commonty_compute_box::host::{Change, Config, Host, Job, Offer, Record};
 use commonty_compute_box::order::{Order, Pins};
 use commonty_control_agent::compute::{hand_on_with, held_in};
-use commonty_control_worker::compute::{Ask, Candidate, Computers, Done, Policy, MOST_DONE};
+use commonty_control_worker::compute::{Ask, Candidate, Computers, Counted, Done, Policy, Res, MOST_DONE, OVERHEAD};
 use commonty_control_worker::wire::Envelope;
 use commonty_sim::{Fail, Model, Rng, Run};
 use ed25519_dalek::SigningKey;
@@ -37,11 +40,14 @@ const SSH: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEdI+TVBXYlu7jmlev7EteKTU
 /// the member's computers, at most
 const COMPUTERS: u64 = 3;
 const BOXES: usize = 2;
+/// each box whole, and the room it gives computers: (millicores, GiB)
+const WHOLE: [(u64, u64); BOXES] = [(8000, 16), (4000, 12)];
+const ROOM: [(u64, u64); BOXES] = [(6000, 10), (3000, 6)];
 
 #[derive(Clone, Debug)]
 pub enum Step {
     /// the member's ask: create, or a change of one of their computers
-    Member { what: u64, computer: u64 },
+    Member { what: u64, computer: u64, size: u64 },
     /// the box's agent does its next thing: asks the controller, or hands an
     /// order on to the compute service
     Agent { b: u64 },
@@ -59,6 +65,8 @@ pub enum Step {
     Wait { seconds: u64 },
     /// a box loses its connection to the controller, or has it back
     Away { b: u64 },
+    /// a box stops counting toward what the member added, or counts again
+    Count { b: u64 },
     /// days, as far as what waits for a box goes
     Days { seconds: u64 },
 }
@@ -84,6 +92,12 @@ pub enum Kind {
     Lost,
     /// all quiet, and a computer its member is shown running is down
     Down,
+    /// My hardware only takes more than half of what the member added
+    OverHalf,
+    /// a box holds more than the room it gives computers
+    OverRoom,
+    /// a computer is told to stop, unasked and with nothing of it failed
+    Stopped,
 }
 
 /// What the service is working on
@@ -144,6 +158,10 @@ struct World {
     /// computers the member's last ask stopped, deleted or purged, each with
     /// the count the orders had reached then
     member_stopped: BTreeMap<String, u64>,
+    /// computers the member ever asked to stop, restart, delete or purge
+    asked_down: BTreeSet<String>,
+    /// the boxes that count toward what the member added
+    counted: [bool; BOXES],
 }
 
 impl Drop for World {
@@ -189,8 +207,8 @@ fn config(root: &std::path::Path, b: usize, key: &SigningKey) -> Config {
         systemctl: none.clone(),
         mkfs_fat: none.clone(),
         mcopy: none,
-        cpu_millis: 8000,
-        memory: 16 * GIB,
+        cpu_millis: ROOM[b].0,
+        memory: ROOM[b].1 * GIB,
         time_policy: None,
         orders_gid: None,
         now_gid: None,
@@ -217,7 +235,7 @@ impl World {
                 confirmed: BTreeSet::new(),
             });
         }
-        Ok(World { ctl: Computers::default(), boxes, key, now: 1_000_000, root, begun: BTreeSet::new(), signed: Vec::new(), failed: BTreeSet::new(), made: BTreeSet::new(), member_stopped: BTreeMap::new() })
+        Ok(World { ctl: Computers::default(), boxes, key, now: 1_000_000, root, begun: BTreeSet::new(), signed: Vec::new(), failed: BTreeSet::new(), made: BTreeSet::new(), member_stopped: BTreeMap::new(), asked_down: BTreeSet::new(), counted: [true; BOXES] })
     }
 
     fn candidates(&self) -> Vec<Candidate> {
@@ -229,12 +247,33 @@ impl World {
                 active: true,
                 ours: true,
                 genuine: true,
-                capabilities: vec!["compute".into(), "compute-cpu:8000".into(), "compute-memory:16384".into()],
+                capabilities: vec![
+                    "compute".into(),
+                    format!("compute-cpu:{}", ROOM[b].0),
+                    format!("compute-memory:{}", ROOM[b].1 * 1024),
+                    format!("box-cpu:{}", WHOLE[b].0),
+                    format!("box-memory:{}", WHOLE[b].1 * 1024),
+                ],
                 kvm: true,
                 images: vec!["nixos".into()],
                 jobs: Default::default(),
             })
             .collect()
+    }
+
+    /// What the engine does before it asks: what the member added
+    fn count(&mut self) {
+        let mut own = Res::default();
+        for b in (0..BOXES).filter(|b| self.counted[*b]) {
+            own.cpu_millis += WHOLE[b].0;
+            own.memory += WHOLE[b].1 * GIB;
+        }
+        self.ctl.allowances.insert(owner_hex(), Counted { all: own, boxes: (0..BOXES).filter(|b| self.counted[*b]).map(box_id).collect(), own });
+    }
+
+    /// All the member reserves with My hardware only, running or not
+    fn reserved(&self) -> (u64, u64) {
+        self.ctl.kept.values().filter(|k| k.mine_only && k.trashed == 0).fold((0, 0), |r, k| (r.0 + k.held().cpu_millis, r.1 + k.held().memory))
     }
 
     fn status(&self, b: usize) -> Value {
@@ -270,7 +309,21 @@ impl World {
         Ok(())
     }
 
-    fn member(&mut self, what: u64, computer: u64, run: &mut Run) {
+    /// An ask of the member's: whatever it does, it takes My hardware only no
+    /// further past half
+    fn member(&mut self, what: u64, computer: u64, size: u64, run: &mut Run) -> Result<(), Fail<Kind>> {
+        self.count();
+        let was = self.reserved();
+        self.ask(what, computer, size, run);
+        let now = self.reserved();
+        let own = self.ctl.allowances[&owner_hex()].own;
+        if now.0 > was.0.max(own.cpu_millis / 2) || now.1 > was.1.max(own.memory / 2) {
+            return Err(Fail { kind: Kind::OverHalf, detail: format!("My hardware only went from {was:?} to {now:?}, half being {:?}", (own.cpu_millis / 2, own.memory / 2)) });
+        }
+        Ok(())
+    }
+
+    fn ask(&mut self, what: u64, computer: u64, size: u64, run: &mut Run) {
         let id = cid(computer % COMPUTERS);
         let verbs = ["create", "start", "stop", "restart", "rebuild", "delete", "restore", "purge", "stop", "start"];
         let what = verbs[(what % verbs.len() as u64) as usize];
@@ -280,11 +333,11 @@ impl World {
                 name: format!("c{}", computer % COMPUTERS),
                 os: String::new(),
                 image: Some("commonty/nixos".into()),
-                cpu_millis: 1000,
-                memory: GIB,
+                cpu_millis: 1000 * (1 + size % 4),
+                memory: (1 + size / 4 % 5) * GIB,
                 root_bytes: 8 * GIB,
                 home_bytes: GIB,
-                place: "any".into(),
+                place: if size / 20 % 3 == 0 { "any".into() } else { "myHardwareOnly".into() },
                 user: "dana".into(),
                 ssh_keys: vec![SSH.into()],
             };
@@ -296,7 +349,10 @@ impl World {
                 run.op();
                 run.count("created");
             }
-        } else if self.ctl.change(&OWNER, &id, what, self.now).is_ok() {
+        } else if self.may_change(&id, what) && self.ctl.change(&OWNER, &id, what, self.now).is_ok() {
+            if ["stop", "restart", "delete", "purge"].contains(&what) {
+                self.asked_down.insert(id.clone());
+            }
             if ["stop", "delete", "purge"].contains(&what) {
                 let at = self.ctl.boxes.values().map(|o| o.seq).max().unwrap_or(0);
                 self.member_stopped.insert(id.clone(), at);
@@ -308,6 +364,11 @@ impl World {
             run.count("changed");
             self.failed.remove(&id);
         }
+    }
+
+    /// The engine's check before a change (engine.rs, "computer-change")
+    fn may_change(&self, id: &str, what: &str) -> bool {
+        self.ctl.may_change(&owner_hex(), id, what, &self.candidates(), &Policy::default()).is_ok()
     }
 
     /// The agent's next step: an ask of the controller, or an order handed on
@@ -354,6 +415,13 @@ impl World {
         a.more = orders.len() > 1;
         match orders.into_iter().next() {
             Some(o) => {
+                if let Ok(Order::Stop { id } | Order::Delete { id, .. }) = serde_json::from_str::<Order>(&o.payload) {
+                    // a start that failed, or ran out unanswered, is stopped too, and said
+                    let said = self.failed.contains(&id) || self.ctl.kept.get(&id).is_some_and(|k| !k.failed.is_empty());
+                    if !self.asked_down.contains(&id) && !said {
+                        return Err(Fail { kind: Kind::Stopped, detail: format!("the controller stops {id}: its member never asked, and nothing of it failed") });
+                    }
+                }
                 if let Ok(order @ (Order::Keep { .. } | Order::Start { .. })) = serde_json::from_str::<Order>(&o.payload) {
                     if self.member_stopped.get(order.id()).is_some_and(|at| o.sequence > *at) {
                         return Err(Fail { kind: Kind::StartAfterStop, detail: format!("the controller asks for a {} of {} after the member stopped it", order.verb(), order.id()) });
@@ -545,7 +613,11 @@ impl World {
     fn step(&mut self, step: &Step, run: &mut Run) -> Result<(), Fail<Kind>> {
         let n = |b: &u64| (*b % BOXES as u64) as usize;
         match step {
-            Step::Member { what, computer } => self.member(*what, *computer, run),
+            Step::Member { what, computer, size } => self.member(*what, *computer, *size, run)?,
+            Step::Count { b } => {
+                self.counted[n(b)] ^= true;
+                run.count("a box counted differently");
+            }
             Step::Agent { b } => {
                 if !self.boxes[n(b)].away {
                     self.agent(n(b), run)?
@@ -593,6 +665,14 @@ impl World {
 
     /// What holds at every moment
     fn copies(&self) -> Result<(), Fail<Kind>> {
+        for (b, k) in self.candidates().iter().enumerate() {
+            let held: Vec<_> = self.ctl.kept.values().filter(|x| x.box_id == k.id && x.running && x.trashed == 0).map(|x| x.held()).collect();
+            let cpu: u64 = held.iter().map(|r| r.cpu_millis).sum();
+            let memory: u64 = held.iter().map(|r| r.memory + OVERHEAD).sum();
+            if cpu > ROOM[b].0 || memory > ROOM[b].1 * GIB {
+                return Err(Fail { kind: Kind::OverRoom, detail: format!("box {}: {cpu} millicores and {memory} bytes shown running, the room being {:?} GiB", k.id, ROOM[b]) });
+            }
+        }
         for n in 0..COMPUTERS {
             let id = cid(n);
             let up: Vec<u64> = (0..BOXES).filter(|b| self.boxes[*b].up.contains(&id)).map(box_id).collect();
@@ -769,7 +849,7 @@ impl Model for Orders {
         // each run has its own mix of faults, so some are common in it
         let faults = r.swarm(0b1111111);
         // every run has a computer to fight over from the start
-        let mut out = vec![Step::Member { what: 0, computer: 0 }];
+        let mut out = vec![Step::Member { what: 0, computer: 0, size: r.below(60) }];
         for _ in 0..self.steps {
             let b = r.below(BOXES as u64);
             let fault = r.below(100);
@@ -784,8 +864,9 @@ impl Model for Orders {
                 23 if faults & 64 != 0 => Step::Days { seconds: 86_401 + r.below(86_400) },
                 // what the hold after a boot is about
                 24..=29 if faults & 16 != 0 => Step::Reboot { b },
+                30 => Step::Count { b },
                 _ => match r.below(100) {
-                    0..=24 => Step::Member { what: r.below(10), computer: r.below(COMPUTERS) },
+                    0..=24 => Step::Member { what: r.below(10), computer: r.below(COMPUTERS), size: r.below(60) },
                     25..=59 => Step::Agent { b },
                     60..=92 => Step::Finish { b, which: r.below(4), fails: faults & 2 != 0 && r.chance(60) },
                     _ => Step::Wait { seconds: r.below(90) },
