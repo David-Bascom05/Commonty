@@ -525,5 +525,33 @@ class Macs(unittest.TestCase):
         self.assertIn("gh issue create", job)
 
 
+class Folders(unittest.TestCase):
+    """A job that works in a folder of its own names the repository's scripts by $GITHUB_WORKSPACE."""
+
+    RELATIVE = re.compile(r"""(?:^|[\s;(])(?:python3?|bash|sh|"\$PY")(?: -\S+)* \.github/""", re.M)
+
+    def lost(self, text):
+        out = []
+        for name, job in jobs(text).items():
+            head, *steps = re.split(r"\n      - ", job)
+            if not re.search(r"defaults:\n\s+run:\n(?:\s+shell:.*\n)?\s+working-directory: ", head):
+                continue
+            for step in steps:
+                code = "\n".join(l for l in step.splitlines() if not l.lstrip().startswith("#"))
+                if "working-directory: ${{ github.workspace }}" not in code and self.RELATIVE.search(code):
+                    out.append(name)
+        return out
+
+    def test_no_script_is_looked_for_in_the_jobs_own_folder(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            self.assertEqual(self.lost(path.read_text()), [], path.name)
+
+    def test_the_rule_sees_the_case_it_is_for(self):
+        text = (WORKFLOWS / "app.yml").read_text()
+        whole = 'python3 -B "$GITHUB_WORKSPACE/.github/test-run.py"'
+        self.assertIn(whole, text)
+        self.assertEqual(self.lost(text.replace(whole, "python3 -B .github/test-run.py")), ["linux"])
+
+
 if __name__ == "__main__":
     unittest.main()
