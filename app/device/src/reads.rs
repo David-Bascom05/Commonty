@@ -91,8 +91,6 @@ pub const SAVE_FILE_MAX: usize = 1 << 20;
 
 /// The most a read the window asked for waits on the boxes
 pub const READ_DEADLINE: Duration = Duration::from_secs(15);
-/// The most a change waits for the client while a sync has it
-pub const WRITE_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Views {

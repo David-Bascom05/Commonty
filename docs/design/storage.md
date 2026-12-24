@@ -1248,9 +1248,13 @@ sync). Three rules, each a test:
    when the client is back. Only plain screen state goes that way (the apps
    shown and their order, Photos' and Movies' preferences): a key, a counter,
    a grant or a record of who may do what goes into the catalog on the disk
-   before it counts, or the change is refused. Other changes (account, boxes) wait at most 5 s
-   for the client, which the sync hands back between its steps, then say
-   "storage is busy syncing, try again". Every wait on the window's path has
+   before it counts. No change is refused for a sync: while one waits, the
+   sync begins no call to a box and leaves the one under way to end by
+   itself, its answer noted and "not asked" told to the sync, so the client
+   is home within a call's look (20 ms) and the sync goes on at the loop's
+   next look. After five passes in a row that gave way, the next may keep a
+   change for a second at most, so a sync ends however often something
+   changes. Every wait on the window's path has
    a bound: a box read the window asked for gives up after 15 s with "the
    boxes did not answer".
 3. One box. A piece is read from the nearest box that holds it, by the

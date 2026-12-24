@@ -10,6 +10,7 @@ pub mod allowance;
 pub mod android;
 pub mod apps;
 pub mod ask_pace;
+pub mod beside;
 pub mod boxes;
 pub mod buckets;
 pub mod control;

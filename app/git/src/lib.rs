@@ -9,6 +9,8 @@ mod e2e_queue;
 #[cfg(all(test, unix))]
 mod e2e_restore;
 pub mod ci;
+#[cfg(all(test, unix))]
+mod no_wait;
 pub mod git;
 pub mod gitworld;
 pub mod local;
