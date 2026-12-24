@@ -25,6 +25,9 @@ use you::You;
 use zeroize::Zeroizing;
 
 mod log;
+// the admin's command runs on Linux and Mac only
+#[cfg(all(test, unix))]
+mod e2e;
 #[cfg(test)]
 mod tests;
 mod you;

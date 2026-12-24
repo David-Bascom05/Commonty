@@ -32,6 +32,7 @@ pub const KEPT: &[&str] = &[
     "movies/state",
     "movies/trash",
     "movies/prefs",
+    "projects/",
 ];
 
 /// The files a save may leave in the inbox while a sync has the client:

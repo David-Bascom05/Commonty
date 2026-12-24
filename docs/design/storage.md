@@ -1204,7 +1204,8 @@ sync). Three rules, each a test:
 1. Local first. Everything a screen needs to draw is on the device: the
    catalog (lists, versions, settings files' places), and the bytes of small
    state files (settings, kept allows and switches, catalogs of a service,
-   library indexes: files up to 4 MB in the folders the app names). Those
+   library indexes, Projects' changes: files up to 4 MB in the folders the app
+   names). Those
    bytes are kept as the sealed chunks the boxes hold (`keep/` beside the
    catalog, at most 32 MB, oldest read first out), so they are encrypted at
    rest exactly as the bundle cache is, and a chunk is named by its hash, so
