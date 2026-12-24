@@ -192,3 +192,95 @@ fn missing_or_changed_names_anchor_never_reuses_an_unattested_prefix() {
     u.set_names_key(Some(Speaker::public(&key(77))));
     assert_eq!(u.access_read(&rec, &d, &dev).unwrap().changes.len(), 1);
 }
+
+// Answers from a Worker, with its pages of an access record changed by `edit`
+// (given the request's `from`).
+type Edit = Box<dyn Fn(u64, &mut serde_json::Value) + Send>;
+
+struct Pages {
+    to: Local,
+    edit: std::sync::Arc<std::sync::Mutex<Option<Edit>>>,
+}
+
+impl commonty_accounts::transport::Transport for Pages {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<commonty_accounts::transport::Answer, String> {
+        let mut a = self.to.call(method, path, body)?;
+        if path == "/v1/access/read" {
+            if let Some(edit) = self.edit.lock().unwrap().as_ref() {
+                let from = serde_json::from_slice::<serde_json::Value>(body).unwrap()["from"].as_u64().unwrap();
+                let mut v: serde_json::Value = serde_json::from_slice(&a.body).unwrap();
+                edit(from, &mut v);
+                a.body = v.to_string().into_bytes();
+            }
+        }
+        Ok(a)
+    }
+}
+
+#[test]
+fn a_record_is_read_page_by_page_and_a_page_that_cannot_be_is_refused() {
+    use commonty_accounts_worker::orgs::{PAGE, RECORD_CHANGES};
+    let fleet = Speaker::public(&key(200));
+    let admins = vec![admin().public_key().to_openssh().unwrap()];
+    let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let local = Local::new(Worker::new(fleet, admins.clone()));
+    *local.now.lock().unwrap() = real;
+    local.service.lock().unwrap().set_names_key(key(77));
+    let edit = std::sync::Arc::new(std::sync::Mutex::new(None::<Edit>));
+    let through = || {
+        let u = Users::new(Box::new(Pages { to: local.clone(), edit: edit.clone() }), fleet, admins.clone());
+        u.set_names_key(Some(Speaker::public(&key(77))));
+        u
+    };
+    let u = through();
+    let (d, dev) = fleet_with(&u, &admin());
+    let rec = u.access_create(&d, &dev, &d, Kind::Personal).unwrap();
+    for (i, name) in ["one", "two", "three", "four"].into_iter().enumerate() {
+        u.access_change(&rec, i as u64 + 1, &d, &dev, &json!({"do": "addTeam", "name": name})).unwrap();
+    }
+    // a new device each time: nothing of the record kept
+    let read = |e: Edit| {
+        *edit.lock().unwrap() = Some(e);
+        let got = through().access_read(&rec, &d, &dev).map(|c| c.changes.len());
+        *edit.lock().unwrap() = None;
+        got
+    };
+
+    // two changes a page: each page is asked for where the last one ended
+    let two = |_: u64, v: &mut serde_json::Value| v["changes"].as_array_mut().unwrap().truncate(2);
+    assert_eq!(read(Box::new(two)).unwrap(), 5);
+
+    // as many changes as a page may hold are read and checked (and these do
+    // not check out); one more is not a page
+    let copies = |n: u64| -> Edit {
+        Box::new(move |_, v| {
+            let one = v["changes"][0].clone();
+            v["changes"] = serde_json::Value::Array(vec![one; n as usize]);
+        })
+    };
+    let err = read(copies(PAGE)).unwrap_err();
+    assert!(err.contains("does not check out"), "{err}");
+    let err = read(copies(PAGE + 1)).unwrap_err();
+    assert!(err.contains("is not a record"), "{err}");
+
+    // the longest record a Worker may tell of, and one change longer
+    let tells = |n: u64| -> Edit { Box::new(move |_, v| v["count"] = n.into()) };
+    assert_eq!(read(tells(RECORD_CHANGES * 2)).unwrap(), 5);
+    let err = read(tells(RECORD_CHANGES * 2 + 1)).unwrap_err();
+    assert!(err.contains("is not a record"), "{err}");
+
+    // a count that changes between two pages
+    let err = read(Box::new(|from, v| {
+        v["changes"].as_array_mut().unwrap().truncate(2);
+        v["count"] = (5 + from).into();
+    }))
+    .unwrap_err();
+    assert!(err.contains("is not a record"), "{err}");
+
+    // and one shorter than what this device has already checked
+    let kept = through();
+    assert_eq!(kept.access_read(&rec, &d, &dev).unwrap().changes.len(), 5);
+    *edit.lock().unwrap() = Some(Box::new(|_, v| v["count"] = 4.into()));
+    let err = kept.access_read(&rec, &d, &dev).unwrap_err();
+    assert!(err.contains("is not a record"), "{err}");
+}
