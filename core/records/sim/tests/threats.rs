@@ -1,5 +1,6 @@
 //! One test for each threat in docs/design/records.md, and one for each hole
 //! the simulator found, told directly.
+use commonty_records::Disk as _;
 use commonty_records::batch::MOST_STEP;
 use commonty_records::replica::set;
 use commonty_records::{Access, Batch, Kind, LogId, Op, Refused, Replica, Seal};
@@ -30,8 +31,8 @@ fn delete(d: &mut Device) {
 }
 /// Everything `from` holds, to `to`
 fn give(from: &Device, to: &mut Device) {
-    if let Some(s) = from.settled_bytes() {
-        to.start_from(&s);
+    if let Some(head) = from.settled_head() {
+        to.start_from_head(&head, |name| from.page(name));
     }
     let batches: Vec<_> = from.batches().map(|(l, n, b)| (l, n, b.to_vec())).collect();
     for (l, n, b) in batches {
@@ -117,7 +118,7 @@ fn lying_checkpoint() {
     let mut lie = a.make_checkpoint().unwrap();
     // the same cells but for one byte of one value
     let keys = commonty_records::ListKeys { seal: [3; 32], cut: [4; 32] };
-    let mut cells = lie.cells(&keys).unwrap();
+    let mut cells = lie.cells(&keys, &a.disk.pages()).unwrap();
     let (mut key, mut at) = (None, None);
     cells.each(|k, v| {
         if let Some(v) = v.iter().find(|v| v.bytes == b"true") {
@@ -127,7 +128,7 @@ fn lying_checkpoint() {
     let (key, at) = (key.unwrap(), at.unwrap());
     let op = Op { table: key.table.to_string(), record: key.record, field: key.field.to_string(), member: key.member.clone(), kind: key.kind, time: 0, creates: false, value: Some(b"True".to_vec()), replaces: vec![at] };
     cells.apply(&op, 1_000, at);
-    (lie.root, lie.pages) = commonty_records::checkpoint::tree(&cells, &keys).unwrap();
+    lie.root = commonty_records::checkpoint::tree(&cells, &keys, &*a.disk.pages()).unwrap();
     assert!(!b.verify(&lie));
     assert!(!b.owes_ack() && b.settled().is_none());
 }
@@ -150,20 +151,22 @@ fn a_newcomer_takes_only_what_every_writer_agreed_to() {
     put(&mut a, "f", "v");
     exchange(&mut a, &mut c);
     settle(&mut a, &mut c);
-    let settled = a.settled_bytes().unwrap();
-    assert!(!device([4; 16], &access(&[A, B])).start_from(&settled));
-    assert!(!device([4; 16], &access(&[B])).start_from(&settled));
+    let settled = a.settled_head().unwrap();
+    let take = |d: &mut Device| d.start_from_head(&settled, |name| a.page(name));
+    assert!(!take(&mut device([4; 16], &access(&[A, B]))));
+    assert!(!take(&mut device([4; 16], &access(&[B]))));
     let mut newcomer = device([4; 16], &without_b);
-    assert!(newcomer.start_from(&settled));
+    assert!(take(&mut newcomer));
     assert_eq!(value(&newcomer, "f").as_deref(), Some("v"));
     // found: every writer that agreed was removed since, cut below where it
     // said so: the newcomer still reads what they settled
     let mut both_lost = without_b.clone();
     remove(&mut both_lost, &a, A);
     remove(&mut both_lost, &a, C);
+    let take = |d: &mut Device| d.start_from_head(&settled, |name| a.page(name));
     both_lost.admit([4; 16], Vec::new());
     let mut newcomer = device([4; 16], &both_lost);
-    assert!(newcomer.start_from(&settled));
+    assert!(take(&mut newcomer));
     assert_eq!(value(&newcomer, "f").as_deref(), Some("v"));
 }
 

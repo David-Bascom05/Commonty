@@ -8,15 +8,21 @@ crate: pub mod world
 crate: pub use script::
 crate: pub use world::
 crate::io: #[derive(Clone, Copy, Debug, Default)] pub struct SimSeal
-crate::io: #[derive(Clone, Debug, Default)] pub struct MemDisk
-crate::io: #[derive(Clone, Debug, Default)] pub struct MemDisk :: pub data: Vec<u8>
-crate::io: #[derive(Clone, Debug, Default)] pub struct MemDisk :: pub fuse: Option<u32>
-crate::io: #[derive(Clone, Debug, Default)] pub struct MemDisk :: pub synced: usize
+crate::io: #[derive(Default)] pub struct MemDisk
+crate::io: #[derive(Default)] pub struct MemDisk :: pub data: Vec<u8>
+crate::io: #[derive(Default)] pub struct MemDisk :: pub fuse: Option<u32>
+crate::io: #[derive(Default)] pub struct MemDisk :: pub pages: Arc<SimPages>
+crate::io: #[derive(Default)] pub struct MemDisk :: pub synced: usize
+crate::io: #[derive(Default)] pub struct SimPages(Mutex<Written>)
+crate::io: impl Clone for MemDisk
 crate::io: impl Disk for MemDisk
 crate::io: impl MemDisk
 crate::io: impl MemDisk :: pub fn crash(&mut self, torn: u64)
 crate::io: impl MemDisk :: pub fn died(&self) -> bool
+crate::io: impl PageStore for SimPages
 crate::io: impl Seal for SimSeal
+crate::io: impl SimPages
+crate::io: impl SimPages :: pub fn copy(&self) -> SimPages
 crate::model: pub fn expected(written: &[Batch], access: &Access) -> View
 crate::model: pub fn of(cells: &commonty_records::Cells) -> View
 crate::model: pub fn visible(mut view: View) -> View
@@ -56,7 +62,7 @@ crate::shrink: pub fn shrink(script: &Script, cfg: &Config) -> Script
 crate::world: #[derive(Default)] pub struct Box_
 crate::world: #[derive(Default)] pub struct Box_ :: pub batches: BTreeMap<(LogId, u64), Vec<u8>>
 crate::world: #[derive(Default)] pub struct Box_ :: pub candidates: BTreeMap<(u64, Option<Hash>), Vec<u8>>
-crate::world: #[derive(Default)] pub struct Box_ :: pub settled: Option<(u64, Vec<u8>)>
+crate::world: #[derive(Default)] pub struct Box_ :: pub settled: Option<Settled>
 crate::world: #[derive(Default)] pub struct Coverage
 crate::world: #[derive(Default)] pub struct Coverage :: pub crashes: u64
 crate::world: #[derive(Default)] pub struct Coverage :: pub forgot: u64
@@ -85,3 +91,4 @@ crate::world: pub struct World :: pub coverage: Coverage
 crate::world: pub struct World :: pub people: Vec<Person>
 crate::world: pub struct World :: pub written: Vec<Batch>
 crate::world: pub type Device = Replica<MemDisk, SimSeal>
+crate::world: pub type Settled = (u64, Vec<u8>, BTreeMap<Hash, Vec<u8>>)

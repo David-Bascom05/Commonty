@@ -419,6 +419,53 @@ fn a_damaged_journal_is_recovered_from() {
     }
 }
 
+/// The checkpoint's pages are a file of their own. Lost or damaged, the store
+/// says so rather than open with less, and takes them from the box again
+#[test]
+fn a_lost_or_damaged_page_file_is_recovered_from() {
+    let dir = tempfile::TempDir::new().unwrap();
+    for how in ["lost", "a bad byte", "cut short"] {
+        let place = DirStore::create_local(&dir.path().join(format!("box {how}"))).unwrap();
+        let boxes: [&dyn PieceStore; 1] = [&place];
+        let at = dir.path().join(format!("a {how}"));
+        let mut a = db(&at, 11);
+        let mut b = db(&dir.path().join(format!("b {how}")), 12);
+        a.sync(&boxes).unwrap();
+        b.sync(&boxes).unwrap();
+        for i in 0..2000 {
+            song(&mut a, &format!("{i}"));
+        }
+        a.sync(&boxes).unwrap();
+        settle(&mut a, &mut b, &boxes);
+        song(&mut a, "after");
+        drop(a);
+        let _ = std::fs::remove_file(at.join("view"));
+        let pages = at.join("pages");
+        let mut bytes = std::fs::read(&pages).unwrap();
+        assert!(bytes.len() > 100_000, "{} bytes of pages", bytes.len());
+        match how {
+            "lost" => std::fs::remove_file(&pages).unwrap(),
+            "a bad byte" => {
+                // in every page: whichever are in use, one of them is hit
+                for at in (200..bytes.len()).step_by(4000) {
+                    bytes[at] ^= 1;
+                }
+                std::fs::write(&pages, &bytes).unwrap()
+            }
+            _ => std::fs::write(&pages, &bytes[..bytes.len() / 2]).unwrap(),
+        }
+        let open = Db::open(&at, keys(11, 1), Box::new(|_| Standing::Now), Indexes::default());
+        assert!(open.is_err(), "{how}: opened without its pages");
+        let (mut a, found) = Db::recover(&at, keys(11, 1), Box::new(|_| Standing::Now), Indexes::default()).unwrap();
+        assert!(found.settled_lost, "{how}");
+        a.sync(&boxes).unwrap();
+        a.sync(&boxes).unwrap();
+        let held = titles(&a);
+        assert_eq!(held.len(), 2001, "{how}");
+        assert!(held.contains(&"after".to_string()), "{how}: the change no box had");
+    }
+}
+
 /// A missing key is not damage: nothing is set aside for want of one
 #[test]
 fn a_missing_key_is_never_recovered_from() {

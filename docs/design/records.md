@@ -187,11 +187,16 @@ level of the tree. So that a cell's key fits a page, a table's or a field's
 name is at most 64 bytes and a set member at most 256; a larger value is cut
 into pieces of 8 KiB.
 
-A device keeps the pages of the checkpoint it stands on and only its changes
-since: a cell is read from its pages when asked for, and the next checkpoint
-is those pages with the changes put in, the same list another device builds
-from scratch. The pages themselves are still in memory, not left on disk, and
-so is the read copy the app sees.
+A device keeps the pages of the checkpoint it stands on in one file of its
+folder (`pages`, sealed as the boxes hold them) and reads a cell from them when
+asked for; the journal names them by the checkpoint's root alone, and they are
+synced before it does. In memory it holds only its latest changes: past 32,000
+changed cells it puts them into pages of its own, which the journal does not
+name and which are made again if lost. The next checkpoint is those pages with
+the changes put in, the same list another device builds from scratch. A page
+file lost or damaged is never read as less: the store refuses to open, or to
+confirm a write, and [`Db::recover`] takes the checkpoint from a box again. The
+read copy the app sees is still in memory.
 
 1. A device writes a checkpoint.
 2. Each other open writer folds the same batches, compares, and puts its

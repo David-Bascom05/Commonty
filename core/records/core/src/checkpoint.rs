@@ -10,14 +10,58 @@ use commonty_storage::lists;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const MAGIC: &[u8; 4] = b"CRC2";
 /// A cell is cut into items of at most this many bytes
 const CHUNK: usize = 8 << 10;
 
-/// The pages of a checkpoint's list, by name
-pub type Pages = BTreeMap<Hash, Arc<[u8]>>;
+/// Where a device keeps the pages of its lists, out of memory: by name, each
+/// sealed. A page is put and synced before the journal names it.
+pub trait PageStore: Send + Sync {
+    fn get(&self, name: &Hash) -> io::Result<Option<Vec<u8>>>;
+    /// Keeps `bytes`, again if what is held under `name` is not them
+    fn put(&self, name: &Hash, bytes: &[u8]) -> io::Result<()>;
+    fn sync(&self) -> io::Result<()>;
+    /// How many bytes it takes
+    fn len(&self) -> u64;
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Lets go of every page `keep` does not want; it may keep more
+    fn retain(&self, keep: &dyn Fn(&Hash) -> bool) -> io::Result<()>;
+}
+
+/// Pages in memory, for a disk that is
+#[derive(Default)]
+pub struct MemPages(Mutex<BTreeMap<Hash, Vec<u8>>>);
+
+impl MemPages {
+    fn held(&self) -> std::sync::MutexGuard<'_, BTreeMap<Hash, Vec<u8>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl PageStore for MemPages {
+    fn get(&self, name: &Hash) -> io::Result<Option<Vec<u8>>> {
+        Ok(self.held().get(name).cloned())
+    }
+    fn put(&self, name: &Hash, bytes: &[u8]) -> io::Result<()> {
+        self.held().insert(*name, bytes.to_vec());
+        Ok(())
+    }
+    fn sync(&self) -> io::Result<()> {
+        Ok(())
+    }
+    fn len(&self) -> u64 {
+        self.held().values().map(|p| p.len() as u64).sum()
+    }
+    fn retain(&self, keep: &dyn Fn(&Hash) -> bool) -> io::Result<()> {
+        self.held().retain(|name, _| keep(name));
+        Ok(())
+    }
+}
 
 /// How far a checkpoint, or a device, has applied a log
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -43,7 +87,6 @@ pub struct Checkpoint {
     pub floor: BTreeMap<LogId, u64>,
     /// the root of the paged list of the cells (`commonty_storage::lists`)
     pub root: Vec<u8>,
-    pub pages: Arc<Pages>,
 }
 
 /// Bytes that keep their order when more follows them
@@ -142,24 +185,35 @@ pub fn read_cell(key: &[u8], bytes: &[u8]) -> bool {
 /// Where a page not here yet comes from
 type Fetch<'a> = &'a mut dyn FnMut(&Hash) -> Option<Vec<u8>>;
 
-/// The list's pages in memory, asking for one not yet here
-struct Held<'a> {
-    pages: RefCell<Pages>,
-    fetch: RefCell<Fetch<'a>>,
+/// The list's pages in a store, asking `fetch` for one it lacks
+struct Stored<'a> {
+    store: &'a dyn PageStore,
+    fetch: RefCell<Option<Fetch<'a>>>,
 }
 
-impl lists::Pages for Held<'_> {
+impl<'a> Stored<'a> {
+    fn new(store: &'a dyn PageStore) -> Stored<'a> {
+        Stored { store, fetch: RefCell::new(None) }
+    }
+}
+
+/// A page as it was named, or none
+fn whole(store: &dyn PageStore, name: &Hash) -> io::Result<Option<Vec<u8>>> {
+    Ok(store.get(name)?.filter(|p| hash(p) == *name))
+}
+
+impl lists::Pages for Stored<'_> {
     fn get(&self, name: &Hash) -> io::Result<Option<Vec<u8>>> {
-        if let Some(page) = self.pages.borrow().get(name) {
-            return Ok(Some(page.to_vec()));
+        if let Some(page) = whole(self.store, name)? {
+            return Ok(Some(page));
         }
-        let Some(page) = (self.fetch.borrow_mut())(name).filter(|p| hash(p) == *name) else { return Ok(None) };
-        self.pages.borrow_mut().insert(*name, page.as_slice().into());
+        let mut fetch = self.fetch.borrow_mut();
+        let Some(page) = fetch.as_mut().and_then(|f| f(name)).filter(|p| hash(p) == *name) else { return Ok(None) };
+        self.store.put(name, &page)?;
         Ok(Some(page))
     }
     fn put(&mut self, name: &Hash, bytes: &[u8]) -> io::Result<()> {
-        self.pages.get_mut().insert(*name, bytes.into());
-        Ok(())
+        self.store.put(name, bytes)
     }
 }
 
@@ -167,18 +221,25 @@ impl lists::Pages for Held<'_> {
 const KEPT: usize = 64;
 
 /// A checkpoint's list, read a page at a time as cells are asked for. Every
-/// cell of it was read once when it was taken, so none can fail to read now.
+/// cell of it was read once when it was taken. A page that fails to read
+/// since is never taken for an empty one: `failed` says so, and whoever holds
+/// it confirms nothing more.
 pub(crate) struct Base {
     root: lists::Root,
     keys: lists::Keys,
-    pages: Arc<Pages>,
+    pages: Arc<dyn PageStore>,
+    failed: Arc<AtomicBool>,
     opened: Mutex<BTreeMap<Hash, Arc<lists::Page>>>,
     names: Mutex<BTreeSet<Arc<str>>>,
 }
 
 impl lists::Pages for Base {
     fn get(&self, name: &Hash) -> io::Result<Option<Vec<u8>>> {
-        Ok(self.pages.get(name).map(|p| p.to_vec()))
+        let page = whole(&*self.pages, name);
+        if !matches!(page, Ok(Some(_))) {
+            self.failed.store(true, Ordering::Relaxed);
+        }
+        page
     }
     fn put(&mut self, _: &Hash, _: &[u8]) -> io::Result<()> {
         Err(io::Error::other("a base is only read"))
@@ -197,6 +258,10 @@ impl lists::Pages for Base {
 }
 
 impl Base {
+    pub(crate) fn root(&self) -> Vec<u8> {
+        self.root.encode()
+    }
+
     fn name(&self, name: &str) -> Arc<str> {
         let Ok(mut names) = self.names.lock() else { return name.into() };
         if let Some(n) = names.get(name) {
@@ -228,7 +293,9 @@ impl Base {
             bytes.extend_from_slice(&value.bytes);
             !stopped
         });
-        debug_assert!(read.is_ok(), "a page read before does not read");
+        if read.is_err() {
+            self.failed.store(true, Ordering::Relaxed);
+        }
         if !stopped && !cell.is_empty() {
             give(&cell, &bytes);
         }
@@ -238,8 +305,15 @@ impl Base {
     fn bytes(&self, at: &[u8]) -> Option<(Vec<u8>, u32)> {
         let mut bytes = Vec::new();
         let mut chunks = 0u32;
-        while let Ok(Some(v)) = self.root.get(Some(&self.keys), &[at, &chunks.to_be_bytes()].concat(), self) {
-            bytes.extend(v.bytes);
+        loop {
+            match self.root.get(Some(&self.keys), &[at, &chunks.to_be_bytes()].concat(), self) {
+                Ok(Some(v)) => bytes.extend(v.bytes),
+                Ok(None) => break,
+                Err(_) => {
+                    self.failed.store(true, Ordering::Relaxed);
+                    return None;
+                }
+            }
             chunks += 1;
         }
         (chunks > 0).then_some((bytes, chunks))
@@ -252,20 +326,20 @@ impl Base {
     }
 }
 
-/// The list of `cells`: its root and pages. The same cells give the same,
-/// whoever builds it and from whatever base. None where one is past what a
-/// list takes
-pub fn tree(cells: &Cells, keys: &lists::Keys) -> Option<(Vec<u8>, Arc<Pages>)> {
-    let mut none = |_: &Hash| None;
+/// The list of `cells`: its root, its pages put into `store`. The same cells
+/// give the same, whoever builds it and from whatever base. None where one is
+/// past what a list takes or a page fails
+pub fn tree(cells: &Cells, keys: &lists::Keys, store: &dyn PageStore) -> Option<Vec<u8>> {
+    let mut held = Stored::new(store);
     let Some(base) = cells.base() else {
-        let mut held = Held { pages: RefCell::default(), fetch: RefCell::new(&mut none) };
         let mut all = Vec::new();
         cells.each(|k, v| all.extend(items(k, v)));
-        let root = lists::Root::of(Some(keys), all, &mut held).ok()?;
-        return Some((root.encode(), Arc::new(held.pages.into_inner())));
+        return Some(lists::Root::of(Some(keys), all, &mut held).ok()?.encode());
     };
-    // the base's list, changed where the cells were
-    let mut held = Held { pages: RefCell::new((*base.pages).clone()), fetch: RefCell::new(&mut none) };
+    // the base's list, changed where the cells were; its pages brought over if
+    // they are kept elsewhere
+    let mut from = |name: &Hash| base.pages.get(name).ok().flatten();
+    held.fetch = RefCell::new(Some(&mut from));
     let mut root = base.root.clone();
     let mut changes = lists::Changes::new();
     for (key, values) in cells.changed() {
@@ -281,21 +355,21 @@ pub fn tree(cells: &Cells, keys: &lists::Keys) -> Option<(Vec<u8>, Arc<Pages>)> 
             changes.insert([at.as_slice(), &chunk.to_be_bytes()].concat(), None);
         }
     }
+    if base.failed.load(Ordering::Relaxed) {
+        return None;
+    }
     root.change(Some(keys), changes, &mut held).ok()?;
     root.flush(Some(keys), &mut held).ok()?;
-    let used = root.pages(Some(keys), &held).ok()?;
-    let mut pages = held.pages.into_inner();
-    pages.retain(|name, _| used.contains(name));
-    Some((root.encode(), Arc::new(pages)))
+    Some(root.encode())
 }
 
-/// Reads the whole list under `root`, taking each page from `fetch`: every
-/// page. None if any of it cannot be had or does not check out
-pub fn gather(root: &[u8], keys: &lists::Keys, mut fetch: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<Pages> {
-    let root = lists::Root::decode(root).ok()?;
-    let held = Held { pages: RefCell::default(), fetch: RefCell::new(&mut fetch) };
+/// Reads the whole list under `root` into `store`, taking from `fetch` each
+/// page it lacks. False if any of it cannot be had or does not check out
+pub fn gather<'a>(root: &[u8], keys: &lists::Keys, store: &'a dyn PageStore, fetch: Option<Fetch<'a>>) -> bool {
+    let Ok(root) = lists::Root::decode(root) else { return false };
+    let held = Stored { store, fetch: RefCell::new(fetch) };
     let (mut cell, mut bytes, mut next, mut good) = (Vec::new(), Vec::new(), 0u32, true);
-    root.each(Some(keys), &held, &mut |item, value| {
+    let read = root.each(Some(keys), &held, &mut |item, value| {
         let Some((of, chunk)) = item.split_last_chunk::<4>() else {
             good = false;
             return;
@@ -309,17 +383,33 @@ pub fn gather(root: &[u8], keys: &lists::Keys, mut fetch: impl FnMut(&Hash) -> O
         good &= *chunk == next.to_be_bytes();
         next = next.wrapping_add(1);
         bytes.extend_from_slice(&value.bytes);
-    })
-    .ok()?;
-    good &= cell.is_empty() || read_cell(&cell, &bytes);
-    good.then(|| held.pages.into_inner())
+    });
+    read.is_ok() && good && (cell.is_empty() || read_cell(&cell, &bytes))
 }
 
 /// The names of the pages under `root`, without reading the leaves
-pub fn page_names(root: &[u8], keys: &lists::Keys, mut fetch: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<BTreeSet<Hash>> {
+pub fn page_names<'a>(root: &[u8], keys: &lists::Keys, store: &'a dyn PageStore, fetch: Option<Fetch<'a>>) -> Option<BTreeSet<Hash>> {
+    if root.is_empty() {
+        return Some(BTreeSet::new());
+    }
     let root = lists::Root::decode(root).ok()?;
-    let held = Held { pages: RefCell::default(), fetch: RefCell::new(&mut fetch) };
+    let held = Stored { store, fetch: RefCell::new(fetch) };
     root.pages(Some(keys), &held).ok()
+}
+
+/// The cells of the list under `root`, read from `store` as they are asked
+/// for. For a list [`gather`] has read, or [`tree`] made
+pub(crate) fn cells_of(root: &[u8], keys: &lists::Keys, store: &Arc<dyn PageStore>, failed: &Arc<AtomicBool>) -> Cells {
+    if root.is_empty() {
+        return Cells::default();
+    }
+    match lists::Root::decode(root) {
+        Ok(root) => Cells::of_base(Arc::new(Base { root, keys: keys.clone(), pages: store.clone(), failed: failed.clone(), opened: Mutex::default(), names: Mutex::default() })),
+        Err(_) => {
+            failed.store(true, Ordering::Relaxed);
+            Cells::default()
+        }
+    }
 }
 
 impl Checkpoint {
@@ -355,30 +445,7 @@ impl Checkpoint {
         hash(&self.manifest())
     }
 
-    /// The manifest and every page, as one string of bytes
-    pub fn encode(&self) -> Vec<u8> {
-        let mut w = Writer::default();
-        w.bytes(&self.manifest());
-        w.varint(self.pages.len() as u64);
-        for p in self.pages.values() {
-            w.bytes(p);
-        }
-        w.0
-    }
-
-    pub fn decode(bytes: &[u8]) -> Option<Checkpoint> {
-        let mut outer = Reader(bytes);
-        let mut checkpoint = Checkpoint::decode_manifest(outer.bytes()?)?;
-        let mut pages = Pages::new();
-        for _ in 0..outer.count(1)? {
-            let page = outer.bytes()?;
-            pages.insert(hash(page), page.into());
-        }
-        checkpoint.pages = Arc::new(pages);
-        outer.done().then_some(checkpoint)
-    }
-
-    /// A manifest alone: the checkpoint without its pages
+    /// The checkpoint a manifest names
     pub fn decode_manifest(manifest: &[u8]) -> Option<Checkpoint> {
         let mut r = Reader(manifest);
         if r.raw(4)? != MAGIC {
@@ -402,25 +469,16 @@ impl Checkpoint {
             floor.insert(log, r.varint()?);
         }
         let root = r.bytes()?.to_vec();
-        r.done().then_some(Checkpoint { access, after, frontier, floor, root, pages: Arc::default() })
+        r.done().then_some(Checkpoint { access, after, frontier, floor, root })
     }
 
-    /// The cells its pages hold, read as they are asked for; none if a page is
-    /// lacking or wrong
-    pub fn cells(&self, keys: &lists::Keys) -> Option<Cells> {
-        if self.root.is_empty() {
-            return Some(Cells::default());
+    /// The cells its pages in `store` hold, read as they are asked for; none
+    /// if a page is lacking or wrong
+    pub fn cells(&self, keys: &lists::Keys, store: &Arc<dyn PageStore>) -> Option<Cells> {
+        if !self.root.is_empty() && !gather(&self.root, keys, &**store, None) {
+            return None;
         }
-        gather(&self.root, keys, |name| self.pages.get(name).map(|p| p.to_vec()))?;
-        Some(self.cells_checked(keys))
-    }
-
-    /// The same for a checkpoint whose cells were all read when it was taken
-    pub(crate) fn cells_checked(&self, keys: &lists::Keys) -> Cells {
-        match lists::Root::decode(&self.root) {
-            Ok(root) => Cells::of_base(Arc::new(Base { root, keys: keys.clone(), pages: self.pages.clone(), opened: Mutex::default(), names: Mutex::default() })),
-            Err(_) => Cells::default(),
-        }
+        Some(cells_of(&self.root, keys, store, &Arc::default()))
     }
 }
 
@@ -441,6 +499,7 @@ mod tests {
             seed ^= seed << 17;
             seed % below
         };
+        let store: Arc<dyn PageStore> = Arc::new(MemPages::default());
         for round in 0..20 {
             let (mut held, mut all) = (Cells::default(), Cells::default());
             let mut ats: BTreeMap<(u64, u64), OpRef> = BTreeMap::new();
@@ -459,11 +518,11 @@ mod tests {
                     all.apply(&op, step * 1000 + i, at);
                 }
                 assert!(held == all, "round {round} step {step}");
-                let (root, pages) = tree(&held, &keys).unwrap();
-                assert_eq!((&root, &pages), (&tree(&all, &keys).unwrap().0, &tree(&all, &keys).unwrap().1), "round {round} step {step}");
+                let root = tree(&held, &keys, &*store).unwrap();
+                assert_eq!(root, tree(&all, &keys, &*store).unwrap(), "round {round} step {step}");
                 if next(3) != 0 {
-                    let cp = Checkpoint { access: 0, after: None, frontier: Frontier::new(), floor: BTreeMap::new(), root, pages };
-                    held = cp.cells(&keys).unwrap();
+                    let cp = Checkpoint { access: 0, after: None, frontier: Frontier::new(), floor: BTreeMap::new(), root };
+                    held = cp.cells(&keys, &store).unwrap();
                 }
             }
         }

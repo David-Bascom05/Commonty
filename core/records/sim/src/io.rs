@@ -1,14 +1,24 @@
 //! The simulated disk and sealing.
-use commonty_records::{Disk, LogId, Seal};
+use commonty_records::{Disk, Hash, LogId, PageStore, Seal};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 /// A disk whose unsynced tail a crash tears. With `fuse` set it dies after
 /// that many more operations: what follows is lost, as when power goes in the
 /// middle of a write or a clean-up.
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub struct MemDisk {
+    pub pages: Arc<SimPages>,
     pub data: Vec<u8>,
     pub synced: usize,
     pub fuse: Option<u32>,
+}
+
+/// A copy of the folder has pages of its own
+impl Clone for MemDisk {
+    fn clone(&self) -> MemDisk {
+        MemDisk { pages: Arc::new(self.pages.copy()), data: self.data.clone(), synced: self.synced, fuse: self.fuse }
+    }
 }
 
 impl MemDisk {
@@ -29,13 +39,66 @@ impl MemDisk {
     pub fn crash(&mut self, torn: u64) {
         let extra = (self.data.len() - self.synced) as u64;
         let keep = self.synced + (torn % (extra + 1)) as usize;
+        self.pages.crash();
         self.data.truncate(keep);
         self.synced = keep;
         self.fuse = None;
     }
 }
 
+/// Pages as a disk holds them: what was not synced is lost by a crash
+#[derive(Default)]
+pub struct SimPages(Mutex<Written>);
+
+/// The pages, and the names of those not yet synced
+type Written = (BTreeMap<Hash, Vec<u8>>, BTreeSet<Hash>);
+
+impl SimPages {
+    fn held(&self) -> std::sync::MutexGuard<'_, Written> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn crash(&self) {
+        let mut held = self.held();
+        let unsynced = std::mem::take(&mut held.1);
+        held.0.retain(|name, _| !unsynced.contains(name));
+    }
+
+    /// A copy of its own, for a copy of the disk
+    pub fn copy(&self) -> SimPages {
+        SimPages(Mutex::new(self.held().clone()))
+    }
+}
+
+impl PageStore for SimPages {
+    fn get(&self, name: &Hash) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.held().0.get(name).cloned())
+    }
+    fn put(&self, name: &Hash, bytes: &[u8]) -> std::io::Result<()> {
+        let mut held = self.held();
+        if held.0.get(name).is_none_or(|p| p != bytes) {
+            held.0.insert(*name, bytes.to_vec());
+            held.1.insert(*name);
+        }
+        Ok(())
+    }
+    fn sync(&self) -> std::io::Result<()> {
+        self.held().1.clear();
+        Ok(())
+    }
+    fn len(&self) -> u64 {
+        self.held().0.values().map(|p| p.len() as u64).sum()
+    }
+    fn retain(&self, keep: &dyn Fn(&Hash) -> bool) -> std::io::Result<()> {
+        self.held().0.retain(|name, _| keep(name));
+        Ok(())
+    }
+}
+
 impl Disk for MemDisk {
+    fn pages(&self) -> Arc<dyn PageStore> {
+        self.pages.clone()
+    }
     // a dead process hears nothing back, so a dead disk says nothing either
     fn append(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         if self.alive() {

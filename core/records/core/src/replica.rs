@@ -2,18 +2,24 @@
 //! checkpoint, the cells they fold into, and its own log.
 use commonty_records_rules::{self as rules, Cut, Need};
 use crate::batch::{Batch, Kind, Op, OpRef, MOST_BATCH, MOST_MEMBER, MOST_NAME};
-use crate::checkpoint;
+use crate::checkpoint::{self, PageStore};
 use crate::checkpoint::{count, Checkpoint, Frontier, Head};
 use crate::codec::{Reader, Writer};
 use crate::disk::{entries, frame, salvage, Disk};
 use crate::state::{Cells, Key, DELETED};
 use crate::{hash, Access, Hash, LogId, Seal};
-use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 
 /// a batch of more changes than this is not kept decoded
 const SHED_OVER: usize = 16;
 const E_BATCH: u8 = 1;
+/// Changed cells held in memory before they are put into pages
+const FLUSH_AT: usize = 32 << 10;
+/// Pages no longer in use that are not worth clearing out
+const SPARE_PAGES: u64 = 8 << 20;
 const E_BASE: u8 = 2;
 const E_CANDIDATE: u8 = 3;
 /// a batch written here, not one read back or another writer's
@@ -75,6 +81,15 @@ pub struct Replica<D: Disk, S: Seal> {
     after: u64,
     pub log: LogId,
     pub disk: D,
+    pages: Arc<dyn PageStore>,
+    /// a page failed to read: nothing more is confirmed until reopened
+    failed: Arc<AtomicBool>,
+    /// changes held past this many are put into pages of this device's own
+    pub flush_at: usize,
+    /// pages out of use are cleared once they are this much more than twice those in use
+    pub spare_pages: u64,
+    /// how many bytes of pages were in use when last counted
+    live: u64,
     seal: S,
     access: Access,
     base: Base,
@@ -92,7 +107,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Opens what the journal holds; a torn tail is cut off. An unreadable
     /// journal is an error, never an empty store.
     pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self> {
-        let mut r = Replica { after: 0, log, disk, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false };
+        let pages = disk.pages();
+        let mut r = Replica { after: 0, log, disk, pages, failed: Arc::default(), flush_at: FLUSH_AT, spare_pages: SPARE_PAGES, live: 0, seal, access, base: Base::default(), held: BTreeMap::new(), fold: Fold::default(), candidate: None, ack: None, broken: false };
         let journal = r.disk.read()?;
         let read = entries(&journal);
         // anything that does not open is said, never passed over: it may be
@@ -116,9 +132,13 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     // what the batches stand on: without it, nothing is shown as if whole
                     let base = r.seal.open_local(body).as_deref().and_then(read_base);
                     let keys = r.seal.list_keys();
-                    r.base = base.filter(|b| b.checkpoint.cells(&keys).is_some()).ok_or_else(|| bad("the journal's checkpoint does not open"))?;
+                    r.base = base.filter(|b| b.checkpoint.cells(&keys, &r.pages).is_some()).ok_or_else(|| bad("the journal's checkpoint does not open"))?;
                 }
-                E_CANDIDATE => r.candidate = r.seal.open_local(body).as_deref().and_then(Checkpoint::decode).map(|c| (c.id(), c)),
+                E_CANDIDATE => {
+                    let keys = r.seal.list_keys();
+                    let kept = r.seal.open_local(body).as_deref().and_then(Checkpoint::decode_manifest).filter(|c| c.cells(&keys, &r.pages).is_some());
+                    r.candidate = kept.map(|c| (c.id(), c));
+                }
                 _ => return Err(bad("the journal holds what a newer version wrote")),
             }
         }
@@ -131,7 +151,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     /// Whether the journal failed to take something: reopen before writing
     pub fn broken(&self) -> bool {
-        self.broken
+        self.broken || self.failed.load(Ordering::Relaxed)
     }
 
     fn append(&mut self, entry: &[u8]) {
@@ -141,45 +161,60 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     /// A new device's start, or one left behind: a settled checkpoint taken
-    /// from the store, as [`Replica::settled_bytes`] gives it
-    pub fn start_from(&mut self, settled: &[u8]) -> bool {
-        let Some(base) = read_base(settled) else { return false };
-        if base.checkpoint.cells(&self.seal.list_keys()).is_none() || base.id == self.base.id || !self.ahead_of_base(&base.checkpoint.frontier) || !self.agreed(&base) {
-            return false;
-        }
-        self.adopt(base);
-        true
-    }
-
-    /// [`Replica::start_from`] for a settled checkpoint kept in parts: `head` as
-    /// [`Replica::settled_head`] gives it, and each page by its hash from
-    /// `page`. A page this device already holds is not asked for again.
+    /// from the store, as [`Replica::settled_head`] gives it, and each page by
+    /// its hash from `page`. A page this device already holds is not asked for.
     pub fn start_from_head(&mut self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> bool {
         let Some((acks, manifest)) = read_acks(head) else { return false };
-        let Some(mut checkpoint) = Checkpoint::decode_manifest(manifest) else { return false };
+        let Some(checkpoint) = Checkpoint::decode_manifest(manifest) else { return false };
         let id = hash(manifest);
-        let mut base = Base { id: Some(id), checkpoint: checkpoint.clone(), acks };
+        let base = Base { id: Some(id), checkpoint, acks };
         // checked first: nothing is fetched for one that would not be taken
-        if base.id == self.base.id || !self.ahead_of_base(&base.checkpoint.frontier) || !self.agreed(&base) {
+        if base.id == self.base.id || base.checkpoint.id() != id || !self.ahead_of_base(&base.checkpoint.frontier) || !self.agreed(&base) {
             return false;
         }
-        let held = &self.base.checkpoint.pages;
-        let Some(pages) = checkpoint::gather(&checkpoint.root, &self.seal.list_keys(), |name| held.get(name).map(|p| p.to_vec()).or_else(|| page(name))) else { return false };
-        checkpoint.pages = pages.into();
-        if checkpoint.id() != id {
+        if !base.checkpoint.root.is_empty() && !checkpoint::gather(&base.checkpoint.root, &self.seal.list_keys(), &*self.pages, Some(&mut page)) {
             return false;
         }
-        base.checkpoint = checkpoint;
         self.adopt(base);
         true
     }
 
     /// The names of the pages under a [`Replica::settled_head`], taking those
     /// not held from `page`
-    pub fn pages_under(&self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<std::collections::BTreeSet<Hash>> {
+    pub fn pages_under(&self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<BTreeSet<Hash>> {
         let checkpoint = Checkpoint::decode_manifest(read_acks(head)?.1)?;
-        let held = &self.base.checkpoint.pages;
-        checkpoint::page_names(&checkpoint.root, &self.seal.list_keys(), |name| held.get(name).map(|p| p.to_vec()).or_else(|| page(name)))
+        checkpoint::page_names(&checkpoint.root, &self.seal.list_keys(), &*self.pages, Some(&mut page))
+    }
+
+    /// The names of the pages of a checkpoint held here
+    pub fn page_names(&self, checkpoint: &Checkpoint) -> Option<BTreeSet<Hash>> {
+        checkpoint::page_names(&checkpoint.root, &self.seal.list_keys(), &*self.pages, None)
+    }
+
+    /// One of them
+    pub fn page(&self, name: &Hash) -> Option<Vec<u8>> {
+        self.pages.get(name).ok().flatten().filter(|p| hash(p) == *name)
+    }
+
+    /// Lets go of pages nothing stands on any more, once they are as much as
+    /// those in use. Only for the one replica that writes here
+    pub fn compact(&mut self) {
+        if self.broken() || self.pages.len() <= 2 * self.live + self.spare_pages {
+            return;
+        }
+        let keys = self.seal.list_keys();
+        let mut keep = BTreeSet::new();
+        let checkpoints = [Some(&self.base.checkpoint), self.candidate.as_ref().map(|c| &c.1)];
+        let roots = checkpoints.into_iter().flatten().map(|c| c.root.clone()).chain(self.fold.cells.root());
+        for root in roots {
+            // what cannot be named is not thrown away
+            let Some(names) = checkpoint::page_names(&root, &keys, &*self.pages, None) else { return };
+            keep.extend(names);
+        }
+        if self.pages.sync().is_err() || self.pages.retain(&|name| keep.contains(name)).is_err() {
+            // only room is lost
+        }
+        self.live = self.pages.len();
     }
 
     fn adopt(&mut self, base: Base) {
@@ -209,8 +244,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let held = self.held.range((self.log, 0)..(self.log, before)).rev().find_map(|((_, n), v)| self.ops(&self.log, *n, v.first()?).iter().rev().find(|o| same(o))?.value.clone());
         let folded = || {
             let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
-            let cp = &self.base.checkpoint;
-            cp.cells_checked(&self.seal.list_keys()).get(&key)?.last().map(|v| v.bytes.clone())
+            checkpoint::cells_of(&self.base.checkpoint.root, &self.seal.list_keys(), &self.pages, &self.failed).get(&key)?.last().map(|v| v.bytes.clone())
         };
         held.or_else(folded).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes)
     }
@@ -219,7 +253,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// again: it agreed to that checkpoint and may be the only one left that
     /// holds what is under it
     pub fn take_over(&mut self, own: &Self) {
-        if own.base.id.is_some() && self.ahead_of_base(&own.base.checkpoint.frontier) {
+        // its pages brought over, where they are not kept in one place
+        let mut theirs = |name: &Hash| own.page(name);
+        let root = &own.base.checkpoint.root;
+        if own.base.id.is_some() && self.ahead_of_base(&own.base.checkpoint.frontier) && (root.is_empty() || checkpoint::gather(root, &self.seal.list_keys(), &*self.pages, Some(&mut theirs))) {
             self.base = own.base.clone();
             self.rewrite_journal();
             self.refold();
@@ -239,11 +276,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     /// The settled checkpoint and the agreements to it, to keep on the boxes
-    pub fn settled_bytes(&self) -> Option<Vec<u8>> {
-        self.base.id.map(|_| write_base(&self.base))
-    }
-
-    /// The same without the pages: the agreements and the manifest
+    /// beside its pages
     pub fn settled_head(&self) -> Option<Vec<u8>> {
         self.base.id.map(|_| {
             let mut w = write_acks(&self.base);
@@ -463,6 +496,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     for (index, op) in self.ops(&log, n, held).iter().enumerate() {
                         fold.cells.apply(op, b.num, OpRef { log, n, index: index as u32 });
                     }
+                    if fold.cells.changed().len() >= self.flush_at {
+                        self.flush(fold);
+                    }
                     if let Some(ack) = b.ack {
                         fold.acks.entry(ack).or_default().entry(log).or_insert(n);
                     }
@@ -477,9 +513,20 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
     }
 
+    /// Puts a fold's changes into pages of this device's own, so that memory
+    /// holds only the latest. The journal does not name them: they are made
+    /// again if lost
+    fn flush(&self, fold: &mut Fold) {
+        let keys = self.seal.list_keys();
+        if let Some(root) = checkpoint::tree(&fold.cells, &keys, &*self.pages) {
+            fold.cells = checkpoint::cells_of(&root, &keys, &self.pages, &self.failed);
+        }
+    }
+
     fn base_fold(&self) -> Fold {
         // checked when it was taken
-        Fold { cells: self.base.checkpoint.cells_checked(&self.seal.list_keys()), applied: self.base.checkpoint.frontier.clone(), ..Fold::default() }
+        let cells = checkpoint::cells_of(&self.base.checkpoint.root, &self.seal.list_keys(), &self.pages, &self.failed);
+        Fold { cells, applied: self.base.checkpoint.frontier.clone(), ..Fold::default() }
     }
 
     fn refold(&mut self) {
@@ -506,6 +553,10 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// Writes one batch: confirmed, on disk, when this returns
     pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused> {
         let (n, plain, batch) = self.next(ops, time)?;
+        // what it replaces was not all read
+        if self.broken() {
+            return Err(Refused::Disk);
+        }
         let sealed = self.seal.seal(&self.log, n, &plain);
         self.append(&Self::entry(&self.log, n, &sealed, true));
         if self.broken || self.disk.sync().is_err() {
@@ -623,8 +674,8 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if forgot {
             floor = under.iter().map(|(log, h)| (*log, h.count)).collect();
         }
-        let (root, pages) = checkpoint::tree(&cells, &self.seal.list_keys())?;
-        Some(Checkpoint { access: self.access.version, after: self.base.id, frontier: fold.applied.clone(), floor, root, pages })
+        let root = checkpoint::tree(&cells, &self.seal.list_keys(), &*self.pages)?;
+        Some(Checkpoint { access: self.access.version, after: self.base.id, frontier: fold.applied.clone(), floor, root })
     }
 
     /// A checkpoint of everything applied, to be agreed by every writer
@@ -634,17 +685,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         Some(cp)
     }
 
-    /// [`Replica::make_checkpoint`] where only what names it is wanted: its
-    /// pages are not copied
-    pub fn offer_checkpoint(&mut self) -> Option<Vec<u8>> {
-        let cp = self.checkpoint_of(&self.fold)?;
-        let manifest = cp.manifest();
-        self.take_candidate(cp);
-        Some(manifest)
-    }
-
     fn take_candidate(&mut self, cp: Checkpoint) {
-        let entry = frame(E_CANDIDATE, &self.seal.seal_local(&cp.encode()));
+        // the pages it names, on disk before it
+        if self.pages.sync().is_err() {
+            self.broken = true;
+        }
+        let entry = frame(E_CANDIDATE, &self.seal.seal_local(&cp.manifest()));
         self.append(&entry);
         let id = cp.id();
         self.ack = Some(id);
@@ -714,6 +760,9 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     fn rewrite_journal(&mut self) {
+        if self.pages.sync().is_err() {
+            self.broken = true;
+        }
         let mut journal = frame(E_BASE, &self.seal.seal_local(&write_base(&self.base)));
         let under = self.base.checkpoint.frontier.clone();
         self.held.retain(|(log, n), _| *n >= count(&under, log));
@@ -723,7 +772,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             }
         }
         if let Some((_, c)) = &self.candidate {
-            journal.extend_from_slice(&frame(E_CANDIDATE, &self.seal.seal_local(&c.encode())));
+            journal.extend_from_slice(&frame(E_CANDIDATE, &self.seal.seal_local(&c.manifest())));
         }
         // a failure leaves the old journal, which says the same with more
         if self.disk.replace(&journal).is_err() {
@@ -790,13 +839,14 @@ pub struct Cleaned {
     pub no_base: bool,
 }
 
-pub fn clean<S: Seal>(journal: &[u8], seal: &S) -> Cleaned {
+pub fn clean<S: Seal>(journal: &[u8], seal: &S, pages: &Arc<dyn PageStore>) -> Cleaned {
     let (found, passed) = salvage(journal);
     let mut out = Cleaned { journal: Vec::new(), passed, unopened: Vec::new(), base_unopened: None, no_base: true };
     let (mut base, mut batches) = (Vec::new(), Vec::new());
     for (kind, body) in found {
         match kind {
-            E_BASE => match seal.open_local(body).as_deref().and_then(read_base) {
+            // one whose pages are lacking is as good as one that does not open
+            E_BASE => match seal.open_local(body).as_deref().and_then(read_base).filter(|b| b.checkpoint.cells(&seal.list_keys(), pages).is_some()) {
                 Some(_) => {
                     out.no_base = false;
                     base = frame(E_BASE, body);
@@ -849,12 +899,12 @@ fn read_acks(body: &[u8]) -> Option<(BTreeMap<LogId, Agreed>, &[u8])> {
 
 fn write_base(base: &Base) -> Vec<u8> {
     let mut w = write_acks(base);
-    w.raw(&base.checkpoint.encode());
+    w.raw(&base.checkpoint.manifest());
     w.0
 }
 
 fn read_base(body: &[u8]) -> Option<Base> {
     let (acks, rest) = read_acks(body)?;
-    let checkpoint = Checkpoint::decode(rest)?;
+    let checkpoint = Checkpoint::decode_manifest(rest)?;
     Some(Base { id: Some(checkpoint.id()), checkpoint, acks })
 }

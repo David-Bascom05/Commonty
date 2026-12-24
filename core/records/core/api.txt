@@ -20,7 +20,7 @@ crate: pub type LogId = [u8; 16]
 crate: pub type RecordId = [u8; 16]
 crate: pub use access::Access
 crate: pub use batch::
-crate: pub use checkpoint::Checkpoint
+crate: pub use checkpoint::
 crate: pub use commonty_storage::lists::Keys as ListKeys
 crate: pub use disk::Disk
 crate: pub use replica::
@@ -85,25 +85,32 @@ crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Ch
 crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub after: Option<Hash>
 crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub floor: BTreeMap<LogId, u64>
 crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub frontier: Frontier
-crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub pages: Arc<Pages>
 crate::checkpoint: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Checkpoint :: pub root: Vec<u8>
+crate::checkpoint: #[derive(Default)] pub struct MemPages(Mutex<BTreeMap<Hash, Vec<u8>>>)
 crate::checkpoint: impl Base
 crate::checkpoint: impl Checkpoint
-crate::checkpoint: impl Checkpoint :: pub fn cells(&self, keys: &lists::Keys) -> Option<Cells>
-crate::checkpoint: impl Checkpoint :: pub fn decode(bytes: &[u8]) -> Option<Checkpoint>
+crate::checkpoint: impl Checkpoint :: pub fn cells(&self, keys: &lists::Keys, store: &Arc<dyn PageStore>) -> Option<Cells>
 crate::checkpoint: impl Checkpoint :: pub fn decode_manifest(manifest: &[u8]) -> Option<Checkpoint>
-crate::checkpoint: impl Checkpoint :: pub fn encode(&self) -> Vec<u8>
 crate::checkpoint: impl Checkpoint :: pub fn id(&self) -> Hash
 crate::checkpoint: impl Checkpoint :: pub fn manifest(&self) -> Vec<u8>
+crate::checkpoint: impl MemPages
+crate::checkpoint: impl PageStore for MemPages
 crate::checkpoint: impl lists::Pages for Base
-crate::checkpoint: impl lists::Pages for Held<'_>
+crate::checkpoint: impl lists::Pages for Stored<'_>
+crate::checkpoint: impl<'a> Stored<'a>
 crate::checkpoint: pub fn count(f: &Frontier, log: &LogId) -> u64
-crate::checkpoint: pub fn gather(root: &[u8], keys: &lists::Keys, mut fetch: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<Pages>
-crate::checkpoint: pub fn page_names(root: &[u8], keys: &lists::Keys, mut fetch: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<BTreeSet<Hash>>
+crate::checkpoint: pub fn gather<'a>(root: &[u8], keys: &lists::Keys, store: &'a dyn PageStore, fetch: Option<Fetch<'a>>) -> bool
+crate::checkpoint: pub fn page_names<'a>(root: &[u8], keys: &lists::Keys, store: &'a dyn PageStore, fetch: Option<Fetch<'a>>) -> Option<BTreeSet<Hash>>
 crate::checkpoint: pub fn read_cell(key: &[u8], bytes: &[u8]) -> bool
-crate::checkpoint: pub fn tree(cells: &Cells, keys: &lists::Keys) -> Option<(Vec<u8>, Arc<Pages>)>
+crate::checkpoint: pub fn tree(cells: &Cells, keys: &lists::Keys, store: &dyn PageStore) -> Option<Vec<u8>>
+crate::checkpoint: pub trait PageStore: Send + Sync
+crate::checkpoint: pub trait PageStore: Send + Sync :: fn get(&self, name: &Hash) -> io::Result<Option<Vec<u8>>>
+crate::checkpoint: pub trait PageStore: Send + Sync :: fn is_empty(&self) -> bool
+crate::checkpoint: pub trait PageStore: Send + Sync :: fn len(&self) -> u64
+crate::checkpoint: pub trait PageStore: Send + Sync :: fn put(&self, name: &Hash, bytes: &[u8]) -> io::Result<()>
+crate::checkpoint: pub trait PageStore: Send + Sync :: fn retain(&self, keep: &dyn Fn(&Hash) -> bool) -> io::Result<()>
+crate::checkpoint: pub trait PageStore: Send + Sync :: fn sync(&self) -> io::Result<()>
 crate::checkpoint: pub type Frontier = BTreeMap<LogId, Head>
-crate::checkpoint: pub type Pages = BTreeMap<Hash, Arc<[u8]>>
 crate::codec: #[derive(Default)] pub struct Writer(pub Vec<u8>)
 crate::codec: impl Writer
 crate::codec: impl Writer :: pub fn bytes(&mut self, v: &[u8])
@@ -130,6 +137,7 @@ crate::disk: pub struct Entries<'a> :: pub found: Vec<(u8, &'a[u8])>
 crate::disk: pub struct Entries<'a> :: pub good: usize
 crate::disk: pub trait Disk
 crate::disk: pub trait Disk :: fn append(&mut self, bytes: &[u8]) -> io::Result<()>
+crate::disk: pub trait Disk :: fn pages(&self) -> Arc<dyn PageStore>
 crate::disk: pub trait Disk :: fn read(&self) -> io::Result<Vec<u8>>
 crate::disk: pub trait Disk :: fn replace(&mut self, bytes: &[u8]) -> io::Result<()>
 crate::disk: pub trait Disk :: fn sync(&mut self) -> io::Result<()>
@@ -148,22 +156,22 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn batches(&self) ->
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn broken(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn cells(&self) -> &Cells
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&self, before: &Frontier) -> Option<std::collections::BTreeSet<(String, crate::RecordId)>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn compact(&mut self)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn drop_own_from(&mut self, n: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Option<Checkpoint>
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn offer_checkpoint(&mut self) -> Option<Vec<u8>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn owes_ack(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_differs(&self, head: &[u8], sent: u64) -> bool
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn pages_under(&self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<std::collections::BTreeSet<Hash>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page(&self, name: &Hash) -> Option<Vec<u8>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn page_names(&self, checkpoint: &Checkpoint) -> Option<BTreeSet<Hash>>
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn pages_under(&self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> Option<BTreeSet<Hash>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn raise(&mut self, num: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn rewrite_own(&mut self) -> Result<(), Refused>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn set_access(&mut self, access: Access)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled(&self) -> Option<&Checkpoint>
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_bytes(&self) -> Option<Vec<u8>>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn settled_head(&self) -> Option<Vec<u8>>
-crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from(&mut self, settled: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn start_from_head(&mut self, head: &[u8], mut page: impl FnMut(&Hash) -> Option<Vec<u8>>) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn stuck(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn take_over(&mut self, own: &Self)
@@ -172,7 +180,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn unsent(&self, fro
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify(&mut self, cp: &Checkpoint) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn verify_manifest(&mut self, manifest: &[u8]) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused>
-crate::replica: pub fn clean<S: Seal>(journal: &[u8], seal: &S) -> Cleaned
+crate::replica: pub fn clean<S: Seal>(journal: &[u8], seal: &S, pages: &Arc<dyn PageStore>) -> Cleaned
 crate::replica: pub fn set(table: &str, record: [u8; 16], field: &str, kind: Kind, member: &[u8], value: Option<&[u8]>) -> Op
 crate::replica: pub struct Cleaned
 crate::replica: pub struct Cleaned :: pub base_unopened: Option<Vec<u8>>
@@ -182,7 +190,9 @@ crate::replica: pub struct Cleaned :: pub passed: Vec<(usize, usize)>
 crate::replica: pub struct Cleaned :: pub unopened: Vec<(LogId, u64, Vec<u8>)>
 crate::replica: pub struct Replica<D: Disk, S: Seal>
 crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub disk: D
+crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub flush_at: usize
 crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub log: LogId
+crate::replica: pub struct Replica<D: Disk, S: Seal> :: pub spare_pages: u64
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub at: OpRef
 crate::state: #[derive(Clone, Debug, PartialEq, Eq)] pub struct Value :: pub bytes: Vec<u8>

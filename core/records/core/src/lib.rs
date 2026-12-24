@@ -20,7 +20,7 @@ pub mod words;
 pub use access::Access;
 pub use commonty_storage::lists::Keys as ListKeys;
 pub use batch::{Batch, Kind, Op, OpRef};
-pub use checkpoint::Checkpoint;
+pub use checkpoint::{Checkpoint, MemPages, PageStore};
 pub use disk::Disk;
 pub use replica::{Refused, Replica};
 pub use state::{Cells, Key, Value};

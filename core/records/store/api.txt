@@ -85,6 +85,11 @@ crate::journal: impl Disk for Journal
 crate::journal: impl Journal
 crate::journal: impl Journal :: pub fn new(path: PathBuf) -> io::Result<Journal>
 crate::journal: pub struct Journal
+crate::pages: impl Held
+crate::pages: impl PageFile
+crate::pages: impl PageFile :: pub fn new(path: PathBuf) -> PageFile
+crate::pages: impl PageStore for PageFile
+crate::pages: pub struct PageFile
 crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered
 crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub aside: Option<PathBuf>
 crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub missing: Vec<&'static str>

@@ -3,8 +3,11 @@ use commonty_records::replica::set;
 use commonty_records::{Access, Disk, Kind, LogId, Refused, Replica, Seal};
 
 #[derive(Clone, Default)]
-struct Mem(Vec<u8>);
+struct Mem(Vec<u8>, std::sync::Arc<commonty_records::MemPages>);
 impl Disk for Mem {
+    fn pages(&self) -> std::sync::Arc<dyn commonty_records::PageStore> {
+        self.1.clone()
+    }
     fn append(&mut self, b: &[u8]) -> std::io::Result<()> {
         self.0.extend_from_slice(b);
         Ok(())

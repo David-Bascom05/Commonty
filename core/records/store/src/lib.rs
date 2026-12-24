@@ -9,6 +9,7 @@ pub mod chain;
 pub mod envelope;
 pub mod files;
 mod journal;
+mod pages;
 pub mod rejoin;
 pub mod seal;
 pub mod store;
