@@ -60,6 +60,10 @@ class Workflows(unittest.TestCase):
             self.assertIn("grep -qE 'failure|cancelled'", gate, name)
             self.assertRegex(gate, r"\n    if: always\(\)", name)
 
+    def test_the_tests_that_need_nix_have_it_in_ci(self):
+        checks = jobs((WORKFLOWS / "os.yml").read_text())["checks"]
+        self.assertRegex(checks, r"VM_PLAN_NEEDS_NIX: 1\n +run: \|(\n.*)*?\.github/\$d")
+
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             if path.name != "release.yml":
