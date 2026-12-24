@@ -693,6 +693,8 @@ impl Pages {
     }
 
     fn put_back(&mut self, page: &str) -> Result<Value, String> {
+        // back already, and pressed again as the disk had refused it: kept now
+        if self.find(page).is_some() { return Ok(json!({ "ok": true })); }
         let sb = self.sidebars.values_mut().find(|d| d.deleted_pages().iter().any(|g| g.page == page)).ok_or("no such page")?;
         sb.put_back(page).map_err(err)?;
         let sid = sb.id();
@@ -1049,6 +1051,7 @@ pub(crate) mod tests {
         key: ed25519_dalek::SigningKey,
         links: Vec<Vec<DeviceKey>>,
         fail_puts: bool,
+        disk_full: bool,
         disk: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
         // the disk as the last put found it
         at_put: Rc<RefCell<BTreeMap<String, Vec<u8>>>>,
@@ -1070,14 +1073,14 @@ pub(crate) mod tests {
         fn sign(&self, m: &[u8]) -> [u8; 64] { ed25519_dalek::Signer::sign(&self.key, m).to_bytes() }
         fn device(&self) -> DeviceKey { self.key.verifying_key().to_bytes() }
         fn chain(&self) -> Chain { Chain { start: 0, links: self.links.clone() } }
-        fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { self.disk.borrow_mut().insert(name.into(), bytes.to_vec()); Ok(()) }
+        fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> { if self.disk_full { return Err("No space left on device".into()); } self.disk.borrow_mut().insert(name.into(), bytes.to_vec()); Ok(()) }
         fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> { Ok(self.disk.borrow().get(name).cloned()) }
     }
 
     fn key(n: u8) -> ed25519_dalek::SigningKey { ed25519_dalek::SigningKey::from_bytes(&[n; 32]) }
     pub(crate) fn public(n: u8) -> DeviceKey { key(n).verifying_key().to_bytes() }
     pub(crate) fn mem(w: &World, n: u8, links: Vec<Vec<DeviceKey>>) -> Mem {
-        Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk: Default::default(), at_put: Default::default() }
+        Mem { w: w.clone(), key: key(n), links, fail_puts: false, disk_full: false, disk: Default::default(), at_put: Default::default() }
     }
 
     fn two() -> (Mem, Mem, Shared) {
@@ -1808,7 +1811,10 @@ pub(crate) mod tests {
         assert_eq!(gone(&mut a).len(), 2);
         a.handle(&json!({ "do": "put_back", "page": three })).unwrap();
         assert!(titles(&mut a).contains("Three -Four"), "{}", titles(&mut a));
-        assert!(a.handle(&json!({ "do": "put_back", "page": three })).is_err(), "it is there");
+        let once = a.all_nodes().len();
+        a.handle(&json!({ "do": "put_back", "page": three })).unwrap();
+        assert_eq!(a.all_nodes().len(), once, "it is there, and stays there once");
+        assert!(a.handle(&json!({ "do": "put_back", "page": "ab".repeat(16) })).is_err());
     }
 
     // What others wrote in a deleted table, or in the comments of a deleted
@@ -1882,6 +1888,50 @@ pub(crate) mod tests {
         assert!(has.starts_with("theirs"));
         assert!(texts(&mut c, &page) == has && texts(&mut d, &page) == has, "joined: {:?}", d.problems());
         assert!(d.problems().is_empty(), "{:?}", d.problems());
+    }
+
+    // Put back while the disk is full: said, and pressed again it is kept, once
+    // and whole, without the box and after a restart. Not pressed again, it is
+    // in the list still after a restart
+    #[test]
+    fn what_a_full_disk_refused_to_put_back_is_put_back_by_the_next_press() {
+        for again in [true, false] { for what in ["page", "row", "column"] {
+            let (mut ma, _, _) = two();
+            let mut a = Pages::new(ma.device());
+            let table = a.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+            let page = a.handle(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].as_str().unwrap().to_string();
+            let inner = a.handle(&json!({ "do": "add_page", "section": "private", "parent": page })).unwrap()["id"].as_str().unwrap().to_string();
+            let db = |e: Value| json!({ "do": "db_edit", "page": table, "edits": e });
+            a.handle(&db(json!([{ "do": "add_column", "column": "c", "def": { "name": "Note", "type": "text" } }, { "do": "add_row", "row": "r1" }, { "do": "set_cell", "row": "r1", "prop": "name", "value": "milk" }, { "do": "set_cell", "row": "r1", "prop": "c", "value": "two" }]))).unwrap();
+            let state = |p: &mut Pages| {
+                let r = p.handle(&json!({ "do": "db_read", "page": table })).unwrap();
+                (r["rows"].clone(), r["columns"].clone(), r["deleted"].clone(), p.find(&page).is_some() && p.find(&inner).is_some(), p.deleted(PRIVATE).len())
+            };
+            let whole = state(&mut a);
+            let (go, back) = match what {
+                "page" => (json!({ "do": "delete_page", "page": page }), json!({ "do": "put_back", "page": page })),
+                "row" => (db(json!([{ "do": "delete_row", "row": "r1" }])), db(json!([{ "do": "put_back_row", "row": "r1" }]))),
+                _ => (db(json!([{ "do": "remove_column", "column": "c" }])), db(json!([{ "do": "put_back_column", "column": "c" }]))),
+            };
+            a.handle(&go).unwrap();
+            a.after_edit(&mut ma, 0).unwrap();
+            let gone = state(&mut a);
+            assert_ne!(gone, whole, "{what}");
+            ma.disk_full = true;
+            for _ in 0..2 {
+                a.handle(&back).unwrap_or_else(|e| panic!("{what}: {e}"));
+                assert!(a.after_edit(&mut ma, 0).unwrap_err().contains("its disk does not take it"), "{what}");
+            }
+            ma.disk_full = false;
+            if again {
+                a.handle(&back).unwrap_or_else(|e| panic!("{what}: {e}"));
+                a.after_edit(&mut ma, 0).unwrap();
+            }
+            drop(a);
+            let mut a = Pages::new(ma.device());
+            assert!(a.restore(&ma).unwrap());
+            assert!(state(&mut a) == if again { whole } else { gone }, "{what}, pressed again: {again}");
+        } }
     }
 
     // One device deletes a row and puts it back; another, offline all the while

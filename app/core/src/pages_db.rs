@@ -220,11 +220,14 @@ impl Pages {
                 }
                 Some("put_back_row") => {
                     let on = on.get_or_insert_with(|| d.order().into_iter().collect());
+                    // back already, and pressed again as the disk had refused it: kept now
+                    if on.contains(s("row")?) { continue; }
                     if on.len() >= MAX_ROWS { return Err("that database is full".into()); }
                     d.put_back_row(s("row")?).map_err(err)?;
                     on.insert(s("row")?.to_string());
                 }
                 Some("put_back_column") => {
+                    if d.schema().contains_key(s("column")?) { continue; }
                     if d.schema().len() >= MAX_COLUMNS { return Err("too many columns".into()); }
                     d.put_back_schema(s("column")?).map_err(err)?;
                 }
@@ -389,7 +392,9 @@ mod tests {
         edit(&mut p, &tasks, json!([{ "do": "put_back_row", "row": "t1" }, { "do": "set_cell", "row": "t1", "prop": "h", "value": 5 }])).unwrap();
         let after = json!([["Paint", "Tiles"], ["Tiles"], ["Paint", "Tiles"], ["t2", "t1"], 0, [tk("t2", "Paint"), tk("t1", "Tiles")], 2.0, 8.0, 3.0, 5.0, ["Tiles", "Paint"], 16.0]);
         assert_eq!(reads(&mut p), after);
-        assert!(edit(&mut p, &tasks, json!([{ "do": "put_back_row", "row": "t1" }])).is_err(), "it is there");
+        edit(&mut p, &tasks, json!([{ "do": "put_back_row", "row": "t1" }])).unwrap();
+        assert_eq!(reads(&mut p), after, "it is there, and stays there once");
+        assert!(edit(&mut p, &tasks, json!([{ "do": "put_back_row", "row": "t9" }])).unwrap_err().contains("no such row"));
     }
 
     // A deleted column is in none of them either, and comes back with its cells
