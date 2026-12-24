@@ -19,5 +19,7 @@ serde_json = "1"
 sha2 = "0.10"
 
 [dev-dependencies]
+commonty-app-core = { path = "../core" }
 ed25519-dalek = "2"
 tempfile = "3"
+commonty-app-device = { path = "../device", features = ["testing"] }

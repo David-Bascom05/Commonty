@@ -364,6 +364,28 @@ impl Pages {
         Ok(())
     }
 
+    // what a pull asks for, in its order
+    fn not_taken(&self, o: &dyn Objects) -> Vec<(DocId, Put, DeviceKey, u64, String)> {
+        let side = sidebar_id(PRIVATE);
+        let now = self.context(&o.chain());
+        let mut found: Vec<(DocId, Put, DeviceKey, u64, String)> = o.list(ROOT).into_iter()
+            .filter(|p| !self.sync.seen.contains(p))
+            // refused before and nothing it could wait on has changed: not asked again
+            .filter(|p| self.sync.refused_at.get(p).is_none_or(|c| *c != now))
+            .filter_map(|p| parse_path(&p).map(|(d, w, v, s)| (d, w, v, s, p)))
+            .collect();
+        // the sidebar first (it says what each other document is), snapshots
+        // before the updates after them
+        found.sort_by(|a, b| ((a.0 != side), &a.0, (a.1 == Put::Update), &a.2, a.3).cmp(&((b.0 != side), &b.0, (b.1 == Put::Update), &b.2, b.3)));
+        found
+    }
+
+    /// The objects the next pull asks for, in its order: read beforehand,
+    /// the pull itself waits on no box (`pages_boxes::Read`)
+    pub fn unread(&self, o: &dyn Objects) -> Vec<String> {
+        self.not_taken(o).into_iter().map(|f| f.4).collect()
+    }
+
     /// Other devices' updates and snapshots (and this device's own, on a
     /// fresh start), each checked before it is taken; one that fails is left
     /// out, counted in `refused`, and never read again. Returns how many
@@ -372,16 +394,7 @@ impl Pages {
         let chain = o.chain();
         let side = sidebar_id(PRIVATE);
         let me = o.device();
-        let ctx_start = self.context(&chain);
-        let mut found: Vec<(DocId, Put, DeviceKey, u64, String)> = o.list(ROOT).into_iter()
-            .filter(|p| !self.sync.seen.contains(p))
-            // refused before and nothing it could wait on has changed: not asked again
-            .filter(|p| self.sync.refused_at.get(p).is_none_or(|c| *c != ctx_start))
-            .filter_map(|p| parse_path(&p).map(|(d, w, v, s)| (d, w, v, s, p)))
-            .collect();
-        // the sidebar first (it says what each other document is), snapshots
-        // before the updates after them
-        found.sort_by(|a, b| ((a.0 != side), &a.0, (a.1 == Put::Update), &a.2, a.3).cmp(&((b.0 != side), &b.0, (b.1 == Put::Update), &b.2, b.3)));
+        let mut found = self.not_taken(o);
         let mut fresh: Vec<DocId> = vec![];
         // the sidebar read back from storage, not one this device already holds (with edits of its own to send)
         let side_is_new = !self.sidebars.contains_key(PRIVATE);
