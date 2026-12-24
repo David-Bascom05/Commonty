@@ -182,6 +182,13 @@ independent expiry evidence.
   taken in waits outside the inbox (`inbox-held/`).
 - When two devices change the same file, both versions are kept: one under its
   name, the other beside it, marked as a conflict.
+- After an unlock a device takes in what the others' catalogs hold before it
+  uploads anything of its own: its folder may be older than they are.
+- A box keeps a sound piece it holds: other content under its name is refused,
+  whoever sends it (a piece that no longer matches its own header can be
+  replaced). The device then puts what it holds under a new bundle name, keeps
+  its copy until that is on the boxes, and deletes nothing. It does the same
+  when another device's record of an unsent bundle does not hold all of its own.
 - One program at a time works on a device's folder: whoever opens it to write
   holds the system's file lock in it, which goes with the process, and a
   command that finds it held says which program has it (`folder.rs`).
@@ -1125,6 +1132,10 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   there twice. The older copy's box stays the kept one while its copy is
   whole; a rebuilt copy on a box with a lower number goes after the owner's
   next sync, one with a higher number stays as a double.
+  A box that only the Cloudflare relay reaches carries few pieces a day
+  (docs/internal/cloudflare-budget.md): what is lost comes before looking
+  after what is not, and the box says how many pieces it is behind and which
+  box only the relay reaches.
   A round in which this box may not ask, its relay budget spent, adds nothing
   to a box's silence. A box off the list, or a disk its box names no more, is
   silent from its last answer like any other.
@@ -1226,12 +1237,15 @@ sync). Three rules, each a test:
 
    Every other request (a sync, an upload, a box's repair) gives a box up
    after 5 s of silence, then does not ask it over the transport for 5 s,
-   twice as long each time it stays silent and at most 60 s; any answer ends
-   it. While a request waits, a small datagram goes every 200 ms, which a
+   twice as long each time it stays silent and at most 10 s; any answer ends
+   it. A box that can also be reached through the Cloudflare relay goes there
+   meanwhile, and one dial in the background brings the direct path back, so
+   a silent box costs one wait and not one per request. While a request waits, a small datagram goes every 200 ms, which a
    box's transport acknowledges whatever its disks are doing, so a box that
    is only slow is never taken for silent
    (`a_sync_and_an_upload_do_not_wait_long_for_a_box_that_vanished`,
-   `a_box_that_went_silent_is_asked_again_once_it_is_back`).
+   `a_box_that_went_silent_is_asked_again_once_it_is_back`,
+   `a_silent_box_is_reached_through_the_relay_without_waiting_again`).
 
 What still asks every reachable box, and why: the sync (each device's
 catalog may be newest on any box, and this device's catalog is told to all

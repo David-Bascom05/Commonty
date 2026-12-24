@@ -40,7 +40,7 @@ const PROBE: Duration = Duration::from_millis(200);
 // a box given up on is not asked over the transport for AWAY_FIRST, twice as
 // long each time it stays so, at most AWAY_MOST; any answer ends it
 const AWAY_FIRST: Duration = Duration::from_secs(5);
-const AWAY_MOST: Duration = Duration::from_secs(60);
+const AWAY_MOST: Duration = Duration::from_secs(10);
 
 fn gone() -> io::Error {
     io::Error::new(io::ErrorKind::NotConnected, "the box went silent")
@@ -328,6 +328,7 @@ impl Link {
         self.transport.write().unwrap_or_else(|e| e.into_inner()).take();
         let mut conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
         for conn in conns.values() { conn.close("storage link cleared"); }
+        self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
         conns.clear();
     }
 
@@ -415,6 +416,37 @@ impl Link {
             None => AWAY_FIRST,
         };
         away.insert(*key, (now + pause, pause));
+    }
+
+    // Whether the box was given up on and has not been reached since, for a
+    // caller with another way to it. Nobody waits to find out: once the pause
+    // is over, one dial goes in the background
+    pub fn down(self: &Arc<Link>, to: &NodeAddr) -> bool {
+        let mut away = self.away.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((until, pause)) = away.get_mut(&to.key) else { return false };
+        let now = tokio::time::Instant::now();
+        if now >= *until {
+            // held off while the dial runs, so that one goes at a time
+            *until = now + GONE;
+            let (link, to, pause) = (self.clone(), to.clone(), *pause);
+            self.rt.spawn(async move {
+                link.forget(&to.key);
+                let reached = matches!(tokio::time::timeout(GONE, link.conn(&to)).await, Ok(Ok(_)));
+                let mut away = link.away.lock().unwrap_or_else(|e| e.into_inner());
+                if reached {
+                    away.remove(&to.key);
+                } else {
+                    let pause = (pause * 2).min(AWAY_MOST);
+                    away.insert(to.key, (tokio::time::Instant::now() + pause, pause));
+                }
+            });
+        }
+        true
+    }
+
+    // whether there is a connection to use again, the box not being `down`
+    pub fn back(self: &Arc<Link>, to: &NodeAddr) -> bool {
+        !self.down(to) && self.conns.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&to.key)
     }
 
     async fn exchange_async(&self, to: &NodeAddr, frame: &[u8], hurry: bool) -> io::Result<Vec<u8>> {
