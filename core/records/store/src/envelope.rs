@@ -45,6 +45,25 @@ pub fn write(name: &str, generation: u64, key: &dyn KeySigner, sealed: &[u8]) ->
     w.0
 }
 
+/// The name a box keeps a batch under: the one it is signed for, and a tag of
+/// its bytes. So two batches written under one number, by two copies of a
+/// device's folder, are both kept and both seen
+pub fn tagged(name: &str, bytes: &[u8]) -> String {
+    let tag = blake3::hash(bytes);
+    format!("{name}-{}", commonty_storage::stripe::hex(&tag.as_bytes()[..8]))
+}
+
+/// The name the object at `name` is signed for; none where its tag is not that
+/// of `bytes`
+pub fn signed_name<'a>(name: &'a str, bytes: &[u8]) -> Option<&'a str> {
+    let last = name.rsplit('/').next().unwrap_or(name);
+    if !last.contains('-') || !name.split('/').any(|part| part == "l") {
+        return Some(name);
+    }
+    let plain = name.rsplit_once('-')?.0;
+    (tagged(plain, bytes) == name).then_some(plain)
+}
+
 /// The envelope, if it is whole and its signer signed it for this name
 pub fn read<'a>(name: &str, bytes: &'a [u8]) -> Option<Envelope<'a>> {
     if bytes.len() > MOST {

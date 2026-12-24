@@ -432,29 +432,3 @@ fn a_missing_key_is_never_recovered_from() {
     assert_eq!(std::fs::read(journal(&at)).unwrap(), before);
     assert_eq!(titles(&open(2).unwrap()), ["one"]);
 }
-
-/// A recovery that was stopped is finished by the next open
-#[test]
-fn a_stopped_recovery_is_finished_on_opening() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let at = dir.path().join("a");
-    let mut a = db(&at, 11);
-    for title in ["one", "two", "three"] {
-        song(&mut a, title);
-    }
-    drop(a);
-    let path = journal(&at);
-    let mut bytes = std::fs::read(&path).unwrap();
-    let middle = bytes.len() / 2;
-    bytes[middle] ^= 1;
-    std::fs::write(&path, &bytes).unwrap();
-    // the new log cannot be begun: recovery stops with the journal replaced
-    std::fs::create_dir_all(at.join("next").join("in-the-way")).unwrap();
-    assert!(Db::recover(&at, keys(11, 1), Box::new(|_| Standing::Now), Indexes::default()).is_err());
-    std::fs::remove_dir_all(at.join("next")).unwrap();
-    let mut a = db(&at, 11);
-    song(&mut a, "after");
-    let got = titles(&a);
-    assert!(got.contains(&"after".into()) && got.len() + a.unsent().len() >= 3, "{got:?}");
-    assert_ne!(journal(&at), path);
-}

@@ -13,6 +13,8 @@ use std::ops::Bound;
 const E_BATCH: u8 = 1;
 const E_BASE: u8 = 2;
 const E_CANDIDATE: u8 = 3;
+/// a batch written here, not one read back or another writer's
+const E_OWN: u8 = 4;
 
 /// Why a write was not made
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +32,8 @@ pub enum Refused {
 }
 
 struct Held {
+    /// written by this copy of this device
+    own: bool,
     hash: Hash,
     sealed: Vec<u8>,
     batch: Batch,
@@ -94,12 +98,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         for (kind, body) in read.found {
             match kind {
-                E_BATCH => {
+                E_BATCH | E_OWN => {
                     let mut b = Reader(body);
                     let (Some(log), Some(n)) = (b.array(), b.varint()) else { return Err(bad("a journal entry is not a batch")) };
                     let under = n < count(&r.base.checkpoint.frontier, &log);
                     let held = r.held.get(&(log, n)).is_some_and(|v| v.iter().any(|h| h.sealed == b.0));
-                    if !r.hold(log, n, b.0) && !under && !held {
+                    if !r.hold(log, n, b.0, kind == E_OWN) && !under && !held {
                         return Err(bad("a batch in the journal does not open: a key is missing, or it is damaged"));
                     }
                 }
@@ -300,7 +304,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.held.values().flatten().map(|h| h.sealed.len()).sum()
     }
 
-    fn hold(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool {
+    fn hold(&mut self, log: LogId, n: u64, sealed: &[u8], own: bool) -> bool {
         if n < count(&self.base.checkpoint.frontier, &log) || sealed.len() > MOST_BATCH + 1024 {
             return false;
         }
@@ -311,28 +315,29 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         }
         let hash = hash(&plain);
         let variants = self.held.entry((log, n)).or_default();
-        if variants.iter().any(|v| v.hash == hash) {
+        if let Some(v) = variants.iter_mut().find(|v| v.hash == hash) {
+            v.own |= own;
             return false;
         }
-        variants.push(Held { hash, sealed: sealed.to_vec(), batch });
+        variants.push(Held { own, hash, sealed: sealed.to_vec(), batch });
         true
     }
 
-    fn entry(log: &LogId, n: u64, sealed: &[u8]) -> Vec<u8> {
+    fn entry(log: &LogId, n: u64, sealed: &[u8], own: bool) -> Vec<u8> {
         let mut w = Writer::default();
         w.raw(log);
         w.varint(n);
         w.raw(sealed);
-        frame(E_BATCH, &w.0)
+        frame(if own { E_OWN } else { E_BATCH }, &w.0)
     }
 
     /// Takes a batch from elsewhere. Anything not a signed batch of that log
     /// and number is dropped.
     pub fn receive(&mut self, log: LogId, n: u64, sealed: &[u8]) -> bool {
-        if !self.hold(log, n, sealed) {
+        if !self.hold(log, n, sealed, false) {
             return false;
         }
-        self.append(&Self::entry(&log, n, sealed));
+        self.append(&Self::entry(&log, n, sealed, false));
         // a second batch under an applied number undoes it
         if n < count(&self.fold.applied, &log) {
             self.refold();
@@ -462,7 +467,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     pub fn write(&mut self, ops: Vec<Op>, time: u64) -> Result<u64, Refused> {
         let (n, plain, batch) = self.next(ops, time)?;
         let sealed = self.seal.seal(&self.log, n, &plain);
-        self.append(&Self::entry(&self.log, n, &sealed));
+        self.append(&Self::entry(&self.log, n, &sealed, true));
         if self.broken || self.disk.sync().is_err() {
             self.broken = true;
             return Err(Refused::Disk);
@@ -541,7 +546,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     fn take_own(&mut self, n: u64, plain: &[u8], sealed: Vec<u8>, batch: Batch) {
         self.ack = None;
-        self.held.insert((self.log, n), vec![Held { hash: hash(plain), sealed, batch }]);
+        self.held.insert((self.log, n), vec![Held { own: true, hash: hash(plain), sealed, batch }]);
         let mut fold = std::mem::take(&mut self.fold);
         self.advance(&mut fold, None);
         self.fold = fold;
@@ -652,7 +657,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.held.retain(|(log, n), _| *n >= count(&under, log));
         for ((log, n), variants) in &self.held {
             for h in variants {
-                journal.extend_from_slice(&Self::entry(log, *n, &h.sealed));
+                journal.extend_from_slice(&Self::entry(log, *n, &h.sealed, h.own));
             }
         }
         if let Some((_, c)) = &self.candidate {
@@ -678,7 +683,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let floor = &now.base.checkpoint.floor;
         let seen_floor = |b: &Batch| floor.iter().all(|(log, n)| if *log == b.log { b.n >= *n } else { *n == 0 || b.seen.iter().any(|s| s.0 == *log && s.1 >= *n) });
         let now = now.cells();
-        let own = || self.held.range((self.log, from)..=(self.log, u64::MAX)).flat_map(|((_, n), v)| v.iter().map(move |h| (*n, h)));
+        let own = || self.held.range((self.log, from)..=(self.log, u64::MAX)).flat_map(|((_, n), v)| v.iter().filter(|h| h.own).map(move |h| (*n, h)));
         let created: std::collections::BTreeSet<(&str, [u8; 16])> = own().filter(|(_, h)| seen_floor(&h.batch)).flat_map(|(_, h)| &h.batch.ops).filter(|o| o.creates).map(|o| (o.table.as_str(), o.record)).collect();
         let (mut safe, mut unsure) = (Vec::new(), Vec::new());
         for (n, h) in own() {
@@ -732,11 +737,11 @@ pub fn clean<S: Seal>(journal: &[u8], seal: &S) -> Cleaned {
                 }
                 None => out.base_unopened = Some(body.to_vec()),
             },
-            E_BATCH => {
+            E_BATCH | E_OWN => {
                 let mut r = Reader(body);
                 let (Some(log), Some(n)) = (r.array::<16>(), r.varint()) else { continue };
                 if seal.open(&log, n, r.0).as_deref().and_then(Batch::decode).is_some_and(|b| b.log == log && b.n == n) {
-                    batches.extend_from_slice(&frame(E_BATCH, body));
+                    batches.extend_from_slice(&frame(kind, body));
                 } else {
                     out.unopened.push((log, n, r.0.to_vec()));
                 }

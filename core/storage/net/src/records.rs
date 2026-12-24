@@ -22,13 +22,14 @@ pub enum Put {
 
 /// Writes `name` (`inner` within its owner's space) if nothing whole is there
 pub fn put(store: &dyn PieceStore, name: &str, inner: &str, body: &[u8]) -> io::Result<Put> {
-    if envelope::read(inner, body).is_none() {
+    let Some(signed) = envelope::signed_name(inner, body) else { return Ok(Put::Unsigned) };
+    if envelope::read(signed, body).is_none() {
         return Ok(Put::Unsigned);
     }
     match store.get(name) {
         Ok(held) if held == body => return Ok(Put::Stored),
         // one that no longer verifies has rotted: a whole copy replaces it
-        Ok(held) if envelope::read(inner, &held).is_some() => return Ok(Put::Held),
+        Ok(held) if envelope::signed_name(inner, &held).is_some_and(|n| envelope::read(n, &held).is_some()) => return Ok(Put::Held),
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),

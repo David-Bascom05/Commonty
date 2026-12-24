@@ -100,11 +100,11 @@ impl Logs {
 }
 
 fn open(dir: &Path, n: usize, gone: &Gone, logs: &Logs) -> Store {
-    begin(dir, n, gone, logs, false)
+    begin(dir, n, gone, logs, false, None)
 }
 
 /// Opens, or recovers when the journal will not open
-fn begin(dir: &Path, n: usize, gone: &Gone, logs: &Logs, recover: bool) -> Store {
+fn begin(dir: &Path, n: usize, gone: &Gone, logs: &Logs, recover: bool, first: Option<[u8; 16]>) -> Store {
     let mut ring = Ring::default();
     ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
     let keys = Keys::new(Arc::new(ring), Arc::new(key(n)), "personal");
@@ -115,7 +115,9 @@ fn begin(dir: &Path, n: usize, gone: &Gone, logs: &Logs, recover: bool) -> Store
         _ => Standing::Never,
     };
     let home = dir.join(n.to_string());
-    let mut opened = if recover {
+    let mut opened = if let Some(first) = first {
+        Store::open_as(&home, keys, Box::new(accepts), first).unwrap()
+    } else if recover {
         Store::recover(&home, keys, Box::new(accepts)).unwrap().0
     } else {
         match Store::open(&home, keys.clone(), Box::new(accepts.clone())) {
@@ -174,9 +176,10 @@ fn history(seed: u64) {
     let mut devices: Vec<Device> = (0..DEVICES).map(|_| Device { store: None, wrote: None, synced: None, backup: None }).collect();
     let logs = Logs(Arc::new(Mutex::new(Rng(seed ^ 0x1095))));
     for n in 0..DEVICES {
-        let home = dir.path().join(n.to_string());
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join("log"), logs.clone().next()).unwrap();
+        std::fs::create_dir_all(dir.path().join(n.to_string())).unwrap();
+        // a store begun under a chosen id, so that a history runs the same
+        let first = logs.clone().next();
+        drop(begin(dir.path(), n, &gone, &logs, false, Some(first)));
     }
     let mut log = Vec::new();
     let mut now = DAY;
@@ -245,7 +248,7 @@ fn history(seed: u64) {
                 let at = rng.below(bytes.len() as u64) as usize;
                 bytes[at] ^= 1 << rng.below(8);
                 std::fs::write(&path, bytes).unwrap();
-                let store = begin(dir.path(), n, &gone, &logs, true);
+                let store = begin(dir.path(), n, &gone, &logs, true, None);
                 // what it kept, or what a box already has
                 let kept = read(&store, n);
                 d.wrote = if self::at(&kept) > self::at(&d.synced) { kept } else { d.synced.clone() };

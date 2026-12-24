@@ -1,6 +1,7 @@
 //! A store on a device: its journal, its keys and its access chain, synced
 //! with boxes.
 use crate::chain::{Chain, Change};
+use crate::files::State;
 use crate::journal::Journal;
 use crate::seal::Keys;
 use commonty_records::codec::{Reader, Writer};
@@ -24,6 +25,12 @@ pub enum Error {
     NoBox,
     /// the device cannot seal (no key)
     Keys,
+    /// a file of the store's folder is not there, as after a copy that was not
+    /// whole: nothing was begun over; [`Store::recover`] goes on
+    Missing(&'static str),
+    /// the store's first box did not answer: what is here was sent to the
+    /// others, but this device waits there to join who may write
+    FirstBoxAway,
     /// another window or program of this device has the store open
     InUse,
     /// a newer app has taken the table over: this one shows it read-only
@@ -44,6 +51,8 @@ impl std::fmt::Display for Error {
             Error::Chain => write!(f, "who may write changed in a way this version does not know"),
             Error::NoBox => write!(f, "no box for records answered"),
             Error::Keys => write!(f, "this device cannot seal for the store"),
+            Error::Missing(what) => write!(f, "the store lacks its {what}: it was not started over"),
+            Error::FirstBoxAway => write!(f, "sent, but this device cannot join until the store's first box answers"),
             Error::InUse => write!(f, "another window or program has this open"),
             Error::NewerApp => write!(f, "a newer version of the app writes this: update to change it"),
         }
@@ -69,6 +78,7 @@ const CHECKPOINT_BATCHES: usize = 256;
 const CHECKPOINT_BYTES: usize = 1 << 20;
 
 pub struct Store {
+    pub(crate) state: State,
     pub replica: Replica<Journal, Keys>,
     pub(crate) keys: Keys,
     pub(crate) chain: Chain,
@@ -91,7 +101,7 @@ pub struct Store {
 
 /// The chain as the links held in `dir` give it, and the links
 fn read_links(dir: &Path, keys: &Keys) -> Result<(Chain, Vec<Vec<u8>>), Error> {
-        let held = std::fs::read(dir.join("access")).unwrap_or_default();
+        let held = commonty_storage::kept::read(&dir.join("access"))?.unwrap_or_default();
         let mut r = Reader(&held);
         let mut chain = Chain::default();
         let mut links = Vec::new();
@@ -103,6 +113,15 @@ fn read_links(dir: &Path, keys: &Keys) -> Result<(Chain, Vec<Vec<u8>>), Error> {
             links.push(plain);
         }
         Ok((chain, links))
+}
+
+/// A new store's files, the name of its log last: until it is there, nothing
+/// was begun
+fn begin(dir: &Path, keys: &Keys, log: LogId) -> Result<(), Error> {
+    Journal::new(journal_path(dir, &log))?;
+    State::load(dir, keys)?.save()?;
+    commonty_storage::boxes::atomic_write(dir, "log", &log, None)?;
+    Ok(())
 }
 
 /// Takes the store in `dir` for this program, until the file is dropped
@@ -140,6 +159,11 @@ fn get(b: &dyn PieceStore, name: &str) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+/// The number of the batch kept at `name`
+pub(crate) fn number(name: &str) -> Option<u64> {
+    name.rsplit('/').next()?.split('-').next()?.parse().ok()
+}
+
 /// Every name under `dir`, in order
 pub(crate) fn names(b: &dyn PieceStore, dir: &str) -> io::Result<Vec<String>> {
     b.list(dir).map(|mut n| {
@@ -154,22 +178,21 @@ pub(crate) fn journal_path(dir: &Path, log: &LogId) -> PathBuf {
     dir.join(format!("journal-{}", commonty_storage::stripe::hex(log)))
 }
 
-pub(crate) fn new_log(dir: &Path) -> io::Result<LogId> {
-    let path = dir.join("log");
-    if let Ok(held) = std::fs::read(&path) {
-        if let Ok(log) = held.try_into() {
-            return Ok(log);
-        }
-    }
-    let log: LogId = commonty_storage::crypto::random_bytes::<16>().map_err(|_| io::Error::other("no randomness"))?;
-    commonty_storage::boxes::atomic_write(dir, "log", &log, None)?;
-    Ok(log)
-}
-
 impl Store {
     /// Opens (or begins) the store kept in `dir`
     pub fn open(dir: &Path, keys: Keys, accepts: Accepts) -> Result<Store, Error> {
         let lock = lock(dir)?;
+        Store::open_locked(dir, keys, accepts, lock)
+    }
+
+    /// [`Store::open`] beginning, if the store is new, with a chosen log id:
+    /// for histories that must run the same each time
+    #[doc(hidden)]
+    pub fn open_as(dir: &Path, keys: Keys, accepts: Accepts, first: LogId) -> Result<Store, Error> {
+        let lock = lock(dir)?;
+        if crate::files::check(dir, &keys)?.is_none() {
+            begin(dir, &keys, first)?;
+        }
         Store::open_locked(dir, keys, accepts, lock)
     }
 
@@ -184,10 +207,18 @@ impl Store {
     pub(crate) fn open_locked(dir: &Path, keys: Keys, accepts: Accepts, lock: File) -> Result<Store, Error> {
         let (chain, links) = read_links(dir, &keys)?;
         let links_file = dir.join("access");
-        let log = new_log(dir)?;
+        let log = match crate::files::check(dir, &keys)? {
+            Some(log) => log,
+            None => {
+                let log = commonty_storage::crypto::random_bytes::<16>().map_err(|_| Error::Keys)?;
+                begin(dir, &keys, log)?;
+                log
+            }
+        };
+        let state = State::load(dir, &keys)?;
         keys.expect(&chain, log);
         let replica = Replica::open(log, Journal::new(journal_path(dir, &log))?, keys.clone(), own(&chain, log))?;
-        let mut store = Store { replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, _lock: lock };
+        let mut store = Store { state, replica, keys, chain, dir: dir.to_path_buf(), links, links_file, accepts, examined: None, logs: None, _lock: lock };
         let after = store.after();
         store.replica.raise(after);
         store.finish_recovery()?;
@@ -221,6 +252,9 @@ impl Store {
         }
         let dir = self.links_file.parent().ok_or(Error::Chain)?;
         commonty_storage::boxes::atomic_write(dir, "access", &w.0, None)?;
+        if self.state.get(crate::files::LINKED).is_empty() {
+            self.state.put(crate::files::LINKED, &[1])?;
+        }
         Ok(())
     }
 
@@ -369,6 +403,10 @@ impl Store {
 
     /// Both ways with every box that holds records. The first of them orders
     /// changes of who may write.
+    ///
+    /// `boxes` are all of the store's boxes, in the order every device of it
+    /// has them, those that do not answer too: who may write is added to on
+    /// the first alone ([`Error::FirstBoxAway`])
     pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         self.sync_at(boxes, now)
@@ -378,7 +416,12 @@ impl Store {
     /// milliseconds: it decides only how long a writer has been silent
     pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error> {
         let able: Vec<&dyn PieceStore> = boxes.iter().copied().filter(|b| b.takes_records().unwrap_or(false)).collect();
-        let Some(first) = able.first() else { return Err(Error::NoBox) };
+        if able.is_empty() {
+            return Err(Error::NoBox);
+        }
+        // who may write is one list: it is added to on the first box alone, so
+        // that no two boxes ever take different links under one number
+        let first = boxes.first().filter(|b| b.takes_records().unwrap_or(false)).copied();
         for b in &able {
             self.read_chain(*b)?;
         }
@@ -395,19 +438,40 @@ impl Store {
         if let Some(from) = self.forked(&able)? {
             self.note_fork(from)?;
         }
-        if self.set_aside_itself() || (self.fork().is_some() && (self.accepts)(&self.keys.device.public()) == Standing::Now) {
-            self.rejoin(&able)?;
-        }
-        if self.chain.access.cut(&self.replica.log).is_none() {
-            self.admit(*first)?;
-        }
-        let links = self.chain.length;
-        for b in &able {
-            self.pull(*b)?;
+        let listed = (self.accepts)(&self.keys.device.public()) == Standing::Now;
+        let links;
+        let mut moved = false;
+        loop {
+            let moving = self.set_aside_itself() || (self.fork().is_some() && listed);
+            // a copy that cannot join yet goes on with a new log at once: what
+            // it wrote stays in sight, and it goes on writing
+            if first.is_none() && moving {
+                self.move_on(true)?;
+            }
+            if let Some(first) = first {
+                if moving {
+                    self.rejoin(&able)?;
+                }
+                if self.chain.access.cut(&self.replica.log).is_none() {
+                    self.admit(first)?;
+                }
+            }
+            let before = self.chain.length;
+            for b in &able {
+                self.pull(*b)?;
+            }
+            // a pull may find only now that a copy wrote on: dealt with at once
+            if moved || self.fork().is_none() || !listed {
+                links = before;
+                break;
+            }
+            moved = true;
         }
         // after the pull, so that all they did that is here stays
-        self.close_left(*first)?;
-        self.drop_departed(*first)?;
+        if let Some(first) = first {
+            self.close_left(first)?;
+            self.drop_departed(first)?;
+        }
         // written before joining a store that has since cleaned up: written
         // again on top, while no box holds any of it
         if self.replica.stuck() {
@@ -425,7 +489,9 @@ impl Store {
         for b in &able {
             self.push(*b)?;
         }
-        self.set_aside(*first, now)?;
+        if let Some(first) = first {
+            self.set_aside(first, now)?;
+        }
         // a link taken since the pull may name a writer whose batches others
         // stand on: fetch them now, or this device could not write
         if self.chain.length != links {
@@ -433,41 +499,32 @@ impl Store {
                 self.pull(*b)?;
             }
         }
+        if first.is_none() && !self.chain.signers.contains_key(&self.replica.log) {
+            return Err(Error::FirstBoxAway);
+        }
         Ok(())
     }
 
-    /// Where a box's copy of this device's own log is no longer the one held:
-    /// an older copy of the device's folder, or a second one, wrote on. The
-    /// first batch that differs
+    /// Where this device's own log is two: a copy of its folder wrote on. The
+    /// first number that holds more than one batch, on the boxes and here
     fn forked(&self, able: &[&dyn PieceStore]) -> Result<Option<u64>, Error> {
         let log = self.replica.log;
-        let mine: BTreeMap<u64, &[u8]> = self.replica.batches().filter(|x| x.0 == log).map(|(_, n, bytes)| (n, bytes)).collect();
-        let sent = self.sent();
-        let mut from = None;
-        // with all it holds on a box already, a later copy only adds to it
-        if mine.keys().all(|n| *n < sent) {
-            return Ok(None);
+        let mut at: BTreeMap<u64, BTreeSet<String>> = BTreeMap::new();
+        for (_, n, bytes) in self.replica.batches().filter(|x| x.0 == log) {
+            at.entry(n).or_default().insert(self.object(&log, n, bytes));
         }
         for b in able {
-            let there: BTreeSet<u64> = names(*b, &self.keys.log_dir(&log))?.iter().filter_map(|n| n.rsplit('/').next()?.parse().ok()).collect();
-            // each batch names the one before it: the highest both have tells
-            // for all below, and a difference is followed down to its start
-            for n in there.iter().rev() {
-                let Some(held) = mine.get(n) else { continue };
-                if get(*b, &self.keys.batch_name(&log, *n))?.is_none_or(|theirs| theirs == *held) {
-                    break;
-                }
-                from = Some(from.map_or(*n, |f: u64| f.min(*n)));
-            }
-            // cleaned up already: the settled checkpoint says what it counted
-            if let Some((_, by, name)) = self.settled(*b)?.pop() {
-                let head = get(*b, &name)?.and_then(|bytes| self.keys.open_as(&name, &bytes));
-                if head.is_some_and(|(plain, signer)| self.chain.signers.get(&by) == Some(&signer) && self.replica.own_differs(&plain, sent)) {
-                    from = Some(from.map_or(sent, |f: u64| f.min(sent)));
+            for name in names(*b, &self.keys.log_dir(&log))? {
+                if let Some(n) = number(&name) {
+                    at.entry(n).or_default().insert(name);
                 }
             }
         }
-        Ok(from)
+        Ok(at.into_iter().find(|(_, objects)| objects.len() > 1).map(|x| x.0))
+    }
+
+    pub(crate) fn object(&self, log: &LogId, n: u64, bytes: &[u8]) -> String {
+        crate::envelope::tagged(&self.keys.batch_name(log, n), bytes)
     }
 
     /// How many of this log's batches are known to have reached a box
@@ -495,17 +552,33 @@ impl Store {
                 let name = keys.page_name(hash);
                 get(b, &name).ok()?.and_then(|bytes| keys.open_as(&name, &bytes)).map(|(plain, _)| plain)
             };
-            if self.chain.signers.get(&log) == Some(&signer) && self.replica.start_from_head(&plain, page) {
+            if self.chain.signers.get(&log) != Some(&signer) {
+                continue;
+            }
+            // one that counted other batches of this log than those here: a
+            // copy of this device wrote them. Not taken up, or what was written
+            // here would go with it
+            let sent = self.sent();
+            if self.replica.own_differs(&plain, sent) {
+                let agreed = self.replica.settled().and_then(|c| c.frontier.get(&self.replica.log).map(|h| h.count)).unwrap_or(0);
+                // what of it was counted cannot be told: the person says for
+                // those that would add up twice
+                self.keep_local("uncounted", &[1])?;
+                self.note_fork(sent.min(agreed))?;
+                break;
+            }
+            if self.replica.start_from_head(&plain, page) {
                 break;
             }
         }
-        let held: BTreeSet<(LogId, u64)> = self.replica.batches().map(|(l, n, _)| (l, n)).collect();
+        let held: BTreeSet<String> = self.replica.batches().map(|(l, n, bytes)| self.object(&l, n, bytes)).collect();
         let logs: Vec<LogId> = self.chain.signers.keys().copied().collect();
         for log in logs {
-            let from = self.replica.applied().get(&log).map_or(0, |h| h.count);
+            // a second batch under a number already read is read too
+            let from = self.replica.settled().and_then(|c| c.frontier.get(&log).map(|h| h.count)).unwrap_or(0);
             for name in names(b, &self.keys.log_dir(&log))? {
-                let Some(n) = name.rsplit('/').next().and_then(|n| n.parse::<u64>().ok()) else { continue };
-                if n >= from && !held.contains(&(log, n)) {
+                let Some(n) = number(&name) else { continue };
+                if n >= from && !held.contains(&name) {
                     if let Some(bytes) = get(b, &name)? {
                         self.replica.receive(log, n, &bytes);
                     }
@@ -531,14 +604,19 @@ impl Store {
     }
 
     fn push(&mut self, b: &dyn PieceStore) -> Result<(), Error> {
-        let logs: BTreeSet<LogId> = self.replica.batches().map(|x| x.0).collect();
+        // its own only once it has joined: until then it may have to write them
+        // again on top of what others did, which it can while none has left
+        let mut logs: BTreeSet<LogId> = self.replica.batches().map(|x| x.0).collect();
+        if !self.chain.signers.contains_key(&self.replica.log) {
+            logs.remove(&self.replica.log);
+        }
         for log in logs {
             let there: BTreeSet<String> = names(b, &self.keys.log_dir(&log))?.into_iter().collect();
             let missing: Vec<(String, Vec<u8>)> = self
                 .replica
                 .batches()
                 .filter(|x| x.0 == log)
-                .map(|(l, n, bytes)| (self.keys.batch_name(&l, n), bytes))
+                .map(|(l, n, bytes)| (self.object(&l, n, bytes), bytes))
                 .filter(|(name, _)| !there.contains(name))
                 .map(|(name, bytes)| (name, bytes.to_vec()))
                 .collect();
@@ -546,17 +624,9 @@ impl Store {
                 b.put(&name, &bytes)?;
             }
         }
-        // a batch counts as sent once the box holds these very bytes: another
-        // copy of this device may have put its own under the name just now
         let sent = self.sent();
-        let mut own = None;
-        for (log, n, bytes) in self.replica.batches().filter(|x| x.0 == self.replica.log && x.1 >= sent) {
-            if get(b, &self.keys.batch_name(&log, n))?.is_some_and(|there| there != bytes) {
-                // the next sync sees the fork and moves to a new log
-                break;
-            }
-            own = Some(n + 1);
-        }
+        let joined = self.chain.signers.contains_key(&self.replica.log);
+        let own = self.replica.batches().filter(|x| joined && x.0 == self.replica.log && x.1 >= sent).map(|x| x.1 + 1).max();
         if let Some(own) = own {
             let mut w = Writer::default();
             w.raw(&self.replica.log);
@@ -657,7 +727,7 @@ impl Store {
         }
         for (log, count) in under {
             for name in names(b, &self.keys.log_dir(&log))? {
-                if name.rsplit('/').next().and_then(|n| n.parse::<u64>().ok()).is_some_and(|n| n < count) {
+                if number(&name).is_some_and(|n| n < count) {
                     b.delete(&name)?;
                 }
             }

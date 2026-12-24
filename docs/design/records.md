@@ -54,7 +54,9 @@ lists, model files, the Files tree, account logs.
 | A removed writer's later work has effect | cut-off per log in the access list | `sim`: `removed_writer` ; `proofs/model/Records` |
 | A removed writer backdates or inflates to win | the cut-off is the remover's; an inflated number pins nothing | `sim`: `inflated_order` |
 | A box alters, replays, reorders or withholds | signatures, per-log hash chain, sealed names | `codec` and `sim` fault tests |
-| Two different batches under one number | the log stops counting at the fork until the access list names one | `sim`: `forked_log` |
+| Two different batches under one number | a box keeps both, each under its number and a tag of its bytes; the log stops counting at the fork until the access list names one, and each copy moves to a new log and makes its own changes again | `sim`: `forked_log`, `store/tests/copies.rs` |
+| Boxes apart take different changes of who may write | changes are added on the store's first box alone | `store/tests/copies.rs` |
+| A copy of the app's folder lacks a file | what one file says of the others is checked before anything is read; a store is never begun over | `store/tests/copies.rs` |
 | A bad disk, or a write cut off | the journal is cut only at the unfinished end of a write; anything else that does not read, or a batch that does not open, refuses the store | `core/tests/journal.rs`, `store/tests/confirmed.rs` |
 | The app's folder comes back older, or two programs open it | one program holds the store; a sync compares this device's own log with each box and, where they differ, moves to a new log and brings the unsent changes | `store/tests/confirmed.rs`, `store/tests/histories.rs` |
 | A lying checkpoint | every writer recomputes it before agreeing, and a newcomer checks each signed agreement | `sim`: `lying_checkpoint`, `a_newcomer_takes_only_what_every_writer_agreed_to` |
@@ -129,6 +131,14 @@ them. A removal names the log, the last batch that counts and its hash.
 - Two admins removing each other apart: the chain is linear, so the second to
   reach it is refused, and by then its author may be removed. Access changes
   need the store's boxes; data writes never do.
+- **The first box orders the list.** A sync is given all of a store's boxes, in
+  the order every device has them, those that do not answer too, and a link is
+  only ever added on the first. Two boxes that each took a different link under
+  one number would leave their readers apart for good. A device that cannot
+  reach the first box sends and reads as usual but cannot join with a new log:
+  what it writes stays on it until it can, and the sync says so
+  (`FirstBoxAway`). Losing the first box for good therefore stops changes of who
+  may write until the order of the boxes is changed.
 - A device that does not understand an access link stops writing that store
   until it is updated: an unknown kind of removal must never be ignored.
 
@@ -184,7 +194,7 @@ signer, sealed bytes, and the signer's signature over all of it and the name.
 | Name | Holds |
 | --- | --- |
 | `<store>/access/<number>` | one change of who may write |
-| `<store>/l/<log>/<n>` | a device's batch `n` |
+| `<store>/l/<log>/<n>-<tag>` | a device's batch `n`; the tag is of its bytes |
 | `<store>/cp/<access>-<after>` | the manifest of the checkpoint being agreed |
 | `<store>/settled/<total>` | the newest agreed checkpoint: who agreed, and its manifest |
 | `<store>/p/<page>` | one page of a settled checkpoint, named by a keyed hash of its own |
@@ -270,6 +280,13 @@ A box holding other batches under it means an older copy of the folder, or a
 second one, wrote on: the log is closed at what the boxes hold, the device goes
 on with a new one, and the changes not yet sent are made again, or kept for the
 person where the same field was changed meanwhile.
+
+**A folder that is not whole.** A copy of the folder, taken while it was
+written, can lack any file. `log` names the device's log, `journal-<log>` holds
+its batches, `state` all else the device alone knows, `access` who may write.
+Where one is spoken of and not there, opening fails and names it
+(`Missing`); no store is begun over it. `Db::recover` goes on with what there
+is and names what was not there.
 
 **The way back in.** A store whose journal will not open is opened with
 `Db::recover`. The journal is set aside as it was, under a name of its own;

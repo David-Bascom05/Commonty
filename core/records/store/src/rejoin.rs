@@ -4,13 +4,14 @@
 //! The writer, still a device of the account, joins again with a new log:
 //! what it had not sent is written again where nobody changed it since, and
 //! the rest is kept for the person to choose.
+use crate::files::{check, journals, log_of, State, LINKED};
 use crate::journal::Journal;
-use crate::store::{names, journal_path, lock, new_log, own, Accepts, Error, Store};
+use crate::store::{number, names, journal_path, lock, own, Accepts, Error, Store};
 use crate::seal::Keys;
 use commonty_records::replica::{clean, Cleaned};
 use std::fs::File;
 use commonty_records::codec::{Reader, Writer};
-use commonty_records::{Kind, LogId, Op, Replica, Seal};
+use commonty_records::{Kind, LogId, Op, Replica};
 use commonty_storage::boxes::{atomic_write, PieceStore};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -38,10 +39,46 @@ pub struct Recovered {
     pub aside: Option<PathBuf>,
     /// the stretches of it nothing could be read from, as (from, length)
     pub unreadable: Vec<(usize, usize)>,
+    /// files of the folder that were not there
+    pub missing: Vec<&'static str>,
     /// batches that were whole and still did not open, as (log, number)
     pub unopened: Vec<(LogId, u64)>,
     /// the settled checkpoint could not be read: it comes back from a box
     pub settled_lost: bool,
+}
+
+/// Puts something in each place a file was not, so that the store can be read
+/// with what there is, and says which they were
+fn mend(dir: &Path, keys: &Keys) -> Result<Vec<&'static str>, Error> {
+    let mut missing = Vec::new();
+    loop {
+        let what = match check(dir, keys) {
+            Ok(Some(_)) => return Ok(missing),
+            Ok(None) => return Err(Error::Missing("log")),
+            Err(Error::Missing(what)) => what,
+            Err(e) => return Err(e),
+        };
+        if missing.contains(&what) {
+            return Err(Error::Missing(what));
+        }
+        missing.push(what);
+        match what {
+            "log" => {
+                let log = match journals(dir)?.last() {
+                    Some(longest) => longest.1,
+                    None => commonty_storage::crypto::random_bytes::<16>().map_err(|_| Error::Keys)?,
+                };
+                atomic_write(dir, "log", &log, None)?;
+            }
+            "state" => State::load(dir, keys)?.save()?,
+            "journal" => {
+                let log = log_of(dir)?.ok_or(Error::Missing("log"))?;
+                Journal::new(journal_path(dir, &log))?;
+            }
+            // the links come back from a box
+            _ => State::load(dir, keys)?.put(LINKED, &[])?,
+        }
+    }
 }
 
 /// What this device last saw of each writer, and since when by its own clock
@@ -59,9 +96,10 @@ impl Store {
     }
 
     pub(crate) fn recover_locked(dir: &Path, keys: Keys, accepts: Accepts, lock: File) -> Result<(Store, Recovered), Error> {
-        let log = new_log(dir)?;
+        let missing = mend(dir, &keys)?;
+        let log = log_of(dir)?.ok_or(Error::Missing("log"))?;
         let path = journal_path(dir, &log);
-        let journal = std::fs::read(&path).unwrap_or_default();
+        let journal = commonty_storage::kept::read(&path)?.unwrap_or_default();
         Store::expect_writers(dir, &keys, log)?;
         let Cleaned { journal: whole, passed, unopened, base_unopened, no_base } = clean(&journal, &keys);
         // whole bytes that do not open, sealed under a key not held: the key is
@@ -72,8 +110,9 @@ impl Store {
             return Err(Error::Keys);
         }
         let damaged = !unopened.is_empty() || base_unopened.is_some() || commonty_records::disk::entries(&journal).damaged;
-        if !damaged {
-            return Ok((Store::open_locked(dir, keys, accepts, lock)?, Recovered::default()));
+        // a journal that was not there leaves a log to close, as a damaged one does
+        if !damaged && !missing.contains(&"journal") {
+            return Ok((Store::open_locked(dir, keys, accepts, lock)?, Recovered { missing, ..Recovered::default() }));
         }
         // the copy first: whatever stops this, the journal as it was is there
         let name = (1..).map(|i| format!("damaged-{i}-{}", commonty_storage::stripe::hex(&log))).find(|n| !dir.join(n).exists()).ok_or(Error::Keys)?;
@@ -82,11 +121,12 @@ impl Store {
         // open goes on from here
         let mut note = log.to_vec();
         note.push(u8::from(!no_base));
-        atomic_write(dir, "recovering", &keys.seal_local(&note), None)?;
+        State::load(dir, &keys)?.put("recovering", &note)?;
         atomic_write(dir, path.file_name().and_then(|n| n.to_str()).ok_or(Error::Keys)?, &whole, None)?;
         let store = Store::open_locked(dir, keys, accepts, lock)?;
         let report = Recovered {
             aside: Some(dir.join(name)),
+            missing,
             unreadable: passed,
             unopened: unopened.iter().map(|x| (x.0, x.1)).collect(),
             settled_lost: no_base && base_unopened.is_some(),
@@ -102,14 +142,14 @@ impl Store {
             Some(_) => {}
             None => return Ok(()),
         }
-        std::fs::remove_file(self.dir.join("recovering"))?;
-        Ok(())
+        self.keep_local("recovering", &[])
     }
 
     /// Goes on with a new log without a box: what was on one stays in the old
     /// log, closed at the next sync; what was not is made again here
-    fn move_on(&mut self, counted: bool) -> Result<(), Error> {
-        let from = self.sent();
+    pub(crate) fn move_on(&mut self, counted: bool) -> Result<(), Error> {
+        let cut = self.chain.access.cut(&self.replica.log).map(|c| c.0);
+        let from = [cut, self.fork(), Some(self.sent())].into_iter().flatten().min().unwrap_or(0);
         self.note_fork(from)?;
         self.close_later(&self.replica.log, from)?;
         self.switch(&[], counted)
@@ -129,9 +169,16 @@ impl Store {
     /// Closes an own log at what is held of it, if that is all `b` has under
     /// it: a cut any lower would take confirmed writes from everyone
     fn close(&mut self, b: &dyn PieceStore, log: LogId) -> Result<bool, Error> {
-        let there = names(b, &self.keys.log_dir(&log))?.iter().filter_map(|n| n.rsplit('/').next()?.parse::<u64>().ok()).max().map_or(0, |n| n + 1);
+        let mut at: BTreeMap<u64, u32> = BTreeMap::new();
+        for name in names(b, &self.keys.log_dir(&log))? {
+            if let Some(n) = number(&name) {
+                *at.entry(n).or_default() += 1;
+            }
+        }
         let head = self.replica.applied().get(&log).copied().unwrap_or_default();
-        if head.count < there {
+        // or else two batches stand at the next number: neither counts, and
+        // what each copy wrote from there on is its own to make again
+        if head.count < at.keys().next_back().map_or(0, |n| n + 1) && at.get(&head.count).is_none_or(|held| *held < 2) {
             return Ok(false);
         }
         self.append(b, crate::chain::Change::SetAside { log, count: head.count, last: head.last })
@@ -171,14 +218,12 @@ impl Store {
         self.read_local("after").try_into().map_or(0, u64::from_le_bytes).max(self.read_local("top").try_into().map_or(0, u64::from_le_bytes))
     }
 
-    pub(crate) fn read_local(&self, file: &str) -> Vec<u8> {
-        let held = std::fs::read(self.dir.join(file)).unwrap_or_default();
-        self.keys.open_local(&held).unwrap_or_default()
+    pub(crate) fn read_local(&self, name: &str) -> Vec<u8> {
+        self.state.get(name)
     }
 
-    pub(crate) fn keep_local(&self, file: &str, plain: &[u8]) -> Result<(), Error> {
-        atomic_write(&self.dir, file, &self.keys.seal_local(plain), None)?;
-        Ok(())
+    pub(crate) fn keep_local(&self, name: &str, value: &[u8]) -> Result<(), Error> {
+        self.state.put(name, value)
     }
 
     /// The changes waiting for the person, after this device came back
@@ -316,7 +361,7 @@ impl Store {
         let _ = std::fs::remove_file(&path);
         let fresh = Replica::open(log, Journal::new(path)?, self.keys.clone(), own(&self.chain, log))?;
         let old = std::mem::replace(&mut self.replica, fresh);
-        match self.carry_over(&old, from, able, counted) {
+        match self.carry_over(&old, from, able, counted && self.read_local("uncounted").is_empty()) {
             Ok(()) => {}
             Err(e) => {
                 self.replica = old;
@@ -330,8 +375,9 @@ impl Store {
         if !able.is_empty() || !self.chain.signers.contains_key(&old.log) {
             let _ = std::fs::remove_file(journal_path(&self.dir, &old.log));
         }
-        let _ = std::fs::remove_file(self.dir.join("next"));
-        let _ = std::fs::remove_file(self.dir.join("fork"));
+        self.keep_local("next", &[])?;
+        self.keep_local("fork", &[])?;
+        self.keep_local("uncounted", &[])?;
         Ok(())
     }
 
@@ -367,7 +413,8 @@ impl Store {
         for (log, n, sealed) in old.batches() {
             if n < self.chain.access.upto(&log) && !(log == old.log && n >= from) {
                 if let Some(first) = able.first() {
-                    first.put(&self.keys.batch_name(&log, n), sealed).or_else(|e| match first.exists(&self.keys.batch_name(&log, n)) {
+                    let name = self.object(&log, n, sealed);
+                    first.put(&name, sealed).or_else(|e| match first.exists(&name) {
                         Ok(true) => Ok(()),
                         _ => Err(e),
                     })?;
@@ -406,5 +453,41 @@ impl Store {
             self.keep_unsent(&unsure)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use commonty_records::Kind;
+    use commonty_storage::keys::{GenKeys, Ring};
+    use std::sync::Arc;
+
+    /// A recovery stopped once it had noted itself is finished by the next open
+    #[test]
+    fn a_stopped_recovery_is_finished_on_opening() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let open = || {
+            let mut ring = Ring::default();
+            ring.gens.insert(0, GenKeys::from_secret([5; 32], &[6; 32]));
+            let keys = Keys::new(Arc::new(ring), Arc::new(ed25519_dalek::SigningKey::from_bytes(&[11; 32])), "personal");
+            Store::open(dir.path(), keys, Box::new(|_| crate::store::Standing::Now)).unwrap()
+        };
+        let mut a = open();
+        let write = |a: &mut Store, text: &[u8]| {
+            let op = Op { table: "t".into(), record: [1; 16], field: "f".into(), kind: Kind::Latest, member: Vec::new(), value: Some(text.to_vec()), creates: false, replaces: Vec::new(), time: 0 };
+            a.write(vec![op], 1).unwrap();
+        };
+        write(&mut a, b"one");
+        let old = a.log();
+        a.keep_local("recovering", &[&old[..], &[1]].concat()).unwrap();
+        drop(a);
+        let mut a = open();
+        assert_ne!(a.log(), old);
+        assert!(a.read_local("recovering").is_empty());
+        let held = |a: &Store| a.replica.cells().record("t", &[1; 16]).next().and_then(|(k, _)| a.replica.cells().shown(k).map(|v| v.bytes.clone()));
+        assert_eq!(held(&a).as_deref(), Some(&b"one"[..]));
+        write(&mut a, b"two");
+        assert_eq!(held(&a).as_deref(), Some(&b"two"[..]));
     }
 }

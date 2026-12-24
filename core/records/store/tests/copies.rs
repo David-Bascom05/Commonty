@@ -1,0 +1,161 @@
+//! A copy of the app's folder that lacks a file, and two copies of one folder
+//! that reach different boxes. Neither may say all is well and lose a change.
+use commonty_records_store::app::{Db, Indexes, Table, Text};
+use commonty_records_store::seal::Keys;
+use commonty_records_store::{Error, Standing};
+use commonty_storage::boxes::{DirStore, PieceStore};
+use commonty_storage::keys::{GenKeys, Ring};
+use ed25519_dalek::SigningKey;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const T: Table = Table::new("notes", 1);
+const A: Text = Text::new("a");
+
+struct Once(DirStore);
+impl PieceStore for Once {
+    fn put(&self, n: &str, b: &[u8]) -> io::Result<()> {
+        match self.0.get(n) {
+            Ok(h) if h == b => Ok(()),
+            Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+            Err(_) => self.0.put(n, b),
+        }
+    }
+    fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.0.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> { self.0.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> io::Result<bool> { self.0.exists(n) }
+    fn delete(&self, n: &str) -> io::Result<()> { self.0.delete(n) }
+    fn list(&self, p: &str) -> io::Result<Vec<String>> { self.0.list(p) }
+    fn free(&self) -> io::Result<u64> { self.0.free() }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn space(&self) -> io::Result<(u64, u64)> {
+        Ok((self.free()?, 0))
+    }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(Vec::new())
+    }
+    fn takes_checkpoints(&self) -> io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
+}
+
+fn try_open(dir: &Path, who: u8, gens: u64) -> Result<Db, String> {
+    let mut ring = Ring::default();
+    for g in 0..gens { ring.gens.insert(g, GenKeys::from_secret([5 + g as u8; 32], &[6; 32])); }
+    let keys = Keys::new(Arc::new(ring), Arc::new(SigningKey::from_bytes(&[who; 32])), "personal");
+    Db::open(dir, keys, Box::new(|_| Standing::Now), Indexes::default()).map_err(|e| e.to_string())
+}
+fn all(db: &Db) -> Vec<String> {
+    let mut v: Vec<String> = db.list(&T, 1000).into_iter().filter_map(|i| db.text(&T, i, A)).collect();
+    v.sort();
+    v
+}
+fn add(db: &mut Db, s: &str) -> Result<(), String> {
+    db.edit(&T, |e| { let id = e.new_record(); e.put(id, A, s) }).map_err(|e| e.to_string())
+}
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for f in fs::read_dir(from).unwrap() { let f = f.unwrap(); if f.path().is_dir() { continue; } fs::copy(f.path(), to.join(f.file_name())).unwrap(); }
+}
+/// A box that does not answer
+struct Away;
+impl PieceStore for Away {
+    fn put(&self, _: &str, _: &[u8]) -> io::Result<()> { Err(io::ErrorKind::NotConnected.into()) }
+    fn get(&self, _: &str) -> io::Result<Vec<u8>> { Err(io::ErrorKind::NotConnected.into()) }
+    fn get_range(&self, _: &str, _: u64, _: u64) -> io::Result<Vec<u8>> { Err(io::ErrorKind::NotConnected.into()) }
+    fn exists(&self, _: &str) -> io::Result<bool> { Err(io::ErrorKind::NotConnected.into()) }
+    fn delete(&self, _: &str) -> io::Result<()> { Err(io::ErrorKind::NotConnected.into()) }
+    fn list(&self, _: &str) -> io::Result<Vec<String>> { Err(io::ErrorKind::NotConnected.into()) }
+    fn free(&self) -> io::Result<u64> { Err(io::ErrorKind::NotConnected.into()) }
+    fn list_page(&self, _: &str, _: &str, _: usize) -> io::Result<Vec<String>> { Err(io::ErrorKind::NotConnected.into()) }
+    fn space(&self) -> io::Result<(u64, u64)> { Err(io::ErrorKind::NotConnected.into()) }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { Err(io::ErrorKind::NotConnected.into()) }
+    fn takes_checkpoints(&self) -> io::Result<bool> { Err(io::ErrorKind::NotConnected.into()) }
+    fn takes_records(&self) -> io::Result<bool> { Err(io::ErrorKind::NotConnected.into()) }
+    commonty_storage::no_retention!();
+}
+
+fn open(dir: &Path, who: u8) -> Db {
+    try_open(dir, who, 1).unwrap()
+}
+
+/// The folder as a copy made while it was being written may hold it: without
+/// any one of its files
+#[test]
+fn a_copy_that_lacks_a_file_says_so() {
+    let d = tempfile::TempDir::new().unwrap();
+    let place = Once(DirStore::create_local(&d.path().join("box")).unwrap());
+    let boxes: [&dyn PieceStore; 1] = [&place];
+    let at = d.path().join("a");
+    let mut a = open(&at, 11);
+    add(&mut a, "one").unwrap();
+    a.sync(&boxes).unwrap();
+    add(&mut a, "two").unwrap();
+    drop(a);
+    let files: Vec<PathBuf> = fs::read_dir(&at).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_file()).collect();
+    for lacking in &files {
+        let name = lacking.file_name().unwrap().to_string_lossy().into_owned();
+        // what is rebuilt from the rest, or holds nothing
+        for view in [true, false] {
+            let to = d.path().join(format!("{name}-{view}"));
+            copy(&at, &to);
+            fs::remove_file(to.join(&name)).unwrap();
+            if !view {
+                let _ = fs::remove_file(to.join("view"));
+            }
+            match try_open(&to, 11, 1) {
+                Err(why) => assert!(!why.is_empty()),
+                Ok(db) => assert_eq!(all(&db), ["one", "two"], "without {name} (view {view}) it opens with less"),
+            }
+        }
+    }
+}
+
+/// Both copies are told all is well by their own box; a third device that
+/// reaches both must come to hold what both wrote
+#[test]
+fn two_copies_on_two_boxes_lose_nothing() {
+    let d = tempfile::TempDir::new().unwrap();
+    let x = Once(DirStore::create_local(&d.path().join("x")).unwrap());
+    let y = Once(DirStore::create_local(&d.path().join("y")).unwrap());
+    // every device has both boxes in this order; one or the other is away
+    let away = Away;
+    let both = |a, b| -> [&dyn PieceStore; 2] { [a, b] };
+    let (on_x, on_y, on_both) = (both(&x, &away), both(&away, &y), both(&x, &y));
+    let (at_a, at_b, at_c) = (d.path().join("a"), d.path().join("b"), d.path().join("c"));
+    let mut a = open(&at_a, 11);
+    a.sync(&on_both).unwrap();
+    let mut c = open(&at_c, 12);
+    c.sync(&on_both).unwrap();
+    a.sync(&on_both).unwrap();
+    drop(a);
+    copy(&at_a, &at_b);
+    let (mut a, mut b) = (open(&at_a, 11), open(&at_b, 11));
+    add(&mut a, "from a").unwrap();
+    a.sync(&on_x).unwrap();
+    add(&mut b, "from b").unwrap();
+    b.sync(&on_y).unwrap();
+    for _ in 0..4 {
+        c.sync(&on_both).unwrap();
+        a.sync(&on_x).unwrap();
+        let waits = b.sync(&on_y);
+        assert!(matches!(waits, Ok(()) | Err(Error::FirstBoxAway)), "{waits:?}");
+    }
+    // the copy that cannot reach the first box says so, and keeps its change
+    assert!(matches!(b.sync(&on_y), Err(Error::FirstBoxAway)));
+    assert_eq!(all(&b), ["from a", "from b"]);
+    assert_eq!(all(&c), ["from a"]);
+    for _ in 0..2 {
+        b.sync(&on_both).unwrap();
+        c.sync(&on_both).unwrap();
+        a.sync(&on_x).unwrap();
+    }
+    for (who, db) in [("c", &c), ("a", &a), ("b", &b)] {
+        assert_eq!(all(db), ["from a", "from b"], "{who}, with {} waiting", db.unsent().len());
+    }
+}

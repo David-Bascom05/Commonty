@@ -264,6 +264,8 @@ impl Db {
         let declared = indexes.0;
         // first: nothing is read that another program is writing
         let lock = crate::store::lock(dir)?;
+        // a folder that lacks a file is said at once, not shown from a copy
+        crate::files::check(dir, &keys)?;
         let kept = copy::read(dir, &keys, &declared);
         let (at, open_keys) = (dir.to_path_buf(), keys.clone());
         let open = move || Store::open_locked(&at, open_keys, accepts, lock);
@@ -475,7 +477,7 @@ mod copy {
     /// and the indexes the app declares
     fn stamp(dir: &Path, declared: &Declared) -> Option<Vec<u8>> {
         let mut w = Writer::default();
-        let log: LogId = std::fs::read(dir.join("log")).ok()?.try_into().ok()?;
+        let log: LogId = crate::files::log_of(dir).ok()??;
         w.raw(&log);
         for file in [crate::store::journal_path(dir, &log), dir.join("access")] {
             w.varint(std::fs::metadata(file).map_or(0, |m| m.len()));
@@ -514,7 +516,7 @@ mod copy {
 
     /// The copy kept in `dir`, if it says what the journal does
     pub(super) fn read(dir: &Path, keys: &Keys, declared: &Declared) -> Option<(LogId, View<Local>)> {
-        let file = std::fs::read(dir.join(FILE)).ok()?;
+        let file = commonty_storage::kept::read(&dir.join(FILE)).ok()??;
         let mut r = Reader(&file);
         let mut view = View::open(r.bytes()?.to_vec(), declared.clone(), Local(keys.clone()))?;
         let text = |b: &[u8]| String::from_utf8(b.to_vec()).ok();

@@ -3,7 +3,7 @@ crate: pub const DIR: &str
 crate: pub mod app
 crate: pub mod chain
 crate: pub mod envelope
-crate: pub mod journal
+crate: pub mod files
 crate: pub mod rejoin
 crate: pub mod seal
 crate: pub mod store
@@ -72,17 +72,21 @@ crate::chain: impl Link :: pub fn encode(&self) -> Vec<u8>
 crate::envelope: pub const MOST: usize
 crate::envelope: pub fn bound(name: &str, generation: u64, signer: &[u8; 32]) -> Vec<u8>
 crate::envelope: pub fn read<'a>(name: &str, bytes: &'a[u8]) -> Option<Envelope<'a>>
+crate::envelope: pub fn signed_name<'a>(name: &'a str, bytes: &[u8]) -> Option<&'a str>
+crate::envelope: pub fn tagged(name: &str, bytes: &[u8]) -> String
 crate::envelope: pub fn write(name: &str, generation: u64, key: &dyn KeySigner, sealed: &[u8]) -> Vec<u8>
 crate::envelope: pub struct Envelope<'a>
 crate::envelope: pub struct Envelope<'a> :: pub generation: u64
 crate::envelope: pub struct Envelope<'a> :: pub sealed: &'a[u8]
 crate::envelope: pub struct Envelope<'a> :: pub signer: [u8; 32]
+crate::files: impl State
 crate::journal: impl Disk for Journal
 crate::journal: impl Journal
 crate::journal: impl Journal :: pub fn new(path: PathBuf) -> io::Result<Journal>
 crate::journal: pub struct Journal
 crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered
 crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub aside: Option<PathBuf>
+crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub missing: Vec<&'static str>
 crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub settled_lost: bool
 crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub unopened: Vec<(LogId, u64)>
 crate::rejoin: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Recovered :: pub unreadable: Vec<(usize, usize)>
@@ -120,9 +124,11 @@ crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Standing :: 
 crate::store: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Standing :: Now
 crate::store: #[derive(Debug)] pub enum Error
 crate::store: #[derive(Debug)] pub enum Error :: Chain
+crate::store: #[derive(Debug)] pub enum Error :: FirstBoxAway
 crate::store: #[derive(Debug)] pub enum Error :: InUse
 crate::store: #[derive(Debug)] pub enum Error :: Io(io::Error)
 crate::store: #[derive(Debug)] pub enum Error :: Keys
+crate::store: #[derive(Debug)] pub enum Error :: Missing(&'static str)
 crate::store: #[derive(Debug)] pub enum Error :: NewerApp
 crate::store: #[derive(Debug)] pub enum Error :: NoBox
 crate::store: #[derive(Debug)] pub enum Error :: Refused(Refused)
@@ -133,6 +139,7 @@ crate::store: impl Store :: pub fn chain(&self) -> &Chain
 crate::store: impl Store :: pub fn checkpoint(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::store: impl Store :: pub fn log(&self) -> LogId
 crate::store: impl Store :: pub fn open(dir: &Path, keys: Keys, accepts: Accepts) -> Result<Store, Error>
+crate::store: impl Store :: pub fn open_as(dir: &Path, keys: Keys, accepts: Accepts, first: LogId) -> Result<Store, Error>
 crate::store: impl Store :: pub fn remove(&mut self, boxes: &[&dyn PieceStore], log: LogId) -> Result<(), Error>
 crate::store: impl Store :: pub fn sync(&mut self, boxes: &[&dyn PieceStore]) -> Result<(), Error>
 crate::store: impl Store :: pub fn sync_at(&mut self, boxes: &[&dyn PieceStore], now: u64) -> Result<(), Error>
