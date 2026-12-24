@@ -98,11 +98,19 @@ impl Pages {
         self.page_doc(page)
     }
 
+    // what was deleted in a table: rows by their name, columns
+    pub(super) fn db_deleted(&mut self, a: &Value) -> Result<Value, String> {
+        let d = self.database(a["page"].as_str().ok_or("no page")?)?;
+        let rows: Vec<Value> = d.gone_rows().iter().map(|(id, r)| json!({ "id": id, "name": r.get("name").map(formula::text_of).unwrap_or_default() })).collect();
+        let columns: Vec<Value> = d.gone_schema().iter().map(|(id, c)| json!({ "id": id, "name": c["name"], "type": c["type"] })).collect();
+        Ok(json!({ "rows": rows, "columns": columns }))
+    }
+
     pub(super) fn db_read(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let (title, icon) = { let (_, n) = self.find(&page).ok_or("no such page")?; (n.title, n.icon) };
         self.last = Some(page.clone());
-        let (schema, order, rows) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows()) };
+        let (schema, order, rows, deleted) = { let d = self.database(&page)?; (d.schema(), d.order(), d.rows(), d.gone_rows().len() + d.gone_schema().len()) };
         let mut values: BTreeMap<String, BTreeMap<String, Cell>> = rows.into_iter().collect();
         // relations: what each points at, for the cells' choices and the rollups
         let mut targets: BTreeMap<String, Related> = BTreeMap::new();
@@ -177,7 +185,7 @@ impl Pages {
         }).collect();
         // the Name column first, the rest in the order they were made (ids sort by time)
         columns.sort_by_key(|c| (c["id"] != "name", c["id"].as_str().unwrap_or_default().to_string()));
-        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows, "groups": grouped, "options": options }))
+        Ok(json!({ "title": title, "icon": icon, "columns": columns, "rows": rows, "groups": grouped, "options": options, "deleted": deleted }))
     }
 
     pub(super) fn db_edit(&mut self, a: &Value) -> Result<Value, String> {
@@ -192,6 +200,8 @@ impl Pages {
                 _ => return Err("a relation points at a database".into()),
             }
         }
+        // the rows there are, read once: a cell of a deleted one is not written unseen
+        let mut on: Option<std::collections::HashSet<String>> = None;
         for e in edits {
             let s = |k: &str| e[k].as_str().ok_or_else(|| format!("no {k}"));
             let d = self.database(&page)?;
@@ -199,10 +209,28 @@ impl Pages {
                 Some("add_row") => {
                     let row = s("row")?;
                     id_ok(row)?;
-                    if d.order().len() >= MAX_ROWS { return Err("that database is full".into()); }
+                    let on = on.get_or_insert_with(|| d.order().into_iter().collect());
+                    if on.len() >= MAX_ROWS { return Err("that database is full".into()); }
                     d.add_row(row, usize::MAX).map_err(err)?;
+                    on.insert(row.to_string());
                 }
-                Some("delete_row") => d.delete_row(s("row")?).map_err(err)?,
+                Some("delete_row") => {
+                    d.delete_row(s("row")?).map_err(err)?;
+                    if let Some(on) = &mut on { on.remove(s("row")?); }
+                }
+                Some("put_back_row") => {
+                    let on = on.get_or_insert_with(|| d.order().into_iter().collect());
+                    // back already, and pressed again as the disk had refused it: kept now
+                    if on.contains(s("row")?) { continue; }
+                    if on.len() >= MAX_ROWS { return Err("that database is full".into()); }
+                    d.put_back_row(s("row")?).map_err(err)?;
+                    on.insert(s("row")?.to_string());
+                }
+                Some("put_back_column") => {
+                    if d.schema().contains_key(s("column")?) { continue; }
+                    if d.schema().len() >= MAX_COLUMNS { return Err("too many columns".into()); }
+                    d.put_back_schema(s("column")?).map_err(err)?;
+                }
                 Some("set_cell") => {
                     let prop = s("prop")?;
                     let def = d.schema().get(prop).cloned().ok_or("no such column")?;
@@ -211,6 +239,7 @@ impl Pages {
                         return Err("a relation holds row ids".into());
                     }
                     let cell = to_cell(&e["value"])?;
+                    if !on.get_or_insert_with(|| d.order().into_iter().collect()).contains(s("row")?) { return Err(err(commonty_pages_engine::Error::Refused("no such row".into()))); }
                     d.set_cell(s("row")?, prop, &cell).map_err(err)?;
                 }
                 Some("add_column") => {
@@ -322,6 +351,68 @@ mod tests {
         ] {
             assert!(edit(&mut p, &projects, json!([bad.clone()])).is_err(), "{bad}");
         }
+    }
+
+    // A deleted row is in none of what is read of a table: rows, search, sort,
+    // board, count, the choices, rollups and formulas of another table; its cells
+    // take nothing. Put back, it is in all of them with what it held
+    #[test]
+    fn a_deleted_row_is_read_nowhere_and_comes_back_whole() {
+        let (mut p, tasks) = db();
+        let projects = p.handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].as_str().unwrap().to_string();
+        edit(&mut p, &tasks, json!([
+            { "do": "add_column", "column": "h", "def": { "name": "Hours", "type": "number" } },
+            { "do": "add_column", "column": "s", "def": { "name": "Status", "type": "select", "options": ["todo"] } },
+            { "do": "add_row", "row": "t1" }, { "do": "set_cell", "row": "t1", "prop": "name", "value": "Tiles" }, { "do": "set_cell", "row": "t1", "prop": "h", "value": 5 },
+            { "do": "add_row", "row": "t2" }, { "do": "set_cell", "row": "t2", "prop": "name", "value": "Paint" }, { "do": "set_cell", "row": "t2", "prop": "h", "value": 3 },
+            { "do": "set_cell", "row": "t1", "prop": "s", "value": "todo" }, { "do": "set_cell", "row": "t2", "prop": "s", "value": "todo" },
+        ])).unwrap();
+        let roll = |f: &str| json!({ "name": f, "type": "rollup", "relation": "tk", "prop": if f == "list" { "name" } else { "h" }, "fn": f });
+        edit(&mut p, &projects, json!([
+            { "do": "add_column", "column": "tk", "def": { "name": "Tasks", "type": "relation", "target": tasks } },
+            { "do": "add_column", "column": "count", "def": roll("count") }, { "do": "add_column", "column": "sum", "def": roll("sum") },
+            { "do": "add_column", "column": "min", "def": roll("min") }, { "do": "add_column", "column": "max", "def": roll("max") }, { "do": "add_column", "column": "list", "def": roll("list") },
+            { "do": "add_column", "column": "dbl", "def": { "name": "Double", "type": "formula", "formula": "prop(\"sum\") * 2" } },
+            { "do": "add_row", "row": "p1" }, { "do": "set_cell", "row": "p1", "prop": "tk", "value": ["t1", "t2"] },
+        ])).unwrap();
+        let reads = |p: &mut Pages| {
+            let t = p.handle(&json!({ "do": "db_read", "page": tasks, "group": "s" })).unwrap();
+            let r = p.handle(&json!({ "do": "db_read", "page": projects })).unwrap();
+            let c = &r["rows"][0]["cells"];
+            json!([names(p, &tasks, json!({})), names(p, &tasks, json!({ "find": "ti" })), names(p, &tasks, json!({ "sort": { "prop": "h" } })),
+                t["groups"][0]["rows"], t["deleted"], r["options"]["tk"], c["count"], c["sum"], c["min"], c["max"], c["list"], c["dbl"]])
+        };
+        let tk = |id: &str, name: &str| json!({ "id": id, "name": name });
+        let before = json!([["Tiles", "Paint"], ["Tiles"], ["Paint", "Tiles"], ["t1", "t2"], 0, [tk("t1", "Tiles"), tk("t2", "Paint")], 2.0, 8.0, 3.0, 5.0, ["Tiles", "Paint"], 16.0]);
+        assert_eq!(reads(&mut p), before);
+        edit(&mut p, &tasks, json!([{ "do": "delete_row", "row": "t1" }])).unwrap();
+        assert_eq!(reads(&mut p), json!([["Paint"], [], ["Paint"], ["t2"], 1, [tk("t2", "Paint")], 1.0, 3.0, 3.0, 3.0, ["Paint"], 6.0]));
+        assert!(edit(&mut p, &tasks, json!([{ "do": "set_cell", "row": "t1", "prop": "h", "value": 9 }])).unwrap_err().contains("no such row"));
+        assert_eq!(p.handle(&json!({ "do": "db_deleted", "page": tasks })).unwrap(), json!({ "rows": [tk("t1", "Tiles")], "columns": [] }));
+        edit(&mut p, &tasks, json!([{ "do": "put_back_row", "row": "t1" }, { "do": "set_cell", "row": "t1", "prop": "h", "value": 5 }])).unwrap();
+        let after = json!([["Paint", "Tiles"], ["Tiles"], ["Paint", "Tiles"], ["t2", "t1"], 0, [tk("t2", "Paint"), tk("t1", "Tiles")], 2.0, 8.0, 3.0, 5.0, ["Tiles", "Paint"], 16.0]);
+        assert_eq!(reads(&mut p), after);
+        edit(&mut p, &tasks, json!([{ "do": "put_back_row", "row": "t1" }])).unwrap();
+        assert_eq!(reads(&mut p), after, "it is there, and stays there once");
+        assert!(edit(&mut p, &tasks, json!([{ "do": "put_back_row", "row": "t9" }])).unwrap_err().contains("no such row"));
+    }
+
+    // A deleted column is in none of them either, and comes back with its cells
+    #[test]
+    fn a_deleted_column_comes_back_with_its_cells() {
+        let (mut p, page) = db();
+        let def = json!({ "name": "Cost", "type": "number" });
+        edit(&mut p, &page, json!([{ "do": "add_column", "column": "c1", "def": def }, { "do": "add_row", "row": "r1" }, { "do": "set_cell", "row": "r1", "prop": "c1", "value": 300 }])).unwrap();
+        let read = |p: &mut Pages| p.handle(&json!({ "do": "db_read", "page": page })).unwrap();
+        let was = read(&mut p);
+        edit(&mut p, &page, json!([{ "do": "remove_column", "column": "c1" }])).unwrap();
+        let r = read(&mut p);
+        assert_eq!((r["columns"].as_array().unwrap().len(), r["deleted"].as_u64()), (1, Some(1)));
+        assert!(names(&mut p, &page, json!({ "find": "300" })).is_empty());
+        assert!(edit(&mut p, &page, json!([{ "do": "set_cell", "row": "r1", "prop": "c1", "value": 1 }])).is_err());
+        assert_eq!(p.handle(&json!({ "do": "db_deleted", "page": page })).unwrap()["columns"], json!([{ "id": "c1", "name": "Cost", "type": "number" }]));
+        edit(&mut p, &page, json!([{ "do": "put_back_column", "column": "c1" }])).unwrap();
+        assert_eq!(read(&mut p), was);
     }
 
     #[test]
