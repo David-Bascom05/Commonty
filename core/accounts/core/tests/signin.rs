@@ -1151,3 +1151,75 @@ fn a_device_replaces_a_lost_recovery_key_after_the_wait_unless_called_off() {
     assert!(!speaker_ok(&w, &s, &key(1), &key(64)), "a way the old root alone added goes");
     assert_eq!(apply(&mut w, &s, &done(key(61), key(70), after + 1)), Err(SignInRefused::NotListed));
 }
+
+#[test]
+fn the_times_a_removal_waits() {
+    assert_eq!((signin::WAIT, signin::ASK_EVERY, signin::DAY), (7 * 86_400, 3600, 86_400));
+    assert_eq!((signin::SECOND, signin::ROTATION_MOST), (14 * 86_400, 2 * 86_400));
+}
+
+#[test]
+fn a_way_is_of_a_known_kind() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    let reg = |kind| step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(61), kind }));
+    assert_eq!(apply(&mut w, &s, &reg(PASSWORD + 1)), Err(SignInRefused::BadKind));
+    // a root that is someone's way, and a first way that is someone's
+    let taken_root = step(key(1), key(1), 1, Change::Register(key(50), Way { key: key(61), kind: DEVICE }));
+    assert_eq!(apply(&mut w, &s, &taken_root), Err(SignInRefused::Taken));
+    let taken_way = step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(50), kind: DEVICE }));
+    assert_eq!(apply(&mut w, &s, &taken_way), Err(SignInRefused::Taken));
+    // the same key as root and way
+    let same = step(key(1), key(1), 1, Change::Register(key(60), Way { key: key(60), kind: DEVICE }));
+    assert_eq!(apply(&mut w, &s, &same), Err(SignInRefused::Taken));
+    apply(&mut w, &s, &reg(PASSWORD)).unwrap();
+}
+
+#[test]
+fn a_key_is_named_by_the_log_only_when_the_log_holds_it() {
+    let (mut s, w) = owner_signed_in();
+    log_apply(&mut s, &entry(key(1), 1, Action::Claim(name("ann")))).unwrap();
+    log_apply(&mut s, &entry(key(1), 2, Action::RequestInvite(key(20)))).unwrap();
+    assert!(signin::asked_for(&s, &key(20)) && !signin::asked_for(&s, &key(21)));
+    assert!(signin::named(&s, &key(20)) && !signin::named(&s, &key(21)));
+    assert!(commonty_accounts_core::log::key_in_log(&s, &key(20)));
+    assert!(!commonty_accounts_core::log::key_in_log(&s, &key(21)));
+    // an organisation's key is an account nobody was invited as
+    let n = s.accounts.len();
+    log_apply(&mut s, &entry(OWNER, 4, Action::Found(name("acme"), key(40)))).unwrap();
+    assert_eq!(s.accounts.len(), n + 1);
+    assert!(signin::named(&s, &key(40)));
+    assert!(commonty_accounts_core::log::key_in_log(&s, &key(40)));
+    // no way's key is invited, asked for or made a guest's link
+    for (seq, action) in [
+        (5, Action::Invite(key(50))),
+        (5, Action::RequestInvite(key(50))),
+        (5, Action::InviteGuest(key(50))),
+    ] {
+        assert_eq!(check_entry(&w, &s, &entry(OWNER, seq, action.clone()), &OWNER), Err(SignInRefused::Taken), "{action:?}");
+    }
+    assert_eq!(check_entry(&w, &s, &entry(OWNER, 5, Action::InviteGuest(key(30))), &OWNER), Ok(()));
+}
+
+#[test]
+fn a_removal_asked_is_remembered_from_when_it_was_asked() {
+    use commonty_accounts_core::signin::{pending_since, Pending};
+    let p = |k: u8, since| Pending {
+        key: key(k), since, by: key(9), wait: signin::WAIT, contestable: false, disputed: false,
+    };
+    let all = [p(1, 77), p(2, 88)];
+    assert_eq!(pending_since(&all, &key(1)), Some(77));
+    assert_eq!(pending_since(&all, &key(2)), Some(88));
+    assert_eq!(pending_since(&all, &key(3)), None);
+}
+
+#[test]
+fn a_guest_signs_in_with_ways_of_its_own() {
+    let (mut s, mut w) = owner_signed_in();
+    log_apply(&mut s, &entry(OWNER, 4, Action::InviteGuest(key(30)))).unwrap();
+    let reg = step(key(30), key(30), 1, Change::Register(key(60), Way { key: key(61), kind: DEVICE }));
+    assert_eq!(apply(&mut w, &s, &reg), Err(SignInRefused::NoAccount), "no name yet");
+    log_apply(&mut s, &entry(key(30), 1, Action::Claim(name("gus")))).unwrap();
+    apply(&mut w, &s, &reg).unwrap();
+    assert!(speaker_ok(&w, &s, &key(30), &key(61)));
+}

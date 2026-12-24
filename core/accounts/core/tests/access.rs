@@ -632,3 +632,42 @@ fn movies_keys_come_by_open() {
     assert_eq!(sections(&a, &c), vec![Service::Movies]);
     assert!(!allows(&a, &c, &Where::Service(Service::Photos), Rung::Read));
 }
+
+// Changes over many key sets look reach up from `reach_of`: it says at
+// every place what `rung_level` says.
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+    #[test]
+    fn a_reach_worked_out_once_says_what_is_asked_one_place_at_a_time(
+        grants in prop::collection::vec((0usize..4, 0u8..4, 0u8..4, any::<bool>(), 0usize..3), 1..40)
+    ) {
+        use commonty_accounts_core::access::{reach_level, reach_of};
+        let services = [Service::Files, Service::Git, Service::Photos, Service::Movies];
+        let rungs = [Rung::Read, Rung::Comment, Rung::Write];
+        let id = |first: u8, last: u8| {
+            let mut t = [7; 32];
+            t[0] = first;
+            t[31] = last;
+            t
+        };
+        let (o, m) = (key(1), key(5));
+        let mut a = new_access(o, Kind::Work, 0);
+        run(&mut a, &o, Op::AddTeam(b"t".to_vec())).unwrap();
+        run(&mut a, &o, Op::Add(m, Role::Guest)).unwrap();
+        run(&mut a, &o, Op::Join(0, m)).unwrap();
+        for &(s, first, last, team, r) in &grants {
+            let who = if team { Who::Team(0) } else { Who::Person(m) };
+            run(&mut a, &o, grant(who, rungs[r], Where::Thing(services[s], id(first, last)))).unwrap();
+        }
+        let reach = reach_of(&a, &m);
+        for service in services {
+            prop_assert_eq!(reach_level(&reach, &Where::Service(service)), rung_level(&a, &m, &Where::Service(service)));
+            for first in 0..4 {
+                for last in 0..4 {
+                    let at = Where::Thing(service, id(first, last));
+                    prop_assert_eq!(reach_level(&reach, &at), rung_level(&a, &m, &at), "{:?}", at);
+                }
+            }
+        }
+    }
+}
