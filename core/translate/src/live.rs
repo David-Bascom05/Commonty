@@ -79,6 +79,19 @@ pub struct Live {
     pub changed: usize,
 }
 
+/// A run that may break off: where in the sound it begins, and who is told
+/// each thing as it happens. Times are from the start of this run
+pub struct Notes<'a> {
+    pub from_ms: f64,
+    pub line: &'a (dyn Fn(serde_json::Value) + Sync),
+}
+
+impl Default for Notes<'_> {
+    fn default() -> Self {
+        Notes { from_ms: 0.0, line: &|_| {} }
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Step {
     pub at: f64,
@@ -100,6 +113,7 @@ struct Waiting {
 
 /// Plays `sentences` one after another, `gap_ms` apart, for `seconds` or once
 /// through. A step begins every `step_ms`, or when the last one is done.
+#[allow(clippy::too_many_arguments)]
 pub fn run<L: Listen, T: Translator + Send>(
     settings: Settings,
     mut ears: L,
@@ -108,6 +122,7 @@ pub fn run<L: Listen, T: Translator + Send>(
     gap_ms: usize,
     step_ms: usize,
     seconds: f64,
+    notes: Notes,
 ) -> Result<Live, String> {
     let ms = |samples: usize| samples as f64 * 1000.0 / RATE as f64;
     let mut stream: Vec<i16> = Vec::new();
@@ -126,6 +141,11 @@ pub fn run<L: Listen, T: Translator + Send>(
         // the room goes on between two people's sentences
         let quietest = pcm.chunks_exact(RATE / 50).min_by_key(|f| f.iter().map(|&x| i64::from(x).pow(2)).sum::<i64>()).unwrap_or(&[0]);
         stream.extend(quietest.iter().chain(quietest.iter().rev()).cycle().take(gap_ms * RATE / 1000));
+    }
+    let gone = ((notes.from_ms * RATE as f64 / 1000.0) as usize).min(stream.len());
+    stream.drain(..gone);
+    for s in &mut said {
+        (s.from, s.start, s.end) = (s.from - ms(gone), s.start - ms(gone), s.end - ms(gone));
     }
     let waiting = Mutex::new(Waiting { phrases: VecDeque::new(), skipped: 0, over: false });
     let more = Condvar::new();
@@ -197,12 +217,17 @@ pub fn run<L: Listen, T: Translator + Send>(
                         Event::Heard { .. } | Event::Say { .. } => {}
                     }
                 }
-                if steps.last().is_none_or(|s: &Step| s.heard != phrase.text || s.solid != shown) {
-                    steps.push(Step { at, segment, heard: phrase.text.clone(), solid: shown.clone(), open });
-                }
-                if solid > had && !places.is_empty() {
+                let late = (solid > had && !places.is_empty()).then(|| {
                     let place = (solid * places.len()).div_ceil(all.max(solid)).clamp(1, places.len()) - 1;
-                    behind.push((at, at - places[place]));
+                    at - places[place]
+                });
+                if steps.last().is_none_or(|s: &Step| s.heard != phrase.text || s.solid != shown) {
+                    let step = Step { at, segment, heard: phrase.text.clone(), solid: shown.clone(), open };
+                    (notes.line)(serde_json::json!({"step": step, "behind": late, "words": solid - had, "took": at - from}));
+                    steps.push(step);
+                }
+                if let Some(late) = late {
+                    behind.push((at, late));
                     answered.push((at, solid - had));
                 }
                 if solid > had || phrase.last {
@@ -227,7 +252,9 @@ pub fn run<L: Listen, T: Translator + Send>(
                     out.recognise.push(now() - from);
                     let words = (phrase.segment, text::units(&phrase.text).len());
                     if words != had {
-                        out.heard.push((ms(fed), words.1, now()));
+                        let heard = (ms(fed), words.1, now());
+                        (notes.line)(serde_json::json!({ "heard": heard }));
+                        out.heard.push(heard);
                         had = words;
                     }
                     let mut w = waiting.lock().map_err(|_| poisoned)?;
@@ -280,7 +307,7 @@ mod tests {
         let mut pcm = vec![0; RATE / 10];
         pcm.extend(tone(600));
         let settings = Settings { pause_ms: 100, ..Settings::default() };
-        let live = run(settings, Ears::new(&settings, Script("我们明")), Echo, &[pcm.clone(), pcm], 200, 50, 0.0).unwrap();
+        let live = run(settings, Ears::new(&settings, Script("我们明")), Echo, &[pcm.clone(), pcm], 200, 50, 0.0, Notes::default()).unwrap();
         assert_eq!(live.said.len(), 2);
         assert_eq!(live.taken_back, 0);
         for s in &live.said {
@@ -299,7 +326,7 @@ mod tests {
                 Err("broken".into())
             }
         }
-        assert_eq!(run(Settings::default(), Ears::new(&Settings::default(), Script("我们明天")), Broken, &[tone(500)], 100, 50, 0.0).unwrap_err(), "broken");
+        assert_eq!(run(Settings::default(), Ears::new(&Settings::default(), Script("我们明天")), Broken, &[tone(500)], 100, 50, 0.0, Notes::default()).unwrap_err(), "broken");
     }
 
     #[test]

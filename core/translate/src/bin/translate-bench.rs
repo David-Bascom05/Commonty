@@ -12,6 +12,7 @@ use commonty_translate::{audio, live, metrics, text, Lang};
 use serde::Deserialize;
 use serde_json::json;
 use std::cell::Cell;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -20,7 +21,8 @@ use std::time::Instant;
 const HELP: &str = "translate-bench --data <pairs.jsonl> --mt <engine> [--asr <engine>|--asr oracle]
   [--tts <engine>] [--policy agree|sure|hold:N|wait:N|offline] [--chunk-ms 500] [--source-hold 1] [--steady] [--settle-ms 200] [--pause-ms 600] [--most-ms 10000]
   [--limit N] [--out report.json] [--free]
-  [--live SECONDS [--gap-ms 800] [--stream] [--check <engine> [--check-every 2500] [--check-ahead 600] [--check-wait 1500]]]: in real time, listening and translating at once; 0 for once through
+  [--live SECONDS [--gap-ms 800] [--stream] [--check <engine> [--check-every 2500] [--check-ahead 600] [--check-wait 1500]] [--log FILE [--state FILE]]]: in real time, listening and translating at once; 0 for once through
+--log: every step is one line in FILE, on the disk before the next, with the last line of --state beside it; a FILE that is there already is gone on with where it stops
 an engine is http://127.0.0.1:PORT (llama-server) or cmd:PROGRAM ARGS
 --asr oracle: the reference's words at an even rate, to time translation alone";
 
@@ -187,8 +189,23 @@ fn summary(items: &[Item], runs: &[Run], direction: Lang) -> serde_json::Value {
     })
 }
 
+/// Where in the sound an earlier run's log stops, milliseconds. Lines that are
+/// no JSON were cut off and do not count
+fn logged_until(log: &[u8]) -> f64 {
+    let (mut from, mut until) = (0.0, 0.0f64);
+    for line in log.split(|&b| b == b'\n').filter_map(|l| serde_json::from_slice::<serde_json::Value>(l).ok()) {
+        if let Some(at) = line["begins_at"].as_f64() {
+            from = at;
+        }
+        if let Some(at) = line["step"]["at"].as_f64() {
+            until = until.max(from + at);
+        }
+    }
+    until
+}
+
 #[allow(clippy::too_many_arguments)]
-fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr: &str, mt: &str, gap_ms: usize, step_ms: usize, seconds: f64, out: Option<String>, check: Option<(&str, Pace)>, stream: bool) -> Result<(), String> {
+fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr: &str, mt: &str, gap_ms: usize, step_ms: usize, seconds: f64, out: Option<String>, check: Option<(&str, Pace)>, stream: bool, log: Option<(String, Option<String>)>) -> Result<(), String> {
     let dir = data.parent().map(PathBuf::from).unwrap_or_default();
     let sentences = items.iter().map(|i| samples(&std::fs::read(dir.join(&i.audio)).map_err(|e| format!("{}: {e}", i.id))?)).collect::<Result<Vec<_>, String>>()?;
     let program = |e: &str| Process::start(e.strip_prefix("cmd:").ok_or("--live needs cmd: engines")?);
@@ -200,7 +217,35 @@ fn live_session(items: &[Item], data: &std::path::Path, settings: Settings, asr:
         Some((large, pace)) => Box::new(Ears::new(&settings, Checked::new(program(asr)?, program(large)?, pace))),
         None => Box::new(Ears::new(&settings, program(asr)?)),
     };
-    let l = live::run(settings, Either(ears), program(mt)?, &sentences, gap_ms, step_ms, seconds)?;
+    let mt = program(mt)?;
+    let l = match log {
+        None => live::run(settings, Either(ears), mt, &sentences, gap_ms, step_ms, seconds, live::Notes::default())?,
+        Some((log, state)) => {
+            let from_ms = logged_until(&std::fs::read(&log).unwrap_or_default());
+            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&log).map_err(|e| format!("{log}: {e}"))?;
+            let (tell, lines) = std::sync::mpsc::channel::<serde_json::Value>();
+            // a thread of its own: the disk must not slow what is measured
+            let writer = std::thread::spawn(move || -> std::io::Result<()> {
+                for mut line in lines {
+                    line["unix_ms"] = json!(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64));
+                    line["phone"] = json!(state.as_ref().and_then(|s| std::fs::read_to_string(s).ok()).and_then(|s| s.lines().last().map(str::to_string)));
+                    // a line cut off by a break ends here
+                    file.write_all(format!("\n{line}\n").as_bytes())?;
+                    file.sync_data()?;
+                }
+                Ok(())
+            });
+            let _ = tell.send(json!({"begins_at": from_ms, "args": std::env::args().collect::<Vec<_>>()}));
+            let line = |v| drop(tell.send(v));
+            let l = live::run(settings, Either(ears), mt, &sentences, gap_ms, step_ms, seconds, live::Notes { from_ms, line: &line });
+            if l.is_ok() {
+                let _ = tell.send(json!({"whole": true}));
+            }
+            drop(tell);
+            writer.join().map_err(|_| "the log's writer failed")?.map_err(|e| format!("{log}: {e}"))?;
+            l?
+        }
+    };
     let round = |v: Option<f64>| v.map(f64::round);
     let units = |s: &live::Said| text::units(&items[s.item].reference).len();
     // a word's place is reckoned evenly over its sentence: over a whole talk that means nothing
@@ -265,7 +310,7 @@ fn bench(args: &[String]) -> Result<(), String> {
         let pace = Pace { every_ms: number("--check-every", 2500)?, ahead_ms: number("--check-ahead", 600)? };
         let check = value("--check");
         let check = check.as_deref().map(|c| (c, pace));
-        return live_session(&items, &data, settings, &asr, &mt, number("--gap-ms", 800)?, chunk_ms, seconds, value("--out"), check, args.iter().any(|a| a == "--stream"));
+        return live_session(&items, &data, settings, &asr, &mt, number("--gap-ms", 800)?, chunk_ms, seconds, value("--out"), check, args.iter().any(|a| a == "--stream"), value("--log").map(|l| (l, value("--state"))));
     }
     let mut voice: Box<dyn Speaker> = match value("--tts") {
         Some(t) => Box::new(Process::start(t.strip_prefix("cmd:").ok_or(HELP)?)?),
@@ -343,6 +388,15 @@ mod tests {
         let first = oracle.recognise(0, &pcm[8000..88_000], false).unwrap().text;
         let second = oracle.recognise(1, &pcm[88_000..], false).unwrap().text;
         assert_eq!(format!("{first} {second}"), source);
+    }
+
+    #[test]
+    fn a_broken_off_log_is_gone_on_with_after_its_last_whole_line() {
+        let log = b"\n{\"begins_at\":0.0}\n\n{\"step\":{\"at\":500.0}}\n\n{\"step\":{\"at\":90";
+        assert_eq!(logged_until(log), 500.0);
+        let again = [&log[..], b"\n{\"begins_at\":500.0}\n\n{\"step\":{\"at\":250.0}}\n"].concat();
+        assert_eq!(logged_until(&again), 750.0);
+        assert_eq!(logged_until(b""), 0.0);
     }
 
     #[test]
