@@ -32,3 +32,23 @@ with subtest("its report says the watchdog restarted it"):
     box.wait_until_succeeds("systemctl start commonty-enrol.service", timeout=120)
     report()
     assert "wrong: restart: restarted by the watchdog at " in mail(), mail()
+
+# a record cut short, or a kind of dump with none of the lines we quote: the
+# unit must not fail on it, or "running" is never written again and every later
+# boot reads the same record and fails the same way
+with subtest("a crash record with nothing to quote does not fail the unit"):
+    box.succeed("systemctl stop commonty-watchdog.service")
+    box.succeed(
+        "cd /var/lib/commonty/watchdog && rm last && echo an-earlier-boot >running"
+        " && touch -d '1 hour ago' running"
+    )
+    for record in ["cut sho", "<4>[    1.000000] nothing to quote"]:
+        box.succeed("mkdir -p /var/lib/systemd/pstore/1")
+        box.succeed(f"echo '{record}' >/var/lib/systemd/pstore/1/dmesg.txt")
+        box.succeed("systemctl restart commonty-watchdog.service || { journalctl -u commonty-watchdog -o cat; false; }")
+        box.succeed("grep -q '^crashed ' /var/lib/commonty/watchdog/last")
+        box.succeed("test \"$(cat /var/lib/commonty/watchdog/running)\" = \"$(cat /proc/sys/kernel/random/boot_id)\"")
+        box.succeed(
+            "systemctl stop commonty-watchdog.service && cd /var/lib/commonty/watchdog"
+            " && rm last && echo an-earlier-boot >running && touch -d '1 hour ago' running"
+        )
