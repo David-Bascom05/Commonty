@@ -19,6 +19,12 @@ in
     description = "Data pools, each mounted at /disks/<pool>, let go of at shutdown when not whole.";
   };
 
+  # zed can be stuck in a call to a dead pool, deaf to every signal: systemd
+  # would wait its 90 seconds four times over before going on without it
+  config.systemd.services.zfs-zed = lib.mkIf (pools != [ ]) {
+    serviceConfig.TimeoutStopSec = "5s";
+  };
+
   config.systemd.services.commonty-data-pools-release = lib.mkIf (pools != [ ]) {
     description = "Let go of failed data disks at shutdown";
     wantedBy = [ "multi-user.target" ];

@@ -34,6 +34,7 @@ NOT_THE_LOGO = (
     "core/photos/codecs/tests/",
     "core/photos/render/tests/",
     "core/photos/import/tests/",
+    "app/photos/tests/data/",
 )
 PNG = b"\x89PNG\r\n\x1a\n"
 

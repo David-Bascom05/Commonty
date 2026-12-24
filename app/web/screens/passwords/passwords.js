@@ -425,6 +425,13 @@ export const passwords = {
     }).catch(fail);
     return page;
   },
+  // another device changed the passwords (the change feed): read again and
+  // drawn in place; an item or a Send being edited is left alone
+  changed(services) {
+    const page = document.querySelector(".pw");
+    if (!services.includes("passwords") || !page || !data || editing || sendEditing || tab !== "items") return;
+    load(page).catch(fail);
+  },
   leave() { document.querySelector(".locked.over")?.remove(); data = null; editing = null; shown = new Set(); tab = "items"; sends = null; sendEditing = null; emergency = null; },
 };
 
