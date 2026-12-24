@@ -385,6 +385,15 @@ reach, and sent later. Two devices' changes are joined: a photo either added
 is in, one either took out is out. An album past a save's 1 MiB (about
 15,000 photos) is written as other files are, and waits for a sync.
 
+In the app (screens/photos): the plus in Albums makes one at once and opens
+its page; photos are picked by click, shift-click, drag, a day's circle or a
+held finger. In the timeline, selected photos go to an album from "Add to
+album", and a photo dragged with the mouse can be dropped on one. An album
+is ordered by date or by dragging. Delete can be undone. Sharing one from
+its page moves its photos into a new shared album of the family or
+organisation picked, and only then removes the person's own; its
+description, cover and order do not go with it.
+
 Threats, each with its test:
 
 - A change lost because storage was busy or out of reach: made, named,

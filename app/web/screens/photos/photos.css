@@ -92,7 +92,7 @@
   .ph-page.ph-timeline { height: auto; overflow: visible; }
   .ph-timeline .ph-main { height: auto; padding-right: 4px; }
   .ph-timeline .ph-head { padding-right: 0; }
-  .ph-timeline .ph-scroll { height: calc(100vh - var(--header) - 90px); }
+  .ph-timeline .ph-scroll { flex: none; height: calc(100vh - var(--header) - 90px); }
   .ph-timeline .ph-sizer { margin-right: 0; }
   .ph-viewer, .ph-edit { flex-direction: column; }
   /* the photo fills the screen; its details are below it */
@@ -193,6 +193,25 @@
 .ph-day-head .ph-check { border-color: var(--edge); background: var(--paper); }
 .ph-pick.picked > .ph-check, .ph-day-head[aria-pressed="true"] .ph-check { border-color: var(--green); background: var(--green); color: var(--paper); }
 .ph-end { height: 1px; }
+
+.ph-undo { position: sticky; bottom: 12px; align-self: center; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
+.ph-by-hand .ph-sq { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
+.ph-by-hand img { pointer-events: none; }
+.ph-sq.dragged { opacity: .5; }
+.ph-choose-body, .ph-choose { display: flex; flex-direction: column; gap: 8px; }
+.ph-choose { max-height: 50vh; overflow-y: auto; }
+.ph-selecting .ph-tile { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.ph-tile img { -webkit-user-drag: none; }
+.ph-selecting .ph-tile::after { content: ""; position: absolute; left: 8px; top: 8px; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--paper); background: color-mix(in srgb, var(--navy-deep) 30%, transparent); box-sizing: border-box; }
+.ph-selecting .ph-tile.picked::after { content: "✓"; border-color: var(--green); background: var(--green); color: var(--paper); display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.ph-drop { position: fixed; left: 50%; translate: -50% 0; bottom: 16px; z-index: 30; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; max-width: min(720px, 92vw); max-height: 40vh; overflow: auto; padding: 8px; background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
+.ph-drop-to { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border: 1px solid var(--edge); border-radius: var(--r); color: var(--navy); font-weight: 600; }
+.ph-drop-to.over { border-color: var(--green); background: var(--picked); }
+.ph-drag-count { position: fixed; left: 0; top: 0; z-index: 31; pointer-events: none; min-width: 24px; padding: 2px 6px; border-radius: 12px; background: var(--green); color: var(--paper); text-align: center; font-weight: 700; }
+.ph-show { position: fixed; inset: 0; z-index: 40; background: var(--navy-deep); display: flex; flex-direction: column; }
+.ph-show-bar { display: flex; justify-content: flex-end; gap: 8px; padding: 12px; }
+.ph-show-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+.ph-show-stage img { max-width: 100%; max-height: 100%; object-fit: contain; }
 
 /* parts for the kit (parts.js) */
 c-icon-button, c-menu { display: inline-flex; position: relative; }

@@ -13,6 +13,7 @@ import { play as playVideo, ahead as videoAhead, hold as holdVideo, takeHeld as 
 import { photoMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photoAlbums, photoAlbum } from "./albums.js";
+import { librarySelect } from "./pick.js";
 
 // where the `photo:` scheme answers on this system (photo://localhost/ on
 // Linux and Mac, http://photo.localhost/ on Windows and Android), under this
@@ -442,6 +443,8 @@ export const photos = {
     const page = el("div", { className: "ph-page ph-timeline" }, side(view), el("main", { className: "ph-main" }, head, scroller));
 
     let layout = []; // { top, height, kind: "head"|"row", month, start, label }
+    const sel = view === "timeline" || view === "favourites" ? librarySelect({ scroller, head, view, months: () => summary }) : null;
+    if (sel) head.querySelector(".grow").after(sel.button);
     let tile = 0, cols = 1;
     const GAP = 4, HEAD = 44;
     let summary = [];
@@ -505,7 +508,8 @@ export const photos = {
         const b = el("button", { type: "button", className: "ph-tile", ariaLabel: `Photo, ${when(e.taken, false)}`,
           dataset: { id: e.id },
           onpointerdown: () => picture(e.id),
-          onclick: () => go("photo", { view, id: e.id, month: r.month, media: e.media, tapped: performance.now() }) });
+          onclick: (ev) => { if (!sel?.click(b, ev)) go("photo", { view, id: e.id, month: r.month, media: e.media, tapped: performance.now() }); } });
+        sel?.tile(b, r.month);
         b.style.width = b.style.height = `${tile}px`;
         rowEl.append(b);
         // nothing the grid can draw (a video, HEIC, a file too large to
@@ -717,7 +721,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; ro.disconnect(); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; sel?.leave(); ro.disconnect(); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };

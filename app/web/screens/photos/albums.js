@@ -6,11 +6,13 @@ import "../../kit/button.js";
 import "../../kit/tabs.js";
 import "./parts.js";
 import { el, icon } from "../../kit/dom.js";
-import { invoke, go, fail } from "../../app.js";
+import { popup } from "../../kit/popup.js";
+import { invoke, go, fail, toast, status } from "../../app.js";
 import { ready, side, tileUrl, decoded, month, sharedTile } from "./photos.js";
+import { UNTITLED, newId, edgeScroll } from "./pick.js";
+import { slideshow } from "./show.js";
 
-const UNTITLED = "New album";
-const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+const UNDO_FOR = 12000;
 const ask = (action) => invoke("photos", { action });
 
 // a photo's own day, as its camera had it
@@ -27,6 +29,19 @@ const counted = (n) => `${n.toLocaleString()} ${n === 1 ? "photo" : "photos"}`;
 function picture(box, url) {
   decoded(url).then((img) => { if (img) box.prepend(img.isConnected ? img.cloneNode() : img); });
 }
+// a grid's pictures are asked for only as they come near the screen: an
+// album holds thousands
+const near = new IntersectionObserver((seen) => {
+  for (const s of seen) {
+    if (!s.isIntersecting) continue;
+    near.unobserve(s.target);
+    picture(s.target, s.target.dataset.url);
+  }
+}, { rootMargin: "400px" });
+function later(box, url) {
+  box.dataset.url = url;
+  near.observe(box);
+}
 const button = (label, onclick, more = {}) => el("c-button", { label, size: "small", onclick, ...more });
 const act = (label, name, onclick, more = {}) => el("c-icon-button", { label, icon: name, onclick, ...more });
 function menu(label, options, picked, more = {}) {
@@ -39,7 +54,7 @@ const empty = (text) => el("div", { className: "empty", text });
 export const photoAlbums = {
   frame: "app",
   service: "Photos",
-  render() {
+  render(p) {
     const t0 = performance.now();
     window.__albums = { first: -1 };
     let show = "all", sort = "recent", mine = [], shared = [];
@@ -76,10 +91,19 @@ export const photoAlbums = {
       theirs(await ask({ do: "sharedList" }));
       ask({ do: "sharedRefresh" }).then(theirs, () => {});
     }).catch(fail);
+    let undo = null;
+    if (p?.deleted) {
+      undo = el("div", { className: "ph-undo", role: "status" }, el("span", { text: `${p.deleted.name} deleted` }),
+        button("Undo", async () => {
+          try { await ask({ do: "albumRestore", album: p.deleted.id }); undo.remove(); mine = await ask({ do: "albums" }); draw(); } catch (e) { fail(e); }
+        }, { variant: "secondary" }));
+      setTimeout(() => undo.remove(), UNDO_FOR);
+    }
     return el("div", { className: "ph-page" }, side("albums"), el("main", { className: "ph-main" },
       el("div", { className: "ph-head" }, el("h1", { text: "Albums" }), el("span", { className: "grow" }), order, act("New album", "plus", make, { variant: "primary" })),
       tabs,
-      grid));
+      grid,
+      undo));
   },
 };
 
@@ -129,7 +153,7 @@ function picking(grid, changed) {
     const id = under(e);
     if (!paint) { if (Math.abs(e.movementX) + Math.abs(e.movementY) > 4) clearTimeout(hold); return; }
     if (id && id !== paint.from) moved = true;
-    if (moved) over(id);
+    if (moved) { over(id); edgeScroll(document.getElementById("view"), e.clientY); }
   });
   const end = () => { clearTimeout(hold); paint = null; };
   grid.addEventListener("pointerup", end);
@@ -158,7 +182,7 @@ function picking(grid, changed) {
 const pickTile = (e) => {
   const b = el("button", { type: "button", className: "ph-sq ph-pick", ariaLabel: `Photo, ${day(local(e))}`, ariaPressed: "false", dataset: { id: e.id } },
     el("span", { className: "ph-check" }, icon("check", 14)));
-  picture(b, tileUrl(e.id));
+  later(b, tileUrl(e.id));
   return b;
 };
 
@@ -196,23 +220,23 @@ export const photoAlbum = {
       }
       const sort = menu("Order", [{ value: "date", label: "By date" }, { value: "hand", label: "By hand" }], a.manual ? "hand" : "date",
         { pick: async (v) => { await edit({ manual: v === "hand" }); drawAlbum(); } });
-      const grid = el("div", { className: "ph-sq-grid" });
+      const grid = el("div", { className: `ph-sq-grid${a.manual && !selecting ? " ph-by-hand" : ""}` });
       let tools;
       if (selecting) {
         const n = el("h2", { text: "0 selected" });
-        const items = [{ value: "cover", label: "Set as cover" }, { value: "download", label: "Download" }];
+        const items = [{ value: "cover", label: "Set as cover" }, ...(phone() ? [] : [{ value: "download", label: "Download" }])];
         const remove = button("Remove", async () => {
           try { await ask({ do: "albumRemove", album: id, ids: [...pick.chosen] }); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
         }, { variant: "secondary" });
         const more = menu("More", items, null, { icon: "more", pick: async (v) => {
-          if (v === "download") ask({ do: "download", ids: [...pick.chosen] }).catch(fail);
+          if (v === "download") download([...pick.chosen]);
           else { await edit({ cover: [...pick.chosen][0] }); drawAlbum(); }
         } });
         const pick = picking(grid, (size) => {
           n.textContent = `${size} selected`;
           remove.disabled = !size;
           items[0].disabled = size !== 1;
-          items[1].disabled = !size;
+          if (items[1]) items[1].disabled = !size;
         });
         grid.append(...entries.map(pickTile));
         pick.ordered(entries.map((e) => e.id));
@@ -224,15 +248,109 @@ export const photoAlbum = {
       for (const e of entries) {
         const b = el("button", { type: "button", className: "ph-sq", ariaLabel: `Photo, ${day(local(e))}`, dataset: { id: e.id },
           onclick: () => go("photo", { view: "timeline", id: e.id, month: e.month, media: e.media }) });
-        picture(b, tileUrl(e.id));
+        later(b, tileUrl(e.id));
         grid.append(b);
       }
+      if (a.manual) byHand(grid);
+      const stills = entries.filter((e) => e.media !== 1).map((e) => e.id);
+      const things = [stills.length ? { value: "slideshow", label: "Slideshow" } : null,
+        phone() ? null : { value: "download", label: "Download" },
+        { value: "delete", label: "Delete album" }].filter(Boolean);
+      const share = act("Share", "invite", () => shareAlbum(orgs), { hidden: true });
+      let orgs = [];
+      invoke("org", { action: { do: "list" } }).then((l) => {
+        orgs = l.filter((o) => !o.error && o.sections?.includes("photos"));
+        share.hidden = !orgs.length;
+      }, () => {});
       tools = el("div", { className: "ph-head ph-album-bar" }, back, el("span", { className: "grow" }),
         button("Add photos", drawPick, { icon: "plus" }),
         act("Select", "check", () => drawAlbum(true)),
-        act("Share", "invite", () => {}),
-        menu("More", [{ value: "slideshow", label: "Slideshow" }, { value: "download", label: "Download" }, { value: "delete", label: "Delete album" }], null, { icon: "more", pick: () => {} }));
+        share,
+        menu("More", things, null, { icon: "more", pick: (v) => {
+          if (v === "slideshow") slideshow(stills);
+          else if (v === "download") download(entries.map((e) => e.id));
+          else remove();
+        } }));
       main.replaceChildren(tools, head, el("div", { className: "ph-order" }, sort), grid);
+    }
+
+    const phone = () => Boolean(status?.canScan);
+    const download = (ids) => ask({ do: "download", ids }).then((r) => r?.saved && toast("Saved"), fail);
+    const remove = async () => {
+      try {
+        const name = a.name;
+        await ask({ do: "albumDelete", album: id });
+        a = null;
+        go("photoAlbums", { deleted: { id, name } });
+      } catch (e) { fail(e); }
+    };
+
+    // Shared from here: the album moves to the family's or organisation's,
+    // and only once every photo is in it is the person's own one deleted
+    let theirs = null;
+    function shareAlbum(orgs) {
+      const to = async (org) => {
+        p2.close();
+        try {
+          theirs ??= (await ask({ do: "sharedNew", org: org.id, name: a.name })).album;
+          const ids = a.entries.map((e) => e.id);
+          for (let i = 0; i < ids.length; i += 1000) await ask({ do: "sharedAdd", album: theirs, ids: ids.slice(i, i + 1000) });
+          await ask({ do: "albumDelete", album: id });
+          a = null;
+          go("photoShared", { album: theirs });
+        } catch (e) { fail(e); }
+      };
+      const p2 = popup({ title: "Share with", className: "small",
+        body: el("div", { className: "ph-choose" }, ...orgs.map((o) => el("c-button", { label: o.title, icon: "team", variant: "quiet", full: true, onclick: () => to(o) }))) });
+    }
+
+    // By hand: a photo is dragged where it goes (a held finger on a phone)
+    function byHand(grid) {
+      let drag = null, hold = 0, moved = false;
+      const ids = () => [...grid.children].map((t) => t.dataset.id);
+      grid.addEventListener("pointerdown", (e) => {
+        const t = e.target.closest(".ph-sq");
+        moved = false;
+        if (!t || e.button !== 0) return;
+        const from = { t, x: e.clientX, y: e.clientY, was: ids().join(), live: false };
+        drag = from;
+        if (e.pointerType !== "mouse") hold = setTimeout(() => { from.live = true; t.classList.add("dragged"); }, 350);
+        const move = (ev) => {
+          if (!from.live) {
+            if (Math.hypot(ev.clientX - from.x, ev.clientY - from.y) < 8) return;
+            if (ev.pointerType !== "mouse") return stop(ev);
+            from.live = true;
+            t.classList.add("dragged");
+          }
+          moved = true;
+          edgeScroll(document.getElementById("view"), ev.clientY);
+          const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".ph-sq");
+          if (!over || over === t || over.parentElement !== grid) return;
+          const all = [...grid.children];
+          grid.insertBefore(t, all.indexOf(over) > all.indexOf(t) ? over.nextSibling : over);
+        };
+        const stop = async () => {
+          clearTimeout(hold);
+          document.removeEventListener("pointermove", move);
+          document.removeEventListener("pointerup", stop);
+          document.removeEventListener("pointercancel", stop);
+          t.classList.remove("dragged");
+          drag = null;
+          const now = ids();
+          if (now.join() === from.was) return;
+          try {
+            await ask({ do: "albumOrder", album: id, ids: now });
+            a.entries = now.map((x) => a.entries.find((e2) => e2.id === x));
+          } catch (ev) { fail(ev); drawAlbum(); }
+        };
+        document.addEventListener("pointermove", move);
+        document.addEventListener("pointerup", stop);
+        document.addEventListener("pointercancel", stop);
+      });
+      grid.addEventListener("touchmove", (e) => { if (drag?.live) e.preventDefault(); }, { passive: false });
+      grid.addEventListener("dragstart", (e) => e.preventDefault());
+      // a drag's end is not a tap on the photo
+      grid.addEventListener("click", (e) => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
     }
 
     async function drawPick() {
