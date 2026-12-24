@@ -2997,6 +2997,8 @@ pub(crate) mod tests {
         old_device_with(tmp.path(), Some(boxed.path()));
         let d = Arc::new(device(tmp.path()));
         d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        // a send follows the sitting's first sync
+        assert_eq!(d.sync_steps(), Some(Ok(())));
         put(&d, "first").unwrap();
         // a send that has the client for its last step, at the lock
         let writes = d.with_client_mut(|c| Ok(c.writes())).unwrap();
@@ -3014,8 +3016,8 @@ pub(crate) mod tests {
         assert_eq!(sending.join().unwrap(), Ok(false), "sent by a round of this sitting's own");
         assert!(d.session().is_some());
         let now = d.with_client_mut(|c| Ok(c.writes())).unwrap();
-        while !d.send_round(&now, &mut None).unwrap() {}
         assert_eq!(d.sync_steps(), Some(Ok(())));
+        while !d.send_round(&now, &mut None).unwrap() {}
         all_there(d, tmp.path(), &["saved"]);
     }
 
