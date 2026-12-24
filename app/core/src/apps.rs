@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 pub const APPS: &[&str] = &["mail", "files", "photos", "movies", "music", "pages", "git", "projects", "games", "computers", "sites", "passwords"];
 
 /// Those this build has: the others are listed once they are built
-/// (Passwords: on Home only on a device where it is turned on, apps.js)
 pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "music", "pages", "git", "projects", "games", "computers", "passwords"];
 
 

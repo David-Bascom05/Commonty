@@ -32,7 +32,7 @@ export const catalog = [
     about: "Computers on your boxes, reached from anywhere" },
   { key: "sites", name: "Sites", icon: "globe", tile: "sites", screen: "sites", service: "Sites",
     about: "Websites served from your boxes" },
-  { key: "passwords", name: "Passwords", icon: "password", tile: "passwords", screen: "passwords", service: "Passwords",
+  { key: "passwords", name: "Passwords", icon: "padlock", tile: "passwords", screen: "passwords", service: "Passwords",
     about: "Your passwords, filled in by the Bitwarden apps" },
 ];
 
@@ -41,8 +41,7 @@ export const byKey = (key) => catalog.find((a) => a.key === key);
 // the apps this build has, as the app says
 export function built() {
   const has = status?.apps ?? [];
-  // Passwords is shown on a device where it was turned on (Settings, Passwords)
-  return catalog.filter((a) => has.includes(a.key) && (a.key !== "passwords" || status?.settings?.passwords));
+  return catalog.filter((a) => has.includes(a.key));
 }
 
 // the person's choices changed here, until the app has them
