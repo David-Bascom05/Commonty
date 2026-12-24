@@ -27,6 +27,7 @@ crate::album: impl Video
 crate::album: impl Video :: pub fn range(&self, reader: &RefReader, start: u64, len: u64) -> Result<Vec<u8>, String>
 crate::album: pub fn add(space: &mut dyn Space, library: Library, items: &[&Item], tiles: Tiles, shared_of: SharedOf) -> Result<(), String>
 crate::album: pub fn entries(space: &dyn Space) -> Vec<Shared>
+crate::album: pub fn files(item: &Item) -> [String; 3]
 crate::album: pub fn make_thing(maker: &[u8; 32], nonce: [u8; 32]) -> ([u8; 32], [u8; 32])
 crate::album: pub fn name(space: &dyn Space, thing: &[u8; 32], may_manage: &dyn Fn(&[u8; 32]) -> bool) -> Option<String>
 crate::album: pub fn put_name(space: &mut dyn Space, name: &str, nonce: Option<[u8; 32]>) -> Result<(), String>
@@ -52,6 +53,8 @@ crate::album::hex32: pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Resu
 crate::cache: impl Disk
 crate::cache: impl Disk :: pub fn get(&self, name: &str) -> Option<Vec<u8>>
 crate::cache: impl Disk :: pub fn has(&self, name: &str) -> bool
+crate::cache: impl Disk :: pub fn keep(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::cache: impl Disk :: pub fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::cache: impl Disk :: pub fn new(dir: &Path, key: [u8; 32]) -> Result<Disk, String>
 crate::cache: impl Disk :: pub fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::cache: impl Disk :: pub fn remove(&self, name: &str)
@@ -131,7 +134,7 @@ crate::library: impl Photos :: pub fn held(&self, size: Size, id: &[u8; 32]) -> 
 crate::library: impl Photos :: pub fn image(&self, b: &dyn Blobs, size: Size, id: &[u8; 32], open: bool) -> Result<Vec<u8>, String>
 crate::library: impl Photos :: pub fn is_empty(&self) -> bool
 crate::library: impl Photos :: pub fn library(&self) -> &Library
-crate::library: impl Photos :: pub fn local(&self, name: &str) -> Option<Vec<u8>>
+crate::library: impl Photos :: pub fn local(&self, name: &str) -> Result<Option<Vec<u8>>, String>
 crate::library: impl Photos :: pub fn month(&self, view: View, month: u32, open: bool) -> Vec<Entry>
 crate::library: impl Photos :: pub fn open(dir: &Path, key: [u8; 32], fp_key: [u8; 32]) -> Result<Photos, String>
 crate::library: impl Photos :: pub fn open_with(dir: &Path, key: [u8; 32], fp_key: [u8; 32], recent: u64) -> Result<Photos, String>

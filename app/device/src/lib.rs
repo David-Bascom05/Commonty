@@ -33,6 +33,7 @@ pub mod send;
 pub mod shared;
 pub mod signin;
 pub mod sitting;
+pub mod trust;
 
 // what the end-to-end tests of the device and its services share
 #[cfg(all(any(test, feature = "testing"), unix))]
@@ -42,6 +43,10 @@ pub mod thread_cpu;
 // the admin's command runs on Linux and Mac only
 #[cfg(all(test, unix))]
 mod e2e;
+#[cfg(all(test, unix))]
+mod e2e_no_answer;
+#[cfg(test)]
+mod e2e_no_lock;
 #[cfg(all(test, unix))]
 mod e2e_adding;
 #[cfg(all(test, unix))]

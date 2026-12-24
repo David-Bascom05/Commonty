@@ -19,6 +19,7 @@
 #[allow(unused_imports)]
 use crate::prelude::*;
 use commonty_app_device::device::Device;
+use commonty_app_device::trust;
 use commonty_accounts_core::log::Key;
 use commonty_accounts_core::signin::{self as rules, DEVICE};
 use commonty_app_core::commands::{Alias, Mail, MailEntry, MailFilter, MailList, MailMessage};
@@ -231,8 +232,8 @@ pub trait MailExt {
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String>;
     fn attachment(&self, id: &str, index: usize) -> Result<(String, Vec<u8>), String>;
     fn mail_link(&self, id: &str, index: usize) -> Result<String, String>;
-    fn load_seen_keys(&self, users: &commonty_app_device::signin::Users);
-    fn save_seen_keys(&self, users: &commonty_app_device::signin::Users);
+    fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
+    fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String>;
 }
 
 impl MailExt for Device {
@@ -409,6 +410,15 @@ impl MailExt for Device {
             if !published || !c.holds_safely() {
                 return Ok(new);
             }
+            // a message that is not on the boxes keeps its other copies; not
+            // known which those are: all do, until the next look
+            let not_there = match c.files_not_on_boxes_read() {
+                Ok(names) => names,
+                Err(e) => { eprintln!("mail taken in, its other copies kept: {e}"); return Ok(new); }
+            };
+            taken.retain(|(_, name)| name.rsplit('/').next().and_then(|n| n.split_once('.')).is_none_or(|(id, _)| {
+                !not_there.iter().any(|f| f.strip_prefix("mail/").is_some_and(|f| f.split_once('.').is_some_and(|(of, _)| of == id)))
+            }));
             let hold=self.mail_hold(c.device_key())?;
             let mut acknowledged=std::collections::BTreeSet::new();
             for (store, name) in &taken {
@@ -436,6 +446,8 @@ impl MailExt for Device {
                 let (list, behind) = listed(self, filter)?;
                 let protection_warning = if behind {
                     Some("Showing your mail as this device last had it.".into())
+                } else if !commonty_storage::protection::ON {
+                    None
                 } else if protection.established && !protection.current_protected {
                     Some(PENDING.into())
                 } else if !protection.established {
@@ -656,9 +668,9 @@ impl MailExt for Device {
                 return Ok(Sent::AliasOf(who));
             }
         }
-        self.load_seen_keys(&users);
+        self.load_seen_keys(&users)?;
         let verified = users.verified_mail_key(&st, &to_account);
-        self.save_seen_keys(&users);
+        self.save_seen_keys(&users)?;
         let (gen, recipient) = verified?;
         if !found["mail"].is_null() && found["mail"]["key"].as_str() != Some(hex::encode(recipient).as_str()) {
             return Err("the mail service holds another key for that member: not sent".into());
@@ -821,24 +833,18 @@ impl MailExt for Device {
     }
 
     // the newest member mail keys seen, kept in the app's data folder
-    fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) {
-        let Ok(b) = std::fs::read(self.dir.join("mail-keys-seen.json")) else {
-            return;
-        };
-        let v: Vec<(String, u64, u64)> = serde_json::from_slice(&b).unwrap_or_default();
-        let seen: Vec<(Key, u64, u64)> = v
-            .into_iter()
-            .filter_map(|(k, s, g)| commonty_accounts::users::hex32(&k).ok().map(|k| (k, s, g)))
-            .collect();
-        users.remember_mail_keys(&seen);
+    fn load_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String> {
+        let row = |(k, s, g): (String, u64, u64)| Some((commonty_accounts::users::hex32(&k).ok()?, s, g));
+        users.remember_mail_keys(&trust::read(&self.dir, trust::MAIL_KEYS, row)?);
+        Ok(())
     }
 
-    fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) {
+    fn save_seen_keys(&self, users: &commonty_app_device::signin::Users) -> Result<(), String> {
         let v: Vec<(String, u64, u64)> = users
             .mail_keys_seen()
             .into_iter()
             .map(|(k, s, g)| (hex::encode(k), s, g))
             .collect();
-        let _ = std::fs::write(self.dir.join("mail-keys-seen.json"), serde_json::to_vec(&v).unwrap_or_default());
+        trust::write(&self.dir, trust::MAIL_KEYS, &v)
     }
 }

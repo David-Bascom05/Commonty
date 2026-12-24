@@ -1,5 +1,6 @@
 # commonty-accounts: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod access
+crate: pub mod budget
 crate: pub mod codes
 crate: pub mod content
 crate: pub mod ownership
@@ -24,6 +25,10 @@ crate::access: impl Users :: pub fn access_seen(&self) -> Vec<(Key, u64, String)
 crate::access: impl Users :: pub fn access_state(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<(Access, u64), String>
 crate::access: impl Users :: pub fn found(&self, account: &Key, by: &dyn Speaker, name: &str) -> Result<Key, String>
 crate::access: impl Users :: pub fn remember_access(&self, kept: &[(Key, u64, String)])
+crate::budget: impl Drop for Before
+crate::budget: pub fn bounded() -> bool
+crate::budget: pub fn wait<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Option<T>
+crate::budget: pub fn within<T>(total: Duration, each: Duration, f: impl FnOnce() -> T) -> T
 crate::codes: pub const GUEST_PATH: &str
 crate::codes: pub fn base32(bytes: &[u8]) -> String
 crate::codes: pub fn grouped(s: &str) -> String
@@ -67,7 +72,7 @@ crate::strength: pub fn check(password: &str, about: &[&str]) -> Result<(), Weak
 crate::strength: pub fn leaked(password: &str) -> bool
 crate::tokens: impl Kept
 crate::tokens: impl Wallet
-crate::tokens: impl Wallet :: pub fn at(path: PathBuf) -> Wallet
+crate::tokens: impl Wallet :: pub fn at(path: PathBuf) -> Result<Wallet, String>
 crate::tokens: impl Wallet :: pub fn left(&self) -> usize
 crate::tokens: impl Wallet :: pub fn refill(&self, users: &Users, account: &[u8; 32], by: &dyn Speaker, witness: &[u8; 32]) -> Result<usize, String>
 crate::tokens: impl Wallet :: pub fn refill_with(&self, t: u64, issue: &mut dyn FnMut(&Pending) -> Result<Vec<Token>, String>) -> Result<usize, String>
@@ -134,7 +139,7 @@ crate::users: impl Users :: pub fn hold(&self, invite: &dyn Speaker, name: &str)
 crate::users: impl Users :: pub fn http(base: &str, owner: Key, admins: Vec<String>) -> Users
 crate::users: impl Users :: pub fn info(&self) -> Result<Value, String>
 crate::users: impl Users :: pub fn invite(&self, account: &Key, by: &dyn Speaker, invite: &Key, email: Option<&str>, code: Option<&str>) -> Result<(), String>
-crate::users: impl Users :: pub fn kept_at(mut self, path: PathBuf) -> Users
+crate::users: impl Users :: pub fn kept_at(mut self, path: PathBuf) -> Result<Users, String>
 crate::users: impl Users :: pub fn mail_key(&self, account: &Key) -> Result<Option<(u64, Key, u64)>, String>
 crate::users: impl Users :: pub fn mail_keys_seen(&self) -> Vec<(Key, u64, u64)>
 crate::users: impl Users :: pub fn mailbox_delete(&self, id: &str) -> Result<(), String>

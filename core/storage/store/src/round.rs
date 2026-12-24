@@ -8,7 +8,7 @@
 //! line is slow: such a box is asked on.
 //! After `Round::MOST`, the time lost to such boxes aside, nobody is asked
 //! (`Over`), which says nothing of anyone: the next round goes on there.
-use crate::boxes::{says_absent, PieceStore};
+use crate::boxes::{not_asked, says_absent, PieceStore};
 use crate::recovery_list::ListRef;
 use std::io::{self, ErrorKind};
 use std::sync::{Arc, Mutex};
@@ -89,9 +89,10 @@ struct Watched {
     state: Mutex<State>,
 }
 
-// the box's own signed answer, whatever it says
+// nothing against the box: its own signed answer, whatever it says, or this
+// one's word that it may not ask (the relay's budget)
 fn answered(e: &io::Error) -> bool {
-    says_absent(e) || matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::InvalidInput | ErrorKind::Unsupported)
+    says_absent(e) || not_asked(e) || matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::InvalidInput | ErrorKind::Unsupported)
 }
 
 // in an owner's space or in one already scoped to it

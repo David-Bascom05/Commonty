@@ -71,6 +71,8 @@ pub struct Status {
     pub unlocked: bool,
     /// the key store wants the device PIN to unlock
     pub needs_pin: bool,
+    /// this phone has no screen lock, so no key can be made: set one first
+    pub needs_lock: bool,
     /// the last unlock found this device's key gone (its TPM cleared): sign
     /// in another way to set it up again
     pub key_gone: bool,
@@ -120,6 +122,8 @@ pub struct Status {
     pub users_forked: Option<String>,
     /// Separate from personal storage: every shared namespace needs its own admission.
     pub shared_protection: Option<SharedProtection>,
+    /// this release protects against losing a home (storage's protection.rs)
+    pub protects: bool,
     /// files whose pieces are on no box and in no cache here, by two looks a
     /// day apart (storage's missing.rs)
     pub not_on_boxes: Vec<String>,
@@ -160,6 +164,9 @@ pub struct SharedProtection {
 pub struct Uploads {
     /// bundles here not on the boxes yet
     pub waiting: usize,
+    /// files, an app's own too, that are not on the boxes and cannot be sent
+    /// from here, so not everything is there though nothing waits
+    pub missing: usize,
     /// the last upload's error, until one goes up
     pub error: Option<String>,
     /// nothing of this account is on a box yet, and has not been for a while
@@ -387,6 +394,8 @@ pub fn view(name: &str, bytes: &[u8]) -> View {
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "way", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SignIn {
+    /// a phone without a screen lock: Android's screen for setting one
+    ScreenLock,
     /// sign-up, first: the invite's code and the username, held 30 minutes
     Hold { invite: String, name: String },
     /// sign-up, then: the recovery key, made and shown, and the groups of it

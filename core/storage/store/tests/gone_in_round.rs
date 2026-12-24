@@ -6,7 +6,7 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::round::Round;
-use commonty_storage::repair::{run_box, run_box_batch, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle, WEEK};
+use commonty_storage::repair::{run_box, run_box_batch, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle, Unmetered, WEEK};
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
@@ -167,7 +167,7 @@ impl World {
             *s = s.take().map(|s| asks.watch(s));
         }
         let h = Helpers {
-            spots: self.spots, arbiter: &self.arbiter, throttle: &self.throttle, now, full: FullCheck { since: now, every: WEEK }, quiet: &self.quiet,
+            spots: self.spots, arbiter: &self.arbiter, throttle: &self.throttle, now, full: FullCheck { since: now, every: WEEK }, quiet: &self.quiet, frames: &Unmetered,
         };
         let me = fleet.places.iter().position(|p| p.id == me).unwrap();
         let silence = |p| if p == 1 { silent } else { 0 };
@@ -300,6 +300,16 @@ fn a_stripe_that_takes_the_round_alone_does_not_hold_up_the_rest() {
     }
 }
 
+// Asks that fail sooner than in a minute, of a box that says it is there:
+// they add up, and at a minute it is given up on
+#[test]
+fn a_box_that_fails_again_and_again_costs_a_round_a_minute() {
+    let w = world();
+    let way = Arc::new(Way { says_free: true, ..Way::to(&w, 0, 0, GONE) });
+    let (_, n) = w.page(2, T, &[(1, &way)], 0, &mut String::new(), 32);
+    assert_eq!((n, way.in_vain.load(SeqCst)), (STRIPES as usize, 3));
+}
+
 // Two that hang cost the round one ask each, and none of its own time: every
 // stripe is looked at with the box that is well
 #[test]
@@ -357,7 +367,7 @@ fn a_box_that_misses_one_answer_is_asked_on() {
     let at = fleet.places.iter().position(|p| p.id == 1).unwrap();
     fleet.stores[at] = Some(Round::new(Round::MOST).watch(once.clone()));
     let me = fleet.places.iter().position(|p| p.id == 2).unwrap();
-    let h = Helpers { spots: 0, arbiter: &w.arbiter, throttle: &w.throttle, now: 1_000_000, full: FullCheck::ALWAYS, quiet: &w.quiet };
+    let h = Helpers { spots: 0, arbiter: &w.arbiter, throttle: &w.throttle, now: 1_000_000, full: FullCheck::ALWAYS, quiet: &w.quiet, frames: &Unmetered };
     let r = run_box(&fleet, me, &w.c.signers(), &|_| 0, &h);
     assert_eq!((r.rebuilt, r.missing_pieces), (0, 1), "{r:?}");
     assert_eq!(once.1.load(SeqCst), STRIPES as usize);

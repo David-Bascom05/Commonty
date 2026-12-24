@@ -119,6 +119,8 @@ pub struct Parts {
     seen_session: Arc<std::sync::atomic::AtomicU64>,
     // the sitting now, its epoch and one; 0 from the first moment of a lock
     sitting: std::sync::atomic::AtomicU64,
+    // what the apps hold of it (sitting.rs)
+    pub(crate) memory: crate::sitting::Memory,
     // the settings as last written, read without waiting on the state
     settings_copy: Mutex<Settings>,
     // the client is back from the network (`with_client_away`)
@@ -153,10 +155,15 @@ pub struct Parts {
     /// a cleared TPM): the new key and storage are made beside the old ones
     /// (account.rs, sign_in_again)
     pub again: std::sync::atomic::AtomicBool,
+    /// how long signing in waits for an answer, in milliseconds
+    pub(crate) sign_in_wait: std::sync::atomic::AtomicU64,
     /// the last unlock found the device's key gone
     pub key_gone: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     before_client_lock: Mutex<Option<Arc<std::sync::Barrier>>>,
+    // a test whose service never forgets does not wait LOCK_WAIT for it
+    #[cfg(test)]
+    pub(crate) lock_wait: std::sync::OnceLock<std::time::Duration>,
     /// calls that found the client out on the network and waited for it
     /// (`client_inner`): what the end-to-end tests hold Photos and Movies to
     #[cfg(any(test, feature = "testing"))]
@@ -221,6 +228,26 @@ fn update_ready() -> Option<String> {
     None
 }
 
+const SETTINGS: &str = "settings.json";
+
+// the settings on the disk, those before kept beside. Over ones that cannot
+// be read now nothing is written; damaged past help, they are set aside
+fn keep_settings(dir: &Path, next: &Settings) -> Result<(), String> {
+    use commonty_storage::kept;
+    let path = dir.join(SETTINGS);
+    match kept::read_or_last(&path, Settings::read) {
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+            if let Some(b) = kept::read(&path).map_err(|e| e.to_string())? {
+                kept::set_aside(&path, &b).map_err(|e| e.to_string())?;
+            }
+        }
+        Err(e) => return Err(format!("this device's settings cannot be read now, so nothing was changed: {e}")),
+        Ok(_) => {}
+    }
+    let bytes = serde_json::to_vec_pretty(next).map_err(|e| e.to_string())?;
+    kept::write_keeping_last(&path, &bytes).map_err(|e| e.to_string())
+}
+
 impl Device {
     pub fn open(dir: &Path) -> Device {
         Device::with_store(dir, keystore::open(dir))
@@ -244,9 +271,13 @@ impl Device {
         passkey: Option<Box<dyn Authenticator>>,
     ) -> Device {
         move_storage(dir);
-        let settings = fs::read(dir.join("settings.json"))
-            .map(|b| Settings::parse(&b))
-            .unwrap_or_default();
+        // the ones before stand in for damaged ones; ones that cannot be
+        // read now are not written over (`keep_settings`)
+        let settings = commonty_storage::kept::read_or_last(&dir.join(SETTINGS), Settings::read);
+        if let Err(e) = &settings {
+            eprintln!("settings: the defaults for now: {e}");
+        }
+        let settings = settings.ok().flatten().map_or_else(Settings::default, |s| s.0);
         let seen: Arc<std::sync::atomic::AtomicU64> = Default::default();
         let settings_copy = settings.clone();
         let d = Device(Arc::new(Parts {
@@ -282,6 +313,7 @@ impl Device {
             in_front: std::sync::atomic::AtomicBool::new(true),
             seen_session: seen.clone(),
             sitting: Default::default(),
+            memory: Default::default(),
             settings_copy: Mutex::new(settings_copy),
             back: std::sync::Condvar::new(),
             #[cfg(test)]
@@ -296,9 +328,12 @@ impl Device {
             changed: Default::default(),
             privnet: Default::default(),
             again: Default::default(),
+            sign_in_wait: std::sync::atomic::AtomicU64::new(crate::account::SIGN_IN_WAIT.as_millis() as u64),
             key_gone: Default::default(),
             #[cfg(test)]
             before_client_lock: Mutex::new(None),
+            #[cfg(test)]
+            lock_wait: Default::default(),
             #[cfg(any(test, feature = "testing"))]
             client_waits: Default::default(),
         }));
@@ -363,6 +398,7 @@ impl Device {
             set_up: self.set_up(),
             unlocked,
             needs_pin: self.store.needs_pin(),
+            needs_lock: !unlocked && self.store.ready() == Err(commonty_app_keystore::Error::NoLock),
             key_gone: self.key_gone.load(std::sync::atomic::Ordering::SeqCst),
             ended_for: if unlocked { Vec::new() } else { crate::hooks::ended_for(&self.dir) },
             key_store: self.store.kind().to_string(),
@@ -386,6 +422,7 @@ impl Device {
             lock_previews: cfg!(target_os = "android"),
             users_forked: self.users_forked(),
             shared_protection: if unlocked { self.shared_protection_status() } else { None },
+            protects: commonty_storage::protection::ON,
             not_on_boxes_unknown: lost == Some(None),
             not_on_boxes: lost.flatten().unwrap_or_default(),
             homes_short: Some(self.homes_short.load(std::sync::atomic::Ordering::SeqCst)).filter(|n| unlocked && *n > 0),
@@ -477,6 +514,7 @@ impl Device {
         let transport_secret = key.transport_secret();
         let unsealed = began.elapsed().as_millis();
         let mut client = Client::open_with(&self.storage_dir(), Arc::new(key), commonty_storage::FleetConfig::app(None)).map_err(|e| e.to_string())?;
+        client.take_in_first = true;
         let opened = began.elapsed().as_millis();
         standing(client.device_key())?;
         // `standing` fetched and checked the log: the root to stand on before
@@ -695,10 +733,20 @@ impl Device {
     }
 
     // what status() says of files not on the boxes, read where it changes
-    // (a sync, the missing check, an unlock): a disk read here, none there
+    // (a sync, the missing check, an unlock, a bundle set apart, a send while
+    // there are any): a disk read here, none there
     pub(crate) fn note_lost(&self, c: &Client) {
         let of = self.sitting();
-        let lost = match c.files_not_on_boxes_read() {
+        let names = c.files_not_on_boxes_read();
+        // not known counts too. Locked in between: only more than were known;
+        // another sitting has its own
+        let n = names.as_ref().map_or(1, |n| n.len());
+        match self.sitting() {
+            now if now.is_some() && now == of => self.sender.missing(n),
+            None => self.sender.missing(n.max(self.sender.status().missing)),
+            _ => {}
+        }
+        let lost = match names {
             Ok(names) => Some(names.into_iter().filter(|n| !n.starts_with('.')).collect()),
             Err(e) => {
                 eprintln!("which files are not on the boxes is not known: {e}");
@@ -1210,21 +1258,26 @@ impl Device {
 
     // Bundles Stored on the boxes leave this device's cache once every piece
     // is checked there (storage's direct.rs, `Cached`): the client held only
-    // to list them and to let each go, never while a box is asked. Never
-    // one that is not Stored. A few at a time, so uploads go on
-    pub(crate) fn reclaim_cache(&self, unsure: &mut std::collections::HashMap<[u8; 32], std::time::Instant>) {
+    // to list them and to let each go, never while a box is asked or a copy
+    // is read. Never one that is not Stored. One that does not read here
+    // stays (`kept`, for the sitting). A few at a time, so uploads go on
+    pub(crate) fn reclaim_cache(&self, unsure: &mut std::collections::HashMap<[u8; 32], std::time::Instant>, kept: &mut std::collections::HashSet<[u8; 32]>) {
         const AGAIN: std::time::Duration = std::time::Duration::from_secs(3600);
         let Ok(cached) = self.with_client(|c| Ok(c.cached_stored())) else { return };
         // dropped by the client itself: a copy may be older than it
         unsure.retain(|_, at| at.elapsed() < AGAIN);
-        let todo: Vec<_> = cached.into_iter().filter(|c| !unsure.contains_key(&c.bundle)).take(32).collect();
+        let todo: Vec<_> = cached.into_iter().filter(|c| !unsure.contains_key(&c.bundle) && !kept.contains(&c.bundle)).take(32).collect();
         for c in todo {
             if crate::hooks::stopping() || self.session().is_none() { return; }
             if !c.stored_safely() {
                 unsure.insert(c.bundle, std::time::Instant::now());
                 continue;
             }
-            let _ = self.with_client_home(|cl| Ok(cl.drop_cached(&c)));
+            match self.with_client(|cl| Ok(cl.reads_here(&c.bundle))) {
+                Ok(true) => drop(self.with_client_home(|cl| Ok(cl.drop_cached(&c)))),
+                Ok(false) => drop(kept.insert(c.bundle)),
+                Err(_) => return,
+            }
         }
     }
 
@@ -1491,9 +1544,7 @@ impl Device {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
         change(&mut next);
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        keep_settings(&self.dir, &next)?;
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
@@ -1507,9 +1558,7 @@ impl Device {
         }
         let mut next = inner.settings.clone();
         next.apps = apps;
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        keep_settings(&self.dir, &next)?;
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
@@ -1523,9 +1572,7 @@ impl Device {
         }
         let mut next = inner.settings.clone();
         next.home_order = order;
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        keep_settings(&self.dir, &next)?;
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next;
         Ok(())
@@ -1535,9 +1582,7 @@ impl Device {
         let mut inner = self.inner();
         let mut next = inner.settings.clone();
         next.set(name, value)?;
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?;
-        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        fs::write(self.dir.join("settings.json"), bytes).map_err(|e| e.to_string())?;
+        keep_settings(&self.dir, &next)?;
         inner.lock.set_idle_minutes(next.idle_minutes);
         inner.settings = next.clone();
         *self.settings_copy.lock().unwrap_or_else(|e| e.into_inner()) = next.clone();
@@ -1618,6 +1663,39 @@ fn keep_missing(after: &Client) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // What the person chose outlives a damaged file and is never written
+    // over by the defaults
+    #[test]
+    fn settings_that_do_not_read_are_not_the_defaults_for_good() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SETTINGS);
+        let mut s = Settings { idle_minutes: 7, ..Settings::default() };
+        keep_settings(dir.path(), &s).unwrap();
+        s.previews.insert("mail".into(), false);
+        keep_settings(dir.path(), &s).unwrap();
+        let open = || commonty_storage::kept::read_or_last(&path, Settings::read);
+        // cut short: the ones before stand in
+        std::fs::write(&path, b"{\"idle").unwrap();
+        assert_eq!(open().unwrap().unwrap().0.idle_minutes, 7);
+        // not to be read now: nothing is written
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(open().is_err() && keep_settings(dir.path(), &Settings::default()).is_err() && path.is_dir());
+        std::fs::remove_dir(&path).unwrap();
+        // both damaged: set aside, and the next choice is kept
+        for f in ["settings.json", "settings.json.last"] {
+            std::fs::write(dir.path().join(f), b"x").unwrap();
+        }
+        assert!(open().is_err());
+        keep_settings(dir.path(), &s).unwrap();
+        assert_eq!(open().unwrap().unwrap().0, s);
+        // each damaged one is still there, the one cut short first
+        for (n, was) in [(1, &b"{\"idle"[..]), (2, b"x")] {
+            assert_eq!(std::fs::read(dir.path().join(format!("settings.json.unreadable-{n}"))).unwrap(), was);
+        }
+    }
+
     use commonty_app_keystore::FileStore;
     use commonty_storage::keys::Keys;
 
@@ -1786,7 +1864,8 @@ mod tests {
     }
 
     impl crate::hooks::Service for BadService {
-        fn keep_keys(&self, dir: &Path, c: &Client, _: u64) {
+        fn keep_keys(&self, sitting: &crate::sitting::Sitting, c: &Client) {
+            let dir = &sitting.device().dir;
             if self.holds(dir) {
                 return self.install(dir, c);
             }
@@ -1880,6 +1959,8 @@ mod tests {
     fn a_service_that_panics_changes_nothing_for_the_device() {
         let (_tmp, d) = bad_device("panics", Bad::Panics);
         a_whole_sitting(&d);
+        // it may still hold keys: each lock said so, which ends the app
+        assert_eq!(UNCLEAN.lock().unwrap().iter().filter(|dir| **dir == d.dir).count(), 2);
         // it is called again each time, and each time left out
         for call in ["keep_keys", "client_synced", "after_sync", "boxes_known", "users_ready", "forget"] {
             assert!(calls(&d).iter().filter(|c| **c == call).count() >= 2, "{call}: {:?}", calls(&d));
@@ -1889,6 +1970,7 @@ mod tests {
     #[test]
     fn a_service_that_never_returns_holds_nothing_up() {
         let (_tmp, d) = bad_device("never", Bad::NeverReturns);
+        d.lock_wait.set(std::time::Duration::from_millis(500)).unwrap();
         a_whole_sitting(&d);
         // one thread is left behind for each thing asked of it, not one a call
         let mut left = calls(&d);
@@ -1905,6 +1987,7 @@ mod tests {
     fn a_slow_service_forgets_the_sitting_it_was_late_for() {
         let (go, gate) = std::sync::mpsc::channel();
         let (_tmp, d) = bad_device("slow", Bad::Slow(Arc::new(Mutex::new(gate))));
+        d.lock_wait.set(std::time::Duration::from_millis(500)).unwrap();
         d.unlock(Some("654321")).unwrap();
         d.lock(Why::Asked);
         assert_eq!(calls(&d), [""; 0], "the device did both without it");
@@ -1917,6 +2000,39 @@ mod tests {
         // once more for each call that ended late, never the other way round
         assert_eq!(sitting[0], "keep_keys");
         assert!(sitting.len() > 1 && sitting[1..].iter().all(|c| *c == "forget"), "{sitting:?}");
+    }
+
+    // The service is at a call while the lock comes, and more work of the
+    // sitting ends late than its line takes, each piece asking it to forget
+    // again: the lock's own is still answered once the service is back
+    #[test]
+    fn a_full_line_never_loses_what_the_lock_asked() {
+        let (go, gate) = std::sync::mpsc::channel();
+        let (_tmp, d) = bad_device("full", Bad::Slow(Arc::new(Mutex::new(gate))));
+        d.unlock(Some("654321")).unwrap();
+        const LATE: usize = 100;
+        let (begun, end) = (Arc::new(std::sync::Barrier::new(LATE + 1)), Arc::new(std::sync::Barrier::new(LATE + 1)));
+        for _ in 0..LATE {
+            let (begun, end) = (begun.clone(), end.clone());
+            assert!(d.behind("full", move |_| {
+                begun.wait();
+                end.wait();
+            }));
+        }
+        begun.wait();
+        std::thread::scope(|s| {
+            s.spawn(|| d.lock(Why::Asked));
+            let asked = |n: usize| {
+                while crate::hooks::FORGETS.lock().unwrap().iter().filter(|(s, dir)| *s == "full" && *dir == d.dir).count() < n {
+                    std::thread::yield_now();
+                }
+            };
+            asked(1);
+            end.wait();
+            asked(1 + LATE);
+            drop(go);
+        });
+        assert!(!UNCLEAN.lock().unwrap().contains(&d.dir), "the lock's own forget was dropped");
     }
 
     // Locked at every point between a call asked for and its end, thousands of
@@ -1939,7 +2055,6 @@ mod tests {
             d.views.changed(&client, epoch);
             d.begin_sitting(epoch);
         };
-        let mut held = 0;
         for round in 0..3000 {
             relit();
             let (a, b) = (d.clone(), d.clone());
@@ -1954,9 +2069,13 @@ mod tests {
                     crate::hooks::client_synced(&b);
                 }),
             ];
+            // locked wherever the calls are by now; every fourth time once
+            // something is held, however busy the machine is
             pause();
             pause();
-            held += HELD.lock().unwrap().contains_key(&d.dir) as usize;
+            while round % 4 == 0 && !HELD.lock().unwrap().contains_key(&d.dir) {
+                std::thread::yield_now();
+            }
             d.lock(Why::Asked);
             assert_eq!(HELD.lock().unwrap().get(&d.dir), None, "round {round}: held after the lock");
             for c in calls {
@@ -1964,7 +2083,7 @@ mod tests {
             }
             assert_eq!(HELD.lock().unwrap().get(&d.dir), None, "round {round}: installed after the lock");
         }
-        assert!(held > 100, "locked before anything was given, {held} of 3000: nothing tested");
+        // each lock was told by every service, in the time a lock gives them
         assert!(!UNCLEAN.lock().unwrap().contains(&d.dir));
     }
 
@@ -2364,6 +2483,70 @@ mod tests {
         other.revoke("phone").unwrap();
         d.unlock(Some("654321")).unwrap();
         assert_eq!(d.with_client(|c| Ok(c.stripped)), Ok(true));
+    }
+
+    fn copy_folder(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for e in fs::read_dir(from).unwrap().flatten() {
+            let to = to.join(e.file_name());
+            match e.file_type().unwrap().is_dir() {
+                true => copy_folder(&e.path(), &to),
+                false => drop(fs::copy(e.path(), to).unwrap()),
+            }
+        }
+    }
+
+    // storage.md, Devices: the folder put back as it was between a save and its
+    // upload (a disk image, a snapshot), with another device in use
+    #[test]
+    fn an_unlock_takes_in_before_it_uploads() {
+        let tmp = tempfile::tempdir().unwrap();
+        let box_dir = tmp.path().join("box");
+        let keys = old_device_with(tmp.path(), Some(&box_dir));
+        let d = device(tmp.path());
+        d.unlock(Some("654321")).unwrap();
+        let another = |name: &str| {
+            let mut c = Client::create(&tmp.path().join(name), name, keys.clone()).unwrap();
+            c.add_box(&box_dir, "r", "h", "box").unwrap();
+            c.sync().unwrap();
+            c
+        };
+        let mut laptop = another("laptop");
+        let save = |name: &str, bytes: &[u8]| {
+            d.with_client_mut(|c| {
+                c.put(name, bytes).map_err(|e| e.to_string())?;
+                c.save().map_err(|e| e.to_string())
+            })
+            .unwrap();
+        };
+
+        save("one.txt", b"one");
+        let (live, kept) = (d.storage_dir(), tmp.path().join("kept"));
+        copy_folder(&live, &kept);
+        save("two.txt", b"two");
+        d.sync_steps().unwrap().unwrap();
+        laptop.sync().unwrap();
+
+        d.lock(Why::Asked);
+        fs::remove_dir_all(&live).unwrap();
+        copy_folder(&kept, &live);
+        d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        // saved before the first sync: into the bundle the folder had open
+        save("three.txt", b"three");
+        d.sync_steps().unwrap().unwrap();
+        d.sync_steps().unwrap().unwrap();
+        d.with_client_mut(|c| {
+            c.save().map_err(|e| e.to_string())?;
+            c.get("two.txt").map_err(|e| e.to_string())?;
+            c.get("three.txt").map_err(|e| e.to_string())
+        })
+        .unwrap();
+
+        // a device with nothing cached reads from the box
+        let tablet = another("tablet");
+        assert_eq!(tablet.get("two.txt").map_err(|e| e.to_string()), Ok(b"two".to_vec()));
+        assert_eq!(tablet.get("one.txt").map_err(|e| e.to_string()), Ok(b"one".to_vec()));
+        assert_eq!(tablet.get("three.txt").map_err(|e| e.to_string()), Ok(b"three".to_vec()));
     }
 
     #[test]
