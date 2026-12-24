@@ -7,6 +7,7 @@ mod agenttest;
 mod background;
 mod commands;
 mod doortest;
+mod explain;
 mod frametest;
 mod headless;
 mod leaving;
@@ -103,6 +104,7 @@ fn handler() -> Handler {
         commands::crash,
         commands::buckets,
         commands::passwords,
+        commands::explain,
     ]);
     let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
