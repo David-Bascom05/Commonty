@@ -416,3 +416,41 @@ c-chips input { flex: 1; min-width: 140px; height: 32px; border: 0; outline: 0; 
 @media (prefers-reduced-motion: reduce) { .c-spin { animation: none; border-right-color: currentColor; opacity: .6; } }
 .c-btn[aria-busy=true]:disabled { opacity: .8; }
 @media (max-width: 720px) { .c-veil { padding: var(--s3); align-items: end; } }
+
+/* c-sidenav's count at the end of a section */
+c-sidenav .count { font: 500 13px var(--sans); color: var(--ink-5); font-variant-numeric: tabular-nums; }
+c-sidenav button[aria-selected="true"] .count { color: var(--navy); font-weight: 700; }
+
+/* c-listitem: an entry of a list you pick from */
+c-listitem { display: flex; align-items: center; gap: 12px; padding: 10px 12px; min-height: 56px; border-radius: var(--r-sm); cursor: pointer; }
+c-listitem:hover { background: var(--panel); }
+c-listitem[aria-selected="true"] { background: var(--picked); box-shadow: inset 3px 0 0 var(--green); }
+c-listitem:focus-visible { outline: 3px solid var(--navy-2); outline-offset: -3px; }
+c-listitem .tile { width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0; display: grid; place-items: center; color: #fff; font: 700 15px var(--sans); background: var(--navy-2); }
+c-listitem .tile.t1 { background: var(--green); } c-listitem .tile.t2 { background: var(--warn-ink); } c-listitem .tile.t3 { background: var(--wait-ink); }
+c-listitem .tile.t4 { background: var(--link); } c-listitem .tile.t5 { background: var(--green-dark); } c-listitem .tile.t6 { background: var(--navy); }
+c-listitem .lines { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+c-listitem .title { font: 600 15px var(--sans); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+c-listitem .meta { font: 13px var(--sans); color: var(--ink-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* c-meter: a bar and a word */
+c-meter { display: inline-flex; align-items: center; gap: 8px; font: 13px var(--sans); color: var(--ink-4); }
+c-meter .bar { width: 90px; height: 6px; border-radius: 9px; background: var(--line-soft); overflow: hidden; }
+c-meter .bar i { display: block; height: 100%; background: var(--green); }
+c-meter.tone-amber .bar i { background: var(--amber); } c-meter.tone-red .bar i { background: var(--danger); }
+c-meter b { color: var(--ink-3); }
+
+/* c-ring: a countdown */
+c-ring { display: inline-flex; align-items: center; gap: 8px; font: 13px var(--sans); color: var(--ink-4); }
+c-ring .ring { width: 26px; height: 26px; border-radius: 50%; position: relative; background: conic-gradient(var(--green) var(--p, 100%), var(--line-soft) 0); }
+c-ring .ring::after { content: ""; position: absolute; inset: 5px; background: var(--paper); border-radius: 50%; }
+
+/* c-copyfield: a label over a value, a large Copy at its end */
+c-copyfield .cf { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--line-soft); }
+c-copyfield:last-child .cf { border-bottom: 0; }
+c-copyfield .fv { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+c-copyfield .fl { font: 600 12px var(--sans); color: var(--ink-4); }
+c-copyfield .val { font: 17px var(--sans); overflow-wrap: anywhere; }
+c-copyfield .val.mono { font-family: var(--mono); }
+c-copyfield .acts { display: flex; gap: 8px; }
+@media (max-width: 760px) { c-copyfield .cf { flex-wrap: wrap; } c-copyfield .acts { width: 100%; } c-copyfield .acts c-button { flex: 1; } }
