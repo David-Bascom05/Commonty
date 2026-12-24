@@ -14,6 +14,7 @@
     "deleted_upto": [],
     "last": "5dcd0d051a96bdf440c943127bb756df",
     "ledgers": [],
+    "missed": [],
     "own_seq": [
       [
         "4f117a45a6de25f36766f878283a5027",
@@ -72,7 +73,7 @@
     ],
     "snap_ledgers": [],
     "snap_seq": [],
-    "snapped": [],
+    "snapped_to": [],
     "snaps": [],
     "writers": []
   }

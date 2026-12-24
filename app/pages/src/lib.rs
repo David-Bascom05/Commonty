@@ -109,7 +109,7 @@ impl PagesExt for Device {
         }
         let (out, prefs) = s.memory(|d: &mut Docs| {
             let Some(o) = d.0.as_mut() else { return Err("locked".to_string()) };
-            if writes(action) && o.pages.behind() { return Err("Pages reads your pages from your boxes first. Try again once they are connected".into()); }
+            if writes(action) && o.pages.behind() { return Err(o.pages.why_behind()); }
             let out = o.pages.handle(action)?;
             if writes(action) {
                 // kept on this device before the window hears back: a failed save, a lock or a crash after this loses nothing
@@ -381,7 +381,7 @@ mod tests {
         assert!(open_b.is_none(), "nothing kept here: the sync leaves Pages alone");
         // and the first time it opens Pages the page is there
         let opened = open_with(app_b.join("pages"), &mut b);
-        let tree = opened.pages.problems().to_vec();
+        let tree = opened.pages.problems();
         assert!(tree.is_empty(), "{tree:?}");
         let mut pages = opened.pages;
         let r = pages.handle(&json!({ "do": "open" })).unwrap();

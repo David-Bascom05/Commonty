@@ -2031,6 +2031,7 @@ crate::round: impl std::fmt::Display for Away
 crate::round: impl std::fmt::Display for Over
 crate::round: pub fn is_away(e: &io::Error) -> bool
 crate::round: pub fn is_over(e: &io::Error) -> bool
+crate::round: pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub chunks: Vec<SharedChunk>
 crate::shared: #[derive(Clone, Debug)] pub struct SharedFile :: pub signers: Signers

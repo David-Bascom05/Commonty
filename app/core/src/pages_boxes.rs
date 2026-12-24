@@ -6,7 +6,7 @@
 use crate::pages::{Chain, Objects, Pages, JOURNAL, STATE};
 use commonty_storage::boxes::{sync_dir, Faults};
 use commonty_storage::keys::{seal_to, Key};
-use commonty_storage::Client;
+use commonty_storage::{kept, Client};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -39,31 +39,40 @@ const ASIDE: &str = ".unread";
 /// this device's own objects are read from the boxes before anything is
 /// written. An error: nothing could be read or set aside now
 pub fn restored(b: &Boxes) -> Result<Pages, String> {
-    let there = |n: &str| match std::fs::File::open(b.dir.join(n)) {
-        Ok(_) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(format!("what Pages kept on this device cannot be read now: {e}")),
-    };
+    let not_now = |e: std::io::Error| format!("what Pages kept on this device cannot be read now: {e}");
+    let open = |f: &Option<Vec<u8>>| f.as_ref().map(|f| b.client.device_key().unseal(f)).transpose().map_err(|_| "it does not open".to_string());
     let mut said = None;
     for next in [Some(JOURNAL), Some(STATE), None] {
         let mut pages = Pages::new(b.device());
-        let sealed = [STATE, JOURNAL].iter().map(|n| Ok(there(n)? && b.kept(n).is_none())).collect::<Result<Vec<_>, String>>()?;
-        let why = match if sealed.contains(&true) { Err("it does not open".to_string()) } else { pages.restore(b) } {
+        let state = kept::read(&b.dir.join(STATE)).map_err(not_now)?;
+        let journal = kept::read(&b.dir.join(JOURNAL)).map_err(not_now)?;
+        let why = match open(&state).and_then(|s| pages.restore_from(s, open(&journal)?)) {
             Ok(_) => {
-                let aside = std::fs::read_dir(b.dir).is_ok_and(|d| d.flatten().any(|f| f.file_name().to_string_lossy().contains(ASIDE)));
-                if aside && !(there(STATE)? && there(JOURNAL)?) { pages.read_own_first(said); }
+                // one of the two set aside, or nothing here at all (also after the folder was lost)
+                let missing = [&state, &journal].iter().filter(|f| f.is_none()).count();
+                if missing == 2 || missing == 1 && aside(b.dir).map_err(not_now)? { pages.read_own_first(said); }
                 return Ok(pages);
             }
             Err(why) => why,
         };
         eprintln!("pages: what was kept here could not be read: {why}");
         let Some(name) = next else { return Err(why) };
-        if !there(name)? { continue; }
+        if (if name == STATE { &state } else { &journal }).is_none() { continue; }
         let free = (0u32..).map(|i| b.dir.join(format!("{name}{ASIDE}-{i}"))).find(|p| !p.exists()).ok_or("no name left")?;
         std::fs::rename(b.dir.join(name), free).and_then(|_| sync_dir(b.dir)).map_err(|e| format!("what Pages kept on this device cannot be read, nor set aside: {e}"))?;
         said = Some("Pages could not read all it kept on this device. The files are set aside, not deleted. Your pages are read from your boxes again; what this device had not sent yet is not among them.".to_string());
     }
     unreachable!("the last turn returns")
+}
+
+// Whether a file of Pages was set aside here
+fn aside(dir: &Path) -> std::io::Result<bool> {
+    let files = match std::fs::read_dir(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        files => files?,
+    };
+    for f in files { if f?.file_name().to_string_lossy().contains(ASIDE) { return Ok(true); } }
+    Ok(false)
 }
 
 /// Storage and this device's disk
@@ -103,9 +112,9 @@ impl Objects for Boxes<'_> {
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         keep_file(self.dir, &self.seal, name, bytes, self.client.faults.as_deref())
     }
-    fn kept(&self, name: &str) -> Option<Vec<u8>> {
-        let sealed = std::fs::read(self.dir.join(name)).ok()?;
-        self.client.device_key().unseal(&sealed).ok()
+    fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        let sealed = kept::read(&self.dir.join(name)).map_err(|e| e.to_string())?;
+        sealed.map(|s| self.client.device_key().unseal(&s)).transpose().map_err(|e| e.to_string())
     }
 }
 
@@ -144,7 +153,7 @@ impl Objects for Fetched<'_> {
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.boxes.keep(name, bytes)
     }
-    fn kept(&self, name: &str) -> Option<Vec<u8>> {
+    fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         self.boxes.kept(name)
     }
 }
@@ -178,7 +187,7 @@ impl Objects for Disk<'_> {
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         keep_file(self.dir, &self.seal, name, bytes, None)
     }
-    fn kept(&self, _name: &str) -> Option<Vec<u8>> {
-        None
+    fn kept(&self, _name: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
     }
 }
