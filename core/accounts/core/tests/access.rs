@@ -473,17 +473,28 @@ fn full_record() -> (Access, Key) {
     (a, people[0])
 }
 
+// this thread's time on a CPU so far (Linux: the first field of its
+// schedstat, in nanoseconds); None where it cannot be read
+fn thread_cpu() -> Option<std::time::Duration> {
+    let text = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    Some(std::time::Duration::from_nanos(text.split_whitespace().next()?.parse().ok()?))
+}
+
 #[test]
 fn taking_back_never_runs_out_of_room_and_stays_quick() {
     let (a, p) = full_record();
     let o = key(1);
     // the Worker allows 30 s of CPU a request; each of the worst changes,
-    // one request each, takes far less
+    // one request each, takes far less of this thread's CPU (on Linux; the
+    // wall clock elsewhere), whatever else the machine runs beside it
     let timed = |x: &mut Access, op: Op| {
-        let t = std::time::Instant::now();
+        let (cpu, wall) = (thread_cpu(), std::time::Instant::now());
         run(x, &o, op).unwrap();
-        let took = t.elapsed();
-        assert!(took.as_secs() < 10, "a worst change took {took:?}");
+        let took = match (cpu, thread_cpu()) {
+            (Some(a), Some(b)) => b.saturating_sub(a),
+            _ => wall.elapsed(),
+        };
+        assert!(took.as_secs() < 10, "a worst change took {took:?} of this thread's CPU");
     };
     let mut x = a.clone();
     timed(&mut x, Op::Part(0, p));

@@ -94,6 +94,11 @@ pub fn alone(dir: &Path) -> Device {
         let _ = std::fs::remove_file(storage.join(f));
     }
     std::fs::write(storage.join("key"), keys.master()).unwrap();
+    again(dir)
+}
+
+/// The device of `dir` as a new start of the app finds it
+pub fn again(dir: &Path) -> Device {
     let mut cfg = Config::from_fleet();
     cfg.storage_url = None;
     cfg.storage_key = None;

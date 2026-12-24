@@ -1770,6 +1770,7 @@ name = "commonty-app-pages"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "commonty-app-core",
  "commonty-app-device",
  "commonty-pages-core",
  "commonty-pages-engine",
