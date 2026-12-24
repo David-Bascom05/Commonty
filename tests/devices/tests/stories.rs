@@ -302,16 +302,21 @@ const AT_ONCE: &[Story] = &[
     Story { name: "a photo shows on the other device", red: None, run: photo },
     Story { name: "a big file is never listed and unreadable", red: None, run: big_file },
     Story { name: "a sign-up with its first request refused still stores the account", red: None, run: refused_sign_up },
+    // a box's mail program looks for new members every 5 minutes (LOG_EVERY)
     Story { name: "mail from outside reaches a new member", red: Some("the mail is in mia's inbox"), run: mail },
+    // no box accepts the shared manifest; why is not known
     Story { name: "a shared file reaches a second account", red: Some("ben reads the shared file"), run: shared },
     Story { name: "a save survives quitting right after it", red: None, run: quit },
+    // home-loss protection is off in a release (storage's protection.rs)
     Story { name: "saved files are safe against losing a home", red: Some("the app holds the files safe against losing a home"), run: home_safe },
     Story { name: "one person's ten devices all show a save, and the tenth's reaches the first", red: None, run: ten_devices },
     Story { name: "a device shut while the other went on catches up", red: None, run: a_week_away },
     Story { name: "a removed member still opens their own files", red: None, run: removed_member },
+    // a new member's devices are refused by the Worker and boxes at first
     Story { name: "a second device added right after sign-up signs in", red: Some("the desktop signed in"), run: second_device_at_once },
 ];
 
+// a save made with box a away opens elsewhere only once a is back
 const AFTER: &[Story] = &[Story { name: "files open with one box away", red: Some("files/away.txt opens on desktop"), run: box_away }];
 
 /// The story's line of the table, and whether it went as marked

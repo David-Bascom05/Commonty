@@ -11,6 +11,7 @@ crate::device: impl Person :: pub fn approve(&mut self, code: &str) -> Result<()
 crate::device: impl Person :: pub fn ask(&mut self, request: Value) -> Result<Value, String>
 crate::device: impl Person :: pub fn does(&mut self, request: Value) -> Value
 crate::device: impl Person :: pub fn join(&mut self, name: &str) -> String
+crate::device: impl Person :: pub fn open(&mut self)
 crate::device: impl Person :: pub fn quit(&mut self)
 crate::device: impl Person :: pub fn reaches_boxes(&mut self)
 crate::device: impl Person :: pub fn reopen(&mut self)

@@ -144,8 +144,8 @@ THREADS = {
     "core/photos/store/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
     # the device's own work, begun by the window
-    "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
-    "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
+    "app/tauri/src/commands.rs": (1, "no: a sync, which has no client while locked"),
+    "app/tauri/src/lib.rs": (3, "a picture's answer may finish"),
 }
 # Statics that can hold something, of an app's crates and the window's. What an
 # app holds of a sitting is in the device's memory (app/device/src/sitting.rs),
