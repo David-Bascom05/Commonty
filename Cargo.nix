@@ -93,6 +93,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-accounts-limited" = rec {
+      packageId = "commonty-accounts-limited";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-accounts-limited";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-accounts-mail-test" = rec {
       packageId = "commonty-accounts-mail-test";
       build = internal.buildRustCrateWithFeatures {
@@ -267,6 +277,26 @@ rec {
       packageId = "commonty-app-updater";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-app-updater";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-buckets" = rec {
+      packageId = "commonty-buckets";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-buckets";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-buckets-files" = rec {
+      packageId = "commonty-buckets-files";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-buckets-files";
       };
 
       # Debug support which might change between releases.
@@ -747,6 +777,16 @@ rec {
       packageId = "commonty-photos-store";
       build = internal.buildRustCrateWithFeatures {
         packageId = "commonty-photos-store";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
+    "commonty-power" = rec {
+      packageId = "commonty-power";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-power";
       };
 
       # Debug support which might change between releases.
@@ -2517,6 +2557,12 @@ rec {
             name = "tower-service";
             packageId = "tower-service";
           }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         devDependencies = [
           {
@@ -2541,6 +2587,10 @@ rec {
             rename = "tower";
             features = [ "util" "timeout" "limit" "load-shed" "steer" "filter" ];
           }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
         ];
         features = {
           "__private" = [ "tokio" "http1" "dep:reqwest" ];
@@ -2558,7 +2608,7 @@ rec {
           "tracing" = [ "dep:tracing" "axum-core/tracing" ];
           "ws" = [ "dep:hyper" "tokio" "dep:tokio-tungstenite" "dep:sha1" "dep:base64" ];
         };
-        resolvedDefaultFeatures = [ "http1" "json" "query" "tokio" ];
+        resolvedDefaultFeatures = [ "default" "form" "http1" "json" "matched-path" "original-uri" "query" "tokio" "tower-log" "tracing" ];
       };
       "axum-core" = rec {
         crateName = "axum-core";
@@ -2607,11 +2657,18 @@ rec {
             name = "tower-service";
             packageId = "tower-service";
           }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         features = {
           "__private_docs" = [ "dep:tower-http" ];
           "tracing" = [ "dep:tracing" ];
         };
+        resolvedDefaultFeatures = [ "tracing" ];
       };
       "backon" = rec {
         crateName = "backon";
@@ -4736,6 +4793,10 @@ rec {
             packageId = "commonty-accounts-worker";
           }
           {
+            name = "commonty-power";
+            packageId = "commonty-power";
+          }
+          {
             name = "commonty-provenance";
             packageId = "commonty-provenance";
           }
@@ -4798,6 +4859,10 @@ rec {
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
           }
           {
             name = "commonty-accounts-worker";
@@ -5022,6 +5087,51 @@ rec {
         };
         resolvedDefaultFeatures = [ "home-loss-protection" ];
       };
+      "commonty-accounts-limited" = rec {
+        crateName = "commonty-accounts-limited";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/accounts/limited; };
+        libName = "commonty_accounts_limited";
+        dependencies = [
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+        ];
+        devDependencies = [
+          {
+            name = "proptest";
+            packageId = "proptest";
+          }
+        ];
+
+      };
       "commonty-accounts-mail-test" = rec {
         crateName = "commonty-accounts-mail-test";
         version = "0.1.0";
@@ -5110,6 +5220,10 @@ rec {
           {
             name = "commonty-accounts-guests";
             packageId = "commonty-accounts-guests";
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
           }
           {
             name = "commonty-git-core";
@@ -5210,6 +5324,10 @@ rec {
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./app/agent; };
         libName = "commonty_agent";
         dependencies = [
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
           {
             name = "commonty-git-core";
             packageId = "commonty-git-core";
@@ -5922,6 +6040,10 @@ rec {
             packageId = "commonty-accounts-keys";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
           }
@@ -5940,6 +6062,14 @@ rec {
           {
             name = "commonty-app-keystore";
             packageId = "commonty-app-keystore";
+          }
+          {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
+            name = "commonty-buckets-files";
+            packageId = "commonty-buckets-files";
           }
           {
             name = "commonty-ci-client";
@@ -7065,6 +7195,19 @@ rec {
             packageId = "base64 0.22.1";
           }
           {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-app-device";
+            packageId = "commonty-app-device";
+            features = [ "testing" ];
+          }
+          {
+            name = "commonty-app-keystore";
+            packageId = "commonty-app-keystore";
+          }
+          {
             name = "minisign";
             packageId = "minisign";
           }
@@ -7076,6 +7219,164 @@ rec {
           {
             name = "tempfile";
             packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-buckets" = rec {
+        crateName = "commonty-buckets";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/buckets; };
+        libName = "commonty_buckets";
+        dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+            usesDefaultFeatures = false;
+            features = [ "http1" "tokio" ];
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "futures-util";
+            packageId = "futures-util";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
+          {
+            name = "getrandom";
+            packageId = "getrandom 0.2.17";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "hmac";
+            packageId = "hmac 0.12.1";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "rt-multi-thread" "net" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "tempfile";
+            packageId = "tempfile";
+          }
+        ];
+
+      };
+      "commonty-buckets-files" = rec {
+        crateName = "commonty-buckets-files";
+        version = "0.1.0";
+        edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-bucket-box";
+            path = "src/bin/commonty-bucket-box.rs";
+            requiredFeatures = [ ];
+          }
+        ];
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/buckets/files; };
+        libName = "commonty_buckets_files";
+        dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
+          {
+            name = "commonty-accounts-keys";
+            packageId = "commonty-accounts-keys";
+          }
+          {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
+            name = "commonty-buckets";
+            packageId = "commonty-buckets";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
+          }
+          {
+            name = "hex";
+            packageId = "hex";
+          }
+          {
+            name = "serde";
+            packageId = "serde";
+            features = [ "derive" ];
+          }
+          {
+            name = "serde_json";
+            packageId = "serde_json";
+          }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "macros" "net" "rt-multi-thread" "sync" "time" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            features = [ "serde" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "commonty-accounts-core";
+            packageId = "commonty-accounts-core";
+          }
+          {
+            name = "commonty-accounts-worker";
+            packageId = "commonty-accounts-worker";
+          }
+          {
+            name = "ssh-key";
+            packageId = "ssh-key";
+            usesDefaultFeatures = false;
+            features = [ "std" "ed25519" "p256" ];
           }
         ];
 
@@ -7557,6 +7858,10 @@ rec {
             name = "commonty-control-worker";
             packageId = "commonty-control-worker";
             features = [ "library" ];
+          }
+          {
+            name = "commonty-power";
+            packageId = "commonty-power";
           }
           {
             name = "commonty-provenance";
@@ -9556,6 +9861,14 @@ rec {
             packageId = "tempfile";
           }
         ];
+
+      };
+      "commonty-power" = rec {
+        crateName = "commonty-power";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/power; };
+        libName = "commonty_power";
 
       };
       "commonty-projects-monty" = rec {
@@ -42057,6 +42370,13 @@ rec {
             name = "tower-service";
             packageId = "tower-service";
           }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
         ];
         devDependencies = [
           {
@@ -42069,6 +42389,12 @@ rec {
             name = "tokio";
             packageId = "tokio";
             features = [ "macros" "sync" "test-util" "rt-multi-thread" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
           }
         ];
         features = {
@@ -42100,7 +42426,7 @@ rec {
           "tracing" = [ "dep:tracing" ];
           "util" = [ "futures-core" "futures-util" "pin-project-lite" "sync_wrapper" ];
         };
-        resolvedDefaultFeatures = [ "futures-core" "futures-util" "make" "pin-project-lite" "retry" "sync_wrapper" "timeout" "tokio" "util" ];
+        resolvedDefaultFeatures = [ "futures-core" "futures-util" "log" "make" "pin-project-lite" "retry" "sync_wrapper" "timeout" "tokio" "tracing" "util" ];
       };
       "tower-http" = rec {
         crateName = "tower-http";

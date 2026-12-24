@@ -1,0 +1,19 @@
+[package]
+name = "commonty-accounts-limited"
+description = "Limited keys for programs and agents: one record, checked against the access rules, for every service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+commonty-accounts-core = { path = "../core" }
+ed25519-dalek = "2"
+getrandom = "0.2"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+proptest = "1"

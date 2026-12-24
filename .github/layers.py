@@ -29,10 +29,14 @@ LAYERS = {
     "core/control/core": RULES,
     "core/compute/core": RULES,
     "core/updates/core": RULES,
+    # whether this machine is on its battery: one rule, read from /sys
+    "core/power": RULES,
     "core/storage": CORE,
     "core/accounts": CORE,
     "core/transport": CORE,
     "core/feed": CORE,
+    # S3 and public sites over a store: the app serves them here, a box there
+    "core/buckets": CORE,
     "core/network": CORE,
     "core/control": CORE,
     "core/compute": CORE,
