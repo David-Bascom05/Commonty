@@ -1,4 +1,5 @@
 # commonty-buckets: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: pub mod asking
 crate: pub mod http
 crate: pub mod local
 crate: pub mod md5
@@ -8,6 +9,21 @@ crate: pub mod service
 crate: pub mod sigv4
 crate: pub mod store
 crate: pub mod xml
+crate::asking: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Waiting
+crate::asking: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Waiting :: pub ends: u64
+crate::asking: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Waiting :: pub id: u64
+crate::asking: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Waiting :: pub key: String
+crate::asking: #[derive(Debug, Clone, PartialEq, Eq)] pub struct Waiting :: pub what: String
+crate::asking: #[derive(Default)] pub struct Asks
+crate::asking: impl Asks
+crate::asking: impl Asks :: pub fn answer(&mut self, id: u64, yes: bool, now: u64) -> bool
+crate::asking: impl Asks :: pub fn keep_only(&mut self, keeps: impl Fn(&str) -> bool)
+crate::asking: impl Asks :: pub fn step(&mut self, key: &str, action: &'static str, thing: [u8; 32], what: impl FnOnce() -> String, now: u64) -> Result<(), Held>
+crate::asking: impl Asks :: pub fn waiting(&self, now: u64) -> Vec<Waiting>
+crate::asking: pub const YES_LASTS: u64
+crate::asking: pub enum Held
+crate::asking: pub enum Held :: Refused
+crate::asking: pub enum Held :: Waits(&'static str)
 crate::http: pub fn public_router(public: Arc<Public>, chunks: Arc<dyn Chunks>) -> Router
 crate::http: pub fn router(server: Arc<Server>) -> Router
 crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May
@@ -17,6 +33,7 @@ crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum
 crate::local: #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)] pub enum May :: Read
 crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown
 crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub actions: Vec<String>
+crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub asks: bool
 crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub bucket: Option<String>
 crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub ends: u64
 crate::local: #[derive(Clone, Debug, PartialEq, Eq, Serialize)] pub struct Shown :: pub id: String
@@ -28,15 +45,18 @@ crate::local: #[derive(Debug, Serialize)] pub struct Made :: pub secret: String
 crate::local: impl Drop for Running
 crate::local: impl Local
 crate::local: impl Local :: pub fn add_bucket(&self, name: &str, thing: Bucket) -> Result<(), String>
+crate::local: impl Local :: pub fn answer(&self, id: u64, yes: bool, now: u64) -> bool
 crate::local: impl Local :: pub fn buckets(&self) -> Vec<(String, Bucket)>
 crate::local: impl Local :: pub fn keep_used(&self) -> Result<(), String>
 crate::local: impl Local :: pub fn keys(&self) -> Vec<Shown>
+crate::local: impl Local :: pub fn make_asking_key(&self, name: &str, bucket: &str, under: &str, may: May, life: u64, max_bytes: u64, now: u64) -> Result<Made, String>
 crate::local: impl Local :: pub fn make_key(&self, name: &str, bucket: &str, under: &str, may: May, life: u64, max_bytes: u64, now: u64) -> Result<Made, String>
 crate::local: impl Local :: pub fn open(store: Arc<dyn Store>, keep: Box<dyn Keep>) -> Result<Local, String>
 crate::local: impl Local :: pub fn remove_bucket(&self, name: &str, now: u64) -> Result<(), String>
 crate::local: impl Local :: pub fn replace_key(&self, old: &str, now: u64) -> Result<Made, String>
 crate::local: impl Local :: pub fn serve(&self, port: u16) -> Result<Running, String>
 crate::local: impl Local :: pub fn stop_key(&self, id: &str, now: u64) -> Result<(), String>
+crate::local: impl Local :: pub fn waiting(&self, now: u64) -> Vec<Waiting>
 crate::local: impl May
 crate::local: pub fn bucket_name_ok(name: &str) -> bool
 crate::local: pub struct Local
@@ -148,6 +168,7 @@ crate::s3: pub struct Request<'a> :: pub method: &'a str
 crate::s3: pub struct Request<'a> :: pub name: &'a str
 crate::s3: pub struct Request<'a> :: pub query: &'a[(String, String)]
 crate::s3: pub struct Server
+crate::s3: pub struct Server :: pub asks: Mutex<Asks>
 crate::s3: pub struct Server :: pub buckets: RwLock<BTreeMap<String, Thing>>
 crate::s3: pub struct Server :: pub keys: RwLock<Keys>
 crate::s3: pub struct Server :: pub place: Place

@@ -100,6 +100,12 @@ fn hmac(key: &[u8], data: &str) -> Vec<u8> {
 /// A request signed as S3 clients sign, sent to the server.
 #[allow(clippy::too_many_arguments)]
 pub fn send(t: &Test, key: &Key, now: u64, method: &str, path: &str, query: &str, more: &[(&str, &str)], body: &[u8]) -> commonty_buckets::s3::Reply {
+    signed(&t.server, key, now, method, path, query, more, body)
+}
+
+/// The same to any server.
+#[allow(clippy::too_many_arguments)]
+pub fn signed(server: &Server, key: &Key, now: u64, method: &str, path: &str, query: &str, more: &[(&str, &str)], body: &[u8]) -> commonty_buckets::s3::Reply {
     let date = amz_date(now);
     let mut headers: Vec<(String, String)> = vec![
         ("host".into(), "127.0.0.1".into()),
@@ -122,5 +128,5 @@ pub fn send(t: &Test, key: &Key, now: u64, method: &str, path: &str, query: &str
     let signature = hex::encode(hmac(&signing_key(&key.secret, &date[..8], "us-east-1"), &to_sign));
     headers.push(("authorization".into(), format!("AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed}, Signature={signature}", key.id)));
     let raw = Raw { method, path: &encoded, query, headers: &headers };
-    t.server.respond(&raw, body.to_vec(), now)
+    server.respond(&raw, body.to_vec(), now)
 }

@@ -47,6 +47,8 @@ struct World {
     ring: Mutex<KeyRing>,
     namespace: Namespace,
     boxes: Vec<BoxStore>,
+    /// The same boxes, to be switched off or filled.
+    disks: Vec<Arc<MemStore>>,
     /// The boxes and the Worker cannot be reached.
     cut: AtomicBool,
     /// Written by someone else between the next open and what is done with it.
@@ -94,9 +96,10 @@ impl World {
         for _ in 0..3 {
             ring.sync(&users, &transport, &record).unwrap();
         }
+        let disks: Vec<Arc<MemStore>> = (1..=3).map(|_| Arc::new(MemStore::retaining(16 << 20))).collect();
         let boxes = (1..=3u8)
-            .map(|i| {
-                let store = Arc::new(MemStore::retaining(16 << 20));
+            .zip(disks.clone())
+            .map(|(i, store)| {
                 // pins are taken only where home-loss protection is built in
                 if commonty_storage::protection::ON {
                     store.trust_shared(fleet, Speaker::public(&key(77))).unwrap();
@@ -113,6 +116,7 @@ impl World {
             ring: Mutex::new(ring),
             namespace,
             boxes,
+            disks,
             cut: AtomicBool::new(false),
             meanwhile: Mutex::default(),
         }
@@ -128,6 +132,11 @@ impl World {
     }
 
     fn content<T>(&self, f: impl FnOnce(&mut Content<'_>) -> T) -> T {
+        self.opened(f).unwrap()
+    }
+
+    /// The space opened afresh, or not: with boxes off, it may not open.
+    fn opened<T>(&self, f: impl FnOnce(&mut Content<'_>) -> T) -> Result<T, Failed> {
         let mut content = Content::open(
             &self.users,
             &self.transport,
@@ -137,8 +146,8 @@ impl World {
             self.namespace.clone(),
             &self.boxes,
         )
-        .unwrap();
-        f(&mut content)
+        .map_err(|_| Failed::Unavailable)?;
+        Ok(f(&mut content))
     }
 }
 
@@ -154,7 +163,7 @@ impl Spaces for Held {
         if *bucket != DOCS || self.0.cut.load(Ordering::SeqCst) {
             return Err(Failed::Unavailable);
         }
-        self.0.content(|content| {
+        self.0.opened(|content| {
             if let Some((name, data)) = self.0.meanwhile.lock().unwrap().take() {
                 self.0.content(|other| {
                     other.put(&name, &data, 50).unwrap();
@@ -162,8 +171,7 @@ impl Spaces for Held {
                 });
             }
             f(content)
-        });
-        Ok(())
+        })
     }
 }
 
@@ -747,4 +755,118 @@ fn only_the_tunnel_on_this_box_says_who_a_visitor_is() {
     assert_eq!(visitor(afar, Some("198.51.100.7")), afar);
     assert_eq!(visitor(here, Some("not an address")), here);
     assert_eq!(visitor(here, None), here);
+}
+
+// A simulation of one bucket: two programs' writes, Files changing the same
+// files, a box off or full, everything unreachable, all from one seed, against
+// what the bucket must hold. SIM_SEED=<n> replays a run.
+
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        // splitmix64
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (z ^ (z >> 31)) % n
+    }
+}
+
+const NAMES: [&str; 4] = ["a", "b/c", "b/d", "e"];
+
+fn simulate(seed: u64) {
+    let world = Arc::new(World::new());
+    let store = Files(Held(world.clone()));
+    let mut rng = Rng(seed);
+    // what the bucket holds; `unsure`: a write that failed may have landed
+    let mut model: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+    let mut unsure: BTreeMap<&str, Vec<Option<Vec<u8>>>> = BTreeMap::new();
+    let heal = |world: &World| {
+        world.cut.store(false, Ordering::SeqCst);
+        for d in &world.disks {
+            d.offline.store(false, Ordering::SeqCst);
+            d.fail_puts.store(false, Ordering::SeqCst);
+        }
+    };
+    let mut did = Vec::new();
+    for step in 0..60 {
+        let name = NAMES[rng.below(4) as usize];
+        let data = format!("{seed}/{step}").into_bytes();
+        let kind = rng.below(12);
+        did.push((step, kind, name));
+        let said = format!("seed {seed}, {did:?}");
+        match kind {
+            0..=2 => {
+                let held = store.get(&DOCS, name);
+                let (expect, holds) = match (rng.below(4), &held) {
+                    (0, Ok(held)) => (Expect::Absent, Some(held.is_none())),
+                    (1, Ok(Some(o))) => (Expect::Etag(o.etag.clone()), Some(true)),
+                    (2, _) => (Expect::Etag("stale".into()), Some(false)),
+                    _ => (Expect::Any, Some(true)),
+                };
+                match store.put(&DOCS, name, object(&data, &format!("e{step}"), "k"), &expect) {
+                    Ok(true) => {
+                        assert_ne!(holds, Some(false), "{said}");
+                        model.insert(name, data);
+                        unsure.remove(name);
+                    }
+                    Ok(false) => assert!(!matches!(expect, Expect::Any), "{said}"),
+                    Err(_) => unsure.entry(name).or_default().push(Some(data)),
+                }
+            }
+            3 => match store.delete(&DOCS, name) {
+                Ok(()) => {
+                    model.remove(name);
+                    unsure.remove(name);
+                }
+                Err(_) => unsure.entry(name).or_default().push(None),
+            },
+            // someone saves in Files between our open and our commit
+            4 => {
+                let other = NAMES[rng.below(4) as usize];
+                let theirs = format!("{seed}/{step}/theirs").into_bytes();
+                heal(&world);
+                *world.meanwhile.lock().unwrap() = Some((other.into(), theirs.clone()));
+                let ours = store.put(&DOCS, name, object(&data, &format!("e{step}"), "k"), &Expect::Any);
+                assert_eq!(ours, Ok(true), "{said}");
+                model.insert(other, theirs);
+                model.insert(name, data);
+                unsure.remove(other);
+                unsure.remove(name);
+            }
+            5 => world.disks[rng.below(3) as usize].offline.store(true, Ordering::SeqCst),
+            6 => world.disks[rng.below(3) as usize].fail_puts.store(true, Ordering::SeqCst),
+            7 => world.cut.store(true, Ordering::SeqCst),
+            8 => heal(&world),
+            // a read gives what was last written, or says it cannot
+            _ => {
+                if let Ok(got) = store.get(&DOCS, name) {
+                    let got = got.map(|o| o.data.to_vec());
+                    let may = unsure.get(name).is_some_and(|m| m.contains(&got));
+                    assert!(got == model.get(name).cloned() || may, "{said}: read {got:?}");
+                    match got {
+                        Some(d) => model.insert(name, d),
+                        None => model.remove(name),
+                    };
+                    unsure.remove(name);
+                }
+            }
+        }
+    }
+    heal(&world);
+    for name in NAMES {
+        let got = store.get(&DOCS, name).unwrap_or_else(|e| panic!("seed {seed}, {name}: {e:?}")).map(|o| o.data.to_vec());
+        let may = unsure.get(name).is_some_and(|m| m.contains(&got));
+        assert!(got == model.get(name).cloned() || may, "seed {seed}, {name}: left as {got:?}, {did:?}");
+    }
+}
+
+#[test]
+fn a_bucket_under_faults_never_loses_or_invents_a_write() {
+    match std::env::var("SIM_SEED").ok().and_then(|s| s.parse().ok()) {
+        Some(seed) => simulate(seed),
+        None => (1..=6).for_each(simulate),
+    }
 }

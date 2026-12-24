@@ -191,6 +191,11 @@ Built:
   for the device): buckets under the account's own record, keys made, replaced
   and stopped, the state sealed to the device, last use as a time. Served on
   127.0.0.1:41731 while unlocked; a lock stops it.
+- A key may be made to ask before it replaces or deletes (`asking.rs`): the
+  program is told to try again, the question shows on Files, Buckets, a yes
+  holds for that key, step and bucket for ten minutes, and a day's silence or
+  a no refuses. Only on this computer's own address: questions do not travel
+  to other devices yet, and a locked app forgets them.
 - Screens: Files, Buckets (make, remove, keys) and Settings, Programs. A
   bucket is not yet one of the folders Files lists, and no folder becomes one.
 - Public serving (`public.rs`): the signed list, the order, chunks checked

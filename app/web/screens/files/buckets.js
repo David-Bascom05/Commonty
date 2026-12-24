@@ -65,18 +65,34 @@ function publicCard(name, shown, done) {
   } }, host, names, el("c-button", { label: "Make public", type: "submit", variant: "secondary", size: "small" }));
 }
 
+// the questions of keys that ask first; unanswered for a day is a no
+function waitingRows(waiting, done) {
+  return (waiting ?? []).map((w) => {
+    const row = el("c-row", { icon: "key", title: w.what, meta: `${w.key ?? ""} asks`,
+      action: "Don't allow", action2: "Allow" });
+    const answer = async (yes) => { try { done(await ask({ do: "answer", id: w.id, yes })); } catch (e) { fail(e); } };
+    row.onaction = () => answer(false);
+    row.onaction2 = () => answer(true);
+    return row;
+  });
+}
+
 function keyForm(bucket, done) {
   const name = el("c-field", { id: `key-name-${bucket}`, label: "What it is for", placeholder: "Backups" });
   const use = el("c-choice", { cols: 2, value: "read", ariaLabel: "What it may do", options: MAY });
   let chosen = "read";
   use.addEventListener("change", (e) => { chosen = e.detail; });
   const under = el("c-field", { id: `key-under-${bucket}`, label: "Only names starting with (empty: all)", mono: true });
+  const first = el("c-choice", { cols: 2, value: "no", ariaLabel: "Before it replaces or deletes",
+    options: [{ value: "no", label: "Never ask" }, { value: "yes", label: "Ask before replacing or deleting" }] });
+  let asks = false;
+  first.addEventListener("change", (e) => { asks = e.detail === "yes"; });
   const make = el("c-button", { label: "Make key", type: "submit", variant: "secondary", size: "small" });
   return el("form", { className: "card-in", onsubmit: async (e) => {
     e.preventDefault();
-    try { done(await ask({ do: "key", bucket, name: name.value.trim(), under: under.value, may: chosen })); }
+    try { done(await ask({ do: "key", bucket, name: name.value.trim(), under: under.value, may: chosen, asks })); }
     catch (err) { fail(err); }
-  } }, name, use, under, make);
+  } }, name, use, first, under, make);
 }
 
 export const buckets = {
@@ -84,6 +100,21 @@ export const buckets = {
   service: "Files",
   render() {
     const page = el("div", { className: "files-page buckets" });
+    // only the questions are drawn again while the screen stands, so nothing
+    // being typed is lost
+    const asked = el("div", { className: "card rows" });
+    let drawn = "";
+    const questions = (view) => {
+      const now = JSON.stringify(view.waiting ?? []);
+      if (now === drawn) return;
+      drawn = now;
+      asked.replaceChildren(...waitingRows(view.waiting, (v) => questions(v)));
+      asked.hidden = !view.waiting?.length;
+    };
+    const again = setInterval(async () => {
+      if (!page.isConnected) return clearInterval(again);
+      try { questions(await ask({ do: "waiting" })); } catch { /* locked: the screen goes */ }
+    }, 3000);
     const draw = (view) => {
       const newName = el("c-field", { id: "bucket-name", label: "New bucket", placeholder: "my-backups", mono: true });
       const add = el("form", { className: "card-in", onsubmit: async (e) => {
@@ -101,6 +132,8 @@ export const buckets = {
           keyForm(name, draw),
           publicCard(name, shown, draw));
       });
+      drawn = "";
+      questions(view);
       if (view.not_sent) fail(`Published, but ${view.not_sent}. Press Send changes once the box is set up.`);
       page.replaceChildren(
         el("div", { className: "files-top" }, el("h1", {},
@@ -108,6 +141,7 @@ export const buckets = {
           el("span", { className: "sep", text: "/" }), el("span", { text: "Buckets" }))),
         el("div", { className: "card rows" }, el("c-row", { icon: "globe", title: view.address,
           meta: "S3 address on this computer. It answers while Commonty is unlocked." })),
+        asked,
         ...(view.made ? [secretCard(view.address, view.made)] : []),
         ...sections, add);
     };
