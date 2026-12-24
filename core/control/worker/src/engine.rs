@@ -654,7 +654,12 @@ impl Engine {
                         if joined.owner_key != req.subject || !engine.fleet.participating(&notice.box_key) {
                             return Err("only the box's owner sends it jobs, and only while it takes part".into());
                         }
+                        if notice.once && engine.jobs.mail.values().any(|m| m.has(&notice.job)) {
+                            return Err(crate::admin::refuse(409, "job-taken", "another of your devices has sent this job"));
+                        }
                         let mailbox = engine.mailbox(&notice.box_key)?;
+                        // a box is not told: one on an older release reads no such field
+                        let notice = crate::jobs::JobNotice { once: false, ..notice };
                         engine.jobs.mail.entry(mailbox).or_default().send(notice, now)?;
                         "\"sent\"".into()
                     }
@@ -1184,9 +1189,12 @@ impl Engine {
                             .collect();
                         let existing = engine.state.jobs.get(&submission.id);
                         let attempt = if let Some(old) = existing {
-                            if old.scope.result_key != req.subject
-                                || old.submission.scope_digest()? != submission.scope_digest()?
-                                || old.status != JobStatus::Queued
+                            // the same name from another device, or with other
+                            // keys: a schedule's job, submitted already
+                            if old.scope.result_key != req.subject || old.submission.scope_digest()? != submission.scope_digest()? {
+                                return Err(crate::admin::refuse(409, "job-taken", "this job was submitted already"));
+                            }
+                            if old.status != JobStatus::Queued
                             {
                                 return Err("job is not an authorized queued retry".into());
                             }
