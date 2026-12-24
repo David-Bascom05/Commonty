@@ -142,6 +142,7 @@ impl Watched {
 
 impl PieceStore for Watched {
     fn put(&self, name: &str, bytes: &[u8]) -> io::Result<()> { self.ask_for(is_piece(name), |s| s.put(name, bytes)) }
+    fn put_catalog(&self, name: &str, bytes: &[u8], revision: crate::boxes::Revision) -> io::Result<()> { self.ask(|s| s.put_catalog(name, bytes, revision)) }
     fn get(&self, name: &str) -> io::Result<Vec<u8>> { self.ask_for(is_piece(name), |s| s.get(name)) }
     fn get_range(&self, name: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> { self.ask(|s| s.get_range(name, offset, len)) }
     fn exists(&self, name: &str) -> io::Result<bool> { self.ask(|s| s.exists(name)) }
