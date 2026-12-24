@@ -55,7 +55,8 @@ fn one_device_loses_nothing_outright_under_every_fault_without_renames() {
 
 #[test]
 fn the_real_client_does_as_the_index_does() {
-    let fast = of(Config { devices: 1, ..Default::default() });
+    // neither side thins history: the real client here never does
+    let fast = Storage { keep_all: true, ..of(Config { devices: 1, ..Default::default() }) };
     let real = Storage { real: true, ..fast };
     // how it ended and which files, whatever the conflict copies are called
     let end = |m: &Storage, seed| {
@@ -63,10 +64,17 @@ fn the_real_client_does_as_the_index_does() {
         let files = o.story.iter().find_map(|l| l.strip_prefix("at the end: ")).map(|l| l.split(", ").count());
         (o.kind(), files)
     };
-    for range in gate_seeds(40) {
+    // seeds on which the two once ended differently
+    const PARTED: [u64; 10] = [407, 805, 1001, 1062, 1639, 2625, 4466, 4724, 5166, 5312];
+    for range in gate_seeds(1000).into_iter().chain(PARTED.map(|seed| seed..seed + 1)) {
         for seed in range {
             assert_eq!(end(&fast, seed), end(&real, seed), "SIM_SEED={seed}");
         }
+    }
+    // and a few with every byte of each file, chunked and cut into pieces
+    let whole = Storage { whole: true, ..real };
+    for seed in 0..10 {
+        assert_eq!(end(&fast, seed), end(&whole, seed), "SIM_SEED={seed}");
     }
 }
 

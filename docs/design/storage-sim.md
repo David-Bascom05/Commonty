@@ -40,7 +40,7 @@ a save, rename, folder rename, folder entry and deletion
 client: the same scripts with each device's own files kept by the real
 `Client`, with real bytes, chunking, sealing and erasure coding on three boxes
 in memory. It has one device, and no truly empty file (a file's bytes carry its
-identity, sixteen at least).
+identity, sixteen at least). A few seeds give it every byte of each file.
 
 Also mirrored, from `app/tauri/src/drive`: the order the worker runs a batch in
 (own files, then spaces), a space's own-files calls, and what survives a crash
@@ -296,16 +296,23 @@ What still grows, about 0.03 ms a version: listing what a box holds
 (`usage_index::reconcile` walks it), encoding and hashing the whole catalog,
 and one pass over the bundles.
 
-## The client itself in the fast mode
+## The real client's speed
 
-Measured before putting anything behind new interfaces. The client's own work
-is small (a save 0.1 ms); a real-client run spent 95% of its time in `flush`.
-The simulator now uploads every 16th batch, which took the real mode from
-7,800 to 830 µs an operation with no change to shipped code, and the gate
-compares four times as many seeds. The fast mode is at 16 µs. Closing that
-gap needs signing and checking switched off inside the shipped client, a
-switch this design does not add without a decision: a build that left it on
-would accept anything.
+`Storage { real: true }` keeps a device's own files in the real `Client`, with
+no change to shipped code. An operation costs about 110 µs there and 30 µs in
+the mirror (release, 4 cores), after what the test does around the client:
+
+| | µs an operation |
+|---|---|
+| every byte of each file, files on disk, the shared thread pool | 1,200 |
+| the client's files in memory (`/dev/shm`) | 650 |
+| and a file as its sixteen bytes of identity (`whole` for every byte) | 530 |
+| and each run on a pool of its own thread | 110 |
+
+What is left is the client's own: signing, compression contexts and
+allocation. The gate compares 1,000 seeds with the mirror, neither side
+thinning history (`keep_all`: the client here never does), and the seeds on
+which they once parted.
 
 ## Harmed boxes
 
@@ -373,7 +380,8 @@ Not done:
 - The speed target of 40 simulated years a second: 7 to 15 on 4 cores. See A
   year of traffic.
 - The fast mode still mirrors the client's commit rules; the real-client mode
-  compares them. See The client itself in the fast mode.
+  compares them. See The real client's speed. The client keeps one device
+  here: several, and then dropping the mirror, is what is left of it.
 - Slow disks, and who may read what beyond the drive's side.
 - The drive's and Trash's bugs belong to the drive rewrite. The gate asserts
   only what holds with them standing: as each is fixed, its test in `found.rs`

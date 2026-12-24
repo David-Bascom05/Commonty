@@ -3,8 +3,12 @@
 use commonty_sim::Rng;
 use commonty_storage::Client;
 
+// the two here take turns: the other's work beside it moved the timings below
+static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn the_catalog_grows_by_a_steady_amount_for_each_save_and_never_levels_off() {
+    let _turn = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let t = if std::path::Path::new("/dev/shm").is_dir() { tempfile::tempdir_in("/dev/shm") } else { tempfile::tempdir() }.unwrap();
     let dir = t.path().join("c");
     let (mut c, _) = Client::init(&dir, "d").unwrap();
@@ -31,12 +35,14 @@ fn the_catalog_grows_by_a_steady_amount_for_each_save_and_never_levels_off() {
     assert!(per_save[2] <= per_save[0] + 20, "a save costs more the longer the history: {per_save:?}");
 }
 
-// Each upload once checked the signature of
-// every earlier bundle's keep records again, so a flush at 400 versions took
-// five times one at 30 (65 ms and 12.5 ms); it takes about twice that now. A
-// ratio, so the machine does not matter
+// Each upload once checked the signature of every earlier bundle's keep
+// records again, so a flush at 400 versions took five times one at 30 (65 ms
+// and 12.5 ms). What is held is what the versions in between add: about 2 ms
+// now, 5 us a version. A ratio of the two does not do: the part that does not
+// grow has become small, and how small depends on how fast idle threads wake
 #[test]
 fn a_flush_does_not_check_the_whole_history_over_again() {
+    let _turn = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let t = if std::path::Path::new("/dev/shm").is_dir() { tempfile::tempdir_in("/dev/shm") } else { tempfile::tempdir() }.unwrap();
     let (mut c, _) = Client::init(&t.path().join("c"), "d").unwrap();
     for i in 0..3 {
@@ -51,12 +57,9 @@ fn a_flush_does_not_check_the_whole_history_over_again() {
         c.flush().unwrap();
         times.push(start.elapsed());
     }
-    let median = |of: &[std::time::Duration]| {
-        let mut v = of.to_vec();
-        v.sort();
-        v[v.len() / 2]
-    };
-    let (early, late) = (median(&times[20..40]), median(&times[380..]));
+    // the quickest of each twenty: whatever else the machine does only adds
+    let quickest = |of: &[std::time::Duration]| of.iter().copied().min().unwrap_or_default();
+    let (early, late) = (quickest(&times[20..40]), quickest(&times[380..]));
     println!("flush at 30 saves {early:?}, at 390 saves {late:?}");
-    assert!(late < early * 7 / 2, "a flush grows with history too fast again: {early:?} then {late:?}");
+    assert!(late.saturating_sub(early) < std::time::Duration::from_millis(8), "a flush grows with history too fast again: {early:?} then {late:?}");
 }

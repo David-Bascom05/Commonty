@@ -19,3 +19,4 @@ commonty-sim = { path = "../../sim" }
 commonty-accounts-core = { path = "../../accounts/core" }
 blake3 = "1"
 tempfile = "3"
+rayon = "1"

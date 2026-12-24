@@ -2,6 +2,11 @@
 //! with real bytes, chunking and sealing, so the fast mode's mirror of its
 //! commit rules is itself tested. One device: several would need accounts
 //! and boxes, which the storage client keeps on real files.
+//!
+//! A file is its sixteen bytes of identity here, unless whole files are asked
+//! for: ciphers, hashes and chunking over every byte are most of what a run
+//! costs, and the commit rules never look past the identity. The drive is told
+//! the size the whole file would have.
 use crate::content::Content;
 use crate::remote::{Files, Replica};
 use commonty_drive::client::{file, Own};
@@ -23,18 +28,37 @@ pub struct Real {
     seen: RefCell<std::collections::BTreeMap<VersionId, Content>>,
     // every content a save landed: the client keeps each as a version
     saved: BTreeSet<Content>,
+    // every byte of each file, not its identity alone
+    whole: bool,
     _dir: tempfile::TempDir,
 }
 
 impl Real {
     pub fn new() -> Real {
-        let dir = tempfile::tempdir().expect("a temporary folder");
-        let (mut client, _) = Client::init(dir.path(), "sim").expect("a new account");
+        Real::of(false)
+    }
+
+    /// With every byte of each file, so chunking and pieces of real sizes run
+    pub fn of(whole: bool) -> Real {
+        one_thread();
+        // the client's files in memory where the system has it: its flushes to
+        // a disk were half the run
+        let dir = if std::path::Path::new("/dev/shm").is_dir() { tempfile::tempdir_in("/dev/shm") } else { tempfile::tempdir() }.expect("a temporary folder");
+        let (mut client, _) = Client::init(dir.path(), "d1").expect("a new account");
         for i in 0..3 {
             client.attach(100 + i, "r", &format!("h{i}"), &format!("b{i}"), Arc::new(MemStore::retaining(1 << 32)));
         }
-        Real { client, gen: 0, seen: RefCell::default(), saved: BTreeSet::new(), _dir: dir }
+        Real { client, gen: 0, seen: RefCell::default(), saved: BTreeSet::new(), whole, _dir: dir }
     }
+}
+
+// the client spreads each save over the process's threads, which every run
+// here already fills: handing tiny files between them was two thirds of what
+// was left. A pool of this thread alone keeps each run's work where it is.
+// A thread already in a pool is left as it is
+fn one_thread() {
+    thread_local!(static POOL: Option<rayon::ThreadPool> = rayon::ThreadPoolBuilder::new().num_threads(1).use_current_thread().build().ok());
+    POOL.with(|_| ());
 }
 
 impl Default for Real {
@@ -86,9 +110,10 @@ impl<S: DriveStore> DriveStore for Kept<'_, S> {
 
 impl Files for Real {
     fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore)) {
+        let whole = self.whole;
         let reader = |id: StageId| -> std::io::Result<Box<dyn Read>> {
             let c = staged.get(&id).ok_or_else(|| std::io::Error::other("no staged bytes"))?;
-            Ok(Box::new(std::io::Cursor::new(c.bytes())))
+            Ok(Box::new(std::io::Cursor::new(if whole { c.bytes() } else { c.token() })))
         };
         f(&mut Kept { inner: Own { client: &mut self.client, staged: &reader }, staged, saved: &mut self.saved });
         self.gen += 1;
@@ -116,7 +141,15 @@ impl Files for Real {
         self.gen
     }
     fn listing(&self) -> Listing {
-        Listing { files: self.client.list().into_iter().map(file).collect(), folders: self.client.folders().into_iter().map(String::into_bytes).collect() }
+        let sized = |l| {
+            let mut f = file(l);
+            // the size the whole file would have, at least the identity's
+            if let Some(c) = f.version.and_then(|v| self.content(v)) {
+                f.size = c.len.max(16);
+            }
+            f
+        };
+        Listing { files: self.client.list().into_iter().map(sized).collect(), folders: self.client.folders().into_iter().map(String::into_bytes).collect() }
     }
     fn content(&self, version: VersionId) -> Option<Content> {
         if let Some(c) = self.seen.borrow().get(&version) {

@@ -71,6 +71,11 @@ pub struct Storage {
     /// for a script written by hand: else the seed's own
     pub shape: Option<Shape>,
     pub real: bool,
+    /// the real client given every byte of each file
+    pub whole: bool,
+    /// history never thinned: the real client here never thins it, so a
+    /// comparison with it must not
+    pub keep_all: bool,
 }
 
 impl Model for Storage {
@@ -86,9 +91,10 @@ impl Model for Storage {
             let s = script::generate(seed, &Config { steps: 0, ..self.cfg });
             Shape { devices: s.devices, names: s.names, dirs: s.dirs }
         });
-        let real = self.real;
-        let make = |d| -> Box<dyn Files> { if real { Box::new(Real::new()) } else { Box::new(Replica::new(d)) } };
+        let (real, whole, keep_all) = (self.real, self.whole, self.keep_all);
+        let make = |d| -> Box<dyn Files> { if real { Box::new(Real::of(whole)) } else { Box::new(Replica::new(d)) } };
         let mut w = World::new(shape, make, run);
+        w.keep_all = keep_all;
         let result = w.all(steps);
         let spanned = (w.now - T0) * 1000;
         w.run.spanned(spanned);
@@ -173,6 +179,7 @@ impl Boxed {
 }
 
 struct World<'r> {
+    keep_all: bool,
     run: &'r mut Run,
     now: u64,
     devices: Vec<Device>,
@@ -228,7 +235,7 @@ impl<'r> World<'r> {
         let devices = (0..shape.devices)
             .map(|i| Device { own: make(i as u64 + 1), stage: Stage::new(), tree: Tree::default(), view: View::default(), space: BTreeMap::new(), space_seen: 0, trouble: Trouble::None, skew: 0, known: HashSet::new(), mixed: false, space_mixed: false, open: Vec::new(), gone: BTreeMap::new(), gone_dirs: BTreeMap::new(), binned: BTreeMap::new(), delete_them: true, rung: Some(Rung::Write), known_rung: Some(Rung::Write), refused: BTreeSet::new(), coming: BTreeMap::new(), tree_of: None, looked: None, sent: [None; BOXES], taken: [None; BOXES] })
             .collect();
-        let mut w = World {
+        let mut w = World { keep_all: false,
             now: T0,
             devices,
             space: SpaceFiles::default(),
@@ -824,7 +831,9 @@ impl<'r> World<'r> {
             Step::Answer { dev, delete } => self.devices[dev as usize % n].delete_them = delete,
             Step::Thin { dev } => {
                 let d = dev as usize % n;
-                self.thin(d)?;
+                if !self.keep_all {
+                    self.thin(d)?;
+                }
             }
         }
         Ok(())

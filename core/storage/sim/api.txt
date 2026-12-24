@@ -71,6 +71,7 @@ crate::real: impl Default for Real
 crate::real: impl Files for Real
 crate::real: impl Real
 crate::real: impl Real :: pub fn new() -> Real
+crate::real: impl Real :: pub fn of(whole: bool) -> Real
 crate::real: impl<S: DriveStore> DriveStore for Kept<'_, S>
 crate::real: pub struct Real
 crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble
@@ -235,8 +236,10 @@ crate::silent: pub const STRIPES: u8
 crate::silent: pub const WRITES: u8
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub cfg: Config
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub keep_all: bool
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub real: bool
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub shape: Option<Shape>
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub whole: bool
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Differs
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Disagree

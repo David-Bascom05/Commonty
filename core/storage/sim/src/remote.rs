@@ -8,7 +8,7 @@ use commonty_drive::store::{DriveStore, Listing, Root, Spot, StageId, StoreError
 use commonty_drive::tree::File;
 use commonty_drive::VersionId;
 use commonty_storage_core::index::{compare_version, conflict_name, forget, listing, merge, Index, Version};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 fn copy_name(path: &[u8], device: String) -> String {
     String::from_utf8_lossy(&conflict_name(path, device.as_bytes())).into_owned()
@@ -137,13 +137,30 @@ impl Replica {
         }
     }
 
+    fn standing_like(&self, path: &[u8], content: [u8; 32], parent: Option<VersionId>) -> Option<VersionId> {
+        let all = &self.index.versions[self.range(path)];
+        let gone = |id: &VersionId| self.index.forgotten.binary_search(id).is_ok();
+        let mut like = all.iter().filter(|v| !v.deleted && v.content == content && v.parent == parent && !gone(&v.id)).peekable();
+        like.peek()?;
+        let made_from: BTreeMap<VersionId, Option<VersionId>> = all.iter().map(|v| (v.id, v.parent)).collect();
+        let mut standing = BTreeSet::new();
+        for head in all.iter().filter(|v| !v.deleted && !self.parents.contains(&v.id) && !gone(&v.id)) {
+            let mut at = Some(head.id);
+            while let Some(id) = at.filter(|id| standing.insert(*id)) {
+                at = made_from.get(&id).copied().flatten();
+            }
+        }
+        like.find(|v| standing.contains(&v.id)).map(|v| v.id)
+    }
+
     pub fn save(&mut self, path: &str, content: Content, base: Option<VersionId>) -> VersionId {
         let p = path.as_bytes();
         let parent = self.based(p, base);
         let hash = content.hash();
         // the same bytes on the same base again: the version already there
-        if let Some(v) = self.index.versions[self.range(p)].iter().find(|v| !v.deleted && v.content == hash && v.parent == parent) {
-            return v.id;
+        // one that still stands, itself or in what was made from it
+        if let Some(v) = self.standing_like(p, hash, parent) {
+            return v;
         }
         self.add(p.to_vec(), hash, content.len, false, parent)
     }
