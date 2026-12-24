@@ -4183,3 +4183,90 @@ fn a_hold_link_holds_its_own_ask_and_runs_out() {
     assert_eq!(w.call("POST", "/v1/is-this-you", None, format!("t={}", tokens[1]).as_bytes()).status, 410);
     assert_eq!(w.s.held().len(), 1);
 }
+
+#[test]
+fn a_change_is_read_as_exactly_what_its_text_says() {
+    use commonty_accounts_core::access::{Grant, Kind, Op, Rung, Service, Where, Who};
+    use commonty_accounts_core::org::{Leaving, Removers, Role, Settings, StorageMode};
+    use commonty_accounts_worker::orgs::{op_from, Parsed, OP_MAX};
+    let k = hex::encode([7u8; 32]);
+    let key = [7u8; 32];
+    let parsed = |v: Value| match op_from(&v.to_string()) {
+        Ok(Parsed::Op(op)) => Some(format!("{op:?}")),
+        Ok(Parsed::Create(c)) => Some(format!("create {:?} {}", c.kind, hex::encode(c.whose))),
+        Err(_) => None,
+    };
+    let is = |v: Value, op: Op| assert_eq!(parsed(v.clone()), Some(format!("{op:?}")), "{v}");
+    for (name, kind) in [("family", Kind::Family), ("work", Kind::Work), ("personal", Kind::Personal)] {
+        assert_eq!(parsed(json!({"do": "create", "kind": name, "whose": k})), Some(format!("create {kind:?} {k}")));
+    }
+    for (name, role) in [("owner", Role::Owner), ("admin", Role::Admin), ("member", Role::Member), ("guest", Role::Guest)] {
+        is(json!({"do": "add", "key": k, "role": name}), Op::Add(key, role));
+        is(json!({"do": "setRole", "key": k, "role": name}), Op::SetRole(key, role));
+    }
+    for (name, rung) in [("read", Rung::Read), ("comment", Rung::Comment), ("write", Rung::Write), ("manage", Rung::Manage), ("owner", Rung::Owner)] {
+        let who = Who::Person(key);
+        let at = Where::Thing(Service::Movies, key);
+        is(json!({"do": "grant", "who": {"person": k}, "rung": name, "at": {"thing": ["movies", k]}}), Op::Grant(Grant { who, rung, at }));
+    }
+    is(json!({"do": "ungrant", "who": {"team": 3}, "at": {"service": "photos"}}), Op::Ungrant(Who::Team(3), Where::Service(Service::Photos)));
+    for (s, l, r, storage, leaving, removers) in [
+        ("shared", "go", "owners", StorageMode::Shared, Leaving::Go, Removers::Owners),
+        ("owners", "stay", "ownersAndAdmins", StorageMode::Owners, Leaving::Stay, Removers::OwnersAndAdmins),
+    ] {
+        is(json!({"do": "configure", "storage": s, "leaving": l, "removers": r}), Op::Configure(Settings { storage, leaving, removers, hidden: 0 }));
+    }
+    is(json!({"do": "addTeam", "name": "t".repeat(64)}), Op::AddTeam(vec![b't'; 64]));
+    is(json!({"do": "dropTeam", "team": 2}), Op::DropTeam(2));
+    is(json!({"do": "join", "team": 2, "key": k}), Op::Join(2, key));
+    is(json!({"do": "part", "team": 2, "key": k}), Op::Part(2, key));
+    is(json!({"do": "remove", "key": k}), Op::Remove(key));
+    is(json!({"do": "leave"}), Op::Leave);
+    is(json!({"do": "succeed"}), Op::Succeed);
+    is(json!({"do": "close"}), Op::Close);
+    is(json!({"do": "open", "service": "git"}), Op::Open(Service::Git));
+    for bad in [
+        json!({"do": "create", "kind": "club", "whose": k}),
+        json!({"do": "add", "key": k, "role": "root"}),
+        json!({"do": "grant", "who": {"person": k}, "rung": "all", "at": "everything"}),
+        json!({"do": "configure", "storage": "none", "leaving": "go", "removers": "owners"}),
+        json!({"do": "configure", "storage": "shared", "leaving": "none", "removers": "owners"}),
+        json!({"do": "configure", "storage": "shared", "leaving": "go", "removers": "none"}),
+        json!({"do": "addTeam", "name": ""}),
+        json!({"do": "addTeam", "name": "t".repeat(65)}),
+        json!({"do": "addTeam", "name": "a\nb"}),
+        json!({"do": "ungrant", "who": {"team": 3}, "at": {"thing": ["git", k, k]}}),
+        json!({"do": "take"}),
+    ] {
+        assert_eq!(parsed(bad.clone()), None, "{bad}");
+    }
+    let padded = |n: usize| {
+        let base = r#"{"do":"leave","x":""}"#;
+        base.replace(r#""""#, &format!("\"{}\"", "a".repeat(n - base.len())))
+    };
+    assert!(op_from(&padded(OP_MAX)).is_ok());
+    assert!(op_from(&padded(OP_MAX + 1)).is_err());
+}
+
+// what a change says its signer saw: a place in the names log no more than a
+// few records back, its head, and a time between that record and the next
+#[test]
+fn a_change_is_placed_no_further_back_than_allowed() {
+    use commonty_accounts_worker::orgs::NAMES_BEHIND;
+    let (mut w, acme) = org_world();
+    let rec = org_rec(&acme);
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    for n in 0..NAMES_BEHIND {
+        w.now += 10;
+        w.one(signed(&names_act(OWNER, 4 + n, Action::Invite(public(100 + n as u8))), OWNER)).unwrap();
+    }
+    let recs = w.records();
+    let at_place = |n: usize, at: u64, index: u64| {
+        change_at(&rec, index, OWNER, 50, json!({"do": "addTeam", "name": format!("t{index}")}), n as u64, &recs[n - 1].hash, at)
+    };
+    let far = recs.len() - NAMES_BEHIND as usize - 1;
+    refused(w.post("/v1/access", at_place(far, recs[far - 1].at, 1)), "Names");
+    let back = far + 1;
+    refused(w.post("/v1/access", at_place(back, recs[back - 1].at - 1, 1)), "Time");
+    w.post("/v1/access", at_place(recs.len(), recs.last().unwrap().at, 1)).unwrap();
+}
