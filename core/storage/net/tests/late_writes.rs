@@ -646,11 +646,12 @@ fn writes_that_land_late() {
     assert_eq!(n, 0);
 }
 
-// the first seeds of note, with only catalog writes held back
+// the first seeds of note, by the kind of write held back. LATE_SHRINK cuts
+// one down
 #[test]
 #[ignore = "by hand"]
 fn kept_seeds() {
-    let seeds = [2, 3, 6, 7, 22];
-    let (wrong, ..) = walks(&seeds, &holding(30, Some("catalog".into())));
-    assert!(wrong.is_empty(), "{wrong:?}");
+    let kept: [(&str, &[u64]); 3] = [("catalog", &[2, 3, 6, 7, 22]), ("piece", &[308, 595, 723]), ("other", &[82, 595, 912])];
+    let wrong: Vec<_> = kept.iter().flat_map(|(kind, seeds)| walks(seeds, &holding(30, Some(kind.to_string()))).0.into_iter().map(move |(seed, what)| (*kind, seed, what))).collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
