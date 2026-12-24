@@ -70,6 +70,16 @@ class Workflows(unittest.TestCase):
         checks = jobs((WORKFLOWS / "os.yml").read_text())["checks"]
         self.assertRegex(checks, r"VM_PLAN_NEEDS_NIX: 1\n +run: \|(\n.*)*?\.github/\$d")
 
+    def test_no_run_takes_store_paths_from_another_run(self):
+        """a path from an artifact is trusted as it comes: only the run's own build job may have made it"""
+        for path in [*sorted(WORKFLOWS.glob("*.yml")), *sorted(GITHUB.glob("actions/*/action.yml"))]:
+            text = path.read_text()
+            if re.search(r"--import\b|vm-plan\.py|nix copy --from|substituters", text):
+                self.assertNotRegex(text, r"gh run download|\brun-id:|actions/artifacts|actions/runs/", path.name)
+        vm = jobs((WORKFLOWS / "vm.yml").read_text())
+        for name in ("build", "vm"):
+            self.assertNotRegex(vm[name], r"actions: |GH_TOKEN|github\.token", name)
+
     def test_no_job_may_fail_unseen(self):
         for path in sorted(WORKFLOWS.glob("*.yml")):
             if path.name != "release.yml":
