@@ -86,8 +86,10 @@ run_case() {
     # WEBKIT_DISABLE_DMABUF_RENDERER=1 leaves the web process without its
     # threaded compositor all the same, and the player then hangs in far
     # seeks about once in 500 (docs/design/app.md, "The window's web
-    # process"); without it the web process crashes in Photos on
-    # libwebkit2gtk 2.52.6-0ubuntu0.24.04.2, so it stays until that is mended
+    # process"). Without it the walk is composited by software GL and the
+    # Movies steps' first paint and seek (budgets of 100 ms) take 180 to 240
+    # ms here (36 to 49 and 83 to 90 ms with it), so it stays until the
+    # walk has a GPU or the compositor's software path is faster
     WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
     WEBKIT_DISABLE_DMABUF_RENDERER=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe)
   if [[ $mode != smoke ]]; then

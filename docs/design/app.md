@@ -236,20 +236,28 @@ bug 170003, says the compositor case cannot).
 
 The walk's `WEBKIT_DISABLE_DMABUF_RENDERER=1` leaves the web process
 without its compositor (no ThreadedCompositor thread in it); without that
-variable it has one. `WALK_FAR_SEEKS=n` repeats far seeks and pauses of a
-playing film in one window and says if the page stops answering. Counts, in
-sessions of 400 far seeks under CPU load: with the variable, 3 sessions of 6
-hung (after 225, 75 and 50 seeks; 1550 seeks); without it, 0 of 6 (2400
-seeks).
+variable it has one, as in people's windows. `WALK_FAR_SEEKS=n` repeats far
+seeks and pauses of a playing film in one window and says if the page stops
+answering. Counts, in sessions of 400 far seeks under CPU load: with the
+variable, 3 sessions of 6 hung (after 225, 75 and 50 seeks; 1550 seeks);
+without it, 0 of 6 (2400 seeks), and again 0 of 6 with the final tree.
 
-Without the variable the web process crashed in the Photos steps, 3 of 6
-walks, with libwebkit2gtk 2.52.6-0ubuntu0.24.04.2 (the build the CI has): a
-trap in a `WebCore: Worker` thread, the same address each time, after
-PhotosRaw or PhotosFling (the page decodes tiles in a worker with
-`createImageBitmap`). With the .1 build of the same version, 0 of 4. So the
-variable stays until that is mended, and people's windows, which are
-composited, are the ones that meet the crash: the reload above is what they
-get.
+The variable stays in the walk, because without it the walk, composited by
+software GL on a computer with no GPU, misses the Movies steps' budgets (100
+ms for the first paint and for a seek): first paint 182 to 243 ms and seek
+172 to 188 ms, against 36 to 49 and 83 to 90 ms with it (3 walks each, an
+idle 4-CPU VM; with the picture drawn on the CPU, `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`,
+first paint 41 to 51 but seek 188 ms; and one llvmpipe thread, 130 ms). A walk
+on a computer with a GPU, or a faster software path, drops the variable: it
+refuses nothing now, and `WALK_FAR_SEEKS` is how to prove the player there.
+
+With the variable, a walk's player hangs in far seeks about once in 500: the
+walk's price until then, and a hang there is this one (the stacks say it:
+main thread in `gst_element_change_state` or `gst_pad_push_event`, the
+video sink's thread parked in WebKit).
+
+Photos' tiles are decoded by the page, never in a worker (photos.md,
+Browsing), and the walk keeps the variable set.
 
 ## Crash reports
 

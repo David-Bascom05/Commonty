@@ -358,7 +358,7 @@ pub fn run() {
                 // the map's tiles and glyphs are read with fetch, by the page
                 // alone (photos::app_origin): without these headers WebKit
                 // refused every one and the Map drew nothing (0.13)
-                // The grid's tiles too: a worker reads them (photos/tiles.js)
+                // The grid's tiles too: the page reads them with fetch (photos.js, byBitmap)
                 let map = matches!(kind.as_str(), "t" | "f" | "w" | "g" | "g2");
                 let start = || match (&origin, map) {
                     (Some(o), true) => tauri::http::Response::builder().header("access-control-allow-origin", o.as_str()).header("vary", "origin"),
