@@ -546,6 +546,7 @@ dependencies = [
  "tower",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -564,6 +565,7 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -1876,6 +1878,7 @@ dependencies = [
 name = "commonty-buckets-files"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "commonty-accounts",
  "commonty-accounts-core",
  "commonty-accounts-keys",
@@ -1883,11 +1886,15 @@ dependencies = [
  "commonty-accounts-worker",
  "commonty-buckets",
  "commonty-storage",
+ "commonty-storage-net",
  "ed25519-dalek 2.2.0",
  "hex",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "ssh-key",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]
@@ -11804,6 +11811,7 @@ dependencies = [
  "tokio",
  "tower-layer",
  "tower-service",
+ "tracing",
 ]
 
 [[package]]

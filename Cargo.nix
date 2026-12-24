@@ -2557,6 +2557,12 @@ rec {
             name = "tower-service";
             packageId = "tower-service";
           }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         devDependencies = [
           {
@@ -2581,6 +2587,10 @@ rec {
             rename = "tower";
             features = [ "util" "timeout" "limit" "load-shed" "steer" "filter" ];
           }
+          {
+            name = "tracing";
+            packageId = "tracing";
+          }
         ];
         features = {
           "__private" = [ "tokio" "http1" "dep:reqwest" ];
@@ -2598,7 +2608,7 @@ rec {
           "tracing" = [ "dep:tracing" "axum-core/tracing" ];
           "ws" = [ "dep:hyper" "tokio" "dep:tokio-tungstenite" "dep:sha1" "dep:base64" ];
         };
-        resolvedDefaultFeatures = [ "http1" "json" "query" "tokio" ];
+        resolvedDefaultFeatures = [ "default" "form" "http1" "json" "matched-path" "original-uri" "query" "tokio" "tower-log" "tracing" ];
       };
       "axum-core" = rec {
         crateName = "axum-core";
@@ -2647,11 +2657,18 @@ rec {
             name = "tower-service";
             packageId = "tower-service";
           }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
+            usesDefaultFeatures = false;
+          }
         ];
         features = {
           "__private_docs" = [ "dep:tower-http" ];
           "tracing" = [ "dep:tracing" ];
         };
+        resolvedDefaultFeatures = [ "tracing" ];
       };
       "backon" = rec {
         crateName = "backon";
@@ -7276,16 +7293,47 @@ rec {
         crateName = "commonty-buckets-files";
         version = "0.1.0";
         edition = "2021";
+        crateBin = [
+          {
+            name = "commonty-bucket-box";
+            path = "src/bin/commonty-bucket-box.rs";
+            requiredFeatures = [ ];
+          }
+        ];
         src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/buckets/files; };
         libName = "commonty_buckets_files";
         dependencies = [
+          {
+            name = "axum";
+            packageId = "axum";
+          }
+          {
+            name = "commonty-accounts";
+            packageId = "commonty-accounts";
+          }
           {
             name = "commonty-accounts-keys";
             packageId = "commonty-accounts-keys";
           }
           {
+            name = "commonty-accounts-limited";
+            packageId = "commonty-accounts-limited";
+          }
+          {
             name = "commonty-buckets";
             packageId = "commonty-buckets";
+          }
+          {
+            name = "commonty-storage";
+            packageId = "commonty-storage";
+          }
+          {
+            name = "commonty-storage-net";
+            packageId = "commonty-storage-net";
+          }
+          {
+            name = "ed25519-dalek";
+            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "hex";
@@ -7300,31 +7348,29 @@ rec {
             name = "serde_json";
             packageId = "serde_json";
           }
+          {
+            name = "sha2";
+            packageId = "sha2 0.10.9";
+          }
+          {
+            name = "tokio";
+            packageId = "tokio";
+            features = [ "macros" "net" "rt-multi-thread" "sync" "time" ];
+          }
+          {
+            name = "zeroize";
+            packageId = "zeroize";
+            features = [ "serde" ];
+          }
         ];
         devDependencies = [
-          {
-            name = "commonty-accounts";
-            packageId = "commonty-accounts";
-          }
           {
             name = "commonty-accounts-core";
             packageId = "commonty-accounts-core";
           }
           {
-            name = "commonty-accounts-limited";
-            packageId = "commonty-accounts-limited";
-          }
-          {
             name = "commonty-accounts-worker";
             packageId = "commonty-accounts-worker";
-          }
-          {
-            name = "commonty-storage";
-            packageId = "commonty-storage";
-          }
-          {
-            name = "ed25519-dalek";
-            packageId = "ed25519-dalek 2.2.0";
           }
           {
             name = "ssh-key";
@@ -42324,6 +42370,13 @@ rec {
             name = "tower-service";
             packageId = "tower-service";
           }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            optional = true;
+            usesDefaultFeatures = false;
+            features = [ "std" ];
+          }
         ];
         devDependencies = [
           {
@@ -42336,6 +42389,12 @@ rec {
             name = "tokio";
             packageId = "tokio";
             features = [ "macros" "sync" "test-util" "rt-multi-thread" ];
+          }
+          {
+            name = "tracing";
+            packageId = "tracing";
+            usesDefaultFeatures = false;
+            features = [ "std" ];
           }
         ];
         features = {
@@ -42367,7 +42426,7 @@ rec {
           "tracing" = [ "dep:tracing" ];
           "util" = [ "futures-core" "futures-util" "pin-project-lite" "sync_wrapper" ];
         };
-        resolvedDefaultFeatures = [ "futures-core" "futures-util" "make" "pin-project-lite" "retry" "sync_wrapper" "timeout" "tokio" "util" ];
+        resolvedDefaultFeatures = [ "futures-core" "futures-util" "log" "make" "pin-project-lite" "retry" "sync_wrapper" "timeout" "tokio" "tracing" "util" ];
       };
       "tower-http" = rec {
         crateName = "tower-http";

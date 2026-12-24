@@ -100,6 +100,10 @@ fn name_ok(name: &str) -> bool {
 
 pub struct Files<S>(pub S);
 
+pub mod boxserve;
+pub mod publish;
+pub mod serving;
+
 impl<S: Spaces> Files<S> {
     fn with<T>(&self, bucket: &Bucket, writing: bool, f: impl FnOnce(&mut Content<'_>) -> Result<T, Failed>) -> Result<T, Failed> {
         let mut f = Some(f);

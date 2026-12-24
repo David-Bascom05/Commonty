@@ -164,6 +164,8 @@ MD5 for ETags needs David's word or our own.
 | A removed member's key | the access rules at every request |
 | Filling someone's storage | the key's byte limit, the account's allowance |
 | Harmful public files | report and signed takedown |
+| Publishing to a wrong address | the list opens every file and names them all: the screen says so and asks first; HTTPS only, no redirect followed |
+| A removed public bucket still served | removing it withdraws it first, and fails if it cannot |
 
 ## Build
 
@@ -195,6 +197,31 @@ Built:
   against their hashes, ranges, conditions, caching, the page sandbox, listing,
   limits, admin takedown. Nix reads a public bucket as a binary cache.
 - The users Worker orders key lists and public lists (`/v1/ordered`).
+- The public list made from a bucket's space (`core/buckets/files`,
+  `publish.rs`): each chunk has an opener that opens it alone, so the box holds
+  no key that opens the space. An opener carries the space's salt, so only a
+  space that is public as a whole may give them. It also carries the space's
+  reader key, without which a box gives no piece
+  (`core/storage/net/src/shared.rs`): it reads what is sealed and writes
+  nothing. It changes with the key set, so a removal means publishing again.
+- Publishing and withdrawing (`publish`, `withdraw`) through the Worker's
+  order, and a box's asking (`Asked`).
+- What a box keeps to serve them (`serving.rs`): its sites, each one's signed
+  list from a directory, taken up again after a restart.
+- The box's program (`commonty-bucket-box <settings.json>`), tested against real
+  piece servers. It speaks plain HTTP: the sites domain's TLS stands in front.
+  A device gives it a new list with `PUT /.commonty/list/<SHA-256>` on the
+  site's own address: the box reads it only if the Worker's current order names
+  that digest, and keeps it only if the site's member signed it.
+  A box runs it once its facts name sites (`os/services/buckets`, facts
+  `"buckets": {"sites": [...], "boxes": ["net:..."]}`), on 127.0.0.1, behind a
+  tunnel whose token is the box secret `buckets-tunnel-token`; the tunnel's
+  routes are set at Cloudflare. No box has been given either.
+- Publishing from the app (Files → Buckets): make public at a site, send
+  changes, make private, and the box's setting to copy. The list's signing key
+  and the site are kept sealed on the device that published; another device
+  does not see them. Changes are sent when asked, not by themselves. Not tried
+  against a real box.
 
 Not yet: public buckets in the app (`mockups/buckets.html` shows them), and
 the device making the public list; a box running any
