@@ -132,6 +132,18 @@ impl Ranker for Nearest {
 /// How long a caller keeps asking a busy box before giving up on this route.
 const BUSY_RETRY: Duration = Duration::from_secs(60);
 
+// the relay refused the frame itself (403): the box was never asked
+#[derive(Debug)]
+struct NotCarried(String);
+
+impl std::fmt::Display for NotCarried {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotCarried {}
+
 pub struct RemoteStore {
     pub key: Key,
     signer: Arc<dyn KeySigner>,
@@ -380,13 +392,11 @@ impl RemoteStore {
             .read_to_vec()
             .map_err(other)?;
         if status != 200 {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                format!(
-                    "{route:?}: HTTP {status}: {}",
-                    String::from_utf8_lossy(&body)
-                ),
-            ));
+            let why = format!("{route:?}: HTTP {status}: {}", String::from_utf8_lossy(&body));
+            return Err(match status {
+                403 => io::Error::new(io::ErrorKind::NotConnected, NotCarried(why)),
+                _ => io::Error::new(io::ErrorKind::NotConnected, why),
+            });
         }
         Ok(body)
     }
@@ -444,11 +454,11 @@ impl RemoteStore {
         let relay_only = self.urgency == Urgency::Background
             && others < self.routes.len()
             && now().saturating_sub(self.unreached.load(Ordering::Relaxed)) < UNREACHED_FOR;
-        for i in 0..self.routes.len() {
-            let at = (first + i) % self.routes.len();
-            if relay_only && !relayed(at) {
-                continue;
-            }
+        let count = self.routes.len();
+        let (ask, mut left_out): (Vec<usize>, Vec<usize>) =
+            (0..count).map(|i| (first + i) % count).partition(|at| !relay_only || relayed(*at));
+        let mut ask = std::collections::VecDeque::from(ask);
+        while let Some(at) = ask.pop_front() {
             let started = Instant::now();
             let mut sent = self.sign_and_send(at, req, time);
             // A busy box has not taken the request: wait and ask it again,
@@ -490,6 +500,11 @@ impl RemoteStore {
                 },
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => held = Some(e),
                 Err(e) => {
+                    // a frame the relay will not carry says nothing of the
+                    // box: the routes left out are tried after all
+                    if e.get_ref().is_some_and(|x| x.is::<NotCarried>()) {
+                        ask.extend(left_out.drain(..));
+                    }
                     if !relayed(at) {
                         others -= 1;
                         if others == 0 {
@@ -1065,5 +1080,31 @@ mod tests {
         s.ask_again();
         assert!(s.free().is_err());
         assert_eq!(dialed.load(Ordering::SeqCst), 3);
+    }
+
+    // A frame the relay will not carry says nothing of the box, so a round
+    // that was leaving the other routes out dials them then
+    #[test]
+    fn a_frame_the_relay_refuses_is_tried_on_the_other_routes() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let direct = Route::Direct(format!("http://{}", l.local_addr().unwrap()));
+        let dialed = Arc::new(AtomicUsize::new(0));
+        let count = dialed.clone();
+        std::thread::spawn(move || l.incoming().flatten().for_each(|_| { count.fetch_add(1, Ordering::SeqCst); }));
+        let r = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay = Route::Relay(format!("http://{}", r.local_addr().unwrap()));
+        std::thread::spawn(move || {
+            for mut s in r.incoming().flatten() {
+                let _ = s.read(&mut [0; 65536]);
+                let _ = s.write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 2\r\nconnection: close\r\n\r\nno");
+            }
+        });
+        let signer: Arc<dyn KeySigner> = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
+        let s = RemoteStore::new([0xaa; 32], signer, vec![direct, relay]).urgency(Urgency::Background);
+        for dials in 1..=3 {
+            assert!(s.free().is_err());
+            assert_eq!(dialed.load(Ordering::SeqCst), dials);
+        }
     }
 }
