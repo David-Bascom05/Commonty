@@ -98,6 +98,7 @@ jobs:
           .#checks.x86_64-linux.fleet-keys
           .#checks.x86_64-linux.storage-alone
           .#checks.x86_64-linux.power-report
+          .#checks.x86_64-linux.icon-lines
           .#checks.x86_64-linux.docs-links
           .#checks.x86_64-linux.no-addresses
           .#checks.x86_64-linux.scripts
