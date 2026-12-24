@@ -202,8 +202,9 @@ fn every_service_is_registered() {
                 "{}: {who} is a Service that is never registered",
                 path.display()
             );
-            // the shell's own are for its tests
-            if crate_name == "tauri" {
+            // the shell's own are for its tests, and the device's for its
+            // tests and the example app of docs/design/layers.md (example_app.rs)
+            if crate_name == "tauri" || crate_name == "device" {
                 continue;
             }
             let call = format!("commonty_app_{crate_name}::register();");
