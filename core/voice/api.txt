@@ -6,6 +6,7 @@ crate: pub mod cleanup
 crate: pub mod commands
 crate: pub mod dictate
 crate: pub mod dictator
+crate: pub mod field
 crate: pub mod helper
 crate: pub mod history
 crate: pub mod keys
@@ -125,6 +126,11 @@ crate::dictator: pub trait Host :: fn paste_text(&mut self, text: &str) -> Resul
 crate::dictator: pub trait Host :: fn recording(&self) -> bool
 crate::dictator: pub trait Host :: fn start(&mut self, microphone: Option<&str>) -> Result<(), String>
 crate::dictator: pub trait Host :: fn type_text(&mut self, text: &str, mode: Mode) -> Result<(), TypeError>
+crate::field: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Field
+crate::field: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Field :: pub keep_history: bool
+crate::field: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub struct Field :: pub microphone: bool
+crate::field: pub fn is_password(input_type: u32) -> bool
+crate::field: pub fn of(input_type: u32, ime_options: u32) -> Field
 crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper
 crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub at: u64
 crate::helper: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Helper :: pub device: String

@@ -935,6 +935,12 @@ Second pull request (stacked on the first):
   and nothing is written. A dictation on a device with no speech model is
   recognised by one of the member's own devices, and typed as heard.
 
+- Android: the rule for what a field allows (`core/voice/field`: a password
+  field of any kind has no microphone, and a field that asks for no personalised
+  learning is dictated into and kept in no history), from `EditorInfo`'s own numbers.
+
 Not yet: the little floating window (a second window: the app's audit allows
-one; David to decide), Android, the helper record that lets a device ask the
+one; David to decide), Android's input method and recognition service in the
+APK (Kotlin and the engine for the NDK: this machine has no Android SDK, so
+nothing of it could be built or run here), the helper record that lets a device ask the
 right computer first (today it asks its own devices in turn), GPU runs.
