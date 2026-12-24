@@ -1068,6 +1068,59 @@ fn step_seen(name: &str, most: Duration) -> bool {
     true
 }
 
+/// `WALK_FAR_SEEKS=n`, for finding what stops the player: after the Movies
+/// steps that seek, n more far seeks of a playing film (the player's steps
+/// in a loop, in one window), each timed from the seek to the picture; the
+/// page says its count every 25 into the log (the walk's note lines), and
+/// this thread asks it every 10 s, so a page that stopped answering is said
+/// at once, whatever its process is doing. Ends the walk when done (2).
+fn far_seeks(win: &tauri::WebviewWindow, n: u32) {
+    let js = format!(
+        "(async () => {{ const v = __mv.v(), pause = (ms) => new Promise((r) => setTimeout(r, ms)), note = (m) => window.__TAURI__.core.invoke('set_setting', {{ name: 'walk-note', value: m }}); \
+           const st = window.__far = {{ i: 0, stuck: 0, slow: 0, max: 0, done: false }}; \
+           const landed = (to) => new Promise((res) => {{ const t0 = performance.now(); const tick = () => {{ if (!v.seeking && v.readyState >= 3 && Math.abs(v.currentTime - to) < 12) res(performance.now() - t0); else if (performance.now() - t0 > 20000) res(-1); else setTimeout(tick, 20); }}; tick(); }}); \
+           if (v.paused) await v.play().catch(() => {{}}); \
+           for (let i = 0; i < {n}; i++) {{ const d = v.duration, at = v.currentTime; \
+             const to = at < d / 2 ? d * (0.62 + (i * 0.037) % 0.3) : d * (0.05 + (i * 0.041) % 0.3); \
+             v.currentTime = to; const ms = await landed(to); st.i = i + 1; \
+             if (ms < 0) {{ st.stuck++; await note(`far seek ${{i + 1}} to ${{to.toFixed(1)}} did not land in 20 s (seeking ${{v.seeking}}, ready ${{v.readyState}}, at ${{v.currentTime.toFixed(1)}})`); }} \
+             else {{ if (ms > 3000) st.slow++; st.max = Math.max(st.max, ms); }} \
+             if ((i + 1) % 25 === 0) await note(`far seeks ${{i + 1}} of {n}: ${{st.stuck}} stuck, ${{st.slow}} over 3 s, slowest ${{Math.round(st.max)}} ms`); \
+             await pause(((i * 7) % 3) * 40); \
+             if (i % 3 === 2) {{ v.pause(); await pause(30 + (i * 11) % 50); }} \
+             if (v.paused) await v.play().catch(() => {{}}); }} \
+           st.done = true; }})()"
+    );
+    let _ = win.eval(js);
+    let start = std::time::Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_secs(10));
+        *STEP.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = win.eval("window.__TAURI__.core.invoke('set_setting', { name: 'walk-step', value: window.__far?.done ? 'far-done' : 'far-ping' })");
+        let said = {
+            let mut seen = STEP.0.lock().unwrap_or_else(|e| e.into_inner());
+            let t = std::time::Instant::now();
+            while seen.is_none() && t.elapsed() < Duration::from_secs(25) {
+                seen = STEP.1.wait_timeout(seen, Duration::from_secs(25)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+            }
+            seen.clone()
+        };
+        match said.as_deref() {
+            None => {
+                eprintln!("walk: far seeks not reported after {} s: the page stopped answering", start.elapsed().as_secs());
+                // the stacks are taken meanwhile (check-native-ui.sh)
+                std::thread::sleep(Duration::from_secs(90));
+                crate::testexit::end(3);
+            }
+            Some("far-done") => {
+                eprintln!("walk: far seeks done in {} s", start.elapsed().as_secs());
+                crate::testexit::end(2);
+            }
+            _ => {}
+        }
+    }
+}
+
 // One step: what to do in the page, the screenshot's name, and what must be
 // on the page after
 struct Step {
@@ -2106,6 +2159,11 @@ pub fn run(app: tauri::AppHandle) {
                 }
                 if sizes.last().is_some_and(|&last| last != home) {
                     layout_at(&w, st.name, home.0, home.1, false);
+                }
+                if st.name == "PlayerSeekBackWhileStarting" {
+                    if let Some(n) = std::env::var("WALK_FAR_SEEKS").ok().and_then(|v| v.parse().ok()) {
+                        far_seeks(&w, n);
+                    }
                 }
                 // a shorter walk while working on one screen: no verdict
                 if std::env::var("WALK_UNTIL").is_ok_and(|u| u == st.name) {
