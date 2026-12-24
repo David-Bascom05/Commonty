@@ -448,21 +448,30 @@ function worldsSection(s, again) {
     ...w.others.flatMap((o) => [el("h3", { text: `From ${o.name}, deleted` }), el("ul", { className: "plist" }, ...o.worlds.map((x) => worldRow(s, x, again, true)))]));
 }
 
+// what was searched, found and is to be restarted for on a server's Mods, by
+// server id: the section is drawn again whenever its box says something new
+const modded = new Map();
+
 function modsSection(s, again) {
   const g = byId.get(s.game);
   if (!g?.mods) return el("p", { className: "spec", text: "This game takes no mods here." });
+  const kept = modded.get(s.id) ?? { q: "", found: [], restart: false };
+  modded.set(s.id, kept);
   const results = el("ul", { className: "plist" });
-  const restart = el("div", { className: "row restart", hidden: true },
+  const restart = el("div", { className: "row restart", hidden: !kept.restart },
     el("span", { text: "Restart the server to use the change." }),
-    el("button", { type: "button", text: "Restart", onclick: () => { restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); } }));
-  const changed = () => { if (s.state.state === "running") restart.hidden = false; again(); };
-  const q = el("input", { type: "search", placeholder: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : "mods"}`, ariaLabel: "Search mods" });
+    el("button", { type: "button", text: "Restart", onclick: () => { kept.restart = false; restart.hidden = true; end(s, "restart", again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); } }));
+  const changed = () => { if (s.state.state === "running") { kept.restart = true; restart.hidden = false; } again(); };
+  const q = el("input", { type: "search", placeholder: `Search ${g.mods === "modrinth" ? "Modrinth" : g.mods === "thunderstore" ? "Thunderstore" : "mods"}`, ariaLabel: "Search mods", value: kept.q, oninput: () => { kept.q = q.value; } });
+  const showFound = () => results.replaceChildren(...kept.found.map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.summary ?? "" }),
+    doing("Add", { do: "modInstall", id: s.id, mod: m }, changed))));
+  kept.show = showFound;
+  showFound();
   q.addEventListener("keydown", async (e) => {
     if (e.key !== "Enter") return;
     try {
-      const r = await ask({ do: "modSearch", id: s.id, q: q.value });
-      results.replaceChildren(...r.map((m) => el("li", {}, el("span", { text: m.name }), el("span", { className: "kind", text: m.summary ?? "" }),
-        doing("Add", { do: "modInstall", id: s.id, mod: m }, changed))));
+      kept.found = await ask({ do: "modSearch", id: s.id, q: q.value });
+      kept.show();
     } catch (err) { fail(err); }
   });
   return el("div", {},
