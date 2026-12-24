@@ -302,8 +302,18 @@ async function end(s, what, again, anyway = false) {
   redrawHead(s.id, again);
   try {
     const r = await ask({ do: what, id: s.id, anyway });
-    if (r.unsaved) ending.set(s.id, { what, unsaved: true, may: r.anyway }); else ending.delete(s.id);
-  } catch (e) { ending.delete(s.id); fail(e); }
+    const now = ending.get(s.id);
+    // let go of meanwhile: the question stands, with what the game now says
+    if (now !== mine) {
+      if (now?.of === mine && r.late) { now.late = true; redrawHead(s.id, again); }
+      return;
+    }
+    if (r.unsaved) ending.set(s.id, { what, may: r.anyway, late: r.late }); else ending.delete(s.id);
+  } catch (e) {
+    if (ending.get(s.id) !== mine) return;
+    ending.delete(s.id);
+    fail(e);
+  }
   redrawHead(s.id, again);
   if (!ending.has(s.id)) again();
 }
@@ -312,14 +322,20 @@ async function end(s, what, again, anyway = false) {
 function endingRow(s, again) {
   const e = ending.get(s.id);
   if (e.waits) {
-    return el("div", { className: "ending", role: "status" }, el("p", { text: e.anyway ? "On its way…" : "Waiting for the game to save, for 20 seconds at most…" }),
-      el("div", { className: "row" }, el("button", { type: "button", className: "quiet", disabled: true, text: HOW[e.what][0] })));
+    return el("div", { className: "ending", role: "status" }, el("p", { text: e.anyway ? "On its way…" : "Saving the world…" }),
+      el("div", { className: "row" }, el("button", { type: "button", className: "quiet", disabled: true, text: HOW[e.what][0] }),
+        e.anyway ? null : el("button", { type: "button", className: "quiet", text: "Don't wait", onclick: async () => {
+          try {
+            const r = await ask({ do: "dont-wait", id: s.id });
+            if (r.let && ending.get(s.id) === e) { ending.set(s.id, { what: e.what, may: s.can.delete, of: e }); redrawHead(s.id, again); }
+          } catch (x) { fail(x); }
+        } })));
   }
   return el("div", { className: "ending", role: "alert" },
-    el("p", {}, el("b", { text: "The game has not confirmed that it saved." })),
-    el("p", { className: "spec", text: e.what === "delete" ? "If you delete it now, the last kept world is what stays." : "What was played since its last save may be lost." }),
+    el("p", {}, el("b", { text: e.late ? "The game has saved now, and stopped." : "The game has not confirmed that it saved." })),
+    e.late ? null : el("p", { className: "spec", text: e.what === "delete" ? "If you delete it now, the last kept world is what stays." : "What was played since its last save may be lost." }),
     el("div", { className: "row" },
-      e.may ? el("button", { type: "button", text: HOW[e.what][1], onclick: () => end(s, e.what, again, true) }) : null,
+      e.may ? el("button", { type: "button", text: HOW[e.what][e.late ? 0 : 1], onclick: () => end(s, e.what, again, true) }) : null,
       el("button", { type: "button", className: "quiet", text: "Keep it running", onclick: () => {
         ending.delete(s.id);
         redrawHead(s.id, again);
@@ -385,9 +401,8 @@ function settingsSection(s, again) {
     try {
       const r = await ask({ do: "configure", id: s.id, settings: formValues(box), autoStop: auto.checked, autoStopMins: Number(after.value),
         backupMins: Number(every.value), updateOnStart: update.checked });
-      toast(r.restarted ? "Saved: the server restarts, world kept" : r.unsaved ? "Saved: not restarted yet" : "Saved");
-      if (r.unsaved) { ending.set(s.id, { what: "restart", unsaved: true, may: r.anyway }); redrawHead(s.id, again); document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); }
-      again();
+      toast(r.restart ? "Saved: the server restarts, world kept" : "Saved");
+      if (r.restart) { document.querySelector(".server-page .spanel")?.scrollIntoView({ block: "nearest" }); end(s, "restart", again); } else again();
     } catch (err) { fail(err); }
   } }, box,
   el("label", { className: "check" }, auto, el("span", { text: "Stop when nobody has played for" }), after, el("span", { text: "minutes" })),

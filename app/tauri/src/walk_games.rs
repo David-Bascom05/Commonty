@@ -102,9 +102,12 @@ pub struct Stand;
 
 // the box says nothing when a game is to stop (`gamesSilent`)
 static SILENT: AtomicBool = AtomicBool::new(false);
+// or only after a while (`gamesSlow`)
+static SLOW: AtomicBool = AtomicBool::new(false);
 
 pub fn set(value: &Value) {
     if let Some(on) = value["gamesSilent"].as_bool() { SILENT.store(on, Ordering::SeqCst); }
+    if let Some(on) = value["gamesSlow"].as_bool() { SLOW.store(on, Ordering::SeqCst); }
 }
 
 fn shown(s: &Server) -> Value {
@@ -174,6 +177,9 @@ impl Source for Stand {
     fn ask(&self, carrier: &[u8; 32], ask: &Value, _: Duration) -> Result<Value, String> {
         if *carrier != HOME {
             return Err("not the walk's box".into());
+        }
+        if ask["req"]["do"] == "stop" && SLOW.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(1500));
         }
         let mut w = world();
         let node = ask["node"].as_str().unwrap_or_default().to_string();

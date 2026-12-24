@@ -504,10 +504,12 @@ Built:
   stack, or the system's), which wakes an asleep server, and the page shows
   it starting until it says it runs.
 - Stop, Restart and Delete ask the game, through its box, to stop its own
-  way first, for 20 seconds at most. A box that hangs up, does not answer
-  or says anything else than stopped ends nothing: the page says "The game
-  has not confirmed that it saved", with "Stop anyway" and "Keep it
-  running" (which starts a game that stopped late).
+  way first ("Saving the world…"), for the minute the box gives a game, or
+  20 seconds for a box that says nothing. A box that hangs up, does not
+  answer or says anything else than stopped ends nothing: the page says "The
+  game has not confirmed that it saved", with "Stop anyway" and "Keep it
+  running" (which starts a game that stopped late). "Don't wait" opens that
+  question at once, and the game's answer then ends nothing by itself.
 - Worlds in storage (`app/tauri/src/games_worlds.rs`): a pass every five
   minutes while the app runs, one at a time and at most eight servers,
   asks each of the owner's servers' boxes for its backups and takes the
