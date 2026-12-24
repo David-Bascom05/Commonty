@@ -32,6 +32,13 @@ pub struct Pages {
     pages: HashMap<DocId, Doc>,
     alias: HashMap<(DocId, String), String>,
     spaces: Vec<(String, String)>,
+    // what the window has drawn, by page, the oldest it may still edit first
+    views: HashMap<DocId, Vec<View>>,
+    // whether a page was looked over for words a deletion had not seen since
+    // changes last joined in it; none said of one not read since the start
+    pub(crate) looked: HashMap<DocId, bool>,
+    // the window's blocks whose text went into a block of its own, until it reads the page
+    placed: HashMap<(DocId, String), String>,
     pub prefs: Prefs,
     last: Option<String>,
     // documents changed since they were last journaled
@@ -100,9 +107,19 @@ pub fn diff(old: &str, new: &str) -> (usize, usize, String) {
     (a, o.len() - a - b, ins)
 }
 
+// Its number is used once while the app runs: one from before a lock is of no page after it
+static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+// A page as a window has drawn it. `doc`: the document as it was then, once
+// something from another device has come in since
+struct View {
+    n: u64,
+    doc: Option<Doc>,
+}
+
 impl Pages {
     pub fn new(device: DeviceKey) -> Pages {
-        Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![],
+        Pages { device, sidebars: BTreeMap::new(), pages: HashMap::new(), alias: HashMap::new(), spaces: vec![], views: HashMap::new(), looked: HashMap::new(), placed: HashMap::new(),
             prefs: Prefs::default(), last: None, touched: vec![], sync: Syncing::default() }
     }
 
@@ -171,7 +188,8 @@ impl Pages {
     pub fn handle(&mut self, action: &Value) -> Result<Value, String> {
         match action["do"].as_str() {
             Some("open") => Ok(self.open()),
-            Some("read") => self.read(action["page"].as_str().ok_or("no page")?),
+            Some("behind") => Ok(json!({ "behind": self.held() })),
+            Some("read") => self.read_for(action),
             Some("add_page") => self.add_page(action),
             Some("edit") => self.edit(action),
             Some("export") => self.export(action),
@@ -199,15 +217,133 @@ impl Pages {
         }
     }
 
+    // why no edit is taken now, or null
+    fn held(&self) -> Value {
+        if self.behind() { json!(self.why_behind()) } else { Value::Null }
+    }
+
     fn open(&mut self) -> Value {
         let tree: Vec<Value> = self.all_nodes().into_iter()
             .map(|(section, n, parent)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "parent": parent, "section": section }))
             .collect();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
-        json!({ "tree": tree, "last": last, "said": self.sync.said.take(),
+        json!({ "tree": tree, "last": last, "said": self.sync.said.take(), "behind": self.held(),
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
             "problems": self.problems(),
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
+    }
+
+    // `window`: the answer says as what it was `drawn`, and the window's edits
+    // name that (`on`). Kept besides: the one it still shows, and the pages in
+    // `keep`, whose edits have not gone yet
+    fn read_for(&mut self, a: &Value) -> Result<Value, String> {
+        let page = a["page"].as_str().ok_or("no page")?;
+        if a["window"] != true { return self.read(page); }
+        let id = unhex(page).ok_or("not a page")?;
+        let keep: Vec<DocId> = a["keep"].as_array().into_iter().flatten().filter_map(|k| unhex(k.as_str()?)).collect();
+        self.views.retain(|k, _| *k == id || keep.contains(k));
+        let on = a["on"].as_u64();
+        if let Some(v) = self.views.get_mut(&id) { v.retain(|v| on == Some(v.n)); }
+        // the window may still edit the older drawing: what comes back is for its next read
+        self.placed.retain(|(p, _), _| *p != id);
+        let more = self.looked.get(&id) != Some(&true) && !self.at_newest(&id);
+        if !more { self.give_back(&id)?; }
+        let mut out = self.read(page)?;
+        if more { out["more"] = json!(true); }
+        let n = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // where the person's cursor or selection is now, in the block it is in
+        let at = &a["at"];
+        if let (Some(b), Some(start), Some(end)) = (at["block"].as_str(), at["start"].as_u64(), at["end"].as_u64()) {
+            let b = self.real(id, b);
+            let was = self.views.get(&id).and_then(|v| v.iter().find(|v| Some(v.n) == on)?.doc.as_ref());
+            if let (Some(was), Some(doc)) = (was, self.pages.get(&id)) {
+                let to = |p: u64, ahead| doc.place(was, &b, p as usize, ahead);
+                if let (Some(start), Some(end)) = (to(start, start != end), to(end, false)) { out["at"] = json!({ "start": start.min(end), "end": end }); }
+            }
+        }
+        let views = self.views.entry(id).or_default();
+        views.push(View { n, doc: None });
+        out["drawn"] = json!(n);
+        Ok(out)
+    }
+
+    // What was written in a block while another device deleted it comes back
+    fn give_back(&mut self, id: &DocId) -> Result<(), String> {
+        // (no change of its own before its own objects are read: `read_own_first`)
+        if self.behind() { return Ok(()); }
+        let Some(doc) = self.pages.get_mut(id).filter(|_| self.looked.get(id) != Some(&true)) else { return Ok(()) };
+        if doc.give_back().map_err(err)? { self.touched.push(*id); }
+        self.looked.insert(*id, true);
+        Ok(())
+    }
+
+    // no window still edits a drawing older than the page
+    fn at_newest(&self, id: &DocId) -> bool { self.views.get(id).is_none_or(|v| v.iter().all(|v| v.doc.is_none())) }
+
+    /// The same for every page the window edits as it is, or not at all
+    pub(crate) fn give_all_back(&mut self) -> Result<(), String> {
+        let ids: Vec<DocId> = self.looked.iter().filter(|(id, l)| !**l && self.at_newest(id)).map(|(id, _)| id).copied().collect();
+        ids.iter().try_for_each(|id| self.give_back(id))
+    }
+
+    /// Before another device's change goes into a page: what the window has
+    /// drawn of it stays as it is
+    pub(crate) fn part(&mut self, id: &DocId) -> Result<(), String> {
+        let (Some(views), Some(doc)) = (self.views.get_mut(id), self.pages.get(id)) else { return Ok(()) };
+        for v in views.iter_mut().filter(|v| v.doc.is_none()) { v.doc = Some(doc.branch().map_err(err)?); }
+        Ok(())
+    }
+
+    /// The page edited on the device with key `device`, and its changes come in
+    /// here as from a sync: for the window's walk, which has no second device
+    pub fn edited_elsewhere(&mut self, page: &str, device: DeviceKey, edits: &Value) -> Result<(), String> {
+        let id = unhex(page).ok_or("not a page")?;
+        let mut other = Pages::new(device);
+        other.pages.insert(id, Doc::load(id, &device, &self.page_doc(page)?.snapshot().map_err(err)?).map_err(err)?);
+        // it knows the same list, and the window's names for the blocks
+        let same = |a: &mut Pages, b: &mut Pages| { std::mem::swap(&mut a.sidebars, &mut b.sidebars); std::mem::swap(&mut a.alias, &mut b.alias) };
+        same(&mut other, self);
+        let done = other.edit(&json!({ "page": page, "edits": edits }));
+        same(&mut other, self);
+        done?;
+        let came = other.pages[&id].missing_since(&self.pages[&id].version()).map_err(err)?;
+        self.part(&id)?;
+        self.looked.insert(id, false);
+        self.page_doc(page)?.import(&came).map_err(err)
+    }
+
+    // The window's edits are made on the page as it was drawn, and the document
+    // joins them with what came since
+    fn edit_on(&mut self, page: &str, id: DocId, edits: &[Value], on: Option<u64>) -> Result<(usize, Option<String>), String> {
+        let mut view = None;
+        if let Some(n) = on {
+            const OLD: &str = "the page was read again since";
+            let views = self.views.get_mut(&id).ok_or(OLD)?;
+            views.retain(|v| v.n >= n);
+            view = views.first_mut().filter(|v| v.n == n).ok_or(OLD)?.doc.take();
+            if let Some(v) = &mut view {
+                if !v.follow(self.pages.get(&id).ok_or(OLD)?).map_err(err)? { self.views.remove(&id); return Err(OLD.into()); }
+            }
+        }
+        let Some(view) = view else {
+            for (done, e) in edits.iter().enumerate() { if let Err(why) = self.one(page, id, e) { return Ok((done, Some(why))); } }
+            return Ok((edits.len(), None));
+        };
+        let doc = self.pages.insert(id, view).ok_or("no such page")?;
+        let mut out = (edits.len(), None);
+        for (done, e) in edits.iter().enumerate() {
+            if let Err(why) = self.one(page, id, e) { out = (done, Some(why)); break; }
+        }
+        let view = self.pages.insert(id, doc).ok_or("no such page")?;
+        let main = self.pages.get_mut(&id).ok_or("no such page")?;
+        // the person may have deleted what came since, or written where another device deleted
+        self.looked.insert(id, false);
+        let mut same = main.follow(&view).map_err(err)?;
+        let views = self.views.entry(id).or_default();
+        for v in views.iter_mut().skip(1) { if let Some(d) = &mut v.doc { same &= d.follow(&view).map_err(err)?; } }
+        if let Some(v) = views.first_mut() { v.doc = Some(view); }
+        if !same { return Err("the page could not take the change".into()); }
+        Ok(out)
     }
 
     fn read(&mut self, page: &str) -> Result<Value, String> {
@@ -432,6 +568,9 @@ impl Pages {
         let old: Vec<Value> = d.blocks_at(&v).map_err(err)?.iter().map(block_json).collect();
         if !restore { return Ok(json!({ "blocks": old })); }
         let now: Vec<String> = d.blocks().iter().map(|b| b.id.clone()).collect();
+        // made on the page as it is here: the window reads it again
+        self.views.remove(&unhex(&page).ok_or("not a page")?);
+        let d = self.page_doc(&page)?;
         for b in now { d.delete_block(&b).map_err(err)?; }
         for b in &old {
             let kind = b["type"].as_str().filter(|k| KINDS.contains(k)).unwrap_or("text");
@@ -532,14 +671,60 @@ impl Pages {
         Ok(json!({ "ok": true }))
     }
 
+    // Text the app has no place for goes into a block of its own, where its
+    // block is or was, else at the end: what the page has not yet. The keys that
+    // follow, until the window reads the page, go on in that block
+    fn put_down(&mut self, page: &str, id: DocId, e: &Value) -> Result<(), String> {
+        let (block, text) = (e["block"].as_str().ok_or("no block")?, e["text"].as_str().ok_or("no text")?);
+        let key = (id, block.to_string());
+        let (real, placed) = (self.real(id, block), self.placed.get(&key).cloned());
+        let d = self.page_doc(page)?;
+        // deleted since: another
+        let placed = placed.filter(|p| d.blocks().iter().any(|b| b.id == *p));
+        let (parent, i, text) = match d.behind(&real) {
+            Some((parent, i, has)) => (parent, i, diff(&has, text).2),
+            None => (None, usize::MAX, text.to_string()),
+        };
+        let into = match placed {
+            Some(b) => b,
+            None if text.is_empty() => return Ok(()),
+            None => d.add_block(parent.as_deref(), i, "text").map_err(err)?,
+        };
+        let has = d.blocks().iter().find(|b| b.id == into).map(plain).unwrap_or_default();
+        let (at, del, ins) = diff(&has, &text);
+        d.splice(&into, at, del, &ins).map_err(err)?;
+        self.placed.insert(key, into);
+        Ok(())
+    }
+
     fn edit(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
         let edits = a["edits"].as_array().ok_or("no edits")?;
         if edits.len() > MAX_EDITS { return Err("too many edits".into()); }
         let id = unhex(&page).ok_or("not a page")?;
-        for e in edits { self.one(&page, id, e)?; }
+        let each = a["each"] == true;
+        let mut out = json!({ "ok": true });
+        let mut done = 0;
+        while done < edits.len() {
+            let (n, why) = match self.edit_on(&page, id, &edits[done..], a["on"].as_u64()) {
+                Err(why) if each => (0, Some(why)),
+                r => r?,
+            };
+            done += n;
+            let Some(why) = why else { break };
+            if !each { return Err(why); }
+            if edits[done]["do"] == "set_text" && self.put_down(&page, id, &edits[done]).is_ok() {
+                done += 1;
+                out["put"] = json!(true);
+                continue;
+            }
+            // `each`: the window hears which one was refused; those before it are in
+            out = json!({ "why": why });
+            break;
+        }
         self.touched.push(id);
-        Ok(json!({ "ok": true }))
+        out["done"] = json!(done);
+        Ok(out)
     }
 
     fn one(&mut self, page: &str, id: DocId, e: &Value) -> Result<(), String> {
@@ -1054,10 +1239,13 @@ pub(crate) mod tests {
         b.pull(&mb).unwrap();
         assert!(b.problems().is_empty(), "{:?}", b.problems());
         assert!(shown(&mut b) == last);
-        // a device that starts now, with all there is, and once the objects
-        // a snapshot covers are gone
-        for covered_gone in [false, true] {
-            if covered_gone { files.borrow_mut().retain(|k, _| !k.contains("/u/") || k.starts_with(&format!("{ROOT}{}", hex(&sidebar_id(PRIVATE))))); }
+        // a device that starts now, and one that starts once whatever a
+        // snapshot covers has gone
+        for months in [0, 2] {
+            for _ in 0..months {
+                ma.w.clock.set(ma.w.clock.get() + 31 * 24 * 3600);
+                a.push(&mut ma).unwrap();
+            }
             let mut fresh = Pages::new(mb.device());
             fresh.pull(&mb).unwrap();
             assert!(fresh.problems().is_empty(), "{:?}", fresh.problems());
@@ -1135,6 +1323,503 @@ pub(crate) mod tests {
         p.after_edit(o, 0)?;
         p.push(o)
     }
+    // a window: what it shows of a page, and as what that was drawn
+    fn drawn(p: &mut Pages, page: &str, on: Option<u64>) -> (Vec<(String, String)>, u64) {
+        let r = p.handle(&json!({ "do": "read", "page": page, "window": true, "on": on })).unwrap();
+        (r["blocks"].as_array().unwrap().iter().map(|b| (b["id"].as_str().unwrap().into(), b["text"].as_str().unwrap().into())).collect(), r["drawn"].as_u64().unwrap())
+    }
+    fn on(p: &mut Pages, page: &str, on: u64, edits: Value) -> Value {
+        p.handle(&json!({ "do": "edit", "page": page, "on": on, "each": true, "edits": edits })).unwrap()
+    }
+
+    // A line the person types on, key by key, while the window does not show
+    // yet what another device did to it: both are there, each in its place
+    #[test]
+    fn what_is_typed_on_a_page_as_it_was_drawn_joins_what_came_since() {
+        for (was, theirs, keys, want) in [
+            ("milk eggs bread", "2 milk eggs bread!", vec!["milk eggs, bread", "milk eggs, tbread", "milk eggs, tebread", "milk eggs, teabread"], &["2 milk eggs, teabread!"][..]),
+            ("milk eggs bread", "2 milk eggs bread!", vec!["milk eggsbread", "milk eggbread", "milk egbread", "milk ebread", "milk bread"], &["2 milk bread!"]),
+            // both at the very same place: one after the other, never mixed
+            ("start", "start theirs", vec!["start1", "start12"], &["start12 theirs", "start theirs12"]),
+            ("one two", "", vec!["one two t", "one two th"], &[" th"]),
+            ("a\u{1F600}b", "a\u{1F600}bc", vec!["a\u{1F601}b"], &["a\u{1F601}bc"]),
+        ] {
+            let (mut ma, mut mb, _) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, block) = first(&mut a);
+            types(&mut a, &mut ma, &page, &block, was).unwrap();
+            b.pull(&mb).unwrap();
+            let (_, n) = drawn(&mut a, &page, None);
+            let full = drawn(&mut b, &page, None).0[0].0.clone();
+            // in two steps, so that the places are the other device's own
+            let cut = theirs.strip_suffix('!').unwrap_or(theirs);
+            for t in [cut, theirs] { types(&mut b, &mut mb, &page, &full, t).unwrap(); }
+            a.pull(&ma).unwrap();
+            for k in &keys { assert_eq!(on(&mut a, &page, n, json!([{ "do": "set_text", "block": block, "text": k }]))["done"], 1); }
+            let got = texts(&mut a, &page);
+            assert!(want.contains(&got.as_str()), "{was:?}, theirs {theirs:?}: {got:?}");
+            a.after_edit(&mut ma, 0).unwrap();
+            a.push(&mut ma).unwrap();
+            b.pull(&mb).unwrap();
+            assert_eq!(texts(&mut b, &page), got);
+            assert!(b.problems().is_empty(), "{:?}", b.problems());
+        }
+    }
+
+    // split, join and a block deleted elsewhere, on a drawing older than what
+    // is here; then on the next one, and one the app no longer has
+    #[test]
+    fn blocks_made_and_joined_on_an_older_drawing() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, one) = first(&mut a);
+        types(&mut a, &mut ma, &page, &one, "ab").unwrap();
+        edit(&mut a, &page, json!([{ "do": "add_block", "after": one, "new": "w2", "type": "text" }, { "do": "set_text", "block": "w2", "text": "cd" },
+            { "do": "add_block", "after": "w2", "new": "w3", "type": "text" }, { "do": "set_text", "block": "w3", "text": "ef" }]));
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        let (_, n) = drawn(&mut a, &page, None);
+        let theirs = drawn(&mut b, &page, None).0;
+        edit(&mut b, &page, json!([{ "do": "set_text", "block": theirs[0].0, "text": "Xab" }, { "do": "set_text", "block": theirs[1].0, "text": "cdY" }, { "do": "delete_block", "block": theirs[2].0 }]));
+        b.push(&mut mb).unwrap();
+        a.pull(&ma).unwrap();
+        assert_eq!(texts(&mut a, &page), "Xab|cdY");
+        // parted between a and b, whatever stands before them now
+        assert_eq!(on(&mut a, &page, n, json!([{ "do": "split", "block": one, "at": 1, "new": "w4", "type": "text" }]))["done"], 1);
+        assert_eq!(texts(&mut a, &page), "Xa|b|cdY");
+        // written in a block another device has deleted: that comes back, once no older drawing is edited
+        let r = on(&mut a, &page, n, json!([{ "do": "set_text", "block": "w4", "text": "b!" }, { "do": "set_text", "block": "w3", "text": "ef and more" }]));
+        assert_eq!(r["done"], 2);
+        let (shown, m) = drawn(&mut a, &page, Some(n));
+        assert_eq!(shown.iter().map(|b| b.1.as_str()).collect::<Vec<_>>(), ["Xa", "b!", "cdY"]);
+        // the read's answer was dropped: still the older drawing, then the newer
+        assert_eq!(on(&mut a, &page, n, json!([{ "do": "merge", "block": "w4", "into": one }]))["done"], 1);
+        assert_eq!(texts(&mut a, &page), "Xab!|cdY");
+        assert_eq!(on(&mut a, &page, m, json!([{ "do": "set_text", "block": "w2", "text": "cdY?" }]))["done"], 1);
+        assert_eq!(on(&mut a, &page, n, json!([{ "do": "set_type", "block": "w2", "type": "bullet" }]))["why"], "the page was read again since");
+        a.after_edit(&mut ma, 0).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        // the window has moved on from the older drawing: it is there now
+        assert_eq!((texts(&mut a, &page), texts(&mut b, &page)), ("Xab!|cdY?| and more".into(), "Xab!|cdY?| and more".into()));
+    }
+
+    // text came in at several places at once: the cursor stays at its letter
+    #[test]
+    fn the_cursor_stays_at_its_letter() {
+        // `|`: the cursor, or both ends of a selection
+        for (was, steps, want) in [
+            ("milk eggs| bread", vec!["2 milk eggs bread", "2 milk eggs bread!"], "2 milk eggs| bread!"),
+            // the same word written behind it, and before it: the text alone does not say which
+            ("eggs| bread", vec!["eggs eggs bread"], "eggs| eggs bread"),
+            ("eggs| bread", vec!["* eggs bread", "eggs * eggs bread", "eggs eggs bread"], "eggs eggs| bread"),
+            ("First line|, on", vec!["The First line, on", "The First line here, on"], "The First line| here, on"),
+            ("|one", vec!["zero one"], "|zero one"),
+            ("one |two| three", vec!["one and two three", "one and two or three"], "one and |two| or three"),
+            ("one t|wo three", vec!["one three"], "one t|hree"),
+            ("a\u{1F600}|b", vec!["\u{1F600}a\u{1F600}b", "\u{1F600}a\u{1F600}cb"], "\u{1F600}a\u{1F600}|cb"),
+        ] {
+            let (mut ma, mut mb, _) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, block) = first(&mut a);
+            let parts: Vec<&str> = was.split('|').collect();
+            types(&mut a, &mut ma, &page, &block, &parts.concat()).unwrap();
+            b.pull(&mb).unwrap();
+            let (_, n) = drawn(&mut a, &page, None);
+            let full = drawn(&mut b, &page, None).0[0].0.clone();
+            for t in &steps { types(&mut b, &mut mb, &page, &full, t).unwrap(); }
+            a.pull(&ma).unwrap();
+            let start = utf16(parts[0]);
+            let end = if parts.len() == 3 { start + utf16(parts[1]) } else { start };
+            let r = a.handle(&json!({ "do": "read", "page": page, "window": true, "on": n, "at": { "block": block, "start": start, "end": end } })).unwrap();
+            let (now, at) = (r["blocks"][0]["text"].as_str().unwrap(), &r["at"]);
+            assert_eq!(now, *steps.last().unwrap());
+            let mut marked: Vec<u16> = now.encode_utf16().collect();
+            if end != start { marked.insert(at["end"].as_u64().unwrap() as usize, '|' as u16); }
+            marked.insert(at["start"].as_u64().unwrap() as usize, '|' as u16);
+            assert_eq!(String::from_utf16(&marked).unwrap(), want, "{was:?}");
+        }
+    }
+
+    // the walk's second device: its changes come in, and join what is typed on an older drawing
+    #[test]
+    fn a_page_edited_elsewhere_for_the_walk() {
+        let mut p = pages();
+        let (page, block) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": block, "text": "First line, on" }]));
+        let (_, n) = drawn(&mut p, &page, None);
+        for t in ["The First line, on", "The First line here, on"] { p.edited_elsewhere(&page, [9; 32], &json!([{ "do": "set_text", "block": block, "text": t }])).unwrap(); }
+        p.edited_elsewhere(&page, [9; 32], &json!([{ "do": "add_block", "after": block, "new": "o1", "type": "text" }, { "do": "set_text", "block": "o1", "text": "more" }])).unwrap();
+        let r = p.handle(&json!({ "do": "read", "page": page, "window": true, "on": n, "at": { "block": block, "start": 10, "end": 10 } })).unwrap();
+        assert_eq!(r["at"], json!({ "start": 14, "end": 14 }));
+        on(&mut p, &page, n, json!([{ "do": "set_text", "block": block, "text": "First lines, on" }]));
+        assert_eq!(texts(&mut p, &page).replace("s here", " heres"), "The First line heres, on|more");
+        p.edited_elsewhere(&page, [9; 32], &json!([{ "do": "delete_block", "block": "o1" }])).unwrap();
+        assert!(!texts(&mut p, &page).contains('|'));
+    }
+
+    // three devices with a page of three lines, "one", "two" and "three"
+    fn three() -> ([Mem; 3], [Pages; 3], String, Vec<String>) {
+        let w = World::default();
+        let links = vec![vec![public(1), public(2), public(3)]];
+        let mut m = [1, 2, 3].map(|n| mem(&w, n, links.clone()));
+        let mut p = [Pages::new(m[0].device()), Pages::new(m[1].device()), Pages::new(m[2].device())];
+        let (page, one) = first(&mut p[0]);
+        edit(&mut p[0], &page, json!([{ "do": "set_text", "block": one, "text": "one" }, { "do": "add_block", "after": one, "new": "n2", "type": "text" }, { "do": "set_text", "block": "n2", "text": "two" },
+            { "do": "add_block", "after": "n2", "new": "n3", "type": "text" }, { "do": "set_text", "block": "n3", "text": "three" }]));
+        p[0].push(&mut m[0]).unwrap();
+        for i in [1, 2] { p[i].pull(&m[i]).unwrap(); }
+        let ids = p[1].pages[&unhex(&page).unwrap()].blocks().into_iter().map(|b| b.id).collect();
+        (m, p, page, ids)
+    }
+    // the first device deletes line two, or joins it to line one
+    fn takes_away(p: &mut Pages, page: &str, ids: &[String], join: bool) {
+        edit(p, page, if join { json!([{ "do": "merge", "block": ids[1], "into": ids[0] }]) } else { json!([{ "do": "delete_block", "block": ids[1] }]) });
+    }
+    fn writes(p: &mut Pages, page: &str, block: &str, text: &str) { edit(p, page, json!([{ "do": "set_text", "block": block, "text": text }])); }
+
+    // A block goes on one device while another writes in it, neither having
+    // seen the other: what was written comes back where the block was, once,
+    // whoever has both, also with the writer off since
+    #[test]
+    fn what_is_written_in_a_block_while_it_goes_comes_back() {
+        for join in [true, false] {
+            for third in [true, false] {
+                let (mut m, mut p, page, ids) = three();
+                for t in ["tXwo", "tXwoY"] { writes(&mut p[1], &page, &ids[1], t); }
+                p[1].push(&mut m[1]).unwrap();
+                takes_away(&mut p[0], &page, &ids, join);
+                p[0].push(&mut m[0]).unwrap();
+                let want = if join { "onetwo|XY|three" } else { "one|XY|three" };
+                // the third device alone, or both at once, each before it hears of the other
+                let who: &[usize] = if third { &[2] } else { &[0, 1] };
+                for &i in who { p[i].pull(&m[i]).unwrap(); }
+                for &i in who { assert!(p[i].push(&mut m[i]).unwrap() > 0, "it is a change that is sent"); }
+                // (twice: one that came before what it builds on is counted at the next)
+                for _ in 0..2 { for i in 0..3 { p[i].pull(&m[i]).unwrap(); } }
+                for i in 0..3 {
+                    assert_eq!(p[i].push(&mut m[i]).unwrap(), 0, "nothing more to do on {i}");
+                    assert_eq!(texts(&mut p[i], &page), want, "join {join}, third {third}, on {i}");
+                    assert!(p[i].problems().is_empty(), "{:?}", p[i].problems());
+                }
+            }
+        }
+    }
+
+    // Both have joined the two sides while a window still edits an older drawing,
+    // and then every device locks or ends: the first read after it, with no
+    // box in reach, brings the words back all the same, and once
+    #[test]
+    fn what_was_written_comes_back_after_a_lock_or_a_crash_everywhere() {
+        for join in [true, false] {
+            for lock in [true, false] {
+                let (mut m, mut p, page, ids) = three();
+                writes(&mut p[1], &page, &ids[1], "twoXY");
+                p[1].push(&mut m[1]).unwrap();
+                takes_away(&mut p[0], &page, &ids, join);
+                p[0].push(&mut m[0]).unwrap();
+                for i in 0..3 {
+                    drawn(&mut p[i], &page, None);
+                    p[i].pull(&m[i]).unwrap();
+                    p[i].save(&mut m[i], lock).unwrap();
+                    p[i] = Pages::new(m[i].device());
+                    assert!(p[i].restore(&m[i]).unwrap());
+                }
+                let want = if join { "onetwo|XY|three" } else { "one|XY|three" };
+                for (i, p) in p.iter_mut().enumerate() { drawn(p, &page, None); assert_eq!(texts(p, &page), want, "join {join}, lock {lock}, on {i}"); }
+                for _ in 0..3 { for i in 0..3 { p[i].push(&mut m[i]).unwrap(); p[i].pull(&m[i]).unwrap(); } }
+                for i in 0..3 {
+                    drawn(&mut p[i], &page, None);
+                    assert_eq!(p[i].push(&mut m[i]).unwrap(), 0, "nothing more to do on {i}");
+                    assert_eq!(texts(&mut p[i], &page), want, "once, join {join}, lock {lock}, on {i}");
+                }
+            }
+        }
+    }
+
+    // A device that lost its documents reads its own objects back first. Until
+    // it has them all it changes nothing, also not for what comes back in a page
+    // it shows: a change would take the number of one that is still to be read
+    #[test]
+    fn nothing_comes_back_before_a_device_has_read_its_own_objects() {
+        let (mut m, mut p, page, ids) = three();
+        writes(&mut p[1], &page, &ids[1], "twoXY");
+        p[1].push(&mut m[1]).unwrap();
+        takes_away(&mut p[2], &page, &ids, false);
+        p[2].push(&mut m[2]).unwrap();
+        let files = m[0].w.files.clone();
+        let table = p[0].handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].clone();
+        p[0].push(&mut m[0]).unwrap();
+        let before: Vec<String> = files.borrow().keys().cloned().collect();
+        writes(&mut p[0], &page, &ids[0], "one, mine");
+        p[0].push(&mut m[0]).unwrap();
+        let last = files.borrow().keys().find(|k| !before.contains(k)).unwrap().clone();
+        let real = files.borrow()[&last].clone();
+        // the last one cannot be read for now
+        files.borrow_mut().insert(last.clone(), { let mut b = real.clone(); *b.last_mut().unwrap() ^= 1; b });
+        p[0] = Pages::new(m[0].device());
+        p[0].read_own_first(None);
+        p[0].pull(&m[0]).unwrap();
+        assert!(!p[0].caught_up(&m[0]));
+        let own = |p: &Pages| p.all_ids().iter().map(|id| (*id, p.doc_ref(id).unwrap().own_counter())).filter(|(_, n)| *n > 0).collect::<Vec<_>>();
+        let n = own(&p[0]);
+        let on = drawn(&mut p[0], &page, None).1;
+        // every action that is no edit
+        for a in [json!({ "do": "open" }), json!({ "do": "behind" }), json!({ "do": "read", "page": page }),
+            json!({ "do": "read", "page": page, "window": true, "on": on, "at": { "block": ids[0], "start": 1, "end": 2 } }),
+            json!({ "do": "export", "page": page }), json!({ "do": "history", "page": page }), json!({ "do": "comment_list", "page": page }),
+            json!({ "do": "db_read", "page": table }), json!({ "do": "search", "query": "one" }), json!({ "do": "prefs_read" })] {
+            p[0].handle(&a).unwrap_or_else(|e| panic!("{a}: {e}"));
+        }
+        let v = p[0].handle(&json!({ "do": "history", "page": page })).unwrap()["versions"][0].clone();
+        p[0].handle(&json!({ "do": "history_view", "page": page, "peer": v["peer"], "counter": v["counter"] })).unwrap();
+        p[0].push(&mut m[0]).unwrap();
+        assert_eq!(own(&p[0]), n, "it changed a document");
+        // then it can, and something else has come too
+        files.borrow_mut().insert(last, real);
+        edit(&mut p[1], &page, json!([{ "do": "set_title", "title": "Trip" }]));
+        p[1].push(&mut m[1]).unwrap();
+        for _ in 0..3 { for i in 0..3 { p[i].pull(&m[i]).unwrap(); drawn(&mut p[i], &page, None); p[i].push(&mut m[i]).unwrap(); } }
+        for (i, p) in p.iter_mut().enumerate() { assert_eq!(texts(p, &page), "one, mine|XY|three", "on {i}"); }
+    }
+
+    // A page whose whole history does not fit in one object. Written by a device in
+    // rounds of about 100 KB that do not compress, each taken out again if `gone`;
+    // returns the page and its first block
+    fn long_page(a: &mut Pages, ma: &mut Mem, rounds: usize, gone: bool) -> (String, String) {
+        let (page, block) = first(a);
+        let mut x = 7u64;
+        for i in 0..rounds {
+            let text: String = (0..33_000).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; char::from_u32(0x4E00 + (x % 20_000) as u32).unwrap() }).collect();
+            let new = format!("n{i}");
+            let mut edits = vec![json!({ "do": "add_block", "after": block, "new": new, "type": "text" }), json!({ "do": "set_text", "block": new, "text": text })];
+            if gone { edits.push(json!({ "do": "set_text", "block": new, "text": "" })); }
+            edit(a, &page, json!(edits));
+            a.push(ma).unwrap();
+        }
+        (page, block)
+    }
+
+    // Its updates stay, no copy is written that others cannot take, and a
+    // device that joins two months later has every word. One under the limit
+    // is written whole, and the updates that covers go after thirty days
+    #[test]
+    fn a_page_too_large_for_one_object_reaches_a_device_that_joins_late() {
+        for large in [true, false] {
+            let w = World::default();
+            let links = vec![vec![public(1), public(2)], vec![public(1), public(2), public(3)]];
+            let (mut ma, mb, mc) = (mem(&w, 1, links.clone()), mem(&w, 2, links.clone()), mem(&w, 3, links));
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, block) = long_page(&mut a, &mut ma, if large { 60 } else { 12 }, false);
+            assert_eq!(a.pages[&unhex(&page).unwrap()].snapshot().unwrap().len() > commonty_pages_core::update::MAX_UPDATE, large);
+            let count = |what: &str| w.files.borrow().keys().filter(|k| k.contains(&format!("{page}/{what}/"))).count();
+            types(&mut a, &mut ma, &page, &block, "newer").unwrap();
+            let whole = count("s");
+            for _ in 0..3 { b.pull(&mb).unwrap(); }
+            assert!(b.problems().is_empty(), "{:?}", b.problems());
+            for month in 1..=2 {
+                w.clock.set(w.clock.get() + 31 * 24 * 3600);
+                types(&mut a, &mut ma, &page, &block, &format!("month {month}")).unwrap();
+            }
+            if !large { assert!(count("u") < 15, "nothing went: {}", count("u")); }
+            assert!(whole > 0);
+            let mut c = Pages::new(mc.device());
+            for _ in 0..3 { b.pull(&mb).unwrap(); c.pull(&mc).unwrap(); }
+            let has = texts(&mut a, &page);
+            assert!(texts(&mut b, &page) == has && texts(&mut c, &page) == has, "large {large}: {:?} {:?}", b.problems(), c.problems());
+            assert!(b.problems().is_empty() && c.problems().is_empty(), "{:?} {:?}", b.problems(), c.problems());
+        }
+    }
+
+    // A device that wrote in it is removed: the shortened copy is written, as
+    // its own objects are refused from then on, and nothing goes for its sake
+    #[test]
+    fn a_shortened_copy_covers_nothing() {
+        let w = World::default();
+        let all = vec![public(1), public(2), public(3)];
+        let (mut ma, mut mb, mut mc) = (mem(&w, 1, vec![all.clone()]), mem(&w, 2, vec![all.clone()]), mem(&w, 3, vec![all]));
+        let (mut a, mut b, mut c) = (Pages::new(ma.device()), Pages::new(mb.device()), Pages::new(mc.device()));
+        let (page, block) = long_page(&mut a, &mut ma, 60, true);
+        for _ in 0..3 { b.pull(&mb).unwrap(); }
+        types(&mut b, &mut mb, &page, &block, "theirs").unwrap();
+        for _ in 0..3 { c.pull(&mc).unwrap(); }
+        a.pull(&ma).unwrap();
+        let hex32 = |k: &DeviceKey| k.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let count = |what: &str| w.files.borrow().keys().filter(|k| k.contains(&format!("{page}/{what}/{}/", hex32(&public(1))))).count();
+        for m in [&mut ma, &mut mc] { m.links.push(vec![public(1), public(3)]); }
+        a.pull(&ma).unwrap();
+        // what went under the whole copies written while it was smaller has gone
+        w.clock.set(w.clock.get() + 31 * 24 * 3600);
+        let copies = count("s");
+        a.push(&mut ma).unwrap();
+        assert_eq!(count("s"), copies + 1);
+        let updates = count("u");
+        w.clock.set(w.clock.get() + 31 * 24 * 3600);
+        a.push(&mut ma).unwrap();
+        assert_eq!(count("u"), updates);
+        let has = texts(&mut a, &page);
+        assert!(has.starts_with("theirs"));
+        // one that had the page reads on, with the copy as without it
+        for _ in 0..2 { c.pull(&mc).unwrap(); }
+        eprintln!("one that has it: {:?}", c.problems());
+        types(&mut a, &mut ma, &page, &block, "theirs, then mine").unwrap();
+        c.pull(&mc).unwrap();
+        assert!(texts(&mut c, &page) == texts(&mut a, &page));
+    }
+
+    // Two devices delete it, neither knowing of the other, and it has come back
+    // for one before the other's deletion is heard: that one had not seen the words either
+    #[test]
+    fn a_second_deletion_takes_only_what_it_had_seen() {
+        for join in [false, true] {
+            for writer in [0, 1] {
+                let (mut m, mut p, page, ids) = three();
+                writes(&mut p[1], &page, &ids[1], "twoXY");
+                p[1].push(&mut m[1]).unwrap();
+                for i in [0, 2] { takes_away(&mut p[i], &page, &ids, join); }
+                p[0].push(&mut m[0]).unwrap();
+                p[writer].pull(&m[writer]).unwrap();
+                p[writer].push(&mut m[writer]).unwrap();
+                p[2].push(&mut m[2]).unwrap();
+                for _ in 0..3 { for i in 0..3 { p[i].pull(&m[i]).unwrap(); p[i].push(&mut m[i]).unwrap(); } }
+                for (i, p) in p.iter_mut().enumerate() {
+                    // (joined on both, line one has the letters of both)
+                    let got = texts(p, &page);
+                    assert_eq!(got, if join { "onetwotwo|XY|three" } else { "one|XY|three" }, "join {join}, back on {writer}, on {i}");
+                }
+            }
+        }
+    }
+
+    // Deleted once more, it is gone, also where that crosses with its coming
+    // back on another device; writing in it meanwhile brings only that back
+    #[test]
+    fn a_block_that_came_back_can_be_deleted() {
+        for (late, again) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (mut m, mut p, page, ids) = three();
+            writes(&mut p[1], &page, &ids[1], "twoXY");
+            p[1].push(&mut m[1]).unwrap();
+            takes_away(&mut p[0], &page, &ids, false);
+            p[0].push(&mut m[0]).unwrap();
+            // `late`: the third has both sides, and hears no more for now
+            if late { p[2].pull(&m[2]).unwrap(); }
+            for i in [0, 1] { p[i].pull(&m[i]).unwrap(); p[i].push(&mut m[i]).unwrap(); }
+            for i in [0, 1] { p[i].pull(&m[i]).unwrap(); }
+            assert_eq!(texts(&mut p[0], &page), "one|XY|three");
+            takes_away(&mut p[0], &page, &ids, false);
+            if again { writes(&mut p[1], &page, &ids[1], "XYZ"); }
+            for _ in 0..3 { for i in 0..3 { p[i].push(&mut m[i]).unwrap(); p[i].pull(&m[i]).unwrap(); } }
+            for i in 0..3 {
+                assert_eq!(p[i].push(&mut m[i]).unwrap(), 0, "nothing more to do on {i}");
+                assert_eq!(texts(&mut p[i], &page), if again { "one|Z|three" } else { "one|three" }, "late {late}, again {again}, on {i}");
+            }
+        }
+    }
+
+    // Text typed on a drawing the app no longer has (from before a lock), or in
+    // a block it does not know, goes into the page as a block of its own: once,
+    // only what the page has not, and it is there after a lock or a quit
+    #[test]
+    fn text_without_a_place_gets_a_block_of_its_own() {
+        for (typed, want) in [
+            // the block is there: what was added, behind it; keys that follow go on in it
+            (vec!["one t", "one to", "one too"], "one| too|two|three"),
+            // that edit had arrived, or an older one: nothing twice
+            (vec!["one"], "one|two|three"),
+            (vec!["on"], "one|two|three"),
+        ] {
+            for quit in [false, true] {
+                let (mut m, mut p, page, ids) = three();
+                for t in &typed {
+                    let r = on(&mut p[0], &page, 1, json!([{ "do": "set_text", "block": ids[0], "text": t }]));
+                    assert!(r["why"].is_null() && r["done"] == 1, "{r}");
+                    assert_eq!(r["put"], true, "the window reads the page again");
+                }
+                p[0].after_edit(&mut m[0], 0).unwrap();
+                // a lock sends first; a quit right after the answer does not
+                if !quit { p[0].push(&mut m[0]).unwrap(); }
+                let mut again = Pages::new(m[0].device());
+                assert!(again.restore(&m[0]).unwrap());
+                assert_eq!(texts(&mut again, &page), want, "{typed:?}, quit {quit}");
+                again.push(&mut m[0]).unwrap();
+                p[1].pull(&m[1]).unwrap();
+                assert_eq!(texts(&mut p[1], &page), want);
+            }
+        }
+        let (_, mut p, page, ids) = three();
+        // where the block was; a block nobody knows: at the end, also words another line has
+        takes_away(&mut p[0], &page, &ids, false);
+        for (block, text) in [(ids[1].as_str(), "two and more"), ("new-9", "from before"), ("new-8", "ok"), ("new-6", "ok"), ("new-5", "three")] {
+            let r = on(&mut p[0], &page, 1, json!([{ "do": "set_text", "block": block, "text": text }]));
+            assert_eq!((&r["done"], &r["why"]), (&json!(1), &Value::Null));
+        }
+        assert_eq!(texts(&mut p[0], &page), "one| and more|three|from before|ok|ok|three");
+        // what carries no words is refused as before, and what follows it goes on
+        let r = on(&mut p[0], &page, 1, json!([{ "do": "set_type", "block": "new-7", "type": "bullet" }]));
+        assert_eq!((&r["done"], r["why"].is_string()), (&json!(0), true));
+        // the drawing it is on now: no block of its own
+        let (_, n) = drawn(&mut p[0], &page, None);
+        on(&mut p[0], &page, n, json!([{ "do": "set_text", "block": ids[0], "text": "one!" }]));
+        assert_eq!(texts(&mut p[0], &page), "one!| and more|three|from before|ok|ok|three");
+    }
+
+    // the block made for such a text was deleted since: what follows gets another
+    #[test]
+    fn text_whose_new_block_was_deleted_gets_another() {
+        let (_, mut p, page, ids) = three();
+        let types = |p: &mut Pages, text: &str| on(p, &page, 1, json!([{ "do": "set_text", "block": ids[0], "text": text }]));
+        types(&mut p[0], "one t");
+        let made = p[0].pages[&unhex(&page).unwrap()].blocks()[1].id.clone();
+        edit(&mut p[0], &page, json!([{ "do": "delete_block", "block": made }]));
+        let r = types(&mut p[0], "one to");
+        assert_eq!((&r["done"], &r["why"]), (&json!(1), &Value::Null));
+        assert_eq!(texts(&mut p[0], &page), "one| to|two|three");
+    }
+
+    // the pages are opened anew after a lock: a drawing from before names none
+    #[test]
+    fn a_drawing_from_before_a_lock_is_not_taken_for_a_new_one() {
+        let mut p = pages();
+        let (page, block) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": block, "text": "kept" }]));
+        let (_, old) = drawn(&mut p, &page, None);
+        let mut p = pages();
+        let (page, block) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": block, "text": "newer" }]));
+        assert_ne!(drawn(&mut p, &page, None).1, old);
+        // not over what is there now
+        on(&mut p, &page, old, json!([{ "do": "set_text", "block": block, "text": "kept!" }]));
+        assert_eq!(texts(&mut p, &page), "newer|kept!");
+    }
+
+    // run by hand: what a drawing costs once something came, and a key on it
+    #[test]
+    #[ignore]
+    fn cost_of_a_key_on_an_older_drawing() {
+        for blocks in [10usize, 1_000, 10_000] {
+            let (mut ma, mut mb, _) = two();
+            let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+            let (page, one) = first(&mut a);
+            for part in (0..blocks).collect::<Vec<_>>().chunks(500) {
+                edit(&mut a, &page, part.iter().flat_map(|i| [json!({ "do": "add_block", "after": one, "new": format!("n{i}"), "type": "text" }),
+                    json!({ "do": "set_text", "block": format!("n{i}"), "text": "a line of forty letters, more or less so" })]).collect());
+                a.push(&mut ma).unwrap();
+            }
+            b.pull(&mb).unwrap();
+            let time = |f: &mut dyn FnMut()| { let t = std::time::Instant::now(); f(); t.elapsed().as_secs_f64() * 1_000.0 };
+            let (_, n) = drawn(&mut a, &page, None);
+            let mut k = 0;
+            let plain = time(&mut || for _ in 0..20 { k += 1; on(&mut a, &page, n, json!([{ "do": "set_text", "block": one, "text": format!("{k}") }])); }) / 20.0;
+            let theirs = drawn(&mut b, &page, None).0[1].0.clone();
+            types(&mut b, &mut mb, &page, &theirs, "theirs").unwrap();
+            let id = unhex(&page).unwrap();
+            let part = time(&mut || a.part(&id).unwrap());
+            a.pull(&ma).unwrap();
+            let older = time(&mut || for _ in 0..20 { k += 1; on(&mut a, &page, n, json!([{ "do": "set_text", "block": one, "text": format!("{k}") }])); }) / 20.0;
+            println!("== {blocks} blocks: a key {plain:.2} ms; the copy once {part:.1} ms, a key on it {older:.2} ms");
+        }
+    }
+
     // three objects of one page: "one", "one two", "one two three"; a device
     // joins (`joins`) between the second and the third. The second's name last
     fn written(joins: bool) -> (Mem, Mem, Shared, Pages, String, String, String) {
@@ -1225,6 +1910,7 @@ pub(crate) mod tests {
             for _ in 0..2 { a.pull(&h).unwrap(); assert!(!a.caught_up(&h)); }
             // the page is named, and can be read
             assert!(a.why_behind().starts_with("A page without a title: this device wrote something there"), "{}", a.why_behind());
+            for ask in ["open", "behind"] { assert_eq!(a.handle(&json!({ "do": ask })).unwrap()["behind"], a.why_behind()); }
             assert_eq!(texts(&mut a, &page), "one");
             h.hidden = None;
             for _ in 0..2 { a.pull(&h).unwrap(); }

@@ -210,7 +210,7 @@ WRITES = {
     "app/photos/src/map.rs": (2, 0, "no: public map files"),
     "app/photos/src/photos_mend.rs": (2, 0, "no: what a pass tried already"),
     "core/passwords/src/icons.rs": (1, 0, "no: sites' icons"),
-    "core/git/remote/src/app.rs": (3, 0, "no: lists and copies made from the repositories"),
+    "core/git/remote/src/app.rs": (4, 0, "no: lists and copies made from the repositories, and which delete a copy is from"),
     "core/git/remote/src/mirrors.rs": (1, 0, "no: when a copy was last used"),
     "core/git/remote/src/area.rs": (1, 0, "no: a file fetched and checked"),
     "core/git/remote/src/lfs.rs": (1, 0, "no: a file fetched"),

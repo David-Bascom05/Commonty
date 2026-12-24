@@ -756,8 +756,9 @@ crate::repo: pub fn area<'a>(c: &'a mut dyn Storage, repo: &str, public: bool) -
 crate::repo: pub fn clean_public(c: &mut dyn Storage, repo: &str, m: &Meta, fresh: &Fresh) -> Result<(), String>
 crate::repo: pub fn create(c: &mut dyn Storage, repo: &str, username: &str, description: &str, public: bool, fresh: &Fresh) -> Result<Meta, String>
 crate::repo: pub fn create_fork(c: &mut dyn Storage, repo: &str, username: &str, description: &str, default_branch: &str, from: crate::record::ForkOf, fresh: &Fresh) -> Result<Meta, String>
-crate::repo: pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String>
+crate::repo: pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<Deleted, String>
 crate::repo: pub fn describe(c: &mut dyn Storage, repo: &str, description: Option<String>, topics: Option<Vec<String>>, default_branch: Option<String>, fresh: &Fresh) -> Result<Meta, String>
+crate::repo: pub fn finish_deletes(c: &mut dyn Storage) -> BTreeMap<String, usize>
 crate::repo: pub fn forced(c: &mut dyn Storage, git: &Git, repo: &str, updates: &[Update], kept: &Path) -> Result<Vec<(String, Option<u64>)>, String>
 crate::repo: pub fn lfs_versions(a: &mut dyn Area, oid: &str) -> Vec<(String, String)>
 crate::repo: pub fn list(c: &mut dyn Storage) -> Vec<Meta>
@@ -779,6 +780,9 @@ crate::repo: pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fr
 crate::repo: pub fn repair_public(c: &mut dyn Storage, repo: &str, fresh: &Fresh, bare: &Path) -> Result<usize, String>
 crate::repo: pub fn retry_purges(c: &mut dyn Storage, seen: &dyn Fn(&str) -> Result<u64, String>)
 crate::repo: pub fn write_marks(file: &Path, marks: &BTreeMap<String, Mark>) -> Result<(), String>
+crate::repo: pub struct Deleted
+crate::repo: pub struct Deleted :: pub finished: bool
+crate::repo: pub struct Deleted :: pub waiting: usize
 crate::repo: pub struct Fresh
 crate::repo: pub struct Fresh :: pub seen_meta: u64
 crate::repo: pub struct Fresh :: pub synced: bool

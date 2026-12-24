@@ -9,6 +9,7 @@ mod commands;
 mod doortest;
 mod frametest;
 mod headless;
+mod leaving;
 mod livecheck;
 mod oslock;
 mod services;
@@ -70,6 +71,7 @@ fn handler() -> Handler {
         commands::open_thing,
         commands::unlock,
         commands::lock,
+        commands::leave,
         commands::activity,
         commands::sign_in,
         commands::manage,
@@ -158,7 +160,10 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             #[cfg(desktop)]
             {
                 api.prevent_close();
-                let _ = window.hide();
+                // (not while a question is about to be asked in it)
+                if !leaving::LEAVING.holds() {
+                    let _ = window.hide();
+                }
             }
             #[cfg(not(desktop))]
             let _ = api;
@@ -170,7 +175,15 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             // off the main thread: a program's request under way may
             // hold the state
             std::thread::spawn(move || {
-                // the save is on disk before anything is let go
+                #[cfg(desktop)]
+                {
+                    if leaving::asks(&app, "close") {
+                        return;
+                    }
+                    let _ = window.hide();
+                }
+                // the save is on disk before anything is let go (on computers `asks` waits for it)
+                #[cfg(not(desktop))]
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 let d = app.state::<Device>();
                 d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
