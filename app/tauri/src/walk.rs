@@ -1183,25 +1183,27 @@ const SCROLL_KIT: &str = "window.__scroll = { inv: (d) => window.__TAURI__.core.
     const imgs = [...sc.querySelectorAll('.ph-tile img')].length;\
     return { n, end: sc.scrollTop - from, gaps, read, imgs, ...d, cpu: c0 && c1 ? (c1.main - c0.main) / 1e6 / N : null }; },\
 };";
-// a few frames far down with the grid made to decode on the page's
-// thread (the old way), which must show in the counts: the step proves
-// each time that it would catch that. Kept to one screen's tiles and let
-// settle: with 60 frames of them (120 to 230 tiles the page decoded),
-// PhotoOpen after took 34 and 61 ms on CI, not 12 to 28. Then the long
-// scroll from the top, which leaves the grid as the steps after it expect
-const SCROLL_LOAD: &str = "(async () => { window.__sl = null; window.__walkTilesByWindow = true;\
-  let back; try { back = await window.__scroll.run(40000, 4); } finally { window.__walkTilesByWindow = false; } await new Promise((r) => setTimeout(r, 1500));\
+// a few frames far down with the grid made to decode as <img> (what a
+// window without bitmaps does), which must show in the counts: the step
+// proves each time that it would catch that. Kept to one screen's tiles and
+// let settle: with 60 frames of them (120 to 230 tiles), PhotoOpen after
+// took 34 and 61 ms on CI, not 12 to 28. Then the long scroll from the top,
+// which leaves the grid as the steps after it expect
+const SCROLL_LOAD: &str = "(async () => { window.__sl = null; window.__walkTilesByImage = true;\
+  let back; try { back = await window.__scroll.run(40000, 4); } finally { window.__walkTilesByImage = false; } await new Promise((r) => setTimeout(r, 1500));\
   const r = await window.__scroll.run(0, 300); window.__sl = { r, back }; })()";
-// Judged on counts, which are the same on every machine: no tile decoded on
-// the page's thread (the worker does them all), no <img> in the grid, at
-// most one draw a frame, the page asked where its elements are no more
-// than the three reads of each draw, at most 6 decodes at once, no video
-// read ahead in a fling; and the old way caught. CPU time and frame gaps
-// are said, not judged: they are the machine's (2026-12-19: 5.32 and
-// 6.73 ms on two runners at once, against a 6.5 ms limit)
+// Judged on counts, which are the same on every machine: tiles decoded, none
+// an <img> in the grid (a canvas keeps its pixels; an <img> is decoded again
+// as it paints), at most one draw a frame, the page asked where its elements
+// are no more than the three reads of each draw, at most 6 decodes at once,
+// no video read ahead in a fling; and the <img> way caught. CPU time and
+// frame gaps are said, not judged: they are the machine's (2026-12-19: 5.32
+// and 6.73 ms on two runners at once, against a 6.5 ms limit; 2026-12-24,
+// the page decoding: 8.5 ms and gaps p50 21, p95 36, against the worker's
+// 6.5 ms and p50 21, p95 41)
 const SCROLL_LOAD_OK: &str = "=(() => { const x = window.__sl; if (!x) return false; const { r, back } = x; const g = [...r.gaps].sort((a, b) => a - b); const q = (f) => g[Math.min(g.length - 1, Math.floor(g.length * f))].toFixed(1);\
-  window.__note = `${r.n} frames to ${Math.round(r.end)} px: ${r.byPage} tiles decoded on the page's thread, ${r.imgs} <img> tiles, ${r.draws} draws, ${r.read} layout reads, ${r.inFlightMost} decodes at most at once, ${r.videosAhead} videos read ahead; the old way: ${back.byPage} on the page's thread, ${back.imgs} <img>; main thread ${r.cpu === null ? 'not read' : r.cpu.toFixed(2) + ' ms'} CPU a frame, gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
-  return r.end > 20000 && r.byPage === 0 && r.imgs === 0 && r.draws <= r.n + 2 && r.read <= 3 * r.draws + 6 && r.inFlightMost <= 6 && r.videosAhead === 0 && back.byPage > 0 && back.imgs > 0; })()";
+  window.__note = `${r.n} frames to ${Math.round(r.end)} px: ${r.decodes} tiles decoded, ${r.imgs} <img> tiles, ${r.draws} draws, ${r.read} layout reads, ${r.inFlightMost} decodes at most at once, ${r.videosAhead} videos read ahead; as <img>: ${back.imgs} <img>; main thread ${r.cpu === null ? 'not read' : r.cpu.toFixed(2) + ' ms'} CPU a frame, gaps p50 ${q(0.5)} p95 ${q(0.95)} max ${g[g.length - 1].toFixed(1)} ms`;\
+  return r.end > 20000 && r.decodes > 0 && r.imgs === 0 && r.draws <= r.n + 2 && r.read <= 3 * r.draws + 6 && r.inFlightMost <= 6 && r.videosAhead === 0 && back.imgs > 0; })()";
 
 // Git opened from Home, timed until its list of repositories shows
 const GIT_HOME_TIMED: &str = "(() => { window.__home = -1; const t = performance.now(); __w.click('.home-page .app', 'Git'); const tick = () => { if (document.querySelector('.git-home .main-col .repo-row')) window.__home = performance.now() - t; else if (performance.now() - t < 5000) requestAnimationFrame(tick); }; tick(); })()";
