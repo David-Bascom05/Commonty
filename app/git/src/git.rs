@@ -175,6 +175,24 @@ pub fn whole_for(d: &Device, local: &Local) -> Result<bool, String> {
     if local.wants_whole(&owner) { d.sync_whole() } else { Ok(false) }
 }
 
+/// The repository a write is of, and whether it writes a record of it
+fn asks_first(a: &Action) -> Option<(&str, bool)> {
+    Some(match a {
+        Action::Create { repo, .. } | Action::Describe { repo, .. } | Action::Visibility { repo, .. } => (repo, true),
+        Action::Rename { to, .. } => (to, true),
+        Action::NewBranch { repo, .. }
+        | Action::DeleteBranch { repo, .. }
+        | Action::Delete { repo }
+        | Action::NewIssue { repo, .. }
+        | Action::Merge { repo, .. }
+        | Action::ReleaseNew { repo, .. }
+        | Action::ReleaseSave { repo, .. }
+        | Action::RunDelete { repo, .. }
+        | Action::SetIssue { repo, .. } => (repo, false),
+        _ => return None,
+    })
+}
+
 /// What git.rs adds to the device (an extension: the device itself is commonty-app-device's)
 pub trait GitExt {
     fn git(&self, action: Action) -> Result<Value, String>;
@@ -238,7 +256,13 @@ impl GitExt for Device {
             local.run(c, action.clone())
         };
         let answer = if writes(&action) {
-            self.git_change(run)
+            // what it asks the users service first, nobody kept from the client
+            commonty_app_device::net::promptly(|| {
+                if let Some((repo, records)) = asks_first(&action) {
+                    self.git_ahead(repo, records);
+                }
+                self.git_change(run)
+            })
         } else {
             // beside whatever has the client: never waited for
             self.git_beside(run)

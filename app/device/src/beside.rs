@@ -2,7 +2,7 @@
 //! CI read comes from the device's read copy, beside whatever has the client
 //! (`Beside`); a change has the client from its first file to its last, so
 //! two never mix, and leaves the sync it asks for to the sync loop (`Held`).
-use crate::device::Device;
+use crate::{device::Device, net::promptly};
 use commonty_git::storage::Storage;
 use commonty_storage::{
     boxes::PieceStore,
@@ -35,6 +35,7 @@ impl Storage for Beside<'_> {
     fn dir(&self) -> &Path { self.view.dir() }
     fn boxes(&self) -> &[BoxRec] { &self.view.cat.boxes }
     fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> { self.view.store(place) }
+    fn removed(&self, place: u64) -> bool { self.view.drained.contains_key(&place) }
     fn list(&self) -> Vec<Listed> { self.view.list() }
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { self.view.get(name).map_err(|e| e.to_string()) }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { self.write(|c| c.put(name, data).map(|_| ())) }
@@ -70,6 +71,7 @@ impl Storage for Held<'_> {
     fn dir(&self) -> &Path { self.c.dir() }
     fn boxes(&self) -> &[BoxRec] { &self.c.cat.boxes }
     fn store(&self, place: u64) -> Option<&Arc<dyn PieceStore>> { self.c.store(place) }
+    fn removed(&self, place: u64) -> bool { self.c.drained.contains_key(&place) }
     fn list(&self) -> Vec<Listed> { self.c.list() }
     fn get(&self, name: &str) -> Result<Vec<u8>, String> { Storage::get(self.c, name) }
     fn put(&mut self, name: &str, data: &[u8]) -> Result<(), String> { Storage::put(self.c, name, data) }
@@ -88,7 +90,8 @@ impl Storage for Held<'_> {
 impl Device {
     /// `f` reads Git's storage beside whatever has the client
     pub fn git_beside<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
-        f(&mut Beside { device: self, view: self.read_copy()?, whole: false })
+        let view = self.read_copy()?;
+        promptly(|| f(&mut Beside { device: self, view, whole: false }))
     }
 
     /// The same on what the boxes hold now, for what goes to others: after a
@@ -101,13 +104,31 @@ impl Device {
         f(&mut Beside { device: self, view: self.read_copy()?, whole: true })
     }
 
+    /// Before a change of `repo` takes the client: what it asks the users
+    /// service first. `records`: it writes a record of the repository, else
+    /// it asks only where it writes in the clear
+    pub fn git_ahead(&self, repo: &str, records: bool) {
+        let Ok(public) = self.git_beside(|c| Ok(commonty_git::repo::locate(c, repo).1)) else { return };
+        let Ok(owner) = self.with_client(|c| Ok(c.owner())) else { return };
+        if records || public {
+            commonty_git::order::ask_ahead(&owner, &commonty_git::order::repo_hash(&owner, repo));
+        }
+    }
+
     /// `f` changes Git's storage, on what the device has. Refused for want
     /// of what the boxes hold, it is made again after a sync, the client held
     /// by nobody meanwhile
     #[track_caller]
     pub fn git_change<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
         match self.git_held(false, &f) {
-            Err(e) if commonty_git::repo::wants_newer(&e) => self.git_held(self.sync_whole()?, &f),
+            Err(e) if commonty_git::repo::wants_newer(&e) => {
+                let whole = self.sync_whole()?;
+                if whole {
+                    // every box answered just now
+                    crate::net::heard_all();
+                }
+                self.git_held(whole, &f)
+            }
             done => done,
         }
     }
@@ -116,7 +137,7 @@ impl Device {
     /// this very work (`sync_whole`)
     #[track_caller]
     pub fn git_held<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String> {
-        self.with_client_mut(|c| f(&mut Held { device: self, c, whole }))
+        promptly(|| self.with_client_mut(|c| f(&mut Held { device: self, c, whole })))
     }
 
     /// `git_change` for work behind the window: it gives way to a change as

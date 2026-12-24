@@ -386,7 +386,7 @@ impl Fresh {
         if let Some(v) = self.views.lock().unwrap_or_else(|e| e.into_inner()).get(repo) {
             return Ok(*v);
         }
-        let v = o.current(repo).map_err(|e| format!("the users service did not say which record is current ({e}): nothing was written"))?;
+        let v = crate::order::asked(repo).unwrap_or_else(|| o.current(repo)).map_err(|e| format!("the users service did not say which record is current ({e}): nothing was written"))?;
         self.views.lock().unwrap_or_else(|e| e.into_inner()).insert(*repo, v);
         Ok(v)
     }
@@ -395,6 +395,8 @@ impl Fresh {
         let h = o
             .order(repo, m.seq, &id_of(&m.encode()), m.public)
             .map_err(|e| format!("the users service did not order the repository's record ({e}): nothing was written"))?;
+        // what another change asked before is older now
+        crate::order::asked(repo);
         self.views.lock().unwrap_or_else(|e| e.into_inner()).insert(*repo, (Some(h), migrated));
         Ok(h)
     }
@@ -422,6 +424,18 @@ impl Fresh {
             self.ordered(o.as_ref(), &repo, m, migrated)?;
         }
         Ok(())
+    }
+
+    // No repository of this name found: an error when the users service has
+    // ordered one and a box that may hold it did not answer. With every box
+    // heard it is what a making that failed half way left, made again
+    fn none_unseen(&self, c: &dyn Storage, repo: &str) -> Result<(), String> {
+        let Some(o) = self.order.clone() else { return Ok(()) };
+        let (head, _) = self.view(o.as_ref(), &crate::order::repo_hash(&c.owner(), repo))?;
+        if head.is_none_or(|h| h.seq <= deleted_at(c, repo)) || all_answer(c) {
+            return Ok(());
+        }
+        Err(format!("{repo} is there already, on a box that does not answer now"))
     }
 
     // the newest record number of the repository this device has seen
@@ -520,12 +534,16 @@ impl Fresh {
     }
 }
 
-// a view just synced, every box in the catalog attached and answering
+// a view just synced, every box of the account attached and answering
 pub fn reached_all(c: &dyn Storage) -> bool {
-    c.current() && !c.boxes().is_empty()
-        && c.boxes()
-            .iter()
-            .all(|b| c.store(b.place).is_some_and(|s| s.free().is_ok()))
+    c.current() && c.boxes().iter().any(|b| !c.removed(b.place)) && all_answer(c)
+}
+
+fn all_answer(c: &dyn Storage) -> bool {
+    c.boxes()
+        .iter()
+        .filter(|b| !c.removed(b.place))
+        .all(|b| c.store(b.place).is_some_and(|s| s.free().is_ok()))
 }
 
 // Repair: a box that was away when a public repository was written catches
@@ -1742,6 +1760,7 @@ fn create_from(
     if let (Some((_, m)), _) = locate(c, repo) {
         return Err(format!("{} is there already", m.repo));
     }
+    fresh.none_unseen(c, repo)?;
     let owner = c.owner();
     let signer = c.device_key();
     let mut m = Meta::new(owner, repo, username);
@@ -1990,6 +2009,7 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
     if let (Some((_, m)), _) = locate(c, to) {
         return Err(format!("{} is there already", m.repo));
     }
+    fresh.none_unseen(c, to)?;
     // read while the old name still has its record
     let secrets = crate::secrets::held(c, repo)?;
     let on_failure = crate::secrets::on_failure(c, repo);

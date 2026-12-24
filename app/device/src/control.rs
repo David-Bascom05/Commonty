@@ -1135,6 +1135,7 @@ impl Device {
         if check.assignment.runner != box_key {
             return Ok(());
         }
+        self.git_ahead(repo, false);
         self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
             commonty_git::checks::store(c, repo, &check, &fresh)
@@ -1210,6 +1211,7 @@ impl Device {
             finished: now(),
         };
         let files = [commonty_git::ci::File { name: "log".into(), kind: commonty_git::record::OutputKind::Log, path: log.clone() }];
+        self.git_ahead(&spec.repo, false);
         let stored = self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
             commonty_git::ci::store(c, &spec.repo, run.clone(), &files, &[], &fresh)
@@ -1255,6 +1257,7 @@ impl Device {
             std::fs::write(&summary_path, page).map_err(|e| e.to_string())?;
             files.push(commonty_git::ci::File { name: "summary.md".into(), kind: commonty_git::record::OutputKind::Artifact, path: summary_path.clone() });
         }
+        self.git_ahead(repo, false);
         let r = self.git_change(|c| {
             let fresh = commonty_git::repo::Fresh::sync(c, 0);
             commonty_git::ci::store(c, repo, run.clone(), &files, &[], &fresh)
