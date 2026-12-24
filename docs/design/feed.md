@@ -65,6 +65,12 @@ grants anything new.
   every namespace. One connection carries every space the device follows.
   When it drops, the next nearest is tried (1 s, doubling to 30 s), and on
   a new network all of them again.
+- A silent box (cable out, no power: packets dropped, nothing refused)
+  closes nothing. The connection's keep-alive brings a datagram every 5 s,
+  so a box not heard for 6.5 s is silent: the device follows the next one
+  at once, between 1.5 and 6.5 s after the box went, and does not dial the
+  silent one again while there is another. Nothing more is sent to know it,
+  directly or through a relay.
 - Steady state: no polling. The connection's QUIC keepalive is the only
   traffic while nothing changes. The app keeps a safety resync every hour
   (`sync::SAFETY_EVERY`), at once on a new network, and one catch-up after

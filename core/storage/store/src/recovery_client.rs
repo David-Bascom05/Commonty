@@ -604,6 +604,18 @@ impl Client {
     // place with neither is down for protection; the region is the Worker's
     // signed word, unknown if it has none
     pub(super) fn protection_places(&self) -> Result<Vec<Place>, Error> {
+        Ok(self.protection_homes()?.into_iter().map(|mut p| {
+            let space=self.stores.get(&p.id).and_then(|s|s.space().ok());
+            p.free=space.map_or(0,|s|s.0);
+            p.up&=space.is_some();
+            p
+        }).collect())
+    }
+
+    /// The same without asking any box for its room (`up`: its home is
+    /// known): from memory and this device's files, so it can run while the
+    /// client is held
+    pub(super) fn protection_homes(&self) -> Result<Vec<Place>, Error> {
         let mut pins = self.home_pins()?;
         if self.worker_key.is_some() {
             let located = self.located();
@@ -620,8 +632,7 @@ impl Client {
         let all = self.cat.boxes.iter().map(|b|(b.place,b.place))
             .chain(self.disk_places.iter().copied());
         Ok(all.map(|(id,base)| {
-            let space=self.stores.get(&id).and_then(|s|s.space().ok());
-            let mut p=Place{id,box_id:base,region:0,home:0,free:space.map_or(0,|s|s.0),up:space.is_some()};
+            let mut p=Place{id,box_id:base,region:0,home:0,free:0,up:true};
             match pins.homes.get(&base) {
                 Some((region, home)) if !region.is_empty() && !home.is_empty() && home != locate::UNKNOWN => {
                     p.region = hash64(region);

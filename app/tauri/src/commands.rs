@@ -2,11 +2,12 @@
 //! the device. Whatever the window sends is checked here
 #[allow(unused_imports)]
 use crate::services::prelude::*;
+use commonty_app_device::buckets;
 use commonty_app_device::device::Device;
 use commonty_app_core::commands::{Admin, BoxView, Mail, Manage, SignIn, Status, Step, Thing, Usage, View};
 use commonty_app_core::lock::Why;
 use commonty_app_core::settings::Settings;
-use tauri::State;
+use tauri::{Manager, State};
 use zeroize::Zeroizing;
 
 #[tauri::command(async)]
@@ -64,7 +65,8 @@ pub fn unlock(app: tauri::AppHandle, device: State<'_, Device>, pin: Option<Zero
     // not answered yet: asked again, and the window told once it is
     let asker = app.clone();
     std::thread::spawn(move || {
-        if asker.state::<Device>().confirm_standing(before, &std::thread::sleep) {
+        let offline = |down| crate::tell::online(&asker, down);
+        if asker.state::<Device>().confirm_standing(before, &std::thread::sleep, &offline) {
             crate::tell::account(&asker);
         }
     });
@@ -275,6 +277,7 @@ pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         "adminBoxesKept" => device.admin_boxes_kept(),
         "removeBox" => device.admin_remove_box(&text("key")?).map(|_| serde_json::Value::Null),
         "runJob" => json(device.run_private_job(&text("repo")?, &text("branch")?, &text("workflow")?, &text("job")?, &text("key")?)),
+        "stopJob" => json(device.stop_private_job(&text("job")?)),
         "collectJobs" => device.collect_private_jobs(),
         "claimTicket" => json(device.make_claim_ticket()),
         "completeClaims" => json(device.complete_claims()),
@@ -428,6 +431,29 @@ pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<se
     // unlocked only
     device.unlocked_here()?;
     device.guests(&action)
+}
+
+/// The window's device, for what outlives one command (buckets.rs)
+#[derive(Clone)]
+pub struct Window(pub tauri::AppHandle);
+
+impl buckets::Holds for Window {
+    fn device(&self) -> &Device {
+        self.0.state::<Device>().inner()
+    }
+}
+
+/// Buckets and their keys (docs/design/buckets.md); a key's secret is in the
+/// answer only when it was just made
+#[tauri::command(async)]
+pub fn buckets(app: tauri::AppHandle, action: buckets::Action) -> Result<serde_json::Value, String> {
+    let device = app.state::<Device>();
+    if !matches!(action, buckets::Action::Waiting {}) {
+        device.activity();
+    }
+    // whose buckets and keys: the account's
+    device.unlocked_here()?;
+    buckets::act(&Window(app.clone()), buckets::PORT, action)
 }
 
 /// Remote computers (docs/design/compute.md): made, listed, started,
