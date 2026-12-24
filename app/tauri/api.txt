@@ -78,7 +78,7 @@ crate::commands: pub fn computers(device: State<'_, Device>, action: serde_json:
 crate::commands: pub fn control(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn crash(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn games(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
-crate::commands: pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
+crate::commands: pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String>
 crate::commands: pub fn git_keys(app: tauri::AppHandle, action: gitkeys::Action) -> Result<serde_json::Value, String>
 crate::commands: pub fn guests(device: State<'_, Device>, action: serde_json::Value) -> Result<serde_json::Value, String>
 crate::commands: pub fn leave(app: tauri::AppHandle, holds: bool, go: Option<String>)

@@ -734,6 +734,7 @@ crate::testing: impl World
 crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
 crate::testing: impl World :: pub fn device_asking(&self, name: &str, transport: Arc<dyn Transport>, users_url: Option<String>) -> Device
 crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
+crate::testing: impl World :: pub fn device_pinning(&self, name: &str, names_key: Key) -> Device
 crate::testing: impl commonty_storage_net::disks::Handle for OldBox
 crate::testing: pub const PIN: &str
 crate::testing: pub fn again(dir: &Path) -> Device

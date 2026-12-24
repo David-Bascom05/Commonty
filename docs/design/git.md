@@ -532,13 +532,14 @@ is shown once.
   is ever given a key's secret.
 - This computer checks the key and writes with its own device key, as for the
   `git` command: branch protection, the queue and CI apply as they do to it.
-- A key names its repositories, every branch of them, and reads. Pushing is a
+- A key names its repositories by the random id in each one's signed record,
+  not by name. It follows a rename, and never reaches a later repository of the
+  same name, whichever device deleted the first and made the second: every
+  request looks up the id the name has now.
+- A key has every branch of its repositories, and reads. Pushing is a
   choice; replacing history and deleting a branch are each one more. It makes no
   repository, and one push is at most 2 GiB.
 - Git LFS does not go over this address yet.
-- Deleting or renaming a repository here stops every key that names it. Done on
-  another device it does not: the key would reach a later repository of the same
-  name.
 
 ### Limited keys: Git's side
 

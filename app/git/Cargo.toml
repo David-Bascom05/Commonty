@@ -28,6 +28,8 @@ serde_json = "1"
 zeroize = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
+commonty-app-authn = { path = "../authn" }
 commonty-app-device = { path = "../device", features = ["testing"] }
 tempfile = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }

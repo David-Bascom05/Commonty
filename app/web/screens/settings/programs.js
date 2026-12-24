@@ -19,7 +19,7 @@ function gitRow(k, done) {
   const used = k.lastUsed ? `used ${when(k.lastUsed)}` : "never used";
   const row = el("c-row", { icon: "key", title: k.name, action: "Stop", danger: true, action2: "Replace",
     confirm: `Programs using ${k.name} will stop working.`,
-    meta: `${k.repos.join(", ")} · ${may(k.actions)} · ${used} · ends ${when(k.ends, false)}` });
+    meta: `${k.repos.join(", ") || "its repository is gone"} · ${may(k.actions)} · ${used} · ends ${when(k.ends, false)}` });
   row.onaction = async () => { try { done(await git({ do: "stop", id: k.id })); } catch (e) { fail(e); } };
   row.onaction2 = async () => { try { done(await git({ do: "replace", id: k.id })); } catch (e) { fail(e); } };
   return row;

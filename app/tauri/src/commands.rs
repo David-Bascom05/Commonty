@@ -366,14 +366,10 @@ pub fn admin(device: State<'_, Device>, action: Admin) -> Result<serde_json::Val
 /// public ones read from the site for the window. The action is checked at
 /// the window's edge before the library takes it (git.rs)
 #[tauri::command(async)]
-pub fn git(app: tauri::AppHandle, device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
+pub fn git(device: State<'_, Device>, action: serde_json::Value, space: Option<String>) -> Result<serde_json::Value, String> { device.in_one_sitting(|| {
     device.activity();
     let what = action["do"].as_str().unwrap_or("?").to_string();
     let action = commonty_app_git::git::action(action)?;
-    // a name that goes takes its program keys with it, whatever follows
-    if let Some(repo) = gitkeys::leaves(&action) {
-        gitkeys::stop_for(&Window(app.clone()), repo)?;
-    }
     let began = std::time::Instant::now();
     let r = match space {
         None => device.git(action),
