@@ -23,7 +23,8 @@ queue made whose run passed, as below, until a commit with a full run: each
 floor workflow dispatched on main at exactly that commit with no base (its
 title the workflow's name alone), every required check passed, and
 `MUST_RUN`'s jobs run, none skipped (storage's `tests`, and at least one
-`vm (…)` job: a full run has no base, so every VM test runs). An admin merge breaks the chain; only a
+`vm (…)` job: a full run has no base, so every VM test runs). A queue merge that tested one part alone (ci.md, A change to one part)
+breaks it too. An admin merge breaks the chain; only a
 full run of the released commit itself closes it then, started by hand
 (the refusal prints the command; docs/design/ci.md has it). For each commit
 of the chain:

@@ -97,11 +97,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # as a release is built, and with home-loss protection, which it has not
-    # yet (core/storage/store/src/protection.rs)
+    # yet (core/storage/store/src/protection.rs); the scale tests beside the
+    # others, on machines of their own
     strategy:
       fail-fast: false
       matrix:
         protection: [false, true]
+        kind: [suite, scale]
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_TERM_COLOR: always
@@ -124,6 +126,7 @@ jobs:
       # a test binary still running after 15 minutes is hung (the
       # slowest takes about 5): every thread's stack is printed, then it fails
       - name: Storage core, store and network tests
+        if: matrix.kind == 'suite'
         env:
           FEATURES: ${{ matrix.protection && '--features commonty-storage/home-loss-protection,commonty-storage-net/home-loss-protection' || '' }}
         run: |
@@ -133,7 +136,8 @@ jobs:
           command -v strace >/dev/null || bash .github/apt-install.sh strace >/dev/null
           # two words, or none
           # shellcheck disable=SC2086
-          cargo test --locked --no-fail-fast $FEATURES -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport &
+          # several test binaries at a time (.github/test-run.py)
+          python3 -B .github/test-run.py --locked --no-fail-fast $FEATURES -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport &
           suite=$!
           while kill -0 "$suite" 2>/dev/null; do
             for pid in $(pgrep -f '/target/(debug|release)/(deps|build)/' || true); do
@@ -149,6 +153,7 @@ jobs:
       # Git is the storage's caller that counts on what a box keeps and drops:
       # its test drives stock git over this storage, in both builds
       - name: Git over this storage
+        if: matrix.kind == 'suite'
         env:
           FEATURES: ${{ matrix.protection && '--features commonty-storage/home-loss-protection' || '' }}
         run: |
@@ -160,6 +165,7 @@ jobs:
       # 1,000,000 accounted entries, and the protection's 1,000,000 pins where
       # it is on, peak heap and time bounded
       - name: Storage scale tests
+        if: matrix.kind == 'scale'
         env:
           SCALE: ${{ matrix.protection && '--features home-loss-protection --test scale_pins' || '' }}
         run: |

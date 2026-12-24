@@ -62,6 +62,11 @@ def main():
     times = times_of(from_env(), file_minutes)
     # the Windows guest tests run in vm-windows, outside vm-required
     windows = [n for n in names if n.startswith("ci-vm-windows")]
+    # a change to one part (changes.py, PARTS): that part's tests alone
+    only = os.environ.get("VM_ONLY", "").split()
+    if set(only) - set(names):
+        raise SystemExit(f"::error::no such VM test: {' '.join(sorted(set(only) - set(names)))}")
+    names = only + windows if only else names
     rest = order([n for n in names if n not in windows], times)
     if not rest or not windows:
         raise SystemExit("::error::no VM tests found in tests/default.nix")

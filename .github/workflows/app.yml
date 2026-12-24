@@ -81,6 +81,8 @@ jobs:
       app_units: ${{ steps.changes.outputs.app_units }}
       sections: ${{ steps.changes.outputs.sections }}
       full: ${{ steps.changes.outputs.full }}
+      part: ${{ steps.changes.outputs.part }}
+      covered: ${{ steps.changes.outputs.covered }}
       full_walk: ${{ steps.changes.outputs.full_walk }}
       run_walk: ${{ steps.plan.outputs.run_walk }}
       run_platforms: ${{ steps.plan.outputs.run_platforms }}
@@ -156,6 +158,7 @@ jobs:
         env:
           ALL: ${{ startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.base == '') || github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
           MAIN_PROVEN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.proven.outputs.platforms_proven == 'true' }}
+          PART: ${{ steps.changes.outputs.part }}
         run: |
           linux='{"os":"ubuntu-24.04","platform":"linux-x86_64"}'
           windows='{"os":"windows-latest","platform":"windows-x86_64"}'
@@ -168,6 +171,8 @@ jobs:
             if [ "$ALL" = true ]; then bundles="[$linux,$windows,$macs]"; else bundles="[$linux]"; fi
             platform_os='["windows-latest","macos-latest","macos-15-intel"]'
           fi
+          # one part's change: one Mac; the Intel one runs in the complete run
+          if [ -n "$PART" ]; then platform_os='["windows-latest","macos-latest"]'; fi
           echo "bundles=$bundles" | tee -a "$GITHUB_OUTPUT"
           echo "platform_os=$platform_os" | tee -a "$GITHUB_OUTPUT"
       - id: walk-shards
@@ -182,6 +187,8 @@ jobs:
           ANDROID: ${{ steps.changes.outputs.android }}
           PACKAGING: ${{ steps.changes.outputs.packaging }}
           UNITS: ${{ steps.changes.outputs.units }}
+          # one part's change that touches no app crate has nothing to lint there
+          NO_LINT: ${{ steps.changes.outputs.part != '' && steps.changes.outputs.app_units == '' }}
           WALK: ${{ steps.changes.outputs.walk }}
           LINUX_PROVEN: ${{ steps.proven.outputs.linux_proven }}
           WALK_PROVEN: ${{ steps.proven.outputs.walk_proven }}
@@ -208,7 +215,7 @@ jobs:
             echo "run_walk=$(both "$(both "$(both "$APP" "$WALK")" "$(unproven "$WALK_PROVEN")")" "$TESTS")"
             echo "run_platforms=$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")"
             # Windows' lint is a test: never on main
-            echo "run_lint=$(both "$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")" "$TESTS")"
+            echo "run_lint=$(both "$(both "$(both "$PLATFORMS" "$(unproven "$PLATFORMS_PROVEN")")" "$TESTS")" "$([ "${NO_LINT:-}" = true ] && echo false || echo true)")"
             # a full run by hand leaves out nothing, not even a proven Android
             echo "run_android=$(both "$ANDROID" "$([ "$ANDROID_PROVEN" = true ] && [ "$DISPATCH" != true ] && echo false || echo true)")"
             # a change to the packaging bundles Linux's for linux-clean in the
@@ -463,9 +470,11 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.units }}
+          COVERED: ${{ needs.changes.outputs.covered }}
         run: |
           p=(); keystore=
           for u in $UNITS; do
+            [[ " $COVERED " == *" $u "* ]] && continue
             case $u in
               commonty-app-keystore) keystore=1 ;;
               *) p+=(-p "$u") ;;
@@ -489,6 +498,7 @@ jobs:
         shell: bash
         env:
           UNITS: ${{ needs.changes.outputs.units }}
+          COVERED: ${{ needs.changes.outputs.covered }}
           # the loopback servers' trust stores against NSS and a real Chrome,
           # and their walls refusing another user (sudo -u nobody): required here
           COMMONTY_TRUST_TEST: "1"
@@ -500,6 +510,7 @@ jobs:
           NODE=$(command -v node)
           p=(); keystore=; device=
           for u in $UNITS; do
+            [[ " $COVERED " == *" $u "* ]] && continue
             case $u in
               commonty-app-keystore) keystore=1 ;;
               *) p+=(-p "$u"); [ "$u" = commonty-app-device ] && device=1 ;;
@@ -684,15 +695,17 @@ jobs:
         shell: bash
         env:
           APP_UNITS: ${{ needs.changes.outputs.app_units }}
+          PART: ${{ needs.changes.outputs.part }}
         run: |
           all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-pages commonty-app-mail commonty-app-git commonty-app-computers commonty-app-passwords commonty-app-games commonty-app-updater commonty-app commonty-loopback commonty-passwords"
+          [ -n "$PART" ] && all=
           echo "units=${APP_UNITS:-$all}" >> "$GITHUB_OUTPUT"
       # each system's own code linted: Windows' in a job of its own
       # (platforms-lint), so it does not add to the tests' time; the two Macs
       # share their code (no app crate has code for one Mac's processor,
       # test_units.py), so one lints it
       - name: Clippy, the app's units
-        if: matrix.os == 'macos-latest' && env.MODE == 'test' && env.CARGO_CACHE_FRESH != 'true'
+        if: matrix.os == 'macos-latest' && env.MODE == 'test' && env.CARGO_CACHE_FRESH != 'true' && steps.app-units.outputs.units != ''
         timeout-minutes: 60
         shell: bash
         env:
@@ -711,7 +724,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/.github/app-build.sh"
           echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
       - name: The tests, built
-        if: env.CARGO_CACHE_FRESH != 'true'
+        if: env.CARGO_CACHE_FRESH != 'true' && steps.app-units.outputs.units != ''
         timeout-minutes: 90
         shell: bash
         env:
@@ -727,7 +740,7 @@ jobs:
       # its ACL (Windows), the caller's identity from the kernel, another user
       # refused (sudo -u nobody, Mac), choosing the program
       - name: Tests
-        if: env.CARGO_CACHE_FRESH != 'true'
+        if: env.CARGO_CACHE_FRESH != 'true' && steps.app-units.outputs.units != ''
         timeout-minutes: 90
         shell: bash
         env:
@@ -768,8 +781,10 @@ jobs:
         shell: bash
         env:
           APP_UNITS: ${{ needs.changes.outputs.app_units }}
+          PART: ${{ needs.changes.outputs.part }}
         run: |
           all="commonty-app-core commonty-app-keystore commonty-app-authn commonty-agent commonty-app-device commonty-app-org commonty-app-photos commonty-app-movies commonty-app-pages commonty-app-mail commonty-app-git commonty-app-computers commonty-app-passwords commonty-app-games commonty-app-updater commonty-app commonty-loopback commonty-passwords"
+          [ -n "$PART" ] && all=
           echo "units=${APP_UNITS:-$all}" >> "$GITHUB_OUTPUT"
       - name: Clippy, the app's units
         timeout-minutes: 60

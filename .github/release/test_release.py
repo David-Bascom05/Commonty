@@ -382,6 +382,20 @@ class Gate(unittest.TestCase):
         full["check_runs"].append(dict(check_run("changes", 1060, id=1060_003), head_sha=BASE))
         self.assertIn("vm.yml vm (*): no run", gate.judge(f, REV))
 
+    def test_a_merge_that_tested_one_part_alone_needs_a_complete_run(self):
+        link = {"merge": {"parents": ["a" * 40, "b" * 40], "tree": "t"}, "candidates": []}
+        link["candidates"] = [{"queue": {"sha": "e" * 40, "tree": "t", "parents": link["merge"]["parents"],
+                                         "message": f"Queue-Base: {'a' * 40}\nQueue-Head: {'b' * 40}\nQueue-PR: 1"},
+                               "jobs": {(1, 1): [{"name": "part-only", "conclusion": "success"}]}}]
+        self.assertEqual(gate.judge_link(link, set()), "its queue run tested the changed part alone")
+        link["candidates"][0]["jobs"][(1, 1)][0]["conclusion"] = "skipped"
+        self.assertNotIn("part alone", gate.judge_link(link, set()) or "")
+
+    def test_a_matrix_of_the_floor_s_job_is_that_job(self):
+        self.assertTrue(gate.is_job("tests (false, scale)", "tests"))
+        self.assertTrue(gate.is_job("tests", "tests"))
+        self.assertFalse(gate.is_job("tests-other", "tests"))
+
     def test_one_bound_queue_commit_that_passed_is_enough(self):
         f = facts()
         failing = facts()["candidates"][0]

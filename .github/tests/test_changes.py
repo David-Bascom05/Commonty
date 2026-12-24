@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # The rules of .github/changes.py: which jobs a pull request's change needs,
 # and that main always runs everything. Run: python3 -B .github/tests/test_changes.py
+import json
+import tempfile
+from unittest import mock
 import os
 import subprocess
 import sys
@@ -8,7 +11,11 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
-import changes  # noqa: E402
+import changes
+import importlib.util
+spec = importlib.util.spec_from_file_location("vm_order", os.path.join(changes.ROOT, ".github/vm-order.py"))
+vm_order = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vm_order)  # noqa: E402
 import units  # noqa: E402
 
 PURE = "core/photos/core"  # stands for a crate with no code for one system
@@ -193,6 +200,67 @@ class Tree(unittest.TestCase):
         self.assertTrue(changes.has_system_code("app/tauri", changes.tree_texts))
 
 
+class Part(unittest.TestCase):
+    """a bug fix confined to one part (PARTS)"""
+    FIX = ["core/storage/store/src/catalog.rs", "core/storage/store/src/client.rs", "core/storage/store/tests/devices.rs"]
+
+    def test_only_a_part_s_own_sources_and_tests_are_that_part(self):
+        self.assertEqual(changes.part_of(self.FIX), "storage")
+        self.assertEqual(changes.part_of(self.FIX + ["core/storage/NOTES.md", "docs/design/ci.md"]), "storage")
+        for other in ["core/storage/store/Cargo.toml", "core/storage/store/api.txt", "core/storage/store/build.rs",
+                      "core/storage/store/tests/contract.rs", "core/storage/store/tests/chains.json",
+                      "core/storage/package.nix", "Cargo.lock", ".github/changes.py", "tests/storage/boxes.py",
+                      "core/network/src/lib.rs", "core/transport/src/lib.rs", "workers/storage/worker.js",
+                      "something/new.rs"]:
+            self.assertIsNone(changes.part_of(self.FIX + [other]), other)
+        for nothing in [None, [], ["docs/design/ci.md"]]:
+            self.assertIsNone(changes.part_of(nothing), nothing)
+
+    def test_every_part_names_what_is_there(self):
+        names, deps = changes.units.graph()
+        vm = vm_order.checks(open(os.path.join(changes.ROOT, "tests/default.nix")).read())
+        for part in changes.PARTS.values():
+            for d in part["dirs"]:
+                self.assertIn(d, deps)
+            self.assertLessEqual(set(part["units"] + part["covered"]), set(names.values()))
+            self.assertLessEqual(set(part["vm"]), {n for n, is_vm in vm.items() if is_vm})
+            self.assertIn("whole", part["vm"], "one whole box")
+            for check in part["checks"]:
+                self.assertIn(check, vm)
+        # what storage.yml tests is what it is said to cover
+        workflow = open(os.path.join(changes.ROOT, ".github/workflows/storage.yml")).read()
+        for unit in changes.PARTS["storage"]["covered"]:
+            self.assertIn(f"-p {unit} ", workflow)
+
+    def test_the_outputs_of_a_part_s_fix(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "out")
+            env = {"GITHUB_OUTPUT": out, "CHANGES_TREE": "true", "GITHUB_REF": "refs/heads/queue/1",
+                   "GITHUB_EVENT_NAME": "workflow_dispatch"}
+            with mock.patch.dict(os.environ, env), mock.patch.object(changes, "changed", return_value=self.FIX), \
+                    mock.patch.object(changes, "show", return_value=""), mock.patch.object(changes, "diff_lines", return_value=[]), \
+                    mock.patch.object(sys, "argv", ["changes.py", "a", "b"]), mock.patch("sys.stderr"):
+                changes.main()
+            got = dict(line.split("=", 1) for line in open(out).read().splitlines())
+        self.assertEqual(got["part"], "storage")
+        self.assertEqual(got["units"].split(), ["commonty-app-device", "commonty-storage"])
+        self.assertEqual(got["app_units"], "")
+        self.assertEqual((got["rust_checks"], got["android"], got["walk"]), ("false", "false", "false"))
+        self.assertEqual((got["storage"], got["vm"]), ("true", "true"))
+        self.assertIn("storage-boxes", got["vm_only"].split())
+        self.assertEqual(got["part_checks"], ".#checks.x86_64-linux.storage-released")
+
+    def test_the_vm_tests_of_a_part_alone(self):
+        def order(only):
+            env = dict(os.environ, VM_ONLY=only, VM_TIMES="{}")
+            return subprocess.run([sys.executable, "-B", os.path.join(changes.ROOT, ".github/vm-order.py")],
+                                  capture_output=True, text=True, env=env)
+        got = dict(line.split("=", 1) for line in order("whole storage-boxes").stdout.splitlines())
+        self.assertEqual(sorted(json.loads(got["checks"])), ["storage-boxes", "whole"])
+        self.assertTrue(json.loads(got["windows"]))
+        self.assertNotEqual(order("no-such-test").returncode, 0)
+
+
 class Main(unittest.TestCase):
     def test_a_push_to_main_is_known(self):
         self.assertTrue(changes.main_push({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}))
@@ -210,7 +278,7 @@ class Main(unittest.TestCase):
         return dict(line.split("=", 1) for line in r.stdout.splitlines())
 
     # the lists (units.py's): every unit and the whole walk, or none
-    LISTS = ("units", "app_units", "sections")
+    LISTS = ("units", "app_units", "sections", "part", "covered", "vm_only", "part_checks")
 
     def test_main_runs_everything_whatever_the_range(self):
         out = self.run_changes({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"})
@@ -219,6 +287,7 @@ class Main(unittest.TestCase):
         self.assertIn("commonty-app", out["units"].split())
         self.assertIn("commonty-storage-core", out["units"].split())
         self.assertEqual(out["sections"], "", "the whole walk")
+        self.assertEqual({out[k] for k in ("part", "covered", "vm_only", "part_checks")}, {""}, "nothing narrowed")
 
     def test_a_queue_run_with_nothing_changed_runs_nothing(self):
         out = self.run_changes({"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/queue/1",

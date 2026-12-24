@@ -1233,6 +1233,33 @@ The rules lean to running: a path they do not know needs every system. What
 they can still miss (a pure crate's body change that only one system's tests
 show) is the queue's blind spot: main tests nothing again.
 
+### A change to one part
+
+A bug fix confined to one part is tested by what tests that part, not by
+everything that links it, so it merges in about the time of that part's own
+tests. A change is one part's when every changed file, notes apart, is a
+`.rs` file under `src/` or `tests/` of that part's crates, contract tests
+excepted (`.github/changes.py`, `PARTS`). Anything else in the change (a
+manifest, an `api.txt`, a build script, a Nix file, the lock, `.github`, a
+shared crate, a path nobody listed) and it is tested as before.
+
+`storage` is the one part so far. Its queue run has:
+
+- `storage.yml`: the storage, network and transport crates' tests, Git over
+  the storage and the scale tests, in both builds.
+- `app.yml`: clippy of the changed crate and the tests of the app's device,
+  which uses the storage; Windows and the Apple silicon Mac build the app
+  (and test the app crates the change touches, of which storage has none);
+  Android only when a changed file has code for it.
+- `os.yml`: the storage's check against the released one in place of every
+  crate's checks.
+- `vm.yml`: the storage VM tests and one whole box (`whole`).
+
+Its `part-only` job records that the run left things out. The release gate
+takes no such run as proof: the released commit, or one between it and that
+merge, needs a complete run (below), or nothing is released. The Intel Mac,
+every other VM test and every other crate's tests run there.
+
 ### apt
 
 A runner's apt once spent 15 minutes on 191 MB: a slow mirror, one file

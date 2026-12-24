@@ -44,7 +44,7 @@ class Workflows(unittest.TestCase):
         self.assertIn("max-parallel: 1\n", js["vm-windows"])
         self.assertIn("check: ${{ fromJSON(needs.changes.outputs.checks) }}", job)
         # nothing is planned first: the tests wait for seconds of work, no nix
-        self.assertEqual(sorted(js), ["changes", "times", "vm", "vm-required", "vm-windows"])
+        self.assertEqual(sorted(js), ["changes", "part-only", "times", "vm", "vm-required", "vm-windows"])
         self.assertIn("needs: changes\n", job)
         self.assertNotIn("nix", js["changes"].replace("tests/default.nix", ""))
         # KVM opened to the Nix build users, and Nix told it is there

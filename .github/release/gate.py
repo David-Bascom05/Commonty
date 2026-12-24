@@ -171,13 +171,17 @@ CHAIN = 100
 # queue run they may be skipped as not needed, the changes job having passed
 # "<id> (*)": a matrix job, at least one of whose jobs ran, and every one passed
 MUST_RUN = {".github/workflows/storage.yml": ["tests"], ".github/workflows/vm.yml": ["vm (*)"]}
+# vm.yml's job that a queue run has when it tested the changed part alone
+# (.github/changes.py, PARTS): such a merge proves nothing for a release, only
+# a complete run does
+PART_ONLY = "part-only"
 
 
 def is_job(name, job):
     """Whether a check run's name is the MUST_RUN job's (a matrix's: any of its jobs)"""
     if job.endswith(" (*)"):
         return name.startswith(job[:-2]) and name.endswith(")")
-    return name == job
+    return name == job or name.startswith(job + " (") and name.endswith(")")
 
 
 def said(message):
@@ -368,6 +372,9 @@ def judge_link(node, names):
     found = [c for c in node.get("candidates") or [] if bound(merge, c.get("queue") or {})]
     if not found:
         return "not a merge the queue made (no queue commit of its tree and both its parents)"
+    if any(j.get("name") == PART_ONLY and j.get("conclusion") == "success"
+           for c in found for jobs in (c.get("jobs") or {}).values() for j in jobs):
+        return "its queue run tested the changed part alone"
     whys = []
     for c in found:
         why = judge_runs(c, names, lambda r, q=c["queue"]: of_queue(r, q), c["queue"]["sha"], strict=False)

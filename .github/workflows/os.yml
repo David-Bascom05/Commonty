@@ -33,6 +33,7 @@ jobs:
       boxes: ${{ steps.changes.outputs.boxes }}
       cargo_nix: ${{ steps.changes.outputs.cargo_nix }}
       rust_checks: ${{ steps.changes.outputs.rust_checks }}
+      part_checks: ${{ steps.changes.outputs.part_checks }}
       ci_windows: ${{ steps.changes.outputs.ci_windows }}
     steps:
       # a run's base is a full commit id or none (the merge queue's, or a full
@@ -167,6 +168,7 @@ jobs:
   # the flake's quick checks and the test files no other job runs, on every
   # change (.github/tests/test_checks_run.py holds the list complete)
   checks:
+    needs: changes
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -190,8 +192,11 @@ jobs:
       - name: The runner's scripts
         run: python3 -B -m unittest discover -s .github/runner -p 'test_*.py'
       - name: Checks
+        env:
+          # one part's change: its flake checks, in place of rust-checks
+          PART_CHECKS: ${{ needs.changes.outputs.part_checks }}
         run: >-
-          nix build -L --no-link --keep-going
+          nix build -L --no-link --keep-going $PART_CHECKS
           .#checks.x86_64-linux.merge-queue
           .#checks.x86_64-linux.public-facts
           .#checks.x86_64-linux.fleet-keys

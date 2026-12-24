@@ -161,6 +161,39 @@ SYSTEM = re.compile(r"""
 API = re.compile(r"^\s*(pub\b|impl\b|unsafe\s+impl\b|macro_rules!|#\[macro_export|#\[derive)")
 
 
+# The parts whose own bug fixes the queue tests by the part alone
+# (docs/design/ci.md, A change to one part). Whatever else links the part is
+# tested by the complete run a release needs (.github/release/gate.py).
+#   dirs     its crates; only their .rs files under src/ and tests/ count, not
+#            the contract tests: a manifest, a build script, an api.txt or
+#            anything else is a change to more than the part
+#   units    also tested: the callers whose tests exercise the part
+#   covered  tested by the part's own workflow, so not again by app.yml
+#   vm       its VM tests and one whole box
+#   checks   its flake checks, instead of every crate's (os.yml)
+PARTS = {
+    "storage": {
+        "dirs": ["core/storage/core", "core/storage/store", "core/storage/net"],
+        "units": ["commonty-app-device"],
+        "covered": ["commonty-storage-core", "commonty-storage", "commonty-storage-net"],
+        "vm": ["storage-boxes", "storage-retention", "storage-disks", "storage-protected", "storage-expiry",
+               "storage-mixed", "storage-speed-net", "whole"],
+        "checks": ["storage-released"],
+    },
+}
+
+
+def part_of(files):
+    """The part every changed file (notes apart) is the source or a test of,
+    else None: in doubt, the change is not one part's"""
+    code = [f for f in files or () if not needs([f], DOCS)]
+    for name, part in PARTS.items():
+        own = re.compile(rf"({'|'.join(part['dirs'])})/(src|tests/(?!contract))[^ ]*\.rs$")
+        if code and all(own.match(f) for f in code):
+            return name
+    return None
+
+
 def matches(f, p):
     if p.startswith("*"):
         return f.endswith(p[1:])
@@ -337,12 +370,25 @@ def main():
     u = units.plan(files, names, deps)
     out["app"] = out["app"] or bool(u["units"]) or u["walk"]
     out["ci_windows"] = ci_windows(files, deps)
+    part = part_of(files)
+    p = PARTS.get(part, {})
+    tested = sorted(set(u["units"]) | set(p.get("units", ())))
+    if part:
+        out["rust_checks"] = False
+        # Android only for code that is Android's
+        out["android"] = any("android" in t for f in files for t in (show(head, f), show(base, f)) if t)
     lines = [f"{k}={'true' if v else 'false'}" for k, v in out.items()]
     # what Windows and the Macs test: the app's crates and the loopback servers
     app_crates = sorted(names[d] for d in deps if d.startswith("app/") or d == "core/loopback")
     lines += [
-        "units=" + " ".join(u["units"]),
-        "app_units=" + " ".join(n for n in u["units"] if n in app_crates),
+        "units=" + " ".join(tested),
+        # of one part's change: the app's crates it touches, not their callers;
+        # empty: Windows and the Mac only build
+        "app_units=" + " ".join(n for n in (u["touched"] if part else u["units"]) if n in app_crates),
+        "part=" + (part or ""),
+        "covered=" + " ".join(p.get("covered", ())),
+        "vm_only=" + " ".join(p.get("vm", ())),
+        "part_checks=" + " ".join(f".#checks.x86_64-linux.{c}" for c in p.get("checks", ())),
         # empty when the whole walk runs
         "sections=" + ("" if u["all"] or u.get("every_section") else ",".join(u["sections"])),
         f"walk={'true' if u['walk'] else 'false'}",

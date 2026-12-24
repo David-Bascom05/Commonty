@@ -64,6 +64,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       vm: ${{ steps.changes.outputs.vm }}
+      part: ${{ steps.changes.outputs.part }}
       base: ${{ steps.list.outputs.base }}
       checks: ${{ steps.list.outputs.checks }}
       windows: ${{ steps.list.outputs.windows }}
@@ -98,6 +99,7 @@ jobs:
       - id: list
         env:
           VM_TIMES: ${{ needs.times.outputs.times }}
+          VM_ONLY: ${{ steps.changes.outputs.vm_only }}
           QUEUE: ${{ startsWith(github.ref, 'refs/heads/queue/') && github.event_name == 'workflow_dispatch' && inputs.base != '' }}
         run: |
           set -euo pipefail
@@ -112,6 +114,17 @@ jobs:
           fi
           echo "base=$base" >> "$GITHUB_OUTPUT"
           python3 -B .github/vm-order.py | tee -a "$GITHUB_OUTPUT"
+
+  # the run's record that it tested one part alone: the release gate then asks
+  # for a complete run (.github/release/gate.py, PART_ONLY)
+  part-only:
+    needs: changes
+    if: needs.changes.outputs.part != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          PART: ${{ needs.changes.outputs.part }}
+        run: echo "this run tests the changes of one part, $PART; a release needs a complete run"
 
   # one job a test, at once, the longest first. Each evaluates its own test at
   # main's head and at the change: the same drv ends green without a build
