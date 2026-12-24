@@ -3,21 +3,67 @@
 //! chain of devices) and a sealed folder on this device for what must
 //! survive a failed save, a lock and a crash. The window's command
 //! (commonty-app-pages) and the tests with two real clients share it
-use crate::pages::{Chain, Objects};
+use crate::pages::{Chain, Objects, Pages, JOURNAL, STATE};
+use commonty_storage::boxes::{sync_dir, Faults};
 use commonty_storage::keys::{seal_to, Key};
 use commonty_storage::Client;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// A file of this device's own, sealed to its key, on disk (and synced) before this returns
-pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String> {
+/// A file of this device's own, sealed to its key, on disk (and synced) before this returns.
+/// `faults`: where a test ends the app
+pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8], faults: Option<&Faults>) -> Result<(), String> {
     use std::io::Write;
+    let step = || faults.map_or(Ok(()), |f| f.step()).map_err(|e| e.to_string());
     let sealed = seal_to(seal, bytes).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = dir.join(format!("{name}.tmp"));
+    step()?;
     let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    f.write_all(&sealed).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dir.join(name)).map_err(|e| e.to_string())
+    let (one, two) = sealed.split_at(sealed.len() / 2);
+    f.write_all(one).map_err(|e| e.to_string())?;
+    step()?;
+    f.write_all(two).and_then(|_| f.sync_all()).map_err(|e| e.to_string())?;
+    step()?;
+    std::fs::rename(&tmp, dir.join(name)).map_err(|e| e.to_string())?;
+    step()?;
+    // the name too: what is sent after this may outlive a power cut
+    sync_dir(dir).map_err(|e| e.to_string())
+}
+
+const ASIDE: &str = ".unread";
+
+/// Pages with what this device kept. What cannot be read is never written
+/// over: it is set aside under another name (the journal first, the
+/// documents if they do not read without it either), the person is told, and
+/// this device's own objects are read from the boxes before anything is
+/// written. An error: nothing could be read or set aside now
+pub fn restored(b: &Boxes) -> Result<Pages, String> {
+    let there = |n: &str| match std::fs::File::open(b.dir.join(n)) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("what Pages kept on this device cannot be read now: {e}")),
+    };
+    let mut said = None;
+    for next in [Some(JOURNAL), Some(STATE), None] {
+        let mut pages = Pages::new(b.device());
+        let sealed = [STATE, JOURNAL].iter().map(|n| Ok(there(n)? && b.kept(n).is_none())).collect::<Result<Vec<_>, String>>()?;
+        let why = match if sealed.contains(&true) { Err("it does not open".to_string()) } else { pages.restore(b) } {
+            Ok(_) => {
+                let aside = std::fs::read_dir(b.dir).is_ok_and(|d| d.flatten().any(|f| f.file_name().to_string_lossy().contains(ASIDE)));
+                if aside && !(there(STATE)? && there(JOURNAL)?) { pages.read_own_first(said); }
+                return Ok(pages);
+            }
+            Err(why) => why,
+        };
+        eprintln!("pages: what was kept here could not be read: {why}");
+        let Some(name) = next else { return Err(why) };
+        if !there(name)? { continue; }
+        let free = (0u32..).map(|i| b.dir.join(format!("{name}{ASIDE}-{i}"))).find(|p| !p.exists()).ok_or("no name left")?;
+        std::fs::rename(b.dir.join(name), free).and_then(|_| sync_dir(b.dir)).map_err(|e| format!("what Pages kept on this device cannot be read, nor set aside: {e}"))?;
+        said = Some("Pages could not read all it kept on this device. The files are set aside, not deleted. Your pages are read from your boxes again; what this device had not sent yet is not among them.".to_string());
+    }
+    unreachable!("the last turn returns")
 }
 
 /// Storage and this device's disk
@@ -55,7 +101,7 @@ impl Objects for Boxes<'_> {
         Chain { start: a.start, links: a.links.iter().map(|l| l.devices.iter().map(|d| d.sign).collect()).collect() }
     }
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        keep_file(self.dir, &self.seal, name, bytes)
+        keep_file(self.dir, &self.seal, name, bytes, self.client.faults.as_deref())
     }
     fn kept(&self, name: &str) -> Option<Vec<u8>> {
         let sealed = std::fs::read(self.dir.join(name)).ok()?;
@@ -130,7 +176,7 @@ impl Objects for Disk<'_> {
         Chain::default()
     }
     fn keep(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        keep_file(self.dir, &self.seal, name, bytes)
+        keep_file(self.dir, &self.seal, name, bytes, None)
     }
     fn kept(&self, _name: &str) -> Option<Vec<u8>> {
         None

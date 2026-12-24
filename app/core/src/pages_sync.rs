@@ -158,6 +158,11 @@ pub struct Syncing {
     journaled: HashMap<DocId, i32>,
     // edits kept on this device and not yet in storage
     journal: Vec<(DocId, Vec<u8>)>,
+    // the journal on the disk lacks something
+    unkept: bool,
+    // see `read_own_first`
+    behind: bool,
+    pub(super) said: Option<String>,
     flusher: Flusher,
     // what has been taken from the boxes' objects, and refused
     ledgers: HashMap<DocId, Ledger>,
@@ -215,10 +220,13 @@ fn unb64(s: &str) -> Result<Vec<u8>, String> {
     base64::engine::general_purpose::STANDARD.decode(s).map_err(err)
 }
 
-const STATE: &str = "state";
-const JOURNAL: &str = "journal";
+pub(crate) const STATE: &str = "state";
+pub(crate) const JOURNAL: &str = "journal";
 // a journal this large is folded into the state instead of rewritten again
 const JOURNAL_MOST: usize = 1 << 20;
+// The most it holds while the disk has no room for those: it is written anew
+// with every edit
+const JOURNAL_FULL: usize = 8 << 20;
 
 impl Pages {
     pub(super) fn doc_ref(&self, id: &DocId) -> Option<&Doc> {
@@ -259,6 +267,7 @@ impl Pages {
     /// Edits made since they were last journaled, kept as updates in the
     /// journal (memory): the next `after_edit` or `push` makes them durable
     fn journal_touched(&mut self) {
+        self.sync.unkept |= !self.touched.is_empty();
         let mut ids = std::mem::take(&mut self.touched);
         ids.sort();
         ids.dedup();
@@ -275,7 +284,21 @@ impl Pages {
     pub fn after_edit(&mut self, o: &mut dyn Objects, now_ms: u64) -> Result<(), String> {
         self.journal_touched();
         self.sync.flusher.edited(now_ms);
-        self.save(o, self.journal_size() > JOURNAL_MOST)
+        self.keep_edits(o)
+    }
+
+    // The edits on this device's disk: in the journal, and with the whole
+    // documents once it has grown. No room for those: in the journal all the
+    // same, until it is full too
+    fn keep_edits(&mut self, o: &mut dyn Objects) -> Result<(), String> {
+        let size = self.journal_size();
+        let whole = if size > JOURNAL_MOST { self.save(o, true) } else { Err(String::new()) };
+        let kept = match whole {
+            Ok(()) => return Ok(()),
+            Err(e) if size > JOURNAL_FULL => Err(e),
+            Err(_) => self.save(o, false),
+        };
+        kept.map_err(|e| format!("its disk does not take it ({e}). Free some space before you lock or close the app: until then what you typed is only in this window"))
     }
 
     fn journal_size(&self) -> usize {
@@ -291,16 +314,32 @@ impl Pages {
         if force || self.sync.flusher.due(now_ms) { self.push(o) } else { Ok(0) }
     }
 
-    /// This device's changes since the last flush, one object for each
-    /// document that has any. A failure leaves every range as it was
+    /// This device's changes since the last flush, an object for each
+    /// document that has any, more where one would be too large. A failure
+    /// leaves every range as it was. What goes out is on this device's disk
+    /// first and stays there: its next edits are numbered on from these,
+    /// whether a box can be asked or not
     pub fn push(&mut self, o: &mut dyn Objects) -> Result<usize, String> {
-        self.journal_touched();
+        // its own objects are read first (`read_own_first`)
+        if !self.caught_up(o) { return Ok(0); }
+        // whatever is to be sent, also of a batch refused halfway
+        self.touched = self.all_ids().into_iter().filter(|id| self.doc_ref(id).is_some_and(|d| d.own_counter() > self.sync.journaled.get(id).copied().unwrap_or(0))).collect();
+        if !self.touched.is_empty() || self.sync.unkept {
+            self.journal_touched();
+            self.keep_edits(o)?;
+        }
         let me = o.device();
         let at = o.chain().position();
         let mut n = 0;
-        for id in self.all_ids() {
+        let mut left = self.all_ids();
+        while let Some(&id) = left.last() {
             let from = self.sync.pushed.get(&id).copied().unwrap_or(0);
-            let Some(Ok(Some((to, body)))) = self.doc_ref(&id).map(|d| d.peek_since(from)) else { continue };
+            // as many objects as it takes: none larger than the others read
+            let (to, body) = match self.doc_ref(&id).map(|d| d.peek_some(from)) {
+                Some(Ok(Some(x))) => x,
+                Some(Err(e)) => { self.problem(format!("{} is not sent: {e}", hex(&id))); left.pop(); continue }
+                _ => { left.pop(); continue }
+            };
             let seq = self.sync.own_seq.get(&id).copied().unwrap_or(0) + 1;
             let signed = update::seal_with(id, self.kind_of(&id), seq, at, &body, me, &|m| o.sign(m));
             let packed = update::pack(&signed, &body);
@@ -315,7 +354,7 @@ impl Pages {
             n += 1;
         }
         self.sync.flusher.flushed();
-        self.sync.journal.clear();
+        // the journal goes once the whole documents are on the disk (`save`)
         let compacted = self.compact(o);
         self.save(o, true)?;
         compacted?;
@@ -364,6 +403,28 @@ impl Pages {
         Ok(())
     }
 
+    /// What this device kept could not be read, and is told once: until its
+    /// own objects are read from the boxes again nothing is written, as an
+    /// edit made now would carry the number of one made before
+    pub fn read_own_first(&mut self, said: Option<String>) {
+        self.sync.behind = true;
+        self.sync.said = said;
+    }
+
+    /// Whether edits wait for `read_own_first`
+    pub fn behind(&self) -> bool {
+        self.sync.behind
+    }
+
+    /// Asked of the storage itself, which lists every object. One read and
+    /// refused is not waited for
+    pub fn caught_up(&mut self, o: &dyn Objects) -> bool {
+        let me = o.device();
+        self.sync.behind = self.sync.behind && o.list(ROOT).iter().any(|p| !self.sync.seen.contains(p)
+            && !self.sync.refused_at.contains_key(p) && parse_path(p).is_some_and(|f| f.2 == me));
+        !self.sync.behind
+    }
+
     // what a pull asks for, in its order
     fn not_taken(&self, o: &dyn Objects) -> Vec<(DocId, Put, DeviceKey, u64, String)> {
         let side = sidebar_id(PRIVATE);
@@ -386,6 +447,17 @@ impl Pages {
         self.not_taken(o).into_iter().map(|f| f.4).collect()
     }
 
+    // The number of an object of this device's is never used twice, whether
+    // the object can be read now or not: the others read each name once
+    fn number_on(&mut self, o: &dyn Objects) {
+        let me = o.device();
+        for (id, what, dev, seq) in o.list(ROOT).iter().filter(|p| !self.sync.seen.contains(*p)).filter_map(|p| parse_path(p)) {
+            if dev != me { continue; }
+            let last = if what == Put::Update { self.sync.own_seq.entry(id) } else { self.sync.snap_seq.entry(id) }.or_insert(0);
+            *last = (*last).max(seq);
+        }
+    }
+
     /// Other devices' updates and snapshots (and this device's own, on a
     /// fresh start), each checked before it is taken; one that fails is left
     /// out, counted in `refused`, and never read again. Returns how many
@@ -394,6 +466,7 @@ impl Pages {
         let chain = o.chain();
         let side = sidebar_id(PRIVATE);
         let me = o.device();
+        self.number_on(o);
         let mut found = self.not_taken(o);
         let mut fresh: Vec<DocId> = vec![];
         // the sidebar read back from storage, not one this device already holds (with edits of its own to send)
@@ -494,6 +567,8 @@ impl Pages {
 
     /// The journal and, when `full`, every document whole, written to this device
     pub fn save(&mut self, o: &mut dyn Objects, full: bool) -> Result<(), String> {
+        // nothing here that storage has not
+        if self.sync.behind { return Ok(()); }
         if full {
             let s = self.saved()?;
             o.keep(STATE, &serde_json::to_vec(&s).map_err(err)?)?;
@@ -503,6 +578,7 @@ impl Pages {
             let j: Vec<(String, String)> = self.sync.journal.iter().map(|(i, b)| (hex(i), b64(b))).collect();
             o.keep(JOURNAL, &serde_json::to_vec(&j).map_err(err)?)?;
         }
+        self.sync.unkept = false;
         Ok(())
     }
 
@@ -581,7 +657,7 @@ impl Pages {
                 // a journaled edit of a document the state does not hold yet: the document begins here
                 if id != sidebar_id(PRIVATE) && !self.pages.contains_key(&id) { self.pages.insert(id, Doc::new(id, &self.device).map_err(err)?); }
                 if let Some(d) = if id == sidebar_id(PRIVATE) { self.sidebar(PRIVATE).ok() } else { self.pages.get_mut(&id) } {
-                    d.import(&body).map_err(err)?;
+                    d.import_own(&body).map_err(err)?;
                 }
                 self.sync.journal.push((id, body));
             }
