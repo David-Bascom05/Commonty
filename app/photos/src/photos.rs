@@ -16,6 +16,7 @@ use commonty_photos_store::{Added, Blobs, Photos};
 use commonty_storage::merged;
 use serde_json::{json, Value};
 use crate::photos_fit::Fitted;
+use crate::photos_saves as saves;
 use std::path::PathBuf;
 use commonty_app_device::sitting::{OfSitting, Sitting};
 use std::sync::{Arc, Mutex, RwLock};
@@ -123,14 +124,26 @@ pub fn recap(device: &Device) {
 
 pub struct Store<'a>(pub &'a Device);
 
+impl Store<'_> {
+    // whether storage keeps a second copy of this file apart
+    fn copied(&self, name: &str) -> Result<bool, String> {
+        let copy = format!("{name} (conflict from ");
+        Ok(self.0.read_copy()?.list().iter().any(|l| l.name.starts_with(&copy)))
+    }
+}
+
 impl Blobs for Store<'_> {
     // read with no client held while the boxes answer (plans.rs)
-    fn get(&self, name: &str) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, 0, u64::MAX) }
+    fn get(&self, name: &str) -> Result<Vec<u8>, String> {
+        if saves::is_album(name) { return saves::get(self.0, name); }
+        commonty_app_device::plans::read(self.0, name, 0, u64::MAX)
+    }
     // a small file by Device::save_file (plain screen state into the inbox
     // while a sync runs, anything else into the client), larger ones as the
     // uploader does
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
+        if saves::is_album(name) && saves::fits(bytes.len()) { return saves::put(self.0, name, bytes); }
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
             return self.0.by("photos").save_file(name, bytes);
         }
@@ -138,16 +151,22 @@ impl Blobs for Store<'_> {
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
+        if saves::is_album(name) { return saves::delete(self.0, name); }
         self.0.by("photos").with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
     }
     // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
+        // copies storage already keeps apart are folded there
+        if saves::is_album(name) && !self.copied(name)? { return saves::update(self.0, name, change); }
         self.0.by("photos").with_client_mut(|c| merged::update(c, name, join, change))
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
-            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
+        let named = |c: &commonty_storage::client::Client| c.list().into_iter().filter(|l| l.name.starts_with(prefix))
+            .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect();
+        // albums are listed from the read copy, which no sync holds
+        if saves::is_album(prefix) { return saves::list(self.0, prefix, named(&*self.0.read_copy()?)); }
+        self.0.with_client(|c| Ok(named(c)))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
@@ -385,6 +404,8 @@ pub trait PhotosExt {
     fn photos_bring(&self, files: Vec<Bring>) -> Result<Brought, String>;
     fn photos_album_named_add(&self, name: &str, ids: &[[u8; 32]]) -> Result<(), String>;
     #[cfg(not(target_os = "android"))]
+    fn photos_save_originals(&self, action: &Value, folder: &std::path::Path) -> Result<usize, String>;
+    #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String>;
     #[cfg(not(target_os="android"))]
     fn photos_add_paths(&self,paths:Vec<std::path::PathBuf>)->Result<Value,String>;
@@ -512,6 +533,23 @@ impl PhotosExt for Device {
         lib.album(&b, &album, |l| l.album_add(&album, ids))
     }
 
+    /// Several originals into a folder the person picked (an album, or what
+    /// is selected in it). Nothing there is written over. How many were saved.
+    #[cfg(not(target_os = "android"))]
+    fn photos_save_originals(&self, action: &Value, folder: &std::path::Path) -> Result<usize, String> {
+        self.photos_unlocked()?;
+        let p = photos(self)?;
+        let lib = p.read().unwrap_or_else(|e| e.into_inner());
+        let shown = self.hidden_open();
+        let ids = checked(&lib, action, shown)?;
+        for i in &ids {
+            let name = lib.get(i, shown).ok_or("no such photo")?.name.clone();
+            let bytes = lib.original(&Store(self), i, shown)?;
+            save_new(folder, &name, &bytes)?;
+        }
+        Ok(ids.len())
+    }
+
     /// A photo's original, byte for byte, and its name: what Download saves.
     #[cfg(not(target_os = "android"))]
     fn photos_original(&self, action: &Value) -> Result<(String, Vec<u8>), String> {
@@ -599,7 +637,7 @@ impl PhotosExt for Device {
             opened(self)?.fitted.ahead(&ids, size);
             return Ok(json!({ "ok": true }));
         }
-        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "places") {
+        if matches!(what, "open" | "session" | "summary" | "month" | "details" | "albums" | "album" | "places") {
             let lib = p.read().unwrap_or_else(|e| e.into_inner());
             checked(&lib, action, shown)?;
             return match what {
@@ -625,8 +663,8 @@ impl PhotosExt for Device {
                 "details" => Ok(json!(lib.get(&id(action)?, shown).ok_or("no such photo")?)),
                 // [id, lat, lon, taken] each, for the map's clusters
                 "places" => Ok(json!(lib.places().iter().map(|(i, lat, lon, t)| json!([hex::encode(i), lat, lon, t])).collect::<Vec<_>>())),
-                _ => Ok(json!(lib.albums_shown(shown).iter().map(|(k, name, items)| json!({ "id": k, "name": name, "count": items.len(),
-                    "cover": items.first().map(hex::encode), "items": items.iter().map(hex::encode).collect::<Vec<_>>() })).collect::<Vec<_>>())),
+                "album" => album_view(&lib, &album_id(action)?, shown),
+                _ => Ok(json!(lib.albums_shown(shown).iter().map(|(k, name, items)| album_card(&lib, k, name, items, shown)).collect::<Vec<_>>())),
             };
         }
         let mut lib = p.write().unwrap_or_else(|e| e.into_inner());
@@ -658,8 +696,8 @@ impl PhotosExt for Device {
                 Ok(json!({ "ok": true }))
             }
             "emptyTrash" => Ok(json!({ "gone": lib.purge(&b, commonty_app_device::device::now() as i64, true, shown)? })),
-            "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" => {
-                let album = action["album"].as_str().filter(|a| a.len() == 32 && a.bytes().all(|c| c.is_ascii_hexdigit())).ok_or("say which album")?.to_string();
+            "albumNew" | "albumAdd" | "albumRemove" | "albumDelete" | "albumOrder" => {
+                let album = album_id(action)?;
                 let entries = ids.clone();
                 let name = action["name"].as_str().unwrap_or("").to_string();
                 let now = commonty_app_device::device::now() as i64;
@@ -667,8 +705,32 @@ impl PhotosExt for Device {
                     "albumNew" => l.album_new(&album, &name, now),
                     "albumAdd" => l.album_add(&album, &entries),
                     "albumRemove" => l.album_remove(&album, &entries),
+                    "albumOrder" => l.album_order(&album, &entries),
                     _ => { l.albums.remove(&album); Ok(()) }
                 })?;
+                if what == "albumOrder" { lib.album_details(&b, &album, |d| d.by_hand = true)?; }
+                Ok(json!({ "ok": true }))
+            }
+            // its name, description, cover and kind of order: what is given
+            "albumEdit" => {
+                let album = album_id(action)?;
+                if let Some(name) = action["name"].as_str() {
+                    lib.album(&b, &album, |l| l.album_rename(&album, name))?;
+                }
+                let about: Option<String> = action["about"].as_str().map(|t| t.chars().take(1000).collect());
+                let cover = match action["cover"].as_str() {
+                    Some(c) if lib.library().albums.get(&album).is_some_and(|a| a.items.iter().any(|i| hex::encode(i) == c)) => Some(c.to_string()),
+                    Some(_) => return Err("that photo is not in the album".into()),
+                    None => None,
+                };
+                let by_hand = action["manual"].as_bool();
+                if about.is_some() || cover.is_some() || by_hand.is_some() {
+                    lib.album_details(&b, &album, |d| {
+                        if let Some(about) = about { d.about = about; }
+                        if cover.is_some() { d.cover = cover; }
+                        if let Some(by_hand) = by_hand { d.by_hand = by_hand; }
+                    })?;
+                }
                 Ok(json!({ "ok": true }))
             }
             _ => Err("not a Photos request".into()),
@@ -761,6 +823,64 @@ fn checked(lib: &Photos, action: &Value, shown: bool) -> Result<Vec<[u8; 32]>, S
     Ok(ids)
 }
 
+// A new file in `folder`, named as the photo is: only the last part of the
+// name (it may come from another device or an import), numbered if taken
+#[cfg(not(target_os = "android"))]
+fn save_new(folder: &std::path::Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name: String = name.chars().filter(|c| !c.is_control() && !"<>:\"|?*".contains(*c)).take(180).collect();
+    let name = name.trim_start_matches('.').trim_end_matches(['.', ' ']);
+    let name = if name.is_empty() { "photo" } else { name };
+    let (stem, ext) = match name.rfind('.') { Some(i) => name.split_at(i), None => (name, "") };
+    for n in 1..10_000 {
+        let file = if n == 1 { name.to_string() } else { format!("{stem} ({n}){ext}") };
+        let path = folder.join(file);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => return f.write_all(bytes).and_then(|_| f.sync_all()).map_err(|e| {
+                // half a photo is not left looking like one
+                let _ = std::fs::remove_file(&path);
+                format!("{name} not saved: {e}")
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{name} not saved: {e}")),
+        }
+    }
+    Err(format!("{name} not saved: too many files of that name"))
+}
+
+fn album_id(action: &Value) -> Result<String, String> {
+    action["album"].as_str().filter(|a| a.len() == 32 && a.bytes().all(|c| c.is_ascii_hexdigit())).map(str::to_string).ok_or_else(|| "say which album".into())
+}
+
+// the chosen cover while it is in the album and shown, else the first photo
+fn cover_of(lib: &Photos, album: &str, items: &[[u8; 32]]) -> Option<String> {
+    let chosen = lib.library().details.get(album).and_then(|d| d.cover.as_ref());
+    chosen.filter(|c| items.iter().any(|i| hex::encode(i) == **c)).cloned().or_else(|| items.first().map(hex::encode))
+}
+
+// an album as the list shows it; `items` are the ones shown
+fn album_card(lib: &Photos, id: &str, name: &str, items: &[[u8; 32]], shown: bool) -> Value {
+    let taken = || items.iter().filter_map(|i| lib.get(i, shown)).map(|i| i.taken);
+    json!({ "id": id, "name": name, "count": items.len(), "cover": cover_of(lib, id, items), "from": taken().min(), "to": taken().max(),
+        "items": items.iter().map(hex::encode).collect::<Vec<_>>() })
+}
+
+// one album's page: its photos oldest first, or as the person put them
+fn album_view(lib: &Photos, id: &str, shown: bool) -> Result<Value, String> {
+    let a = lib.library().albums.get(id).ok_or("no such album")?;
+    let d = lib.library().details.get(id).cloned().unwrap_or_default();
+    let mut entries: Vec<index::Entry> = a.items.iter().filter_map(|i| lib.get(i, shown)).map(commonty_photos_core::library::entry).collect();
+    if !d.by_hand { entries.sort_by(|a, b| a.taken.cmp(&b.taken).then(a.id.cmp(&b.id))); }
+    let items: Vec<[u8; 32]> = entries.iter().map(|e| e.id).collect();
+    let entries: Vec<Value> = entries.iter().map(|e| {
+        let mut v = entry(lib, e);
+        v["month"] = json!(e.month());
+        v
+    }).collect();
+    Ok(json!({ "id": id, "name": a.name, "about": d.about, "cover": cover_of(lib, id, &items), "manual": d.by_hand, "entries": entries }))
+}
+
 /// Part of a video for the `photo:` scheme: "/<token>/m/<id>" (or a shared
 /// album's, "/<token>/a/<album>/m/<id>"), from
 /// `start`, at most `len`: the bytes, where they start, the file's length.
@@ -818,6 +938,21 @@ pub fn fit_size(dims: &str) -> Option<(u32, u32)> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_saved_original_stays_in_the_folder_and_writes_over_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let into = tmp.path().join("in");
+        std::fs::create_dir(&into).unwrap();
+        for name in ["a.jpg", "a.jpg", "../../a.jpg", "..\\..\\b.jpg", "/etc/c.jpg", "..", ".hidden", "n:u\0l?.jpg"] {
+            super::save_new(&into, name, name.as_bytes()).unwrap();
+        }
+        let names: std::collections::BTreeSet<String> = std::fs::read_dir(&into).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        let want = ["a.jpg", "a (2).jpg", "a (3).jpg", "b.jpg", "c.jpg", "photo", "hidden", "nul.jpg"];
+        assert_eq!(names, want.iter().map(|n| n.to_string()).collect());
+        assert_eq!(std::fs::read(into.join("a.jpg")).unwrap(), b"a.jpg", "the first is as it was");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1, "nothing outside the folder");
+    }
     use super::*;
 
     // GStreamer's reading of GST_PLUGIN_FEATURE_RANK: the last rank given for a name

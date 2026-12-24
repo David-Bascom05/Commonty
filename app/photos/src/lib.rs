@@ -7,6 +7,8 @@ mod e2e;
 #[cfg(all(test, unix))]
 mod e2e_album;
 #[cfg(all(test, unix))]
+mod e2e_albums_saved;
+#[cfg(all(test, unix))]
 mod e2e_used;
 pub mod map;
 pub mod photos;
@@ -16,6 +18,7 @@ pub mod photos_backup;
 pub mod photos_fit;
 pub mod photos_import;
 pub mod photos_mend;
+mod photos_saves;
 
 use commonty_accounts_worker::content::Namespace;
 use commonty_app_device::device::Device;
