@@ -117,15 +117,21 @@ export function inHomeOrder(apps) {
 }
 
 // Home arranged: here at once, then the app keeps it. Home is not drawn
-// again for it: it already shows the order
+// again for it, as it already shows the order, unless the app said no: then
+// it shows the one that is kept
 export async function setHomeOrder(keys) {
   const mine = [...keys];
   arranging = mine;
+  let kept = false;
   try {
     const r = await settingsWrite(() => invoke("apps", { action: { do: "order", keys: mine } }));
     if (status?.settings) status.settings.homeOrder = r.homeOrder;
+    kept = true;
   } finally {
-    if (arranging === mine) arranging = null;
+    if (arranging === mine) {
+      arranging = null;
+      if (!kept) changed();
+    }
   }
 }
 
