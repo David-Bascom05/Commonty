@@ -1,0 +1,8 @@
+# commonty-accounts-local: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone)] pub struct Local
+crate: #[derive(Clone)] pub struct Local :: pub now: Arc<Mutex<u64>>
+crate: #[derive(Clone)] pub struct Local :: pub service: Arc<Mutex<Service>>
+crate: impl Local
+crate: impl Local :: pub fn advance(&self, secs: u64)
+crate: impl Local :: pub fn new(service: Service) -> Local
+crate: impl Transport for Local

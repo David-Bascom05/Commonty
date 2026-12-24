@@ -19,6 +19,7 @@ in
 {
   imports = [ (import ./ci-vm.nix { inherit inputs self; }) ];
   name = lib.mkForce "public-ci-vm";
-  containers.box.environment.systemPackages = [ agent device gitBox storage ];
+  containers.box.environment.systemPackages = [ agent device gitBox storage
+    (pkgs.callPackage ../../core/ci/package.nix { publicTesting = true; }) ];
   containers.box.environment.variables.COMMONTY_GIT_BOX = lib.getExe gitBox;
 }

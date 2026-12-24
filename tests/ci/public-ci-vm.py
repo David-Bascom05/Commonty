@@ -4,7 +4,7 @@ def waiting(check, timeout):
     try:
         box.wait_until_succeeds(check, timeout=timeout)
     except Exception:
-        print(box.execute("tail -n 40 /root/ctl.log /root/public-run.log /root/report.json; ps -eo pid,args | grep -E 'commonty|ci-fixture' ; ss -ltnp")[1])
+        print(box.execute("tail -n 40 /root/ctl.log /root/public-run.log /root/report.json; ps -eo pid,args | grep -E 'commonty|ci-fixture|public-fixture' ; ss -ltnp")[1])
         raise
 
 box.start()
@@ -36,7 +36,7 @@ space = box.succeed("commonty-test-agent owner /root/device").strip()
 
 # the controller, and the box's agent: never claimed, it publishes its CI
 # record and waits for a public notice
-box.succeed("(commonty-ci-fixture controller /root/ctl > /root/ctl.out 2> /root/ctl.log &)")
+box.succeed("(commonty-ci-public-fixture controller /root/ctl > /root/ctl.out 2> /root/ctl.log &)")
 box.wait_until_succeeds("grep -q 'controller ready' /root/ctl.out", timeout=60)
 account = box.succeed("cat /root/ctl/account").strip()
 pins = json.loads(box.succeed("commonty-ci-fixture pins"))
@@ -51,9 +51,9 @@ box.succeed(f"(commonty-control-agent public-run /root/box.json /root/box-key {r
 waiting("grep -q 'ci-transport ok' /root/ctl.log", 60)
 
 # the device: submitted, placed, sent
-box.succeed(f"commonty-ci-fixture public-send /root/pub /var/lib/store {space} /root/w {account}")
+box.succeed(f"commonty-ci-public-fixture public-send /root/pub /var/lib/store {space} /root/w {account}")
 waiting("jq -e '.state == \"candidate\"' /root/report.json", 900)
 # the results and the box's check, read back from the store and opened
-print(box.succeed(f"commonty-ci-fixture public-check /root/pub /var/lib/store {space}"))
+print(box.succeed(f"commonty-ci-public-fixture public-check /root/pub /var/lib/store {space}"))
 # what went through the store is sealed: the job's log words are in no byte
 box.fail("grep -r -q 'run_finished' /var/lib/store")

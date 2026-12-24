@@ -126,3 +126,6 @@ pub mod reference_index;
 
 pub mod outbox;
 pub mod writes;
+
+// stores that keep no retention, wherever they are written
+pub use commonty_storage_pieces::no_retention;

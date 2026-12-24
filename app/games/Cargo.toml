@@ -7,13 +7,13 @@ license.workspace = true
 rust-version = "1.92"
 
 [dependencies]
+commonty-accounts-wire = { path = "../../core/accounts/wire" }
 commonty-app-core = { path = "../core" }
 commonty-app-device = { path = "../device" }
 commonty-app-computers = { path = "../computers" }
 commonty-accounts = { path = "../../core/accounts/client" }
 commonty-accounts-core = { path = "../../core/accounts/core" }
 commonty-accounts-guests = { path = "../../core/accounts/guests" }
-commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
 # the catalogue and its rules, and mods from their sources
 commonty-games-core = { path = "../../core/games/core" }
@@ -32,6 +32,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
+commonty-accounts-worker = { path = "../../core/accounts/worker" }
 commonty-app-device = { path = "../device", features = ["testing"] }
 commonty-app-keystore = { path = "../keystore" }
 ed25519-dalek = "2"

@@ -14,7 +14,7 @@ use commonty_accounts_core::signin::DEVICE;
 use commonty_accounts_worker::local::{pump, serve};
 use commonty_accounts_worker::mailside::MailSide;
 use commonty_accounts_worker::service::Service;
-use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
 use commonty_mail::keys::{mail_public, mail_secret};
 use commonty_mail::sealed::{open, Head, Sealed};
 use commonty_mail_box::{Answer, Hold, HttpHold};

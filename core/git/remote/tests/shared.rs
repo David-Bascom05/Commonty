@@ -1,7 +1,9 @@
-use commonty_accounts::{transport::Local as Transport, Speaker, Users};
+use commonty_accounts_local::Local as Transport;
+use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::{access::{Kind, Service}, log::{Action, Entry}};
 use commonty_accounts_keys::{content::{BoxStore, Content}, KeyRing};
-use commonty_accounts_worker::{content::Namespace, service::Service as Worker, wire::{Act, SSH_NAMESPACE}};
+use commonty_accounts_worker::service::Service as Worker;
+use commonty_accounts_wire::{content::Namespace, wire::{Act, SSH_NAMESPACE}};
 use commonty_git::{app::Local, gitcli::Git, repo::{self, Fresh, Update}, shared::SharedStorage};
 use commonty_storage::{boxes::MemStore, keys::FileDeviceKey};
 use ed25519_dalek::SigningKey;

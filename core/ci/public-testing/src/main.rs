@@ -1,4 +1,4 @@
-//! A public job end to end (docs/design/ci.md, Carrying a public job), for
+//! commonty-ci-public-fixture: a public job end to end (docs/design/ci.md, Carrying a public job), for
 //! tests/ci/public-ci-vm: the controller (the real engine and a real names
 //! log, served on /v2/client), and the device (the client library: the
 //! input signed by the device, submitted, placed, both permits, the
@@ -22,7 +22,7 @@ use std::{
 };
 
 const URL: &str = "http://127.0.0.1:8790";
-pub const RELEASE: &str = "7777777777777777777777777777777777777777777777777777777777777777";
+const RELEASE: &str = "7777777777777777777777777777777777777777777777777777777777777777";
 
 fn key(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
@@ -60,10 +60,11 @@ fn contract() -> ServiceContract {
 }
 
 /// The names log: "ann", whose device is key 3 (the device fixture's)
-fn names(fleet: [u8; 32]) -> (commonty_accounts_worker::service::State, u64, String) {
-    use commonty_accounts::{transport::Local, Speaker, Users};
+fn names(fleet: [u8; 32]) -> (commonty_accounts_wire::state::State, u64, String) {
+    use commonty_accounts_local::Local;
+    use commonty_accounts::{Speaker, Users};
     use commonty_accounts_core::log::{Action, Entry};
-    use commonty_accounts_worker::wire::{Act, SSH_NAMESPACE};
+    use commonty_accounts_wire::wire::{Act, SSH_NAMESPACE};
     let admin = ssh_key::PrivateKey::from(ssh_key::private::Ed25519Keypair::from_seed(&[42; 32]));
     let admins = vec![admin.public_key().to_openssh().unwrap()];
     let local = Local::new(commonty_accounts_worker::service::Service::new(fleet, admins.clone()));
@@ -79,7 +80,7 @@ fn names(fleet: [u8; 32]) -> (commonty_accounts_worker::service::State, u64, Str
 
 /// The controller, on 127.0.0.1:8790: one box (key 9) in placement, never
 /// claimed; the account's id written to STATE/account
-pub fn controller(state: &Path) {
+fn controller(state: &Path) {
     fs::create_dir_all(state).unwrap();
     let fleet = [6u8; 32];
     let (accounts, count, account) = names(fleet);
@@ -192,7 +193,7 @@ struct Sent {
 }
 
 /// The device: the job made, submitted, sent once placed
-pub fn send(root: &Path, at: &Path, space: &str, repo_dir: &Path, account: &str) {
+fn send(root: &Path, at: &Path, space: &str, repo_dir: &Path, account: &str) {
     fs::create_dir_all(root).unwrap();
     let out = std::process::Command::new("git").arg("-C").arg(repo_dir).args(["rev-parse", "HEAD"]).output().unwrap();
     let commit = String::from_utf8(out.stdout).unwrap().trim().to_string();
@@ -252,7 +253,7 @@ pub fn send(root: &Path, at: &Path, space: &str, repo_dir: &Path, account: &str)
 
 /// The device again: the box's report, its results read back and opened,
 /// and the box's check of the run
-pub fn check(root: &Path, at: &Path, space: &str) {
+fn check(root: &Path, at: &Path, space: &str) {
     let sent: Sent = serde_json::from_slice(&fs::read(root.join("sent.json")).unwrap()).unwrap();
     let placed: serde_json::Value = serde_json::from_str(&call("job-placed", serde_json::to_string(&sent.made.job).unwrap()).payload).unwrap();
     let report: commonty_control_worker::jobs::JobReport = serde_json::from_value(placed["report"].clone()).expect("a report");
@@ -270,4 +271,16 @@ pub fn check(root: &Path, at: &Path, space: &str) {
     assert_eq!((check.assignment.runner.as_str(), check.assignment.commit.as_str()), (public(9).as_str(), sent.commit.as_str()));
     assert_eq!(check.conclusion, commonty_ci_workflow::checks::Conclusion::Success);
     println!("checked {}", output.image);
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [cmd, state] if cmd == "controller" => controller(Path::new(state)),
+        [cmd, root, store, space, repo, account] if cmd == "public-send" => {
+            send(Path::new(root), Path::new(store), space, Path::new(repo), account)
+        }
+        [cmd, root, store, space] if cmd == "public-check" => check(Path::new(root), Path::new(store), space),
+        _ => panic!("test fixture: controller STATE | public-send ROOT STORE SPACE REPO ACCOUNT | public-check ROOT STORE SPACE"),
+    }
 }

@@ -421,7 +421,7 @@ impl Payment for crate::allowance::Allowance {
         self.refused_copies()
     }
     fn key(&self) -> Option<[u8; 32]> {
-        self.month_key(commonty_accounts_worker::allowance::month_of(now()))
+        self.month_key(commonty_accounts_wire::allowance::month_of(now()))
     }
     fn legacy_ids(&self) -> Vec<[u8; 32]> {
         crate::allowance::Allowance::legacy_ids(self)

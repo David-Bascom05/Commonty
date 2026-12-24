@@ -55,6 +55,7 @@ LAYERS = {
     "core/monty/all": SHELL,
     "core/accounts/mailtest": TESTS,
     "core/ci/testing": TESTS,
+    "core/ci/public-testing": TESTS,
     "core/git/testing": TESTS,
     "core/network/testing": TESTS,
     "core/transport/testing": TESTS,

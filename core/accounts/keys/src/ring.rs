@@ -33,7 +33,7 @@ use commonty_accounts::transport::Transport;
 use commonty_accounts::{Speaker, Users};
 use commonty_accounts_core::access::{keys_for, Where};
 use commonty_accounts_core::log::Key;
-use commonty_accounts_worker::mls::{group_id, place_bytes, place_from, private_head};
+use commonty_accounts_wire::mls::{group_id, place_bytes, place_from, private_head};
 use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::*;
 use openmls_rust_crypto::OpenMlsRustCrypto;

@@ -7,6 +7,8 @@
 // dropped after GIVE_UP. The Durable Object's alarm (or the local service's
 // pump) sends what is due: `mail_due`, then `mail_answered` per answer.
 
+pub use commonty_accounts_wire::mail::*;
+
 use crate::service::{event_key, Event, Failure, Reply, Service, Writes};
 use crate::wire::hex32;
 use commonty_accounts_core::log::Key;
@@ -27,7 +29,6 @@ pub const GIVE_UP: u64 = 14 * 24 * 60 * 60;
 // a ban or a removed device can be at the mail Worker (which refuses changes
 // on a table older than three of these)
 pub const REPUBLISH_SECS: u64 = 300;
-pub const MAILKEY_DOMAIN: &[u8] = b"commonty-accounts-mail-key/v1\0";
 
 // at most this many notices asked of the mail Worker at a time
 pub const MAIL_BATCH: usize = 64;
@@ -53,18 +54,6 @@ pub struct MailKey {
     // rather than take any Worker's word for it
     #[serde(default)]
     pub sig: String,
-}
-
-// what a way signs to publish its account's mail key
-pub fn mail_key_bytes(owner: &Key, account: &Key, by: &Key, seq: u64, gen: u64, key: &Key) -> Vec<u8> {
-    let mut b = MAILKEY_DOMAIN.to_vec();
-    b.extend_from_slice(owner);
-    b.extend_from_slice(account);
-    b.extend_from_slice(by);
-    b.extend_from_slice(&seq.to_be_bytes());
-    b.extend_from_slice(&gen.to_be_bytes());
-    b.extend_from_slice(key);
-    b
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -12,10 +12,7 @@ use crate::{
     scheduler::Lifecycle,
     wire::digest,
 };
-use commonty_accounts_worker::{
-    fleet::{verify_admin, AdminCommand},
-    service::State as Accounts,
-};
+use commonty_accounts_wire::{fleet::{verify_admin, AdminCommand}, state::State as Accounts};
 use serde::{Deserialize, Serialize};
 
 /// Admin orders kept for admins to read back, newest last
@@ -99,7 +96,7 @@ impl Engine {
         // the proved gate decides (ControlCore.admin_gate); the reason told
         // apart for the asker is the first check that failed
         let scope_ok = c.fleet == key(fleet)? && c.scope == scope && c.names_count <= count;
-        let fresh = commonty_accounts_core::admission::fresh(c.issued_at, c.expires_at, now, commonty_accounts_worker::fleet::FRESH_SECONDS);
+        let fresh = commonty_accounts_core::admission::fresh(c.issued_at, c.expires_at, now, commonty_accounts_wire::fleet::FRESH_SECONDS);
         let current = accounts.current_admin(&c.account);
         let speaks = commonty_accounts_core::signin::speaker_ok(&accounts.signin, &accounts.names, &c.account, &c.by)
             && commonty_accounts_core::signin::may_in(&accounts.signin, &c.account, &[], &c.by, commonty_accounts_core::signin::Power::Grant).is_ok();

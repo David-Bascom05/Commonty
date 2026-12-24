@@ -862,7 +862,7 @@ impl Computers {
     pub fn purge_owner(&mut self, owner: &[u8; 32], now: u64) -> usize {
         let owner_hex = hex::encode(owner);
         let Some((_, seen)) = self.closed_seen.get(&owner_hex).copied() else { return 0 };
-        if now < seen.saturating_add(commonty_accounts_worker::closing::CLOSE_SECONDS) {
+        if now < seen.saturating_add(commonty_accounts_wire::closing::CLOSE_SECONDS) {
             return 0;
         }
         let ids: Vec<String> = self.kept.iter().filter(|(_, k)| k.owner == owner_hex && k.closing_confirmed).map(|(id, _)| id.clone()).collect();
@@ -1165,7 +1165,7 @@ pub(crate) mod tests {
     // box cannot do sends the delete again
     #[test]
     fn a_closed_accounts_computers_go_to_trash_and_are_purged_after_its_days() {
-        use commonty_accounts_worker::closing::CLOSE_SECONDS;
+        use commonty_accounts_wire::closing::CLOSE_SECONDS;
         let mut c = Computers::default();
         let on = cand(4, false, true);
         let (me, other) = ([1u8; 32], [2u8; 32]);

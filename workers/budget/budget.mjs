@@ -95,7 +95,7 @@ export function rates() {
     // guests ledger every six hours (a step's new ledger reaches the boxes
     // at once over the feed)
     netAsk: constant('core/control/worker/src/network.rs', /pub const ASK_EVERY: u64 = (\d+) \* 3600;/, 'the network placements ask') * 3600,
-    guestsRead: constant('core/accounts/worker/src/guestbook.rs', /pub const READ_EVERY: u64 = (\d+);/, 'the guests ledger read'),
+    guestsRead: constant('core/accounts/wire/src/guestbook.rs', /pub const READ_EVERY: u64 = (\d+);/, 'the guests ledger read'),
     // the box reads the users log at most this often
     usersLog: constant('core/storage/net/src/removed.rs', /pub const LOG_EVERY: u64 = (\d+);/, 'the users log floor'),
     usersKept: constant('core/accounts/worker/src/answers.rs', /pub const FRESH_SECS: u64 = (\d+);/, 'the users Worker\'s kept answers'),

@@ -597,7 +597,7 @@ impl Job {
                 if *closed {
                     let start = self.known()?.closing_start.ok_or("this box never heard of the close: it purges nothing")?;
                     let now = self.signed()?;
-                    if now.lower < start.saturating_add(commonty_accounts_worker::closing::CLOSE_SECONDS) {
+                    if now.lower < start.saturating_add(commonty_accounts_wire::closing::CLOSE_SECONDS) {
                         return Err("signed time is not 90 days past the close yet".into());
                     }
                 }
@@ -965,7 +965,7 @@ mod tests {
     // box's clock, and with no signed time nothing moves
     #[test]
     fn a_closed_accounts_purge_waits_for_ninety_days_of_signed_time() {
-        use commonty_accounts_worker::closing::CLOSE_SECONDS;
+        use commonty_accounts_wire::closing::CLOSE_SECONDS;
         use commonty_storage::time_evidence::fake;
         use std::sync::atomic::{AtomicU64, Ordering};
         let d = scratch("closed");

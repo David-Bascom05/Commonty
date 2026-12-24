@@ -7,7 +7,7 @@
 //! authorization closed; clients keep their checked encrypted local cache.
 use crate::wire::{Answer, Key, Op, Request, Status};
 use commonty_accounts::{transport::Transport, Speaker, Users};
-use commonty_accounts_worker::content::{Gate, GateQuery, Namespace, Ticket};
+use commonty_accounts_wire::content::{Gate, GateQuery, Namespace, Ticket};
 use commonty_storage::boxes::PieceStore;
 use commonty_storage::keys::{FileDeviceKey, KeySigner};
 use std::{collections::BTreeMap, io, sync::{Arc, Mutex}};
@@ -378,7 +378,7 @@ impl SharedStore {
         let store = (self.open)(key);
         store.put(&format!("{}ticket", prefix(&self.namespace)), &serde_json::to_vec(&ticket).map_err(denied)?)?;
         // the box's clock decides; leave room for skew
-        let until = ticket.until.min(now + commonty_accounts_worker::content::TICKET_FOR);
+        let until = ticket.until.min(now + commonty_accounts_wire::content::TICKET_FOR);
         *writes = Some((store.clone(), until, ticket.delete));
         Ok(store)
     }

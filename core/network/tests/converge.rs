@@ -9,7 +9,7 @@
 // The cases are the same on every machine and every run. More of them:
 // NETSIM_CASES=100000 cargo test -p commonty-network --test converge
 
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::Users;
 use commonty_accounts_core::access::Kind as AccessKind;
 use commonty_accounts_core::log::{Action, Entry};

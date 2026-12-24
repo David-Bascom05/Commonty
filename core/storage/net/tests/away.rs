@@ -1,7 +1,7 @@
 // The box's own program, started again with the users service away, and
 // nothing new in the log for weeks (docs/design/storage.md, Placement): its
 // members read what they stored for a day from the service's last answer
-use commonty_accounts::transport::Local;
+use commonty_accounts_local::Local;
 use commonty_accounts::users::Users;
 use commonty_accounts::Speaker;
 use commonty_accounts_core::log::{Action, Entry};

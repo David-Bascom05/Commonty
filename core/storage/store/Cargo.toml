@@ -13,6 +13,7 @@ home-loss-protection = []
 
 [dependencies]
 commonty-storage-core = { path = "../core" }
+commonty-storage-pieces = { path = "../pieces" }
 blake3 = "1"
 zeroize = "1"
 sha2 = "0.10"
