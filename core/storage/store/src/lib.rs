@@ -22,6 +22,7 @@ pub mod homes;
 pub mod inbox;
 pub mod kept;
 pub mod keys;
+pub mod lists;
 pub mod locate;
 pub mod merged;
 pub mod mine;
