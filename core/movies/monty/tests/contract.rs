@@ -28,9 +28,7 @@ fn movies_app() -> Movies {
 
 #[test]
 fn it_passes_the_kit() {
-    for app in [&movies_app() as &dyn MontyApp] {
-        assert_clean(check_app(app, &RequestSet::agent(), &Limits::default()));
-    }
+    assert_clean(check_app(&movies_app(), &RequestSet::agent(), &Limits::default()));
 }
 
 #[test]
