@@ -94,6 +94,7 @@ struct World {
     no_account: bool,
     password: bool,
     offline: bool,
+    clock_wrong: bool,
     space: Option<String>,
     // a slow network: each of the window's git calls waits this long first,
     // as a far box would make it
@@ -123,6 +124,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     no_account: false,
     password: true,
     offline: false,
+    clock_wrong: false,
     git_slow_ms: 0,
     net_slow_ms: 0,
     status_slow_ms: 0,
@@ -199,6 +201,7 @@ fn status_now() -> Value {
         "mailDomain": "commonty.org",
         "updateReady": w.update_ready.then_some("0.2"),
         "offline": w.offline && w.unlocked,
+        "clockWrong": w.clock_wrong && w.unlocked,
         "canScan": w.camera,
         "gitReadOnly": cfg!(target_os = "android"),
         // the walk shows organisations, which the app keeps hidden for now
@@ -472,6 +475,10 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "passwords" => crate::walk_passwords::passwords(&args["action"]),
         "pages" => crate::walk_pages::pages(&args["action"], || crate::walk_org::org(json!({ "do": "spaces" }), world().needs_pin).unwrap_or(Value::Null)),
         "crash" => crate::walk_crash::crash(&args["action"]),
+        "buckets" => Ok(json!({ "address": "http://127.0.0.1:41731", "buckets": ["my-backups"], "made": null, "public": {}, "not_sent": null,
+            "waiting": [{ "id": 1, "key": "Backups", "what": "Delete files in my-backups, starting with old/2025.tar" }], "keys": [{
+            "id": "CMNTYEXAMPLE", "name": "Backups", "bucket": "my-backups", "ends": 1_800_000_000u64, "last_used": null,
+            "actions": ["get", "head", "list", "put"] }] })),
         // a new phone reads a computer's code; a signed-in one, a new device's
         "scan_code" => Ok(json!(if world().set_up { CODE } else { SHORT })),
         "opened_code" => Ok(Value::Null),
@@ -1037,6 +1044,9 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
             walk_git()?.push_branch(repo, "beans")?;
             commonty_git::app::tell_moved(repo);
         }
+        if let Some(wrong) = value["clockWrong"].as_bool() {
+            w.clock_wrong = wrong;
+        }
         if let Some(off) = value["offline"].as_bool() {
             w.offline = off;
             // as the app tells it when a service stops answering
@@ -1548,6 +1558,8 @@ fn desktop() -> Vec<Step> {
         s("GitColdSlowHome", GIT_COLD, ".git-home .repo-row"),
         s("GitRepoColdSlow", "__w.openRepo('hedge')", "=(window.__note = `never opened, 800 ms network: files in ${Math.round(window.__repo)} ms${window.__repo < 0 ? ` (shown: ${document.querySelector('c-repohead .repo')?.textContent} ${[...document.querySelectorAll('.tree-card .frow .fname')].map((f) => f.textContent).join()} ${window.__errors.slice(-3).join(' ')})` : ''}`) && window.__repo >= 0 && window.__repo < 100"),
         s("GitColdFast", "__w.world({ gitSlow: 0, gitBoxSlow: 0 })", "=document.querySelector('.readme .md h1')?.textContent === 'Garden planner'"),
+        s("StateClockWrong", "__w.world({ offline: false, clockWrong: true }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline:not([hidden])')?.textContent.includes('clock is wrong')"),
+        s("StateClockRight", "__w.world({ clockWrong: false }).then(async () => (await import('./app.js')).refresh())", "=document.querySelector('#offline').hidden"),
         s("StateOffline", "__w.world({ offline: true })", "#offline:not([hidden]) c-button"),
         s("OfflineTryNow", "__w.click('#offline c-button button', 'Try now')", "#offline[hidden]"),
         s("SettingsAccount", "__w.menu('Settings')", "=document.querySelector('c-sidenav [aria-selected=true]')?.textContent === 'Account' && getComputedStyle(document.querySelector('.settings > .side')).display !== 'none' && getComputedStyle(document.querySelector('.settings > .page')).display !== 'none'"),

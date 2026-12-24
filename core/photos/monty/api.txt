@@ -1,0 +1,13 @@
+# commonty-photos-monty: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: impl IndexProvider for Photos
+crate: impl MontyApp for Photos
+crate: pub fn day(t: i64) -> String
+crate: pub fn manifest() -> Manifest
+crate: pub fn phrasings() -> Vec<Phrasing>
+crate: pub fn place_of(view: &str) -> &'static str
+crate: pub struct Photos
+crate: pub struct Photos :: pub backup: String
+crate: pub struct Photos :: pub lib: Library
+crate: pub struct Photos :: pub selected: Vec<String>
+crate: pub struct Photos :: pub view: String
+crate: pub struct Photos :: pub visible: Vec<String>

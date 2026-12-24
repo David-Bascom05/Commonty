@@ -1,0 +1,18 @@
+[package]
+name = "commonty-compute-program"
+description = "The box's compute commands, `commonty-compute-box`: its computers, with the games on them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "commonty-compute-box"
+path = "src/main.rs"
+
+[dependencies]
+commonty-compute-box = { path = "../box" }
+commonty-compute-core = { path = "../core" }
+commonty-control-worker = { path = "../../control/worker", features = ["library"] }
+commonty-games-box = { path = "../../games/box" }
+serde_json = "1"

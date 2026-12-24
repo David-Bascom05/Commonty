@@ -425,3 +425,73 @@ fn a_push_saved_offline_before_a_delete_is_kept_aside() {
     assert_eq!(left, before);
     assert!(!saved || before > 0);
 }
+
+// a second repository, `name`, pushed and made public
+fn other(w: &World, name: &str, file: &[u8]) -> String {
+    let url = format!("commonty://ann/{name}");
+    w.ok("laptop", w.tmp.path(), "git", &["init", "-q", "-b", "main", "n"]);
+    let head = w.commit("laptop", "n", "peas.bin", file);
+    w.git("laptop", "n", &["remote", "add", "origin", &url]);
+    w.git("laptop", "n", &["push", "-q", "origin", "main"]);
+    w.ask("laptop", Request::GitPublic { repo: name.into() }).unwrap();
+    head
+}
+
+#[test]
+fn a_rename_to_a_name_still_being_deleted_keeps_the_two_apart() {
+    let order = Arc::new(MemoryOrder::default());
+    let w = World::new();
+    let needle = garden(&w, &order);
+    let peas = noise(48 * 1024, 7);
+    other(&w, "beans", &peas);
+    w.away("box2");
+    w.ask("laptop", Request::GitDelete { repo: "garden".into() }).unwrap();
+    let mut c = synced(&w, "laptop");
+    let seen = commonty_git::device::Settings::seen(&w.p("laptop").join("agent-git"), "beans").unwrap();
+    let fresh = commonty_git::repo::Fresh::sync(&mut c, seen);
+    commonty_git::repo::rename(&mut c, "beans", "garden", &fresh).unwrap();
+    drop(c);
+
+    let more = noise(48 * 1024, 11);
+    let head = w.commit("laptop", "n", "more.bin", &more);
+    w.git("laptop", "n", &["remote", "set-url", "origin", URL]);
+    w.git("laptop", "n", &["push", "-q", "origin", "main"]);
+
+    // box2 back, and written to before anything has cleaned it
+    w.back("box2");
+    w.repair("laptop", "garden");
+    assert!(!holds(&w, "box2", &more[1000..1064]));
+    // then both deletes finish: garden's old files and beans'
+    assert!(listed(&w, "laptop").contains("garden"));
+    for gone in [&needle[..], &peas[1000..1064]] {
+        assert!(!holds(&w, "box2", gone));
+    }
+    assert!(!holds(&w, "box1", &needle));
+    assert!(holds(&w, "box1", &peas[1000..1064]) && holds(&w, "box1", &more[1000..1064]));
+    w.ok("desktop", w.tmp.path(), "git", &["clone", "-q", URL, "c"]);
+    assert_eq!(w.git("desktop", "c", &["rev-parse", "HEAD"]).trim(), head);
+}
+
+#[test]
+fn a_second_delete_while_the_first_still_waits_removes_both() {
+    let order = Arc::new(MemoryOrder::default());
+    let w = World::new();
+    let needle = garden(&w, &order);
+    w.away("box2");
+    w.ask("laptop", Request::GitDelete { repo: "garden".into() }).unwrap();
+    let peas = noise(48 * 1024, 7);
+    other(&w, "garden", &peas);
+    let done = w.ask("laptop", Request::GitDelete { repo: "garden".into() }).unwrap();
+    assert_eq!(done["waiting"], 1, "{done}");
+    assert!(!holds(&w, "box1", &peas[1000..1064]));
+
+    w.back("box2");
+    for device in ["desktop", "laptop"] {
+        assert!(!listed(&w, device).contains("garden"), "{device}");
+    }
+    for b in ["box1", "box2"] {
+        assert!(!holds(&w, b, &needle) && !holds(&w, b, &peas[1000..1064]), "{b}");
+    }
+    let c = synced(&w, "laptop");
+    assert!(c.list().iter().any(|l| l.path == "git/.deleted/garden/gone-33554432"), "every box confirmed");
+}

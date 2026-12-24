@@ -9,11 +9,10 @@
 //! the words come from is a `Source`: the device's own (`Live`), or the
 //! walk's stand-in (walk_games.rs).
 #[allow(unused_imports)]
-use commonty_app_computers::prelude::*;
 use commonty_app_device::device::Device;
 use commonty_app_device::sitting::{Held, Sitting};
 use base64::Engine;
-use commonty_games_core::access::{may, Action, Place};
+use commonty_accounts_guests::access::{may, Action, Place};
 use commonty_games_core::catalogue::{bundled, Catalogue, Game, ModSource};
 use commonty_games_core::state::{word, Status, Word};
 use serde::{Deserialize, Serialize};
@@ -379,7 +378,7 @@ impl State {
     /// whether the controller is due to be asked again, paced as the
     /// Computers list is (computers.rs, Paced)
     fn list_due(&self, now: u64) -> bool {
-        use commonty_app_computers::computers::{BUSY_FOR, LIST_BUSY_EVERY, LIST_EVERY};
+        use commonty_app_device::ask_pace::{BUSY_FOR, LIST_BUSY_EVERY, LIST_EVERY};
         let Some(at) = self.asked else { return true };
         let busy = self.under_way() && now < self.changed.saturating_add(BUSY_FOR);
         let every = if busy { LIST_BUSY_EVERY } else { self.wait.max(LIST_EVERY) };
@@ -387,7 +386,7 @@ impl State {
     }
 
     fn listed(&mut self, now: u64, answer: Result<Value, String>) {
-        use commonty_app_computers::computers::{LIST_EVERY, LIST_MOST_WAIT};
+        use commonty_app_device::ask_pace::{LIST_EVERY, LIST_MOST_WAIT};
         self.asked = Some(now);
         match answer {
             Ok(l) => {
@@ -1333,7 +1332,7 @@ impl Source for Live {
 
     fn ssh_key(&self) -> Result<String, String> {
         let k = self.on()?.ssh_key()?;
-        Ok(commonty_app_computers::computers::openssh_public(&k.verifying_key().to_bytes()))
+        Ok(commonty_app_device::ask_pace::openssh_public(&k.verifying_key().to_bytes()))
     }
 
     fn mods_get(&self, url: &str) -> Result<Vec<u8>, String> {
@@ -1367,7 +1366,7 @@ impl Source for Live {
     }
 
     fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.on()?.with_client_lent(|c| {
+        self.on()?.by("games").with_client_lent(|c| {
             c.put(path, bytes).map_err(|e| e.to_string())?;
             c.save().map_err(|e| e.to_string())
         })
@@ -1375,7 +1374,7 @@ impl Source for Live {
 
     fn store_put(&self, path: &str, file: &std::path::Path) -> Result<String, String> {
         let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-        self.on()?.with_client_lent(|c| {
+        self.on()?.by("games").with_client_lent(|c| {
             let v = c.put_reader(path, std::io::BufReader::new(f)).map_err(|e| e.to_string())?;
             c.save().map_err(|e| e.to_string())?;
             Ok(commonty_storage::client::show_version(&v))
@@ -1445,6 +1444,8 @@ mod tests {
         catalogue().game(id).unwrap()
     }
 
+    type Piece = Result<(Vec<u8>, u64), String>;
+
     // A source for one sitting: a lock ends it wherever a test says
     #[derive(Default)]
     struct Fake {
@@ -1454,6 +1455,8 @@ mod tests {
         says: Mutex<Option<Result<Value, String>>>,
         given: Mutex<Vec<(u64, Value)>>,
         now: std::sync::atomic::AtomicU64,
+        // a kept world's pieces, as storage answers them one after another
+        pieces: Mutex<Vec<Piece>>,
         // locks in the middle of a call to the controller, or of the box's
         lock_at: Mutex<Option<(&'static str, &'static Games)>>,
     }
@@ -1503,12 +1506,36 @@ mod tests {
         fn store_write(&self, _: &str, _: &[u8]) -> Result<(), String> { Ok(()) }
         fn store_put(&self, _: &str, _: &std::path::Path) -> Result<String, String> { Err("none".into()) }
         fn store_versions(&self, _: &str) -> Result<Vec<String>, String> { Ok(vec![]) }
-        fn store_piece(&self, _: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> { Err("none".into()) }
+        fn store_piece(&self, _: &str, _: &str, _: u64, _: usize) -> Result<(Vec<u8>, u64), String> {
+            let mut p = self.pieces.lock().unwrap();
+            if p.is_empty() { Err("none".into()) } else { p.remove(0) }
+        }
         fn store_list(&self, _: &str) -> Vec<String> { vec![] }
         fn scratch(&self) -> Result<PathBuf, String> { Err("none".into()) }
         fn now(&self) -> u64 { self.now.load(std::sync::atomic::Ordering::SeqCst) }
         fn later(&self, f: Box<dyn FnOnce() + Send>) { f() }
         fn sleep(&self, d: Duration) { self.now.fetch_add(d.as_secs(), std::sync::atomic::Ordering::SeqCst); }
+    }
+
+    // the person picked a file that is there: it stays whole until the new
+    // one is, and nothing half written is left beside it
+    #[test]
+    fn a_download_that_stops_leaves_the_file_it_was_to_replace() {
+        let (g, f, src) = fake(1);
+        let tmp = tempfile::tempdir().unwrap();
+        g.list_heard(&*src, f.controller("", &Value::Null));
+        let to = tmp.path().join("world.zip");
+        std::fs::write(&to, b"last week's world").unwrap();
+        let asked = json!({ "version": "1.1" });
+        let names = || std::fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+        *f.pieces.lock().unwrap() = vec![Ok((b"new ".to_vec(), 9)), Err("the box stopped answering".into())];
+        assert!(g.download(&*src, "00000000000000a1", &asked, &to).is_err());
+        assert_eq!(std::fs::read(&to).unwrap(), b"last week's world");
+        assert_eq!(names(), ["world.zip"]);
+        *f.pieces.lock().unwrap() = vec![Ok((b"new ".to_vec(), 9)), Ok((b"world".to_vec(), 9))];
+        assert_eq!(g.download(&*src, "00000000000000a1", &asked, &to).unwrap()["bytes"], 9);
+        assert_eq!(std::fs::read(&to).unwrap(), b"new world");
+        assert_eq!(names(), ["world.zip"]);
     }
 
     fn fake(now: u64) -> (&'static Games, Arc<Fake>, Arc<dyn Source>) {
@@ -1606,7 +1633,7 @@ mod tests {
     // passed on (game::needs), the settings as the box reads them
     #[test]
     fn asks_are_what_the_box_takes() {
-        use commonty_games_core::access::Action as A;
+        use commonty_accounts_guests::access::Action as A;
         use commonty_storage_net::game::needs;
         let n = "craft.dana";
         for (ask, want) in [
@@ -1686,7 +1713,7 @@ mod tests {
     // closely while a change is under way, less often after failures
     #[test]
     fn the_list_is_paced() {
-        use commonty_app_computers::computers::{LIST_BUSY_EVERY, LIST_EVERY};
+        use commonty_app_device::ask_pace::{LIST_BUSY_EVERY, LIST_EVERY};
         let t = 1_797_000_000;
         let mut st = State::default();
         assert!(st.list_due(t));

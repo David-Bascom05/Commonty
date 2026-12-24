@@ -5,14 +5,13 @@ use chacha20poly1305::{
     aead::{Aead, KeyInit, Payload},
     XChaCha20Poly1305, XNonce,
 };
+pub use commonty_control_jobs::{attempt_id, digest, objects, Architecture, Os, Output, Target, Verdict};
 use commonty_control_worker::protocol::{reference, EffectClass, JobAssignment, ResourceRequest};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 pub mod b64;
 pub mod blob;
-pub mod objects;
 pub mod private;
 pub mod public;
 pub mod oidc;
@@ -24,48 +23,6 @@ pub const MAX_MANIFEST: usize = 1024 * 1024;
 const INPUT_DOMAIN: &[u8] = b"commonty/ci/input/v1\0";
 const GRANT_DOMAIN: &[u8] = b"commonty/ci/attempt-grant/v1\0";
 const RESULT_DOMAIN: &[u8] = b"commonty/ci/result-approval/v1\0";
-
-/// Stable per-attempt unit identity: input grant refreshes do not launch
-/// another unit (the executor's attempt id; the box agent names attempts by it)
-pub fn attempt_id(a: &JobAssignment) -> String {
-    digest(
-        format!(
-            "commonty-ci-attempt/v1\0{}:{}:{}:{}:{}",
-            a.job, a.id, a.attempt, a.generation, a.box_epoch
-        )
-        .as_bytes(),
-    )
-}
-
-pub fn digest(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub enum Os {
-    Linux,
-    Windows,
-    MacOs,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub enum Architecture {
-    X86_64,
-    Aarch64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Target {
-    pub os: Os,
-    pub architecture: Architecture,
-    /// The runner image: a label (`commonty`, `ubuntu-slim`: the box runs
-    /// its current image for it, and the output names which), or one image's
-    /// SHA-256 (only a box with exactly that image takes the job)
-    pub image: String,
-    /// License/device grants are opaque digests, never plaintext product keys.
-    pub entitlements: Vec<String>,
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -359,78 +316,50 @@ pub fn open_input(ciphertext: &[u8], key: &[u8; 32], job: &str) -> Result<Vec<u8
         .map_err(|_| "input authentication failed".into())
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Output {
-    pub job: String,
-    pub assignment: u64,
-    pub attempt: u64,
-    pub generation: u64,
-    pub box_epoch: u64,
-    pub input_digest: String,
-    pub target: Target,
-    /// the SHA-256 of the image the job ran on (the label's current image)
-    pub image: String,
-    pub engine_revision: String,
-    pub verdict: Verdict,
-    pub artifacts: String,
-    pub log: String,
-}
-
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub enum Verdict {
-    Verified,
-    Failed,
-    Partial,
-    NothingChecked,
-}
-
-impl Output {
-    /// Shape/binding validation is deliberately separate from trust in the
-    /// bytes. Callers must independently verify output before signing it.
-    /// `image`: the SHA-256 of the image the host chose and booted (its
-    /// attempt journal's), never the guest's word for it
-    pub fn matches(&self, assignment: &JobAssignment, input: &Input, input_digest: &str, image: &str) -> bool {
-        let attempt = |job: &str, assignment, attempt, generation, box_epoch| {
-            let mut hash = [0u8; 32];
-            hex::decode_to_slice(job, &mut hash).ok()?;
-            Some(commonty_ci_core::Attempt {
-                job: hash,
-                assignment,
-                attempt,
-                generation,
-                box_epoch,
-            })
-        };
-        let Some(current) = attempt(
-            &assignment.job,
-            assignment.id,
-            assignment.attempt,
-            assignment.generation,
-            assignment.box_epoch,
-        ) else {
-            return false;
-        };
-        let Some(result) = attempt(
-            &self.job,
-            self.assignment,
-            self.attempt,
-            self.generation,
-            self.box_epoch,
-        ) else {
-            return false;
-        };
-        commonty_ci_core::same_attempt(current, result)
-            && self.job == input.job
-            && self.target == input.target
-            && reference(image)
-            && self.image == image
-            && (image_label(&input.target.image) || image == input.target.image)
-            && self.input_digest == input_digest
-            && self.engine_revision == ENGINE_REV
-            && reference(&self.artifacts)
-            && reference(&self.log)
-    }
+/// Shape/binding validation is deliberately separate from trust in the
+/// bytes. Callers must independently verify output before signing it.
+/// `image`: the SHA-256 of the image the host chose and booted (its
+/// attempt journal's), never the guest's word for it
+pub fn output_matches(output: &Output, assignment: &JobAssignment, input: &Input, input_digest: &str, image: &str) -> bool {
+    let attempt = |job: &str, assignment, attempt, generation, box_epoch| {
+        let mut hash = [0u8; 32];
+        hex::decode_to_slice(job, &mut hash).ok()?;
+        Some(commonty_ci_core::Attempt {
+            job: hash,
+            assignment,
+            attempt,
+            generation,
+            box_epoch,
+        })
+    };
+    let Some(current) = attempt(
+        &assignment.job,
+        assignment.id,
+        assignment.attempt,
+        assignment.generation,
+        assignment.box_epoch,
+    ) else {
+        return false;
+    };
+    let Some(result) = attempt(
+        &output.job,
+        output.assignment,
+        output.attempt,
+        output.generation,
+        output.box_epoch,
+    ) else {
+        return false;
+    };
+    commonty_ci_core::same_attempt(current, result)
+        && output.job == input.job
+        && output.target == input.target
+        && reference(image)
+        && output.image == image
+        && (image_label(&input.target.image) || image == input.target.image)
+        && output.input_digest == input_digest
+        && output.engine_revision == ENGINE_REV
+        && reference(&output.artifacts)
+        && reference(&output.log)
 }
 
 /// A runner image's label: lowercase letters, digits and dashes, never a
@@ -528,14 +457,14 @@ mod tests {
         let labelled = input("commonty");
         let a = assignment(&labelled);
         let d = "f".repeat(64);
-        assert!(output(&labelled, &h1).matches(&a, &labelled, &d, &h1));
+        assert!(output_matches(&output(&labelled, &h1), &a, &labelled, &d, &h1));
         // the guest names another image than the host booted
-        assert!(!output(&labelled, &h2).matches(&a, &labelled, &d, &h1));
+        assert!(!output_matches(&output(&labelled, &h2), &a, &labelled, &d, &h1));
         // a pinned job runs only on its hash
         let pinned = input(&h1);
         let a = assignment(&pinned);
-        assert!(output(&pinned, &h1).matches(&a, &pinned, &d, &h1));
-        assert!(!output(&pinned, &h2).matches(&a, &pinned, &d, &h2));
+        assert!(output_matches(&output(&pinned, &h1), &a, &pinned, &d, &h1));
+        assert!(!output_matches(&output(&pinned, &h2), &a, &pinned, &d, &h2));
         assert!(image_label("ubuntu-slim") && !image_label(&h1) && !image_label("Ubuntu") && !image_label(""));
     }
     #[test]

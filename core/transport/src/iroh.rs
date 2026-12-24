@@ -616,6 +616,9 @@ impl Connection for IrohConn {
         self.conn.max_datagram_size()
     }
 
+    fn heard(&self) -> Option<u64> {
+        Some(self.conn.stats().udp_rx.datagrams)
+    }
     fn path(&self) -> Path {
         let paths = self.conn.paths();
         let Some(p) = paths.iter().find(|p| p.is_selected()) else {

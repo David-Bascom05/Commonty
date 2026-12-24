@@ -74,9 +74,14 @@ FILES = {
     "app/web/screens/pages/kinds.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/kinds.test.mjs}"),
     "app/web/screens/pages/take.test.mjs": ("tests/default.nix", "${../app/web/screens/pages/take.test.mjs}"),
     "app/web/screens/photos/added.test.mjs": ("tests/default.nix", "${../app/web/screens/photos/added.test.mjs}"),
+    "app/web/screens/settings/box-meta.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/box-meta.test.mjs}"),
     "app/web/screens/settings/about-text.test.mjs": ("tests/default.nix", "${../app/web/screens/settings/about-text.test.mjs}"),
     "tests/movies/player.test.mjs": (".github/tests/test_web.py", "tests/movies/player.test.mjs"),
+    "tests/web/example_screen.test.mjs": (".github/tests/test_web.py", "tests/web/example_screen.test.mjs"),
+    "tests/web/app.test.mjs": (".github/tests/test_web.py", "tests/web/app.test.mjs"),
+    "tests/web/markdown.test.mjs": (".github/tests/test_web.py", "tests/web/markdown.test.mjs"),
     "tests/alerts/boxes-list.sh": ("tests/default.nix", "${./alerts/boxes-list.sh}"),
+    "tests/alerts/power.sh": ("tests/default.nix", "${./alerts/power.sh}"),
     "tests/ci/queue.sh": ("tests/default.nix", "${./ci/queue.sh}"),
     "tests/ci/plan-repository.sh": (".github/workflows/os.yml", "bash tests/ci/plan-repository.sh"),
     "tests/prebuilt.sh": (".github/actions/vm-test/action.yml", "bash tests/prebuilt.sh take"),
@@ -89,6 +94,7 @@ FILES = {
     "tests/movies/walk-film.sh": ("app/check-native-ui.sh", "tests/movies/walk-film.sh"),
     "tests/fixtures/test-library/make.sh": None,  # makes a fixture
     "tests/android/signin.sh": None,  # sourced by walk.sh
+    "tests/android/after.sh": None,  # sourced by walk.sh
     "tests/android/walk.sh": None,  # the android-vm check, above
     "tests/ci/windows-one-level.sh": None,  # the ci-windows-one-level check, above
     "tests/ci/ubuntu-full-workflows.sh": None,  # by hand: a booted image and the network
@@ -119,19 +125,20 @@ UNUSED = {
 # the crates each check of os.yml's rust-checks tests (app.yml and storage.yml
 # name theirs with -p)
 CHECKED = {
-    "core/accounts/package.nix": "accounts accounts-core accounts-guests accounts-keys accounts-mail-test accounts-worker",
+    "core/accounts/package.nix": "accounts accounts-core accounts-guests accounts-keys accounts-mail-test accounts-order accounts-worker",
     "core/ci/package.nix": "ci-client ci-core ci-executor ci-workflow",
     "core/cli/package.nix": "cli",
-    "core/compute/package.nix": "compute-box compute-core",
-    "core/control/package.nix": "control-agent control-core control-worker",
+    "core/compute/package.nix": "compute-box compute-core compute-program",
+    "core/control/package.nix": "control-agent control-core control-jobs control-worker",
     "core/feed/package.nix": "feed",
-    "core/games/package.nix": "games-core games-mods games-runner",
+    "core/games/package.nix": "games-box games-core games-mods games-runner",
+    "core/buckets/package.nix": "buckets buckets-files",
     "core/git/package.nix": "git git-box git-core git-testing git-view",
     "core/mail/package.nix": "mail mail-box mail-core",
-    "core/movies/package.nix": "movies-convert movies-core movies-store",
+    "core/movies/package.nix": "movies-convert movies-core movies-monty movies-store",
     "core/network/package.nix": "network network-testing",
     "core/pages/package.nix": "pages-core pages-engine",
-    "core/photos/package.nix": "photos-codecs photos-core photos-import photos-render photos-store",
+    "core/photos/package.nix": "photos-codecs photos-core photos-import photos-monty photos-render photos-store",
     "core/updates/provenance/package.nix": "provenance",
     "tests/default.nix": "updates-core",
 }

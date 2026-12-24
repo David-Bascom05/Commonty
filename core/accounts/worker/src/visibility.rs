@@ -4,7 +4,7 @@
 // only by an opaque hash of its owner and name, a record only by its number,
 // its id and whether it says public. A device writes in the clear only when
 // the head, read with a fresh nonce, says public and is the newest record it
-// holds (commonty_git_core::visibility), so one box away never stops a public
+// holds (commonty_accounts_order), so one box away never stops a public
 // push and a device that missed the repository going private publishes
 // nothing.
 //
@@ -17,7 +17,7 @@ use crate::service::{Failure, Reply, Service, Writes};
 use crate::wire::{hex32, Malformed};
 use commonty_accounts_core::policy::Purpose;
 use commonty_accounts_core::signin::{self, DEVICE};
-pub use commonty_git_core::visibility as rule;
+pub use commonty_accounts_order as rule;
 use rule::{Head, Refused};
 use ed25519_dalek::Signer;
 use serde::{Deserialize, Serialize};
@@ -140,7 +140,7 @@ impl Service {
     // a device of the account, its signature over `bytes` checked, at a time
     // near the Worker's; `write` also needs an account that may still write
     #[allow(clippy::too_many_arguments)]
-    fn visibility_speaker(&self, account: &Key, by: &Key, bytes: &[u8], sig: &[u8; 64], time: u64, now: u64, write: bool) -> Result<Option<Reply>, Failure> {
+    pub(crate) fn visibility_speaker(&self, account: &Key, by: &Key, bytes: &[u8], sig: &[u8; 64], time: u64, now: u64, write: bool) -> Result<Option<Reply>, Failure> {
         if time.abs_diff(now) > SKEW {
             return Ok(Some(Reply::error(400, "the device's clock is more than five minutes from the Worker's")));
         }
@@ -161,7 +161,7 @@ impl Service {
         Ok(None)
     }
 
-    fn names_signer(&self) -> Option<ed25519_dalek::SigningKey> {
+    pub(crate) fn names_signer(&self) -> Option<ed25519_dalek::SigningKey> {
         self.mail.as_ref().map(|m| m.names.clone()).or_else(|| self.access.attester.clone())
     }
 
