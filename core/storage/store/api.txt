@@ -1759,11 +1759,13 @@ crate::repair: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Report
 crate::repair: #[derive(Default)] pub struct Again
 crate::repair: #[derive(Default)] pub struct Again :: pub at: Option<(Hash, String)>
 crate::repair: #[derive(Default)] pub struct Missing
-crate::repair: #[derive(Default)] pub struct Missing :: pub mine: Vec<String>
+crate::repair: #[derive(Default)] pub struct Missing :: pub mine: Vec<Due>
 crate::repair: #[derive(Default)] pub struct Missing :: pub next: Option<String>
 crate::repair: #[derive(Default)] pub struct Missing :: pub pieces: usize
+crate::repair: #[derive(Default, serde::Serialize, serde::Deserialize)] pub struct Kept
+crate::repair: #[derive(Default, serde::Serialize, serde::Deserialize)] pub struct Kept :: pub at: u64
 crate::repair: impl Again
-crate::repair: impl Again :: pub fn first(&self, owners: &[Hash]) -> usize
+crate::repair: impl Again :: pub fn round(&mut self, owners: &[Hash], now: u64, mut each: impl FnMut(&Hash, &mut Again) -> bool)
 crate::repair: impl Arbiter for LocalArbiter
 crate::repair: impl Arbiter for NoArbiter
 crate::repair: impl Default for Quiet
@@ -1781,6 +1783,7 @@ crate::repair: impl LocalArbiter :: pub fn new() -> Result<LocalArbiter, Error>
 crate::repair: impl Quiet
 crate::repair: impl Quiet :: pub fn open(dir: &std::path::Path, name: &str, scale: u64) -> Quiet
 crate::repair: impl Quiet :: pub fn save(&self, now: u64) -> std::io::Result<()>
+crate::repair: impl Quiet :: pub fn was_off(&self, secs: u64)
 crate::repair: impl Receipt
 crate::repair: impl Receipt :: pub fn decode(bytes: &[u8]) -> Result<Receipt, Error>
 crate::repair: impl Receipt :: pub fn encode(&self) -> Vec<u8>
@@ -1793,6 +1796,8 @@ crate::repair: impl Report :: pub fn add(&mut self, o: &Report)
 crate::repair: impl Report :: pub fn changed(&self) -> bool
 crate::repair: impl Silences
 crate::repair: impl Silences :: pub fn begin(&mut self)
+crate::repair: impl Silences :: pub fn keep(&self, now: u64) -> Kept
+crate::repair: impl Silences :: pub fn kept(k: &Kept, now: u64) -> Silences
 crate::repair: impl Silences :: pub fn new(started: u64) -> Silences
 crate::repair: impl Silences :: pub fn note(&mut self, place: u64, asked: Asked, now: u64)
 crate::repair: impl Silences :: pub fn of(&self, place: u64, now: u64) -> u64
@@ -1822,6 +1827,10 @@ crate::repair: pub fn run_box(fleet: &Fleet, me: usize, owner: &Signers, silence
 crate::repair: pub fn run_box_batch(fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64, h: &Helpers, after: &str, limit: usize, read_budget: u64) -> std::io::Result<(Report, String, bool, u64, usize)>
 crate::repair: pub fn run_box_names(fleet: &Fleet, me: usize, owner: &Signers, silence: &dyn Fn(u64) -> u64, h: &Helpers, names: &[String]) -> (Report, usize)
 crate::repair: pub fn shape_ok(store: &dyn PieceStore, st: &Stripe, piece: u32) -> bool
+crate::repair: pub struct Due
+crate::repair: pub struct Due :: pub frames: u32
+crate::repair: pub struct Due :: pub name: String
+crate::repair: pub struct Due :: pub spare: u64
 crate::repair: pub struct Fleet
 crate::repair: pub struct Fleet :: pub places: Vec<Place>
 crate::repair: pub struct Fleet :: pub stores: Vec<Option<Arc<dyn PieceStore>>>

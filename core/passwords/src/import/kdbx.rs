@@ -619,8 +619,8 @@ fn to_item(raw: Raw, pool3: &HashMap<String, Vec<u8>>, pool4: &[Vec<u8>], skippe
     for (name, r) in &raw.binaries {
         let bytes = r.parse::<usize>().ok().and_then(|i| pool4.get(i)).or_else(|| pool3.get(r));
         match bytes {
-            Some(b) if (b.len() as u64) <= crate::vault::MOST_ATTACHMENT => files.push((name.clone(), b.clone())),
-            Some(_) => skipped.push(format!("{}: the attachment {name:?} is over {} MB", if title.is_empty() { "--" } else { &title }, crate::vault::MOST_ATTACHMENT / 1_048_576)),
+            Some(b) if (b.len() as u64) <= crate::vault::MOST_HELD => files.push((name.clone(), b.clone())),
+            Some(_) => skipped.push(format!("{}: the attachment {name:?} is over {} MB", if title.is_empty() { "--" } else { &title }, crate::vault::MOST_HELD / 1_048_576)),
             None => skipped.push(format!("{}: the attachment {name:?} is not in the file", if title.is_empty() { "--" } else { &title })),
         }
     }
