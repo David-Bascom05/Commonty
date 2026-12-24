@@ -64,9 +64,11 @@ crate::api: impl Api :: pub fn signed_in(&self) -> Vec<(String, &'static str, St
 crate::api: impl Api :: pub fn synced(&self)
 crate::api: impl Api :: pub fn waiting(&self) -> Vec<(String, &'static str)>
 crate::api: impl Handler for Api
+crate::api: impl<R: std::io::Read> std::io::Read for Counting<'_, R>
 crate::api: pub const VERSION: &str
 crate::api: pub fn home_org_id(user: &str) -> String
 crate::api: pub fn multipart_data<'a>(content_type: &str, body: &'a[u8]) -> Option<&'a[u8]>
+crate::api: pub fn multipart_range(content_type: &str, body: &mut Spool) -> Option<(u64, u64)>
 crate::api: pub struct Api
 crate::api: pub struct Api :: pub hub: Hub
 crate::api: pub trait Host: Send + Sync
@@ -127,19 +129,30 @@ crate::crypto: impl SymKey :: pub fn encrypt_key(&self, k: &SymKey) -> String
 crate::crypto: impl SymKey :: pub fn encrypt_text(&self, s: &str) -> String
 crate::crypto: impl SymKey :: pub fn from_bytes(b: &[u8]) -> Result<SymKey, Error>
 crate::crypto: impl SymKey :: pub fn new() -> SymKey
+crate::crypto: impl SymKey :: pub fn open_stream<R: Read>(&self, iv: [u8; 16], ct: R, ct_len: u64) -> Opening<R>
+crate::crypto: impl SymKey :: pub fn seal_stream<R: Read>(&self, iv: [u8; 16], plain_len: u64, mut again: impl FnMut() -> std::io::Result<R>) -> std::io::Result<Sealing<R>>
 crate::crypto: impl SymKey :: pub fn send(secret: &[u8; 16]) -> SymKey
 crate::crypto: impl SymKey :: pub fn shareable(secret: &[u8; 16], name: &str, info: Option<&str>) -> SymKey
 crate::crypto: impl SymKey :: pub fn stretch(key: &[u8; 32]) -> SymKey
 crate::crypto: impl SymKey :: pub fn to_bytes(&self) -> Zeroizing<Vec<u8>>
+crate::crypto: impl SymKey :: pub fn verify_sealed(&self, mut file: impl Read, len: u64) -> Result<[u8; 16], Error>
 crate::crypto: impl std::fmt::Debug for SymKey
 crate::crypto: impl std::fmt::Display for EncString
 crate::crypto: impl std::fmt::Display for Error
 crate::crypto: impl std::str::FromStr for EncString
+crate::crypto: impl<R: Read> Read for Encrypting<R>
+crate::crypto: impl<R: Read> Read for Opening<R>
+crate::crypto: impl<R: Read> Read for Sealing<R>
+crate::crypto: impl<R: Read> Sealing<R>
 crate::crypto: pub fn pbkdf2_sha256(secret: &[u8], salt: &[u8], iterations: u32, out: &mut[u8; 32])
 crate::crypto: pub fn random<const N: usize>() -> [u8; N]
 crate::crypto: pub fn rsa_encrypt(spki: &[u8], plain: &[u8]) -> Result<EncString, Error>
 crate::crypto: pub fn same(a: &[u8], b: &[u8]) -> bool
+crate::crypto: pub fn sealed_len(plain: u64) -> u64
+crate::crypto: pub struct Encrypting<R>
+crate::crypto: pub struct Opening<R>
 crate::crypto: pub struct RsaKey(rsa::PrivateKey)
+crate::crypto: pub struct Sealing<R>
 crate::emergency: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Time
 crate::emergency: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Time :: Boxes { earliest: i64, latest: i64 }
 crate::emergency: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Time :: Worker(i64)
@@ -419,10 +432,16 @@ crate::vault: #[derive(Debug, PartialEq, Eq)] pub enum VaultError :: Storage(Str
 crate::vault: #[derive(Default)] pub struct MemoryStore(pub std::sync::Mutex<BTreeMap<String, Vec<u8>>>, pub std::sync::Mutex<Vec<Stored>>)
 crate::vault: impl Store for Buffered<'_>
 crate::vault: impl Store for MemoryStore
+crate::vault: impl StoredFile
+crate::vault: impl StoredFile :: pub fn new(store: std::sync::Arc<dyn Store>, name: String, len: u64) -> StoredFile
 crate::vault: impl Vault
 crate::vault: impl Vault :: pub fn add_attachment(&mut self, store: &dyn Store, item: &str, att: &str, name: &str, plain: &[u8]) -> Result<Value, VaultError>
+crate::vault: impl Vault :: pub fn add_attachment_record(&mut self, store: &dyn Store, item: &str, att: &str, name: &str, size: u64) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn all_items(&self) -> Vec<(Value, bool)>
 crate::vault: impl Vault :: pub fn attachment(&self, store: &dyn Store, item: &str, att: &str) -> Result<(String, Vec<u8>), VaultError>
+crate::vault: impl Vault :: pub fn attachment_file(item: &str, att: &str) -> String
+crate::vault: impl Vault :: pub fn attachment_info(&self, item: &str, att: &str) -> Option<(String, u64)>
+crate::vault: impl Vault :: pub fn check_attachment(&self, item: &str, att: &str, name: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn create(&mut self, store: &dyn Store, mut record: Value) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn delete_folder(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
 crate::vault: impl Vault :: pub fn delete_grant(&mut self, store: &dyn Store, id: &str) -> Result<(), VaultError>
@@ -442,21 +461,26 @@ crate::vault: impl Vault :: pub fn save_send(&mut self, store: &dyn Store, mut r
 crate::vault: impl Vault :: pub fn trash(&mut self, store: &dyn Store, id: &str, trashed: bool) -> Result<Value, VaultError>
 crate::vault: impl Vault :: pub fn update(&mut self, store: &dyn Store, id: &str, mut record: Value, last_known: Option<&str>) -> Result<Value, VaultError>
 crate::vault: impl std::fmt::Display for VaultError
+crate::vault: impl std::io::Read for StoredFile
 crate::vault: impl<'a> Buffered<'a>
 crate::vault: impl<'a> Buffered<'a> :: pub fn flush(&self) -> Result<(), String>
 crate::vault: impl<'a> Buffered<'a> :: pub fn new(inner: &'a dyn Store) -> Buffered<'a>
 crate::vault: pub const MOST_ATTACHMENT: u64
+crate::vault: pub const MOST_HELD: u64
 crate::vault: pub fn attachments(r: &Value) -> Vec<Value>
 crate::vault: pub fn iso(ms: i64) -> String
 crate::vault: pub fn now_ms() -> i64
 crate::vault: pub fn parse_iso(s: &str) -> Option<i64>
 crate::vault: pub fn valid_attachment_id(s: &str) -> bool
 crate::vault: pub struct Buffered<'a>
+crate::vault: pub struct StoredFile
 crate::vault: pub trait Store: Send + Sync
 crate::vault: pub trait Store: Send + Sync :: fn apply(&self, changes: &[(String, Option<Vec<u8>>)]) -> Result<(), String>
 crate::vault: pub trait Store: Send + Sync :: fn delete(&self, name: &str) -> Result<(), String>
 crate::vault: pub trait Store: Send + Sync :: fn delete_version(&self, name: &str, _version: &str) -> Result<bool, String>
 crate::vault: pub trait Store: Send + Sync :: fn get(&self, name: &str) -> Result<Vec<u8>, String>
+crate::vault: pub trait Store: Send + Sync :: fn get_range(&self, name: &str, from: u64, len: usize) -> Result<Vec<u8>, String>
 crate::vault: pub trait Store: Send + Sync :: fn load(&self) -> Result<Vec<Stored>, String>
 crate::vault: pub trait Store: Send + Sync :: fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String>
+crate::vault: pub trait Store: Send + Sync :: fn put_from(&self, name: &str, reader: &mut dyn std::io::Read) -> Result<(), String>
 crate::vault: pub trait Store: Send + Sync :: fn put_on(&self, name: &str, bytes: &[u8], _made_from: Option<&str>) -> Result<Option<String>, String>
