@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
-type Hook = Box<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
+type Hook = Arc<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
 
 /// A box that takes its time, counts, and answers by a hook first
 #[derive(Default)]
@@ -28,14 +28,14 @@ impl Slow {
         if name.starts_with("stripes/") {
             self.stripes.fetch_add(1, SeqCst);
         }
-        match &*self.hook.lock().unwrap() {
-            Some(h) => h(name)?,
-            None => {}
+        let hook = self.hook.lock().unwrap().clone();
+        if let Some(h) = hook {
+            h(name)?;
         }
         Ok(&self.inner)
     }
     fn hook(&self, h: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) {
-        *self.hook.lock().unwrap() = Some(Box::new(h));
+        *self.hook.lock().unwrap() = Some(Arc::new(h));
     }
 }
 
