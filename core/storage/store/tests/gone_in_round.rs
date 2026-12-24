@@ -260,8 +260,7 @@ fn a_box_that_answers_but_serves_no_piece_is_gone_in_time() {
 }
 
 // More stripes than a round gets to, beside a box that hangs: the next goes
-// on where it stopped, each is looked at in its turn, and it says so while
-// some were not got to
+// on where it stopped, and each is looked at in its turn
 #[test]
 fn a_round_cut_short_goes_on_where_it_stopped() {
     let w = world_of(70);
@@ -277,7 +276,6 @@ fn a_round_cut_short_goes_on_where_it_stopped() {
         assert_eq!(r.stripes, n);
         // in each looked at, the piece of the box that hangs, and no more
         assert_eq!(r.waiting, n, "{r:?}");
-        assert!(r.scrub_pending || n == 32.min(70 - looked), "{r:?}");
         looked += n;
         assert_eq!(after.is_empty(), looked == 70);
         assert!(well.heard.lock().unwrap().len() >= looked, "passed one over");
@@ -385,6 +383,7 @@ fn records_a_round_did_not_reach_are_not_waiting() {
     let (r, looked) = w.page(2, T, &[(1, &ways[0]), (3, &ways[1]), (4, &ways[2])], 0, &mut after, 32);
     assert!(looked < STRIPES as usize, "{looked}");
     assert_eq!((r.waiting, r.stuck, r.no_room, r.rebuilt), (0, 0, 0, 0), "{r:?}");
-    // and it is said that not all were seen
-    assert!(r.scrub_pending && !after.is_empty(), "{r:?}");
+    // and the next goes on after the last looked at: not all were seen, and
+    // none of those left was passed
+    assert!(!r.scrub_pending && !after.is_empty(), "{r:?}");
 }

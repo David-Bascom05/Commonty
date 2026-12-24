@@ -1064,10 +1064,10 @@ pub fn run_box_batch(
     if selected.is_empty() && !page.is_empty() {
         return Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "scrub stripe exceeds remaining read budget"));
     }
-    let (mut report, looked) = run_box_names(fleet, me, owner, silence, h, &selected);
+    let (report, looked) = run_box_names(fleet, me, owner, silence, h, &selected);
     // the round was over before the rest: the next goes on there. No piece
-    // waits for that, the pass is only not done
-    report.scrub_pending |= looked < selected.len();
+    // waits for that and the pass is no worse, it is only not done, which
+    // `complete` says
     let complete = done && looked == page.len();
     let next = looked.checked_sub(1).and_then(|i| selected.get(i)).cloned().unwrap_or_else(|| after.to_owned());
     Ok((report, next, complete, estimated, looked))

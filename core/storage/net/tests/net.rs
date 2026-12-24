@@ -4368,3 +4368,50 @@ fn a_box_takes_a_second_piece_of_a_stripe_it_holds() {
         assert!(had.iter().all(|n| w.boxes[i].store.exists(n).unwrap()));
     }
 }
+
+// A round over before the last record is no fault of the pass: the next goes
+// on there, and with it every record has been looked at. The pass counts, as
+// the last full read of each piece and as the one a start waits for
+#[test]
+fn a_pass_with_a_round_cut_short_counts_as_whole() {
+    let _scenario = scenario_resources();
+    let (w, listed) = World::listed(3);
+    let mut c = w.device("laptop");
+    for i in 0..4 {
+        c.put(&format!("note{i}.txt"), &data(40_000, 60 + i)).unwrap();
+        c.flush().unwrap();
+    }
+    c.sync().unwrap();
+    let all = w.repairer(0, &listed).round().stripes;
+    assert!(all >= 3, "{all}");
+    let path = w.boxes[0].disk.root().join("repair-scan.json");
+    let mut cut_short = 0;
+    // over at each of the times a round looks at its clock
+    for looks in 1..200 {
+        let mut r = w.repairer(0, &listed);
+        let _ = std::fs::remove_file(&path);
+        let left = Arc::new(std::sync::atomic::AtomicUsize::new(looks));
+        let clock = left.clone();
+        r.round_clock = Some(Arc::new(move || {
+            use std::sync::atomic::Ordering::SeqCst;
+            match clock.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1)) {
+                Ok(_) => std::time::Duration::ZERO,
+                Err(_) => commonty_storage::round::Round::MOST,
+            }
+        }));
+        let cut = r.round();
+        if cut.stripes >= all {
+            break;
+        }
+        if cut.stripes == 0 {
+            continue;
+        }
+        cut_short += 1;
+        left.store(usize::MAX, std::sync::atomic::Ordering::SeqCst);
+        let rest = r.round();
+        assert!(!rest.scrub_pending, "cut at look {looks}: {cut:?} {rest:?}");
+        let said: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(said["completed_since"].as_u64() > Some(0), "cut at look {looks}: {said}");
+    }
+    assert!(cut_short > 0, "no round was cut between records");
+}

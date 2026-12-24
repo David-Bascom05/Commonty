@@ -202,6 +202,8 @@ pub struct Repairer {
     pub throttle: Arc<Throttle>,
     // how long a round asks the others: Round::MOST, or a test's
     pub round_most: Duration,
+    // and by which clock: its own, or a test's
+    pub round_clock: Option<commonty_storage::round::Clock>,
     // the TPM's signature over this box's key, given to the Worker until taken
     pub binding: Option<(u64, String)>,
     bound: std::sync::atomic::AtomicBool,
@@ -417,6 +419,7 @@ impl Repairer {
             // its own allowance; a daemon gives all its disks one (commonty-storage-box)
             throttle: Arc::new(Throttle::new(cfg.repair_rate)),
             round_most: commonty_storage::round::Round::MOST,
+            round_clock: None,
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
             told: Mutex::new(None),
@@ -937,7 +940,10 @@ impl Repairer {
         let mut fleet = self.fleet();
         // the other boxes, asked for as long as a round may take and while
         // they answer (round.rs)
-        let asks = commonty_storage::round::Round::new(self.round_most);
+        let asks = match &self.round_clock {
+            Some(clock) => commonty_storage::round::Round::timed(self.round_most, clock.clone()),
+            None => commonty_storage::round::Round::new(self.round_most),
+        };
         let own: Vec<u64> = self.own_disks.iter().map(|(id, _)| *id).chain([self.my_place()]).collect();
         for (p, s) in fleet.places.iter().zip(&mut fleet.stores) {
             if !own.contains(&p.id) {
