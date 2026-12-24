@@ -572,8 +572,12 @@ fn a_damaged_copy_a_commitment_pins_leaves_the_record_and_is_rebuilt() {
     }
     let report = w.repair_report(&(0..4).collect::<Vec<_>>(), false);
     assert!(report.bad_pieces >= names.len(), "{report:?}");
-    // the store kept the damaged bytes: a commitment pins them
-    assert!(names.iter().all(|n| w.boxes[bad].store.exists(n).unwrap()), "nothing pinned: the test proves nothing");
+    // the store kept the damaged bytes: a commitment pins them. Without
+    // home-loss protection (commonty_storage::protection) nothing pins a copy:
+    // the damaged one is dropped, and the piece rebuilt here or elsewhere
+    if commonty_storage::protection::ON {
+        assert!(names.iter().all(|n| w.boxes[bad].store.exists(n).unwrap()), "nothing pinned: the test proves nothing");
+    }
     let place = commonty_storage_net::config::place_id(&w.boxes[bad].key.verifying_key().to_bytes());
     // the newest record of each stripe (an old one may stay pinned beside the damaged copy)
     let mut newest: std::collections::BTreeMap<String, Stripe> = Default::default();
@@ -586,6 +590,62 @@ fn a_damaged_copy_a_commitment_pins_leaves_the_record_and_is_rebuilt() {
         }
     }
     // a copy the record lists there is a whole one (rebuilt over the damaged)
+    for (name, st) in &newest {
+        for h in st.holders.iter().filter(|h| h.place == place) {
+            let pname = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
+            let whole = w.boxes[bad].store.get(&pname).ok()
+                .is_some_and(|f| commonty_storage::piece::verify(&f, &st.fingerprints[h.piece as usize]).is_ok());
+            assert!(whole, "{name} still lists the damaged copy of piece {}", h.piece);
+        }
+    }
+    all_pieces_somewhere(&w);
+    let mut reader = w.device("reader");
+    reader.sync().unwrap();
+    assert_eq!(reader.get("movie.mkv").unwrap(), movie);
+}
+
+// The same damage, its piece made to be rebuilt on another box: the damaged
+// box is away while the others repair, and comes back. No record lists the
+// damaged copy, every piece is somewhere, and a reader gets the movie (the
+// rebuild elsewhere happened by chance in a busy CI run, 2026-12-23)
+#[test]
+fn a_damaged_copy_rebuilt_on_another_box_leaves_no_record_of_it() {
+    let _scenario = scenario_resources();
+    let mut w = World::new(4);
+    let mut c = w.device("laptop");
+    let movie = data(3_000_000, 7);
+    c.put("movie.mkv", &movie).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let bad = (0..4).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let names = w.boxes[bad].store.list("pieces/").unwrap();
+    let space = format!("o/{}", commonty_storage_net::wire::hex(&w.keys.owner()));
+    for n in &names {
+        let path = w.boxes[bad].disk.root().join(&space).join(n);
+        let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        use std::io::{Seek, SeekFrom, Write};
+        f.seek(SeekFrom::Start(200_000)).unwrap();
+        f.write_all(&[0xA5; 64]).unwrap();
+    }
+    w.stop(bad);
+    let others: Vec<usize> = (0..4).filter(|&i| i != bad).collect();
+    let report = w.repair_report(&others, true);
+    assert!(report.rebuilt >= names.len(), "{report:?}");
+    for n in &names {
+        assert!(others.iter().any(|&i| w.boxes[i].store.exists(n).unwrap()), "{n} not rebuilt on another box");
+    }
+    w.start(bad);
+    w.repair_report(&(0..4).collect::<Vec<_>>(), false);
+    let place = commonty_storage_net::config::place_id(&w.boxes[bad].key.verifying_key().to_bytes());
+    let mut newest: std::collections::BTreeMap<String, Stripe> = Default::default();
+    for b in &w.boxes {
+        for name in b.store.list("stripes/").unwrap_or_default() {
+            let Ok(st) = Stripe::decode(&b.store.get(&name).unwrap()) else { continue };
+            if newest.get(&name).is_none_or(|o| o.rev < st.rev) {
+                newest.insert(name, st);
+            }
+        }
+    }
     for (name, st) in &newest {
         for h in st.holders.iter().filter(|h| h.place == place) {
             let pname = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
@@ -4065,11 +4125,246 @@ fn a_boxs_notes_to_itself_are_written_by_no_other() {
 }
 
 // The store's own no reaches the asker as one, not as a disk that failed: a
-// recovery commitment is not deleted
+// recovery commitment is not deleted. A build without home-loss protection
+// (commonty_storage::protection) makes no commitment; the no its store still
+// says is the account check's, here another owner's account under this one's name
 #[test]
 fn what_a_boxs_store_refuses_is_refused() {
     let w = World::new(1);
     let owner = w.space(0, Arc::new(owner_signer(&w.keys)));
-    let why = owner.delete(&format!("{}{}", commonty_storage::recovery::PREFIX, "0".repeat(64))).unwrap_err();
+    let why = if commonty_storage::protection::ON {
+        owner.delete(&format!("{}{}", commonty_storage::recovery::PREFIX, "0".repeat(64))).unwrap_err()
+    } else {
+        let other = World::new(1);
+        other.device("other").sync().unwrap();
+        let theirs = other.boxes[0].store.get(commonty_storage::account::ACCOUNT).unwrap();
+        owner.put(commonty_storage::account::ACCOUNT, &theirs).unwrap_err()
+    };
     assert_eq!(why.kind(), std::io::ErrorKind::PermissionDenied, "{why}");
+}
+
+// A device's folder put back as it was between a save and its upload, no other
+// device: it goes on filling the bundle it had open, the boxes keep the pieces
+// they have under that name, and what it holds goes under a new one
+#[test]
+fn a_box_keeps_the_piece_it_has_and_the_device_sends_under_a_new_name() {
+    after_an_older_folder(false);
+}
+
+// the same through the path the app's uploader takes (upload.rs)
+#[test]
+fn the_uploader_sends_under_a_new_name_what_a_box_refuses() {
+    after_an_older_folder(true);
+}
+
+fn after_an_older_folder(uploader: bool) {
+    let _scenario = scenario_resources();
+    use std::{fs, path::Path};
+    let w = World::new(3);
+    let dir = w.dir.path().join("phone");
+    let copy = |from: &Path, to: &Path| {
+        let mut all = vec![from.to_path_buf()];
+        while let Some(d) = all.pop() {
+            fs::create_dir_all(to.join(d.strip_prefix(from).unwrap())).unwrap();
+            for e in fs::read_dir(&d).unwrap().map(Result::unwrap) {
+                match e.file_type().unwrap().is_dir() {
+                    true => all.push(e.path()),
+                    false => drop(fs::copy(e.path(), to.join(e.path().strip_prefix(from).unwrap())).unwrap()),
+                }
+            }
+        }
+    };
+    let open = || {
+        let mut c = Client::open(&dir).unwrap();
+        w.attach(&mut c);
+        c
+    };
+    let save = |c: &mut Client, name: &str, bytes: &[u8]| {
+        c.put(name, bytes).unwrap();
+        c.save().unwrap();
+    };
+    let (one, three) = (vec![1u8; 3000], vec![3u8; 4000]);
+
+    let mut c = w.device("phone");
+    save(&mut c, "zero.txt", b"zero");
+    c.sync().unwrap();
+    save(&mut c, "one.txt", &one);
+    drop(c);
+    let kept = w.dir.path().join("kept");
+    copy(&dir, &kept);
+    let mut c = open();
+    save(&mut c, "two.txt", &[2u8; 5000]);
+    c.sync().unwrap();
+    drop(c);
+
+    fs::remove_dir_all(&dir).unwrap();
+    copy(&kept, &dir);
+    let mut c = open();
+    save(&mut c, "three.txt", &three);
+    if uploader {
+        c.upload_elsewhere = true;
+        c.seal_open().unwrap();
+        let job = c.take_upload().unwrap().prepare().unwrap();
+        assert!(c.start_upload(&job).unwrap());
+        let refused = job.send().unwrap_err();
+        c.upload_failed(&job, &refused).unwrap();
+        let job = c.take_upload().unwrap().prepare().unwrap();
+        assert!(c.start_upload(&job).unwrap());
+        job.send().unwrap();
+        c.finish_upload(job).unwrap();
+        c.upload_elsewhere = false;
+    }
+    c.sync().unwrap();
+    let report = c.sync().unwrap();
+    assert_eq!((report.flush, c.waiting_uploads()), (None, 0));
+    drop(c);
+
+    // read from the boxes, not from the device's own copy
+    fs::remove_dir_all(dir.join("cache")).unwrap();
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    let c = open();
+    for (name, bytes) in [("zero.txt", &b"zero"[..]), ("one.txt", &one), ("three.txt", &three)] {
+        assert_eq!(c.get(name).map_err(|e| e.to_string()).as_deref(), Ok(bytes), "{name}");
+    }
+}
+
+// Both at once (#573 and #645): a bundle whose name the boxes hold with other
+// content, and a chunk of it that does not open here. It is set apart once,
+// never moved or tried again flush after flush; the file it alone held is
+// named as not on the boxes, and its good chunk and the bundle beside it go up
+#[test]
+fn a_bundle_both_taken_and_damaged_is_set_apart_once_and_the_rest_goes_up() {
+    let _scenario = scenario_resources();
+    use std::{fs, path::Path};
+    let w = World::new(3);
+    let dir = w.dir.path().join("phone");
+    let copy = |from: &Path, to: &Path| {
+        let mut all = vec![from.to_path_buf()];
+        while let Some(d) = all.pop() {
+            fs::create_dir_all(to.join(d.strip_prefix(from).unwrap())).unwrap();
+            for e in fs::read_dir(&d).unwrap().map(Result::unwrap) {
+                match e.file_type().unwrap().is_dir() {
+                    true => all.push(e.path()),
+                    false => drop(fs::copy(e.path(), to.join(e.path().strip_prefix(from).unwrap())).unwrap()),
+                }
+            }
+        }
+    };
+    let open = || {
+        let mut c = Client::open(&dir).unwrap();
+        w.attach(&mut c);
+        c
+    };
+    let save = |c: &mut Client, name: &str, bytes: &[u8]| {
+        c.put(name, bytes).unwrap();
+        c.save().unwrap();
+    };
+    let (one, three, four) = (vec![1u8; 3000], vec![3u8; 4000], vec![4u8; 4500]);
+
+    // the folder put back as it was between a save and its upload: the
+    // boxes hold that open bundle's name with other content
+    let mut c = w.device("phone");
+    save(&mut c, "zero.txt", b"zero");
+    c.sync().unwrap();
+    save(&mut c, "one.txt", &one);
+    drop(c);
+    let kept = w.dir.path().join("kept");
+    copy(&dir, &kept);
+    let mut c = open();
+    save(&mut c, "two.txt", &[2u8; 5000]);
+    c.sync().unwrap();
+    drop(c);
+    fs::remove_dir_all(&dir).unwrap();
+    copy(&kept, &dir);
+    let mut c = open();
+    save(&mut c, "three.txt", &three);
+    let taken = c.cat.bundles.values().find(|b| b.state == commonty_storage::catalog::BundleState::Open && b.len > 0).unwrap().id;
+    c.seal_open().unwrap();
+    // beside it, a bundle of its own
+    save(&mut c, "four.txt", &four);
+    // the last chunk of the taken one (three.txt's) does not open here
+    let cached = dir.join("cache").join(commonty_storage::stripe::hex(&taken));
+    let mut bytes = fs::read(&cached).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&cached, &bytes).unwrap();
+
+    let mut more = Vec::new();
+    for _ in 0..4 {
+        more.push(c.sync().unwrap().more);
+    }
+    assert!(more[1..].iter().all(|m| !m), "tried again flush after flush: {more:?}");
+    assert_eq!(c.waiting_uploads(), 0);
+    assert_eq!(c.files_not_on_boxes(), ["three.txt"]);
+    // set apart where it was, not moved to a new name
+    assert!(c.cat.bundles.contains_key(&taken));
+    assert!(c.cat.condemned.contains_key(&taken));
+    drop(c);
+
+    // read from the boxes, not from the device's own copy
+    fs::remove_dir_all(dir.join("cache")).unwrap();
+    fs::create_dir_all(dir.join("cache")).unwrap();
+    let c = open();
+    for (name, bytes) in [("zero.txt", &b"zero"[..]), ("one.txt", &one), ("four.txt", &four)] {
+        assert_eq!(c.get(name).map_err(|e| e.to_string()).as_deref(), Ok(bytes), "{name}");
+    }
+}
+
+// Two devices putting other content under one piece's name at the same
+// moment (a copied folder): one is taken, the other refused
+#[test]
+fn of_two_pieces_put_under_one_name_at_once_one_is_kept() {
+    let _scenario = scenario_resources();
+    let w = World::new(1);
+    let s = &w.boxes[0].server;
+    let (me, owner) = (s.key(), owner_signer(&w.keys));
+    for round in 0..40u8 {
+        let bundle = [round; 32];
+        let name = o(&commonty_storage::stripe::piece_name(&bundle, 2, 1, 0));
+        let bodies = [1u8, 2].map(|byte| {
+            commonty_storage::pipeline::pieces(&bundle, &[byte; 4000], 2, 1).unwrap().1.remove(0).file
+        });
+        let both = std::sync::Barrier::new(2);
+        let said = std::thread::scope(|scope| {
+            let put = bodies.clone().map(|body| {
+                let req = Request::new(Op::Put, &name, 0, 0, me, body);
+                let (both, owner) = (&both, &owner);
+                scope.spawn(move || {
+                    both.wait();
+                    ask_raw(s, owner, req, now() + 1).0.status
+                })
+            });
+            put.map(|p| p.join().unwrap())
+        });
+        let taken: Vec<usize> = (0..2).filter(|i| said[*i] == Status::Ok).collect();
+        assert_eq!(taken.len(), 1, "round {round}: {said:?}");
+        assert_eq!(said[1 - taken[0]], Status::Refused);
+        assert!(w.boxes[0].disk.get(&name).unwrap() == bodies[taken[0]], "round {round}: what was taken is what is held");
+    }
+}
+
+// Repair may put a lost piece on a box that holds another of the stripe, and
+// a device may move one there: a box takes it, from another box and from the
+// owner, keeps what it had, and refuses only other bytes under a name it has
+#[test]
+fn a_box_takes_a_second_piece_of_a_stripe_it_holds() {
+    let _scenario = scenario_resources();
+    let w = World::new(3);
+    let mut c = w.device("phone");
+    c.put("f", &[5u8; 400_000]).unwrap();
+    c.sync().unwrap();
+    for (i, by_owner) in [(0usize, false), (1, true)] {
+        let from = (i + 1) % 3;
+        let had = w.boxes[i].store.list("pieces/").unwrap();
+        let more = w.boxes[from].store.list("pieces/").unwrap();
+        assert!(!had.is_empty() && more.iter().any(|n| !had.contains(n)));
+        let signer: Arc<dyn KeySigner> = if by_owner { Arc::new(owner_signer(&w.keys)) } else { Arc::new(w.boxes[from].key.clone()) };
+        let door = w.space(i, signer);
+        for name in more.iter().filter(|n| !had.contains(n)) {
+            let bytes = w.boxes[from].store.get(name).unwrap();
+            door.put(name, &bytes).unwrap();
+            door.put(name, &bytes).unwrap();
+            assert!(w.boxes[i].store.get(name).unwrap() == bytes, "{name} by the owner {by_owner}");
+        }
+        assert!(had.iter().all(|n| w.boxes[i].store.exists(n).unwrap()));
+    }
 }

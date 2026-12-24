@@ -504,6 +504,48 @@ impl PieceStore for Hooked {
     commonty_storage::no_retention!();
 }
 
+// The app is locked and unlocked while it moves files off a removed box: the
+// client before ends with the stripe it is at, and the new one moves the rest
+#[test]
+fn a_replaced_client_moves_nothing_more_off_a_removed_box() {
+    let dir = TempDir::new().unwrap();
+    let (honest, _) = mem(4);
+    let hooked: Vec<Arc<Hooked>> = honest.iter().map(|b| Arc::new(Hooked { inner: b.clone(), hook: Default::default() })).collect();
+    let boxes: Vec<Arc<dyn PieceStore>> = hooked.iter().map(|b| b.clone() as Arc<dyn PieceStore>).collect();
+    let mut first = client(&dir, "dev", None);
+    let keys = root(&first);
+    attach(&mut first, &boxes);
+    first.set_ratio("/", 2, 1).unwrap();
+    let files: Vec<(String, Vec<u8>)> = (0..8).map(|i| (format!("f{i}"), data(40_000, 70 + i))).collect();
+    for (n, d) in &files {
+        first.put(n, d).unwrap();
+        first.flush().unwrap();
+    }
+    let pieces = |b: &Arc<MemStore>| b.list("pieces/").unwrap().len();
+    let x = (0..4).max_by_key(|i| pieces(&honest[*i])).unwrap();
+    let (place, held, all) = (x as u64 + 1, pieces(&honest[x]), honest.iter().map(pieces).sum::<usize>());
+    assert!(held >= 3);
+    first.set_drained([(place, 0)].into()).unwrap();
+
+    // unlocked again as the first stripe's old copy goes
+    let st = first.cat.bundles.values().filter_map(|b| b.stripe.as_ref()).find(|st| st.holders.iter().any(|h| h.place == place)).unwrap();
+    let new = Arc::new(std::sync::Mutex::new(None));
+    let (opened, at) = (new.clone(), dir.path().join("dev"));
+    *hooked[x].hook.lock().unwrap() = Some((piece_name(&st.bundle, 2, 1, 0), Box::new(move || *opened.lock().unwrap() = Some(Client::open(&at).unwrap()))));
+    assert!(first.drain(place).is_err());
+    assert_eq!(pieces(&honest[x]), held - 1, "the first moved more than the stripe it was at");
+
+    let mut second = new.lock().unwrap().take().expect("never opened again");
+    second.clock = Some(1_000_000);
+    attach(&mut second, &boxes);
+    let d = second.drain(place).unwrap();
+    assert_eq!((d.moved, d.waiting, d.no_room), (held as u64 - 1, 0, 0));
+    assert_eq!((pieces(&honest[x]), honest.iter().map(pieces).sum::<usize>()), (0, all), "each piece once");
+    second.sync().unwrap();
+    let files: Vec<(&str, &[u8])> = files.iter().map(|(n, d)| (n.as_str(), d.as_slice())).collect();
+    reads_back(&dir, &keys, &boxes, &files);
+}
+
 // A lying Worker, pieces 0 and 1 of a 2+1 stripe. Each piece i is at its
 // first box Ai and at a second box Ci, with a receipt naming Ci. A0 and A1
 // each check Ci's copy and the receipt and are about to delete their own;
@@ -1335,13 +1377,13 @@ fn a_planted_receipt_is_no_rebuild_the_owner_saw() {
         .put(&rname, &own.receipt(&lease, x, 1).encode())
         .unwrap();
     assert_eq!(seen(&mut c), 0, "a receipt the box signed itself counted");
-    // the key is kept beside the catalog
-    let reopened = Client::open(&dir.path().join("laptop")).unwrap();
-    assert_eq!(reopened.worker_key, c.worker_key);
     honest[x as usize - 1]
         .put(&rname, &worker.receipt(&lease, x, 1).encode())
         .unwrap();
     assert_eq!(seen(&mut c), 1, "the Worker's receipt did not count");
+    // the key is kept beside the catalog
+    let reopened = Client::open(&dir.path().join("laptop")).unwrap();
+    assert_eq!(reopened.worker_key, c.worker_key);
 }
 
 // A box that is up and answers for everything but one piece, refusing it with

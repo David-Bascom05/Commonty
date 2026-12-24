@@ -87,6 +87,11 @@ const USERS_PENDING: &str = "users-pending.json";
 const ASK_AGAIN_FIRST: Duration = Duration::from_secs(2);
 const ASK_AGAIN_MOST: Duration = Duration::from_secs(5 * 60);
 
+/// How long signing in waits for the services, all its calls together: past
+/// this the person is told, and tries again (accounts.md, No answer)
+pub(crate) const SIGN_IN_WAIT: Duration = Duration::from_secs(15);
+pub(crate) const NO_ANSWER: &str = "Commonty's servers cannot be reached. Check your connection, then try again.";
+
 // every file of `from` moved into `to`; the first error, after trying all
 fn move_all(from: &Path, to: &Path) -> std::io::Result<()> {
     let items = match std::fs::read_dir(from) {
@@ -907,7 +912,7 @@ impl Device {
             | SignIn::SecurityKey { name, .. }
             | SignIn::NativePasskey { name, .. }
             | SignIn::Password { name, .. } => Some(name),
-            SignIn::Poll { .. } | SignIn::Add { .. } | SignIn::Stop => None,
+            SignIn::Poll { .. } | SignIn::Add { .. } | SignIn::Stop | SignIn::ScreenLock => None,
             _ => return Err("this device is already signed in".into()),
         };
         if self.inner().lock.is_unlocked() {
@@ -926,7 +931,7 @@ impl Device {
             | SignIn::Password { pin, .. } => (pin.clone(), false),
             SignIn::Add { pin, .. } => (pin.clone(), false),
             SignIn::Poll { pin } => (pin.clone(), true),
-            SignIn::Stop => (None, true),
+            SignIn::Stop | SignIn::ScreenLock => (None, true),
             _ => (None, false),
         };
         if poll {
@@ -947,6 +952,8 @@ impl Device {
             SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
             SignIn::Stop => self.stop_joining(),
+            // answered before any of this
+            SignIn::ScreenLock => Ok(Step::default()),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;
@@ -1003,6 +1010,8 @@ impl Device {
         let live = self.dir.join(crate::device::STORAGE);
         let staged = self.dir.join(crate::device::AGAIN);
         let old = staged.join("old");
+        // a sync still at work on the old storage writes nothing into the new
+        drop(commonty_storage::folder::hold(&live).map_err(|e| e.to_string())?);
         std::fs::rename(&live, &old).map_err(|e| e.to_string())?;
         std::fs::rename(staged.join(crate::device::STORAGE), &live).map_err(|e| e.to_string())?;
         // saved while locked, and the apps' saves still waiting (saves.rs):
@@ -1101,7 +1110,9 @@ impl Device {
         if boxes.is_empty() {
             return Err("the users service cannot be reached, and no box is known".into());
         }
-        let st = self.users()?.read_copy(&BoxesLog(boxes))?;
+        let users = self.users()?;
+        let st = commonty_accounts::budget::wait(move || users.read_copy(&BoxesLog(boxes)))
+            .unwrap_or_else(|| Err("no box answered in time".into()))?;
         *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(st.clone());
         Ok(st)
     }
@@ -1165,7 +1176,10 @@ impl Device {
     fn known_boxes_records(&self, access: &Access) -> Vec<BoxRec> {
         let mut all = self.cfg.boxes.clone();
         if let (Some(url), Some(key)) = (&self.cfg.storage_url, &self.cfg.storage_key) {
-            match crate::net::fleet_records(url, key, Some(access.signer.clone())) {
+            let (url, key, signer) = (url.clone(), *key, access.signer.clone());
+            // within the sign-in's limit, as every wait of it is
+            let heard = commonty_accounts::budget::wait(move || crate::net::fleet_records(&url, &key, Some(signer)));
+            match heard.unwrap_or_else(|| Err("no answer in time".into())) {
                 Ok(fleet) => all.extend(fleet.into_iter().filter(|b| !self.cfg.boxes.iter().any(|c| c.place == b.place))),
                 Err(e) => eprintln!("the fleet's boxes, not heard: {e}"),
             }
@@ -1176,13 +1190,7 @@ impl Device {
     // the boxes a device signing in starts from: those it was built with
     // (tests) and the fleet's, as the storage Worker signed them
     fn known_boxes(&self, access: &Access) -> Vec<(BoxRec, Arc<dyn PieceStore>)> {
-        let mut all = self.cfg.boxes.clone();
-        if let (Some(url), Some(key)) = (&self.cfg.storage_url, &self.cfg.storage_key) {
-            match crate::net::fleet_records(url, key, Some(access.signer.clone())) {
-                Ok(fleet) => all.extend(fleet.into_iter().filter(|b| !self.cfg.boxes.iter().any(|c| c.place == b.place))),
-                Err(e) => eprintln!("the fleet's boxes, not heard: {e}"),
-            }
-        }
+        let all = self.known_boxes_records(access);
         all.iter()
             .filter_map(|b| reach(b, access).map(|s| (b.clone(), s)))
             .collect()
@@ -1219,6 +1227,32 @@ impl Device {
     }
 
     pub fn sign_in(&self, way: &SignIn) -> Result<Step, String> {
+        let total = Duration::from_millis(self.sign_in_wait.load(std::sync::atomic::Ordering::SeqCst));
+        commonty_accounts::budget::within(total, total * 2 / 3, || self.sign_in_now(way)).map_err(|e| {
+            if !e.contains("cannot be reached") {
+                return e;
+            }
+            eprintln!("sign-in: {e}");
+            NO_ANSWER.into()
+        })
+    }
+
+    /// The tests' shorter wait for an answer
+    pub fn set_sign_in_wait(&self, total: Duration) {
+        self.sign_in_wait.store(total.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn sign_in_now(&self, way: &SignIn) -> Result<Step, String> {
+        match way {
+            SignIn::ScreenLock => {
+                #[cfg(target_os = "android")]
+                crate::android::lock_settings()?;
+                return Ok(Step::default());
+            }
+            SignIn::Stop => {}
+            // before anything is asked or spent: a code, an invite, a name
+            _ => self.store.ready().map_err(|e| e.to_string())?,
+        }
         // a sign-up that stopped after its keys were made goes on with Create
         if self.set_up() && !matches!(way, SignIn::Create { .. } | SignIn::Guest { .. }) {
             return self.sign_in_again(way);
@@ -1232,6 +1266,7 @@ impl Device {
             SignIn::Add { code, pin } => self.add(code.as_deref(), None, pin),
             SignIn::Poll { pin } => self.poll(pin),
             SignIn::Stop => self.stop_joining(),
+            SignIn::ScreenLock => Ok(Step::default()),
             SignIn::Recovery { name, key, pin } => self.recover(name, key, pin),
             SignIn::SecurityKey { name, pin, key_pin } => {
                 let a = self.security.as_ref().ok_or("no security key here")?;

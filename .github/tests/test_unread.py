@@ -49,6 +49,9 @@ STILL = {
 HARMLESS = {
     # the note of which program holds a storage folder, only shown (#551)
     "core/storage/store/src/folder.rs": 2,
+    # whether this device's copy of a bundle opens (#645): a copy that cannot
+    # be read counts as not opening, so it is kept, never dropped
+    "core/storage/store/src/whole.rs": 1,
     "core/storage/net/src/bin/commonty-storage-box.rs": 2,
     "app/agent/src/bin/commonty-cli.rs": 1,
     "app/agent/src/install.rs": 3,

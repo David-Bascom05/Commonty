@@ -45,6 +45,8 @@ pub fn at_unlock(dir: &Path, c: &Client, epoch: u64) {
 pub fn renew(device: &Device, c: &Client) {
     if !used_here(&device.dir) { return; }
     let Some(epoch) = device.session() else { return };
+    // a client whose sitting ended plans nothing for this one
+    if c.replaced() { return; }
     let fresh = c.plans(PREFIXES);
     keep(device, epoch, fresh);
 }
