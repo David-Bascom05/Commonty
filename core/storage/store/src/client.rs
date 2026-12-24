@@ -271,6 +271,15 @@ type HealthSaid = (u64, u64, u64, u64);
 // answered and the save count, which move every sync
 fn quiet_hash(c: &Catalog) -> [u8; 32] {c.quiet_digest(false)}
 
+// A folder's setting in place of the one there, and later than it, whatever
+// the clock says: devices take the latest
+fn put_setting<T>(settings: &mut Vec<Setting<T>>, folder: String, value: T, now: u64, device: u64) {
+    let last = settings.iter().find(|s| s.folder == folder).map(|s| s.time);
+    let time = last.map_or(now, |t| now.max(t.saturating_add(1)));
+    settings.retain(|s| s.folder != folder);
+    settings.push(Setting { folder, value, time, device });
+}
+
 fn change_key_of(c: &Catalog) -> String {crate::stripe::hex(&c.quiet_digest(true)[..12])}
 
 /// Whether a device holding `held` follows `offered`, as far as hand-overs a
@@ -4829,14 +4838,8 @@ impl Client {
         } else {
             clean_path(folder)?
         };
-        let s = Setting {
-            folder,
-            value: policy,
-            time: self.now(),
-            device: self.cat.device,
-        };
-        self.cat.keep.retain(|x| x.folder != s.folder);
-        self.cat.keep.push(s);
+        let (now, device) = (self.now(), self.cat.device);
+        put_setting(&mut self.cat.keep, folder, policy, now, device);
         self.save()
     }
 
@@ -4948,14 +4951,8 @@ impl Client {
         } else {
             clean_path(folder)?
         };
-        let s = Setting {
-            folder,
-            value: (k, m),
-            time: self.now(),
-            device: self.cat.device,
-        };
-        self.cat.ratios.retain(|x| x.folder != s.folder);
-        self.cat.ratios.push(s);
+        let (now, device) = (self.now(), self.cat.device);
+        put_setting(&mut self.cat.ratios, folder, (k, m), now, device);
         self.save()
     }
 

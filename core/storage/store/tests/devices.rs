@@ -2036,6 +2036,33 @@ fn old_pieces_wait_for_every_device_that_is_not_retired() {
     }
 }
 
+// A folder's setting made twice in one second, or by a device whose clock is
+// behind: the last one made is the one each device has
+#[test]
+fn the_last_setting_made_reaches_the_other_devices() {
+    use commonty_storage_core::history::Policy;
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(3);
+    let (mut a, mut b, _) = two_with_a_file(&dir, &bs);
+    a.clock = Some(1_000_000);
+    b.clock = Some(900_000);
+    let has = |c: &Client| (c.cat.ratios.iter().map(|s| s.value).collect::<Vec<_>>(), c.cat.keep.iter().map(|s| s.value).collect::<Vec<_>>());
+    let mut wrong = Vec::new();
+    for (by_a, ratio, secs) in [(true, (1, 1), 10), (true, (2, 1), 20), (false, (1, 1), 30), (true, (2, 1), 40)] {
+        let (from, to) = if by_a { (&mut a, &mut b) } else { (&mut b, &mut a) };
+        from.set_ratio("x", ratio.0, ratio.1).unwrap();
+        from.set_keep("x", Policy::KeepFor { secs }).unwrap();
+        from.sync().unwrap();
+        to.sync().unwrap();
+        from.sync().unwrap();
+        let want = (vec![ratio], vec![Policy::KeepFor { secs }]);
+        if has(&a) != want || has(&b) != want {
+            wrong.push((want, has(&a), has(&b)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 // A ratio of more pieces waits for no device to come back, only while one
 // tells that it is dropping that very set
 #[test]
