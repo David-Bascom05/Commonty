@@ -387,43 +387,58 @@ mod tests {
         assert!(open_with(dir, &a, &saves(&a)).is_ok());
     }
 
-    // While a sync has the client nothing here waits: Pages opens, an edit and a setting are taken
-    // and on this device's disk, and all of it is in storage once the sync is over
+    // While a sync has the client, or a call that does not give it back, nothing here waits: Pages opens, an edit and a setting are taken
+    // and on this device's disk, and all of it is in storage once the client is back
     #[cfg(unix)]
     #[test]
-    fn typing_waits_for_no_sync() {
+    fn typing_waits_for_no_sync_and_no_call() {
         use commonty_app_device::testing::{alone, with_a_sync_out, PIN};
         register();
-        let tmp = tempfile::TempDir::new().unwrap();
-        let d = alone(tmp.path());
-        d.unlock(Some(PIN)).unwrap();
-        let page = with_a_sync_out(&d, || {
-            let began = std::time::Instant::now();
-            let page = id(&d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap());
-            let blk = id(&d.pages(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]);
-            for text in ["tickets", "tickets, hotel"] {
-                d.pages(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": blk, "text": text }] })).unwrap();
-            }
-            d.pages(&json!({ "do": "prefs", "resume": false })).unwrap();
-            let took = began.elapsed();
-            let kept = d.saves("pages").waiting().len();
-            assert!(took < std::time::Duration::from_secs(2), "{took:?}");
-            assert!(kept >= 3, "the page, the list of pages and the setting: {kept}");
-            page
-        }).0;
-        d.with_client_mut(|c| { saves(c).give(c, true); Ok(()) }).unwrap();
-        // read as another device would: from storage alone
-        d.with_client(|c| {
-            let mut fresh = Pages::new(c.device_key().public());
-            let dir = tmp.path().join("fresh");
-            let b = Boxes::new(c, &saves(c), &dir);
-            let stored: Vec<_> = c.list().into_iter().map(|l| l.path).collect();
-            assert!(stored.iter().any(|p| p.contains(&page)), "{stored:?}, waiting: {:?}", saves(c).waiting(None));
-            let taken = fresh.pull(&b).unwrap();
-            assert!(taken >= 2, "{taken}: {:?}", fresh.problems());
-            assert_eq!(fresh.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "tickets, hotel");
-            assert_eq!(serde_json::from_slice::<Value>(&c.get(PREFS).unwrap()).unwrap()["resume"], false);
-            Ok(())
-        }).unwrap();
+        for sync in [true, false] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            let d = alone(tmp.path());
+            d.unlock(Some(PIN)).unwrap();
+            let typed = || {
+                let began = std::time::Instant::now();
+                let page = id(&d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap());
+                let blk = id(&d.pages(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]);
+                for text in ["tickets", "tickets, hotel"] {
+                    d.pages(&json!({ "do": "edit", "page": page, "edits": [{ "do": "set_text", "block": blk, "text": text }] })).unwrap();
+                }
+                d.pages(&json!({ "do": "prefs", "resume": false })).unwrap();
+                let took = began.elapsed();
+                let kept = d.saves("pages").waiting().len();
+                assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+                assert!(kept >= 3, "the page, the list of pages and the setting: {kept}");
+                page
+            };
+            let page = if sync { with_a_sync_out(&d, typed).0 } else {
+                let ((taken, is), (end, ends)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+                std::thread::scope(|s| {
+                    let d = &d;
+                    let out = s.spawn(move || d.with_client_lent(|_| { taken.send(()).unwrap(); let _ = ends.recv(); Ok(()) }));
+                    is.recv().unwrap();
+                    let page = typed();
+                    assert!(!out.is_finished(), "typed while the call had the client");
+                    end.send(()).unwrap();
+                    out.join().unwrap().unwrap();
+                    page
+                })
+            };
+            d.with_client_mut(|c| { saves(c).give(c, true); Ok(()) }).unwrap();
+            // read as another device would: from storage alone
+            d.with_client(|c| {
+                let mut fresh = Pages::new(c.device_key().public());
+                let dir = tmp.path().join("fresh");
+                let b = Boxes::new(c, &saves(c), &dir);
+                let stored: Vec<_> = c.list().into_iter().map(|l| l.path).collect();
+                assert!(stored.iter().any(|p| p.contains(&page)), "{stored:?}, waiting: {:?}", saves(c).waiting(None));
+                let taken = fresh.pull(&b).unwrap();
+                assert!(taken >= 2, "{taken}: {:?}", fresh.problems());
+                assert_eq!(fresh.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][0]["text"], "tickets, hotel");
+                assert_eq!(serde_json::from_slice::<Value>(&c.get(PREFS).unwrap()).unwrap()["resume"], false);
+                Ok(())
+            }).unwrap();
+        }
     }
 }

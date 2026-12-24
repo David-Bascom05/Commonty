@@ -50,12 +50,16 @@ extern crate self as commonty_app_device;
 mod example_app;
 #[cfg(all(test, unix))]
 mod e2e_no_answer;
+#[cfg(all(test, unix))]
+mod careless;
 #[cfg(test)]
 mod e2e_no_lock;
 #[cfg(all(test, unix))]
 mod e2e_adding;
 #[cfg(all(test, unix))]
 mod e2e_recovery;
+#[cfg(all(test, unix))]
+mod client_held;
 #[cfg(all(test, unix))]
 mod e2e_close;
 #[cfg(all(test, unix))]

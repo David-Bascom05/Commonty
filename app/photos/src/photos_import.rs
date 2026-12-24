@@ -376,10 +376,10 @@ impl PhotosImportExt for Device {
     // a listed file's id when it is in the library already (an import
     // stopped after it was brought in, before the list was written)
     fn already_in(&self, f: &Pending) -> Option<[u8; 32]> {
-        let Ok(p) = crate::photos::library_of(self) else { return None };
+        let p = crate::photos::library_of(self).ok()?;
         let lib = p.read().unwrap_or_else(|e| e.into_inner());
         lib.library().items.iter().find(|(_, i)| i.name == f.name && i.bytes == f.size && i.from.as_deref() == Some(f.from.as_str()) && i.taken == f.taken.unwrap_or(i.taken))
-            .and_then(|(id, _)| hex::decode(id).ok()?.try_into().ok())
+            .and_then(|(id, _)| commonty_photos_core::fingerprint::parse(id))
     }
 }
 

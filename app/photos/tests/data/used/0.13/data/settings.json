@@ -1,0 +1,23 @@
+{
+  "background": false,
+  "autostart": false,
+  "idleMinutes": 17,
+  "space": null,
+  "developer": false,
+  "apps": {
+    "movies": {
+      "on": false,
+      "at": 1798076435
+    }
+  },
+  "homeOrder": {
+    "keys": [
+      "photos",
+      "files",
+      "mail"
+    ],
+    "at": 1798076435
+  },
+  "cacheMb": 200,
+  "previews": {}
+}
