@@ -264,6 +264,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub account: Option<AccountView>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub apps: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub can_scan: bool
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub clock_wrong: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub crash_waiting: usize
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub developer: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub ended_for: Vec<String>
