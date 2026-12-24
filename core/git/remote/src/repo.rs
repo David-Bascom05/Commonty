@@ -1752,7 +1752,11 @@ pub fn delete(c: &mut dyn Storage, repo: &str) -> Result<(), String> {
     // both places: a repository once public left its record on the boxes
     for public in [true, false] {
         let mut a = area(c, repo, public);
-        for d in ["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions", "packages", "ci-secrets", "ci-settings"] {
+        // an environment's secrets are a folder each, taken before the list of
+        // environments that says where they are
+        let mut dirs: Vec<String> = a.names("ci-environments").iter().map(|e| format!("{}/{e}", crate::secrets::OF_ENVIRONMENTS)).collect();
+        dirs.extend(["packs", "lfs", "tips", "meta", "ci", "releases", "caches", "checks", "actions", "packages", "ci-secrets", "ci-settings", "ci-environments"].map(String::from));
+        for d in &dirs {
             for n in a.names(d) {
                 a.delete(&format!("{d}/{n}"))?;
             }
@@ -1793,7 +1797,9 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         return Err(format!("{} is there already", m.repo));
     }
     // read while the old name still has its record
-    let secrets = crate::secrets::held(c, repo)?;
+    let environments = crate::environments::list(c, repo)?;
+    let names: Vec<String> = environments.iter().map(|e| e.name.clone()).collect();
+    let secrets = crate::secrets::held(c, repo, &names)?;
     let on_failure = crate::secrets::on_failure(c, repo);
     let (meta, public) = locate(c, repo);
     let (_, mut m) = meta.ok_or("no such repository")?;
@@ -1881,6 +1887,9 @@ pub fn rename(c: &mut dyn Storage, repo: &str, to: &str, fresh: &Fresh) -> Resul
         let mut a = area(c, to, false);
         a.put_all(None, &private_runs)?;
         a.done()?;
+    }
+    for environment in environments {
+        crate::environments::set(c, to, environment)?;
     }
     crate::secrets::renamed(c, repo, to, secrets)?;
     if on_failure.is_some() {

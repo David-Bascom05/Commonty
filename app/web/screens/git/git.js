@@ -14,7 +14,7 @@ import "../../kit/repohead.js";
 import "../../kit/tree.js";
 import "../../kit/code.js";
 import "../../kit/diff.js";
-import { ciData, ciSettings, liveRun, runCard, summaryOf } from "./ci.js";
+import { approvals, ciData, ciSettings, liveRun, runCard, summaryOf } from "./ci.js";
 
 // ---- addresses
 
@@ -1017,6 +1017,7 @@ function actions(p, host, root) {
     const refresh = () => host.data.runs(p.owner, p.repo).then((r) => { runs = r; draw(); }).catch((e) => list.replaceChildren(nothing(String(e))));
     refresh();
     if (!mine) return;
+    main.insertBefore(approvals(p, host), list);
     main.append(runCard(p, host, refresh));
     const caches = el("div", { className: "card rrows" }, loading());
     const head = el("div", { className: "tools" }, el("h1", { text: "Caches" }), el("span", { className: "grow" }));

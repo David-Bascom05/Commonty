@@ -187,7 +187,18 @@ impl Device {
 /// CI settings no borrow of a shared repository reaches, whatever its rung
 fn owners_alone(action: &commonty_git::app::Action) -> bool {
     use commonty_git::app::Action;
-    matches!(action, Action::Secrets { .. } | Action::SecretSet { .. } | Action::SecretDelete { .. } | Action::OnFailure { .. })
+    matches!(
+        action,
+        Action::Secrets { .. }
+            | Action::SecretSet { .. }
+            | Action::SecretDelete { .. }
+            | Action::Environments { .. }
+            | Action::EnvironmentSet { .. }
+            | Action::EnvironmentDelete { .. }
+            | Action::EnvironmentWaiting { .. }
+            | Action::EnvironmentApprove { .. }
+            | Action::OnFailure { .. }
+    )
 }
 
 impl Device {

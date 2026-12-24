@@ -47,6 +47,9 @@ struct Run {
     /// legs on a box that a newer one of their group replaced
     #[serde(default)]
     dropped: BTreeSet<String>,
+    /// the environments the owner approved this run for
+    #[serde(default)]
+    approved: BTreeSet<String>,
 }
 
 // who holds a place in a concurrency group
@@ -189,6 +192,19 @@ fn leg_spec(run: &Run, key: &str, ready: &Ready, now: u64) -> Result<JobSpec, St
 }
 
 impl Runs {
+    /// The owner lets this run's jobs into an environment (environments.rs)
+    pub fn approve(&self, key: &str, environment: &str) -> Result<(), String> {
+        let mut run = self.load(key)?.ok_or("no such run waiting")?;
+        run.approved.insert(environment.to_ascii_lowercase());
+        self.save(key, &run)
+    }
+
+    /// Whether the owner approved the job's run for the environment it names
+    pub fn approved(&self, spec: &JobSpec) -> Result<bool, String> {
+        let (Some(key), Some(environment)) = (&spec.run_key, &spec.environment) else { return Ok(false) };
+        Ok(self.load(key)?.is_some_and(|r| r.approved.contains(&environment.to_ascii_lowercase())))
+    }
+
     pub fn at(app_dir: &Path) -> Runs {
         Runs { dir: app_dir.join("ci").join("runs") }
     }
@@ -204,6 +220,13 @@ impl Runs {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.to_string()),
         }
+    }
+
+    fn save(&self, key: &str, run: &Run) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let tmp = self.dir.join(format!(".{key}.part"));
+        std::fs::write(&tmp, serde_json::to_vec(run).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, self.path(key)?).map_err(|e| e.to_string())
     }
 
     fn artifacts(&self, key: &str) -> Result<PathBuf, String> {
@@ -336,10 +359,7 @@ impl Runs {
                 Err(e) => return Err(e.to_string()),
             }
         } else {
-            std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-            let tmp = self.dir.join(format!(".{key}.part"));
-            std::fs::write(&tmp, serde_json::to_vec(&run).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+            self.save(key, &run)?;
         }
         Ok(moved)
     }
@@ -362,6 +382,7 @@ impl Runs {
             since: self.next()?,
             groups: BTreeMap::new(),
             dropped: BTreeSet::new(),
+            approved: BTreeSet::new(),
         };
         let mut run = run;
         let mut base = contexts(run.jobs.values().next().ok_or("a run of no job")?);

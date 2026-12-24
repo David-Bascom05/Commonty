@@ -449,7 +449,7 @@ fn secrets_stay_the_owners_and_follow_their_repository() {
 
     let both = ["QUEUE_TOKEN".to_string(), "OTHER".to_string(), "UNSET".to_string()].into();
     let mut given = |branch: &str, workflow: &str, fork: bool| -> Vec<(String, String)> {
-        let mut g: Vec<_> = secrets::for_job(&mut c, "tool", &both, &format!("refs/{branch}"), workflow, fork)
+        let mut g: Vec<_> = secrets::for_job(&mut c, "tool", &both, &format!("refs/{branch}"), workflow, fork, None)
             .unwrap()
             .into_iter()
             .map(|g| (g.name, g.value.to_string()))
