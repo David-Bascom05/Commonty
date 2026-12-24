@@ -8,7 +8,6 @@ crate: pub mod accountkey
 crate: pub mod allowance
 crate: pub mod apps
 crate: pub mod ask_pace
-crate: pub mod beside
 crate: pub mod boxes
 crate: pub mod buckets
 crate: pub mod control
@@ -129,17 +128,6 @@ crate::ask_pace: pub const LIST_BUSY_EVERY: u64
 crate::ask_pace: pub const LIST_EVERY: u64
 crate::ask_pace: pub const LIST_MOST_WAIT: u64
 crate::ask_pace: pub fn openssh_public(key: &[u8; 32]) -> String
-crate::beside: impl Beside<'_>
-crate::beside: impl Device
-crate::beside: impl Device :: pub fn git_ahead(&self, repo: &str, records: bool)
-crate::beside: impl Device :: pub fn git_away<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Option<Result<T, String>>
-crate::beside: impl Device :: pub fn git_behind<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Option<Result<T, String>>
-crate::beside: impl Device :: pub fn git_beside<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String>
-crate::beside: impl Device :: pub fn git_change<T>(&self, f: impl Fn(&mut dyn Storage) -> Result<T, String>) -> Result<T, String>
-crate::beside: impl Device :: pub fn git_held<T>(&self, whole: bool, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String>
-crate::beside: impl Device :: pub fn git_now<T>(&self, f: impl FnOnce(&mut dyn Storage) -> Result<T, String>) -> Result<T, String>
-crate::beside: impl Storage for Beside<'_>
-crate::beside: impl Storage for Held<'_>
 crate::boxes: impl Device
 crate::boxes: impl Device :: pub fn add_box(&self, id: &str) -> Result<BoxView, String>
 crate::boxes: impl Device :: pub fn leaving_boxes(&self) -> Result<Vec<BoxView>, String>
@@ -279,6 +267,7 @@ crate::device: impl Device :: pub fn sync_behind(&self)
 crate::device: impl Device :: pub fn sync_if_due(&self, network: Option<String>) -> bool
 crate::device: impl Device :: pub fn sync_now(&self) -> Option<Result<(), String>>
 crate::device: impl Device :: pub fn sync_on_signal(&self, p: &crate::feed::Pending, taken: &dyn Fn()) -> bool
+crate::device: impl Device :: pub fn sync_soon(&self)
 crate::device: impl Device :: pub fn sync_whole(&self) -> Result<bool, String>
 crate::device: impl Device :: pub fn tell_page(&self, app: &'static str)
 crate::device: impl Device :: pub fn things(&self) -> Result<Vec<Thing>, String>
