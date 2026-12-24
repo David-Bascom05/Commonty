@@ -358,6 +358,83 @@ fn part_name(object: &str, i: u64) -> String { format!("{object}#{i}") }
 fn opening_name(object: &str) -> String { format!("{object}#h") }
 fn block_name(object: &str, i: u64) -> String { format!("{object}@{i}") }
 
+// a picture under its own name, once, and on this device
+fn store_art(fp_key: &[u8; 32], disk: &Disk, b: &dyn Blobs, bytes: &[u8]) -> Result<String, String> {
+    let n = hex_of(&blake3::keyed_hash(fp_key, &[b"music art ".as_slice(), bytes].concat()).as_bytes()[..12]);
+    let object = name(Library::art(&n))?;
+    if !disk.has(&object) { b.put(&object, bytes)?; }
+    let _ = disk.put(&object, bytes);
+    Ok(n)
+}
+
+/// Stores a file's bytes and its entry with no library held (`Music::adder`).
+pub struct Adder {
+    fp_key: [u8; 32],
+    disk: Disk,
+    me: String,
+    position: u64,
+    small_copies: bool,
+}
+
+/// An add that is in storage, for `Music::added`.
+pub struct Added {
+    fp: String,
+    entry: Entry,
+    lyrics: Option<Signed<StoredLyrics>>,
+}
+
+impl Adder {
+    /// As `Music::add_file`; `same` answers `Music::holds`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn store(&self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags,
+        small: Option<&dyn Fn() -> std::io::Result<Box<dyn Read>>>, now: i64, same: &dyn Fn(&str) -> Option<String>) -> Result<Added, String> {
+        let io = |e: std::io::Error| e.to_string();
+        let (mut fp, mut hash, mut len) = (fingerprint::Hasher::new(&self.fp_key), blake3::Hasher::new(), 0u64);
+        let mut r = open().map_err(io)?;
+        let mut buf = vec![0u8; 1 << 20];
+        loop {
+            let n = r.read(&mut buf).map_err(io)?;
+            if n == 0 { break; }
+            fp.update(&buf[..n]);
+            hash.update(&buf[..n]);
+            len += n as u64;
+        }
+        let fp = fingerprint::text(&fp.finish());
+        let head = kept::stored_head(len, hash.finalize().as_bytes());
+        // the same bytes once: only when the stored copy's own header (its
+        // length and hash, read back) says they are the same
+        let same = same(&fp)
+            .filter(|c| name(Library::original(c)).is_ok_and(|o| b.get_range(&o, 0, kept::HEAD as u64).is_ok_and(|h| h == head)));
+        let content = match same {
+            Some(c) => c,
+            None => {
+                let c = random_id()?;
+                let mut body = std::io::Read::chain(std::io::Cursor::new(head), std::io::Read::take(open().map_err(io)?, len));
+                b.put_reader(&name(Library::original(&c))?, &mut body)?;
+                c
+            }
+        };
+        let id = random_id()?;
+        let mut t = Track::from_read(&id, &content, len, read, now);
+        t.edited = edited;
+        if let Some(small) = small.filter(|_| self.small_copies) {
+            Music::put_small_object(b, &content, small)?;
+            t.small = Some(content.clone());
+        }
+        if let Some(p) = read.cover() { t.art = Some(store_art(&self.fp_key, &self.disk, b, &p.data)?); }
+        let (mut added_lyrics, mut lyrics) = (None, None);
+        if t.lyrics {
+            let l = Signed { body: StoredLyrics { plain: read.lyrics.plain.clone(), synced: read.lyrics.synced.clone() }, writer: self.me.clone(), position: self.position };
+            added_lyrics = Some(lyrics_hash(&l.body));
+            Music::put_json(b, &name(Library::lyrics(&id))?, &l)?;
+            lyrics = Some(l);
+        }
+        let entry = Entry { track: t, trashed: None, writer: self.me.clone(), position: self.position, freed: false, added_lyrics, edit_rev: 0, trash_rev: 0 };
+        Music::put_json(b, &name(Library::track(&id))?, &entry)?;
+        Ok(Added { fp, entry, lyrics })
+    }
+}
+
 pub struct Music {
     // the index and pictures, under the device's own key
     disk: Disk,
@@ -462,7 +539,15 @@ impl Music {
         Some(OfflineFile { dir: self.parts_dir.clone(), key: part_key(&self.cache_key, &object), object, size, last: Mutex::new(None) })
     }
 
-    fn writable(b: &dyn Blobs) -> Result<(), String> {
+    // one's own library is written whatever this device last heard: copies two
+    // devices left are joined. A shared one folds others' rights, so it needs
+    // a fresh view
+    fn writable(&self, b: &dyn Blobs) -> Result<(), String> {
+        if matches!(self.lib, access::Library::Personal(_)) { return Ok(()); }
+        Self::fresh(b)
+    }
+
+    fn fresh(b: &dyn Blobs) -> Result<(), String> {
         match b.age() {
             Some(a) if a <= LAG => Ok(()),
             _ => Err("Music is catching up with your other devices; try again in a moment".into()),
@@ -798,12 +883,7 @@ impl Music {
     /// same cover once per album; a name a box learns nothing from), and
     /// kept on this device.
     pub fn put_art(&self, b: &dyn Blobs, bytes: &[u8]) -> Result<String, String> {
-        let n = hex_of(&blake3::keyed_hash(&self.fp_key, &[b"music art ".as_slice(), bytes].concat()).as_bytes()[..12]);
-        let object = name(Library::art(&n))?;
-        if !self.disk.has(&object) { b.put(&object, bytes)?; }
-        let _ = self.disk.put(&object, bytes);
-        self.art.put(&object, Arc::new(bytes.to_vec()));
-        Ok(n)
+        store_art(&self.fp_key, &self.disk, b, bytes)
     }
 
     /// A picture: from this device, else storage, and kept here after
@@ -844,57 +924,37 @@ impl Music {
     /// beside it; the cover and lyrics; the entry last, after its bytes.
     pub fn add_file(&mut self, b: &dyn Blobs, open: &dyn Fn() -> std::io::Result<Box<dyn Read>>, read: &tags::Read, edited: Tags,
         small: Option<&dyn Fn() -> std::io::Result<Box<dyn Read>>>, now: i64) -> Result<String, String> {
-        Self::writable(b)?;
+        let adder = self.adder(b)?;
+        let added = adder.store(b, open, read, edited, small, now, &|fp| self.holds(fp))?;
+        self.added(added)
+    }
+
+    /// What an add needs of the library, so that its bytes are stored with
+    /// the library free for the screens (an import takes minutes).
+    pub fn adder(&self, b: &dyn Blobs) -> Result<Adder, String> {
+        self.writable(b)?;
         self.may(Action::Add)?;
-        let io = |e: std::io::Error| e.to_string();
-        let (mut fp, mut hash, mut len) = (fingerprint::Hasher::new(&self.fp_key), blake3::Hasher::new(), 0u64);
-        let mut r = open().map_err(io)?;
-        let mut buf = vec![0u8; 1 << 20];
-        loop {
-            let n = r.read(&mut buf).map_err(io)?;
-            if n == 0 { break; }
-            fp.update(&buf[..n]);
-            hash.update(&buf[..n]);
-            len += n as u64;
-        }
-        let fp = fingerprint::text(&fp.finish());
-        let head = kept::stored_head(len, hash.finalize().as_bytes());
-        // the same bytes once: only when the stored copy's own header (its
-        // length and hash, read back) says they are the same
-        let same = self.local.prints.get(&fp).filter(|c| self.refers(c))
-            .filter(|c| name(Library::original(c)).is_ok_and(|o| b.get_range(&o, 0, kept::HEAD as u64).is_ok_and(|h| h == head))).cloned();
-        let content = match same {
-            Some(c) => c,
-            None => {
-                let c = random_id()?;
-                let mut body = std::io::Read::chain(std::io::Cursor::new(head), std::io::Read::take(open().map_err(io)?, len));
-                b.put_reader(&name(Library::original(&c))?, &mut body)?;
-                c
-            }
-        };
-        let id = random_id()?;
-        let mut t = Track::from_read(&id, &content, len, read, now);
-        t.edited = edited;
-        if let Some(small) = small.filter(|_| self.library_settings().small_copies) {
-            self.put_small_object(b, &content, small)?;
-            t.small = Some(content.clone());
-        }
-        if let Some(p) = read.cover() { t.art = Some(self.put_art(b, &p.data)?); }
-        let mut added_lyrics = None;
-        if t.lyrics {
-            let l = self.signed(StoredLyrics { plain: read.lyrics.plain.clone(), synced: read.lyrics.synced.clone() });
-            added_lyrics = Some(lyrics_hash(&l.body));
-            Self::put_json(b, &name(Library::lyrics(&id))?, &l)?;
+        Ok(Adder { fp_key: self.fp_key, disk: self.disk.clone(), me: self.me.clone(), position: self.position, small_copies: self.library_settings().small_copies })
+    }
+
+    /// The stored original with this fingerprint, if a track still names it.
+    pub fn holds(&self, fp: &str) -> Option<String> { self.local.prints.get(fp).filter(|c| self.refers(c)).cloned() }
+
+    /// A stored add taken into this device's view of the library.
+    pub fn added(&mut self, a: Added) -> Result<String, String> {
+        let id = a.entry.track.id.clone();
+        if let Some(l) = a.lyrics {
             let h = self.held(l);
             self.local.lyrics.insert(id.clone(), h);
         }
-        self.local.prints.insert(fp, content);
-        self.write_entry_with(b, t, None, added_lyrics)?;
+        self.local.prints.insert(a.fp, a.entry.track.original.clone());
+        self.local.tracks.insert(id.clone(), Taken { entry: a.entry, ingested: self.position });
+        self.save()?;
         Ok(id)
     }
 
     // the small copy of an original, behind the kept header, once
-    fn put_small_object(&self, b: &dyn Blobs, content: &str, small: &dyn Fn() -> std::io::Result<Box<dyn Read>>) -> Result<(), String> {
+    fn put_small_object(b: &dyn Blobs, content: &str, small: &dyn Fn() -> std::io::Result<Box<dyn Read>>) -> Result<(), String> {
         let object = name(Library::small(content))?;
         if b.get_range(&object, 0, kept::HEAD as u64).is_ok_and(|h| kept::head(&h).is_ok()) { return Ok(()); }
         let (mut hash, mut len) = (blake3::Hasher::new(), 0u64);
@@ -914,10 +974,10 @@ impl Music {
     /// A small copy made later for a track without one (a change of the
     /// entry: the edit right).
     pub fn set_small(&mut self, b: &dyn Blobs, track: &str, small: &dyn Fn() -> std::io::Result<Box<dyn Read>>) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Edit)?;
         let mut t = self.entry(track).cloned().ok_or("no such track")?;
-        self.put_small_object(b, &t.track.original, small)?;
+        Self::put_small_object(b, &t.track.original, small)?;
         t.track.small = Some(t.track.original.clone());
         self.write_entry(b, t.track, t.trashed)
     }
@@ -925,7 +985,7 @@ impl Music {
     /// Tags (and cover, lyrics flag) changed by someone with the edit right:
     /// the entry written alone.
     pub fn edit(&mut self, b: &dyn Blobs, track: &str, f: impl FnOnce(&mut Track)) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Edit)?;
         let e = self.entry(track).cloned().ok_or("no such track")?;
         let mut t = e.track.clone();
@@ -936,7 +996,7 @@ impl Music {
 
     /// Lyrics kept with a track (looked up by someone with the edit right).
     pub fn set_lyrics(&mut self, b: &dyn Blobs, track: &str, l: StoredLyrics) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Edit)?;
         if l.plain.as_ref().map_or(0, String::len) > tags::MAX_LYRICS { return Err("lyrics too long".into()); }
         let e = self.entry(track).cloned().ok_or("no such track")?;
@@ -954,7 +1014,7 @@ impl Music {
 
     /// What MusicBrainz said of a release or artist, kept in the library.
     pub fn set_details(&mut self, b: &dyn Blobs, mbid: &str, d: serde_json::Value) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Edit)?;
         let d = self.signed(d);
         Self::put_json(b, &name(Library::looked_up(mbid))?, &d)?;
@@ -965,7 +1025,7 @@ impl Music {
 
     /// The library's settings: owners and admins only.
     pub fn set_library_settings(&mut self, b: &dyn Blobs, s: LibrarySettings) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         let manager = match &self.lib {
             access::Library::Personal(o) => *o == self.me,
             access::Library::Shared(_) => matches!(self.standing.role, Some(rights::Role::Owner | rights::Role::Admin)) && self.standing.rung >= Some(Rung::Write),
@@ -980,7 +1040,7 @@ impl Music {
 
     /// Removing: into Trash (the delete right), kept `TRASH_DAYS`.
     pub fn remove(&mut self, b: &dyn Blobs, track: &str, now: i64) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Trash)?;
         let e = self.entry(track).cloned().ok_or("no such track")?;
         if e.trashed.is_some() { return Ok(()); }
@@ -988,7 +1048,7 @@ impl Music {
     }
 
     pub fn restore(&mut self, b: &dyn Blobs, track: &str) -> Result<(), String> {
-        Self::writable(b)?;
+        self.writable(b)?;
         self.may(Action::Restore)?;
         let e = self.entry(track).cloned().ok_or("no such track")?;
         if e.trashed.is_none() { return Ok(()); }
@@ -1008,7 +1068,7 @@ impl Music {
     /// them. Anything unsure is kept: a mark from the future (a clock that
     /// disagrees) frees nothing at all. Owner only in a shared library.
     pub fn purge(&mut self, b: &dyn Blobs, mine: &Mine, now: i64, standing: &dyn Fn(&str, u64) -> Standing) -> Result<usize, String> {
-        Self::writable(b)?;
+        Self::fresh(b)?;
         if !self.may_free() { return Err("only an owner empties Trash".into()); }
         // nothing is destroyed on a stale view of the access record
         let stale_view = |m: &Music| matches!(m.lib, access::Library::Shared(_)) && now.saturating_sub(m.record_seen) > RECORD_LAG;

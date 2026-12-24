@@ -399,10 +399,11 @@ pub(crate) struct Imported {
 /// Add each file to `lib`: tags and cover read, the original streamed in,
 /// the small Opus copy made here when the library wants one.
 #[cfg_attr(target_os = "android", allow(dead_code))] // the file dialog (Import) is not on Android
-pub(crate) fn import_files(lib: &mut Music, b: &dyn Blobs, files: &[PathBuf], now: i64, progress: &dyn Fn(usize)) -> Imported {
+pub(crate) fn import_files(lib: &RwLock<Music>, b: &dyn Blobs, files: &[PathBuf], now: i64, progress: &dyn Fn(usize)) -> Imported {
     let mut out = Imported::default();
     // a big folder writes this device's state every so often, not after each song
-    lib.hold_saves();
+    let (held, free) = (|| lib.read().unwrap_or_else(|e| e.into_inner()), || lib.write().unwrap_or_else(|e| e.into_inner()));
+    held().hold_saves();
     for (i, path) in files.iter().enumerate() {
         progress(i);
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -410,7 +411,7 @@ pub(crate) fn import_files(lib: &mut Music, b: &dyn Blobs, files: &[PathBuf], no
             let src = FileSource::new(path).map_err(|e| e.to_string())?;
             let read = tags::read(&src).map_err(|e| match e { tags::Error::Unknown => "not a song file we play".to_string(), tags::Error::Broken => "a damaged file".to_string() })?;
             let want = Track::from_read("import", "0000000000000000", src.1, &read, now);
-            let small = if lib.library_settings().small_copies && want.wants_small() {
+            let small = if held().library_settings().small_copies && want.wants_small() {
                 let mut bytes = Vec::new();
                 let made = commonty_music_play::encode_small(&want, Arc::new(FileSource::new(path).map_err(|e| e.to_string())?), &mut bytes);
                 // a file the player cannot decode is still kept, as it came
@@ -418,14 +419,17 @@ pub(crate) fn import_files(lib: &mut Music, b: &dyn Blobs, files: &[PathBuf], no
             } else { None };
             let open = || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(std::fs::File::open(path)?)) };
             let small_open = small.map(|bytes| move || -> std::io::Result<Box<dyn Read>> { Ok(Box::new(Cursor::new(bytes.clone()))) });
-            lib.add_file(b, &open, &read, Tags::default(), small_open.as_ref().map(|f| f as &dyn Fn() -> std::io::Result<Box<dyn Read>>), now)
+            // stored with the library free: the screens and the player go on
+            let adder = held().adder(b)?;
+            let added = adder.store(b, &open, &read, Tags::default(), small_open.as_ref().map(|f| f as &dyn Fn() -> std::io::Result<Box<dyn Read>>), now, &|fp| held().holds(fp))?;
+            free().added(added)
         };
         match one() {
             Ok(id) => out.added.push(id),
             Err(e) => out.failed.push((name, e)),
         }
     }
-    if let Err(e) = lib.release_saves() { out.failed.push(("this device's list of songs".into(), e)); }
+    if let Err(e) = held().release_saves() { out.failed.push(("this device's list of songs".into(), e)); }
     out
 }
 
@@ -558,7 +562,10 @@ impl MusicExt for Device {
             Some("refresh") => {
                 let store = Store(self);
                 let mine = Mine(&store);
-                o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(&store, &mine, &nobody, now() as i64)?;
+                // read with the library free; taken in only if nothing changed here meanwhile, else the next look reads it
+                let from = o.lib.read().unwrap_or_else(|e| e.into_inner()).snapshot();
+                let got = Music::fetch(from, &store, &mine)?;
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).apply(got, &nobody, now() as i64)?;
                 Ok(json!({ "ok": true }))
             }
             Some("status") => Ok(player_slot().lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(Value::Null, |p| status_json(p))),
@@ -806,7 +813,7 @@ impl MusicExt for Device {
             let store = Store(device);
             let dir = device.dir.clone();
             let progress = |i: usize| { if let Some(s) = importing().lock().unwrap_or_else(|e| e.into_inner()).get_mut(&dir) { s.done = i; } };
-            let done = import_files(&mut o.lib.write().unwrap_or_else(|e| e.into_inner()), &store, &files, now() as i64, &progress);
+            let done = import_files(&o.lib, &store, &files, now() as i64, &progress);
             let mut all = importing().lock().unwrap_or_else(|e| e.into_inner());
             let failed = unread.into_iter().chain(done.failed).collect();
             all.insert(dir, Importing { running: false, done: files.len(), total: files.len(), added: done.added.len(), failed });
@@ -910,7 +917,7 @@ mod tests {
         let mem = Arc::new(Mem::default());
         let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
         let files = audio_files(&[src.path().to_path_buf()]);
-        let done = import_files(&mut lib.write().unwrap(), &*mem, &files, 100, &|_| {});
+        let done = import_files(&lib, &*mem, &files, 100, &|_| {});
         // the song is added; the damaged file is named with why, and nothing else is lost
         assert_eq!(done.added.len(), 1, "{done:?}");
         assert_eq!(done.failed.len(), 1);
@@ -949,7 +956,7 @@ mod tests {
         std::fs::write(src.path().join("b.wav"), wav(8000, 8, 0.09)).unwrap();
         let mem = Arc::new(Mem::default());
         let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], ME, Whose::Personal(ME.into()), ME).unwrap()));
-        let done = import_files(&mut lib.write().unwrap(), &*mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
+        let done = import_files(&lib, &*mem, &audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
         assert_eq!(done.added.len(), 2, "{done:?}");
         let keep = |id: &str| {
             let mut m = lib.write().unwrap();
@@ -983,7 +990,7 @@ mod tests {
         assert_eq!(p.set_queue(queue(&done.added), 0).err(), Some(Refused::Locked));
         // another queue, one track of it not kept: the lock drops it
         std::fs::write(src.path().join("c.wav"), wav(8000, 8, 0.2)).unwrap();
-        let more = import_files(&mut lib.write().unwrap(), &*mem, &[src.path().join("c.wav")], 100, &|_| {});
+        let more = import_files(&lib, &*mem, &[src.path().join("c.wav")], 100, &|_| {});
         let (out, clock) = NullOutput::new(OutFormat { rate: 8000, channels: 2 });
         let q = Player::new(Box::new(out), 7).unwrap();
         q.set_queue(queue(&[done.added[0].clone(), more.added[0].clone()]), 0).unwrap();

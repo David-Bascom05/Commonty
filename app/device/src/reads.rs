@@ -59,6 +59,8 @@ pub fn services_of(name: &str) -> Vec<&'static str> {
         vec!["git"]
     } else if name.starts_with("projects/") {
         vec!["projects"]
+    } else if name.starts_with("music/") {
+        vec!["music"]
     } else if name.starts_with(commonty_app_core::apps::FOLDER) {
         vec!["home", "settings"]
     } else {

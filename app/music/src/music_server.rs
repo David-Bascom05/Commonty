@@ -390,7 +390,7 @@ mod tests {
         std::fs::write(src.path().join("b.wav"), wav(4, 0.09)).unwrap();
         let mem = Arc::new(Mem::default());
         let lib = Arc::new(RwLock::new(Music::open(d.path(), [1; 32], [2; 32], [3; 32], "me", Whose::Personal("me".into()), "me").unwrap()));
-        let done = crate::music::import_files(&mut lib.write().unwrap(), &*mem, &crate::music::audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
+        let done = crate::music::import_files(&lib, &*mem, &crate::music::audio_files(&[src.path().to_path_buf()]), 100, &|_| {});
         assert_eq!(done.added.len(), 2, "{done:?}");
         // one of the two kept whole, as the smart cache keeps a queue
         {
