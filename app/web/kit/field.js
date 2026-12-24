@@ -3,7 +3,8 @@ import { Kit, el, prop } from "./dom.js";
 // a labelled text field; `value` reads and writes its input, so take() can
 // empty a secret one as it reads it. `lines`: that many lines to write in;
 // `error`: what is wrong with it (words, or a failure), under it with Copy
-// details; `disabled`
+// details; `disabled`. `line`: a word of help over it; `min`, `max`,
+// `maxlength`: the input's own; `bare`: the label said and not shown
 class Field extends Kit {
   build() {
     this.classList.toggle("mono-input", Boolean(this.opt("mono", false)));
@@ -18,8 +19,11 @@ class Field extends Kit {
       disabled: Boolean(this._disabled),
     });
     if (this.opt("inputmode")) this.input.inputMode = this.opt("inputmode");
+    for (const k of ["min", "max", "maxlength"]) if (this.opt(k)) this.input.setAttribute(k, this.opt(k));
     if (this._initial !== undefined) this.input.value = this._initial;
-    this.append(el("label", {}, el("span", { className: "label", text: this.opt("label", "") }), this.input, this.wrong = el("span", { className: "wrong", role: "alert", hidden: true })));
+    const bare = Boolean(this.opt("bare", false)), line = this.opt("line");
+    if (bare) this.input.ariaLabel = this.opt("label", "");
+    this.append(el("label", {}, bare ? null : el("span", { className: "label", text: this.opt("label", "") }), line ? el("span", { className: "line", text: line }) : null, this.input, this.wrong = el("span", { className: "wrong", role: "alert", hidden: true })));
     this.shows();
   }
   // said without the field being made again: what is typed stays
@@ -40,5 +44,5 @@ class Field extends Kit {
   set value(v) { if (this.input) this.input.value = v; else this._initial = v; }
   focus() { this.input?.focus(); }
 }
-prop(Field, "label", "type", "placeholder", "autocomplete", "mono", "inputmode", "required", "readonly", "lines");
+prop(Field, "label", "type", "placeholder", "autocomplete", "mono", "inputmode", "required", "readonly", "lines", "line", "min", "max", "maxlength", "bare");
 customElements.define("c-field", Field);
