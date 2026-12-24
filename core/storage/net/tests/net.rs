@@ -604,6 +604,62 @@ fn a_damaged_copy_a_commitment_pins_leaves_the_record_and_is_rebuilt() {
     assert_eq!(reader.get("movie.mkv").unwrap(), movie);
 }
 
+// The same damage, its piece made to be rebuilt on another box: the damaged
+// box is away while the others repair, and comes back. No record lists the
+// damaged copy, every piece is somewhere, and a reader gets the movie (the
+// rebuild elsewhere happened by chance in a busy CI run, 2026-12-23)
+#[test]
+fn a_damaged_copy_rebuilt_on_another_box_leaves_no_record_of_it() {
+    let _scenario = scenario_resources();
+    let mut w = World::new(4);
+    let mut c = w.device("laptop");
+    let movie = data(3_000_000, 7);
+    c.put("movie.mkv", &movie).unwrap();
+    c.flush().unwrap();
+    c.sync().unwrap();
+    let bad = (0..4).find(|&i| !w.boxes[i].store.list("pieces/").unwrap().is_empty()).unwrap();
+    let names = w.boxes[bad].store.list("pieces/").unwrap();
+    let space = format!("o/{}", commonty_storage_net::wire::hex(&w.keys.owner()));
+    for n in &names {
+        let path = w.boxes[bad].disk.root().join(&space).join(n);
+        let mut f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        use std::io::{Seek, SeekFrom, Write};
+        f.seek(SeekFrom::Start(200_000)).unwrap();
+        f.write_all(&[0xA5; 64]).unwrap();
+    }
+    w.stop(bad);
+    let others: Vec<usize> = (0..4).filter(|&i| i != bad).collect();
+    let report = w.repair_report(&others, true);
+    assert!(report.rebuilt >= names.len(), "{report:?}");
+    for n in &names {
+        assert!(others.iter().any(|&i| w.boxes[i].store.exists(n).unwrap()), "{n} not rebuilt on another box");
+    }
+    w.start(bad);
+    w.repair_report(&(0..4).collect::<Vec<_>>(), false);
+    let place = commonty_storage_net::config::place_id(&w.boxes[bad].key.verifying_key().to_bytes());
+    let mut newest: std::collections::BTreeMap<String, Stripe> = Default::default();
+    for b in &w.boxes {
+        for name in b.store.list("stripes/").unwrap_or_default() {
+            let Ok(st) = Stripe::decode(&b.store.get(&name).unwrap()) else { continue };
+            if newest.get(&name).is_none_or(|o| o.rev < st.rev) {
+                newest.insert(name, st);
+            }
+        }
+    }
+    for (name, st) in &newest {
+        for h in st.holders.iter().filter(|h| h.place == place) {
+            let pname = piece_name(&st.bundle, st.k, st.m, h.piece as u32);
+            let whole = w.boxes[bad].store.get(&pname).ok()
+                .is_some_and(|f| commonty_storage::piece::verify(&f, &st.fingerprints[h.piece as usize]).is_ok());
+            assert!(whole, "{name} still lists the damaged copy of piece {}", h.piece);
+        }
+    }
+    all_pieces_somewhere(&w);
+    let mut reader = w.device("reader");
+    reader.sync().unwrap();
+    assert_eq!(reader.get("movie.mkv").unwrap(), movie);
+}
+
 #[test]
 fn files_survive_a_box_going_away_and_coming_back() {
     let _scenario = scenario_resources();
