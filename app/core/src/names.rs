@@ -111,8 +111,8 @@ pub fn place(shown: &str) -> String {
     }
 }
 
-// "a/cat.jpg" as "a/cat (2).jpg"
-fn numbered(name: &str, n: usize) -> String {
+/// "a/cat.jpg" as "a/cat (2).jpg"
+pub fn numbered(name: &str, n: usize) -> String {
     let at = name.rfind('/').map_or(0, |i| i + 1);
     match name[at..].rfind('.').filter(|i| *i > 0) {
         Some(dot) => format!("{} ({n}){}", &name[..at + dot], &name[at + dot..]),

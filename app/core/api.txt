@@ -526,6 +526,7 @@ crate::message: pub fn text_parts(text: &str) -> (Vec<TextPart>, Vec<String>)
 crate::names: pub const KEEPS: &[(&str, &[&str])]
 crate::names: pub fn find(name: &str, path: impl Fn(&str) -> Option<String>) -> Option<String>
 crate::names: pub fn keeper(path: &str) -> Option<&'static str>
+crate::names: pub fn numbered(name: &str, n: usize) -> String
 crate::names: pub fn persons<'a, T: Iterator<Item = (&'a str, &'a str)> + Clone>(files: T) -> impl Iterator<Item = Option<String>> + use<'a, T>
 crate::names: pub fn place(shown: &str) -> String
 crate::names: pub fn shown(stored: &str, there: impl Fn(&str) -> bool) -> String

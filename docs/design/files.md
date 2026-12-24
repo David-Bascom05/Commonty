@@ -30,3 +30,27 @@ that shows, reads or writes the person's files goes through it.
 | an app's file is read, changed or deleted as a person's | a name finds only the person's | `an_apps_own_names_are_not_the_persons` |
 | an app writes a name it did not declare: it shows in Files | the app's own tests look at all it kept | `photos_answer_only_unlocked_and_hidden_ones_ask_again`, `movies_add_a_silent_video_list_and_play_it` |
 | two files show under one name | the second gets a number, and is found by it | `one_at_each_place_are_both_shown_and_found` |
+
+## Changes
+
+`app/device/src/files.rs` makes them, in the names the person sees; a folder
+is named with a slash after it.
+
+- New folder, rename, move, delete and put back are each one change in
+  storage: all of it or none.
+- A change waits while a sync has the storage, as long as that takes, and is
+  never refused for it. Reading never waits.
+- Nothing is written over. A name that is taken becomes "name (2)".
+- A folder whose last file is moved out or deleted stays.
+- Delete answers with what brings it all back, folders too: Undo hands it in
+  again as it is. Trash is storage's own history: a file whose newest version
+  is a deletion, until the history rules let it go.
+- Only the person's own files, for now; not those in a shared space.
+
+| What could go wrong | What holds it | Test (`files.rs`) |
+|---|---|---|
+| a folder shares its place with an app's files, which move or go with it | exactly the person's files are named to storage | `an_apps_files_stay_when_the_persons_folder_of_its_name_moves` |
+| a move or a put back writes over another file | a free name is found first | `nothing_is_written_over_by_a_move_or_a_rename`, `what_was_deleted_is_in_trash_and_comes_back` |
+| half of a change is done | one log record | `a_folder_is_made_renamed_moved_and_keeps_its_files`; `exactly_the_files_named_move_and_go` (storage) |
+| a name that climbs out of a folder | storage refuses it | the same |
+| a change is lost to a sync under way | it waits for it | `a_change_asked_during_a_sync_is_made` |

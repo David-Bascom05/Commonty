@@ -1972,7 +1972,7 @@ pub(crate) mod tests {
     use commonty_storage::keys::Keys;
 
     // an app folder as a device from before per-device keys left it
-    fn old_device(dir: &Path) -> Keys {
+    pub(crate) fn old_device(dir: &Path) -> Keys {
         old_device_with(dir, None)
     }
 
