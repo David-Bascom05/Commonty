@@ -1513,3 +1513,31 @@ fn a_second_take_back_adds_to_the_devices_taken_out() {
         assert!(marker.contains(&hex::encode(gone.device_key().public())), "{marker}");
     }
 }
+
+// Two boxes with two catalogs of one device that saved nothing in between: a
+// new device goes by the newer one, whichever box it hears first
+#[test]
+fn of_two_catalogs_with_the_same_last_save_the_newer_counts() {
+    let dir = TempDir::new().unwrap();
+    let bs = boxes(2);
+    let mut a = laptop(&dir, &bs);
+    drop(reader(&dir, &root(&a), &bs, "old"));
+    a.put("f", &data(200_000, 1)).unwrap();
+    a.sync().unwrap();
+    a.revoke("old").unwrap();
+    a.sync().unwrap();
+    let mine = format!("index/{:016x}", a.cat.device);
+    let (before, seq) = (bs[0].get(&mine).unwrap(), a.cat.seq);
+    assert_eq!(a.reencrypt().unwrap(), 1);
+    assert_eq!(a.gc().unwrap().deleted, 1);
+    assert_eq!(a.cat.seq, seq);
+    let after = bs[0].get(&mine).unwrap();
+    for i in 0..16 {
+        bs[i % 2].put(&mine, &before).unwrap();
+        bs[1 - i % 2].put(&mine, &after).unwrap();
+        let mut r = reader(&dir, &root(&a), &bs, &format!("new{i}"));
+        assert_eq!(r.get("f").unwrap(), data(200_000, 1), "device {i}");
+        r.sync().unwrap();
+        assert_eq!(r.get("f").unwrap(), data(200_000, 1), "device {i}, a sync later");
+    }
+}
