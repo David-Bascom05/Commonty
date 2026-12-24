@@ -76,7 +76,7 @@ button { font: inherit; color: inherit; }
 .i-spam { --i: url(icons/spam.svg); } .i-read { --i: url(icons/read.svg); } .i-reply { --i: url(icons/reply.svg); }
 .i-clip { --i: url(icons/clip.svg); } .i-inbox { --i: url(icons/inbox.svg); } .i-sent { --i: url(icons/sent.svg); }
 .i-at { --i: url(icons/at.svg); } .i-filter { --i: url(icons/filter.svg); } .i-down { --i: url(icons/down.svg); }
-.i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); }
+.i-back { --i: url(icons/back.svg); } .i-check { --i: url(icons/check.svg); } .i-x { --i: url(icons/x.svg); } .i-minus { --i: url(icons/minus.svg); } .i-pen { --i: url(icons/pen.svg); }
 .i-label { --i: url(icons/label.svg); } .i-upload { --i: url(icons/upload.svg); } .i-laptop { --i: url(icons/laptop.svg); }
 .i-phone { --i: url(icons/phone.svg); } .i-camera { --i: url(icons/camera.svg); } .i-key { --i: url(icons/key.svg); } .i-password { --i: url(icons/password.svg); }
 .i-recovery { --i: url(icons/recovery.svg); } .i-invite { --i: url(icons/invite.svg); } .i-person { --i: url(icons/person.svg); }
