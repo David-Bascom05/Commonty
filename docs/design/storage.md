@@ -1159,7 +1159,10 @@ Decided 2026-12-19 (accounts.md, Closing an account); built
   it then counts as not answered for, as after an ask in vain. Only a small question left unanswered does that,
   never a whole piece that did not get through a slow line. After 10
   minutes, time lost in vain aside, nobody is asked, and the next round goes
-  on at the stripe where this one stopped; those left say `waiting`. For four
+  on at the stripe where this one stopped; those left say `waiting`. A pass
+  that only takes more rounds than one, 32 stripes each, is not waiting. What
+  a round finds waiting is said again between that stripe's visits once two
+  whole passes running found some. For four
   boxes the worst is 43 minutes, all others hanging in the middle of it: the
   first asks 6, the round 10, 7 for each of the three, a last late answer 6.
 - Repair is throttled so it does not swamp a home connection.

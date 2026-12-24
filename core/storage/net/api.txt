@@ -975,6 +975,7 @@ crate::service: impl Repairer :: pub fn sharing_daemon(mut self, peers: &Arc<cra
 crate::service: impl Repairer :: pub fn silence(&self, place: u64, t: u64) -> u64
 crate::service: impl Repairer :: pub fn with_listed(mut self, listed: Arc<crate::listed::Listed>) -> Repairer
 crate::service: impl Repairer :: pub fn with_relay_budget(mut self, budget: Arc<crate::relay_budget::RelayBudget>) -> Repairer
+crate::service: impl Scan
 crate::service: pub async fn direct(listener: tokio::net::TcpListener, server: Arc<dyn crate::disks::Handle>, key: SigningKey) -> std::io::Result<()>
 crate::service: pub async fn direct_observed(listener: tokio::net::TcpListener, server: Arc<dyn crate::disks::Handle>, key: SigningKey, observer: Arc<crate::observe::Observer>, listed: Arc<crate::listed::Listed>) -> std::io::Result<()>
 crate::service: pub async fn direct_with(listener: tokio::net::TcpListener, server: Arc<dyn crate::disks::Handle>, key: SigningKey, budget: crate::resource::Budget) -> std::io::Result<()>

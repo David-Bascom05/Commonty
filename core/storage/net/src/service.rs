@@ -311,6 +311,26 @@ struct Scan {
     completed_since: u64,
     cycle_started: u64,
     #[serde(default)] failed: bool,
+    // pieces found waiting: in this pass, in the last whole one and in the one
+    // before it
+    #[serde(default)] found: usize,
+    #[serde(default)] last: usize,
+    #[serde(default)] before: usize,
+}
+
+impl Scan {
+    fn passed(&mut self) {
+        self.before = self.last;
+        self.last = std::mem::take(&mut self.found);
+    }
+
+    // What to say is waiting of the stripes this round did not look at. A
+    // large library's pass takes days, so what waits must be said between its
+    // visits, but only once two passes running found some: one round's trouble
+    // is not two days of it
+    fn still_waiting(&self) -> usize {
+        self.last.min(self.before)
+    }
 }
 
 // a listed box's store, and the ways it was made with
@@ -971,6 +991,7 @@ impl Repairer {
         let mut left = 32usize;
         let mut read_left = 512u64 << 20;
         let mut complete_cycle = true;
+        let mut seen = 0;
         for owner in &owners {
             let owner_name = hex(owner);
             if owner_name < scan.owner { continue; }
@@ -992,6 +1013,11 @@ impl Repairer {
                     left = left.saturating_sub(visited.max(1));
                     read_left = read_left.saturating_sub(bytes);
                     scan.failed |= part.scrub_pending;
+                    seen += visited;
+                    // what a cut-short round left is its own to say
+                    if !asks.over() {
+                        scan.found += part.waiting;
+                    }
                     r.add(&part);
                     scan.after = next;
                     if !done { complete_cycle = false; break; }
@@ -1013,7 +1039,13 @@ impl Repairer {
             }
             scan.cycle_started = t;
             scan.failed = false;
-        } else { r.waiting += 1; }
+            scan.passed();
+        } else if seen == 0 {
+            // an unfinished pass is how a large library is read, and not
+            // waiting; a round that got to no stripe is
+            r.waiting += 1;
+        }
+        r.waiting = r.waiting.max(scan.still_waiting());
         r.scrub_pending |= cycle_failed || !complete_cycle || self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0;
         let behind = self.behind.lock().unwrap_or_else(|e| e.into_inner()).pieces;
         if r.put_off > 0 || behind > 0 {
@@ -1314,5 +1346,26 @@ mod lan_tests {
             assert!(!a.contains("127.0.0.1") && !a.contains("[::1]") && !a.contains("[fe80"), "{a}");
         }
         assert!(super::lan_addrs("no port").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::Scan;
+
+    fn pass(s: &mut Scan, found: usize) -> usize {
+        s.found = found;
+        s.passed();
+        s.still_waiting()
+    }
+
+    #[test]
+    fn what_waits_in_two_passes_running_is_said_between_its_visits() {
+        let mut s = Scan::default();
+        assert_eq!(pass(&mut s, 3), 0, "one pass's trouble is not carried");
+        assert_eq!(pass(&mut s, 0), 0);
+        assert_eq!(pass(&mut s, 2), 0);
+        assert_eq!(pass(&mut s, 5), 2);
+        assert_eq!(pass(&mut s, 0), 0, "mended");
     }
 }
