@@ -1581,7 +1581,9 @@ fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
     }
 }
 
-// A box that keeps the device's folder as it is when the first piece goes
+// A box that keeps the device's folder as it is when the first piece goes,
+// once the test says from when (the file `armed`): with home-loss protection
+// on, a sync before the cleanup deletes a piece too
 struct Stops(Arc<MemStore>, std::path::PathBuf);
 
 impl PieceStore for Stops {
@@ -1591,7 +1593,7 @@ impl PieceStore for Stops {
     fn exists(&self, n: &str) -> std::io::Result<bool> { self.0.exists(n) }
     fn delete(&self, n: &str) -> std::io::Result<()> {
         let stopped = self.1.join("stopped");
-        if n.starts_with("pieces/") && !stopped.exists() {
+        if n.starts_with("pieces/") && self.1.join("armed").exists() && !stopped.exists() {
             copy_folder(&self.1.join("laptop"), &stopped);
         }
         self.0.delete(n)
@@ -1620,6 +1622,7 @@ fn a_cleanup_cut_short_leaves_nothing_to_count_on_what_it_deleted() {
     a.sync().unwrap();
     a.purge("f", "f").unwrap();
     a.sync().unwrap();
+    std::fs::write(dir.path().join("armed"), b"").unwrap();
     assert_eq!(a.gc().unwrap().deleted, 1);
     let keys = root(&a);
     drop(a);
