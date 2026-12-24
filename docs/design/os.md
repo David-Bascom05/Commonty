@@ -67,10 +67,11 @@ updated and rolled back. A Raspberry Pi has no TPM and is not covered for now.
   own data disks: a suspended pool is cleared; one the box booted without is
   imported from that disk alone and unlocked as at boot. It is then mounted and
   storage restarted, which treats the disk as after any restart: repair drops
-  only copies that nothing still pins. Nothing is formatted or forced. A disk
-  brought back three times in a day is left out, and the report says so, as it
-  does when ZFS will not let go of a suspended pool: a restart brings that one
-  back (the `disk-back` VM test).
+  only copies that nothing still pins. A scrub then reads every block against
+  its checksum. Nothing is formatted or forced. A disk brought back three times
+  in a day is left out, and the report says so, as it does when a disk is there
+  but does not answer, or ZFS will not let go of a suspended pool: a restart
+  brings that one back (the `disk-back` VM test).
 - Space is shared within the system pool, with some reserved so a full pool
   cannot stop services starting or an update installing.
 - The system stays on disk between boots. It is not erased at each boot.
