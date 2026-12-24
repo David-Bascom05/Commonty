@@ -625,8 +625,12 @@ impl Api {
 
     // the session a request's bearer token speaks for
     fn authed(&self, req: &Request) -> Option<String> {
+        Self::authed_in(&self.inner(), req)
+    }
+
+    // the same, for one that holds the state already (the lock is not taken twice)
+    fn authed_in(i: &Inner, req: &Request) -> Option<String> {
         let token = req.header("authorization").and_then(|h| h.strip_prefix("Bearer ")).map(str::to_string).or_else(|| req.param("access_token"))?;
-        let i = self.inner();
         let o = i.open.as_ref()?;
         let id = tokens::check(&o.keys.token, &token)?;
         i.sessions.get(&id).map(|s| s.id.clone())
@@ -1491,6 +1495,20 @@ impl Handler for Api {
     }
 
     fn handle_spooled(&self, req: &Request, ctx: &Ctx, body: Spool) -> Response {
+        // what `handle` asks first, again: the body took time, and a lock, an end of the time or a
+        // sign-out may have come in it (the sender was only asked at its head)
+        if let Ok(mut b) = self.base.lock() {
+            if *b != ctx.base {
+                *b = ctx.base.clone();
+            }
+        }
+        self.expire();
+        if ctx.state == State::Locked {
+            return error(401, "Commonty is locked");
+        }
+        if self.authed(req).is_none() {
+            return error(401, "Unauthorized");
+        }
         let Some((item, att)) = upload_target(req, ctx) else { return error(404, "Not found.") };
         self.upload(req, &item, &att, body)
     }
@@ -1597,6 +1615,13 @@ impl Api {
             return error(500, &format!("The file could not be kept: {e}"));
         }
         let mut i = self.inner();
+        // asked once more, right before the record: the writing took time too. What was put into the
+        // storage for an upload refused now does not stay
+        if Self::authed_in(&i, req).is_none() {
+            drop(i);
+            let _ = store.delete(&file);
+            return error(401, "Unauthorized");
+        }
         let Some(o) = i.open.as_mut() else {
             let _ = store.delete(&file);
             return error(401, "Passwords is closed");

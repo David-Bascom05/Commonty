@@ -881,6 +881,63 @@ fn a_bad_upload_keeps_nothing() {
     assert_ne!(s, 200);
 }
 
+/// An upload whose body comes in two parts, with `between` done in the middle of it: the head and the
+/// first part are in, the server has taken the sender as signed in and is waiting for the rest
+fn upload_split(d: &Device, path: &str, token: &str, ct: &str, form: &[u8], between: impl FnOnce()) -> u16 {
+    let mut s = connect(d);
+    let head = format!("POST {}{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\n\r\n", d.base, d.port, form.len());
+    s.write_all(head.as_bytes()).unwrap();
+    let cut = form.len() / 2;
+    s.write_all(&form[..cut]).unwrap();
+    s.flush().unwrap();
+    // long enough for the server to have read the head and begun on the body
+    std::thread::sleep(Duration::from_millis(300));
+    between();
+    let _ = s.write_all(&form[cut..]);
+    let mut out = Vec::new();
+    let _ = s.read_to_end(&mut out);
+    String::from_utf8_lossy(&out).split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0)
+}
+
+// An attachment's upload is the one body kept in a file, taken in for a sender who was signed in when
+// it began. A lock, a sign-out, or a lock and an unlock in the middle of it ends that: it is refused
+// after the body, nothing it put in the storage stays, and no record lists it
+#[test]
+fn an_upload_that_began_before_a_lock_or_a_sign_out_is_not_filed_after_it() {
+    for what in ["a sign-out", "a lock", "a lock and an unlock"] {
+        let d = device();
+        let (_, answer) = sign_in(&d, approve);
+        let token = answer["access_token"].as_str().unwrap().to_string();
+        let user = user_key(&d, &answer);
+        let made = post_json(&d, "/api/ciphers", Some(&token), &cipher::seal(&json!({ "type": 2, "name": "Note", "secureNote": { "type": 0 } }), &user).unwrap()).1;
+        let id = made["id"].as_str().unwrap().to_string();
+        let item = user.decrypt_key(made["key"].as_str().unwrap()).unwrap();
+        let key = SymKey::new();
+        let plain = vec![5u8; 200_000];
+        let (_, a) = post_json(&d, &format!("/api/ciphers/{id}/attachment/v2"), Some(&token), &json!({ "fileName": item.encrypt_text("x.bin"), "key": item.encrypt_key(&key), "fileSize": plain.len() }));
+        let att = a["attachmentId"].as_str().unwrap().to_string();
+        let (ct, form) = multipart("blob", &key.encrypt(&plain).to_buffer().unwrap());
+        let status = upload_split(&d, &format!("/api/ciphers/{id}/attachment/{att}"), &token, &ct, &form, || match what {
+            "a sign-out" => {
+                let api = d.p.api().unwrap();
+                for (session, _, _) in api.signed_in() {
+                    api.sign_out(&session);
+                }
+            }
+            "a lock" => d.p.locked(),
+            _ => {
+                d.p.locked();
+                d.p.unlocked();
+            }
+        });
+        assert_ne!(status, 200, "{what}: the upload was filed");
+        assert!(!d.host.store.0.lock().unwrap().keys().any(|k| k.starts_with("files/")), "{what}: a file was left in the storage");
+        // and no record lists it (read by the screen, which needs no sign-in of an app)
+        let listed = d.host.store.0.lock().unwrap().get(&format!("items/{id}.json")).map(|b| String::from_utf8_lossy(b).contains(&att));
+        assert_eq!(listed, Some(false), "{what}: the item lists the attachment");
+    }
+}
+
 // Passkeys (passwords.md, Passkeys): the apps make them as fields of a login,
 // the server keeps them as plain fields of the record and never lets a
 // counter go back
