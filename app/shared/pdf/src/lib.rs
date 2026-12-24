@@ -66,8 +66,28 @@ pub struct Info {
 
 pub struct Viewer {
     doc: Document,
+    pages: Vec<commonty_pdf::Page>,
     info: Info,
 }
+
+/// One line of a page's text, where it is on the page as shown (points from the top left)
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextLine {
+    pub text: String,
+    pub bounds: [f64; 4],
+}
+
+/// Where a search found its words
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub page: usize,
+    pub line: usize,
+    pub text: String,
+}
+
+/// The most hits a search gives, and the longest query it takes
+pub const MAX_HITS: usize = 500;
+pub const MAX_QUERY: usize = 200;
 
 impl Viewer {
     pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure> {
@@ -83,7 +103,35 @@ impl Viewer {
             pages: pages.iter().map(|p| { let (width, height) = p.size(); PageInfo { width, height } }).collect(),
             warnings: doc.warnings().len(),
         };
-        Ok(Viewer { doc, info })
+        Ok(Viewer { doc, pages, info })
+    }
+
+    /// The lines of page `n` (counted from 0), as the window lays them over the picture of the page
+    pub fn text(&self, n: usize, cancel: &Cancel) -> Result<Vec<TextLine>, Failure> {
+        let page = self.pages.get(n).ok_or_else(|| Failure::Unreadable("no such page".into()))?;
+        let t = self.doc.page_text(page, cancel).map_err(|e| if e == Error::Cancelled { Failure::Stopped } else { Failure::Unreadable(e.to_string()) })?;
+        Ok(t.lines().into_iter().map(|l| TextLine { bounds: l.view_box(page), text: l.text }).collect())
+    }
+
+    /// The lines that hold `query` (every word of it, in any case), page by page; stops at `MAX_HITS` or when stopped
+    pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure> {
+        let words: Vec<String> = query.chars().take(MAX_QUERY).collect::<String>().split_whitespace().map(str::to_lowercase).collect();
+        let mut hits = vec![];
+        if words.is_empty() {
+            return Ok(hits);
+        }
+        for n in 0..self.pages.len() {
+            for (i, l) in self.text(n, cancel)?.into_iter().enumerate() {
+                let low = l.text.to_lowercase();
+                if words.iter().all(|w| low.contains(w.as_str())) {
+                    hits.push(Hit { page: n, line: i, text: l.text });
+                    if hits.len() >= MAX_HITS {
+                        return Ok(hits);
+                    }
+                }
+            }
+        }
+        Ok(hits)
     }
 
     pub fn info(&self) -> &Info {
@@ -139,7 +187,7 @@ impl Sessions {
         self.next.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// One action from the window (`{ "do": "info" | "close", "session": id }`)
+    /// One action from the window (`{ "do": "info" | "text" | "search" | "close", "session": id }`)
     pub fn handle(&self, action: &Value) -> Result<Value, String> {
         let id = action["session"].as_u64().ok_or("no session")?;
         match action["do"].as_str() {
@@ -151,6 +199,18 @@ impl Sessions {
                     "pages": i.pages.iter().map(|p| json!({ "w": p.width, "h": p.height })).collect::<Vec<_>>(),
                     "warnings": i.warnings,
                 }))
+            }
+            Some("text") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let n = action["page"].as_u64().ok_or("no page")? as usize;
+                let lines = v.text(n, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "lines": lines.iter().map(|l| json!({ "text": l.text, "box": l.bounds })).collect::<Vec<_>>() }))
+            }
+            Some("search") => {
+                let v = self.get(id).ok_or("this PDF is not open")?;
+                let q = action["query"].as_str().ok_or("no query")?;
+                let hits = v.search(q, &Cancel::new()).map_err(|e| e.to_string())?;
+                Ok(json!({ "hits": hits.iter().map(|h| json!({ "page": h.page, "line": h.line, "text": h.text })).collect::<Vec<_>>() }))
             }
             Some("close") => {
                 self.close(id);

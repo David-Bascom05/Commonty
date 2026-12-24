@@ -21,15 +21,21 @@
 #![forbid(unsafe_code)]
 
 pub mod cancel;
+pub mod cmap;
+pub mod content;
 pub mod document;
+pub mod encoding;
 pub mod error;
 pub mod filters;
+pub mod font;
 pub mod fonts;
+mod glyphnames;
 pub mod lexer;
 pub mod limits;
 pub mod object;
 pub mod page;
 pub mod parse;
+pub mod text;
 pub mod xref;
 
 pub use cancel::Cancel;
@@ -40,5 +46,6 @@ pub use object::{Dict, Name, ObjId, Object, PdfString, Span, Stream, StreamData}
 pub use xref::{Entry, Revision, RevisionKind};
 pub use lexer::{Lexer, Token, TokenKind};
 pub use page::{text_string, Page};
+pub use text::{Line, Mat, PageText, TextGlyph};
 pub use parse::{Indirect, Parser};
 pub use error::Result;

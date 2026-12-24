@@ -23,6 +23,19 @@ pub struct Page {
 }
 
 impl Page {
+    /// A place in user space turned into where it is on the page as shown: points from the top left,
+    /// y down, the crop box cut and `/Rotate` (clockwise) applied
+    pub fn to_view(&self, x: f64, y: f64) -> (f64, f64) {
+        let (u, v) = (x - self.crop_box[0], y - self.crop_box[1]);
+        let (w, h) = (self.crop_box[2] - self.crop_box[0], self.crop_box[3] - self.crop_box[1]);
+        match self.rotate {
+            90 => (v, u),
+            180 => (w - u, v),
+            270 => (h - v, w - u),
+            _ => (u, h - v),
+        }
+    }
+
     /// Width and height of the page as shown (turned by `/Rotate`), in points (1/72 inch)
     pub fn size(&self) -> (f64, f64) {
         let (w, h) = (self.crop_box[2] - self.crop_box[0], self.crop_box[3] - self.crop_box[1]);

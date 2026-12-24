@@ -63,7 +63,7 @@ and `app/web/shared/pdf`) is the thing with a screen. The door is small:
   open), and the app then shows its file card.
 - `Sessions::close(id)` and `close_all()` (a lock).
 - `Sessions::handle(&action)`: the one JSON action from the window, behind the shell's `pdf` command:
-  `{ do: "info" | "close", session }`, later `tile`, `text`, `search`. The shell registers the command and the `pdf:`
+  `{ do: "info" | "text" | "search" | "close", session }` (`text` with `page`: the lines of a page with their boxes as the page is shown, in points from the top left; `search` with `query`: the lines that hold every word, at most 500), later `tile`. The shell registers the command and the `pdf:`
   scheme for tiles; it holds the `Sessions`.
 
 **In the page** (`app/web/shared/pdf/pdf.js`):

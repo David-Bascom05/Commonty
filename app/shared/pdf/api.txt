@@ -1,4 +1,8 @@
 # commonty-shared-pdf: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Hit
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Hit :: pub line: usize
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Hit :: pub page: usize
+crate: #[derive(Clone, Debug, PartialEq)] pub struct Hit :: pub text: String
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Info
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub pages: Vec<PageInfo>
 crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub title: Option<String>
@@ -6,6 +10,9 @@ crate: #[derive(Clone, Debug, PartialEq)] pub struct Info :: pub warnings: usize
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub height: f64
 crate: #[derive(Clone, Debug, PartialEq)] pub struct PageInfo :: pub width: f64
+crate: #[derive(Clone, Debug, PartialEq)] pub struct TextLine
+crate: #[derive(Clone, Debug, PartialEq)] pub struct TextLine :: pub bounds: [f64; 4]
+crate: #[derive(Clone, Debug, PartialEq)] pub struct TextLine :: pub text: String
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: Encrypted
 crate: #[derive(Clone, Debug, PartialEq, Eq)] pub enum Failure :: NotPdf
@@ -24,6 +31,10 @@ crate: impl Viewer
 crate: impl Viewer :: pub fn document(&self) -> &Document
 crate: impl Viewer :: pub fn info(&self) -> &Info
 crate: impl Viewer :: pub fn open(bytes: Vec<u8>, cancel: &Cancel) -> Result<Viewer, Failure>
+crate: impl Viewer :: pub fn search(&self, query: &str, cancel: &Cancel) -> Result<Vec<Hit>, Failure>
+crate: impl Viewer :: pub fn text(&self, n: usize, cancel: &Cancel) -> Result<Vec<TextLine>, Failure>
 crate: impl std::fmt::Display for Failure
+crate: pub const MAX_HITS: usize
 crate: pub const MAX_OPEN: usize
+crate: pub const MAX_QUERY: usize
 crate: pub struct Viewer

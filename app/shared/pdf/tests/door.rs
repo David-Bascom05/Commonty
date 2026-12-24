@@ -57,3 +57,44 @@ fn the_window_holds_a_few_and_a_lock_drops_them() {
     s.close_all();
     assert!(s.open(file(), &Cancel::new()).is_ok());
 }
+
+fn text_file() -> Vec<u8> {
+    let content = "BT /F1 12 Tf 72 700 Td (Quarterly report) Tj 0 -20 Td (Revenue grew) Tj ET";
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+        format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_string(),
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offs = vec![];
+    for (i, o) in objs.iter().enumerate() {
+        offs.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let x = out.len();
+    out.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+    for o in offs {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{x}\n%%EOF\n").as_bytes());
+    out
+}
+
+#[test]
+fn the_text_of_a_page_with_where_it_is_and_a_search() {
+    let s = Sessions::new();
+    let id = s.open(text_file(), &Cancel::new()).unwrap();
+    let r = s.handle(&json!({ "do": "text", "session": id, "page": 0 })).unwrap();
+    let lines = r["lines"].as_array().unwrap();
+    assert_eq!(lines.iter().map(|l| l["text"].as_str().unwrap()).collect::<Vec<_>>(), ["Quarterly report", "Revenue grew"]);
+    // the first line is nearer the top: 792 - 700 is 92 points down, less the height above the baseline
+    let b = &lines[0]["box"];
+    assert!(b[1].as_f64().unwrap() > 70.0 && b[1].as_f64().unwrap() < 92.0 && b[0].as_f64().unwrap() == 72.0, "{b}");
+    assert!(lines[1]["box"][1].as_f64().unwrap() > b[1].as_f64().unwrap());
+    let h = s.handle(&json!({ "do": "search", "session": id, "query": "REVENUE  grew" })).unwrap();
+    assert_eq!(h["hits"], json!([{ "page": 0, "line": 1, "text": "Revenue grew" }]));
+    assert_eq!(s.handle(&json!({ "do": "search", "session": id, "query": "nothing like it" })).unwrap()["hits"], json!([]));
+    assert!(s.handle(&json!({ "do": "text", "session": id, "page": 9 })).is_err());
+}
