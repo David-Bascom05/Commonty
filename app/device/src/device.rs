@@ -2975,6 +2975,20 @@ pub(crate) mod tests {
         all_there(d, tmp.path(), &["synced", ".commonty/home-order"]);
     }
 
+    // the client's leave to write, kept by a call after the client went
+    #[test]
+    fn leave_to_write_ends_with_its_sitting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = unlocked_device(tmp.path());
+        let kept = d.with_client_lent(|c| Ok(c.turn())).unwrap();
+        assert!(kept.take().is_ok());
+        d.lock(commonty_app_core::lock::Why::Asked);
+        d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        assert!(kept.take().is_err());
+        let now = d.with_client_lent(|c| Ok(c.turn())).unwrap();
+        assert!(now.take().is_ok());
+    }
+
     #[test]
     fn a_client_lent_in_an_older_sitting_does_not_come_back() {
         let tmp = tempfile::tempdir().unwrap();
