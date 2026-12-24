@@ -231,3 +231,81 @@ impl commonty_storage_net::disks::Handle for OldBox {
         }
     }
 }
+
+/// A box in memory whose every call waits while it is held
+#[derive(Default)]
+pub struct Slow {
+    held: std::sync::Mutex<(bool, usize)>,
+    let_go: std::sync::Condvar,
+    each: std::sync::atomic::AtomicU64,
+    files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+}
+
+impl Slow {
+    pub fn hold(&self) {
+        self.held.lock().unwrap().0 = true;
+    }
+    pub fn release(&self) {
+        self.held.lock().unwrap().0 = false;
+        self.let_go.notify_all();
+    }
+    /// How many calls wait now
+    pub fn waiting(&self) -> usize {
+        self.held.lock().unwrap().1
+    }
+    /// Every call takes this long from now on
+    pub fn each(&self, ms: u64) {
+        self.each.store(ms, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn files(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, Vec<u8>>> {
+        std::thread::sleep(std::time::Duration::from_millis(self.each.load(std::sync::atomic::Ordering::SeqCst)));
+        let mut h = self.held.lock().unwrap();
+        h.1 += 1;
+        let mut h = self.let_go.wait_while(h, |h| h.0).unwrap();
+        h.1 -= 1;
+        drop(h);
+        self.files.lock().unwrap()
+    }
+}
+
+impl commonty_storage::boxes::PieceStore for Slow {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.files().insert(name.into(), bytes.to_vec());
+        Ok(())
+    }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> {
+        self.files().get(name).cloned().ok_or_else(|| commonty_storage::boxes::absent(name))
+    }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> {
+        let all = self.get(name)?;
+        let from = (offset as usize).min(all.len());
+        Ok(all[from..all.len().min(from.saturating_add(len as usize))].to_vec())
+    }
+    fn exists(&self, name: &str) -> std::io::Result<bool> {
+        Ok(self.files().contains_key(name))
+    }
+    fn delete(&self, name: &str) -> std::io::Result<()> {
+        self.files().remove(name);
+        Ok(())
+    }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> {
+        Ok(self.files().keys().filter(|n| n.starts_with(prefix)).cloned().collect())
+    }
+    fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
+        commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
+    }
+    fn free(&self) -> std::io::Result<u64> {
+        drop(self.files());
+        Ok(1 << 40)
+    }
+    fn space(&self) -> std::io::Result<(u64, u64)> {
+        self.free().map(|f| (f, 0))
+    }
+    fn disks(&self) -> std::io::Result<Vec<(u64, u64, u64, bool)>> {
+        Ok(vec![])
+    }
+    fn takes_checkpoints(&self) -> std::io::Result<bool> {
+        Ok(true)
+    }
+    commonty_storage::no_retention!();
+}

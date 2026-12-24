@@ -435,7 +435,7 @@ impl RemoteStore {
         let mut held = None;
         let relayed = |at: usize| matches!(self.routes[at], Route::Relay(_));
         let mut others = (0..self.routes.len()).filter(|at| !relayed(*at)).count();
-        let relay_only = self.urgency == Urgency::Background
+        let relay_only = crate::relay_budget::effective(self.urgency) == Urgency::Background
             && others < self.routes.len()
             && now().saturating_sub(self.unreached.load(Ordering::Relaxed)) < UNREACHED_FOR;
         for i in 0..self.routes.len() {
@@ -1009,12 +1009,13 @@ mod tests {
     }
 
     // The relay's budget spent and the box out of reach otherwise: the other
-    // routes are tried once, not for every question of a round. A device
-    // tries them each time: a person waits
+    // routes are tried once, not for every question of a round, nor of a
+    // device's sync (23 s each where the box is gone). What a person waits
+    // for tries them each time
     #[test]
     fn repair_does_not_dial_again_for_every_frame_the_budget_holds_back() {
         use crate::relay_budget::{Caps, RelayBudget};
-        for (urgency, dials) in [(Urgency::Background, 1), (Urgency::Urgent, 5)] {
+        for (urgency, sync, dials) in [(Urgency::Background, false, 1), (Urgency::Urgent, true, 1), (Urgency::Urgent, false, 5)] {
             let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let direct = Route::Direct(format!("http://{}", l.local_addr().unwrap()));
             let dialed = Arc::new(AtomicUsize::new(0));
@@ -1025,9 +1026,10 @@ mod tests {
             let s = RemoteStore::new([0xaa; 32], signer, vec![direct, Route::Relay("http://127.0.0.1:1".into())])
                 .with_budget(spent).urgency(urgency);
             for _ in 0..5 {
-                assert!(commonty_storage::boxes::not_asked(&s.free().unwrap_err()));
+                let e = if sync { crate::relay_budget::background(|| s.free()) } else { s.free() };
+                assert!(commonty_storage::boxes::not_asked(&e.unwrap_err()));
             }
-            assert_eq!(dialed.load(Ordering::SeqCst), dials, "{urgency:?}");
+            assert_eq!(dialed.load(Ordering::SeqCst), dials, "{urgency:?}, a sync: {sync}");
         }
     }
 
