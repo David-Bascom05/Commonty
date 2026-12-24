@@ -14,6 +14,7 @@ import { currentSpace } from "../../space.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { KINDS, found, shortcut } from "./kinds.js";
+import { pageMenu } from "./menu.js";
 import { moved, turns } from "./take.js";
 
 const ask = (action) => invoke("pages", { action });
@@ -234,7 +235,7 @@ function cellInput(page, col, row, state) {
   return i;
 }
 
-async function databaseView(page, spaces, wrap) {
+async function databaseView(page, wrap) {
   const state = { sort: null, find: "", mode: "table" };
   const holder = el("div", { className: "dbwrap" });
   const modes = el("span", { className: "dbmodes", role: "group", ariaLabel: "View" });
@@ -301,11 +302,7 @@ async function databaseView(page, spaces, wrap) {
   if (wrap.isConnected) redrawTable = () => { if (holder.isConnected) draw(); };
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title", dataset: { placeholder: "Untitled" }, textContent: d.title,
     oninput: () => { send({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); document.querySelector(".pt.on .label").textContent = n.title || "Untitled"; } } });
-  const node = tree.find((n) => n.id === page);
-  const where = spaces.find((s) => s.id === node?.section)?.title ?? { private: "Private", shared: "Shared with me" }[node?.section] ?? "";
-  return el("article", { className: "pbody pwide" }, el("div", { className: "crumbs" }, el("span", { text: where }),
-    el("span", { className: "crumb-acts" }, el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
-  iconPicker(page, d.icon ?? ""), title, holder);
+  return el("article", { className: "pbody pwide" }, iconPicker(page, d.icon ?? ""), title, holder);
 }
 
 const openRow = (page, d, r, redraw) => {
@@ -521,7 +518,7 @@ function sidebar(page, spaces) {
     const said = problems.length ? [el("details", { className: "psaid" },
       el("summary", { text: `${problems.length} change${problems.length === 1 ? "" : "s"} from another device could not be taken` }),
       ...problems.map((t) => el("p", { text: t })))] : [];
-    nav.replaceChildren(...parts, ...(inSpace ? [] : [importer(PRIVATE_SECTION)]), ...said);
+    nav.replaceChildren(...parts, ...said);
   };
   draw();
   return nav;
@@ -625,6 +622,22 @@ async function commentsPanel(page) {
   draw();
 }
 
+// what can be done with a page, and who has it
+function menuOf(page, spaces) {
+  const node = tree.find((n) => n.id === page);
+  const space = spaces.find((s) => s.id === node?.section)?.title;
+  const words = node?.kind !== "database";
+  return pageMenu([
+    { note: space ? `Shared with ${space}` : node?.section === "shared" ? "Shared with you" : "Private", icon: space || node?.section === "shared" ? "team" : "lock" }, "-",
+    words && { label: "Comments", icon: "reply", run: () => commentsPanel(page) },
+    words && { label: "History", icon: "clock", run: () => historyPopup(page) },
+    words && { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
+    words && { label: "Export", icon: "file", choices: [["PDF", () => exportPage(page, "pdf")], ["HTML", () => exportPage(page, "html")], ["Markdown", () => exportPage(page)]] },
+    node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importPopup(PRIVATE_SECTION) },
+    "-",
+    { label: "Delete", icon: "trash", danger: true, run: () => deletePage(page) }]);
+}
+
 // a page and what is under it, after asking
 function deletePage(page) {
   const n = tree.find((x) => x.id === page);
@@ -665,8 +678,8 @@ async function deletedInTable(page, redraw) {
   } catch (e) { fail(e); }
 }
 
-// a Markdown file made into a new page
-function importer(section) {
+// a Markdown file, a folder of them or an Evernote export made into new pages
+function importPopup(section) {
   const pick = el("input", { type: "file", accept: ".md,.markdown,.txt,text/markdown,text/plain", hidden: true, ariaLabel: "Markdown file",
     onchange: async () => {
       const f = pick.files[0];
@@ -701,10 +714,12 @@ function importer(section) {
       } catch (e) { fail(e); }
       enex.value = "";
     } });
-  return el("div", { className: "pimport" }, pick, folder, enex,
-    el("button", { type: "button", className: "plain-btn", onclick: () => pick.click() }, icon("upload", 14), "Import Markdown"),
-    el("button", { type: "button", className: "plain-btn", onclick: () => folder.click() }, icon("folder", 14), "Import a folder"),
-    el("button", { type: "button", className: "plain-btn", onclick: () => enex.click() }, icon("upload", 14), "Import Evernote"));
+  const way = (input, name, label, what) => el("button", { type: "button", className: "pimportway", onclick: () => { input.click(); p.close(); } },
+    icon(name, 18), el("span", {}, el("b", { text: label }), el("span", { text: what })));
+  const p = popup({ title: "Import", className: "pages-pop small", body: el("div", { className: "pimport" }, pick, folder, enex,
+    way(pick, "file", "Markdown", "One file"),
+    way(folder, "folder", "A folder", "Obsidian, Logseq, or an unzipped Notion export"),
+    way(enex, "file", "Evernote", "An exported .enex file")) });
 }
 
 // ---- the page's blocks ----
@@ -1004,7 +1019,7 @@ function pick(k) {
 let drawBlocks = () => {};
 function redrawBlocks(mirror, focus, at) { drawBlocks(mirror, focus, at); }
 
-function pageView(page, data, spaces) {
+function pageView(page, data) {
   const mirror = { id: page, title: data.title ?? "", icon: data.icon, drawn: data.drawn, blocks: data.blocks.map((b) => ({ ...b })) };
   for (const id of mirrors.keys()) if (!edits.waits(id)) mirrors.delete(id);
   mirrors.set(page, mirror);
@@ -1043,24 +1058,9 @@ function pageView(page, data, spaces) {
       send({ do: "add_block", after: last?.id ?? null, new: nb.id, type: "text" });
       drawBlocks(mirror, nb.id, 0);
     } });
-  const node = tree.find((n) => n.id === page);
-  const where = spaces.find((s) => s.id === node?.section)?.title ?? { private: "Private", shared: "Shared with me" }[node?.section] ?? "";
   const field = iconPicker(page, data.icon ?? "");
   view = { mirror, title, icon: field };
-  return el("article", { className: "pbody" },
-    el("div", { className: "crumbs" }, el("span", { text: where }),
-      // on a phone the actions are this button's menu
-      el("button", { type: "button", className: "plain-btn crumb-more", ariaLabel: "Page actions", ariaHasPopup: "menu", ariaExpanded: "false",
-        onclick: (e) => { const c = e.currentTarget.closest(".crumbs"); const on = c.classList.toggle("open"); e.currentTarget.ariaExpanded = String(on); } }, icon("more", 16)),
-      el("span", { className: "crumb-acts", onclick: (e) => { if (e.target.closest("button")) { const c = e.currentTarget.closest(".crumbs"); c.classList.remove("open"); c.querySelector(".crumb-more").ariaExpanded = "false"; } } },
-        el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page) }, icon("down", 14), "Export"),
-        el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page, "pdf") }, "PDF"),
-        el("button", { type: "button", className: "plain-btn", onclick: () => exportPage(page, "html") }, "HTML"),
-        el("button", { type: "button", className: "plain-btn", onclick: () => historyPopup(page) }, icon("clock", 14), "History"),
-        el("button", { type: "button", className: "plain-btn", onclick: () => commentsPanel(page) }, icon("reply", 14), "Comments"),
-        el("button", { type: "button", className: "plain-btn", onclick: () => copyPage(page) }, icon("copy", 14), "Duplicate"),
-        el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
-    field, title, body, tail);
+  return el("article", { className: "pbody" }, field, title, body, tail);
 }
 
 // what `open` says, for every drawing: the spaces it names
@@ -1115,12 +1115,13 @@ export const pages = {
           ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: `No pages in ${currentSpace().title} yet` }), el("span", { text: "Pages in a shared space are not available yet." }))
           : held ? el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "Your pages are still to be read from your boxes" }))
           : el("div", { className: "none-yet" }, icon("file", 40), el("b", { text: "No pages yet" }),
-            el("c-button", { label: "New page", onclick: () => newPage(null, "private") })));
+            el("c-button", { label: "New page", onclick: () => newPage(null, "private") }),
+            el("button", { type: "button", className: "plain-btn", onclick: () => importPopup(PRIVATE_SECTION) }, icon("upload", 14), "Import")));
         return;
       }
       shown = page;
       if (tree.find((n) => n.id === page)?.kind === "database") {
-        main.replaceChildren(await databaseView(page, spaces, wrap));
+        main.replaceChildren(menuOf(page, spaces), await databaseView(page, wrap));
         return;
       }
       await reads.next(async () => {
@@ -1132,7 +1133,7 @@ export const pages = {
           data = copy || await readPage(page, mirrors.get(page)?.drawn);
         } while (edits.made() !== made); // something was still sent meanwhile: read with it
         if (!wrap.isConnected) return;
-        main.replaceChildren(pageView(page, data, spaces));
+        main.replaceChildren(menuOf(page, spaces), pageView(page, data));
         if (data.more) takeLater();
         // the window's own copy, as its edits wait: read once they are taken
         if (copy) takeLater();
