@@ -506,7 +506,6 @@ fn photos_a_photo_added_elsewhere_shows_on_the_next_signal() {
 #[test]
 fn photos_import_goes_on_once_the_disk_has_room() {
     crate::register();
-    commonty_app_movies::register();
     let tmp = tempfile::tempdir().unwrap();
     let (admin, admin_public) = ssh_key(tmp.path());
     std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
