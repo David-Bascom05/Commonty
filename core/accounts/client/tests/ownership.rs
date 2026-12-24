@@ -129,3 +129,23 @@ fn sealed_records_open_for_admins_and_judge_the_device_at_its_log_position() {
     assert_eq!(fresh.check_current(&now, current, &fleet, &box_key).unwrap(), r);
     assert!(fresh.check_current(&now, current, &fleet, &Speaker::public(&key(51))).is_err());
 }
+
+#[test]
+fn a_record_too_large_to_seal_is_refused_and_not_cut() {
+    let secret = crypto_box::SecretKey::from([9; 32]);
+    let admin = *secret.public_key().as_bytes();
+    let mut record = ownership::sign_record(&[1; 32], &[2; 32], &[3; 32], &key(4), 5);
+    assert!(ownership::seal(&record, &[admin]).is_ok());
+    record.signature = "a".repeat(ownership::PADDED);
+    assert!(ownership::seal(&record, &[admin]).unwrap_err().contains("too large"));
+    // the longest that fits, and one byte more
+    let room = 2 * ownership::PADDED - serde_json::to_vec(&record).unwrap().len();
+    record.signature = "a".repeat(room);
+    let mut copies = ownership::seal(&record, &[admin]).unwrap();
+    assert_eq!(ownership::open(&copies, &secret).unwrap(), record);
+    record.signature = "a".repeat(room + 1);
+    assert!(ownership::seal(&record, &[admin]).is_err());
+    // a copy longer than any this makes is refused before it is opened
+    copies[0].ciphertext.insert_str(0, "AAAA");
+    assert_eq!(ownership::open(&copies, &secret).unwrap_err(), "ownership copy too large");
+}
