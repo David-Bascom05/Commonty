@@ -685,3 +685,103 @@ fn a_device_way_signed_and_sent_later_is_added_once() {
     assert!(has(9));
     assert!(!has(8));
 }
+
+// A copy's records count only under a head the names key signed that they
+// reach: nothing else a box says moves the log
+#[test]
+fn a_copy_counts_only_under_a_head_the_names_key_signed_for_those_records() {
+    let w = worker();
+    w.service.lock().unwrap().set_names_key(key(77));
+    let names = Speaker::public(&key(77));
+    let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    *w.now.lock().unwrap() = real;
+    let u = Users::new(Box::new(w.clone()), fleet(), admins());
+    u.set_names_key(Some(names));
+    sign_up(&u, 1, "david");
+    let (records, head) = (u.records(), u.signed_head().unwrap());
+    let hash: [u8; 32] = hex::decode(&head.hash).unwrap().try_into().unwrap();
+    let signed = |by: u8, hash: &[u8; 32], at: u64| commonty_accounts_worker::wire::SignedHead::sign(&fleet(), &key(by), head.count, hash, at);
+
+    let down = Down { inner: w.clone(), down: Arc::new(Mutex::new(true)) };
+    let reads = |pinned: bool, offered: commonty_accounts_worker::wire::SignedHead| {
+        let new = Users::new(Box::new(down.clone()), fleet(), admins());
+        new.set_names_key(pinned.then_some(names));
+        new.set_copy(Arc::new(Copy(Mutex::new(Some((records.clone(), offered))))));
+        let got = new.state().map(|_| ());
+        (got, new.count())
+    };
+    assert_eq!(reads(true, head.clone()), (Ok(()), head.count));
+    // signed by another key; nothing pinned to check it with; signed for
+    // another time or another last record
+    for (pinned, offered) in [
+        (true, signed(78, &hash, head.at)),
+        (false, head.clone()),
+        (true, signed(77, &hash, head.at + 60)),
+        (true, signed(77, &[9; 32], head.at)),
+    ] {
+        let (got, count) = reads(pinned, offered);
+        assert!(got.is_err() && count == 0, "{got:?} {count}");
+    }
+
+    // a bad copy beside a Worker that answers changes nothing
+    let fine = Users::new(Box::new(w.clone()), fleet(), admins());
+    fine.set_names_key(Some(names));
+    fine.set_copy(Arc::new(Copy(Mutex::new(Some((records.clone(), signed(78, &hash, head.at)))))));
+    fine.state().unwrap();
+    assert_eq!(fine.count(), head.count);
+
+    // the Worker's own head has to be reached by what it sends too
+    let t = Heads { inner: w.clone(), head: Default::default() };
+    let other = Users::new(Box::new(t.clone()), fleet(), admins());
+    other.set_names_key(Some(names));
+    *t.head.lock().unwrap() = Some(serde_json::to_value(signed(77, &[9; 32], head.at)).unwrap());
+    let err = other.state().unwrap_err();
+    assert!(err.contains("do not reach the head"), "{err}");
+    assert_eq!(other.count(), 0);
+
+    // a signed head that parts from the log held, short of its end, is proof
+    let short = commonty_accounts_worker::wire::SignedHead::sign(&fleet(), &key(77), head.count - 1, &[9; 32], head.at);
+    u.set_copy(Arc::new(Copy(Mutex::new(Some((records.clone(), short))))));
+    assert!(u.state().is_err() && u.forked().is_some());
+}
+
+// a Worker that signs `head` over whatever it sends
+#[derive(Clone)]
+struct Heads {
+    inner: Local,
+    head: Arc<Mutex<Option<serde_json::Value>>>,
+}
+
+impl Transport for Heads {
+    fn call(&self, method: &str, path: &str, body: &[u8]) -> Result<Answer, String> {
+        let mut a = self.inner.call(method, path, body)?;
+        if path.starts_with("/v1/log?") {
+            if let Some(head) = self.head.lock().unwrap().clone() {
+                let mut v: serde_json::Value = serde_json::from_slice(&a.body).unwrap();
+                v["signed"] = head;
+                a.body = v.to_string().into_bytes();
+            }
+        }
+        Ok(a)
+    }
+}
+
+// The boxes' pages alone are decided on only while their head is a day old at most
+#[test]
+fn a_copy_read_alone_is_refused_when_its_head_is_more_than_a_day_old() {
+    let names = Speaker::public(&key(77));
+    let real = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    for (age, fresh) in [(60, true), (2 * 86_400, false)] {
+        let w = worker();
+        w.service.lock().unwrap().set_names_key(key(77));
+        *w.now.lock().unwrap() = real - age;
+        let u = Users::new(Box::new(w.clone()), fleet(), admins());
+        u.set_names_key(Some(names));
+        sign_up(&u, 1, "david");
+        let copy = Copy(Mutex::new(Some((u.records(), u.signed_head().unwrap()))));
+        let new = Users::new(Box::new(Down { inner: w, down: Arc::new(Mutex::new(true)) }), fleet(), admins());
+        new.set_names_key(Some(names));
+        let got = new.read_copy(&copy);
+        assert_eq!(got.is_ok(), fresh, "{:?}", got.err());
+    }
+}
