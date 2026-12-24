@@ -88,6 +88,11 @@ impl Stamp {
         Stamp { at: 0, base: Some(v) }
     }
 
+    /// Whether it is of a text that this device's storage does not have yet
+    pub fn waits(&self) -> bool {
+        self.at != 0
+    }
+
     /// The version it is, for a text in storage; for one that waits here, the
     /// version it was typed on
     pub fn version(&self) -> Option<VersionId> {

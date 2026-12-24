@@ -159,11 +159,14 @@ fn without_namespaces_ffmpeg_is_held_by_landlock_or_refused() {
     let (sp, op) = (session.local_addr().unwrap().port(), other.local_addr().unwrap().port());
     std::thread::spawn(move || { for s in session.incoming().flatten() { let _ = (&s).write_all(b"session\n"); } });
     std::thread::spawn(move || { for s in other.incoming().flatten() { let _ = (&s).write_all(b"other\n"); } });
+    // the socket it gets does not block, as ffmpeg wants it: a plain `read`
+    // gives up when nothing is there yet, one with `-t` waits until the line
+    // comes or the other side closes
     let script = format!(r#"r() {{ if ( eval "$1" ) 2>/dev/null; then echo "$2 yes"; else echo "$2 no"; fi; }}
 r 'echo x > {d}/written' write
 r 'read l < {d}/secret' read
 r '/usr/bin/true' exec
-reach() {{ ( exec 3<>"/dev/tcp/$2/$3" && read -r l <&3 && echo "$1 $l" ) 2>/dev/null || echo "$1 none"; }}
+reach() {{ ( exec 3<>"/dev/tcp/$2/$3" && read -t 60 -r l <&3 && echo "$1 $l" ) 2>/dev/null || echo "$1 none"; }}
 reach other 127.0.0.1 {op}
 reach session 127.0.0.1 {sp}
 reach far 192.0.2.1 {sp}

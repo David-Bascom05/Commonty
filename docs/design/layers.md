@@ -46,6 +46,14 @@ screen.
 - **Whatever can hold the only copy of a person's data is core.** An app
   never does: it hands text to core, and says "saved" when core has it. The
   Files screen is an app; the Files drive's files not yet sent are core.
+- A large file, streamed (a film, an attachment of Passwords'), goes from the
+  app to core's storage client (`put_reader`), a piece at a time, and not
+  through `saves`. Storage is core too, and has the file on this device's disk
+  when it returns; until then whoever sent it still has it. `saves` seals a
+  text in one piece, and so holds it whole in memory. To stream, it would need
+  a sealed form in pieces, a way of its own into storage, and a second copy of
+  the file on the disk meanwhile. What it gives, saving while locked or during
+  a sync, a file that is still at its source can wait for.
 - Core never depends on an app, and one app never on another. What two of
   them need goes down, into core or a crate below both.
 - So apps can change fast, and a mistake in one costs that app's screen, not

@@ -27,7 +27,8 @@ tests: `cargo test -p commonty-app-device --doc`.
 - Things that belong together: one name that holds them all. Two names are two
   saves, and a crash can fall between them.
 - A file over 32 MB: not here. It goes to storage itself (`with_client_mut_bg`
-  and `put_reader`), which is refused while locked and waits for a sync.
+  or `with_client_lent`, and `put_reader`), which is refused while locked and
+  waits for a sync. Say "saved" only when that returns.
 
 Names begin with `<app>/`, or `.commonty/<app>/` for what Files does not show
 (or are one file beside it, `.commonty/<app>-…`).

@@ -634,6 +634,7 @@ crate::saves: impl Saves :: pub fn waits(&self) -> bool
 crate::saves: impl Stamp
 crate::saves: impl Stamp :: pub fn stored(v: VersionId) -> Stamp
 crate::saves: impl Stamp :: pub fn version(&self) -> Option<VersionId>
+crate::saves: impl Stamp :: pub fn waits(&self) -> bool
 crate::saves: impl std::fmt::Display for NotSaved
 crate::saves: impl std::fmt::Display for Stamp
 crate::saves: impl std::str::FromStr for Stamp
