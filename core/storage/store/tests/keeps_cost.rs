@@ -3,9 +3,10 @@
 //! than a second, and a device there has a few hundred frames a day.
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
+use std::collections::BTreeSet;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -67,4 +68,136 @@ fn a_far_boxs_slow_answer_does_not_sign_every_keep_record_again() {
     net.slow.store(true, SeqCst);
     let (first, second) = (sync(&mut c), sync(&mut c));
     assert!(first <= near && second <= near, "near boxes: {near} requests a sync; far ones: {first}, then {second}");
+}
+
+type Asked = Arc<Mutex<BTreeSet<String>>>;
+
+// A box that can be taken away, noting which keep records it is asked about
+struct Near {
+    store: MemStore,
+    gone: AtomicBool,
+    asked: Asked,
+}
+
+impl Near {
+    fn up(&self) -> io::Result<&MemStore> {
+        if self.gone.load(SeqCst) {
+            return Err(io::ErrorKind::ConnectionRefused.into());
+        }
+        Ok(&self.store)
+    }
+    fn named(&self, n: &str) -> io::Result<&MemStore> {
+        if let Some((_, stripe)) = n.split_once("keep/") {
+            self.asked.lock().unwrap().insert(stripe.to_string());
+        }
+        self.up()
+    }
+}
+
+impl PieceStore for Near {
+    fn put(&self, n: &str, b: &[u8]) -> io::Result<()> { self.named(n)?.put(n, b) }
+    fn get(&self, n: &str) -> io::Result<Vec<u8>> { self.named(n)?.get(n) }
+    fn get_range(&self, n: &str, o: u64, l: u64) -> io::Result<Vec<u8>> { self.named(n)?.get_range(n, o, l) }
+    fn exists(&self, n: &str) -> io::Result<bool> { self.named(n)?.exists(n) }
+    fn delete(&self, n: &str) -> io::Result<()> { self.named(n)?.delete(n) }
+    fn list(&self, p: &str) -> io::Result<Vec<String>> { self.up()?.list(p) }
+    fn list_page(&self, p: &str, a: &str, l: usize) -> io::Result<Vec<String>> { self.up()?.list_page(p, a, l) }
+    fn free(&self) -> io::Result<u64> { self.up()?.free() }
+    fn space(&self) -> io::Result<(u64, u64)> { self.up()?.space() }
+    fn disks(&self) -> io::Result<Vec<(u64, u64, u64, bool)>> { self.up()?.disks() }
+    fn takes_checkpoints(&self) -> io::Result<bool> { Ok(true) }
+    commonty_storage::no_retention!();
+}
+
+struct Three {
+    dir: TempDir,
+    c: Client,
+    boxes: Vec<Arc<Near>>,
+    asked: Asked,
+}
+
+impl Three {
+    // three boxes, eight stripes, and nothing left to sign
+    fn new() -> Three {
+        let dir = TempDir::new().unwrap();
+        let (c, _) = Client::init(&dir.path().join("laptop"), "laptop").unwrap();
+        let mut t = Three { dir, c, boxes: Vec::new(), asked: Arc::default() };
+        for _ in 0..3 {
+            t.add();
+        }
+        // a sync after each, so each is a bundle and a stripe of its own
+        for i in 0..8 {
+            t.c.put(&format!("f{i}"), format!("file {i}").as_bytes()).unwrap();
+            t.c.sync().unwrap();
+        }
+        t.c.sync().unwrap();
+        assert_eq!(t.sync(), 0, "nothing changed, nothing asked");
+        assert!(t.stripes() >= 8, "{} stripes", t.stripes());
+        t.names(&[1, 2, 3]);
+        t
+    }
+
+    fn add(&mut self) {
+        let near = Arc::new(Near { store: MemStore::new(1 << 40), gone: AtomicBool::new(false), asked: self.asked.clone() });
+        let i = self.boxes.len() as u64;
+        self.c.attach(i + 1, "r", &format!("h{i}"), &format!("b{i}"), near.clone());
+        self.boxes.push(near);
+    }
+
+    // how many stripes' keep records one sync asks about
+    fn sync(&mut self) -> usize {
+        self.asked.lock().unwrap().clear();
+        self.c.sync().unwrap();
+        self.asked.lock().unwrap().len()
+    }
+
+    fn signed(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("laptop/keeps-signed")).unwrap()
+    }
+
+    // every stripe there is, as the last signing listed them
+    fn stripes(&self) -> usize {
+        self.signed().lines().count() - 2
+    }
+
+    // the places the last signing rested on
+    #[track_caller]
+    fn names(&self, places: &[u64]) {
+        let text = self.signed();
+        let context = text.lines().nth(1).unwrap();
+        let named: Vec<u64> = context.split('@').next().unwrap().split_whitespace().map(|p| p.parse().unwrap()).collect();
+        assert_eq!(named, places, "{context}");
+    }
+}
+
+#[test]
+fn a_box_gone_and_back_signs_every_keep_record_once_each_time() {
+    let mut t = Three::new();
+    t.boxes[2].gone.store(true, SeqCst);
+    assert_eq!(t.sync(), t.stripes(), "gone: every record again");
+    t.names(&[1, 2]);
+    assert_eq!(t.sync(), 0, "and only once");
+    t.boxes[2].gone.store(false, SeqCst);
+    assert_eq!(t.sync(), t.stripes(), "back: every record again");
+    t.names(&[1, 2, 3]);
+    assert_eq!(t.sync(), 0);
+}
+
+#[test]
+fn a_box_added_signs_every_keep_record_once() {
+    let mut t = Three::new();
+    t.add();
+    assert_eq!(t.sync(), t.stripes(), "added: every record again");
+    t.names(&[1, 2, 3, 4]);
+    assert_eq!(t.sync(), 0, "and only once");
+}
+
+// A repair signs on what it found itself, so the next sync has nothing to redo
+#[test]
+fn a_repair_that_finds_a_box_gone_signs_on_what_it_found() {
+    let mut t = Three::new();
+    t.boxes[2].gone.store(true, SeqCst);
+    t.c.repair(false).unwrap();
+    t.names(&[1, 2]);
+    assert_eq!(t.sync(), 0, "signed by the repair already");
 }
