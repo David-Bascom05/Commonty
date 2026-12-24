@@ -31,7 +31,16 @@ fn power(b: Option<u8>, charging: bool, busy: bool) -> Power {
 }
 
 /// the helper (key 1), the member's phone (key 2) and a stranger's computer (key 3), all known to the records
+type State = Box<dyn Fn() -> String + Send + Sync>;
+static STATES: Mutex<Vec<(String, State)>> = Mutex::new(Vec::new());
+
 async fn rig(texts: Vec<Vec<Event>>) -> (Rig, Arc<dyn Transport>) {
+    // every wait of the helper path is bounded here, and one that does not end prints where it is stuck
+    // and what every rig of this process holds (devices, switch, power, what the model was asked)
+    commonty_voice_net::set_step(std::time::Duration::from_secs(10));
+    commonty_voice_net::set_dump_hook(|| {
+        STATES.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(n, f)| format!("  [{n}] {}\n", f())).collect()
+    });
     let hub = Hub::new();
     let roster = Roster::new();
     for (n, who, owner) in [(1u8, "computer", "me"), (2, "phone", "me"), (3, "stranger", "other")] {
@@ -55,6 +64,14 @@ async fn rig(texts: Vec<Vec<Event>>) -> (Rig, Arc<dyn Transport>) {
         devices: Arc::new(move || d.lock().unwrap().clone()),
         power: Arc::new(move || { let p = o.lock().unwrap(); Power { battery: p.battery, charging: p.charging, own_dictation: p.own_dictation } }),
     });
+    {
+        let (d, en, o, b) = (devices.clone(), enabled.clone(), own.clone(), backend.clone());
+        let name = std::thread::current().name().unwrap_or("?").to_string();
+        STATES.lock().unwrap_or_else(|e| e.into_inner()).push((name, Box::new(move || {
+            let p = o.lock().map(|p| (p.battery, p.charging, p.own_dictation)).ok();
+            format!("devices {} enabled {} power {:?} asked {}", d.lock().map(|d| d.len()).unwrap_or(99), en.load(Ordering::SeqCst), p, b.asked.lock().map(|a| a.len()).unwrap_or(99))
+        })));
+    }
     tokio::spawn(h.serve(helper_t.clone()));
     let addr = helper_t.addr();
     (Rig { asker, helper_addr: addr, backend, own, devices, enabled, bad: a_box }, stranger)

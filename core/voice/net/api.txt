@@ -12,6 +12,8 @@ crate: impl std::fmt::Display for Error
 crate: pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> Result<(String, Option<String>), Error>
 crate: pub async fn ask_over(conn: &Conn, r: Request<'_>) -> Result<(String, Option<String>), Error>
 crate: pub const STEP: Duration
+crate: pub fn set_dump_hook(h: impl Fn() -> String + Send + Sync + 'static)
+crate: pub fn set_step(d: Duration)
 crate: pub fn wipe(job: &mut Job)
 crate: pub struct Helper
 crate: pub struct Helper :: pub backend: Arc<dyn Backend>
@@ -27,3 +29,8 @@ crate: pub struct Request<'a> :: pub languages: Vec<String>
 crate: pub struct Request<'a> :: pub model: String
 crate: pub struct Request<'a> :: pub pcm: &'a[f32]
 crate: pub struct Request<'a> :: pub vocabulary: Vec<String>
+crate::trace: impl Drop for Wait
+crate::trace: pub fn begin(label: &'static str) -> Wait
+crate::trace: pub fn dump(stuck: &str) -> String
+crate::trace: pub fn set_hook(h: Hook)
+crate::trace: pub struct Wait(u64)

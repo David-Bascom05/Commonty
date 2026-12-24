@@ -167,6 +167,7 @@ crate::helper: pub fn admit(peer: &str, account_devices: &[String], battery: Opt
 crate::helper: pub fn decode_pcm(bytes: &[u8]) -> Vec<f32>
 crate::helper: pub fn encode_pcm(samples: &[f32]) -> Vec<u8>
 crate::helper: pub fn helped<T, E>(helper: impl FnOnce() -> Result<T, E>, local: impl FnOnce() -> Result<T, E>) -> (Result<T, E>, bool)
+crate::helper: pub fn order<'a>(helpers: &'a[Helper], me: &str, model: &str, now: u64) -> Vec<&'a Helper>
 crate::helper: pub fn pick<'a>(helpers: &'a[Helper], me: &str, model: &str, now: u64) -> Option<&'a Helper>
 crate::helper: pub fn read_frame(bytes: &[u8]) -> Option<Frame>
 crate::helper: pub fn serves(phone: bool, switch: bool) -> bool

@@ -641,7 +641,7 @@ dictation/
 
 - A device can be a helper: Settings, Dictation, "Let my other devices use
   this computer" (on by default on computers, off on phones). A helper
-  says it is one with a small sealed record, `o/<member>/.commonty/ai/helpers/<device>`,
+  says it is one with a small sealed record, `dictation/helpers/<device>` in the member's saves,
   naming its device key, its reach (`NodeAddr`), the models it holds and a
   measured speed, refreshed on each network change. Only the member's own
   devices can read it; boxes hold it sealed.
@@ -939,8 +939,12 @@ Second pull request (stacked on the first):
   field of any kind has no microphone, and a field that asks for no personalised
   learning is dictated into and kept in no history), from `EditorInfo`'s own numbers.
 
+- The helper record (`dictation/helpers/<device>`: key, speech model hash, measured
+  speed), written when helping is on and the model is here, removed otherwise; a
+  device asks the fastest fresh helper holding the model first (`helper::order`), the
+  next when one refuses or is gone, and finishes alone with none left.
+
 Not yet: the little floating window (a second window: the app's audit allows
 one; David to decide), Android's input method and recognition service in the
 APK (Kotlin and the engine for the NDK: this machine has no Android SDK, so
-nothing of it could be built or run here), the helper record that lets a device ask the
-right computer first (today it asks its own devices in turn), GPU runs.
+nothing of it could be built or run here), GPU runs.

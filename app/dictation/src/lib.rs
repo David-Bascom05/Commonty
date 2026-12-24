@@ -53,6 +53,8 @@ struct Live {
     /// the model being downloaded, and how far: (role, bytes so far, bytes in all)
     download: Option<(Role, u64, u64)>,
     hotkey: bool,
+    /// seconds of audio this computer recognised per second of work, as last measured serving a helper request
+    speed: Option<f32>,
     /// open portal connections: dropped with the sitting, which ends what waits on them
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     closers: Vec<Box<dyn std::any::Any + Send>>,

@@ -12,8 +12,93 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// The most time any one step of a request may take.
+/// The most time any one step of a request may take (tests shorten it with `set_step`).
 pub const STEP: Duration = Duration::from_secs(120);
+
+static STEP_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(120_000);
+
+/// Shortens (or restores) the bound on every wait; for tests that look for a hang.
+pub fn set_step(d: Duration) {
+    STEP_MS.store(d.as_millis() as u64, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn step() -> Duration {
+    Duration::from_millis(STEP_MS.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// Every wait in the helper path is bounded and written down while it lasts, so that a wait that
+/// does not end says where it is stuck: `dump` lists the waits in flight, the threads and what
+/// each sleeps on, and whatever the test added with `set_dump_hook`.
+mod trace {
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    static IN_FLIGHT: Mutex<BTreeMap<u64, (&'static str, Instant)>> = Mutex::new(BTreeMap::new());
+    type Hook = Box<dyn Fn() -> String + Send + Sync>;
+    static HOOK: OnceLock<Mutex<Option<Hook>>> = OnceLock::new();
+
+    pub struct Wait(u64);
+
+    pub fn begin(label: &'static str) -> Wait {
+        let id = NEXT.fetch_add(1, Ordering::SeqCst);
+        IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).insert(id, (label, Instant::now()));
+        Wait(id)
+    }
+
+    impl Drop for Wait {
+        fn drop(&mut self) {
+            IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        }
+    }
+
+    pub fn set_hook(h: Hook) {
+        *HOOK.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+    }
+
+    pub fn dump(stuck: &str) -> String {
+        let mut out = format!("== a wait did not end: {stuck}\n-- waits in flight\n");
+        for (id, (label, since)) in IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            out += &format!("  #{id} {label} for {:?}\n", since.elapsed());
+        }
+        out += "-- threads (name, state, kernel wait)\n";
+        if let Ok(rd) = std::fs::read_dir("/proc/self/task") {
+            for t in rd.flatten() {
+                let p = t.path();
+                let get = |f: &str| std::fs::read_to_string(p.join(f)).unwrap_or_default().trim().to_string();
+                let state = get("stat").rsplit(") ").next().and_then(|r| r.chars().next()).unwrap_or('?');
+                out += &format!("  {} {} {} {}\n", t.file_name().to_string_lossy(), get("comm"), state, get("wchan"));
+            }
+        }
+        if let Some(h) = HOOK.get().and_then(|h| h.lock().ok()) {
+            if let Some(h) = h.as_ref() {
+                out += "-- the test's state\n";
+                out += &h();
+            }
+        }
+        out
+    }
+}
+
+/// What a test adds to the dump of a wait that did not end (devices, switches, streams it holds).
+pub fn set_dump_hook(h: impl Fn() -> String + Send + Sync + 'static) {
+    trace::set_hook(Box::new(h));
+}
+
+/// A wait of at most `step()`, written down while it lasts; when it does not end, the state is
+/// printed to stderr and the wait fails with the label.
+async fn bound<T>(label: &'static str, f: impl std::future::Future<Output = T>) -> Result<T, Error> {
+    let _w = trace::begin(label);
+    match tokio::time::timeout(step(), f).await {
+        Ok(v) => Ok(v),
+        Err(_) => {
+            eprintln!("{}", trace::dump(label));
+            Err(Error::Net(format!("timed out at {label}")))
+        }
+    }
+}
 /// Raw audio bytes in one frame (base64 makes it a third larger, inside `MOST_FRAME`).
 const CHUNK_BYTES: usize = 32 * 1024;
 
@@ -49,26 +134,25 @@ async fn write_frame(s: &mut Stream, f: &Frame) -> Result<(), Error> {
         return Err(Error::Protocol("a frame too large"));
     }
     let io = |e: std::io::Error| Error::Net(e.to_string());
-    s.send.write_all(&(bytes.len() as u32).to_be_bytes()).await.map_err(io)?;
-    s.send.write_all(&bytes).await.map_err(io)?;
-    s.send.flush().await.map_err(io)
+    bound("write length", s.send.write_all(&(bytes.len() as u32).to_be_bytes())).await?.map_err(io)?;
+    bound("write frame", s.send.write_all(&bytes)).await?.map_err(io)?;
+    bound("flush", s.send.flush()).await?.map_err(io)
 }
 
 /// One frame, or None at the end of the stream. The length is checked before a byte is read.
 async fn read_frame(s: &mut Stream) -> Result<Option<Frame>, Error> {
     let mut len = [0u8; 4];
-    match tokio::time::timeout(STEP, s.recv.read_exact(&mut len)).await {
-        Err(_) => return Err(Error::Net("timed out".into())),
-        Ok(Err(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Ok(Err(e)) => return Err(Error::Net(e.to_string())),
-        Ok(Ok(_)) => {}
+    match bound("read length", s.recv.read_exact(&mut len)).await? {
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(Error::Net(e.to_string())),
+        Ok(_) => {}
     }
     let n = u32::from_be_bytes(len) as usize;
     if n == 0 || n > helper::MOST_FRAME {
         return Err(Error::Protocol("a frame of a size not allowed"));
     }
     let mut body = vec![0u8; n];
-    tokio::time::timeout(STEP, s.recv.read_exact(&mut body)).await.map_err(|_| Error::Net("timed out".into()))?.map_err(|e| Error::Net(e.to_string()))?;
+    bound("read body", s.recv.read_exact(&mut body)).await?.map_err(|e| Error::Net(e.to_string()))?;
     helper::read_frame(&body).map(Some).ok_or(Error::Protocol("not a frame"))
 }
 
@@ -126,13 +210,13 @@ impl Helper {
         if r != Refusal::NotMine {
             let stream = match on {
                 Some(s) => Some(s),
-                None => tokio::time::timeout(STEP, conn.accept()).await.ok().and_then(Result::ok),
+                None => bound("refuse: accept", conn.accept()).await.ok().and_then(Result::ok),
             };
             if let Some(mut s) = stream {
                 if write_frame(&mut s, &Frame::Refused { why: format!("{r:?}") }).await.is_ok() {
-                    let _ = s.send.shutdown().await;
+                    let _ = bound("refuse: shutdown", s.send.shutdown()).await;
                     // the answer is read before the connection goes
-                    let _ = tokio::time::timeout(Duration::from_secs(3), conn.closed()).await;
+                    let _ = bound("refuse: closed", conn.closed()).await;
                 }
             }
         }
@@ -145,7 +229,7 @@ impl Helper {
             Self::refuse(&conn, r, None).await;
             return;
         }
-        while let Ok(mut s) = conn.accept().await {
+        while let Ok(Ok(mut s)) = bound("wait for a request", conn.accept()).await {
             // and again for each request
             if let Err(r) = self.gate(&conn) {
                 Self::refuse(&conn, r, Some(s)).await;
@@ -176,7 +260,7 @@ impl Helper {
         }
         let pcm = intake.take();
         let backend = self.backend.clone();
-        let (text, lang) = tokio::task::spawn_blocking(move || {
+        let (text, lang) = bound("the model", tokio::task::spawn_blocking(move || {
             let mut job = Job::Transcribe { pcm, languages, context: vocabulary };
             let mut text = Vec::new();
             let mut lang = None;
@@ -191,8 +275,8 @@ impl Helper {
             wipe(&mut job);
             run?;
             Ok::<_, commonty_ai_runtime::backend::Error>((text.join(" "), lang))
-        })
-        .await
+        }))
+        .await?
         .map_err(|_| Error::Protocol("the job was lost"))?
         .map_err(|e| Error::Net(e.to_string()))?;
         write_frame(s, &Frame::Final { text, lang }).await
@@ -217,7 +301,7 @@ pub struct Request<'a> {
 
 /// Asks a helper to recognise `pcm`: the recognised text and its language.
 pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> Result<(String, Option<String>), Error> {
-    let conn = tokio::time::timeout(STEP, t.dial(helper_addr, helper::ALPN.as_bytes())).await.map_err(|_| Error::Net("timed out".into()))??;
+    let conn = bound("dial", t.dial(helper_addr, helper::ALPN.as_bytes())).await??;
     let out = ask_over(&conn, r).await;
     conn.close("done");
     out
@@ -226,7 +310,7 @@ pub async fn ask(t: &dyn Transport, helper_addr: &NodeAddr, r: Request<'_>) -> R
 /// The same over a connection already made (a few dictations in a row use one).
 pub async fn ask_over(conn: &Conn, r: Request<'_>) -> Result<(String, Option<String>), Error> {
     async {
-        let mut s = conn.open().await?;
+        let mut s = bound("open", conn.open()).await??;
         let mut bytes = helper::encode_pcm(r.pcm);
         // a helper that refuses answers at once and may stop listening: what it said is
         // read even when the writing failed

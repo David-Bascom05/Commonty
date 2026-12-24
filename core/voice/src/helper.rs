@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub const ALPN: &str = "commonty/ai/1";
 /// Where a helper says it is one, in the member's own space.
-pub const DIR: &str = ".commonty/ai/helpers/";
+pub const DIR: &str = "dictation/helpers/";
 /// A record older than this is not believed to be a helper any more.
 pub const FRESH: u64 = 7 * 86_400;
 /// The most audio one request carries, seconds (a dictation is ten minutes at most).
@@ -40,6 +40,17 @@ impl Helper {
 /// recognises slower than the audio arrives, or the member chose it.
 pub fn should_ask(have_model: bool, local_speed: Option<f32>, member_chose: bool) -> bool {
     member_chose || !have_model || local_speed.is_none_or(|s| s < 1.0)
+}
+
+/// The helpers worth asking, the right one first: fresh, never this device, holding the model, the
+/// fastest first (a tie goes to the newest record, then to the device name, so the order is one answer).
+pub fn order<'a>(helpers: &'a [Helper], me: &str, model: &str, now: u64) -> Vec<&'a Helper> {
+    let mut all: Vec<&Helper> = helpers
+        .iter()
+        .filter(|h| h.device != me && h.models.iter().any(|m| m == model) && h.at <= now + 300 && now.saturating_sub(h.at) <= FRESH && h.speed > 0.0 && h.speed.is_finite())
+        .collect();
+    all.sort_by(|a, b| b.speed.total_cmp(&a.speed).then(b.at.cmp(&a.at)).then(a.device.cmp(&b.device)));
+    all
 }
 
 /// The fastest fresh helper that holds the model, never this device.
@@ -155,6 +166,32 @@ pub fn helped<T, E>(helper: impl FnOnce() -> Result<T, E>, local: impl FnOnce() 
 mod tests {
     use super::*;
 
+    fn hp(device: &str, speed: f32, at: u64, models: &[&str]) -> Helper {
+        Helper { device: device.into(), reach: String::new(), models: models.iter().map(|m| m.to_string()).collect(), speed, at }
+    }
+
+    #[test]
+    fn the_right_computer_is_asked_first_and_the_wrong_ones_never() {
+        let now = 10_000_000;
+        let all = [
+            hp("aa", 3.0, now - 10, &["m"]),
+            hp("bb", 9.0, now - 10, &["m"]),
+            hp("cc", 20.0, now - 10, &["other"]),
+            hp("dd", 30.0, now - FRESH - 1, &["m"]),
+            hp("ee", 5.0, now - 10, &["m"]),
+            hp("me", 99.0, now - 10, &["m"]),
+            hp("ff", 0.0, now - 10, &["m"]),
+            hp("gg", f32::NAN, now - 10, &["m"]),
+            hp("hh", 5.0, now - 5, &["m"]),
+        ];
+        let names: Vec<&str> = order(&all, "me", "m", now).iter().map(|x| x.device.as_str()).collect();
+        // fastest first; a tie goes to the newer record; not this device, not one without the model,
+        // not a stale record, not one that measured nothing
+        assert_eq!(names, ["bb", "hh", "ee", "aa"]);
+        assert_eq!(pick(&all, "me", "m", now).map(|x| x.device.as_str()), Some("bb"));
+        assert!(order(&all, "me", "none", now).is_empty());
+    }
+
     fn h(device: &str, models: &[&str], speed: f32, at: u64) -> Helper {
         Helper { device: device.into(), reach: "x".into(), models: models.iter().map(|m| m.to_string()).collect(), speed, at }
     }
@@ -230,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_helper_record_names_a_safe_path_only() {
-        assert_eq!(h("ab12", &[], 1.0, 1).path().as_deref(), Some(".commonty/ai/helpers/ab12"));
+        assert_eq!(h("ab12", &[], 1.0, 1).path().as_deref(), Some("dictation/helpers/ab12"));
         assert!(h("../x", &[], 1.0, 1).path().is_none());
         assert!(h("", &[], 1.0, 1).path().is_none());
     }

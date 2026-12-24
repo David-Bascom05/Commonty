@@ -173,6 +173,7 @@ KEEPS = {
     "core/movies/convert/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
     "core/movies/convert/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
+    "core/voice/net/src/lib.rs": (["HOOK", "IN_FLIGHT"], "no: the names of the waits in flight and when they began, for a dump when one does not end; and a test's own hook; nothing of a member's"),
     "core/voice/typewin/src/imp.rs": (["HOOKED"], "no: the chord's key code, a flag and a sender: Windows calls the hook with nothing of ours"),
     "core/voice/typex/src/lib.rs": (["LIB", "X"], "no: the system's X libraries, opened once and never closed, and the lock Xlib is used under"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),

@@ -16,6 +16,7 @@ crate::helper: impl Backend for Remote
 crate::helper: impl Ears
 crate::helper: impl Gate
 crate::helper: pub fn ask(device: &Device, pcm: &[f32], languages: Vec<String>, vocabulary: Vec<String>, model: &str) -> Result<(String, Option<String>), String>
+crate::helper: pub fn publish(device: &Device)
 crate::helper: pub fn register_protocol()
 crate::helper: pub fn unlocked(device: &Device)
 crate::helper: pub struct Remote
