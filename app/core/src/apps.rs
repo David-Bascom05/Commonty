@@ -17,6 +17,22 @@ pub const BUILT: &[&str] = &["mail", "files", "photos", "movies", "pages", "git"
 pub const FILE: &str = ".commonty/apps";
 pub const FOLDER: &str = ".commonty/";
 
+/// The folders an app keeps in the account's storage, by app: what Files
+/// leaves out unless its own switch shows them. An app that keeps files adds
+/// its line here; Files names none itself
+pub const KEEPS: &[(&str, &str)] = &[
+    ("mail", "mail/"),
+    ("photos", "photos/"),
+    ("movies", "movies/"),
+    ("git", "git/"),
+    ("commonty", FOLDER),
+];
+
+/// The app a file belongs to, or none: the person's own
+pub fn keeper(name: &str) -> Option<&'static str> {
+    KEEPS.iter().find(|(_, at)| name.starts_with(at)).map(|(app, _)| *app)
+}
+
 /// One app's choice and when it was made (seconds since 1970)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Choice {

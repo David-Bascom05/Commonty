@@ -21,6 +21,7 @@ mod walk;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod webdata;
 mod walk_org;
+mod walk_files;
 mod walk_games;
 mod walk_computers;
 mod walk_passwords;
@@ -103,6 +104,7 @@ fn handler() -> Handler {
         commands::crash,
         commands::buckets,
         commands::passwords,
+        commands::files,
     ]);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
@@ -287,7 +289,7 @@ pub fn run() {
                 let kind = path.split('/').nth(2).unwrap_or_default().to_string();
                 // a shared album's video: "/<token>/a/<album>/m/<id>"
                 let shared = kind == "a" && path.split('/').nth(4) == Some("m");
-                if kind == "m" || kind == "mv" || kind == "mc" || shared {
+                if kind == "m" || kind == "fv" || kind == "mv" || kind == "mc" || shared {
                     let cors = |b: tauri::http::response::Builder| match &origin {
                         Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
                             .header("access-control-expose-headers", "content-range").header("vary", "origin"),

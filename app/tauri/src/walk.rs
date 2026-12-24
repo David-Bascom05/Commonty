@@ -75,6 +75,8 @@ fn begin() {
 
 /// Where the made-up device is
 struct World {
+    /// files on their way up
+    files_sending: bool,
     set_up: bool,
     unlocked: bool,
     needs_pin: bool,
@@ -121,6 +123,7 @@ static WORLD: Mutex<World> = Mutex::new(World {
     holding: None,
     update_ready: false,
     empty: false,
+    files_sending: false,
     no_account: false,
     password: true,
     offline: false,
@@ -332,6 +335,9 @@ fn opened(id: &str) -> Result<Value, String> {
     }))
 }
 
+pub(crate) fn uploads() -> bool { world().files_sending }
+pub(crate) fn empty() -> bool { world().empty }
+
 fn things() -> Value {
     if world().empty {
         return json!([]);
@@ -397,7 +403,7 @@ fn from_device(command: &str, args: &Value) -> bool {
     let what = args["action"]["do"].as_str().unwrap_or_default();
     match command {
         "status" | "unlock" | "lock" | "leave" | "activity" | "set_setting" => true,
-        "list_things" | "open_thing" => true,
+        "list_things" | "open_thing" | "files" => true,
         "mail" => matches!(what, "list" | "read"),
         "photos" => matches!(what, "open" | "month"),
         "movies" => what == "open",
@@ -422,6 +428,7 @@ pub(crate) fn answer(command: &str, args: &Value) -> Result<Value, String> {
         "status" => Ok(status()),
         "list_things" => Ok(list_things(args["space"].as_str())),
         "open_thing" => open_thing(text("name")),
+        "files" => crate::walk_files::files(&args["action"]),
         "unlock" => unlock(args["pin"].as_str().map(String::from)).map(|_| Value::Null),
         "lock" => {
             lock();
@@ -565,6 +572,7 @@ fn open_thing(name: String) -> Result<Value, String> {
             else { Err("no such shared file".into()) };
     }
     match name.as_str() {
+        n if crate::walk_files::text(n).is_some() => Ok(json!({ "name": name, "size": 900, "text": crate::walk_files::text(n) })),
         "notes.txt" => Ok(json!({ "name": name, "size": 1200, "text": "Box setup\n\n- plug in the stick\n- network cable\n- power\n" })),
         _ => Ok(json!({ "name": name, "size": 4_200_000, "text": null })),
     }
@@ -955,6 +963,7 @@ fn set_setting(name: String, value: Value) -> Result<Value, String> {
     if name == "walk-world" {
         let mut w = world();
         w.empty = value["empty"].as_bool().unwrap_or(w.empty);
+        w.files_sending = value["filesSending"].as_bool().unwrap_or(w.files_sending);
         w.no_account = value["noAccount"].as_bool().unwrap_or(w.no_account);
         w.needs_pin = value["needsPin"].as_bool().unwrap_or(w.needs_pin);
         w.needs_lock = value["needsLock"].as_bool().unwrap_or(w.needs_lock);
@@ -1473,9 +1482,18 @@ fn desktop() -> Vec<Step> {
         s("PhotoMapWorld", "__w.world({ photosNoPlaces: true }).then(() => { __w.click('.ph-nav button', 'Photos'); setTimeout(() => __w.click('.ph-nav button', 'Map'), 400); })", "=(window.__note = `land ${document.querySelector('.ph-map')?.dataset.land} from ${document.querySelector('.ph-map')?.dataset.from}`) && document.querySelector('.ph-map')?.dataset.from === 'world' && +document.querySelector('.ph-map').dataset.land > 0 && document.querySelector('.ph-map').dataset.drawn === '0' && document.querySelector('.ph-map canvas')"),
         s("PhotoMapZoom", "window.__z0 = +(document.querySelector('.ph-map').dataset.zoom ?? 1.5); __w.click('.ph-map-zoom button[aria-label=\"Zoom in\"]')", "=+document.querySelector('.ph-map').dataset.zoom > window.__z0 + 0.5"),
         s("PhotoTrashSettings", "__w.world({ photosNoPlaces: false }).then(() => __w.click('.ph-nav button', 'Backup and Trash'))", "#trash-days"),
-        s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".ftable .frow"),
-        s("FilesFolder", "__w.click('.ftable .frow', 'Photos')", ".ftable .frow"),
-        s("FileViewer", "__w.click('.files-top .up', 'Files'); setTimeout(() => __w.click('.ftable .frow', 'notes.txt'), 500)", ".viewer .page"),
+        s("Files", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-list .fs-row .thumb"),
+        s("FilesUploads", "__w.world({ filesSending: true }).then(() => import('./screens/files/files.js').then((m) => m.files.changed(['files'])))", ".fs-sending:not([hidden]) .fs-bar"),
+        s("FilesPicked", "__w.world({ filesSending: false }).then(() => import('./screens/files/files.js').then((m) => { m.files.changed(['files']); setTimeout(() => { m.files.look({ details: true }); m.files.pick(['Lake house plan.md']); }, 500); }))", ".fs-pane .who"),
+        s("FilesMenu", "import('./screens/files/files.js').then((m) => { m.files.look({ details: false }); m.files.pick(['Budget 2027.csv', 'Lake house plan.md', 'dock at dawn.jpg']); const r = document.querySelector('[data-id=\"Budget 2027.csv\"]'); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })); })", ".c-menu"),
+        s("FilesGrid", "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); })", ".fs-grid .pic"),
+        s("FilesApps", "import('./screens/files/files.js').then((m) => { m.files.look({ grid: false, set: true }); }); setTimeout(() => document.querySelector('.fs-set c-toggle button').click(), 500)", ".fs-row .of"),
+        s("FilesAppsChange", "import('./screens/files/files.js').then((m) => { m.files.look({ set: false }); m.files.pick(['photos']); }); setTimeout(() => document.querySelector('.fs-act[aria-label=Delete]').click(), 400)", ".fs-warn"),
+        s("FilePicture", "document.querySelector('.fs-warn .fs-small').click(); import('./screens/files/files.js').then((m) => m.files.look({ apps: false })); import('./app.js').then((a) => a.go('file', { name: 'dock at dawn.jpg', among: ['bread.jpg', 'dock at dawn.jpg', 'lake.jpg'] }))", ".fv-stage.picture img"),
+        s("FileMarkdown", "import('./app.js').then((a) => a.go('file', { name: 'Lake house plan.md' }))", ".fv-page h1"),
+        s("FileCode", "import('./app.js').then((a) => a.go('file', { name: 'backup.py' }))", "c-code.fv-page"),
+        s("FileVideo", "import('./app.js').then((a) => a.go('file', { name: 'swim race.mp4' }))", "=document.querySelector('.fv-stage video')?.videoWidth > 0"),
+        s("FilePdf", "import('./app.js').then((a) => a.go('file', { name: 'Lease.pdf' }))", ".fv-other"),
         s("Search", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", ".results .hit"),
         s("GitHome", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300)", "=document.querySelector('.git-home .main-col .empty') && document.querySelectorAll('.git-home .member-row').length === 3 && document.querySelector('c-header .search input').placeholder === 'Search code and repositories'"),
         s("GitNew", "__w.click('.git-home .head a.gbtn', 'New')", "#repo-name"),
@@ -1827,7 +1845,7 @@ fn desktop() -> Vec<Step> {
         s("LockedAgain", "__w.menu('Lock')", ".locked c-pin#pin"),
         s("StateUpdate", "__w.type('#pin input', '123456'); __w.click('.locked c-button button')", "#banner:not([hidden])"),
         s("MailEmpty", "__w.world({ empty: true }).then(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Mail'), 300); })", ".list .nothing"),
-        s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".no-files"),
+        s("FilesEmpty", "__w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300)", ".fs-none"),
     ]
 }
 
@@ -1837,7 +1855,12 @@ fn phone() -> Vec<Step> {
         s("PhoneMail", "__w.click('.home-page .app', 'Mail')", ".mail .msg"),
         s("PhoneMessage", "__w.click('.mail .msg')", ".mail.reading .reader-in"),
         s("PhoneBack", "__w.click('c-header .home')", ".mail:not(.reading) .msg"),
-        s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".ftable .frow"),
+        s("PhoneFiles", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Files'), 300); }, 300)", ".fs-list .fs-row .thumb"),
+        s("PhoneFilesUploads", "__w.world({ filesSending: true }).then(() => import('./screens/files/files.js').then((m) => m.files.changed(['files'])))", ".fs-sending:not([hidden]) .fs-bar"),
+        s("PhoneFilesPicked", "__w.world({ filesSending: false }).then(() => import('./screens/files/files.js').then((m) => { m.files.changed(['files']); setTimeout(() => m.files.pick(['dock at dawn.jpg', 'Budget 2027.csv']), 500); }))", ".fs-top .many"),
+        s("PhoneFilesGrid", "import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); })", ".fs-grid .pic"),
+        s("PhoneFilesApps", "import('./screens/files/files.js').then((m) => { m.files.look({ grid: false, set: true }); }); setTimeout(() => document.querySelector('.fs-set c-toggle button').click(), 500)", ".fs-row .of"),
+        s("PhoneFilePicture", "import('./screens/files/files.js').then((m) => m.files.look({ apps: false, set: false })); import('./app.js').then((a) => a.go('file', { name: 'dock at dawn.jpg', among: ['bread.jpg', 'dock at dawn.jpg', 'lake.jpg'] }))", ".fv-stage.picture img"),
         s("PhoneGit", "__w.click('c-header .home'); setTimeout(() => { __w.click('c-header .home'); setTimeout(() => __w.click('.home-page .app', 'Git'), 300); }, 300)", ".git-home .member-row"),
         s("PhoneGitRepo", "__w.click('.member-row', 'ann/recipes')", "=document.querySelector('c-header').classList.contains('sub') && document.querySelector('.readme .md h1')?.textContent === 'recipes'"),
         s("PhoneGitBack", "__w.click('c-header .home')", "=document.querySelector('.git-profile .who h1')?.textContent === 'ann'"),
@@ -2045,12 +2068,15 @@ fn rewritten(act: &str, phone: bool) -> std::borrow::Cow<'_, str> {
     if phone { act.replace("import('", "__w.import('").into() } else { act.into() }
 }
 
+static BEGUN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// After the window is set up: the steps, then the page's report
 pub fn run(app: tauri::AppHandle) {
     if !on() {
         return;
     }
     let _ = APP.set(app.clone());
+    if std::env::var_os("WALK_FROM").is_some() { signed_in(); }
     std::thread::spawn(move || {
         // the git world is made before the steps, not inside one (making
         // its storage takes a while on a slow machine)
@@ -2104,7 +2130,13 @@ pub fn run(app: tauri::AppHandle) {
             // WALK_SKIP's (comma separated) are left out
             let skip: Vec<String> = std::env::var("WALK_SKIP").map(|v| v.split(',').filter(|p| !p.is_empty()).map(String::from).collect()).unwrap_or_default();
             let mut failed: Vec<&str> = Vec::new();
+            // a shorter walk too: signed in already, from WALK_FROM on
+            let from = std::env::var("WALK_FROM").ok();
+            let mut begun = from.is_none() || BEGUN.load(Ordering::SeqCst);
             for st in steps {
+                begun |= from.as_deref() == Some(st.name);
+                if !begun { continue; }
+                BEGUN.store(true, Ordering::SeqCst);
                 if skip.iter().any(|p| st.name.starts_with(p.as_str())) {
                     continue;
                 }
@@ -2473,7 +2505,7 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
     static HEVC: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     // the library's, a movie's, or a shared album's ("/walk/a/<album>/m/<id>")
     let shared = path.strip_prefix("/walk/a/").and_then(|r| r.split_once('/')).is_some_and(|(_, r)| r.starts_with("m/"));
-    if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") && !shared { return Err("no such video".into()); }
+    if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") && !path.starts_with("/walk/fv/") && !shared { return Err("no such video".into()); }
     // a video no window can play: bytes that are not one
     if path.ends_with("ffff") {
         let junk = vec![7u8; 64 << 10];
@@ -2555,7 +2587,7 @@ fn walk_pictures() {
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if !parts.next().is_some_and(|t| t.starts_with("walk")) { return Err("no such picture".into()); }
-    let size = parts.next().unwrap_or("");
+    let size = match parts.next().unwrap_or("") { "ft" => "g2", "fp" => "s", x => x };
     let rest = parts.next().unwrap_or("");
     let id = rest.rsplit('/').next().unwrap_or("");
     let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));

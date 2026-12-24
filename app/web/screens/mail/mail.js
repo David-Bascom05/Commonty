@@ -5,6 +5,7 @@
 "use strict";
 
 import { el, icon } from "../../kit/dom.js";
+import { rows } from "../../kit/rows.js";
 import { invoke, $, status, go, toast, fail, size, when, isToday, phone } from "../../app.js";
 
 // the page's one frame, kept in index.html's #frames while no HTML shows
@@ -93,6 +94,9 @@ export const mail = {
     load().then(() => { if (p.open) open(p.open); });
     return root;
   },
+  // another device's mail or marks: the list drawn again in place, the open
+  // message left as it is
+  changed(services) { if (services.includes("mail")) load(); },
   leave() {
     // the frame goes back where it waits, emptied
     park();
@@ -182,31 +186,41 @@ function drawList() {
       empty ? el("span", {}, "Mail to ", el("span", { className: "addr", text: `${status.username}@${status.mailDomain}` }), " lands here.") : null));
     return;
   }
-  const rows = [];
+  const list = [];
   let day = null;
   for (const e of screen.entries) {
     const today = isToday(e.received) ? "Today" : "Earlier";
-    if (today !== day) { day = today; rows.push(el("span", { className: "day", text: today })); }
+    if (today !== day) { day = today; list.push(today); }
+    list.push(e);
+  }
+  rows(items, list, (e) => {
+    if (typeof e === "string") return el("span", { className: "day", text: e });
     const row = el("button", { type: "button", className: `msg${e.read ? "" : " unread"}${screen.open === e.id ? " on" : ""}`, onclick: () => open(e.id) },
       el("span", { className: "top" }, el("span", { className: "who", text: who(e), title: who(e) }),
         el("span", { className: "time" }, e.attachments ? icon("clip", 14) : null, when(e.received))),
       el("span", { className: "subj", text: e.subject || "(no subject)", title: e.subject || "(no subject)" }));
     row.dataset.id = e.id;
-    rows.push(row);
-  }
-  items.replaceChildren(...rows);
+    return row;
+  });
 }
+
+// the open message's row marked, and no other
+function markOpen() {
+  for (const r of screen.items.querySelectorAll(".msg.on")) r.classList.remove("on");
+  if (screen.open) rowOf(screen.open)?.classList.add("on");
+}
+const rowOf = (id) => screen.items.querySelector(`.msg[data-id="${CSS.escape(id)}"]`);
 
 async function open(id) {
   screen.open = id;
-  for (const r of screen.items.querySelectorAll(".msg")) r.classList.toggle("on", r.dataset.id === id);
+  markOpen();
   let m;
   try { m = await invoke("mail", { action: { do: "open", id } }); }
   catch (e) { fail(e); return; }
   if (!screen || screen.open !== id) return;
   screen.message = m;
   const e = screen.entries.find((x) => x.id === id);
-  if (e && !e.read) { e.read = true; screen.unread = Math.max(0, (screen.unread ?? 1) - 1); drawList(); drawFolders(); }
+  if (e && !e.read) { e.read = true; screen.unread = Math.max(0, (screen.unread ?? 1) - 1); rowOf(id)?.classList.remove("unread"); drawFolders(); }
   screen.root.classList.add("reading");
   if (phone.matches) $("header").update({ sub: true });
   drawReader();
@@ -218,7 +232,7 @@ function closeMessage() {
   screen.message = null;
   screen.root.classList.remove("reading");
   $("header").update({ sub: false });
-  for (const r of screen.items.querySelectorAll(".msg.on")) r.classList.remove("on");
+  markOpen();
   drawReader();
 }
 

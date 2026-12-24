@@ -430,16 +430,29 @@ export function size(n) {
   return `${i ? n.toFixed(1) : n} ${units[i]}`;
 }
 
+// how this device writes a time, a weekday and a date: making one of these
+// takes longer than a row of a list, so a list's rows share them; made again
+// a second later, for a device that is moved to another time zone
+let written = null;
+function write(kind, d) {
+  if (!written) {
+    const as = (o) => new Intl.DateTimeFormat([], o);
+    written = { time: as({ hour: "numeric", minute: "2-digit" }), weekday: as({ weekday: "short" }), day: as({ month: "short", day: "numeric" }),
+      date: as({ year: "numeric", month: "short", day: "numeric" }) };
+    setTimeout(() => { written = null; }, 1000);
+  }
+  return written[kind].format(d);
+}
+
 export function when(secs, withTime = true) {
   const d = new Date(secs * 1000);
   const now = new Date();
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const days = Math.round((day(now) - day(d)) / 86400000);
-  if (days === 0) return withTime ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Today";
+  if (days === 0) return withTime ? write("time", d) : "Today";
   if (days === 1) return "Yesterday";
-  if (days > 1 && days < 7) return d.toLocaleDateString([], { weekday: "short" });
-  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString([], { month: "short", day: "numeric" });
-  return d.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+  if (days > 1 && days < 7) return write("weekday", d);
+  return write(d.getFullYear() === now.getFullYear() ? "day" : "date", d);
 }
 
 export function isToday(secs) {

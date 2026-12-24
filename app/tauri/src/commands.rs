@@ -941,3 +941,18 @@ pub fn network(device: State<'_, Device>, action: serde_json::Value) -> Result<s
         _ => Err("no such network action".into()),
     }
 }
+
+/// Files' screen: what there is, the person's own and, apart, the apps'
+#[tauri::command(async)]
+pub fn files(device: State<Device>, action: serde_json::Value) -> Result<serde_json::Value, String> {
+    device.activity();
+    match action["do"].as_str() {
+        Some("list") => {
+            let things: Vec<_> = device.things()?.into_iter().map(|t| serde_json::json!({
+                "app": commonty_app_core::apps::keeper(&t.name), "name": t.name, "size": t.size, "time": t.time, "namespace": t.namespace })).collect();
+            Ok(serde_json::json!({ "token": commonty_app_photos::photos::session_token(&device).unwrap_or_default(), "things": things }))
+        }
+        Some("session") => Ok(serde_json::json!({ "token": commonty_app_photos::photos::session_token(&device)? })),
+        _ => Err("not yet".into()),
+    }
+}
