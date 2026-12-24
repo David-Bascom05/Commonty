@@ -201,6 +201,8 @@ pub trait Arbiter: Send + Sync {
     // the rebuilt copy is written to the target bound at the claim: the
     // signed receipt, or None if the lease was lost
     fn commit(&self, lease: &Lease, by: u64, now: u64) -> Option<Receipt>;
+    // the holder gives its claim back: nothing came of it
+    fn release(&self, _lease: &Lease, _by: u64) {}
     // a receipt this arbiter signed
     fn trusts(&self, r: &Receipt) -> bool;
 }
@@ -285,6 +287,13 @@ impl Arbiter for LocalArbiter {
                 .to_bytes(),
             stripe: None,
         })
+    }
+
+    fn release(&self, lease: &Lease, by: u64) {
+        let mut t = self.table.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(e) = t.get_mut(lease).filter(|e| e.holder == by) {
+            e.until = 0;
+        }
     }
 
     fn trusts(&self, r: &Receipt) -> bool {
@@ -1441,17 +1450,19 @@ pub fn run_box_names(
                     if reconstructed.is_none() {
                         reconstructed = gather(fleet, &st, &seen, mine.as_ref(), not_asked);
                     }
-                    let Some(all) = reconstructed.as_ref() else { continue };
-                    let data = &all[t.piece as usize];
-                    let (file, fp) = piece::make(&st.bundle, t.piece as u32, st.k, st.m, data);
-                    if st.fingerprints.get(t.piece as usize) != Some(&fp) { continue; }
-                    let pname = piece_name(&st.bundle, st.k, st.m, t.piece as u32);
-                    if target.put(&pname, &file).is_err() {
-                        continue;
-                    }
-                    let committed = arbiter
-                        .commit(&lease, my_place, now)
+                    let written = reconstructed.as_ref().is_some_and(|all| {
+                        let (file, fp) = piece::make(&st.bundle, t.piece as u32, st.k, st.m, &all[t.piece as usize]);
+                        let pname = piece_name(&st.bundle, st.k, st.m, t.piece as u32);
+                        st.fingerprints.get(t.piece as usize) == Some(&fp) && target.put(&pname, &file).is_ok()
+                    });
+                    let committed = written
+                        .then(|| arbiter.commit(&lease, my_place, now))
+                        .flatten()
                         .filter(|r| r.place == t.target);
+                    if committed.is_none() {
+                        // or this box's claim keeps the others from it
+                        arbiter.release(&lease, my_place);
+                    }
                     if let Some(receipt) = committed {
                         // the receipt goes beside the new copy, and here
                         let rname = receipt_name(&st.bundle, st.k, st.m, t.piece);

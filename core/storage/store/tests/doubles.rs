@@ -5,7 +5,7 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::keys::Signers;
-use commonty_storage::repair::{good_piece, missing, run_box, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle};
+use commonty_storage::repair::{good_piece, missing, run_box, Arbiter, Lease, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle};
 use commonty_storage::stripe::{keep_name, piece_name, stripe_name, Keep, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
@@ -509,4 +509,19 @@ fn two_pieces_on_one_box_alone_are_spread_again_once() {
             }
         }
     }
+}
+
+// A rebuild that writes nothing keeps no other box from it: its claim would
+// stand for ten minutes, past the turn of the box that took it
+#[test]
+fn a_rebuild_that_could_not_write_gives_its_claim_back() {
+    let mut w = World::doubled();
+    w.away(2, URGENT_AFTER + 1);
+    for s in &w.boxes {
+        s.fail_puts.store(true, SeqCst);
+    }
+    assert_eq!(w.round(&[1, 3, 4]), 0);
+    let lease = Lease::of(w.owner.owner, &w.st, 1).unwrap();
+    // whichever box wrote nothing, a box that is not that one is not refused
+    assert!(w.arbiter.claim(&lease, 9, 1, 0, 2_000_000), "another holds the claim");
 }
