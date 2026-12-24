@@ -1731,3 +1731,27 @@ mod tests {
         assert_eq!(players_from(&f, &craft), vec![(hex::encode(dana), "Dana".to_string(), false)]);
     }
 }
+
+// the window's commands run on the app's runtime: what waits for a box must
+// not wait on that thread
+#[cfg(all(test, unix))]
+mod ask_tests {
+    use super::*;
+    use commonty_app_device::testing;
+
+    #[test]
+    fn a_box_asked_from_inside_a_runtime_answers_and_does_not_panic() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = testing::alone(tmp.path());
+        d.unlock(Some(testing::PIN)).unwrap();
+        d.net.start_transport(&[5; 32], &[], u64::MAX);
+        let source = Live(d.this_sitting());
+        // a box nobody is: not reachable
+        let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]).verifying_key().to_bytes();
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        for _ in 0..2 {
+            let out = rt.block_on(async { source.ask(&key, &serde_json::json!({}), Duration::from_secs(2)) });
+            assert!(out.is_err(), "{out:?}");
+        }
+    }
+}
