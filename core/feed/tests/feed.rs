@@ -688,3 +688,113 @@ async fn a_box_that_got_a_record_too_early_asks_for_everything_again() {
     assert!(t.elapsed() < commonty_feed::hub::AGAIN_EVERY * 2, "{:?}", t.elapsed());
     assert!(lacks.head.load(std::sync::atomic::Ordering::SeqCst));
 }
+
+/// UDP between a device and a box, which can be made to drop every packet:
+/// a cable out or a box without power, nothing refused or closed
+struct Wire {
+    at: std::net::SocketAddr,
+    cut: Arc<std::sync::atomic::AtomicBool>,
+    // this many of the box's next datagrams are lost
+    lose: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+async fn wire_to(to: std::net::SocketAddr) -> Wire {
+    use std::sync::atomic::Ordering;
+    let near = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let far = Arc::new(tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let at = near.local_addr().unwrap();
+    let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let from: Arc<Mutex<Option<std::net::SocketAddr>>> = Arc::default();
+    let (n, f, c, back) = (near.clone(), far.clone(), cut.clone(), from.clone());
+    tokio::spawn(async move {
+        let mut buf = vec![0; 65536];
+        while let Ok((len, device)) = n.recv_from(&mut buf).await {
+            *back.lock().unwrap() = Some(device);
+            if !c.load(Ordering::SeqCst) {
+                let _ = f.send_to(&buf[..len], to).await;
+            }
+        }
+    });
+    let lose = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (c, l) = (cut.clone(), lose.clone());
+    tokio::spawn(async move {
+        let mut buf = vec![0; 65536];
+        while let Ok((len, _)) = far.recv_from(&mut buf).await {
+            let device = *from.lock().unwrap();
+            let lost = l.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
+            if let Some(device) = device.filter(|_| !lost && !c.load(Ordering::SeqCst)) {
+                let _ = near.send_to(&buf[..len], device).await;
+            }
+        }
+    });
+    Wire { at, cut, lose }
+}
+
+// The box followed goes silent, its packets dropped: the device follows the
+// other box within seconds, is told to look at what it may have missed, and
+// did not leave the first while it was only quiet
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_box_that_goes_silent_is_left_for_another_within_seconds() {
+    use commonty_transport::iroh::{Config, IrohTransport};
+    let (k1, k2, alice) = (key(1), key(2), key(10));
+    let roster = Roster::new();
+    for k in [&k1, &k2] {
+        roster.set(nk(k), Peer { kind: Kind::Box, name: "box".into(), owner: String::new() });
+    }
+    roster.set(nk(&alice), Peer { kind: Kind::Device, name: "phone".into(), owner: String::new() });
+    let rules = Arc::new(Rules::default());
+    let mine = space(1);
+    rules.allow(&alice, &mine);
+    let mut boxes = Vec::new();
+    for k in [&k1, &k2] {
+        let mut c = Config::new(k.to_bytes(), roster.clone());
+        c.alpns = vec![ALPN.to_vec()];
+        c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+        let t = IrohTransport::bind(c).await.unwrap();
+        let hub = Hub::new(nk(k), rules.clone(), None, None);
+        let (h, t2) = (hub.clone(), t.clone());
+        tokio::spawn(async move {
+            while let Some(c) = t2.accept().await {
+                tokio::spawn(h.clone().handle(c));
+            }
+        });
+        boxes.push((t, hub));
+    }
+    let wire = wire_to(boxes[0].0.addr().direct[0]).await;
+    let mut first = NodeAddr::new(nk(&k1));
+    first.direct = vec![wire.at];
+    let mut c = Config::new(alice.to_bytes(), roster.clone());
+    c.bind = vec!["127.0.0.1:0".parse().unwrap()];
+    let phone = IrohTransport::bind(c).await.unwrap();
+    let (tx, mut r) = mpsc::unbounded_channel();
+    let dk = alice.clone();
+    let cfg = FollowerConfig {
+        me: alice.verifying_key().to_bytes(),
+        seal: [0; 32],
+        push: vec![],
+        sign: Arc::new(move |m| dk.sign(m).to_bytes()),
+        readers: Arc::new(|_, _| None),
+    };
+    let f = Follower::start(&tokio::runtime::Handle::current(), phone, vec![first, boxes[1].0.addr()], own(&mine), cfg, Arc::new(move |e| {
+        let _ = tx.send((Instant::now(), e));
+    }));
+    connected(&f).await;
+    assert_eq!(f.connected(), Some(nk(&k1)));
+    // quiet, one datagram of the box's lost on the way: still on it
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    wire.lose.store(1, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    assert_eq!(wire.lose.load(std::sync::atomic::Ordering::SeqCst), 0, "one was lost");
+    while let Ok((_, e)) = r.try_recv() {
+        assert_ne!(e, Event::Lost, "left a box that was only quiet");
+    }
+    let cut = Instant::now();
+    wire.cut.store(true, std::sync::atomic::Ordering::SeqCst);
+    boxes[1].1.stored(&format!("{mine}index/laptop.1"), b"x");
+    let gap = next_change(&mut r, Duration::from_secs(20)).await;
+    let took = cut.elapsed();
+    eprintln!("on the other box {took:?} after the first went silent");
+    assert_eq!(gap.map(|(_, e)| e), Some(Event::Gap { prefix: mine.clone() }));
+    assert_eq!(f.connected(), Some(nk(&k2)));
+    assert!(took < Duration::from_secs(9), "{took:?}");
+}
