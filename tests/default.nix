@@ -1020,6 +1020,7 @@ in
         cp ${../app/web/screens/pages/icons.test.mjs} screens/icons.test.mjs
         cp ${../app/web/kit/within.js} screens/within.js
         cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
+<<<<<<< HEAD
         cp ${../app/web/screens/photos/steps.js} screens/steps.js
         cp ${../app/web/screens/photos/steps.test.mjs} screens/steps.test.mjs
         cp ${../app/web/shared/photo/look.js} screens/look.js
@@ -1027,6 +1028,13 @@ in
         cp ${../app/web/kit/strength.js} screens/strength.js
         cp ${../app/web/kit/strength.test.mjs} screens/strength.test.mjs
         HOME=$TMPDIR node --test screens/strength.test.mjs screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/kinds.test.mjs screens/icons.test.mjs screens/within.test.mjs screens/look.test.mjs screens/steps.test.mjs
+=======
+        cp ${../app/web/screens/passwords/views.js} screens/views.js
+        cp ${../app/web/screens/passwords/views.test.mjs} screens/views.test.mjs
+        cp ${../app/web/kit/kit.css} screens/kit.css
+        cp ${../app/web/kit/sidenav.test.mjs} screens/sidenav.test.mjs
+        HOME=$TMPDIR node --test screens/views.test.mjs screens/sidenav.test.mjs screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/within.test.mjs
+>>>>>>> 91692ffae (Passwords' views: the names (All, Logins, ... Shared links only where the link page is, Emergency access not a view), the first screen's three actions and what Passwords does, the empty list's one line and action, and a sidenav whose picked section is plain to see)
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
