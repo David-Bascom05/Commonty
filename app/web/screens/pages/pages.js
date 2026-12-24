@@ -11,7 +11,6 @@ import { confirmPopup, popup } from "../../kit/popup.js";
 import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
-import { within } from "../../kit/within.js";
 import { cell as cellOf } from "./cell.js";
 import { sender, unsaved } from "./edits.js";
 import { moved, turns } from "./take.js";
@@ -117,10 +116,10 @@ let composing = false;
 let late = false;
 
 const reads = turns();
-// `on`: the drawing the window still shows of it. Asked in turn (`reads`)
-const readPage = (page, on, at) => within(ask({ do: "read", page, window: true, on, at, keep: edits.pages() }), READ_MOST, "Pages took too long to answer");
-// a page is read from this device: past this no answer is coming
-const READ_MOST = 15000;
+// `on`: the drawing the window still shows of it. Asked in turn (`reads`), and
+// waited for however long it takes: one given up could still reach the app after
+// a newer one, which would lose the drawing it gave. A lock ends the wait
+const readPage = (page, on, at) => ask({ do: "read", page, window: true, on, at, keep: edits.pages() });
 
 // the cursor or the selection, and the block it is in
 function cursor() {
@@ -142,7 +141,7 @@ async function readNew() {
   if (composing || edits.waits(v.mirror.id)) { takeLater(); return; }
   const made = edits.made();
   const at = cursor();
-  const data = await readPage(v.mirror.id, v.mirror.drawn, at).catch((e) => { if (e instanceof Error) takeLater(); }); // no answer in time: once more
+  const data = await readPage(v.mirror.id, v.mirror.drawn, at).catch(() => null);
   if (!data || !v.title.isConnected) return;
   if (composing || edits.made() !== made || JSON.stringify(cursor()) !== JSON.stringify(at)) { takeLater(); return; }
   drawTaken(v, data);

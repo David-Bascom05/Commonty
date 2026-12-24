@@ -517,6 +517,10 @@ the document model in JavaScript).
   it until a lock (sent twice, a split would double text), and after a lock
   the app made by itself, what is typed before the first answer that says so
   is not kept.
+- Pages are read one at a time, and a read is waited for however long it
+  takes. One that never answers holds up every read after it until a lock:
+  the open page shows nothing new from other devices and another page does
+  not open, while what is typed still goes to the app.
 - A table cell that could not be saved shows the saved value again, and the
   error names what was typed. Its limit: with a full disk the app has the new
   value in memory, so the table can show it before the disk has it.

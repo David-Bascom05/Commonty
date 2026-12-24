@@ -154,13 +154,30 @@ fn the_window_hears_that_only_writing_is_left_and_asks_for_that() {
     let r = send(json!([]));
     assert!(r["done"] == 0 && r["unwritten"].is_null(), "{r}");
     // the first is in, the second can never be, the third is not looked at
-    let r = send(json!([{ "do": "set_title", "title": "In" }, { "do": "set_text", "block": "nope", "text": "x" }, { "do": "set_title", "title": "Later" }]));
+    let r = send(json!([{ "do": "set_title", "title": "In" }, { "do": "set_type", "block": "nope", "type": "bullet" }, { "do": "set_title", "title": "Later" }]));
     assert_eq!((&r["done"], &r["why"]), (&json!(1), &json!("no such block")));
     std::mem::forget(d);
     let d = again(tmp.path());
     d.unlock(Some(PIN)).unwrap();
     let r = page(&d);
     assert_eq!((&r["title"], &r["blocks"][0]["text"]), (&json!("In"), &json!("typed")));
+}
+
+// Text is never such an edit: for a block the app does not know it is taken,
+// stands in the page, and a process that ends right after has it
+#[test]
+fn text_for_an_unknown_block_is_taken_and_stands_in_the_page() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    let (id, block) = a_page(&d);
+    let r = d.pages(&json!({ "do": "edit", "page": id, "each": true, "edits": [{ "do": "set_text", "block": block, "was": "", "text": "typed" }, { "do": "set_text", "block": "nope", "text": "typ" }, { "do": "set_title", "title": "Later" }] })).unwrap();
+    assert_eq!((&r["done"], &r["why"], &r["put"]), (&json!(3), &Value::Null, &json!(true)));
+    std::mem::forget(d);
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let r = page(&d);
+    assert_eq!((&r["title"], &r["blocks"][0]["text"], &r["blocks"][1]["text"]), (&json!("Later"), &json!("typed"), &json!("typ")));
 }
 
 fn a_page(d: &Device) -> (Value, Value) {
