@@ -21,6 +21,9 @@ mod recovery_client;
 pub use recovery_client::{Protection, ProtectionStatus, VerificationStatus};
 #[path = "based.rs"]
 mod based;
+#[cfg(test)]
+#[path = "listed.rs"]
+mod listed;
 #[path = "last_word.rs"]
 mod last_word;
 pub use based::safe_name;
@@ -644,6 +647,12 @@ fn stronger(a: (u64, u64), b: (u64, u64)) -> (u64, u64) {
     } else {
         b
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    // versions the lists of this thread looked at (listed.rs)
+    static LOOKED_AT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 // One chunk of a shared file: its name, length, own key, the plain BLAKE3
@@ -4078,10 +4087,38 @@ impl Client {
         self.list_in(&seen)
     }
 
+    /// The files whose names start with `prefix`, as `list` has them: a
+    /// folder of a large library costs what the folder holds
+    pub fn list_under(&self, prefix: &str) -> Vec<Listed> {
+        // a conflict copy's name leaves its path at the space before
+        // "(conflict from", and a path that is not text at its first such
+        // byte: all rows that can start with `prefix`, or that share a name
+        // with one, have paths that start with this
+        let name = prefix.rfind('/').map_or(0, |i| i + 1);
+        let cut = prefix[name..].find([' ', char::REPLACEMENT_CHARACTER]).map_or(prefix.len(), |i| name + i);
+        let from = &prefix.as_bytes()[..cut];
+        let versions = &self.cat.index.versions;
+        let start = versions.partition_point(|v| compare_bytes(&v.path, from) == Ordering::Less);
+        // none that another replaced, as `head_of` has it: what replaced one
+        // may be of another path
+        let some: Vec<Version> = versions[start..]
+            .iter()
+            .take_while(|v| v.path.starts_with(from))
+            .filter(|v| !self.coming.unread.contains(&v.id) && (!self.parents.contains(&v.id) || self.coming.still_newest.contains(&v.id)))
+            .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
+            .cloned()
+            .collect();
+        let mut out = self.list_in(&commonty_storage_core::index::Index { versions: some, forgotten: vec![] });
+        out.retain(|l| l.name.starts_with(prefix));
+        out
+    }
+
     // every row under a name of its own: a second conflict copy from the same
     // device (or from another of the same name) has its version's number too,
     // else only the first could be opened or deleted
     fn list_in(&self, idx: &commonty_storage_core::index::Index) -> Vec<Listed> {
+        #[cfg(test)]
+        LOOKED_AT.set(LOOKED_AT.get() + idx.versions.len());
         let rows = listing(idx);
         let mut taken: HashSet<String> =
             rows.iter().filter(|e| !e.conflict).map(|e| String::from_utf8_lossy(&idx.versions[e.at as usize].path).into_owned()).collect();
@@ -4139,10 +4176,14 @@ impl Client {
                 return Ok(v);
             }
         }
-        for l in self.list() {
-            if l.name == path {
-                if let Some(v) = self.cat.index.versions.iter().find(|v| v.id == l.version) {
-                    return Ok(v);
+        // no file at that path: only a conflict copy has a name that is not
+        // its path, or a path that is not text
+        if path.contains(" (conflict from ") || path.contains(char::REPLACEMENT_CHARACTER) {
+            for l in self.list_under(&path) {
+                if l.name == path {
+                    if let Some(v) = self.cat.index.versions.iter().find(|v| v.id == l.version) {
+                        return Ok(v);
+                    }
                 }
             }
         }

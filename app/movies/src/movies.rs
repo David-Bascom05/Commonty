@@ -150,7 +150,7 @@ impl Blobs for Store<'_> {
         })
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        self.0.with_client(|c| Ok(c.list().into_iter().filter(|l| l.name.starts_with(prefix))
+        self.0.with_client(|c| Ok(c.list_under(prefix).into_iter()
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect()))
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
@@ -218,7 +218,7 @@ impl Blobs for Own<'_> {
         merged::update(&mut self.c.lock().unwrap_or_else(|e| e.into_inner()), name, join, change)
     }
     fn list(&self, prefix: &str) -> Result<Vec<(String, String)>, String> {
-        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list().into_iter().filter(|l| l.name.starts_with(prefix))
+        Ok(self.c.lock().unwrap_or_else(|e| e.into_inner()).list_under(prefix).into_iter()
             .map(|l| (l.name, format!("{}.{}", l.version.device, l.version.seq))).collect())
     }
     fn age(&self) -> Option<i64> { self.age }

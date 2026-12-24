@@ -585,7 +585,7 @@ impl Photos {
         // entries gone from storage (emptied from Trash on another device)
         let gone: Vec<[u8; 32]> = self.lib.items.values().filter(|i| !seen.contains(&hex::encode(i.id))).map(|i| i.id).collect();
         for id in gone { self.lib.drop_entry(&id); }
-        self.stamps.retain(|n, _| listed.iter().any(|(m, _)| m == n));
+        only_listed(&mut self.stamps, &listed);
         let mut albums = BTreeMap::new();
         for (name, _) in Self::folded(b, "photos/a/", joined::album)? {
             let id = name.trim_start_matches("photos/a/").to_string();
@@ -1303,6 +1303,12 @@ impl Photos {
     }
 
     pub fn is_empty(&self) -> bool { self.lib.items.is_empty() }
+}
+
+// what is noted of names no longer listed goes
+fn only_listed<N: Ord, S>(noted: &mut BTreeMap<N, S>, listed: &[(N, S)]) {
+    let there: BTreeSet<&N> = listed.iter().map(|(n, _)| n).collect();
+    noted.retain(|n, _| there.contains(n));
 }
 
 #[cfg(test)]
