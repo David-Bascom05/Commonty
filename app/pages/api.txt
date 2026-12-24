@@ -67,6 +67,7 @@ crate::pages::files: pub fn file_name(path: &str) -> &str
 crate::pages::files: pub fn file_parts(path: &str) -> Option<(&str, &str)>
 crate::pages::files: pub fn file_path(page: &str, name: &str) -> Result<String, String>
 crate::pages::lines: impl Pages
+crate::pages::links: impl Pages
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub links: Vec<Vec<DeviceKey>>
 crate::pages::sync_: #[derive(Clone, Debug, Default, PartialEq, Eq)] pub struct Chain :: pub start: u64

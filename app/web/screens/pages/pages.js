@@ -16,8 +16,9 @@ import { sender, unsaved } from "./edits.js";
 import { files, isOwn } from "./files.js";
 import { iconButton } from "./icons.js";
 import { KINDS, found, shortcut } from "./kinds.js";
+import { asked, linkOf, pageIn, pagesFor } from "./links.js";
 import { pageMenu } from "./menu.js";
-import { moved, turns } from "./take.js";
+import { moved, parted, turns } from "./take.js";
 
 const ask = (action) => invoke("pages", { action });
 
@@ -631,6 +632,7 @@ function menuOf(page, spaces) {
     words && { label: "Comments", icon: "comment", run: () => commentsPanel(page) },
     words && { label: "History", icon: "clock", run: () => historyPopup(page) },
     { label: "Duplicate", icon: "copy", run: () => copyPage(page) },
+    { label: "Copy link", icon: "clip", run: () => navigator.clipboard.writeText(linkOf(page)).then(() => toast("Link copied"), () => fail("Could not copy")) },
     words && { label: "Export", icon: "file", choices: [["PDF", () => exportPage(page, "pdf")], ["HTML", () => exportPage(page, "html")], ["Markdown", () => exportPage(page)]] },
     node?.section === PRIVATE_SECTION && { label: "Import", icon: "upload", run: () => importPopup(PRIVATE_SECTION) },
     "-",
@@ -788,6 +790,14 @@ async function removeLine(b, mirror) {
   if (here() === "pages" && shown === mirror.id) pages.changed(["pages"]);
 }
 
+// the pages that link to this one
+async function linkedFrom(page, into) {
+  const r = await ask({ do: "links_to", page }).catch(() => null);
+  if (!r?.pages.length || !into.isConnected && shown !== page) return;
+  into.replaceChildren(el("h2", { text: "Linked from" }), ...r.pages.map((n) => el("button", { type: "button", className: "phit", onclick: () => stepInto(n.id, page) },
+    pageIcon(n), el("span", { className: "what" }, el("b", { text: n.title || "Untitled" }), el("span", { text: n.text })))));
+}
+
 // the pages this one is in, the outermost first
 function pathOf(page) {
   const up = [];
@@ -848,9 +858,22 @@ function paintText(text, b) {
   if (!b.spans) { text.textContent = b.text ?? ""; return; }
   text.replaceChildren(...b.spans.map((sp) => {
     let node = document.createTextNode(sp.text);
+    if (sp.link) node = linkEl(sp, node);
     for (const m of sp.marks) { const w = document.createElement(MARK_TAGS[m] ?? "span"); w.append(node); node = w; }
     return node;
   }));
+}
+
+// Its text is the one the page has, so that every position counts the same; what
+// is seen is what the page it leads to is called now (pages.css, .plink)
+function linkEl(sp, words) {
+  const now = `${sp.icon ? `${sp.icon} ` : ""}${(sp.gone ? sp.text : sp.title) || "Untitled"}`;
+  const a = el("a", { className: `plink${sp.gone ? " gone" : ""}`, contentEditable: "false", role: "link", dataset: { now }, ariaLabel: now,
+    title: sp.gone ? "This page is deleted" : "", onclick: (e) => {
+      if (sp.gone) return;
+      stepInto(sp.link, shown, e.currentTarget.closest("[data-id]")?.dataset.id);
+    } }, el("span", {}, words));
+  return a;
 }
 
 // where the selection is in a block's text, in UTF-16 units
@@ -926,10 +949,12 @@ function onInput(b, text, mirror) {
     return;
   }
   b.spans = undefined;
+  const at = b.type === "code" ? null : asked(value, caret(text));
   // an engine may leave a line break behind in a line with nothing in it
   if (!value && text.firstChild) text.replaceChildren();
   sendText(b, value);
   if (b.type !== "code" && !CARDS.includes(b.type) && value.startsWith("/")) slash(text, b, mirror, value.slice(1));
+  else if (at) offer(text, b, mirror, pagesFor(tree, at.query).map((n) => ({ link: n.id, label: `${n.icon ? `${n.icon} ` : ""}${n.title || "Untitled"}`, hint: "", from: at.from, to: at.from + at.query.length + (value.startsWith("[[", at.from) ? 2 : 1) })));
   else closeSlash();
 }
 
@@ -962,11 +987,15 @@ function onKey(e, b, text, mirror, focusAt) {
     const rest = (b.text ?? "").slice(at);
     const keep = (b.text ?? "").slice(0, at);
     const type = ["bullet", "number", "todo"].includes(b.type) ? b.type : "text";
-    const nb = { id: `new-${crypto.randomUUID()}`, type, text: rest };
+    const [left, right] = parted(b.spans, at);
+    const nb = { id: `new-${crypto.randomUUID()}`, type, text: rest, spans: right };
+    b.spans = left;
     b.text = keep;
     mirror.blocks.splice(i + 1, 0, nb);
     send({ do: "split", block: b.id, at, new: nb.id, type });
     redrawBlocks(mirror, nb.id, 0);
+    // marks the window forgot as the person typed
+    takeLater();
   } else if (back) {
     if (b.type !== "text") {
       e.preventDefault();
@@ -977,10 +1006,13 @@ function onKey(e, b, text, mirror, focusAt) {
       e.preventDefault();
       const prev = mirror.blocks[i - 1];
       const at = (prev.text ?? "").length;
+      const runs = (x) => x.spans ?? [{ text: x.text ?? "", marks: [] }];
+      if (prev.spans || b.spans) prev.spans = [...runs(prev), ...runs(b)];
       prev.text = (prev.text ?? "") + (b.text ?? "");
       mirror.blocks.splice(i, 1);
       send({ do: "merge", block: b.id, into: prev.id });
       redrawBlocks(mirror, prev.id, at);
+      takeLater();
     } else if (i > 0 && !b.text) {
       // an empty line under a card goes; the cursor to the page's line, or on
       e.preventDefault();
@@ -1055,14 +1087,23 @@ window.addEventListener("commonty-drop", (e) => {
   if (e.detail === "dropped" && here() === "pages" && view?.title.isConnected) own.add(view.mirror, null, { do: "file_dropped" });
 });
 
+// "@" and what was typed behind it becomes a link, with the cursor behind that
+async function linkTo(b, mirror, page, start, end) {
+  const title = tree.find((n) => n.id === page)?.title.trim() ? tree.find((n) => n.id === page).title : "Untitled";
+  send({ do: "link", block: b.id, start, end, page });
+  await flush();
+  await takeIn();
+  if (shown === mirror.id) view?.focusAt(b.id, start + title.length + 1);
+}
+
 // ---- the slash menu ----
 
 let menu = null;
 let menuAt = 0;
 let menuState = null;
 function closeSlash() { menu?.remove(); menu = null; menuState = null; }
-function slash(text, b, mirror, query) {
-  const hits = found(query);
+function slash(text, b, mirror, query) { offer(text, b, mirror, found(query)); }
+function offer(text, b, mirror, hits) {
   if (!hits.length) { closeSlash(); return; }
   menuAt = Math.min(menuAt, hits.length - 1);
   menuState = { hits, b, mirror };
@@ -1084,6 +1125,7 @@ function pick(k) {
   const { b, mirror } = menuState;
   closeSlash();
   menuAt = 0;
+  if (k.link) { linkTo(b, mirror, k.link, k.from, k.to); return; }
   if (k.type === "attach") { own.add(mirror, b); return; }
   if (k.type === "page" || k.type === "table") { pageInside(b, mirror, k.type === "table" ? "database" : "page"); return; }
   sendText(b, "");
@@ -1138,6 +1180,9 @@ function pageView(page, data) {
   };
   drawBlocks(mirror);
   body.addEventListener("paste", (e) => {
+    const text = e.target.closest?.(".txt"), at = text && selection(text), to = pageIn(e.clipboardData?.getData("text/plain") ?? "");
+    const into = at && mirror.blocks.find((b) => b.id === text.closest("[data-id]")?.dataset.id);
+    if (to && into && into.type !== "code" && tree.some((n) => n.id === to)) { e.preventDefault(); linkTo(into, mirror, to, at.start, at.end); return; }
     const given = [...(e.clipboardData?.files ?? [])];
     if (!given.length || e.clipboardData.getData("text/plain")) return;
     e.preventDefault();
@@ -1156,7 +1201,9 @@ function pageView(page, data) {
     } });
   const field = iconPicker(page, data.icon ?? "");
   view = { mirror, title, icon: field, focusAt };
-  return el("article", { className: "pbody" }, field, title, body, tail);
+  const from = el("div", { className: "pfrom" });
+  linkedFrom(page, from);
+  return el("article", { className: "pbody" }, field, title, body, tail, from);
 }
 
 // what `open` says, for every drawing: the spaces it names
@@ -1218,6 +1265,9 @@ export const pages = {
       shown = page;
       if (tree.find((n) => n.id === page)?.kind === "database") {
         main.replaceChildren(...[menuOf(page, spaces), pathOf(page), await databaseView(page, wrap)].filter(Boolean));
+        const from = el("div", { className: "pfrom" });
+        main.querySelector(".pbody").append(from);
+        linkedFrom(page, from);
         if (p.focus) main.querySelector(".ptitle")?.focus();
         return;
       }

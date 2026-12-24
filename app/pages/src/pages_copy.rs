@@ -16,13 +16,12 @@ pub(super) fn write(d: &mut Doc, blocks: &[Block], mut first: Option<String>, to
             Some(f) => { d.set_block_type(&f, kind).map_err(err)?; f }
             None => d.add_block(None, usize::MAX, kind).map_err(err)?,
         };
-        d.splice(&id, 0, 0, &plain(b)).map_err(err)?;
-        let mut at = 0;
-        for s in &b.text {
-            let end = at + utf16(&s.text);
-            for (k, v) in &s.marks { d.mark(&id, at, end, k, v).map_err(err)?; }
-            at = end;
+        // a link to a page that is copied with this one leads to its copy
+        let mut text = b.text.clone();
+        for v in text.iter_mut().filter_map(|s| s.marks.get_mut(links::LINK)) {
+            if let Some(p) = v.as_str().and_then(&to) { *v = json!(p); }
         }
+        words::put(d, &id, 0, &text)?;
         for k in PROPS { if let Some(v) = b.props.get(*k) { d.set_block_prop(&id, k, v).map_err(err)?; } }
         if let Some(sub) = sub { d.set_block_prop(&id, LINE, &json!(sub)).map_err(err)?; }
     }

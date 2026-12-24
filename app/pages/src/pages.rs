@@ -8,7 +8,7 @@
 //! The window's blocks have ids of its own until the engine has given them
 //! real ones (a block it made while typing is `new-…`); `alias` maps one to
 //! the other for the page, so later edits find the block.
-use commonty_pages_engine::{Block, Doc, PageNode};
+use commonty_pages_engine::{Block, Doc, PageNode, Span};
 use commonty_pages_core::update::{DeviceKey, DocId, DocKind};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -207,6 +207,7 @@ impl Pages {
             Some("db_deleted") => self.db_deleted(action),
             Some("db_edit") => self.db_edit(action),
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
+            Some("links_to") => Ok(self.links_to(action["page"].as_str().ok_or("no page")?)),
             Some("move_page") => self.move_page(action),
             Some("deleted") => Ok(json!({ "pages": self.deleted(action["section"].as_str().unwrap_or(PRIVATE)) })),
             Some("put_back") => self.put_back(action["page"].as_str().ok_or("no page")?),
@@ -780,6 +781,11 @@ impl Pages {
                 let on = e["on"].as_bool().unwrap_or(true);
                 self.page_doc(page)?.mark(&b, start, end, key, &json!(on)).map_err(err)?;
             }
+            Some("link") => {
+                let (start, end) = (e["start"].as_u64().ok_or("no start")? as usize, e["end"].as_u64().ok_or("no end")? as usize);
+                let b = text_of(self, s("block")?)?;
+                self.link(page, &b, start, end, s("page")?)?;
+            }
             Some("set_type") => {
                 let b = text_of(self, s("block")?)?;
                 let kind = s("type")?;
@@ -816,12 +822,11 @@ impl Pages {
                 let d = self.page_doc(page)?;
                 let blocks = d.blocks();
                 let i = blocks.iter().position(|x| x.id == b).ok_or("no such block")?;
-                let text = plain(&blocks[i]);
-                let len = utf16(&text);
+                let len = utf16(&plain(&blocks[i]));
                 let at = at.min(len);
-                let tail: String = String::from_utf16_lossy(&text.encode_utf16().skip(at).collect::<Vec<_>>());
+                let tail = words::part(&blocks[i].text, at, len);
                 let new = d.add_block(None, i + 1, kind).map_err(err)?;
-                d.splice(&new, 0, 0, &tail).map_err(err)?;
+                words::put(d, &new, 0, &tail)?;
                 d.splice(&b, at, len - at, "").map_err(err)?;
                 self.alias.insert((id, s("new")?.to_string()), new);
             }
@@ -830,9 +835,9 @@ impl Pages {
                 let into = text_of(self, s("into")?)?;
                 let d = self.page_doc(page)?;
                 let blocks = d.blocks();
-                let text = blocks.iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
+                let text = blocks.iter().find(|x| x.id == b).map(|x| x.text.clone()).ok_or("no such block")?;
                 let end = blocks.iter().find(|x| x.id == into).map(|x| utf16(&plain(x))).ok_or("no such block")?;
-                d.splice(&into, end, 0, &text).map_err(err)?;
+                words::put(d, &into, end, &text)?;
                 d.delete_block(&b).map_err(err)?;
             }
             Some("move_block") => self.move_block(page, id, s("block")?, e["after"].as_str())?,
@@ -889,6 +894,10 @@ use lines::LINE;
 mod copy;
 #[path = "pages_files.rs"]
 mod files;
+#[path = "pages_links.rs"]
+mod links;
+#[path = "pages_words.rs"]
+mod words;
 pub use files::{file_name, file_parts, file_path};
 #[path = "pages_sync.rs"]
 mod sync_;
@@ -909,11 +918,12 @@ pub const MARKS: &[&str] = &["bold", "italic", "underline", "strike", "code"];
 fn block_json(b: &Block) -> Value {
     let mut v = json!({ "id": b.id, "type": b.kind, "text": plain(b) });
     // the runs of text with the offered marks on them, when there are any
-    let spans: Vec<Value> = b.text.iter().map(|sp| json!({
-        "text": sp.text,
-        "marks": sp.marks.keys().filter(|k| MARKS.contains(&k.as_str())).collect::<Vec<_>>(),
-    })).collect();
-    if spans.iter().any(|s| !s["marks"].as_array().unwrap().is_empty()) { v["spans"] = json!(spans); }
+    let spans: Vec<Value> = b.text.iter().map(|sp| {
+        let mut s = json!({ "text": sp.text, "marks": sp.marks.keys().filter(|k| MARKS.contains(&k.as_str())).collect::<Vec<_>>() });
+        if let Some(p) = sp.marks.get(links::LINK) { s["link"] = p.clone(); }
+        s
+    }).collect();
+    if spans.iter().any(|s| s["link"].is_string() || !s["marks"].as_array().unwrap().is_empty()) { v["spans"] = json!(spans); }
     if let Some(c) = b.props.get("checked") { v["checked"] = c.clone(); }
     for k in ["name", "namespace", "photo", "size"] {
         if let Some(c) = b.props.get(k) { v[k] = c.clone(); }
@@ -3344,6 +3354,93 @@ pub(crate) mod tests {
         for format in ["markdown", "html"] {
             let t = a.handle(&json!({ "do": "export", "page": page, "format": format })).unwrap()["text"].as_str().unwrap().to_string();
             assert!(t.contains("plan.pdf") && !t.contains(".commonty"), "{t}");
+        }
+    }
+
+    fn spans(p: &mut Pages, page: &str, i: usize) -> Value { p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][i]["spans"].clone() }
+
+    // Marked words are still that when Enter parts them from their line or
+    // Backspace joins it to another, and make nothing else bold
+    #[test]
+    fn a_line_parted_and_joined_keeps_its_marks() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a😀 bold plain" }, { "do": "mark", "block": b, "start": 4, "end": 8, "key": "bold" }]));
+        edit(&mut p, &page, json!([{ "do": "split", "block": b, "at": 6, "new": "n", "type": "text" }]));
+        let sp = |t: &str, bold: bool| json!({ "text": t, "marks": if bold { vec!["bold"] } else { vec![] } });
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bo", true)]));
+        assert_eq!(spans(&mut p, &page, 1), json!([sp("ld", true), sp(" plain", false)]));
+        edit(&mut p, &page, json!([{ "do": "merge", "block": "n", "into": b }]));
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp(" plain", false)]));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a😀 bold" }, { "do": "add_block", "after": b, "new": "m", "type": "text" }, { "do": "set_text", "block": "m", "text": "no" }, { "do": "merge", "block": "m", "into": b }]));
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp("no", false)]));
+    }
+
+    #[test]
+    fn a_link_says_what_its_page_is_called_now() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        let (to, _) = first(&mut p);
+        edit(&mut p, &to, json!([{ "do": "set_title", "title": "Tiles" }, { "do": "set_icon", "icon": "🧱" }]));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "see @til" }, { "do": "link", "block": b, "start": 4, "end": 8, "page": to }]));
+        let r = p.handle(&json!({ "do": "read", "page": page })).unwrap();
+        assert_eq!(r["blocks"][0]["text"], "see Tiles ");
+        assert_eq!(r["blocks"][0]["spans"][1], json!({ "text": "Tiles", "marks": [], "link": to, "title": "Tiles", "icon": "🧱" }));
+        // typed on behind it: outside the link
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "see Tiles now" }, { "do": "link", "block": b, "start": 0, "end": 0, "page": to }]));
+        edit(&mut p, &to, json!([{ "do": "set_title", "title": "Floor" }]));
+        let s = spans(&mut p, &page, 0);
+        assert_eq!(s.as_array().unwrap().iter().map(|s| (s["text"].as_str().unwrap(), s["title"].as_str())).collect::<Vec<_>>(),
+            [("Tiles", Some("Floor")), (" see ", None), ("Tiles", Some("Floor")), (" now", None)]);
+        let l = p.handle(&json!({ "do": "links_to", "page": to })).unwrap();
+        assert_eq!((l["pages"].as_array().unwrap().len(), &l["pages"][0]["id"], &l["pages"][0]["text"]), (1, &json!(page), &json!("Tiles see Tiles now")));
+        // deleted, and back
+        p.handle(&json!({ "do": "delete_page", "page": to })).unwrap();
+        assert_eq!(spans(&mut p, &page, 0)[0]["gone"], true);
+        p.handle(&json!({ "do": "put_back", "page": to })).unwrap();
+        assert_eq!(spans(&mut p, &page, 0)[0]["title"], "Floor");
+        p.handle(&json!({ "do": "delete_page", "page": page })).unwrap();
+        assert_eq!(p.handle(&json!({ "do": "links_to", "page": to })).unwrap()["pages"], json!([]), "not from a deleted page");
+        p.handle(&json!({ "do": "put_back", "page": page })).unwrap();
+        for bad in [json!({ "do": "link", "block": b, "start": 0, "end": 1, "page": "ab".repeat(16) }), json!({ "do": "link", "block": b, "start": 3, "end": 1, "page": to }), json!({ "do": "link", "block": b, "start": 0, "end": 99, "page": to })] {
+            assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [bad] })).is_err(), "{bad}");
+        }
+    }
+
+    // Between the pages of a copy the links lead to the copies, others where they
+    // led; and another device reads the same
+    #[test]
+    fn links_are_copied_and_sent() {
+        let (mut ma, mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let (page, l) = first(&mut a);
+        let (far, _) = first(&mut a);
+        let inner = a.handle(&json!({ "do": "add_page", "section": "private", "parent": page })).unwrap()["id"].as_str().unwrap().to_string();
+        edit(&mut a, &page, json!([{ "do": "link", "block": l, "start": 0, "end": 0, "page": far }, { "do": "link", "block": l, "start": 0, "end": 0, "page": inner }]));
+        let c = a.handle(&json!({ "do": "duplicate", "page": page })).unwrap()["id"].as_str().unwrap().to_string();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        let t = b.handle(&json!({ "do": "open" })).unwrap()["tree"].clone();
+        let copied = t.as_array().unwrap().iter().find(|n| n["parent"] == json!(c)).unwrap()["id"].clone();
+        let to = |s: Value| s.as_array().unwrap().iter().filter_map(|s| s.get("link").cloned()).collect::<Vec<_>>();
+        assert_eq!(to(spans(&mut b, &c, 0)), [copied, json!(far)]);
+        assert_eq!(to(spans(&mut b, &page, 0)), [json!(inner), json!(far)]);
+    }
+
+    // cargo test --release cost_of_links -- --ignored --nocapture
+    #[test]
+    #[ignore = "a measurement"]
+    fn cost_of_links() {
+        for n in [10, 1_000] {
+            let mut p = pages();
+            let (to, _) = first(&mut p);
+            for _ in 0..n {
+                let (page, b) = first(&mut p);
+                edit(&mut p, &page, json!([{ "do": "link", "block": b, "start": 0, "end": 0, "page": to }]));
+            }
+            let t = std::time::Instant::now();
+            assert_eq!(p.handle(&json!({ "do": "links_to", "page": to })).unwrap()["pages"].as_array().unwrap().len(), n);
+            println!("{n} pages of one line: who links to one, {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
         }
     }
 

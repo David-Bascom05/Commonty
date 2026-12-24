@@ -44,6 +44,7 @@ impl Pages {
             }
         }
         out.extend(node.children.iter().zip(stands).filter(|(_, s)| !s).map(|(n, _)| line_json(n)));
+        self.name_links(&mut out);
         Ok(out)
     }
 
@@ -51,14 +52,16 @@ impl Pages {
     pub(super) fn named(&self, blocks: &[Block]) -> Vec<Value> {
         let mut names: HashMap<String, (String, String)> = HashMap::new();
         if blocks.iter().any(|b| b.kind == LINE) { names.extend(self.all_nodes().into_iter().map(|(_, n, _)| (n.page, (n.title, n.icon)))); }
-        blocks.iter().map(|b| {
+        let mut out: Vec<Value> = blocks.iter().map(|b| {
             let mut v = block_json(b);
             if let Some(p) = target(b) {
                 v[LINE] = json!(p);
                 if let Some((title, icon)) = names.get(p) { v["title"] = json!(title); v["icon"] = json!(icon); }
             }
             v
-        }).collect()
+        }).collect();
+        self.name_links(&mut out);
+        out
     }
 
     /// The page a line stands for, by the line's id

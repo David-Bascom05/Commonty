@@ -594,6 +594,22 @@ the document model in JavaScript).
   and Put back find it. A copy of a page names the same file.
 - Adding one costs the size of the file, whatever else there is.
 
+## Links to pages
+
+- "@" or "[[" in a text, with what a page is called behind it, makes a link
+  to that page; so does pasting a page's link (Copy link in its menu,
+  `commonty://page/<page>`). It moves nothing: a line (above) is where a page
+  stands, a link only leads there.
+- It is words in the text with a mark that names the page. The words are the
+  title the page had then, and each drawing says beside them what it is
+  called now: a page that is renamed writes in no other. One that is deleted
+  is shown as that, and as before once it is back.
+- A page lists the pages that link to it, with the words that do. They are
+  found by reading the blocks of every page, as the search does.
+- In a copy, links between the pages copied lead to the copies.
+- An app that does not know links (0.14 and older) shows the words.
+- A line parted by Enter or joined by Backspace keeps its marks and links.
+
 ## Comments, mentions and assigning
 
 - A comment thread is anchored to a range of the page's text by two stable
