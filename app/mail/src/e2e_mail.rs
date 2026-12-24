@@ -209,6 +209,7 @@ struct World {
 }
 
 fn world(tmp: &Path) -> World {
+    crate::register();
     let names = SigningKey::from_bytes(&[91; 32]);
     let users_key = SigningKey::from_bytes(&[92; 32]);
     let hold = SigningKey::from_bytes(&[93; 32]);
@@ -557,6 +558,7 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
 // shown, and the mail service's copy dropped only once the boxes hold it as
 // safely as they can
 fn mail_taken_in_on(kind: Kind, protected: bool) {
+    crate::register();
     let rt = runtime();
     let tmp = tempfile::tempdir().unwrap();
     let names = SigningKey::from_bytes(&[91; 32]);
@@ -810,24 +812,26 @@ fn marks_labels_and_files_wait_for_no_sync_and_meet_the_mail_it_brings() {
     let old = || list(ann, MailFilter::default())["entries"].as_array().unwrap().iter().find(|e| e["id"] == "old").unwrap().clone();
     assert_eq!(old()["read"], false);
 
-    let (away, back) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
     let file = std::thread::scope(|s| {
-        s.spawn(|| ann.with_client_away(|c| {
-            away.wait();
-            back.wait();
+        // channels: a failed check below ends the sync too
+        let (away, is_away) = std::sync::mpsc::channel();
+        let (back, is_back) = std::sync::mpsc::channel::<()>();
+        s.spawn(move || ann.with_client_away(|c| {
+            away.send(()).unwrap();
+            let _ = is_back.recv();
             // the sync takes in a message, knowing nothing of the marks
             let (mut index, from) = crate::lists::read_index(c).unwrap();
             index.add(entry("new", raw));
             crate::lists::write_index(c, &from, &index).unwrap();
         }).unwrap());
-        away.wait();
+        is_away.recv().unwrap();
         assert!(ann.mail(&Mail::Open { id: "old".into() }).unwrap()["text"].as_str().unwrap().contains("welcome"));
         ann.mail(&Mail::Label { id: "old".into(), label: "shops".into(), on: true }).unwrap();
         ann.mail(&Mail::Mark { id: "old".into(), read: None, spam: Some(true) }).unwrap();
         let file = crate::drafts::keep_file(ann, "a.txt", b"a note").unwrap();
         assert_eq!(crate::drafts::attached(ann, std::slice::from_ref(&file)).unwrap()[0].bytes, b"a note");
         assert!(ann.mail(&Mail::Label { id: "none".into(), label: "x".into(), on: true }).unwrap_err().contains("no such message"));
-        back.wait();
+        drop(back);
         file
     });
     let done = |c: &commonty_storage::client::Client| {
