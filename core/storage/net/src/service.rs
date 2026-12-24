@@ -314,6 +314,10 @@ struct Scan {
     completed_since: u64,
     cycle_started: u64,
     #[serde(default)] failed: bool,
+    // waiting, stuck and no room: as found by the pass so far, and by the
+    // last whole one
+    #[serde(default)] counted: [usize; 3],
+    #[serde(default)] last: [usize; 3],
 }
 
 // a listed box's store, and the ways it was made with
@@ -1025,6 +1029,9 @@ impl Repairer {
                     left = left.saturating_sub(visited.max(1));
                     read_left = read_left.saturating_sub(bytes);
                     scan.failed |= part.scrub_pending;
+                    for (sum, n) in scan.counted.iter_mut().zip([part.waiting, part.stuck, part.no_room]) {
+                        *sum += n;
+                    }
                     r.add(&part);
                     scan.after = next;
                     if !done { complete_cycle = false; break; }
@@ -1046,7 +1053,12 @@ impl Repairer {
             }
             scan.cycle_started = t;
             scan.failed = false;
-        } else { r.waiting += 1; }
+            scan.last = std::mem::take(&mut scan.counted);
+        }
+        // a round sees some of the records: what the others hold stands. A
+        // pass not done is no piece waiting (scrub_pending says it)
+        let stands = |i: usize| scan.last[i].max(scan.counted[i]);
+        (r.waiting, r.stuck, r.no_room) = (r.waiting.max(stands(0)), r.stuck.max(stands(1)), r.no_room.max(stands(2)));
         r.scrub_pending |= cycle_failed || !complete_cycle || self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0;
         let behind = self.behind.lock().unwrap_or_else(|e| e.into_inner()).pieces;
         if r.put_off > 0 || behind > 0 {
