@@ -421,6 +421,8 @@ pub struct Client {
     headers: Arc<Mutex<HashMap<Hash, Arc<Header>>>>,
     // fixed time for tests and the simulation; otherwise the clock
     pub clock: Option<u64>,
+    // the places that answered the last sync or repair (keeps_context)
+    answered: BTreeSet<u64>,
     // injected crashes for the device's own files
     pub faults: Option<Arc<Faults>>,
     // who may rebuild which piece (the Worker's job in the fleet)
@@ -980,6 +982,7 @@ impl Client {
             parents: BTreeSet::new(),
             headers: Arc::new(Mutex::new(HashMap::new())),
             clock: None,
+            answered: BTreeSet::new(),
             faults: None,
             resync: false,
             pending: Vec::new(),
@@ -2592,6 +2595,7 @@ impl Client {
             parents: self.parents.clone(),
             headers: self.headers.clone(),
             clock: self.clock,
+            answered: self.answered.clone(),
             faults: self.faults.clone(),
             arbiter: self.arbiter.clone(),
             worker_key: self.worker_key,
@@ -5452,12 +5456,12 @@ impl Client {
         signed
     }
 
-    // what a keep record also rests on: the places that answered this sync
-    // (sync_take marks them seen now) and the account's newest link (whose
-    // devices' records count)
+    // what a keep record also rests on: the places that answered the last look
+    // (a sync or a repair) and the account's newest link (whose devices'
+    // records count). Not the time each was seen: the answers and the records
+    // take longer than the second a time is told in
     fn keeps_context(&self) -> String {
-        let now = self.now();
-        let places: BTreeSet<u64> = self.stores.keys().copied().filter(|p| self.cat.seen.get(p) == Some(&now)).collect();
+        let places: BTreeSet<u64> = self.stores.keys().copied().filter(|p| self.answered.contains(p)).collect();
         let places: Vec<String> = places.iter().map(u64::to_string).collect();
         format!("{} @{}", places.join(" "), hex(&self.account.head()))
     }
@@ -5991,9 +5995,10 @@ impl Client {
         }
         let now = self.now();
         let answered: Vec<u64> = self.stores.iter().filter(|(_, s)| s.free().is_ok()).map(|(p, _)| *p).collect();
-        for place in answered {
+        for &place in &answered {
             self.cat.seen.insert(place, now);
         }
+        self.answered = answered.into_iter().collect();
         self.rebuild_parents();
         self.sign_changed_keeps();
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
@@ -6461,6 +6466,7 @@ impl Client {
                 self.cat.seen.insert(p.id, now);
             }
         }
+        self.answered = fleet.places.iter().filter(|p| p.up).map(|p| p.id).collect();
         let seen = self.cat.seen.clone();
         let silence = |place: u64| -> u64 {
             if assume_lost {
