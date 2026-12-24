@@ -7,6 +7,9 @@ use std::{fs, path::PathBuf, sync::Mutex};
 const ID: &str = "0123456789abcdef";
 
 fn host(name: &str, trashed: Option<u64>) -> (PathBuf, Mutex<Host>) {
+    host_with(name, trashed, "/bin/true")
+}
+fn host_with(name: &str, trashed: Option<u64>, systemd_run: &str) -> (PathBuf, Mutex<Host>) {
     let d = std::env::temp_dir().join(format!("compute-again-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(d.join("offered")).unwrap();
@@ -14,7 +17,7 @@ fn host(name: &str, trashed: Option<u64>) -> (PathBuf, Mutex<Host>) {
     let c: Config = serde_json::from_value(json!({
         "fleet": "f", "controller_key": "k", "controller_epoch": 1, "box_id": 1, "uids": [100, 101],
         "state": d.join("state"), "run": d.join("run"), "qemu": "/q", "qemu_img": "/qi", "images": d.join("offered"), "nested": false,
-        "attach": "/a", "systemd_run": "/bin/true", "systemctl": "/bin/false", "mkfs_fat": "/bin/true", "mcopy": "/bin/true",
+        "attach": "/a", "systemd_run": systemd_run, "systemctl": "/bin/false", "mkfs_fat": "/bin/true", "mcopy": "/bin/true",
         "cpu_millis": 8000, "memory": 64u64 << 30,
     })).unwrap();
     let mut h = Host::open(c).unwrap();
@@ -71,4 +74,21 @@ fn a_rebuild_works_each_time_it_is_asked() {
     fs::write(disks.join("home.qcow2"), b"files").unwrap();
     let r = twice(&h, || Order::Rebuild { id: ID.into(), os: None, wipe: false });
     assert!(r.iter().all(|r| r.is_ok()), "{r:?}");
+}
+
+// while the new system disk was being written: both are there
+#[test]
+fn a_disk_set_aside_outlives_a_half_written_one() {
+    for order in [Order::Rebuild { id: ID.into(), os: None, wipe: false }, Order::Start { id: ID.into() }] {
+        // no disk can be made and nothing starts
+        let (d, h) = host_with("half", None, "/bin/false");
+        let disks = d.join("state/computers").join(ID);
+        fs::create_dir_all(&disks).unwrap();
+        fs::write(disks.join("root.qcow2.old"), b"old").unwrap();
+        fs::write(disks.join("root.qcow2"), b"ha").unwrap();
+        fs::write(disks.join("home.qcow2"), b"files").unwrap();
+        assert!(work_as(&h, None, |h| h.begin(order.clone())).is_err());
+        assert_eq!(fs::read(disks.join("root.qcow2")).unwrap(), b"old", "{order:?}");
+        assert!(!disks.join("root.qcow2.old").exists());
+    }
 }

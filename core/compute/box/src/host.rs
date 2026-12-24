@@ -642,6 +642,11 @@ impl Job {
     fn stage(&self, uid: u32) -> Result<Dirs, String> {
         self.halt();
         let d = self.dirs();
+        // still set aside: a rebuild that never ended, whose new system disk
+        // may be half written. The one set aside is the computer's
+        if fs::symlink_metadata(set_aside(&d)).is_ok() {
+            fs::rename(set_aside(&d), d.root()).map_err(|e| e.to_string())?;
+        }
         root_dir(&d.run, 0o711)?;
         let key = fs::read(self.key()).map_err(|e| format!("the disk key: {e}"))?;
         create_file(&d.key(), &key, uid, 0o400)?;
@@ -847,12 +852,7 @@ impl Job {
         }
         let d = self.stage(r.uid)?;
         let made = (|| {
-            let old = d.disks.join("root.qcow2.old");
-            // none beside it: the one set aside is the computer's
-            if fs::symlink_metadata(d.root()).is_err() && fs::symlink_metadata(&old).is_ok() {
-                fs::rename(&old, d.root()).map_err(|e| e.to_string())?;
-            }
-            let _ = fs::remove_file(&old);
+            let old = set_aside(&d);
             fs::rename(d.root(), &old).map_err(|e| e.to_string())?;
             if let Err(e) = self.make_root(&r.settings, &backing, &d, r.uid) {
                 let _ = fs::remove_file(d.root());
@@ -880,6 +880,11 @@ impl Job {
         }
         Ok((Change::Set(r), answer))
     }
+}
+
+/// The system disk while a rebuild makes a new one
+fn set_aside(d: &Dirs) -> PathBuf {
+    d.disks.join("root.qcow2.old")
 }
 
 /// A computer's disks moved: done already is done
