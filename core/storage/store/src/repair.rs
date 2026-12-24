@@ -1380,7 +1380,11 @@ pub fn run_box_names(
                         let store = fleet.places.iter().position(|p| p.id == h.place).and_then(|i| fleet.stores[i].as_ref());
                         store.is_some_and(|s| {
                             s.ask_again_hourly();
-                            header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds
+                            let holds = header_state(s.as_ref(), &st, t.piece as u32, 1) == Word::Holds;
+                            if holds {
+                                quiet.answered(&Quiet::key(&owner.owner, h.place, &st, t.piece as u32));
+                            }
+                            holds
                         })
                     });
                     if back {
@@ -1418,6 +1422,8 @@ pub fn run_box_names(
                             // a claim that names less than it counted
                             gen: receipt.gen.max(seen_gen.saturating_add(1)),
                         });
+                        // it has it: an older clock of this piece there is over
+                        quiet.answered(&Quiet::key(&owner.owner, t.target, &st, t.piece as u32));
                         report.rebuilt += 1;
                         changed = true;
                     }
