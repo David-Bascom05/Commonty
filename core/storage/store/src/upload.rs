@@ -90,11 +90,15 @@ pub(super) fn without_drained(drained: &BTreeMap<u64, u64>, mut places: Vec<Plac
 // some box said how much it has; none answering is boxes away, never "no
 // room" (2026-12-20: every box asked at an app's start, before any was
 // reached, said "no room on the boxes for 3 pieces" with hundreds of GB free)
-pub(super) fn nowhere(places: &[Place], pieces: u64) -> Error {
+pub(super) fn nowhere<'a>(places: &[Place], pieces: u64, stores: impl IntoIterator<Item = &'a Arc<dyn PieceStore>>) -> Error {
     if places.iter().any(|p| p.up) {
-        Error::NoRoom { pieces }
-    } else {
-        Error::BoxesAway { asked: places.len() }
+        return Error::NoRoom { pieces };
+    }
+    let asked = places.len();
+    // asked once more, on this path only: a box that refuses is not away
+    match stores.into_iter().any(|s| s.space().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)) {
+        true => Error::BoxesRefused { asked },
+        false => Error::BoxesAway { asked },
     }
 }
 
@@ -449,7 +453,7 @@ impl Upload {
         }
         let places = without_drained(&self.view.drained, places);
         let rec = self.rec;
-        let eff = effective_for(&places, self.target, rec.len).ok_or_else(|| nowhere(&places, self.target.0 + self.target.1))?;
+        let eff = effective_for(&places, self.target, rec.len).ok_or_else(|| nowhere(&places, self.target.0 + self.target.1, self.view.stores.values()))?;
         let mut warnings = Vec::new();
         if eff != self.target {
             warnings.push(shortfall(eff, self.target));
@@ -483,7 +487,7 @@ impl Upload {
         };
         st.sign(self.device.as_ref());
         let size = files.first().map_or(0, |f| f.file.len() as u64);
-        let mut chosen = choose(&places, &[], k + m, size).ok_or_else(|| nowhere(&places, k + m))?;
+        let mut chosen = choose(&places, &[], k + m, size).ok_or_else(|| nowhere(&places, k + m, self.view.stores.values()))?;
         // a large file keeps a data piece at home, when the spread allows it
         if self.large {
             let local = self.view.local_places(&places, &totals);

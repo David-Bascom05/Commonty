@@ -478,11 +478,11 @@ fn no_stripe_is_recorded_before_every_piece_is_on_its_box() {
 
 // a box that stops answering when the test says: as every box is at an
 // app's start, before any is reached
-struct Away(Arc<MemStore>, Arc<std::sync::atomic::AtomicBool>);
+struct Away(Arc<MemStore>, Arc<std::sync::atomic::AtomicBool>, std::io::ErrorKind);
 impl Away {
     fn check(&self) -> std::io::Result<()> {
         if self.1.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(std::io::Error::other("not reached"));
+            return Err(std::io::Error::new(self.2, "not reached"));
         }
         Ok(())
     }
@@ -518,7 +518,7 @@ fn boxes_not_reached_are_away_not_full() {
     c.clock = Some(1_000_000);
     let away = Arc::new(std::sync::atomic::AtomicBool::new(false));
     for i in 0..3u64 {
-        let b: Arc<dyn PieceStore> = Arc::new(Away(Arc::new(MemStore::new(1 << 40)), away.clone()));
+        let b: Arc<dyn PieceStore> = Arc::new(Away(Arc::new(MemStore::new(1 << 40)), away.clone(), std::io::ErrorKind::Other));
         c.attach(100 + i, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), b);
     }
     c.upload_elsewhere = true;
@@ -529,6 +529,26 @@ fn boxes_not_reached_are_away_not_full() {
     let e = job.prepare().err().expect("nowhere to put it").to_string();
     assert!(!e.contains("no room"), "{e}");
     assert!(e.contains("none of the 3 boxes answered"), "{e}");
+}
+
+// A box that answers and refuses is not one that does not answer: a new
+// member's first upload was told "none of the 1 boxes answered" until the box
+// had read the account list naming their device
+#[test]
+fn boxes_that_refuse_are_not_said_to_be_silent() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _recovery) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let refuses = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let b: Arc<dyn PieceStore> = Arc::new(Away(Arc::new(MemStore::new(1 << 40)), refuses.clone(), std::io::ErrorKind::PermissionDenied));
+    c.attach(100, "region", "home", "box", b);
+    c.upload_elsewhere = true;
+    c.put("notes.txt", &data(300_000, 3)).unwrap();
+    c.sync().unwrap();
+    let job = c.take_upload().expect("a sealed bundle");
+    refuses.store(true, std::sync::atomic::Ordering::SeqCst);
+    let e = job.prepare().err().expect("nowhere to put it").to_string();
+    assert!(e.contains("the boxes refused this device (1 asked)"), "{e}");
 }
 
 type Arrived = Arc<std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
