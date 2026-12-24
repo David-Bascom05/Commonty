@@ -12,7 +12,7 @@ import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { sender, unsaved } from "./edits.js";
-import { moved } from "./take.js";
+import { moved, turns } from "./take.js";
 
 const ask = (action) => invoke("pages", { action });
 
@@ -59,7 +59,7 @@ const edits = sender(ask, (now) => {
   drawHeld();
 });
 const flush = () => edits.flush();
-window.addEventListener("commonty-locked", () => { edits.empty(); mirrors.clear(); });
+window.addEventListener("commonty-locked", () => { edits.empty(); mirrors.clear(); reads.forget(); });
 
 function send(edit, was) {
   edits.push(shown, edit, mirrors.get(shown)?.drawn, was);
@@ -101,7 +101,8 @@ let redrawTable = null;
 let composing = false;
 let late = false;
 
-// `on`: the drawing the window still shows of it
+const reads = turns();
+// `on`: the drawing the window still shows of it. Asked in turn (`reads`)
 const readPage = (page, on, at) => ask({ do: "read", page, window: true, on, at, keep: edits.pages() });
 
 // the cursor or the selection, and the block it is in
@@ -115,7 +116,8 @@ function takeLater() {
   late = true;
   if (!composing) setTimeout(() => { if (late) takeIn(); }, 300);
 }
-async function takeIn() {
+const takeIn = () => reads.again(take);
+async function take() {
   late = false;
   const v = view;
   if (!v?.title.isConnected) return;
@@ -982,6 +984,8 @@ export const pages = {
     // its last input event comes with it: after that
     wrap.addEventListener("compositionend", () => setTimeout(() => { composing = false; if (late) takeIn(); }));
     ask({ do: "open" }).then(async (o) => {
+      // the person is on another page by now
+      if (!wrap.isConnected) return;
       const inSpace = Boolean(currentSpace()?.id);
       drawn = p;
       const spaces = hear(o);
@@ -1014,13 +1018,17 @@ export const pages = {
         main.replaceChildren(await databaseView(page, spaces));
         return;
       }
-      let data, made;
-      do {
-        made = edits.made();
-        data = edits.waits(page) && mirrors.get(page) || await readPage(page, mirrors.get(page)?.drawn);
-      } while (edits.made() !== made); // something was still sent meanwhile: read with it
-      main.replaceChildren(pageView(page, data, spaces));
-      if (p.focus) main.querySelector(".ptitle").focus();
+      await reads.next(async () => {
+        let data, made;
+        do {
+          if (!wrap.isConnected) return;
+          made = edits.made();
+          data = edits.waits(page) && mirrors.get(page) || await readPage(page, mirrors.get(page)?.drawn);
+        } while (edits.made() !== made); // something was still sent meanwhile: read with it
+        if (!wrap.isConnected) return;
+        main.replaceChildren(pageView(page, data, spaces));
+        if (p.focus) main.querySelector(".ptitle").focus();
+      });
     }).catch((e) => {
       wrap.querySelector(".pmain").replaceChildren(el("div", { className: "empty", text: "Pages could not be read" }));
       fail(e);

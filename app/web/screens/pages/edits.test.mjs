@@ -74,15 +74,35 @@ test("a full disk: the app has the edits, only writing is asked for again", asyn
 test("one that can never be taken is set aside with its text, the others go", async () => {
   const a = app();
   a.never.add("2");
-  for (const b of ["1", "2", "3"]) a.s.push("p", text(b, `t${b}`));
+  for (const b of ["1", "2", "3"]) a.s.push("p", text(b, `t${b}`), undefined, "");
   await a.s.flush();
   assert.deepEqual(a.took, ["p set_text 1 t1", "p set_text 3 t3"]);
   assert.deepEqual(a.shown.aside, [{ block: "2", text: "t2", why: "no such block" }]);
-  a.s.push("p", text("2", "t2 and more"));
+  a.s.push("p", text("2", "t2 and more"), undefined, "t2");
   await a.s.flush();
   assert.deepEqual(a.shown.aside.map((x) => x.text), ["t2 and more"]);
   a.s.drop();
   assert.deepEqual([a.shown.aside, a.s.pending()], [[], false]);
+});
+
+test("a text that was refused stays shown until its words are taken, copied or locked away", async () => {
+  const a = app();
+  const refused = async (t, was) => { a.never.add("1"); a.s.push("p", text("1", t), 1, was); await a.s.flush(); a.never.clear(); };
+  const taken = async (t, was) => { a.s.push("p", text("1", t), 2, was); await a.s.flush(); };
+  const shown = () => a.shown.aside.map((x) => x.text);
+  await refused("one two", "one");
+  // the page was drawn again without it, and the person types there
+  await taken("one.", "one");
+  assert.deepEqual(shown(), ["one two"]);
+  await refused("one. three", "one.");
+  assert.deepEqual(shown(), ["one two", "one. three"]);
+  // typed on: one text, the longer
+  await refused("one. three four", "one. three");
+  assert.deepEqual(shown(), ["one two", "one. three four"]);
+  await taken("one. three four!", "one. three four");
+  assert.deepEqual(shown(), ["one two"]);
+  a.s.drop();
+  assert.deepEqual(shown(), []);
 });
 
 test("what is typed while a command is under way is not changed in it", async () => {

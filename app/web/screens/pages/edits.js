@@ -16,6 +16,10 @@ function goesOn(last, was, now) {
   return b.from <= a.to + a.by && b.to >= a.from;
 }
 
+// whether a text was typed on what was set aside: then it has those words too.
+// One typed on the block as it was drawn again has not
+const typedOn = (a, edit, was) => edit.do === "set_text" && a.block === edit.block && a.text === was;
+
 // `ask` sends one command, `show` is told how things stand whenever that changes
 export function sender(ask, show, later = setTimeout) {
   let queue = [], going = 0, running = null, timer = null, unwritten = null, why = "", aside = [], life = 0, made = 0;
@@ -39,13 +43,12 @@ export function sender(ask, show, later = setTimeout) {
       // emptied meanwhile: the answer is about edits that are no longer here
       if (mine !== life) continue;
       if (r.wait) { why = r.wait; break; }
-      for (const { edit } of queue.splice(0, r.done)) if (edit.do === "set_text") aside = aside.filter((a) => a.block !== edit.block);
+      for (const { edit, was } of queue.splice(0, r.done)) aside = aside.filter((a) => !typedOn(a, edit, was));
       unwritten = r.unwritten ? page : null;
       why = r.unwritten ?? "";
       if (r.why) {
-        const { edit } = queue.shift();
-        // a block's newest text is enough here too
-        aside = [...aside.filter((a) => edit.do !== "set_text" || a.block !== edit.block), { block: edit.block, text: edit.text ?? edit.title ?? "", why: r.why }];
+        const { edit, was } = queue.shift();
+        aside = [...aside.filter((a) => !typedOn(a, edit, was)), { block: edit.block, text: edit.text ?? edit.title ?? "", why: r.why }];
       }
       if (unwritten !== null && !queue.length) break;
     }

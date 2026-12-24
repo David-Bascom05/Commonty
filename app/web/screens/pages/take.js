@@ -15,6 +15,26 @@ export function change(was, now) {
   return { from, to: was.length - same, by: now.length - was.length };
 }
 
+// Reads of pages, one at a time over all pages: each begins once the one before
+// it is drawn or dropped. So each names the drawing the window shows, and the
+// app never lets go of that one for a read asked for earlier
+export function turns() {
+  let last = Promise.resolve(), waits = null, life = 0;
+  const next = (f) => {
+    const mine = life;
+    const r = last.then(() => (mine === life ? f() : undefined));
+    last = r.catch(() => {});
+    return r;
+  };
+  return {
+    next,
+    // however often it is asked for meanwhile, it is done once after this
+    again: (f) => waits ??= next(() => { waits = null; return f(); }),
+    // at a lock: what was asked for before it is over
+    forget() { life++; waits = null; last = Promise.resolve(); },
+  };
+}
+
 // kept by the text around it. What comes in right at the cursor lands behind
 // it; at the edge of a selection it stays outside
 export function moved({ start, end }, was, now) {
