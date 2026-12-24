@@ -78,8 +78,18 @@ function listAction(p = place) {
   return { ...a, team: p.team, scope: p.scope ?? "" };
 }
 
+// A place's answer is kept for each layout, so List then Board again finds its
+// board; until a layout has its own, the place's latest stands in
+const listKey = (p = place) => `${placeKey(p)} ${shape(p).layout}`;
+const listNow = () => lists.get(listKey()) ?? lists.get(placeKey());
+
 async function loadList(p = place) {
-  const ans = await ask(listAction(p));
+  const k = listKey(p);
+  let ans = await ask(listAction(p));
+  // the same answer again: the one held stays, and what was drawn of it
+  const held = lists.get(k);
+  if (held && JSON.stringify(held) === JSON.stringify(ans)) ans = held;
+  lists.set(k, ans);
   lists.set(placeKey(p), ans);
   return ans;
 }
@@ -217,7 +227,9 @@ const GROUPS = [["status", "Status"], ["assignee", "Assignee"], ["priority", "Pr
 const ORDERS = [["manual", "Manual"], ["priority", "Priority"], ["updated", "Updated"], ["created", "Created"], ["due", "Due date"], ["number", "Number"], ["title", "Title"]];
 
 function toolbar(s, triage) {
-  const filter = el("input", { className: "pj-filter", type: "search", value: s.filter, placeholder: "Filter: assignee:me status:started label:bug due:<2w",
+  // its value as the default one: setting `value` lays the whole page out
+  // first, the rows about to go with it (50 ms of a board's 100)
+  const filter = el("input", { className: "pj-filter", type: "search", defaultValue: s.filter, placeholder: "Filter: assignee:me status:started label:bug due:<2w",
     ariaLabel: "Filter", spellcheck: false,
     onkeydown: (e) => { if (e.key === "Enter") { s.filter = filter.value; refresh(); } if (e.key === "Escape") filter.blur(); } });
   const bar = el("div", { className: "pj-bar" },
@@ -278,7 +290,7 @@ function pickShown(s) {
 
 function drawList() {
   const s = shape();
-  const ans = lists.get(placeKey());
+  const ans = listNow();
   const triage = place.scope === "triage";
   const box = el("div", { className: "pj-listwrap" }, toolbar(s, triage));
   if (!ans) { box.append(el("div", { className: "pj-loading", ariaBusy: "true" })); return box; }
@@ -365,12 +377,20 @@ function groupDefaults(g) {
 // heard by the board (drawBoard), not by each card
 let cardTemplate = null;
 
-function cardEl(r) {
+function cardEl(r, used) {
   cardTemplate ??= el("div", { className: "pj-card", draggable: true, tabIndex: -1 },
     el("div", { className: "top" }, el("span", { className: "key" }), el("span", { className: "prio" })),
     el("div", { className: "title" }), el("div", { className: "foot" }));
   const m = meta(r.team);
+  const shown = [r.key, r.title, r.priority, r.labels, r.estimate, r.assignee, m?.version].join("\n");
+  const old = cards.get(r.id);
+  if (old?.shown === shown && !used.has(r.id)) {
+    used.set(r.id, old);
+    old.card.className = selected.has(r.id) ? "pj-card picked" : "pj-card";
+    return old.card;
+  }
   const card = cardTemplate.cloneNode(true);
+  if (!used.has(r.id)) used.set(r.id, { card, shown });
   const [top, title, foot] = card.children;
   card.dataset.id = r.id;
   if (selected.has(r.id)) card.classList.add("picked");
@@ -388,17 +408,24 @@ function cardEl(r) {
 }
 
 // The board last built, kept while nothing it shows has changed: going
-// List then Board again puts the same cards back instead of making hundreds
+// List then Board again puts the same cards back instead of making hundreds.
+// When something has, the cards that show the same are put in the new board
+// (an issue in two columns, by label, has one card kept)
 let boardMemo = null;
+let cards = new Map(); // issue id -> { card, shown }
 let rev = 0;
 
 function drawBoard(ans, s) {
-  if (boardMemo && boardMemo.ans === ans && boardMemo.rev === rev && !selected.size) {
+  const metaNow = [...metas.values()].map((m) => m.version).join();
+  const picked = [...selected].join();
+  if (boardMemo?.ans === ans && boardMemo.rev === rev && boardMemo.meta === metaNow) {
     shownRows = boardMemo.shown;
+    if (boardMemo.picked !== picked) for (const c of boardMemo.node.querySelectorAll(".pj-card")) c.classList.toggle("picked", selected.has(c.dataset.id));
+    boardMemo.picked = picked;
     return boardMemo.node;
   }
   const node = buildBoard(ans, s);
-  boardMemo = selected.size ? null : { ans, rev, node, shown: shownRows };
+  boardMemo = { ans, rev, meta: metaNow, picked, node, shown: shownRows };
   return node;
 }
 
@@ -419,6 +446,7 @@ function buildBoard(ans, s) {
     },
     ondragend: (e) => e.target.closest?.(".pj-card")?.classList.remove("dragging") });
   shownRows = [];
+  const used = new Map();
   const cols = b.columns;
   const head = el("div", { className: "pj-cols" }, ...cols.map((c) => el("div", { className: `pj-colhead${c.over ? " over" : ""}` },
     el("span", { className: "name", text: c.name || "None" }), el("span", { className: "n", text: c.wip ? `${c.count} / ${c.wip}` : String(c.count) }))));
@@ -437,7 +465,7 @@ function buildBoard(ans, s) {
         const r = ans.rows[id];
         if (!r) continue;
         shownRows.push(id);
-        frag.append(cardEl(r));
+        frag.append(cardEl(r, used));
       }
       cell.append(frag);
       row.append(cell);
@@ -445,6 +473,7 @@ function buildBoard(ans, s) {
     lane.append(row);
     wrap.append(lane);
   }
+  cards = used;
   return wrap;
 }
 
@@ -461,7 +490,7 @@ function dropCard(e, col, s, cell) {
   // a select field's column: the option set beside the move
   if (field.startsWith("field:")) ask({ do: "setCustom", ids: [id], field: field.slice(6), value: col.key || null }).then(refresh, fail);
   if (["status", "assignee", "priority", "project", "cycle"].includes(field)) a[field] = field === "priority" ? Number(col.key) : col.key;
-  const ans = lists.get(placeKey());
+  const ans = listNow();
   if (ans?.board) {
     for (const lane of ans.board.lanes) for (const c of lane[2]) { const i = c.indexOf(id); if (i >= 0) c.splice(i, 1); }
     const ci = ans.board.columns.indexOf(col);
@@ -470,6 +499,7 @@ function dropCard(e, col, s, cell) {
     const at = before ? target.indexOf(before.dataset.id) : -1;
     target.splice(at < 0 ? target.length : at, 0, id);
     if (field === "status" && ans.rows[id]) ans.rows[id].status = col.key;
+    rev++;
     draw();
   }
   ask(a).then(() => refresh(), (err) => { fail(err); refresh(); });
@@ -772,7 +802,7 @@ async function triageDo(r, action) {
 }
 
 async function triageSend(a) {
-  const ans = lists.get(placeKey());
+  const ans = listNow();
   if (ans) {
     for (const g of ans.groups) g.rows = g.rows.filter(([id]) => id !== a.id);
     draw();
@@ -996,7 +1026,7 @@ function drawProject() {
     ...v.updates.map((u) => el("div", { className: "pj-update" }, el("span", { className: `pj-health h-${u.health}`, text: HEALTH_WORD[u.health] }),
       el("strong", { text: u.name }), el("time", { text: when(u.at) }), el("p", { text: u.text }))));
   const s = shape();
-  const ans = lists.get(placeKey());
+  const ans = listNow();
   const issuesBox = el("section", { className: "pj-project-issues" }, el("h3", { text: "Issues" }), ans ? drawRows(ans, false) : el("div", { className: "pj-loading" }));
   if (!ans) loadList().then(() => { if (place.kind === "project") draw(); }, fail);
   box.append(head, el("div", { className: "pj-project-cols" }, issuesBox, el("div", { className: "pj-project-side" }, miles, ups, links.projectSection(p.id, m.id))));
