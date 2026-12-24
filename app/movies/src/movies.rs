@@ -1219,4 +1219,26 @@ mod kept_when_busy {
         assert!(s.get("movies/x/gone").is_err());
         assert_eq!(listed(), ["movies/x/changed"]);
     }
+
+    #[test]
+    fn a_later_write_is_not_undone_by_one_still_kept() {
+        crate::register();
+        let tmp = tempfile::tempdir().unwrap();
+        let d = alone(tmp.path());
+        d.unlock(Some(PIN)).unwrap();
+        let s = Store(&d);
+        s.put("movies/x/f", b"one").unwrap();
+        let sync = hold_client(&d);
+        s.put("movies/x/f", b"two").unwrap();
+        drop(sync);
+        // the storage is free again, and what was kept still waits
+        s.put("movies/x/f", b"three").unwrap();
+        assert_eq!(s.get("movies/x/f").unwrap(), b"three");
+        d.with_client_mut(|c| {
+            assert_eq!(c.get("movies/x/f").map_err(|e| e.to_string())?, b"three");
+            assert_eq!(c.heads_of("movies/x/f").len(), 1, "no copy beside it");
+            Ok(())
+        })
+        .unwrap();
+    }
 }

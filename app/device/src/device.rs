@@ -1488,6 +1488,8 @@ impl Device {
         }
         let epoch = inner.lock.epoch();
         if let Some(c) = inner.client.as_mut() {
+            // what was kept earlier and waits is there first (saves.rs)
+            crate::saves::folder(&self.storage_dir()).give_first(c, |c| self.views.changed(c, epoch));
             // on the disk with it, in the log: the whole catalog is not written
             c.put(name, bytes).map_err(|e| e.to_string())?;
             c.changed_in.clear();
