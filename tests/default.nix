@@ -956,7 +956,9 @@ in
         cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
         cp ${../app/web/screens/pages/edits.js} screens/edits.js
         cp ${../app/web/screens/pages/edits.test.mjs} screens/edits.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/edits.test.mjs
+        cp ${../app/web/screens/pages/take.js} screens/take.js
+        cp ${../app/web/screens/pages/take.test.mjs} screens/take.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/edits.test.mjs screens/take.test.mjs
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation

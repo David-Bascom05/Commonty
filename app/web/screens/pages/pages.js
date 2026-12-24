@@ -12,6 +12,7 @@ import { ready as photosReady, screenUrl, tileUrl } from "../photos/photos.js";
 import { invoke, go, here, fail } from "../../app.js";
 import { currentSpace } from "../../space.js";
 import { sender, unsaved } from "./edits.js";
+import { moved } from "./take.js";
 
 const ask = (action) => invoke("pages", { action });
 
@@ -89,6 +90,67 @@ async function lookHeld() {
   // the pages as they were read, never under the person's hands
   if (!held && !edits.pending() && here() === "pages" && !document.activeElement?.matches("input, textarea, [contenteditable]")) go("pages", drawn);
   else drawHeld();
+}
+
+// ---- what came from another device, into the open page ----
+
+// the page on the screen: its mirror, title and icon field
+let view = null;
+let redrawTable = null;
+// a word an input method has not finished is never redrawn
+let composing = false;
+let late = false;
+
+function takeLater() {
+  late = true;
+  if (!composing) setTimeout(() => { if (late) takeIn(); }, 300);
+}
+async function takeIn() {
+  late = false;
+  const v = view;
+  if (!v?.title.isConnected) return;
+  // what the person typed goes first
+  if (composing || edits.waits(v.mirror.id)) { takeLater(); return; }
+  const made = edits.made();
+  const data = await ask({ do: "read", page: v.mirror.id }).catch(() => null);
+  if (!data || !v.title.isConnected) return;
+  if (composing || edits.made() !== made) { takeLater(); return; }
+  drawTaken(v, data);
+}
+
+// `paint` puts `now` where `was` stood; the cursor keeps its place in the text
+function repaint(text, was, now, paint) {
+  const at = text.contains(document.activeElement) ? selection(text) : null;
+  paint();
+  if (at) select(text, moved(at, was, now));
+}
+
+function drawTaken({ mirror, title, icon: field }, data) {
+  const now = data.title ?? "";
+  if (now !== mirror.title) repaint(title, mirror.title, now, () => { title.textContent = now; });
+  if (field !== document.activeElement) field.value = data.icon ?? "";
+  Object.assign(mirror, { title: now, icon: data.icon });
+  const shape = (b) => JSON.stringify([b.id, b.type, b.checked, b.name, b.namespace, b.photo]);
+  const words = (b) => JSON.stringify([b.text ?? "", b.spans]);
+  const same = mirror.blocks.map(shape).join() === data.blocks.map(shape).join();
+  const row = (id) => document.querySelector(`.pages-screen .blocks [data-id="${CSS.escape(id)}"] .txt`);
+  // the block with the cursor, where it stands once the rest is redrawn
+  const on = document.activeElement?.closest(".pages-screen .blocks .blk")?.dataset.id;
+  const at = on && row(on) ? selection(row(on)) : null;
+  const had = new Map(mirror.blocks.map((b) => [b.id, b]));
+  let place = null;
+  mirror.blocks = data.blocks.map((nb) => {
+    const b = had.get(nb.id);
+    if (!b) return { ...nb };
+    const was = b.text ?? "", changed = words(b) !== words(nb), text = row(b.id);
+    Object.assign(b, { spans: undefined, checked: undefined }, nb);
+    if (same && changed && text) repaint(text, was, b.text ?? "", () => paintText(text, b));
+    if (b.id === on && at) place = moved(at, was, b.text ?? "");
+    return b;
+  });
+  if (same) return;
+  closeSlash();
+  redrawBlocks(mirror, place && on, place);
 }
 
 // ---- databases: the table view ----
@@ -170,6 +232,7 @@ async function databaseView(page, spaces) {
     return d;
   };
   const d = await draw();
+  redrawTable = () => { if (holder.isConnected && !holder.contains(document.activeElement)) draw().catch(fail); };
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title", dataset: { placeholder: "Untitled" }, textContent: d.title,
     oninput: () => { send({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); document.querySelector(".pt.on .label").textContent = n.title || "Untitled"; } } });
   const node = tree.find((n) => n.id === page);
@@ -608,6 +671,16 @@ function selection(text) {
   return { start: upTo(r.startContainer, r.startOffset), end: upTo(r.endContainer, r.endOffset) };
 }
 
+function select(t, where) {
+  const find = (n) => { const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let left = n; for (let x = w.nextNode(); x; x = w.nextNode()) { if (left <= x.length) return [x, left]; left -= x.length; } return [t, t.childNodes.length]; };
+  const r = document.createRange();
+  r.setStart(...find(where.start));
+  r.setEnd(...find(where.end));
+  const s = getSelection();
+  s.removeAllRanges();
+  s.addRange(r);
+}
+
 // whether every character in start..end already carries `key`
 function covered(b, start, end, key) {
   let at = 0;
@@ -837,16 +910,7 @@ function pageView(page, data, spaces) {
     const t = body.querySelector(`[data-id="${CSS.escape(id)}"] .txt`);
     if (!t) return;
     t.focus();
-    if (where && typeof where === "object") {
-      const find = (n) => { const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); let left = n; for (let x = w.nextNode(); x; x = w.nextNode()) { if (left <= x.length) return [x, left]; left -= x.length; } return [t, t.childNodes.length]; };
-      const r = document.createRange();
-      r.setStart(...find(where.start));
-      r.setEnd(...find(where.end));
-      const s = getSelection();
-      s.removeAllRanges();
-      s.addRange(r);
-      return;
-    }
+    if (where && typeof where === "object") { select(t, where); return; }
     const r = document.createRange();
     r.selectNodeContents(t);
     const n = where === "end" ? t.textContent.length : where;
@@ -873,6 +937,8 @@ function pageView(page, data, spaces) {
     } });
   const node = tree.find((n) => n.id === page);
   const where = spaces.find((s) => s.id === node?.section)?.title ?? { private: "Private", shared: "Shared with me" }[node?.section] ?? "";
+  const field = iconPicker(page, data.icon ?? "");
+  view = { mirror, title, icon: field };
   return el("article", { className: "pbody" },
     el("div", { className: "crumbs" }, el("span", { text: where }),
       // on a phone the actions are this button's menu
@@ -886,7 +952,19 @@ function pageView(page, data, spaces) {
         el("button", { type: "button", className: "plain-btn", onclick: () => commentsPanel(page) }, icon("reply", 14), "Comments"),
         el("button", { type: "button", className: "plain-btn", onclick: () => copyPage(page) }, icon("copy", 14), "Duplicate"),
         el("button", { type: "button", className: "plain-btn", onclick: () => deletePage(page) }, icon("trash", 14), "Delete"))),
-    iconPicker(page, data.icon ?? ""), title, body, tail);
+    field, title, body, tail);
+}
+
+// what `open` says, for every drawing: the spaces it names
+function hear(o) {
+  // a shared space shows only its own pages; the person's own are not in it
+  tree = currentSpace()?.id ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
+  problems = o.problems ?? [];
+  if (o.said) fail(o.said);
+  held = o.behind ?? null;
+  drawHeld();
+  shortcuts = o.prefs?.shortcuts !== false;
+  return o.spaces ?? [];
 }
 
 export const pages = {
@@ -896,17 +974,15 @@ export const pages = {
   render(p) {
     const wrap = el("div", { className: "pages-screen" }, el("nav", { className: "side pages-side" }),
       el("div", { className: "pcol" }, heldLine(), el("div", { className: "pmain" }, el("div", { className: "empty", text: "Loading…" }))));
+    view = redrawTable = null;
+    composing = late = false;
+    wrap.addEventListener("compositionstart", () => { composing = true; });
+    // its last input event comes with it: after that
+    wrap.addEventListener("compositionend", () => setTimeout(() => { composing = false; if (late) takeIn(); }));
     ask({ do: "open" }).then(async (o) => {
       const inSpace = Boolean(currentSpace()?.id);
-      // a shared space shows only its own pages; the person's own are not in it
-      tree = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
-      problems = o.problems ?? [];
-      if (o.said) fail(o.said);
       drawn = p;
-      held = o.behind ?? null;
-      drawHeld();
-      shortcuts = o.prefs?.shortcuts !== false;
-      const spaces = o.spaces ?? [];
+      const spaces = hear(o);
       if (p.query) {
         wrap.firstChild.replaceWith(sidebar(null, spaces));
         const r = await ask({ do: "search", query: p.query });
@@ -949,6 +1025,19 @@ export const pages = {
     closeSlash();
     // on another screen too the person hears that something is not saved yet
     flush().then(() => { if (edits.pending() && here() !== "pages") fail("Pages: something you typed is not saved yet, and is gone if you lock or close the app. Open Pages to see why."); });
+  },
+  // another device's changes came in: the list, and the open page in its place
+  async changed(services) {
+    if (!services.includes("pages")) return;
+    const wrap = document.querySelector(".pages-screen");
+    const o = await ask({ do: "open" }).catch(() => null);
+    if (!o || !wrap?.isConnected) return;
+    const spaces = hear(o);
+    const on = view?.title.isConnected ? view.mirror.id : redrawTable ? shown : null;
+    if (on && tree.some((n) => n.id === on)) {
+      wrap.firstChild.replaceWith(sidebar(on, spaces));
+      if (redrawTable) redrawTable(); else takeIn();
+    } else if (!on || !edits.waits(on)) go("pages", on ? {} : { ...drawn, focus: false });
   },
   // the header's search: the pages that hold the words
   onSearch(text) { go("pages", { query: text }); },

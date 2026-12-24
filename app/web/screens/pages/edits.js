@@ -10,7 +10,7 @@ const MOST = 500;
 
 // `ask` sends one command, `show` is told how things stand whenever that changes
 export function sender(ask, show, later = setTimeout) {
-  let queue = [], going = 0, running = null, timer = null, unwritten = null, why = "", aside = [], life = 0;
+  let queue = [], going = 0, running = null, timer = null, unwritten = null, why = "", aside = [], life = 0, made = 0;
   const state = () => ({ waiting: queue.length, unwritten: unwritten !== null, why, aside });
   let told = JSON.stringify(state());
   const tell = () => { const now = JSON.stringify(state()); if (now !== told) { told = now; show(state()); } };
@@ -47,12 +47,15 @@ export function sender(ask, show, later = setTimeout) {
   return {
     flush,
     push(page, edit) {
+      made++;
       const last = queue.length > going ? queue.at(-1) : null;
       // typing on while nothing is taken: the newest text is enough, with the text the first was made on
       if (last?.page === page && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block) last.edit = { ...edit, was: last.edit.was };
       else queue.push({ page, edit });
     },
     waits: (page) => queue.some((q) => q.page === page),
+    // how many were made in this window: whether the person went on meanwhile
+    made: () => made,
     pending: () => queue.length > 0 || unwritten !== null,
     drop() { aside = []; tell(); },
     // at a lock: nothing a person wrote stays in the window
