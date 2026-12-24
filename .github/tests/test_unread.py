@@ -15,14 +15,13 @@ import unread  # noqa: E402
 # change that takes the read away
 STILL = {
     "app/agent/src/bin/commonty-cli.rs": 1,
-    "app/core/src/pages_boxes.rs": 1,
     "app/device/src/control.rs": 1,
     "app/device/src/privnet.rs": 1,
     "app/device/src/signin.rs": 1,
     "app/mail/src/lists.rs": 1,
     "app/tauri/src/drive/bookmarks.rs": 2,
     "core/accounts/keys/src/content_recovery.rs": 1,
-    "core/compute/box/src/games.rs": 1,
+    "core/games/box/src/lib.rs": 1,
     "core/control/agent/src/feed.rs": 2,
     "core/control/agent/src/jobs.rs": 3,
     "core/control/agent/src/v2runtime.rs": 2,
@@ -34,7 +33,7 @@ STILL = {
     "core/git/remote/src/repo.rs": 2,
     "core/git/remote/src/runs.rs": 1,
     "core/loopback/src/kept.rs": 2,
-    "core/photos/store/src/cache.rs": 1,
+    "core/storage/media/src/cache.rs": 1,
     "core/storage/net/src/allowance.rs": 1,
     "core/storage/net/src/bin/commonty-storage.rs": 1,
     "core/storage/net/src/copies.rs": 1,
@@ -50,6 +49,9 @@ STILL = {
 HARMLESS = {
     # the note of which program holds a storage folder, only shown (#551)
     "core/storage/store/src/folder.rs": 2,
+    # whether this device's copy of a bundle opens (#645): a copy that cannot
+    # be read counts as not opening, so it is kept, never dropped
+    "core/storage/store/src/whole.rs": 1,
     "core/storage/net/src/bin/commonty-storage-box.rs": 2,
     "app/agent/src/bin/commonty-cli.rs": 1,
     "app/agent/src/install.rs": 3,
@@ -105,7 +107,7 @@ HARMLESS = {
     "core/loopback/src/kept.rs": 1,
     "core/loopback/src/owner.rs": 1,
     "core/loopback/src/trust.rs": 2,
-    "core/movies/convert/src/serve.rs": 2,
+    "core/storage/ffmpeg/src/serve.rs": 2,
     "core/passwords/src/icons.rs": 1,
     "core/photos/import/src/plan.rs": 2,
     "core/storage/net/src/bin/retention/custodian.rs": 2,

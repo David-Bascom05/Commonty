@@ -506,7 +506,7 @@ jobs:
             esac
           done
           # several test binaries at a time, not one after another
-          if [ ${#p[@]} -gt 0 ]; then python3 -B .github/test-run.py $NORUN "${p[@]}" -- --skip e2e_recovery; fi
+          if [ ${#p[@]} -gt 0 ]; then python3 -B "$GITHUB_WORKSPACE/.github/test-run.py" $NORUN "${p[@]}" -- --skip e2e_recovery; fi
           if [ -n "$keystore" ]; then sh keystore/test-session.sh cargo test $NORUN -p commonty-app-keystore; fi
           # getting back in with the device keys in software TPMs of its own:
           # the same packages as above, so the same features and nothing built
@@ -736,6 +736,22 @@ jobs:
           p=(); for u in $UNITS; do p+=(-p "$u"); done
           # shellcheck disable=SC2086 # empty off main, one word on it
           cargo test $NORUN "${p[@]}"
+      # the built app starts on each system: its page loads under its content
+      # policy and calls a command through the isolation frame (smoke.rs;
+      # Linux's is check-native-ui.sh's). It gives itself a minute
+      - name: The app starts
+        if: env.CARGO_CACHE_FRESH != 'true' && env.MODE == 'test'
+        timeout-minutes: 3
+        shell: bash
+        run: commonty-app --smoke
+
+      # promises 1 and 3 on each system (doortest.rs): a locked app answers
+      # nothing it should not. A device of its own in a temporary folder
+      - name: A locked app gives nothing away
+        if: env.CARGO_CACHE_FRESH != 'true' && env.MODE == 'test'
+        timeout-minutes: 3
+        shell: bash
+        run: commonty-app --door-test
 
   # Windows' clippy beside Windows' tests. It reads their cache (the
   # dependencies' build scripts and macros, the registry) and saves none

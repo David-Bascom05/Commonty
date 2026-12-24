@@ -26,7 +26,7 @@ pub trait Links: Send + Sync {
 
 /// Most a Send's text may be, and a file
 pub const MOST_TEXT: usize = 1 << 20;
-pub const MOST_FILE: usize = crate::vault::MOST_ATTACHMENT as usize;
+pub const MOST_FILE: usize = crate::vault::MOST_HELD as usize;
 
 fn secret_of(user: &SymKey, key: &str) -> Result<[u8; 16], String> {
     let plain = user.decrypt_str(key).map_err(|e| e.to_string())?;

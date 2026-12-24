@@ -4,6 +4,10 @@
 //! read bound migrated the same way, and one name's 1,000,000 references in
 //! the reference index streamed. One test: the allocator is global.
 //! Run with `cargo test --release -p commonty-storage --features home-loss-protection --test scale_pins -- --ignored`.
+//! The protection's own ledger: a build without the protection writes none,
+//! and leaves one it finds as it is. Gated here, not by a `[[test]]` entry in
+//! Cargo.toml, which every package built without the tests could not parse
+#![cfg(feature = "home-loss-protection")]
 use commonty_storage::boxes::DirStore;
 use commonty_storage::pin_ledger::{self, Dep};
 use commonty_storage::reference_index::ReferenceIndex;

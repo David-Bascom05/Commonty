@@ -57,6 +57,11 @@ impl World {
 
     /// A device that reaches the users service through `transport`
     pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device {
+        self.device_asking(name, transport, None)
+    }
+
+    /// The same, asking `users_url` whether the users service answers
+    pub fn device_asking(&self, name: &str, transport: Arc<dyn Transport>, users_url: Option<String>) -> Device {
         let dir = self.tmp.path().join(name);
         Device::with_parts(
             &dir,
@@ -69,7 +74,7 @@ impl World {
                 mail_url: None,
                 mail_keys: vec![],
                 names_key: None,
-                users_url: None,
+                users_url,
                 storage_url: None,
                 storage_key: None,
                 transport_relays: Vec::new(),
@@ -94,6 +99,17 @@ pub fn alone(dir: &Path) -> Device {
         let _ = std::fs::remove_file(storage.join(f));
     }
     std::fs::write(storage.join("key"), keys.master()).unwrap();
+    again(dir)
+}
+
+/// A text another device typed under `name` meanwhile, as a sync brings it: an
+/// app's `saves` shows it among `others`. Unlocked only
+pub fn typed_elsewhere(device: &Device, name: &str, text: &[u8]) {
+    device.with_client_mut(|c| c.put_on(name, text, None).map(drop).map_err(|e| e.to_string())).unwrap();
+}
+
+/// The device of `dir` as a new start of the app finds it
+pub fn again(dir: &Path) -> Device {
     let mut cfg = Config::from_fleet();
     cfg.storage_url = None;
     cfg.storage_key = None;
@@ -225,4 +241,36 @@ impl commonty_storage_net::disks::Handle for OldBox {
             _ => self.0.handle(frame),
         }
     }
+}
+
+// `region` run while a sync holds the client, the sync given back only
+// once `region` is done: nothing in it may wait for the client (counted
+// where every wait for it begins, `Device::client_inner`, so a wait that
+// gives up counts too), and one that waits on never finishes while it is
+// out (the sync gives it back after SYNC_HELD at most): both fail by
+// themselves, on any machine. And what `region` did, timed by
+// this thread's time on a CPU, which a busy machine does not stretch: the
+// wall clock also counted every moment the thread waited for a CPU, and an
+// Intel Mac runner, four tests at once beside git pushes, timed 4 ms of
+// work at 168 ms (2026-12-21, photos_an_older_library_upgrades_...)
+const SYNC_HELD: std::time::Duration = std::time::Duration::from_secs(30);
+pub fn with_a_sync_out<T>(laptop: &Device, region: impl FnOnce() -> T) -> (T, std::time::Duration, std::time::Duration) {
+    std::thread::scope(|s| {
+        let (out_tx, out_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+        let away = s.spawn(move || laptop.with_client_away(|_| {
+            out_tx.send(()).unwrap();
+            done_rx.recv_timeout(SYNC_HELD).is_ok()
+        }));
+        out_rx.recv().unwrap();
+        let waits = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst);
+        let (cpu, wall) = (crate::thread_cpu::now(), std::time::Instant::now());
+        let out = region();
+        let (cpu, wall) = (crate::thread_cpu::now() - cpu, wall.elapsed());
+        let waited = laptop.client_waits.load(std::sync::atomic::Ordering::SeqCst) - waits;
+        let _ = done_tx.send(());
+        assert_eq!(away.join().unwrap(), Some(true), "it waited for the sync: done only after the sync gave the client back ({wall:?})");
+        assert_eq!(waited, 0, "it waited for the client {waited} times behind a sync ({wall:?})");
+        (out, cpu, wall)
+    })
 }

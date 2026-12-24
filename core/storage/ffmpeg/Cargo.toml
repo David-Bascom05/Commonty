@@ -1,0 +1,13 @@
+[package]
+name = "commonty-storage-ffmpeg"
+description = "ffmpeg over an untrusted video: contained, fed by range, and a still made with it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+getrandom = "0.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

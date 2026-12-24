@@ -21,10 +21,9 @@ use commonty_movies_core::library::{self, Kind, Library, Title, Video};
 use commonty_movies_core::meta::{self, Details};
 use commonty_movies_core::name::Parsed;
 use commonty_movies_core::progress::{self, Place, Record, Records};
-use commonty_photos_core::{fingerprint, kept};
-use commonty_photos_store::cache::{Disk, Memory, Recent};
-use commonty_photos_store::library::{CLOCK_DOUBT, GRACE};
-pub use commonty_photos_store::Blobs;
+use commonty_storage_media::cache::{self, Disk, Memory, Recent};
+pub use commonty_storage_media::Blobs;
+use commonty_storage_media::{fingerprint, kept, CLOCK_DOUBT, GRACE};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -244,7 +243,7 @@ impl Movies {
         if !ok_name(space) { return Err("not a space".into()); }
         let disk = Disk::new(dir, key)?;
         let local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        let recent = Recent::new(dir, key, recent, commonty_photos_store::cache::MOVIES)?;
+        let recent = Recent::new(dir, key, recent, cache::MOVIES)?;
         Ok(Movies { disk, recent, art: Memory::new(64 << 20), heads: Memory::new(64 << 20), fp_key, space: space.to_string(), local, changes: AtomicU64::new(0), unread: Default::default() })
     }
 
@@ -254,7 +253,7 @@ impl Movies {
     /// kept here may now go, within the cap (photos' cache.rs, Recent).
     pub fn settle(&self) { self.recent.settle(); }
     /// Who says a picture's other copy is on the boxes.
-    pub fn set_safe(&self, safe: commonty_photos_store::cache::Safe) { self.recent.set_safe(safe); }
+    pub fn set_safe(&self, safe: cache::Safe) { self.recent.set_safe(safe); }
     /// What the recent cache holds on disk now, in bytes.
     pub fn recent_bytes(&self) -> u64 { self.recent.bytes() }
 

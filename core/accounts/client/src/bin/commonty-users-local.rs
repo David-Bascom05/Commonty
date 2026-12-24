@@ -7,6 +7,9 @@
 //!       stdin: the names seed, then a <name>=<root seed> line a member. The
 //!       first member joins by the first invite and owns the fleet; each
 //!       later one is invited by it and joins; then the log is served
+//!   commonty-users-local invite <listen> -
+//!       stdin: the names seed. An empty fleet with its first invite, printed
+//!       as a person types it, then served: for a sign-up through an app
 //!   commonty-users-local remove <url> <admin>=@<file> <member>=@<file>
 //!       the admin (the first member) removes the member
 //!   commonty-users-local rotate <url> <member>=@<file> -
@@ -122,10 +125,10 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
-fn serve(listen: &str, names: &str, members: &[Member]) -> Result<(), String> {
+// the fleet's users service, empty, on this machine
+fn fleet(names: &SigningKey) -> Result<(Local, Users), String> {
     let admin_key = admin_public()?;
     let mut service = Service::new(FLEET, vec![admin_key.clone()]);
-    let names = SigningKey::from_bytes(&seed(names)?);
     service.set_mail(Some(MailSide {
         names: names.clone(),
         users: derived(&[0; 32], "users"),
@@ -139,19 +142,41 @@ fn serve(listen: &str, names: &str, members: &[Member]) -> Result<(), String> {
     let local = Local::new(service);
     *local.now.lock().unwrap_or_else(|e| e.into_inner()) = now();
     let u = Users::new(Box::new(local.clone()), FLEET, vec![admin_key]);
-    let (first, rest) = members.split_first().ok_or("name one member at least")?;
-    // the first invite, by the admin key
+    Ok((local, u))
+}
+
+// the first invite, by the admin key
+fn first_invite(u: &Users, invite: Key) -> Result<(), String> {
     let st = u.state()?;
     let act = Act::Names(Entry {
         signer: FLEET,
         seq: Users::next_names_seq(&st, &FLEET),
-        action: Action::Invite(first.invite.verifying_key().to_bytes()),
+        action: Action::Invite(invite),
         at: 0,
     });
     let sig = ssh_key::SshSig::sign(&admin(), SSH_NAMESPACE, ssh_key::HashAlg::Sha512, &u.admin_bytes(&act))
         .and_then(|s| s.to_pem(ssh_key::LineEnding::LF))
         .map_err(|e| e.to_string())?;
     u.submit(vec![u.admin_signed(&act, sig)], json!({}))?;
+    Ok(())
+}
+
+fn serve_invite(listen: &str, names: &str) -> Result<(), String> {
+    let names = SigningKey::from_bytes(&seed(names)?);
+    let (local, u) = fleet(&names)?;
+    // of no worth but to this made-up fleet, which only this machine reaches
+    let secret: [u8; 16] = derived(&names.to_bytes(), "first invite").to_bytes()[..16].try_into().map_err(|_| "no invite")?;
+    let code = commonty_accounts::codes::invite_code(&secret);
+    first_invite(&u, commonty_accounts::codes::invite_key(&secret).verifying_key().to_bytes())?;
+    println!("Invite code: {code}");
+    listening(listen, &local, &names, 0)
+}
+
+fn serve(listen: &str, names: &str, members: &[Member]) -> Result<(), String> {
+    let names = SigningKey::from_bytes(&seed(names)?);
+    let (local, u) = fleet(&names)?;
+    let (first, rest) = members.split_first().ok_or("name one member at least")?;
+    first_invite(&u, first.invite.verifying_key().to_bytes())?;
     u.hold(&first.invite, &first.name)?;
     let owner = u.sign_up(&first.invite, &first.name, &first.root, &first.device, None)?;
     for m in rest {
@@ -159,12 +184,16 @@ fn serve(listen: &str, names: &str, members: &[Member]) -> Result<(), String> {
         u.hold(&m.invite, &m.name)?;
         u.sign_up(&m.invite, &m.name, &m.root, &m.device, None)?;
     }
+    listening(listen, &local, &names, members.len())
+}
+
+fn listening(listen: &str, local: &Local, names: &SigningKey, members: usize) -> Result<(), String> {
     let addr = serve_at(listen, local.service.clone()).map_err(|e| e.to_string())?;
     println!(
         "serving the users log on {addr}: fleet {}, names key {}, {} member(s)",
         hex::encode(FLEET),
         hex::encode(names.verifying_key().to_bytes()),
-        members.len()
+        members
     );
     loop {
         std::thread::park();
@@ -205,6 +234,12 @@ fn run(args: &[String]) -> Result<(), String> {
             let members = lines.map(|m| member(m.trim())).collect::<Result<Vec<_>, _>>()?;
             serve(listen, &names, &members)
         }
+        [cmd, listen, dash] if cmd == "invite" && dash == "-" => {
+            use std::io::{BufRead, Read};
+            let mut line = String::new();
+            std::io::stdin().lock().take(4096).read_line(&mut line).map_err(|e| e.to_string())?;
+            serve_invite(listen, &line)
+        }
         [cmd, url, admin, target] if cmd == "remove" => {
             let secret_member = |m: &str| -> Result<Member, String> {
                 let (name, s) = m.split_once('=').ok_or("<name>=@<file>")?;
@@ -222,7 +257,7 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             rotate(url, &member_with(name, secret_seed(s)?)?, secret_seed(new)?)
         }
-        _ => Err("usage: commonty-users-local admin-key | serve <listen> - | remove <url> <admin>=@<file> <member>=@<file> | rotate <url> <member>=@<file> -".into()),
+        _ => Err("usage: commonty-users-local admin-key | serve <listen> - | invite <listen> - | remove <url> <admin>=@<file> <member>=@<file> | rotate <url> <member>=@<file> -".into()),
     }
 }
 

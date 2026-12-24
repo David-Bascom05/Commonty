@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+commonty-accounts-order = { path = "../../accounts/order" }
 
 [dev-dependencies]
 proptest = "1"

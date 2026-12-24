@@ -3,7 +3,7 @@
 "use strict";
 
 import { el } from "../../kit/dom.js";
-import { invoke } from "../../app.js";
+import { invoke, fail } from "../../app.js";
 
 export function montyTab() {
   const list = el("div", { className: "card rows" });
@@ -12,7 +12,7 @@ export function montyTab() {
   let state = { on: true, notes: [] };
 
   const call = async (action) => {
-    try { state = await invoke("monty", { action }); } catch { /* locked */ }
+    try { state = await invoke("monty", { action }); } catch (e) { fail(e); }
     draw();
   };
 

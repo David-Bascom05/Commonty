@@ -39,7 +39,6 @@ impl Client {
             }
         }
         if any {
-            self.rebuild_parents();
             self.find_coming();
             self.save()?;
         }
@@ -120,7 +119,7 @@ impl Client {
             let mut bundles: BTreeMap<Hash, &BundleRec> = BTreeMap::new();
             let had = refs.iter().filter(|r| !self.has_chunk(&r.id)).all(|r| {
                 let b = c.chunks.get(&r.id).and_then(|l| c.bundles.get(&l.bundle));
-                let b = b.filter(|b| b.state == BundleState::Stored && !self.cat.gone.contains(&b.id) && !self.cat.condemned.contains_key(&b.id));
+                let b = b.filter(|b| b.state == BundleState::Stored && !self.cat.gone.contains_key(&b.id) && !self.cat.condemned.contains_key(&b.id));
                 let Some(b) = b else { return false };
                 bundles.insert(b.id, b);
                 true
@@ -145,12 +144,14 @@ impl Client {
             for (id, b) in bundles {
                 self.cat.bundles.insert(id, b.clone());
             }
-            for r in refs {
+            for r in refs.iter() {
                 if let Some(l) = c.chunks.get(&r.id).filter(|_| !self.has_chunk(&r.id)) {
                     self.cat.chunks.insert(r.id, *l);
                 }
             }
-            self.cat.manifests.entry(v.content).or_insert_with(|| refs.clone());
+            if !self.cat.manifests.contains_key(&v.content) {
+                self.cat.manifests.insert(v.content, refs.clone());
+            }
             let to = (1u32..).map(|n| if n == 1 { to.clone() } else { format!("{to} ({n})") }).find(|p| self.versions_of(p).is_empty()).unwrap_or(to);
             let version = Version { id: self.cat.next_id(), path: to.into_bytes(), parent: None, ..v.clone() };
             self.insert_version(version);

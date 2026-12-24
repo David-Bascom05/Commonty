@@ -1,6 +1,13 @@
 [extend]
 useDefault = true
 
+# Commonty's limited keys (docs/design/limited-keys.md): found wherever pasted
+[[rules]]
+id = "commonty-limited-key"
+description = "Commonty limited key secret"
+regex = '''cmty_sk_[0-9A-Za-z]{46}'''
+keywords = ["cmty_sk_"]
+
 [[allowlists]]
 description = "the tests' own recovery key, which protects nothing"
 paths = ['''^tests/disks/recovery-key\.txt$''']
@@ -38,3 +45,11 @@ regexes = ['''DedicatedServerClientSecret=''']
 description = "the Android app's Firebase API key in fleet.json (docs/design/feed.md, Setting up FCM): Google treats it as public, the app carries it"
 regexTarget = "match"
 regexes = ['''AIzaSyBRq6xW8PUL9r58E2xu6ljvQrWl4wtJx8A''']
+
+[[allowlists]]
+description = "users logs the used-folder tests' own service wrote: public keys, hashes and signatures"
+paths = ['''^app/photos/tests/data/used/0\.1[23]/(log\.json|data/users-log\.jsonl)$''']
+
+[[allowlists]]
+description = "users logs a test's own service held (app/device/tests/data/releases): public keys, hashes and signatures"
+paths = ['''^app/device/tests/data/releases/0\.[0-9]+/(log\.json|data/users-log\.jsonl)$''']

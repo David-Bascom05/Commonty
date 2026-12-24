@@ -21,6 +21,7 @@ import * as signin from "./screens/signin/signin.js";
 import * as home from "./screens/home.js";
 import * as mail from "./screens/mail/mail.js";
 import * as files from "./screens/files/files.js";
+import * as buckets from "./screens/files/buckets.js";
 import * as settings from "./screens/settings/settings.js";
 import * as about from "./screens/settings/about.js";
 import * as git from "./screens/git/inapp.js";
@@ -37,10 +38,24 @@ import { spaceList, currentSpace, loadSpaces, onSpaces, pickSpace } from "./spac
 import { screenOn, onApps, settingsChanged, catalog, appOn } from "./apps.js";
 import { install as installMontyW9 } from "./screens/monty-w9.js";
 import { askCrash } from "./crash.js";
+import { confirmPopup } from "./kit/popup.js";
+import { within } from "./kit/within.js";
 import * as monty from "./monty/monty.js";
 import { cornerState } from "./kit/monty.js";
 
-export const invoke = window.__TAURI__.core.invoke;
+export function invoke(name, args) {
+  const answer = window.__TAURI__.core.invoke(name, args);
+  answer.catch((e) => { if (String(e) === "locked") foundLocked(); });
+  return answer;
+}
+// the app locked by itself: the lock screen at the first answer that says so.
+// Asked at most once a second, should the status say otherwise
+let looked = 0;
+function foundLocked() {
+  if (!status?.unlocked || Date.now() - looked < 1000) return;
+  looked = Date.now();
+  refresh().catch(fail);
+}
 export const $ = (id) => document.getElementById(id);
 
 // a secret field (a PIN, a password, the recovery key) read once, straight
@@ -56,10 +71,10 @@ export let status = null;
 const screens = {
   welcome: signin.welcome, typeCode: signin.typeCode, login: signin.login, approve: signin.approve, securityKey: signin.securityKey, recovery: signin.recovery,
   join: signin.join, pickName: signin.pickName, guestName: signin.guestName, recoveryShow: signin.recoveryShow, recoveryCheck: signin.recoveryCheck,
-  locked: signin.locked,
+  locked: signin.locked, screenLock: signin.screenLock,
   home: home.home, search: home.search,
   mail: mail.mail, compose: mail.compose, addresses: mail.addresses,
-  files: files.files, file: files.file,
+  files: files.files, file: files.file, buckets: buckets.buckets,
   settings: settings.settings, devOn: settings.devOn, addDevice: settings.addDevice, addPasskey: settings.addPasskey,
   addKey: settings.addKey, password: settings.password, changePin: settings.changePin, addBox: settings.addBox,
   closeAccount: settings.closeAccount, closedAccount: settings.closedAccount,
@@ -156,6 +171,11 @@ onApps(() => {
 function settle() {
   const s = status;
   const at = current?.screen.frame;
+  // no key can be made or opened without one
+  if (s.needsLock) {
+    if (current?.name !== "screenLock") go("screenLock");
+    return;
+  }
   if (!s.setUp) {
     if (at === "gate") return;
     if (s.joining) go("approve");
@@ -168,6 +188,7 @@ function settle() {
     // a lock ends Photos' session: its picture addresses show nothing now
     photosScreens.forgetSession();
     moviesScreens.forgetSession();
+    window.dispatchEvent(new CustomEvent("commonty-locked"));
     if (current?.name !== "locked") go("locked");
   } else if (s.account?.closed) {
     // a closed account restores or downloads, nothing else
@@ -214,6 +235,7 @@ export async function refresh() {
   settle();
   renderBanner();
   offline = Boolean(status.offline);
+  clockWrong = Boolean(status.clockWrong);
   renderOffline();
   if (account !== null && status.unlocked) accountRead(account);
   if (current?.screen.frame === "app") askCrash(invoke, status, toast);
@@ -234,10 +256,17 @@ window.addEventListener("commonty-account", () => { refresh().catch(fail); });
 
 // a service does not answer: the app says when, and when it is back
 let offline = false;
+// a wrong clock says more than "offline": nothing else mends it
+let clockWrong = false;
 function renderOffline() {
   const b = $("offline");
-  b.hidden = !offline || current?.screen.frame !== "app";
-  if (b.hidden || b.firstChild) return;
+  b.hidden = !(offline || clockWrong) || current?.screen.frame !== "app";
+  if (b.hidden) return;
+  if (clockWrong) {
+    b.replaceChildren(el("span", { text: "This device's clock is wrong, so your boxes turn it away. Set the date and time." }));
+    return;
+  }
+  if (b.querySelector("c-button")) return;
   const again = el("c-button", { label: "Try now", variant: "quiet", size: "tiny" });
   again.onclick = async () => {
     again.disabled = true;
@@ -352,10 +381,35 @@ function renderBanner() {
   }
 }
 
-export async function lock() {
+// locking, closing or quitting while Pages holds something no page took: only
+// on the person's yes (the app asks the same way, leaving.rs)
+function askLeaving(what, go) {
+  let gone = false;
+  const word = { lock: "lock", close: "close", quit: "quit" }[what];
+  confirmPopup({ title: "Something you typed is not saved",
+    text: `Pages could not save it on this device. If you ${word} now, it is gone.`,
+    yes: word[0].toUpperCase() + word.slice(1),
+    onyes: async () => { gone = true; try { await go(); } catch (e) { gone = false; fail(e); throw e; } },
+    onclose: () => { if (!gone) invoke("leave", { holds: pagesScreens.holds() }).catch(fail); } });
+}
+// what was typed is with the app, or 2 s have passed: a lock never hangs on it
+const sent = () => within(pagesScreens.sendNow(), 2000).catch(() => {});
+// closing, quitting or locking from outside the window waits for this
+window.addEventListener("commonty-ending", async () => {
+  await sent();
+  invoke("leave", { holds: pagesScreens.holds(), go: "sent" }).catch(fail);
+});
+async function lockNow() {
   await invoke("lock");
   await refresh();
 }
+export async function lock() {
+  await sent();
+  if (pagesScreens.holds()) askLeaving("lock", lockNow);
+  else await lockNow();
+}
+window.addEventListener("commonty-leaving", ({ detail }) =>
+  askLeaving(detail, detail === "lock" ? lockNow : () => invoke("leave", { holds: false, go: detail })));
 
 let toastTimer = 0;
 // a short word after an action, or what went wrong
@@ -441,6 +495,7 @@ setInterval(async () => {
   const was = status?.unlocked;
   const now = await readStatus();
   if (now.unlocked !== was || now.updateReady !== status?.updateReady || Boolean(now.offline) !== offline
+    || Boolean(now.clockWrong) !== clockWrong
     || Boolean(now.account) !== Boolean(status?.account)
     || JSON.stringify(now.settings?.apps ?? {}) !== JSON.stringify(status?.settings?.apps ?? {})
     || JSON.stringify(now.settings?.homeOrder ?? {}) !== JSON.stringify(status?.settings?.homeOrder ?? {})) await refresh();

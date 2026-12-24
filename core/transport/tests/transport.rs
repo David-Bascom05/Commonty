@@ -395,3 +395,94 @@ async fn flow_control_config_is_bounded_before_handlers() {
     }
     transport.close().await;
 }
+
+/// TCP to the relay that can be made to stall: every byte held, nothing
+/// closed, as with a cable out
+async fn stalling(to: String) -> (String, Arc<std::sync::atomic::AtomicUsize>, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}", listener.local_addr().unwrap());
+    // connections numbered below this are stalled
+    let (made, stalled) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (m, s) = (made.clone(), stalled.clone());
+    let to = to.trim_start_matches("https://").trim_end_matches('/').to_string();
+    tokio::spawn(async move {
+        while let Ok((near, _)) = listener.accept().await {
+            let n = m.fetch_add(1, Ordering::SeqCst);
+            let far = tokio::net::TcpStream::connect(&to).await.unwrap();
+            let (nr, nw) = near.into_split();
+            let (fr, fw) = far.into_split();
+            for (mut from, mut into) in [(nr, fw), (fr, nw)] {
+                let s = s.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0; 16384];
+                    loop {
+                        let Ok(len @ 1..) = from.read(&mut buf).await else { return };
+                        while n < s.load(Ordering::SeqCst) {
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
+                        if into.write_all(&buf[..len]).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        }
+    });
+    (url, made, stalled)
+}
+
+// The feed leaves a box it has not heard from for 6.5 s (commonty-feed,
+// follow.rs): over a relay too, a quiet connection is heard more often than
+// that, and one whose box's link is gone is not heard at all
+#[tokio::test(flavor = "multi_thread")]
+async fn through_a_relay_a_quiet_peer_is_heard_and_a_silent_one_is_not() {
+    use std::sync::atomic::Ordering;
+    let (_server, relay_url, cert) = relay().await;
+    let (url, made, stalled) = stalling(relay_url).await;
+    let (ra, rb) = (Roster::new(), Roster::new());
+    ra.set(public(10), a_box("home10"));
+    rb.set(public(9), a_box("home9"));
+    let make = |n: u8, roster: Arc<Roster>| {
+        let mut c = Config::new(secret(n), roster);
+        c.alpns = vec![ALPN.to_vec()];
+        c.relays = vec![url.clone()];
+        c.relay_roots = vec![cert.clone()];
+        c.relay_only = true;
+        c
+    };
+    // the box first: the connections to the relay made so far are its own
+    let b = IrohTransport::bind(make(10, rb)).await.unwrap();
+    assert!(b.online(WAIT).await);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let boxes_links = made.load(Ordering::SeqCst);
+    let a = IrohTransport::bind(make(9, ra)).await.unwrap();
+    assert!(a.online(WAIT).await);
+    let to = NodeAddr { key: b.key(), direct: vec![], relays: vec![url.clone()] };
+    let dialed = tokio::time::timeout(WAIT, a.dial(&to, ALPN)).await.unwrap().unwrap();
+    let _accepted = tokio::time::timeout(WAIT, b.accept()).await.unwrap().unwrap();
+    assert!(matches!(dialed.path(), Path::Relayed(_)), "{:?}", dialed.path());
+    // the longest it goes without a datagram, over `for_` of quiet
+    let longest = |for_: Duration| {
+        let c = dialed.clone();
+        async move {
+            let (began, mut at, mut heard, mut most) = (std::time::Instant::now(), std::time::Instant::now(), c.heard().unwrap(), Duration::ZERO);
+            while began.elapsed() < for_ {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                if c.heard().unwrap() != heard {
+                    (heard, at) = (c.heard().unwrap(), std::time::Instant::now());
+                }
+                most = most.max(at.elapsed());
+            }
+            most
+        }
+    };
+    let quiet = longest(Duration::from_secs(14)).await;
+    assert!(quiet < Duration::from_millis(6000), "{quiet:?} with nothing heard on a quiet relayed connection");
+    stalled.store(boxes_links, Ordering::SeqCst);
+    // what was on its way has arrived; then nothing
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let gone = longest(Duration::from_secs(8)).await;
+    assert!(gone >= Duration::from_millis(7500), "heard {gone:?} apart with the box's link gone");
+}
