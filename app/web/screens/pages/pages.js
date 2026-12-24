@@ -67,12 +67,17 @@ const edits = sender(async (command) => {
 });
 // what the app asks about before it locks, closes or quits
 let told = false;
-export const holds = () => edits.holds();
+export const holds = () => edits.holds() || cells.under > 0 || cells.refused;
 const flush = () => edits.flush();
 // before a lock or the end: everything typed goes to the app now, not in a frame
-// (a window that is hidden gets none)
-export const sendNow = flush;
-window.addEventListener("commonty-locked", () => { edits.empty(); mirrors.clear(); reads.forget(); });
+// (a window that is hidden gets none), the cell still open too
+export const sendNow = async () => {
+  cells.refused = false;
+  const cell = saveCell();
+  await flush();
+  cells.refused = (await cell) === false;
+};
+window.addEventListener("commonty-locked", () => { edits.empty(); cells.open = null; cells.refused = false; mirrors.clear(); reads.forget(); });
 
 function send(edit, was) {
   edits.push(shown, edit, mirrors.get(shown)?.drawn, was);
@@ -195,13 +200,25 @@ async function dbEdit(page, edits) {
   try { await ask({ do: "db_edit", page, edits }); } catch (e) { fail(e); throw e; }
 }
 
+// the cell with text that is not sent yet, and the saves under way. A field that is
+// taken out of the page does not say in every engine what was typed: it is asked
+const cells = { open: null, made: 0, under: 0, saved: null, refused: false };
+const saveCell = () => cells.open?.();
+
 function cellInput(page, col, row, state) {
   const cell = row.cells[col.id];
   // `put`: a saved value back into the field
   let put = () => {};
   const keep = cellOf(cell, (value) => ask({ do: "db_edit", page, edits: [{ do: "set_cell", row: row.id, prop: col.id, value }] }),
     (value) => { row.cells[col.id] = value; put(value); }, fail);
-  const save = (value, text) => { row.cells[col.id] = value; keep(value, text || `${col.name} emptied`); };
+  const save = (value, text) => {
+    row.cells[col.id] = value;
+    cells.made++;
+    cells.under++;
+    const kept = keep(value, text || `${col.name} emptied`).finally(() => { cells.under--; });
+    cells.saved = Promise.all([cells.saved, kept]);
+    return kept;
+  };
   if (col.type === "rollup") return el("span", { className: "dbval", text: Array.isArray(cell) ? cell.join(", ") : cell == null ? "" : String(cell) });
   if (col.type === "relation") {
     // the other database's rows, any number of them chosen
@@ -228,22 +245,50 @@ function cellInput(page, col, row, state) {
     return s;
   }
   const kind = col.type === "number" ? "number" : col.type === "date" ? "date" : "text";
-  const i = el("input", { type: kind, ariaLabel: col.name, value: kind === "date" ? dayOf(cell) : (cell ?? ""),
-    onchange: () => {
-      const v = i.value;
-      save(v === "" ? null : kind === "number" ? Number(v) : kind === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
-    } });
-  put = (v) => { i.value = kind === "date" ? dayOf(v) : (v ?? ""); };
+  let had;
+  const take = () => {
+    if (cells.open === take) cells.open = null;
+    const v = i.value;
+    if (v === had) return true;
+    had = v;
+    return save(v === "" ? null : kind === "number" ? Number(v) : kind === "date" ? { date: Date.parse(`${v}T00:00:00Z`) } : v, v);
+  };
+  const i = el("input", { type: kind, ariaLabel: col.name, oninput: () => { cells.open = take; }, onchange: take });
+  // (not over what has been typed since)
+  put = (v) => { if (cells.open === take) { had = undefined; return; } i.value = kind === "date" ? dayOf(v) : (v ?? ""); had = i.value; };
+  put(cell);
   return i;
 }
 
-async function databaseView(page, spaces) {
+async function databaseView(page, spaces, wrap) {
   const state = { sort: null, find: "", mode: "table" };
   const holder = el("div", { className: "dbwrap" });
+  const modes = el("span", { className: "dbmodes", role: "group", ariaLabel: "View" });
+  const area = el("div");
+  const read = async () => {
+    await cells.saved;
+    return ask({ do: "db_read", page, sort: state.sort, find: state.find, group: state.mode === "board" ? state.group : undefined });
+  };
+  // every redraw comes through here. A cell someone is in stays as it is (WebKit
+  // drops what is typed in a field that is replaced, without a word): drawn once it is left
+  let owed = false, reading = false;
+  const inCell = () => area.contains(document.activeElement) && document.activeElement.matches("td input, td select");
   const draw = async () => {
-    const d = await ask({ do: "db_read", page, sort: state.sort, find: state.find, group: state.mode === "board" ? state.group : undefined });
+    owed = true;
+    if (reading) return;
+    reading = true;
+    try {
+      while (owed && !inCell() && holder.isConnected) {
+        owed = false;
+        const made = cells.made, d = await read();
+        // read before something was saved: once more
+        if (inCell() || made !== cells.made) owed = true; else show(d);
+      }
+    } catch (e) { fail(e); } finally { reading = false; }
+  };
+  area.addEventListener("focusout", () => { saveCell(); if (owed) setTimeout(draw); });
+  const show = (d) => {
     state.options = d.options ?? {};
-    shown = page;
     const head = el("tr", {}, ...d.columns.map((c) => el("th", { scope: "col" },
       el("button", { type: "button", className: "dbsort", title: "Sort",
         onclick: () => { state.sort = state.sort?.prop === c.id && !state.sort.descending ? { prop: c.id, descending: true } : { prop: c.id, descending: false }; draw(); } },
@@ -253,28 +298,32 @@ async function databaseView(page, spaces) {
     const body = d.rows.map((r) => el("tr", {}, ...d.columns.map((c) => el("td", {}, cellInput(page, c, r, state))),
       el("td", {}, el("button", { type: "button", className: "dbx", ariaLabel: "Delete row", onclick: async () => { await dbEdit(page, [{ do: "delete_row", row: r.id }]); draw(); } }, icon("trash", 14)))));
     const selects = d.columns.filter((c) => c.type === "select");
-    if (state.mode === "board" && !state.group) { state.group = selects[0]?.id; if (state.group) return draw(); state.mode = "table"; }
+    if (state.mode === "board" && !state.group) { state.group = selects[0]?.id; if (state.group) { owed = true; return; } state.mode = "table"; }
     const board = state.mode === "board" ? boardView(page, d, state, draw)
       : state.mode === "list" ? listView(page, d, draw)
         : state.mode === "gallery" ? galleryView(page, d, draw)
           : state.mode === "calendar" ? calendarView(page, d, state, draw)
             : state.mode === "timeline" ? timelineView(page, d, draw) : null;
-    holder.replaceChildren(
-      el("div", { className: "dbbar" },
-        el("span", { className: "dbmodes", role: "group", ariaLabel: "View" },
-          ...[["table", "Table"], ["board", "Board"], ["list", "List"], ["gallery", "Gallery"], ["calendar", "Calendar"], ["timeline", "Timeline"]].map(([m, t]) => el("button", { type: "button", className: "plain-btn", ariaPressed: String(state.mode === m),
-            title: m === "board" && !selects.length ? "Add a Select column to group a board by" : (m === "calendar" || m === "timeline") && !d.columns.some((c) => c.type === "date") ? "Add a Date column to place rows in time" : t,
-            disabled: (m === "board" && !selects.length) || ((m === "calendar" || m === "timeline") && !d.columns.some((c) => c.type === "date")),
-            onclick: () => { state.mode = m; draw(); } }, t))),
-        el("input", { type: "search", className: "dbfind", placeholder: "Search rows", ariaLabel: "Search rows", value: state.find,
-          oninput: (e) => { state.find = e.target.value; clearTimeout(state.t); state.t = setTimeout(draw, 200); } }),
-        el("button", { type: "button", className: "plain-btn", onclick: async () => { await dbEdit(page, [{ do: "add_row", row: newId() }]); draw(); } }, icon("plus", 14), "New row")),
+    modes.replaceChildren(
+      ...[["table", "Table"], ["board", "Board"], ["list", "List"], ["gallery", "Gallery"], ["calendar", "Calendar"], ["timeline", "Timeline"]].map(([m, t]) => el("button", { type: "button", className: "plain-btn", ariaPressed: String(state.mode === m),
+        title: m === "board" && !selects.length ? "Add a Select column to group a board by" : (m === "calendar" || m === "timeline") && !d.columns.some((c) => c.type === "date") ? "Add a Date column to place rows in time" : t,
+        disabled: (m === "board" && !selects.length) || ((m === "calendar" || m === "timeline") && !d.columns.some((c) => c.type === "date")),
+        onclick: () => { state.mode = m; draw(); } }, t)));
+    area.replaceChildren(
       board ?? el("div", { className: "dbscroll" }, el("table", { className: "dbtable" }, el("thead", {}, head), el("tbody", {}, ...body))),
       ...(d.rows.length ? [] : [el("div", { className: "empty", text: state.find ? "No row matches" : "No rows yet" })]));
-    return d;
   };
-  const d = await draw();
-  redrawTable = () => { if (holder.isConnected && !holder.contains(document.activeElement)) draw().catch(fail); };
+  // the bar is not drawn again: the search field keeps the focus while it finds
+  holder.append(
+    el("div", { className: "dbbar" }, modes,
+      el("input", { type: "search", className: "dbfind", placeholder: "Search rows", ariaLabel: "Search rows",
+        oninput: (e) => { state.find = e.target.value; clearTimeout(state.t); state.t = setTimeout(draw, 200); } }),
+      el("button", { type: "button", className: "plain-btn", onclick: async () => { await dbEdit(page, [{ do: "add_row", row: newId() }]); draw(); } }, icon("plus", 14), "New row")),
+    area);
+  const d = await read();
+  show(d);
+  // the person may be on another page by now
+  if (wrap.isConnected) redrawTable = () => { if (holder.isConnected) draw(); };
   const title = el("h1", { className: "ptitle", contentEditable: "plaintext-only", role: "textbox", ariaLabel: "Title", dataset: { placeholder: "Untitled" }, textContent: d.title,
     oninput: () => { send({ do: "set_title", page, title: plain(title) }); const n = tree.find((x) => x.id === page); if (n) { n.title = plain(title); document.querySelector(".pt.on .label").textContent = n.title || "Untitled"; } } });
   const node = tree.find((n) => n.id === page);
@@ -286,7 +335,7 @@ async function databaseView(page, spaces) {
 
 const openRow = (page, d, r, redraw) => {
   const body = el("div", { className: "dbform" }, ...d.columns.map((c) => el("label", { className: "rowfield" }, el("span", { text: c.name }), cellInput(page, c, r, { options: d.options }))));
-  const p = popup({ title: r.cells.name || "Untitled", className: "pages-pop", body, onclose: redraw });
+  const p = popup({ title: r.cells.name || "Untitled", className: "pages-pop", body, onclose: () => { saveCell(); redraw(); } });
   return p;
 };
 
@@ -1043,7 +1092,7 @@ export const pages = {
       }
       shown = page;
       if (tree.find((n) => n.id === page)?.kind === "database") {
-        main.replaceChildren(await databaseView(page, spaces));
+        main.replaceChildren(await databaseView(page, spaces, wrap));
         return;
       }
       await reads.next(async () => {
@@ -1069,6 +1118,7 @@ export const pages = {
   },
   leave() {
     closeSlash();
+    saveCell();
     // on another screen too the person hears that something is not saved yet
     flush().then(() => { if (holds() && here() !== "pages") fail("Pages: something you typed is not saved yet, and is gone if you lock or close the app. Open Pages to see why."); });
   },
