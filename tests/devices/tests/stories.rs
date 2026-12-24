@@ -207,6 +207,9 @@ fn second_device_at_once(f: &Fleet) {
 
 fn box_away(f: &Fleet) {
     f.at_home(|laptop, desktop| {
+        // the second device has had the boxes' addresses a while: without
+        // them it hears of nothing until its ten-minute sync
+        desktop.reaches_boxes();
         f.world.unplug("a");
         let saved = laptop.does(json!({ "do": "save", "name": "files/away.txt", "text": "while a box is away" }));
         opens_on(desktop, "files/away.txt", &saved, SOON);
@@ -316,7 +319,9 @@ const AT_ONCE: &[Story] = &[
     Story { name: "a second device added right after sign-up signs in", red: Some("the desktop signed in"), run: second_device_at_once },
 ];
 
-// a save made with box a away opens elsewhere only once a is back
+// a box that answers nothing holds up the send, then the read, for more
+// than a minute each: 174 s until the file opens, 44 s with the box's
+// service stopped instead
 const AFTER: &[Story] = &[Story { name: "files open with one box away", red: Some("files/away.txt opens on desktop"), run: box_away }];
 
 /// The story's line of the table, and whether it went as marked
