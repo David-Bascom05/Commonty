@@ -246,6 +246,36 @@ fn a_commit_runs_again_what_did_not_pass_or_all_of_it() {
     assert!(why.contains("no branch"), "{why}");
 }
 
+// a workflow is started by hand with typed inputs, on the branch asked for
+#[test]
+fn a_workflow_is_started_by_hand_with_its_inputs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_file("garden", "main", ".commonty/workflows/hand.yml", "on:\n  workflow_dispatch:\n    inputs:\n      urgent: {type: boolean, default: false}\n      note: {type: string, required: true}\njobs:\n  plain:\n    runs-on: nixos\n    steps: [{run: make}]\n  rush:\n    if: inputs.urgent\n    runs-on: nixos\n    steps: [{run: make}]\n").unwrap();
+    let tip = main_tip(&w);
+    let local = commonty_git::app::Local::new(&tmp.path().join("git"), "david");
+    let client = || Client::open(&w.storage()).unwrap();
+    let list = commonty_git::manual::workflows(&mut client(), &local, "garden", None).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list[0]["inputs"].as_array().unwrap().len(), 2);
+    let start = |given: &[(&str, &str)], at: Option<&str>| {
+        let given = given.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        commonty_git::manual::start(&mut client(), &local, "garden", "hand.yml", at, &given)
+    };
+    assert!(start(&[], None).unwrap_err().contains("note is required"));
+    assert!(start(&[("note", "x"), ("urgent", "yes")], None).unwrap_err().contains("true or false"));
+    assert!(start(&[("note", "x")], Some("nowhere")).unwrap_err().contains("no such branch"));
+    assert!(waiting(tmp.path(), &tip).is_empty());
+
+    // false is false, not a word that is there
+    assert_eq!(start(&[("note", "x")], None).unwrap()["queued"], 1);
+    assert_eq!(waiting(tmp.path(), &tip), ["plain"]);
+    finish(tmp.path());
+    assert_eq!(start(&[("note", "x"), ("urgent", "true")], Some("main")).unwrap()["queued"], 2);
+    assert_eq!(waiting(tmp.path(), &tip), ["plain", "rush"]);
+}
+
 #[test]
 fn a_pull_requests_diff_and_line_conversations() {
     let tmp = tempfile::tempdir().unwrap();

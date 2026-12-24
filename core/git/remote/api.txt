@@ -15,6 +15,7 @@ crate: pub mod gixops
 crate: pub mod helper
 crate: pub mod images
 crate: pub mod lfs
+crate: pub mod manual
 crate: pub mod mirrors
 crate: pub mod notify
 crate: pub mod order
@@ -120,6 +121,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: R
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunDelete { repo: String, run: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunSave { repo: String, run: String, name: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunSummary { repo: String, run: String }
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: RunWorkflow { repo: String, workflow: String, reference: Option<String>, inputs: std::collections::BTreeMap<String, String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Runs { repo: String }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Search { q: String, page: Option<usize>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: SearchCode { q: String, page: Option<usize>, repo: Option<String>}
@@ -131,6 +133,7 @@ crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: T
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Tree { repo: String, reference: Option<String>, path: Option<String>}
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Visibility { repo: String, public: bool }
 crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Watch { owner: Option<String>, repo: String, level: Option<String>}
+crate::app: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Action :: Workflows { repo: String, reference: Option<String>}
 crate::app: impl Local
 crate::app: impl Local :: pub fn bare(&self, repo: &str) -> PathBuf
 crate::app: impl Local :: pub fn fill(&self, c: &mut dyn Storage, repo: &str) -> Result<(Loaded, BTreeMap<String, String>), String>
@@ -449,6 +452,8 @@ crate::lfs: pub fn install()
 crate::lfs: pub fn run(input: impl BufRead, out: &mut impl Write) -> Result<(), String>
 crate::lfs: pub fn setup(git: &Git)
 crate::lfs: pub fn store(c: &mut dyn Storage, local: &Local, repo: &str, oid: &str, file: &Path) -> Result<(), String>
+crate::manual: pub fn start(c: &mut dyn Storage, local: &Local, repo: &str, workflow: &str, asked: Option<&str>, given: &BTreeMap<String, String>) -> Result<Value, String>
+crate::manual: pub fn workflows(c: &mut dyn Storage, local: &Local, repo: &str, asked: Option<&str>) -> Result<Value, String>
 crate::mirrors: pub fn held(dirs: &[PathBuf]) -> u64
 crate::mirrors: pub fn trim(dirs: &[PathBuf], cap: u64) -> u64
 crate::mirrors: pub fn used(kept: &Path)
