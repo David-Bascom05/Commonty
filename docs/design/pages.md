@@ -402,6 +402,9 @@ Risks, and what meets them:
 - A page made in a page, or moved there, by a device that did not know it
   was deleted stands at the top level of its section, with all that is in
   it. What the deletion had seen in the page goes with it.
+- Deleting a page takes it off the list and deletes nothing in it. Each
+  section lists its deleted pages, and one put back stands where it stood
+  with all that was in it.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,

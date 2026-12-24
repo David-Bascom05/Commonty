@@ -57,6 +57,17 @@ pub struct Block {
     pub children: Vec<Block>,
 }
 
+/// A page that was deleted: when (seconds), and how many pages were in it
+#[derive(Clone, Debug)]
+pub struct Gone {
+    pub page: String,
+    pub title: String,
+    pub icon: String,
+    pub kind: String,
+    pub at: i64,
+    pub inside: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PageNode {
     pub id: String,
@@ -675,6 +686,38 @@ impl Doc {
 
     pub fn delete_page(&mut self, id: &str) -> Result<(), Error> {
         self.pages_tree().delete(tree_id(id)?).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    /// The pages that were deleted themselves, each with how many go with it
+    pub fn deleted_pages(&self) -> Vec<Gone> {
+        self.commit();
+        let t = self.pages_tree();
+        let mut out: BTreeMap<TreeID, Gone> = BTreeMap::new();
+        for n in t.nodes() {
+            if !t.is_node_deleted(&n).unwrap_or(false) { continue; }
+            let mut top = n;
+            while let Some(TreeParentId::Node(p)) = t.parent(top) { top = p; }
+            let Ok(m) = t.get_meta(top) else { continue };
+            let at = || t.get_last_move_id(&top).and_then(|i| self.doc.get_change(i)).map_or(0, |c| c.timestamp);
+            let g = out.entry(top).or_insert_with(|| Gone { page: meta_str(&m, "page"), title: meta_str(&m, "title"), icon: meta_str(&m, "icon"), kind: meta_str(&m, "kind"), at: at(), inside: 0 });
+            if top != n { g.inside += 1; }
+        }
+        out.into_values().collect()
+    }
+
+    /// A deleted page where it stood, with all that is in it; at the top level
+    /// when the page it stood in is not there
+    pub fn put_back(&mut self, page: &str) -> Result<(), Error> {
+        self.commit();
+        let t = self.pages_tree();
+        let gone = |n: &TreeID| t.is_node_deleted(n).unwrap_or(false) && !matches!(t.parent(*n), Some(TreeParentId::Node(_)));
+        let n = t.nodes().into_iter().find(|n| gone(n) && t.get_meta(*n).is_ok_and(|m| meta_str(&m, "page") == page)).ok_or(Error::NoSuchBlock)?;
+        let (parent, i) = t.get_last_move_id(&n).and_then(|i| self.before(i)).map_or((TreeParentId::Root, usize::MAX), |d| stood(&d.get_tree("pages"), &t, n));
+        self.undelete("pages", n)?;
+        let max = t.children_num(parent).unwrap_or(0) - (t.parent(n) == Some(parent)) as usize;
+        t.mov_to(n, parent, i.min(max)).map_err(corrupt)?;
         self.commit();
         Ok(())
     }

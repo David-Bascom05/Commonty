@@ -206,6 +206,8 @@ impl Pages {
             Some("db_edit") => self.db_edit(action),
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
             Some("move_page") => self.move_page(action),
+            Some("deleted") => Ok(json!({ "pages": self.deleted(action["section"].as_str().unwrap_or(PRIVATE)) })),
+            Some("put_back") => self.put_back(action["page"].as_str().ok_or("no page")?),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
             Some("prefs_read") => Ok(json!({ "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) })),
             Some("prefs") => {
@@ -229,6 +231,7 @@ impl Pages {
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
         json!({ "tree": tree, "last": last, "said": self.sync.said.take(), "behind": self.held(),
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
+            "deleted": self.sidebars.iter().map(|(s, d)| (s.clone(), json!(d.deleted_pages().len()))).collect::<serde_json::Map<_, _>>(),
             "problems": self.problems(),
             "prefs": { "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) } })
     }
@@ -670,6 +673,21 @@ impl Pages {
         let at = a["index"].as_u64().map_or(usize::MAX, |i| i as usize);
         let sb = self.sidebar(&section)?;
         sb.move_page(&node.id, parent.as_deref(), at).map_err(err)?;
+        let sid = sb.id();
+        self.touched.push(sid);
+        Ok(json!({ "ok": true }))
+    }
+
+    // the pages deleted in a section, the last one first
+    fn deleted(&self, section: &str) -> Vec<Value> {
+        let mut gone = self.sidebars.get(section).map(|d| d.deleted_pages()).unwrap_or_default();
+        gone.sort_by_key(|g| std::cmp::Reverse(g.at));
+        gone.iter().map(|g| json!({ "id": g.page, "title": g.title, "icon": g.icon, "kind": g.kind, "at": g.at, "inside": g.inside })).collect()
+    }
+
+    fn put_back(&mut self, page: &str) -> Result<Value, String> {
+        let sb = self.sidebars.values_mut().find(|d| d.deleted_pages().iter().any(|g| g.page == page)).ok_or("no such page")?;
+        sb.put_back(page).map_err(err)?;
         let sid = sb.id();
         self.touched.push(sid);
         Ok(json!({ "ok": true }))
@@ -1730,6 +1748,60 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    fn titles(p: &mut Pages) -> String {
+        let o = p.handle(&json!({ "do": "open" })).unwrap();
+        let t = o["tree"].as_array().unwrap();
+        t.iter().map(|n| format!("{}{}", if n["parent"].is_null() { "" } else { "-" }, n["title"].as_str().unwrap())).collect::<Vec<_>>().join(" ")
+    }
+
+    // A deleted page is listed with how many went with it, the last deleted
+    // first, and put back it stands where it stood, with all of them and every
+    // word, on every device; at the top when the page it stood in has gone too
+    #[test]
+    fn a_deleted_page_is_put_back_where_it_stood_with_all_in_it() {
+        let (mut ma, mut mb, _) = two();
+        let (mut a, mut b) = (Pages::new(ma.device()), Pages::new(mb.device()));
+        let add = |p: &mut Pages, parent: Option<&str>, title: &str| {
+            let id = p.handle(&json!({ "do": "add_page", "section": "private", "parent": parent })).unwrap()["id"].as_str().unwrap().to_string();
+            edit(p, &id, json!([{ "do": "set_title", "title": title }]));
+            id
+        };
+        let one = add(&mut a, None, "One");
+        let two = add(&mut a, None, "Two");
+        let three = add(&mut a, Some(&two), "Three");
+        let four = add(&mut a, Some(&three), "Four");
+        add(&mut a, Some(&two), "Five");
+        add(&mut a, None, "Six");
+        let block = a.handle(&json!({ "do": "read", "page": four })).unwrap()["blocks"][0]["id"].as_str().unwrap().to_string();
+        types(&mut a, &mut ma, &four, &block, "deep").unwrap();
+        b.pull(&mb).unwrap();
+        let all = titles(&mut a);
+        assert_eq!(all, "One Two -Three -Four -Five Six");
+        let gone = |p: &mut Pages| p.handle(&json!({ "do": "deleted", "section": "private" })).unwrap()["pages"].as_array().unwrap().iter()
+            .map(|g| format!("{} {}", g["title"].as_str().unwrap(), g["inside"])).collect::<Vec<_>>();
+        for (page, listed, back) in [(&three, "Three 1", all.as_str()), (&two, "Two 3", &all), (&one, "One 0", &all)] {
+            a.handle(&json!({ "do": "delete_page", "page": page })).unwrap();
+            assert_eq!(gone(&mut a), [listed]);
+            assert_eq!(a.handle(&json!({ "do": "open" })).unwrap()["deleted"]["private"], 1);
+            a.push(&mut ma).unwrap();
+            b.pull(&mb).unwrap();
+            assert_eq!(gone(&mut b), [listed]);
+            b.handle(&json!({ "do": "put_back", "page": page })).unwrap();
+            assert_eq!(titles(&mut b), back);
+            b.push(&mut mb).unwrap();
+            a.pull(&ma).unwrap();
+            assert_eq!(titles(&mut a), back);
+            assert!(gone(&mut a).is_empty() && gone(&mut b).is_empty());
+            assert_eq!((texts(&mut a, &four), texts(&mut b, &four)), ("deep".into(), "deep".into()));
+        }
+        // the one it stood in goes after it
+        for p in [&three, &two] { a.handle(&json!({ "do": "delete_page", "page": p })).unwrap(); }
+        assert_eq!(gone(&mut a).len(), 2);
+        a.handle(&json!({ "do": "put_back", "page": three })).unwrap();
+        assert!(titles(&mut a).contains("Three -Four"), "{}", titles(&mut a));
+        assert!(a.handle(&json!({ "do": "put_back", "page": three })).is_err(), "it is there");
     }
 
     // Two devices delete it, neither knowing of the other, and it has come back

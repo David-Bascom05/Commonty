@@ -470,6 +470,8 @@ const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared wi
 let tree = [];
 // what the app could not take from another device's objects, said under the tree
 let problems = [];
+// how many deleted pages each section has
+let deleted = {};
 let shortcuts = true;
 let open = new Set();
 
@@ -537,7 +539,8 @@ function sidebar(page, spaces) {
               el("button", { type: "button", className: "ptadd shown", ariaLabel: `New page in ${title}`, title: "New page",
                 onclick: () => newPage(null, section) }, icon("plus", 14)))),
           el("div", { role: "tree", ariaLabel: title },
-            ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" })]))));
+            ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : held ? "Not read yet" : "No pages yet" })])),
+          deleted[section] ? el("button", { type: "button", className: "plain-btn", onclick: () => deletedPages(section) }, icon("trash", 14), "Deleted") : null));
       }
     }
     const said = problems.length ? [el("details", { className: "psaid" },
@@ -655,6 +658,22 @@ function deletePage(page) {
       try { await ask({ do: "delete_page", page }); } catch (e) { fail(e); throw e; }
       go("pages", { page: n?.parent ?? undefined });
     } });
+}
+
+// the deleted pages of a section, each put back with what was in it
+async function deletedPages(section) {
+  let list;
+  try { list = (await ask({ do: "deleted", section })).pages; } catch (e) { fail(e); return; }
+  const p = popup({ title: "Deleted pages", className: "pages-pop small", body: el("div", { className: "pgone" }, ...list.map((g) => el("div", { className: "pgonerow" },
+    g.icon ? el("span", { className: "emoji", text: g.icon, ariaHidden: "true" }) : icon(g.kind === "database" ? "all" : "file", 16),
+    el("span", { className: "what" }, el("b", { text: g.title || "Untitled" }),
+      el("span", { text: [new Date(g.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }), g.inside ? `${g.inside} page${g.inside === 1 ? "" : "s"} inside` : ""].filter(Boolean).join(" · ") })),
+    el("button", { type: "button", className: "c-btn quiet", text: "Put back", ariaLabel: `Put back ${g.title || "Untitled"}`, onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      try { await ask({ do: "put_back", page: g.id }); } catch (err) { e.target.disabled = false; fail(err); return; }
+      p.close();
+      go("pages", { page: g.id });
+    } })))) });
 }
 
 // a Markdown file made into a new page
@@ -1058,6 +1077,7 @@ function hear(o) {
   // a shared space shows only its own pages; the person's own are not in it
   tree = currentSpace()?.id ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
   problems = o.problems ?? [];
+  deleted = o.deleted ?? {};
   if (o.said) fail(o.said);
   held = o.behind ?? null;
   drawHeld();
