@@ -9,9 +9,7 @@
 
 pub mod account;
 pub mod adding;
-pub mod blobs;
 pub mod boxes;
-pub mod cache;
 pub mod catalog;
 pub mod cli;
 pub mod client;
@@ -28,6 +26,7 @@ pub mod locate;
 pub mod merged;
 pub mod mine;
 pub mod piece;
+pub mod pieces;
 pub mod pipeline;
 pub mod protection;
 pub mod public;

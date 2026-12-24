@@ -2,7 +2,7 @@
 //! What a program may ask): a hard allow-list. A request is one of these,
 //! every name in it checked, or it is refused before anything runs. Account
 //! actions are not requests the agent can parse at all
-use commonty_git_core::{lfs::oid_ok, name};
+use commonty_accounts_order::name::{self, oid_ok};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

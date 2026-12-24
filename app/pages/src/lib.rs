@@ -1,5 +1,5 @@
 //! Pages (docs/design/pages.md): the window's `pages` command. The rules are
-//! app-core's `pages.rs` (tested there against a map); this is storage and
+//! `pages.rs` (tested there against a map); this is storage and
 //! this device's disk under them.
 //!
 //! Every edit is made durable on this device before the window's call
@@ -13,8 +13,13 @@
 //! write one path; every sync reads what the others wrote, checking each
 //! before it is taken. Choices (Settings, Pages) are one small file, the
 //! later write standing
-use commonty_app_core::pages::{Objects, Pages};
-use commonty_app_core::pages_boxes::{restored, Boxes, Disk, Fetched};
+pub mod pages;
+pub mod pages_boxes;
+pub mod pages_md;
+pub mod pages_pdf;
+
+use crate::pages::{Objects, Pages};
+use crate::pages_boxes::{restored, Boxes, Disk, Fetched};
 use commonty_app_device::device::Device;
 use commonty_storage::keys::Key;
 use commonty_storage::Client;
@@ -59,7 +64,7 @@ fn read_prefs(p: &mut Pages, c: &Client) {
 
 /// What the window may change in Pages: kept at once, and written to storage within seconds
 pub fn writes(action: &Value) -> bool {
-    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "prefs" | "import"))
+    matches!(action["do"].as_str(), Some("edit" | "db_edit" | "comment_add" | "comment_reply" | "comment_resolve" | "add_page" | "duplicate" | "history_restore" | "import_folder" | "import_enex" | "move_page" | "delete_page" | "put_back" | "prefs" | "import"))
 }
 
 // what a lock does with open documents: kept whole on this device, then dropped
@@ -109,16 +114,25 @@ impl PagesExt for Device {
         }
         let (out, prefs) = s.memory(|d: &mut Docs| {
             let Some(o) = d.0.as_mut() else { return Err("locked".to_string()) };
-            if writes(action) && o.pages.behind() { return Err(o.pages.why_behind()); }
-            let out = o.pages.handle(action)?;
+            // `each`: the window keeps what is not taken now and sends it again (edits.js)
+            let each = action["each"] == true;
+            if writes(action) && o.pages.behind() {
+                let why = o.pages.why_behind();
+                return if each { Ok((json!({ "wait": why }), String::new())) } else { Err(why) };
+            }
+            let mut out = o.pages.handle(action)?;
             if writes(action) {
                 // kept on this device before the window hears back: a failed save, a lock or a crash after this loses nothing
                 let mut disk = Disk { dir: &o.dir, seal: o.seal, device: o.device };
-                o.pages.after_edit(&mut disk, now_ms()).map_err(|e| format!("could not keep the change on this device: {e}"))?;
+                match o.pages.after_edit(&mut disk, now_ms()) {
+                    // the documents have it, the disk has not
+                    Err(e) if each => out["unwritten"] = json!(e),
+                    kept => kept.map_err(|e| format!("could not keep the change on this device: {e}"))?,
+                }
             }
             Ok((out, json!({ "resume": o.pages.prefs.resume, "shortcuts": o.pages.prefs.shortcuts }).to_string()))
         }).ok_or("locked")??;
-        if writes(action) {
+        if writes(action) && out["wait"].is_null() && out["unwritten"].is_null() {
             let flush = |c: &mut Client| {
                 s.memory(|d: &mut Docs| {
                     let Some(o) = d.0.as_mut() else { return Err("locked".to_string()) };
@@ -144,32 +158,38 @@ const READ_MOST: usize = 32 << 20;
 /// During a sync: what this device has not written goes out, what the
 /// others wrote comes in, and a snapshot goes out where one is due
 fn sync_pages(sitting: &Sitting, client: &mut Client) {
-    sync_open(&|f| { sitting.memory(|d: &mut Docs| f(&mut d.0)); }, &sitting.device().dir, client);
+    if sync_open(&|f| { sitting.memory(|d: &mut Docs| f(&mut d.0)); }, &sitting.device().dir, client) {
+        // the window is told after the sync, and reads the open page again
+        sitting.device().changed.lock().unwrap_or_else(|e| e.into_inner()).insert("pages");
+    }
 }
 
 // gives the open documents for one step of a sync, and takes them back
 type Documents<'a> = &'a dyn Fn(&mut dyn FnMut(&mut Option<Open>));
 
 // the sync's work on the open documents (none yet: opened here if this device kept any).
-// `held` gives them for one step; the boxes are asked between the steps
-fn sync_open(held: Documents, dir: &std::path::Path, client: &mut Client) {
+// `held` gives them for one step; the boxes are asked between the steps.
+// Whether anything came in
+fn sync_open(held: Documents, dir: &std::path::Path, client: &mut Client) -> bool {
     let mut open = false;
     held(&mut |d| open = d.is_some());
     if !open {
         // a sync at unlock reaches what was kept before the page was opened: opened here, no
         // rule that Pages must have been
         let kept = dir.join("pages");
-        if !kept.exists() { return; }
+        if !kept.exists() { return false; }
         let mut new = match open_with(kept, client) {
             Ok(o) => Some(o),
-            Err(e) => { eprintln!("pages: left for the next sync: {e}"); return; }
+            Err(e) => { eprintln!("pages: left for the next sync: {e}"); return false; }
         };
         held(&mut |d| if d.is_none() { *d = new.take(); });
     }
-    if let Err(e) = sync_steps(held, client) { eprintln!("pages: left for the next sync: {e}"); }
+    let mut taken = 0;
+    if let Err(e) = sync_steps(held, client, &mut taken) { eprintln!("pages: left for the next sync: {e}"); }
+    taken > 0
 }
 
-fn sync_steps(held: Documents, client: &mut Client) -> Result<(), String> {
+fn sync_steps(held: Documents, client: &mut Client, taken: &mut usize) -> Result<(), String> {
     let step = |f: &mut dyn FnMut(&mut Open) -> Result<(), String>| {
         let mut done = Err("locked".to_string());
         held(&mut |d| if let Some(o) = d { done = f(o) });
@@ -193,7 +213,7 @@ fn sync_steps(held: Documents, client: &mut Client) -> Result<(), String> {
         }
         step(&mut |o| {
             let boxes = Boxes { client: &mut *client, dir: &o.dir, seal: o.seal };
-            o.pages.pull(&Fetched { boxes, got: std::mem::take(&mut got) }).map(|_| ())
+            o.pages.pull(&Fetched { boxes, got: std::mem::take(&mut got) }).map(|n| *taken += n)
         })?;
         if !more { break; }
     }
@@ -215,6 +235,15 @@ impl commonty_app_device::hooks::Service for PagesService {
             eprintln!("pages: left for the next sync: the client is out");
         }
     }
+    // the member's own space changed (a feed signal): read at once when it was
+    // a page of the open documents
+    fn records_changed(&self, device: &Device) {
+        let Some(sitting) = device.this_sitting() else { return };
+        device.with_client_away(|c| {
+            let new = sitting.memory(|d: &mut Docs| d.0.as_mut().is_some_and(|o| !o.pages.unread(&Boxes { client: &mut *c, dir: &o.dir, seal: o.seal }).is_empty()));
+            if new == Some(true) { sync_pages(&sitting, c); }
+        });
+    }
 }
 
 /// Tell the device what Pages keeps and what it must hear of
@@ -229,6 +258,8 @@ pub mod prelude {
 
 #[cfg(all(test, unix))]
 mod e2e_hold;
+#[cfg(test)]
+mod e2e_open_page;
 
 #[cfg(test)]
 mod tests {
@@ -250,7 +281,7 @@ mod tests {
     }
 
     // a laptop and a phone it approved: one account, two real storage clients over shared boxes
-    fn two_devices(dir: &std::path::Path) -> (Client, Client) {
+    pub(crate) fn two_devices(dir: &std::path::Path) -> (Client, Client) {
         two_devices_on(dir, &boxes())
     }
 
@@ -276,12 +307,12 @@ mod tests {
     }
 
     // the sync's work on documents a test holds itself
-    fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Client) {
+    pub(crate) fn sync_open(state: &mut Option<Open>, dir: &std::path::Path, client: &mut Client) -> bool {
         let state = std::cell::RefCell::new(state);
-        super::sync_open(&|f| f(&mut state.borrow_mut()), dir, client);
+        super::sync_open(&|f| f(&mut state.borrow_mut()), dir, client)
     }
 
-    fn open_with(dir: PathBuf, client: &mut Client) -> Open {
+    pub(crate) fn open_with(dir: PathBuf, client: &mut Client) -> Open {
         super::open_with(dir, client).unwrap()
     }
 

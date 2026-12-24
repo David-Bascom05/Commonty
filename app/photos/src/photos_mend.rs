@@ -76,7 +76,7 @@ impl PhotosMendExt for Device {
         }
         if read > 0 { eprintln!("photos: {read} videos and HEIC dated from their own files, {moved} moved"); }
         if !self.photos_mend_raw(&p, &b) { return; }
-        if !commonty_movies_convert::still::available() { return; }
+        if !commonty_storage_ffmpeg::still::available() { return; }
         let tried_at = self.dir.join("photos").join(TRIED);
         let mut tried: HashSet<String> = std::fs::read_to_string(&tried_at).unwrap_or_default().lines().map(String::from).collect();
         let ids: Vec<[u8; 32]> = p.read().unwrap_or_else(|e| e.into_inner()).pictureless().into_iter().filter(|i| !tried.contains(&hex::encode(i))).collect();
@@ -90,7 +90,7 @@ impl PhotosMendExt for Device {
                 let want = (item.width, item.height);
                 match lib.frame_source(&b, &id) { Ok((s, t)) => (s, t, want), Err(e) => { eprintln!("photos: frames stopped: {e}"); return; } }
             };
-            let frame = commonty_movies_convert::still::frame_of(src, total).filter(|j| shaped_like(j, want));
+            let frame = commonty_storage_ffmpeg::still::frame_of(src, total).filter(|j| shaped_like(j, want));
             let Some(jpeg) = frame else {
                 tried.insert(hex::encode(id));
                 let _ = std::fs::write(&tried_at, tried.iter().cloned().collect::<Vec<_>>().join("\n"));

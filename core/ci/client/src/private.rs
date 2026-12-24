@@ -6,6 +6,7 @@ use crate::{
     start::{Evidence, Permit, Pins},
     transport::{self, Delivery, Stage, TransportInfo},
 };
+pub use commonty_control_jobs::Deliveries;
 use commonty_control_worker::{
     protocol::{start_scope, JobAssignment},
     wire::Envelope,
@@ -18,18 +19,6 @@ use zeroize::Zeroizing;
 /// How long the owner's permits stand: the box stages and starts the job
 /// within this of the app sending it (a box away has the app send again)
 pub const PERMIT_SECONDS: u64 = 110;
-
-/// The delivery object in storage: two deliveries sealed to the box (hex),
-/// the first to stage the job (preparation only), the second to start it;
-/// and the assignment they are for, in the clear (identifiers only), which
-/// the box sets up before it opens either
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Deliveries {
-    pub assignment: JobAssignment,
-    pub prepare: String,
-    pub execute: String,
-}
 
 /// What the app keeps to read the job's results
 #[derive(Clone, Serialize, Deserialize)]

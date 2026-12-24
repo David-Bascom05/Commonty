@@ -17,8 +17,6 @@
 //! In the person's own storage:
 //!   music/p/pl/<id>, music/p/marks/<space>, music/p/h/<device>/<month>,
 //!   music/p/queue, music/p/settings  (mine.rs)
-mod fingerprint;
-mod kept;
 pub mod mine;
 
 use commonty_music_core::access::{self, Rung};
@@ -27,8 +25,9 @@ use commonty_music_core::history::{self, Play};
 use commonty_music_core::names::{self, Kind, Library, Personal};
 use commonty_music_core::rights::{self, Action, Rights, Standing, Version};
 use commonty_music_core::tags::{self, Tags};
-use commonty_storage::cache::{Disk, Memory};
-pub use commonty_storage::blobs::Blobs;
+use commonty_storage_media::cache::{Disk, Memory};
+use commonty_storage_media::{fingerprint, kept};
+pub use commonty_storage_media::Blobs;
 use mine::{Item, Mark, Marks, Played, Playlist, Queue, Servers, Settings, Source, Sub, Subscriptions};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

@@ -733,7 +733,10 @@ Built:
   (`pending`), its failure, and whether it is unmade or purging.
 - Purge (built 2026-12-12): only from Trash. The box frees its disks, key
   and user; the controller forgets the computer once the box says it did,
-  and keeps it, in Trash, when the purge failed.
+  and keeps it, in Trash, when the purge failed. It removes the disks from
+  Trash and from the computers both (a restore cut short leaves them back
+  there under a record still in Trash), and only once nothing of the computer
+  runs.
 - The `compute-storage` VM test: the real storage service (its router and
   attach socket, handed to the compute service's group) beside the real
   compute service; two computers on their owner's network, one reaching

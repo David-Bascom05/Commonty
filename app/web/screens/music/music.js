@@ -24,6 +24,8 @@ const ask = (action) => {
 let lib = null;
 let base = null;
 export function forgetSession() { lib = null; base = null; stopPolling(); }
+// a lock ends the session: what it held is let go (app.js tells every screen by this event)
+window.addEventListener("commonty-locked", forgetSession);
 const art = (name) => (name && base ? `${base}mu/${name}` : null);
 // what timing the walk reads
 window.__music = { first: -1, play: -1, answered: 0, before: -1 };

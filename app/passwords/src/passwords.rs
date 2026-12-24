@@ -218,17 +218,17 @@ impl Store for DeviceStore {
     }
 
     fn put_on(&self, name: &str, bytes: &[u8], made_from: Option<&str>) -> Result<Option<String>, String> {
-        self.with(|d| d.with_client_lent(|c| write_on(c, name, bytes, made_from))).map(Some)
+        self.with(|d| d.by("passwords").with_client_lent(|c| write_on(c, name, bytes, made_from))).map(Some)
     }
 
     fn delete_version(&self, name: &str, version: &str) -> Result<bool, String> {
-        self.with(|d| d.with_client_lent(|c| delete_one(c, name, version)))
+        self.with(|d| d.by("passwords").with_client_lent(|c| delete_one(c, name, version)))
     }
 
     fn put(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         let p = path(name)?;
         self.with(|d| {
-            d.with_client_lent(|c| {
+            d.by("passwords").with_client_lent(|c| {
                 c.put(&p, bytes).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })
@@ -262,7 +262,7 @@ impl Store for DeviceStore {
             todo.push((path(name)?, bytes.as_deref()));
         }
         self.with(|d| {
-            d.with_client_lent(|c| {
+            d.by("passwords").with_client_lent(|c| {
                 for (path, bytes) in &todo {
                     match bytes {
                         Some(b) => {
@@ -281,7 +281,7 @@ impl Store for DeviceStore {
     fn delete(&self, name: &str) -> Result<(), String> {
         let target = path(name)?;
         self.with(|d| {
-            d.with_client_lent(|c| {
+            d.by("passwords").with_client_lent(|c| {
                 c.delete(&target).map_err(|e| e.to_string())?;
                 c.save().map_err(|e| e.to_string())
             })
