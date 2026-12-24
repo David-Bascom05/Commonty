@@ -109,13 +109,21 @@ pub struct View<S: Seal> {
 
 /// Builds the sealed image of `cells`
 pub fn build<S: Seal>(cells: &Cells, declared: &Declared, seal: &S) -> Vec<u8> {
-    let mut tables: BTreeMap<&str, Vec<(RecordId, Record)>> = BTreeMap::new();
+    // ids and field names first; the records themselves a page at a time, so
+    // that they are never all held a second time
+    let mut tables: BTreeMap<&str, (Vec<RecordId>, BTreeSet<String>)> = BTreeMap::new();
     let mut last = None;
     for key in cells.map.keys() {
         if last != Some((&*key.table, key.record)) {
             last = Some((&*key.table, key.record));
             if let Some(r) = record(cells, &key.table, &key.record) {
-                tables.entry(&key.table).or_default().push((key.record, r));
+                let (ids, fields) = tables.entry(&key.table).or_default();
+                ids.push(key.record);
+                for name in r.into_keys() {
+                    if !fields.contains(&name) {
+                        fields.insert(name);
+                    }
+                }
             }
         }
     }
@@ -128,29 +136,42 @@ pub fn build<S: Seal>(cells: &Cells, declared: &Declared, seal: &S) -> Vec<u8> {
         dir.varint(sealed.len() as u64);
         blobs.raw(&sealed);
     };
+    let searched: BTreeSet<&str> = declared.words.iter().map(|w| w.0.as_str()).collect();
+    let mut by_value: Vec<Vec<(Vec<u8>, RecordId)>> = vec![Vec::new(); declared.by_value.len()];
+    let mut by_word: Vec<Vec<(Vec<u8>, RecordId)>> = vec![Vec::new(); searched.len()];
     let mut dir = Writer::default();
     dir.varint(tables.len() as u64);
-    for (name, rows) in &tables {
-        let fields: Vec<&str> = rows.iter().flat_map(|r| r.1.keys().map(String::as_str)).collect::<BTreeSet<_>>().into_iter().collect();
+    for (name, (ids, fields)) in &tables {
         dir.bytes(name.as_bytes());
         dir.varint(fields.len() as u64);
-        for f in &fields {
+        for f in fields {
             dir.bytes(f.as_bytes());
         }
-        dir.varint(rows.len().div_ceil(ROWS) as u64);
-        for page in rows.chunks(ROWS) {
-            dir.raw(&page[0].0);
+        dir.varint(ids.len().div_ceil(ROWS) as u64);
+        for page in ids.chunks(ROWS) {
+            let rows: Vec<(RecordId, Record)> = page.iter().filter_map(|id| Some((*id, record(cells, name, id)?))).collect();
+            dir.raw(&page[0]);
             dir.varint(page.len() as u64);
-            put(&mut dir, &page.iter().flat_map(|r| r.0).collect::<Vec<u8>>());
-            for field in &fields {
+            put(&mut dir, &page.concat());
+            for field in fields {
                 let mut ends = Vec::with_capacity(page.len() * 4);
                 let mut values = Vec::new();
-                for (_, r) in page {
-                    values.extend_from_slice(r.get(*field).map_or(&[][..], Vec::as_slice));
+                for (_, r) in &rows {
+                    values.extend_from_slice(r.get(field).map_or(&[][..], Vec::as_slice));
                     ends.extend_from_slice(&(values.len() as u32).to_le_bytes());
                 }
                 ends.extend(values);
                 put(&mut dir, &ends);
+            }
+            for (id, r) in &rows {
+                for ((table, field), entries) in declared.by_value.iter().zip(&mut by_value) {
+                    if table == name {
+                        entries.extend(r.get(field).map(|v| (v.clone(), *id)));
+                    }
+                }
+                if let Some(i) = searched.iter().position(|t| t == name) {
+                    by_word[i].extend(filed(declared, name, r).into_iter().map(|w| (w.into_bytes(), *id)));
+                }
             }
         }
     }
@@ -167,18 +188,15 @@ pub fn build<S: Seal>(cells: &Cells, declared: &Declared, seal: &S) -> Vec<u8> {
             put(dir, &w.0);
         }
     };
-    let rows = |table: &str| tables.get(table).map_or(&[][..], Vec::as_slice);
     dir.varint(declared.by_value.len() as u64);
-    for (table, field) in &declared.by_value {
+    for ((table, field), entries) in declared.by_value.iter().zip(by_value) {
         dir.bytes(table.as_bytes());
         dir.bytes(field.as_bytes());
-        index(&mut dir, rows(table).iter().filter_map(|(id, r)| Some((r.get(field)?.clone(), *id))).collect());
+        index(&mut dir, entries);
     }
-    let searched: BTreeSet<&str> = declared.words.iter().map(|w| w.0.as_str()).collect();
     dir.varint(searched.len() as u64);
-    for table in searched {
+    for (table, entries) in searched.iter().zip(by_word) {
         dir.bytes(table.as_bytes());
-        let entries = rows(table).iter().flat_map(|(id, r)| filed(declared, table, r).into_iter().map(|w| (w.into_bytes(), *id))).collect();
         index(&mut dir, entries);
     }
     let mut image = Writer::default();

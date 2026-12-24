@@ -141,6 +141,7 @@ crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn changed_since(&se
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn drop_own_from(&mut self, n: u64)
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn held_bytes(&self) -> usize
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn make_checkpoint(&mut self) -> Checkpoint
+crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn offer_checkpoint(&mut self) -> Vec<u8>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn open(log: LogId, disk: D, seal: S, access: Access) -> std::io::Result<Self>
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn owes_ack(&self) -> bool
 crate::replica: impl<D: Disk, S: Seal> Replica<D, S> :: pub fn own_differs(&self, head: &[u8], sent: u64) -> bool
@@ -187,6 +188,7 @@ crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct
 crate::state: #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)] pub struct Key :: pub table: Arc<str>
 crate::state: impl Cells
 crate::state: impl Cells :: pub fn apply(&mut self, op: &Op, num: u64, at: OpRef)
+crate::state: impl Cells :: pub fn deleted_under(&self, under: impl Fn(&OpRef) -> bool) -> std::collections::BTreeSet<(Arc<str>, RecordId)>
 crate::state: impl Cells :: pub fn forget(&mut self, under: impl Fn(&OpRef) -> bool) -> bool
 crate::state: impl Cells :: pub fn is_deleted(&self, table: &str, record: &RecordId) -> bool
 crate::state: impl Cells :: pub fn key(&mut self, op: &Op) -> Key

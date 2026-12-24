@@ -42,6 +42,7 @@ quarter of the time):
 | Merge 10,000 changes from another device, screen not held up | 100 ms |
 | One small change, bytes sent | under 512 |
 | Memory | grows with what is looked at, not with what is kept |
+| Memory today, two devices of 100,000 entries in one test | at most 900 MB, 520 MB held (`store/tests/memory.rs`) |
 | Storage over years | levels off with live data, not with history |
 
 **Not for:** large files, page text and trees (Loro), Git objects, backup chunk

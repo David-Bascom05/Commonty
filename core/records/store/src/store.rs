@@ -769,8 +769,8 @@ impl Store {
                 }
             }
         }
-        let cp = self.replica.make_checkpoint();
-        let sealed = self.keys.seal_as(&name, &cp.manifest()).ok_or(Error::Keys)?;
+        let manifest = self.replica.offer_checkpoint();
+        let sealed = self.keys.seal_as(&name, &manifest).ok_or(Error::Keys)?;
         for b in able {
             b.put(&name, &sealed)?;
         }

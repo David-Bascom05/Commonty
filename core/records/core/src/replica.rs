@@ -10,6 +10,8 @@ use crate::{hash, Access, Hash, LogId, Seal};
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
+/// a batch of more changes than this is not kept decoded
+const SHED_OVER: usize = 16;
 const E_BATCH: u8 = 1;
 const E_BASE: u8 = 2;
 const E_CANDIDATE: u8 = 3;
@@ -32,6 +34,8 @@ pub enum Refused {
 }
 
 struct Held {
+    /// its changes were let go once applied; they are read from `sealed` again
+    shed: bool,
     /// written by this copy of this device
     own: bool,
     hash: Hash,
@@ -194,7 +198,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// What this log had added to a counter before its batch `before`
     fn own_total(&self, op: &Op, before: u64) -> u64 {
         let same = |o: &&Op| o.kind == Kind::Counter && o.table == op.table && o.record == op.record && o.field == op.field && o.member == op.member;
-        let held = self.held.range((self.log, 0)..(self.log, before)).rev().find_map(|(_, v)| v.first()?.batch.ops.iter().rev().find(same)?.value.clone());
+        let held = self.held.range((self.log, 0)..(self.log, before)).rev().find_map(|((_, n), v)| self.ops(&self.log, *n, v.first()?).iter().rev().find(|o| same(o))?.value.clone());
         let folded = || {
             let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
             self.base.checkpoint.cells()?.shown(&key).map(|v| v.bytes.clone())
@@ -269,7 +273,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             for n in count(before, log)..head.count {
                 // a fork holds several under one number: all they touch
                 for h in self.held.get(&(*log, n))? {
-                    out.extend(h.batch.ops.iter().map(|o| (o.table.clone(), o.record)));
+                    out.extend(self.ops(log, n, h).iter().map(|o| (o.table.clone(), o.record)));
                 }
             }
         }
@@ -319,7 +323,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             v.own |= own;
             return false;
         }
-        variants.push(Held { own, hash, sealed: sealed.to_vec(), batch });
+        variants.push(Held { shed: false, own, hash, sealed: sealed.to_vec(), batch });
         true
     }
 
@@ -347,7 +351,32 @@ impl<D: Disk, S: Seal> Replica<D, S> {
             self.fold = fold;
         }
         self.settle();
+        self.shed();
         true
+    }
+
+    /// A held batch's changes
+    fn ops<'a>(&self, log: &LogId, n: u64, h: &'a Held) -> std::borrow::Cow<'a, [Op]> {
+        use std::borrow::Cow;
+        match h.shed {
+            false => Cow::Borrowed(&h.batch.ops),
+            // it opened when it was taken, under the same keys
+            true => Cow::Owned(self.seal.open(log, n, &h.sealed).as_deref().and_then(Batch::decode).map(|b| b.ops).unwrap_or_default()),
+        }
+    }
+
+    /// Lets go of the decoded changes of large batches that have been applied:
+    /// decoded, they are several times their sealed size
+    fn shed(&mut self) {
+        let applied = &self.fold.applied;
+        for ((log, n), variants) in &mut self.held {
+            if *n < count(applied, log) {
+                for h in variants.iter_mut().filter(|h| !h.shed && h.batch.ops.len() > SHED_OVER) {
+                    h.batch.ops = Vec::new();
+                    h.shed = true;
+                }
+            }
+        }
     }
 
     /// The batch of `(log, n)` that counts, if one does
@@ -422,7 +451,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
                     }
                     let Some(held) = self.chosen(&log, n).filter(|h| self.ready(fold, h)) else { break };
                     let b = &held.batch;
-                    for (index, op) in b.ops.iter().enumerate() {
+                    for (index, op) in self.ops(&log, n, held).iter().enumerate() {
                         fold.cells.apply(op, b.num, OpRef { log, n, index: index as u32 });
                     }
                     if let Some(ack) = b.ack {
@@ -448,6 +477,7 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         self.advance(&mut fold, None);
         self.fold = fold;
         self.settle();
+        self.shed();
     }
 
     /// The highest number this device has seen on a batch
@@ -486,12 +516,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     /// none of whose batches has left this device (a number sent twice with
     /// two contents is a fork). The journal changes at once or not at all.
     pub fn rewrite_own(&mut self) -> Result<(), Refused> {
-        let own: Vec<(u64, Batch)> = self.held.range((self.log, 0)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some((*n, v.first()?.batch.clone()))).collect();
+        let own: Vec<(u64, Vec<Op>)> = self.held.range((self.log, 0)..=(self.log, u64::MAX)).filter_map(|((_, n), v)| Some((*n, self.ops(&self.log, *n, v.first()?).into_owned()))).collect();
         self.held.retain(|(log, _), _| *log != self.log);
         self.refold();
-        for (_, old) in own {
-            let time = old.ops.first().map_or(0, |o| o.time);
-            let (n, plain, batch) = self.next(old.ops, time)?;
+        for (_, ops) in own {
+            let time = ops.first().map_or(0, |o| o.time);
+            let (n, plain, batch) = self.next(ops, time)?;
             let sealed = self.seal.seal(&self.log, n, &plain);
             self.take_own(n, &plain, sealed, batch);
         }
@@ -546,11 +576,12 @@ impl<D: Disk, S: Seal> Replica<D, S> {
 
     fn take_own(&mut self, n: u64, plain: &[u8], sealed: Vec<u8>, batch: Batch) {
         self.ack = None;
-        self.held.insert((self.log, n), vec![Held { own: true, hash: hash(plain), sealed, batch }]);
+        self.held.insert((self.log, n), vec![Held { shed: false, own: true, hash: hash(plain), sealed, batch }]);
         let mut fold = std::mem::take(&mut self.fold);
         self.advance(&mut fold, None);
         self.fold = fold;
         self.settle();
+        self.shed();
     }
 
     fn ahead_of_base(&self, f: &Frontier) -> bool {
@@ -570,9 +601,11 @@ impl<D: Disk, S: Seal> Replica<D, S> {
     }
 
     fn checkpoint_of(&self, fold: &Fold) -> Checkpoint {
-        let mut cells = fold.cells.clone();
         let under = &self.base.checkpoint.frontier;
-        let forgot = self.may_forget(&fold.applied) && cells.forget(|at| at.n < count(under, &at.log));
+        let gone = |at: &OpRef| at.n < count(under, &at.log);
+        // copied only if there is something to forget
+        let mut cells = std::borrow::Cow::Borrowed(&fold.cells);
+        let forgot = self.may_forget(&fold.applied) && !fold.cells.deleted_under(gone).is_empty() && cells.to_mut().forget(gone);
         let mut floor = self.base.checkpoint.floor.clone();
         if forgot {
             floor = under.iter().map(|(log, h)| (*log, h.count)).collect();
@@ -585,6 +618,15 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let cp = self.checkpoint_of(&self.fold);
         self.take_candidate(cp.clone());
         cp
+    }
+
+    /// [`Replica::make_checkpoint`] where only what names it is wanted: its
+    /// pages are not copied
+    pub fn offer_checkpoint(&mut self) -> Vec<u8> {
+        let cp = self.checkpoint_of(&self.fold);
+        let manifest = cp.manifest();
+        self.take_candidate(cp);
+        manifest
     }
 
     fn take_candidate(&mut self, cp: Checkpoint) {
@@ -607,12 +649,17 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         if cp.access != self.access.version || cp.after != self.base.id || !self.ahead_of_base(&cp.frontier) {
             return false;
         }
-        let mut fold = self.base_fold();
-        self.advance(&mut fold, Some(&cp.frontier));
-        if fold.applied != cp.frontier {
-            return false;
-        }
-        let own = self.checkpoint_of(&fold);
+        // what is applied here is what it names: no second fold is needed
+        let own = if self.fold.applied == cp.frontier {
+            self.checkpoint_of(&self.fold)
+        } else {
+            let mut fold = self.base_fold();
+            self.advance(&mut fold, Some(&cp.frontier));
+            if fold.applied != cp.frontier {
+                return false;
+            }
+            self.checkpoint_of(&fold)
+        };
         if own.manifest() != manifest {
             return false;
         }
@@ -684,21 +731,24 @@ impl<D: Disk, S: Seal> Replica<D, S> {
         let seen_floor = |b: &Batch| floor.iter().all(|(log, n)| if *log == b.log { b.n >= *n } else { *n == 0 || b.seen.iter().any(|s| s.0 == *log && s.1 >= *n) });
         let now = now.cells();
         let own = || self.held.range((self.log, from)..=(self.log, u64::MAX)).flat_map(|((_, n), v)| v.iter().filter(|h| h.own).map(move |h| (*n, h)));
-        let created: std::collections::BTreeSet<(&str, [u8; 16])> = own().filter(|(_, h)| seen_floor(&h.batch)).flat_map(|(_, h)| &h.batch.ops).filter(|o| o.creates).map(|o| (o.table.as_str(), o.record)).collect();
+        let mut created = std::collections::BTreeSet::new();
+        for (n, h) in own().filter(|(_, h)| seen_floor(&h.batch)) {
+            created.extend(self.ops(&self.log, n, h).iter().filter(|o| o.creates).map(|o| (o.table.clone(), o.record)));
+        }
         let (mut safe, mut unsure) = (Vec::new(), Vec::new());
         for (n, h) in own() {
             // everything there now was seen when this was written
             // its own counts only before `from`, or as these changes made it:
             // past there a copy of this device may have written
             let seen = |v: &Vec<crate::state::Value>| v.iter().all(|v| v.at.n < h.batch.saw(&v.at.log) || (v.at.log == self.log && (v.at.n < from || (v.at.n <= n && self.held.get(&(self.log, v.at.n)).is_some_and(|mine| mine.iter().any(|m| m.batch.num == v.num))))));
-            for op in &h.batch.ops {
+            for op in self.ops(&self.log, n, h).iter() {
                 let mut op = op.clone();
                 if op.kind == Kind::Counter {
                     let total = op.value.as_deref().and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes);
                     op.value = Some(total.saturating_sub(self.own_total(&op, from)).to_le_bytes().to_vec());
                 }
                 let key = Key { table: op.table.as_str().into(), record: op.record, field: op.field.as_str().into(), member: op.member.clone(), kind: op.kind };
-                let exists = now.record(&op.table, &op.record).next().is_some() || created.contains(&(op.table.as_str(), op.record));
+                let exists = now.record(&op.table, &op.record).next().is_some() || created.contains(&(op.table.clone(), op.record));
                 let deleted_unseen = now.record(&op.table, &op.record).any(|(k, v)| &*k.field == DELETED && !seen(v));
                 if exists && !deleted_unseen && now.map.get(&key).is_none_or(seen) {
                     safe.push(op);

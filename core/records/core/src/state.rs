@@ -72,6 +72,9 @@ impl Cells {
         if let Some(bytes) = &op.value {
             let new = value(bytes);
             let i = values.partition_point(|v| v.stamp() < new.stamp());
+            // nearly every cell has one value, and a Vec's first push makes
+            // room for four
+            values.reserve_exact(1);
             values.insert(i, new);
         }
         if values.is_empty() {
@@ -99,14 +102,18 @@ impl Cells {
         }
     }
 
-    /// Forgets records deleted by a write under `frontier`
-    pub fn forget(&mut self, under: impl Fn(&OpRef) -> bool) -> bool {
-        let gone: std::collections::BTreeSet<(Arc<str>, RecordId)> = self
-            .map
+    /// The records deleted by a write that is `under`
+    pub fn deleted_under(&self, under: impl Fn(&OpRef) -> bool) -> std::collections::BTreeSet<(Arc<str>, RecordId)> {
+        self.map
             .iter()
             .filter(|(k, v)| &*k.field == DELETED && k.kind == Kind::Latest && v.last().is_some_and(|v| v.bytes == [1] && under(&v.at)))
             .map(|(k, _)| (k.table.clone(), k.record))
-            .collect();
+            .collect()
+    }
+
+    /// Forgets those
+    pub fn forget(&mut self, under: impl Fn(&OpRef) -> bool) -> bool {
+        let gone = self.deleted_under(under);
         if gone.is_empty() {
             return false;
         }
