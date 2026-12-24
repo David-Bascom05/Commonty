@@ -1165,6 +1165,50 @@ Not yet:
 - The merge queue has no screen: it is set and watched with `commonty`
   (Programs).
 
+## A GitHub project's needs
+
+What the Commonty repository uses on GitHub, held against Commonty Git and CI.
+It is a list of gaps, not a plan to move: nothing of the repository is copied.
+Every test uses made-up repositories. "Works" means the named test passes;
+none of them ran a job on a box.
+
+| used on GitHub | here | proven by, or what is missing |
+| --- | --- | --- |
+| A repository of 2,600 files, 48 MB, 1,700 commits, many branches and tags | works | `a_repository_the_size_of_a_large_project_goes_across_whole` (`core/git/testing`) |
+| Branch rules and required checks | works | `core/git/core/tests/protect.rs`, `check_records_from_assigned_runs` |
+| Protected tags | works | rulesets take tags: `what_a_ruleset_covers` |
+| Merge queue (`queue.yml`, `queue.py`, the `queue` label) | works, built in | `a_queued_pull_request_lands_only_as_the_commit_that_was_tested`, `core/git/core/tests/queue.rs` |
+| `push` with branch, tag and path filters; `merge_group` | works | `core/git/remote/src/dispatch.rs` tests, `app/git/src/e2e_queue.rs` |
+| `pull_request`, opened and updated | works | `an_open_pull_requests_workflows_are_queued` |
+| `pull_request` with `types: [labeled]` | missing | no label event is raised (the queue does not need it) |
+| `schedule` (app, release, queue, password clients) | missing | the due lines are worked out (`due_schedules`), nothing calls it |
+| `workflow_dispatch` of a workflow, with inputs | missing | one job can be sent by hand, not a workflow |
+| Jobs on `ubuntu-24.04` | partly | your boxes, or others for a public job with no secret; only the slim image is on any box, not the full one |
+| Jobs on Windows | partly | `windows-lean` on your boxes; not tried with these workflows |
+| Jobs on macOS | missing | no runner; the job is held |
+| `needs`, `if`, matrix, `fail-fast`, `max-parallel`, outputs | works | `core/ci/workflow/src/graph.rs` tests, `one_job_one_leg_with_needs_filled_in` |
+| `concurrency` and `cancel-in-progress` | missing | ignored: an older run goes on |
+| Stopping a run by hand (`stop.py`) | missing | no command |
+| Re-running | works, a commit's workflows | `a_commit_runs_again_what_did_not_pass_or_all_of_it`; not one job alone |
+| Third-party actions, pinned by commit | works | `actions_imported_and_pinned` |
+| The repository's own composite actions (`./.github/actions/`) | unknown | the engine takes the path (`unpinned_or_expression_actions_do_not_resolve_implicitly`); no job was run |
+| Artifacts between a run's jobs | works | `what_a_job_uploaded_goes_to_the_jobs_after_it_until_the_run_ends` |
+| Build caches | works in storage | `releases_and_caches_in_storage` |
+| Repository secrets, held to branches and workflows | works, your boxes | `secrets_stay_the_owners_and_follow_their_repository`, `a_secret_is_held_to_its_branches_and_workflows` |
+| Environments (`release`) and their secrets | missing | such a job is not sent |
+| A token in the job (`GITHUB_TOKEN`, `QUEUE_TOKEN`) and `permissions` | missing | a job reaches no Git or CI command; OIDC jobs are not sent either |
+| Releases with notes and files | works | `releases_and_caches_in_storage`, `core/git/box/tests/releases.rs` |
+| Release files and artifacts up to 20 GB | unknown | the code sets no cap; never tried at that size |
+| Build attestations (`attest-build-provenance`) | missing | a check says which box ran a job, not what a file was built from |
+| Pull requests, issues and reviews by programs (`gh pr`, `gh issue`) | works on your computer | `commonty pr` and `issue`; `app/git/src/e2e_queue.rs` |
+| Stock git from a program with its own password | works on your computer | `core/git/keys/tests/git.rs`, `a_key_stays_with_its_repository_and_ends_at_a_lock` |
+| Waiting for checks | works | `a_waiting_program_is_woken_by_a_push` |
+| GitHub's HTTP API in scripts: runs and jobs (`gate.py`, `proven.py`, `full-image.py`, `core/cli` releases) | missing | `commonty git runs` and `checks` give some of it, on your computer only |
+| GitHub's HTTP API: check runs, statuses, dispatches, labels (`queue.py`), issues (`holds.py`), caches (`cache.py`) | missing | `queue.py` is replaced by the built-in queue; the rest would be rewritten |
+
+In the order they block: schedules and runs by hand; environments and tokens,
+so no release; `concurrency`; macOS; the scripts that call GitHub.
+
 ## The way in
 
 `git.commonty.org` is a custom domain of the control Worker
