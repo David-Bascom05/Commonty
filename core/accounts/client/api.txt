@@ -1,5 +1,6 @@
 # commonty-accounts: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod access
+crate: pub mod budget
 crate: pub mod codes
 crate: pub mod content
 crate: pub mod ordered
@@ -25,6 +26,10 @@ crate::access: impl Users :: pub fn access_seen(&self) -> Vec<(Key, u64, String)
 crate::access: impl Users :: pub fn access_state(&self, record: &Key, account: &Key, by: &dyn Speaker) -> Result<(Access, u64), String>
 crate::access: impl Users :: pub fn found(&self, account: &Key, by: &dyn Speaker, name: &str) -> Result<Key, String>
 crate::access: impl Users :: pub fn remember_access(&self, kept: &[(Key, u64, String)])
+crate::budget: impl Drop for Before
+crate::budget: pub fn bounded() -> bool
+crate::budget: pub fn wait<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Option<T>
+crate::budget: pub fn within<T>(total: Duration, each: Duration, f: impl FnOnce() -> T) -> T
 crate::codes: pub const GUEST_PATH: &str
 crate::codes: pub fn base32(bytes: &[u8]) -> String
 crate::codes: pub fn grouped(s: &str) -> String

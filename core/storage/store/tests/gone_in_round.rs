@@ -6,7 +6,7 @@
 use commonty_storage::boxes::{MemStore, PieceStore};
 use commonty_storage::client::Client;
 use commonty_storage::round::Round;
-use commonty_storage::repair::{run_box, run_box_batch, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle, WEEK};
+use commonty_storage::repair::{run_box, run_box_batch, Fleet, FullCheck, Helpers, LocalArbiter, Quiet, Report, Throttle, Unmetered, WEEK};
 use commonty_storage::stripe::{piece_name, stripe_name, Stripe};
 use commonty_storage::{erasure, piece};
 use commonty_storage_core::durable::Holder;
@@ -167,7 +167,7 @@ impl World {
             *s = s.take().map(|s| asks.watch(s));
         }
         let h = Helpers {
-            spots: self.spots, arbiter: &self.arbiter, throttle: &self.throttle, now, full: FullCheck { since: now, every: WEEK }, quiet: &self.quiet,
+            spots: self.spots, arbiter: &self.arbiter, throttle: &self.throttle, now, full: FullCheck { since: now, every: WEEK }, quiet: &self.quiet, frames: &Unmetered,
         };
         let me = fleet.places.iter().position(|p| p.id == me).unwrap();
         let silence = |p| if p == 1 { silent } else { 0 };
@@ -367,7 +367,7 @@ fn a_box_that_misses_one_answer_is_asked_on() {
     let at = fleet.places.iter().position(|p| p.id == 1).unwrap();
     fleet.stores[at] = Some(Round::new(Round::MOST).watch(once.clone()));
     let me = fleet.places.iter().position(|p| p.id == 2).unwrap();
-    let h = Helpers { spots: 0, arbiter: &w.arbiter, throttle: &w.throttle, now: 1_000_000, full: FullCheck::ALWAYS, quiet: &w.quiet };
+    let h = Helpers { spots: 0, arbiter: &w.arbiter, throttle: &w.throttle, now: 1_000_000, full: FullCheck::ALWAYS, quiet: &w.quiet, frames: &Unmetered };
     let r = run_box(&fleet, me, &w.c.signers(), &|_| 0, &h);
     assert_eq!((r.rebuilt, r.missing_pieces), (0, 1), "{r:?}");
     assert_eq!(once.1.load(SeqCst), STRIPES as usize);

@@ -55,6 +55,7 @@ crate::account: impl Device :: pub fn require_closed(&self) -> Result<(), String
 crate::account: impl Device :: pub fn root_anchor_seen(&self) -> Option<Key>
 crate::account: impl Device :: pub fn send_root_step(&self) -> Result<(), String>
 crate::account: impl Device :: pub fn send_users_pending(&self)
+crate::account: impl Device :: pub fn set_sign_in_wait(&self, total: Duration)
 crate::account: impl Device :: pub fn sign_in(&self, way: &SignIn) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_add_box(&self, path: &Path) -> Result<(), String>
 crate::account: impl Device :: pub fn test_box_fetch(&self, dir: &Path) -> usize
@@ -99,6 +100,7 @@ crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
+crate::android: pub fn lock_settings() -> Result<(), String>
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
@@ -122,6 +124,7 @@ crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, 
 crate::apps: impl Device :: pub fn sync_apps(&self, client: &mut Client)
 crate::boxes: impl Device
 crate::boxes: impl Device :: pub fn add_box(&self, id: &str) -> Result<BoxView, String>
+crate::boxes: impl Device :: pub fn leaving_boxes(&self) -> Result<Vec<BoxView>, String>
 crate::boxes: impl Device :: pub fn my_boxes(&self) -> Result<Vec<BoxView>, String>
 crate::boxes: impl Device :: pub fn remove_box(&self, id: &str) -> Result<(), String>
 crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String>
