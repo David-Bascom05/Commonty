@@ -148,7 +148,7 @@ pub fn now_shown(v: &Value, connects: &[u64]) -> Value {
     events.sort_by_key(|e| std::cmp::Reverse(e["at"].as_u64().unwrap_or(0)));
     events.truncate(12);
     json!({
-        "running": v["running"], "since": v["since"], "cpu": v["cpu"], "cores": v["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
+        "running": v["running"], "noRoom": v["noRoom"] == true, "since": v["since"], "cpu": v["cpu"], "cores": v["cpuMillis"].as_u64().unwrap_or(0) as f64 / 1000.0,
         "memory": v["memory"], "system": v["root"], "home": v["home"], "events": events,
     })
 }
@@ -1111,6 +1111,9 @@ mod tests {
         let what: Vec<&str> = n["events"].as_array().unwrap().iter().map(|e| e["what"].as_str().unwrap()).collect();
         assert_eq!(what, ["box-updated", "connected", "started"]);
         assert_eq!(n["cores"], 2.0);
+        // a box that does not say so has room
+        assert_eq!(n["noRoom"], false);
+        assert_eq!(now_shown(&json!({ "noRoom": true }), &[])["noRoom"], true);
     }
 
     #[test]

@@ -30,7 +30,8 @@ const SAMPLE: Duration = Duration::from_millis(300);
 pub struct Event {
     pub at: u64,
     /// created, started, stopped, rebuilt, resized, trashed, restored,
-    /// box-restarted, box-updated, asleep, woke, or failed (with why)
+    /// box-restarted, box-updated, asleep, woke, no-room (it waits for room
+    /// on its box), room (it goes on), or failed (with why)
     pub what: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
@@ -119,7 +120,7 @@ fn read(path: &Path) -> Option<String> {
 impl Now {
     /// The computer whose owner's-network node is `node`: what it is doing now
     pub fn answer(&self, host: &Mutex<Host>, node: &str) -> Result<Value, String> {
-        let (config, record, busy) = {
+        let (config, record, busy, waits) = {
             let h = host.lock().unwrap_or_else(|p| p.into_inner());
             let r = h
                 .state
@@ -129,7 +130,8 @@ impl Now {
                 .cloned()
                 .ok_or("no such computer on this box")?;
             let busy = h.is_busy(&r.settings.id);
-            (h.config.clone(), r, busy)
+            let waits = h.waits(&r.settings.id);
+            (h.config.clone(), r, busy, waits)
         };
         let id = record.settings.id.clone();
         if let Some((at, v)) = self.answers.lock().unwrap_or_else(|p| p.into_inner()).get(&id) {
@@ -142,6 +144,8 @@ impl Now {
             "running": running,
             "wanted": record.running,
             "asleep": record.asleep,
+            // stopped until the box has room for what it writes
+            "noRoom": waits,
             "cpuMillis": record.settings.cpu_millis,
             "memory": { "used": null, "total": record.settings.memory },
             "root": null,
@@ -181,8 +185,9 @@ impl Now {
                     self.cpu.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), a);
                 }
             }
-            // never beside an order's own talk with the guest
-            if !busy {
+            // never beside an order's own talk with the guest, nor asked of
+            // one that waits
+            if !busy && !waits {
                 let d = host::dirs(&config, &id);
                 if let Ok(fs) = qmp::agent(&d.agent(), record.uid, AGENT).and_then(|mut a| a.ask(r#"{"execute":"guest-get-fsinfo"}"#)) {
                     let (root, home) = filesystems(&fs);

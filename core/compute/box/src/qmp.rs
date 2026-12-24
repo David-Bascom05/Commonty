@@ -143,7 +143,7 @@ pub fn b64(bytes: &[u8]) -> String {
 
 /// A file written in the guest through its agent: opened, written whole,
 /// closed (closed even when the write fails)
-pub fn write_guest_file(line: &mut Line, path: &str, bytes: &[u8]) -> Result<(), String> {
+pub fn write_guest_file(line: &mut Agent, path: &str, bytes: &[u8]) -> Result<(), String> {
     let h = line.ask(&json!({"execute": "guest-file-open", "arguments": {"path": path, "mode": "w"}}).to_string())?;
     let h = h.as_i64().ok_or("the guest agent gave no handle")?;
     let wrote = line.ask(&json!({"execute": "guest-file-write", "arguments": {"handle": h,
@@ -164,22 +164,43 @@ pub fn qmp(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
     Ok(l)
 }
 
-/// The guest agent, after a sync: anything an earlier client left unread is
-/// passed over until the agent echoes this sync's number
-pub fn agent(socket: &Path, uid: u32, limit: Duration) -> Result<Line, String> {
-    let mut l = pipe(socket, uid, limit)?;
-    let id = u64::from(std::process::id()) << 20 | u64::from(Instant::now().elapsed().subsec_micros());
-    // 0xFF first: the agent drops a half-read message and starts afresh
-    l.out.write_all(&[0xff]).map_err(|e| e.to_string())?;
-    l.send(json!({"execute": "guest-sync-delimited", "arguments": {"id": id}}).to_string().as_bytes())?;
-    for _ in 0..SKIPPED_MAX {
-        let line = l.read().map_err(|e| format!("the guest agent: {e}: is qemu-guest-agent running in the computer?"))?;
-        let text: Vec<u8> = line.into_iter().filter(|&b| b != 0xff).collect();
-        if serde_json::from_slice::<Value>(&text).is_ok_and(|v| v["return"].as_u64() == Some(id)) {
-            return Ok(l);
+/// The guest agent. Its answers name no request and wait for whoever reads
+/// next, so each request follows a sync of its own
+pub struct Agent(Line);
+
+/// The guest agent, once it answers
+pub fn agent(socket: &Path, uid: u32, limit: Duration) -> Result<Agent, String> {
+    let mut a = Agent(pipe(socket, uid, limit)?);
+    a.sync()?;
+    Ok(a)
+}
+
+impl Agent {
+    /// Whatever was asked before is answered or passed over, up to the
+    /// agent's echo of a number no other sync has
+    fn sync(&mut self) -> Result<(), String> {
+        let l = &mut self.0;
+        let random = commonty_storage::crypto::random_bytes::<8>().map_err(|e| e.to_string())?;
+        // the agent takes a signed number
+        let id = u64::from_be_bytes(random) >> 2;
+        // 0xFF first: the agent drops a half-read message and starts afresh
+        l.out.write_all(&[0xff]).map_err(|_| l.quiet())?;
+        l.send(json!({"execute": "guest-sync-delimited", "arguments": {"id": id}}).to_string().as_bytes())?;
+        for _ in 0..SKIPPED_MAX {
+            let line = l.read().map_err(|e| format!("the guest agent: {e}: is qemu-guest-agent running in the computer?"))?;
+            let text: Vec<u8> = line.into_iter().filter(|&b| b != 0xff).collect();
+            if serde_json::from_slice::<Value>(&text).is_ok_and(|v| v["return"].as_u64() == Some(id)) {
+                return Ok(());
+            }
         }
+        Err("the guest agent sent too much".into())
     }
-    Err("the guest agent sent too much".into())
+
+    /// The answer to `msg`, and to nothing asked before it
+    pub fn ask(&mut self, msg: &str) -> Result<Value, String> {
+        self.sync()?;
+        self.0.ask(msg)
+    }
 }
 
 /// `pipe SOCKET`, run as the computer's user: SOCKET must be a socket, not a

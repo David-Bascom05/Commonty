@@ -15,6 +15,7 @@ use commonty_games_box::{self as games, Games};
 use commonty_compute_box::now;
 use commonty_compute_box::order::Order;
 use commonty_compute_box::qmp::{pipe_main, start_main};
+use commonty_compute_box::watch;
 use std::path::Path;
 use commonty_compute_core::egress::{lan_update, nft, on_link};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -156,6 +157,12 @@ fn serve(path: &str) -> Result<String, String> {
     std::thread::spawn(move || loop {
         tell(&telling);
         std::thread::sleep(TELL_EVERY);
+    });
+    let watched = host.clone();
+    std::thread::spawn(move || loop {
+        // one that panics is no end to the next
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| watch::round(&watched)));
+        std::thread::sleep(watch::EVERY);
     });
     let _ = std::fs::remove_file(&sock);
     let listener = UnixListener::bind(&sock).map_err(|e| format!("{}: {e}", sock.display()))?;

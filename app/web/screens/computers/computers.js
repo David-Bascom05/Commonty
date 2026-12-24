@@ -59,8 +59,9 @@ function pill(c, now) {
     return el("span", { className: "cp-pill wait", role: "status", ariaBusy: "true" },
       el("span", { className: "c-spin", ariaHidden: "true" }), DOING[d.what]);
   }
-  const [label, tone] = WORDS[c.state] ?? [c.state, "off"];
-  const up = c.state === "running" && now?.since ? ` · ${uptime(now.since)}` : "";
+  const waits = c.state === "running" && now?.noRoom;
+  const [label, tone] = waits ? ["Paused, its box is full", "bad"] : WORDS[c.state] ?? [c.state, "off"];
+  const up = c.state === "running" && !waits && now?.since ? ` · ${uptime(now.since)}` : "";
   return el("span", { className: `cp-pill ${tone}`, role: "status" }, el("span", { className: "dot", ariaHidden: "true" }), label + up);
 }
 
@@ -337,7 +338,7 @@ export const computers = {
 const EVENTS = {
   created: "Created", started: "Started", stopped: "Stopped", rebuilt: "System reset, files kept", resized: "Resized",
   trashed: "Moved to Trash", restored: "Restored from Trash", "box-restarted": "Started again after its box restarted",
-  "box-updated": "Restarted after a box update", connected: "Connected from this device", failed: "Failed",
+  "box-updated": "Restarted after a box update", "no-room": "Paused, its box is full", room: "Went on, its box has room again", connected: "Connected from this device", failed: "Failed",
 };
 
 function nowPanel(c, now) {
@@ -349,6 +350,7 @@ function nowPanel(c, now) {
   };
   return el("section", { className: "cp-now", ariaLabel: "Now" },
     el("h2", { text: "Now" }),
+    live && now.noRoom ? el("p", { className: "cp-quiet", role: "status", text: "Its box has no free space. It is paused and goes on by itself once there is room." }) : null,
     bar(`CPU · ${plural(c.cores, "core")}`, live ? now.cpu : null, "cp-meter"),
     meter("Memory", now?.memory),
     meter("System disk", now?.system),

@@ -628,11 +628,22 @@ Built:
   Its OS image is copied once into the box's own images, since a disk names
   its backing file by path. A box restart starts again what was running;
   the service's restart leaves computers running.
+- Every 20 seconds the service looks after each running computer
+  (`watch.rs`). One whose QEMU stopped it because a write found no space
+  goes on by itself once the disks' filesystem has 1 GiB free; the write is
+  done then, so nothing is lost. A guest that a save now may have left
+  frozen (`frozen`, beside its key, from before the freeze until a thaw
+  held) is thawed, tried until it holds, also after the service restarted.
+  A save first removes the mark of an attempt that ended halfway.
+- The guest agent's answers name no request and wait for the next reader, so
+  every request follows a sync with a fresh random number.
 - The first-boot seed (`seed.rs`, cloud-init NoCloud): the owner's login
   (no password, sudo) with only the type and key of each SSH key, public
   DNS (Cloudflare's and Quad9's: QEMU's relay would ask the box's
   resolvers, which are refused), /home on the second disk, made once and
-  kept by rebuilds, the guest agent, and a static NIC on each private
+  kept by rebuilds, the guest agent (looked for at every start and installed
+  where it is missing, so a first start without internet is made up for),
+  and a static NIC on each private
   network the computer is on, its internet NIC by DHCP. Written as
   JSON, so nothing a member names can change its shape.
 - The NixOS image (`core/compute/images`), with the guest agent, sshd and
@@ -651,6 +662,9 @@ Built:
 - Proved in Lean (`proofs/model/Compute/Box.lean`): orders are taken in
   strictly increasing sequence, so never twice; no two computers on a box
   share a user, and each user is the range's; disks only grow.
+- `tests/compute/carries-on.py`, run by hand on Debian's own image: the
+  service with a real guest on QEMU, its agent missing at first, its answers
+  late, the service killed between freeze and thaw, its disk full.
 - The `compute-boot` VM test: the controller's orders make and start a real
   NixOS guest on its owner's private network; SSH from her laptop to
   `craft.alice.internal` over it, and from inside, the internet answers while
@@ -845,7 +859,9 @@ Built:
   kept on the box's record: created, started, stopped, rebuilt, resized,
   trashed, restored, failed with the box's words, and a start after the
   box came back as `box-restarted` or, when it booted into another
-  system, `box-updated`. An answer is given again for 2 seconds, at most
+  system, `box-updated`; `no-room` and `room` when it waits for free space
+  on its box and goes on (`noRoom` is true meanwhile, and the page says
+  "Paused, its box is full"). An answer is given again for 2 seconds, at most
   8 asks at once. The page adds this device's own connections
   (`computers.connect`, the last 10 per computer, in the device's folder).
 
