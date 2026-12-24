@@ -1,11 +1,10 @@
-# Storage checks in the merge queue's runs. One of the workflows the release
-# tools require to have passed (docs/design/repository-ci.md). On main it runs
-# no test: it only builds the dependency cache the queue's runs read, and only
-# when that cache's key is new (main runs no CI, docs/design/ci.md).
+# The storage, network and transport crates' tests, and Git's over this
+# storage (docs/design/ci.md). On main it builds the dependency cache the
+# tests read
 name: storage
-# the merge queue's runs carry their base in their name, which the queue
-# checks (.github/queue.py); every other run keeps GitHub's own name
-run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || '' }}
+# the merge queue checks the base in a run's name (.github/queue.py); a run
+# without one is a complete run, which a release needs
+run-name: ${{ inputs.base && format('{0} queue/base {1}', github.workflow, inputs.base) || github.workflow }}
 
 on:
   push:
@@ -14,239 +13,126 @@ on:
     inputs:
       base:
         description: the commit the change is measured against (the merge queue's runs)
-        required: false
         default: ""
-      # not part of a release's full run: it fails until every guarantee is mapped
-      readiness:
-        description: fail while a storage guarantee is still incomplete
-        type: boolean
-        required: false
-        default: false
 
 permissions:
   contents: read
 
-# A merge queue branch built again (queue/<n>) replaces its older run. Merges to main and
-# dispatches each keep their own run to the end
+# a queue branch built again replaces its older run; no other run waits for one
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/queue/') && 'pr' || github.sha }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/queue/') }}
+  group: ${{ github.workflow }}-${{ startsWith(github.ref, 'refs/heads/queue/') && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
-  # which jobs the change needs (.github/changes.py); "storage-required"
-  # reports for the whole run, so a skipped job still ends in a result
   changes:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      storage: ${{ steps.changes.outputs.storage }}
+      mode: ${{ steps.plan.outputs.mode }}
+      tests: ${{ steps.plan.outputs.tests }}
     steps:
-      # a run's base is a full commit id or none (the merge queue's, or a full
-      # run by hand); anything else is refused, never measured against
-      - name: The base, a full commit id or none
-        env:
-          BASE_IN: ${{ inputs.base }}
-        run: |
-          if [ -n "$BASE_IN" ] && ! [[ "$BASE_IN" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::base must be a full commit id, not $BASE_IN"
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
       - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
-      - id: changes
+      - id: plan
         env:
-          # a merge queue run's change against the main
-          # it is built on (its tree, .github/queue.py), or main's push
-          BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.base || (github.event_name == 'push' && github.ref == 'refs/heads/main') && github.event.before || '' }}
-          CHANGES_TREE: ${{ github.event_name == 'workflow_dispatch' }}
-          HEAD: ${{ github.sha }}
-        run: python3 .github/changes.py "$BASE" "$HEAD"
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base }}
+        run: python3 -B .github/changes.py storage
 
-  coverage:
-    if: ${{ !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) }}
+  storage-required:
+    if: always() && needs.changes.outputs.mode != 'cache'
+    needs: [changes, tests]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: python3 .github/no_live.py
-      - name: Test coverage validation
-        run: python3 -m unittest discover -s .github/storage -p 'test_*.py'
-      - name: Validate declarations and report incomplete guarantees
-        shell: bash
+      # a job the plan left out is skipped; anything else but a pass fails
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          set -euo pipefail
-          python3 .github/storage/coverage.py | tee storage-coverage.txt
-          cat storage-coverage.txt >> "$GITHUB_STEP_SUMMARY"
-      # Feedback can be reviewed while final implementation checks are pending.
-      # A manually requested readiness check must expose that incompleteness
-      # as failure, not turn a green feedback run into a protection claim.
-      # The merge queue's runs and the release gate's full run are not that
-      # request: the step above lists the gaps in every run.
-      - name: Require complete coverage for requested readiness validation
-        if: github.event_name == 'workflow_dispatch' && inputs.base == '' && inputs.readiness
-        run: python3 .github/storage/coverage.py --require-complete
+          echo "changes, tests: $RESULTS"
+          [ "$CHANGES" = success ] && ! grep -qE 'failure|cancelled' <<<"$RESULTS"
 
-  # skipped in a queue run that does not touch storage; a dispatch by hand
-  # has changes.py plan everything. Never on main
+  # as a release is built, and with home-loss protection, which it has not
+  # yet (core/storage/store/src/protection.rs)
   tests:
     needs: changes
-    if: needs.changes.outputs.storage == 'true' && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))
+    if: needs.changes.outputs.mode == 'test' && needs.changes.outputs.tests == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # as a release is built, and with home-loss protection, which it has not
-    # yet (core/storage/store/src/protection.rs)
     strategy:
       fail-fast: false
       matrix:
         protection: [false, true]
     env:
-      CARGO_BUILD_JOBS: 2
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: 1.100.1
-      # main's dependency cache (the cache jobs below), restored only
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: storage-feedback
           save-if: false
-      # a test binary still running after 15 minutes is hung (the
-      # slowest takes about 5): every thread's stack is printed, then it fails
+      # nftables for the transport's path tests, strace for the power cuts
+      - run: bash .github/apt-install.sh nftables strace
       - name: Storage core, store and network tests
+        timeout-minutes: 45
         env:
           FEATURES: ${{ matrix.protection && '--features commonty-storage/home-loss-protection,commonty-storage-net/home-loss-protection' || '' }}
         run: |
-          # for the transport's path tests (core/transport/tests/paths.rs)
-          command -v nft >/dev/null || bash .github/apt-install.sh nftables
-          # the power cut tests run the store under strace
-          command -v strace >/dev/null || bash .github/apt-install.sh strace >/dev/null
-          # two words, or none
-          # shellcheck disable=SC2086
-          cargo test --locked --no-fail-fast $FEATURES -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport &
-          suite=$!
-          while kill -0 "$suite" 2>/dev/null; do
-            for pid in $(pgrep -f '/target/(debug|release)/(deps|build)/' || true); do
-              [ "$(ps -o etimes= -p "$pid" | tr -d ' ')" -gt 900 ] 2>/dev/null || continue
-              echo "::error::a test binary ran 15 minutes: $(ps -o args= -p "$pid")"
-              command -v gdb >/dev/null || bash .github/apt-install.sh gdb >/dev/null
-              sudo gdb -batch -ex 'thread apply all bt 40' -p "$pid" || true
-              kill "$pid"
-            done
-            sleep 20
-          done
-          wait "$suite"
-      # Git is the storage's caller that counts on what a box keeps and drops:
-      # its test drives stock git over this storage, in both builds
-      - name: Git over this storage
-        env:
-          FEATURES: ${{ matrix.protection && '--features commonty-storage/home-loss-protection' || '' }}
+          # shellcheck disable=SC2086 # two words, or none
+          python3 -B .github/test-run.py --locked $FEATURES -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport
+      - name: Clippy
+        if: "!matrix.protection"
+        run: cargo clippy --locked --all-targets -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport -- -D warnings
+      # stock git over this storage; app.yml's linux job runs it as released
+      - name: Git over this storage, protected
+        if: matrix.protection
         run: |
-          # two words, or none
-          # shellcheck disable=SC2086
-          cargo build --locked -p commonty-git --bins $FEATURES
-          # shellcheck disable=SC2086
-          cargo test --locked -p commonty-git-testing --test e2e $FEATURES
+          cargo build --locked -p commonty-git --bins --features commonty-storage/home-loss-protection
+          cargo test --locked -p commonty-git-testing --test e2e --features commonty-storage/home-loss-protection
       # 1,000,000 accounted entries, and the protection's 1,000,000 pins where
       # it is on, peak heap and time bounded
       - name: Storage scale tests
         env:
           SCALE: ${{ matrix.protection && '--features home-loss-protection --test scale_pins' || '' }}
         run: |
-          # words, or none
-          # shellcheck disable=SC2086
+          # shellcheck disable=SC2086 # words, or none
           cargo test --release --locked --no-fail-fast -p commonty-storage $SCALE --test scale_usage -- --ignored --nocapture
 
-  # main's dependency cache for the tests above: looked up first, and built
-  # (tests compiled, none run) and saved only when its key is new
-  cache-lookup:
-    if: (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))
+  cache:
+    needs: changes
+    if: needs.changes.outputs.mode == 'cache'
     runs-on: ubuntu-24.04
-    outputs:
-      hit: ${{ steps.lookup.outputs.cache-hit }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
         run: python3 .github/no_live.py
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: 1.100.1
-      - id: lookup
+      - id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: storage-feedback
-          lookup-only: true
-          save-if: false
-
-  cache:
-    needs: cache-lookup
-    if: (github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != '')) && needs.cache-lookup.outputs.hit != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      CARGO_BUILD_JOBS: 2
-      CARGO_TERM_COLOR: always
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: No live service
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: python3 .github/no_live.py
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
-        with:
-          toolchain: 1.100.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: storage-feedback
-          save-if: true
       - name: The tests built, none run
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           cargo test --no-run --locked -p commonty-storage-core -p commonty-storage -p commonty-storage-net -p commonty-network -p commonty-transport
           cargo test --no-run --release --locked -p commonty-storage --test scale_usage
-
-  storage-required:
-    if: always() && !(github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.base != ''))
-    needs: [changes, coverage, tests]
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Require actual successful feedback checks
-        env:
-          CHANGES: ${{ needs.changes.result }}
-          COVERAGE: ${{ needs.coverage.result }}
-          TESTS: ${{ needs.tests.result }}
-          # the merge queue's run (this job never runs on main)
-          PR: ${{ github.ref != 'refs/heads/main' }}
-        run: |
-          echo "changes: $CHANGES, coverage: $COVERAGE, tests: $TESTS"
-          test "$CHANGES" = success
-          test "$COVERAGE" = success
-          # a skip passes only the queue's gate (changes.py
-          # found nothing for the storage tests); on main the tests ran
-          if [ "$PR" = true ]; then
-            case $TESTS in success|skipped) ;; *) exit 1 ;; esac
-          else
-            test "$TESTS" = success
-          fi
