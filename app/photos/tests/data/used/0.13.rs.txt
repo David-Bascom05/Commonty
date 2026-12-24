@@ -1,0 +1,101 @@
+
+// a data folder someone has used: files on their box and only on this device,
+// settings changed, an import of photos stopped with the box away
+#[test]
+fn write_used_folder() {
+    use commonty_accounts::transport::Transport as _;
+    use serde_json::json;
+    let Ok(root) = std::env::var("USED_ROOT") else { return };
+    let root = std::path::PathBuf::from(root);
+    let tmp = tempfile::tempdir().unwrap();
+    let (admin, admin_public) = ssh_key(tmp.path());
+    std::fs::create_dir_all(tmp.path().join("fleet")).unwrap();
+    std::fs::write(tmp.path().join("fleet/fleet.json"), json!({ "adminKeys": [admin_public] }).to_string()).unwrap();
+    let owner = [3; 32];
+    let (addr, _service) = serve(Service::new(owner, vec![admin_public.clone()])).unwrap();
+    let url = format!("http://{addr}");
+    let w = World { url: url.clone(), owner, admins: vec![admin_public.clone()], boxes: vec![],
+        key: Arc::new(Fake::new("securityKey", [9; 32]).with_pin("2468")), tmp };
+    let made = commonty(w.tmp.path(), &url, &admin, &["account", "first-invite", "--owner", &hex::encode(owner)]);
+    let invite = made.lines().find_map(|l| l.strip_prefix("Invite code: ")).unwrap().to_string();
+    let d = w.device("laptop");
+    d.sign_in(&SignIn::Hold { invite, name: "david".into() }).unwrap();
+    let shown = d.sign_in(&SignIn::Prepare).unwrap();
+    d.sign_in(&SignIn::Create { pin: pin(), check: Zeroizing::new(typed_groups(&shown).to_string()) }).unwrap();
+
+    let the_box = root.join("box");
+    d.test_add_box(&the_box).unwrap();
+
+    // files that reach the box
+    let noise = |seed: u32, n: usize| { let mut s = seed | 1; (0..n).map(|_| { s ^= s << 13; s ^= s >> 17; s ^= s << 5; s as u8 }).collect::<Vec<u8>>() };
+    let mut files: Vec<(&str, Vec<u8>)> = vec![("notes.txt", b"on the box".to_vec()), ("papers/scan.bin", noise(5, 60_000)), ("empty.txt", Vec::new())];
+    d.with_client_mut(|c| {
+        for (name, bytes) in &files { c.put(name, bytes).map_err(|e| e.to_string())?; }
+        c.save().map_err(|e| e.to_string())?;
+        c.sync().map(|_| ()).map_err(|e| e.to_string())
+    }).unwrap();
+    let picture = |seed: u32| {
+        let img = image::RgbImage::from_fn(48, 32, |x, y| { let v = noise(seed * 97 + y * 48 + x + 1, 3); image::Rgb([v[0], v[1], v[2]]) });
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 80).encode_image(&img).unwrap();
+        out
+    };
+    d.photos_add(vec![("before-1.jpg".into(), picture(1), 1_700_000_000), ("before-2.jpg".into(), picture(2), 1_690_000_000)]).unwrap();
+    d.with_client_mut(|c| c.sync().map(|_| ()).map_err(|e| e.to_string())).unwrap();
+
+    d.set_setting("background", &json!(false)).unwrap();
+    d.set_setting("autostart", &json!(false)).unwrap();
+    d.set_setting("idleMinutes", &json!(17)).unwrap();
+    d.apps(&json!({ "do": "set", "app": "movies", "on": false })).unwrap();
+    d.apps(&json!({ "do": "order", "keys": ["photos", "files", "mail"] })).unwrap();
+
+    // the box goes away: a save waits here, and an import stops part way
+    std::fs::rename(&the_box, root.join("box.away")).unwrap();
+    d.with_client_mut(|c| c.put("offline.txt", b"saved with the box away").map_err(|e| e.to_string())).unwrap();
+    files.push(("offline.txt", b"saved with the box away".to_vec()));
+    let takeout = root.join("source/Takeout/Trip");
+    std::fs::create_dir_all(&takeout).unwrap();
+    std::fs::write(takeout.join("metadata.json"), br#"{"title":"Summer trip"}"#).unwrap();
+    let waiting: Vec<String> = (1..=6).map(|i| format!("trip-{i}.jpg")).collect();
+    for (i, name) in waiting.iter().enumerate() {
+        std::fs::write(takeout.join(name), picture(10 + i as u32)).unwrap();
+        std::fs::write(takeout.join(format!("{name}.json")), br#"{"photoTakenTime":{"timestamp":"1500000000"},"description":"a day"}"#).unwrap();
+    }
+    d.photos_import_picked("takeout", vec![root.join("source/Takeout")]);
+    let found = d.photos_import_plan("takeout", None).unwrap();
+    d.photos_import_run(found);
+    let import = d.photos_import_state();
+    assert_eq!(d.photos_pending(), 6, "the import is not left unfinished: {import}");
+
+    // back, to read the pictures by
+    std::fs::remove_dir_all(&the_box).ok();
+    std::fs::rename(root.join("box.away"), &the_box).unwrap();
+    let ask = |v: serde_json::Value| d.photos(&v).unwrap();
+    let months = ask(json!({ "do": "summary" }));
+    let mut photos = std::collections::BTreeMap::new();
+    for m in months.as_array().unwrap() {
+        for e in ask(json!({ "do": "month", "month": m["month"] })).as_array().unwrap() {
+            let (name, bytes) = d.photos_original(&json!({ "id": e["id"] })).unwrap();
+            photos.insert(name, blake3::hash(&bytes).to_hex().to_string());
+        }
+    }
+    // and one saved while locked, not yet taken in
+    crate::photos::close_library(&d);
+    d.lock(Why::Asked);
+    d.save_locked("while-locked.txt", b"saved while locked").unwrap();
+    files.push(("while-locked.txt", b"saved while locked".to_vec()));
+    let log = Http::new(&url).call("GET", "/v1/log?from=0&limit=1000&fresh=1", b"").unwrap();
+    let settings = serde_json::to_value(d.settings()).unwrap();
+    let dir = d.dir.clone();
+    drop(d);
+    let mtimes: std::collections::BTreeMap<String, u64> = waiting.iter().map(|n| (
+        n.clone(), std::fs::metadata(takeout.join(n)).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs())).collect();
+    assert!(Command::new("cp").arg("-a").arg(dir).arg(root.join("data")).status().unwrap().success());
+    std::fs::write(root.join("log.json"), &log.body).unwrap();
+    std::fs::write(root.join("admin.pub"), format!("{admin_public}\n")).unwrap();
+    std::fs::write(root.join("expect.json"), serde_json::to_vec_pretty(&json!({
+        "files": files.iter().map(|(n, b)| (n.to_string(), blake3::hash(b).to_hex().to_string())).collect::<std::collections::BTreeMap<_, _>>(),
+        "photos": photos, "waiting": mtimes, "settings": settings,
+        "box": "box",
+    })).unwrap()).unwrap();
+}

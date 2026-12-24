@@ -27,6 +27,14 @@ struct Gate {
     open: std::sync::Mutex<bool>,
     turned: std::sync::Condvar,
     waiting: std::sync::atomic::AtomicUsize,
+    // times any of the boxes was asked something it must answer
+    asked: std::sync::atomic::AtomicUsize,
+}
+impl Held {
+    fn asked(&self) -> &MemStore {
+        self.1.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        &self.0
+    }
 }
 struct Held(Arc<MemStore>, Arc<Gate>);
 impl PieceStore for Held {
@@ -43,13 +51,13 @@ impl PieceStore for Held {
         }
         self.0.put(name, bytes)
     }
-    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.0.get(name) }
-    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> { self.0.get_range(name, offset, len) }
-    fn exists(&self, name: &str) -> std::io::Result<bool> { self.0.exists(name) }
+    fn get(&self, name: &str) -> std::io::Result<Vec<u8>> { self.asked().get(name) }
+    fn get_range(&self, name: &str, offset: u64, len: u64) -> std::io::Result<Vec<u8>> { self.asked().get_range(name, offset, len) }
+    fn exists(&self, name: &str) -> std::io::Result<bool> { self.asked().exists(name) }
     fn delete(&self, name: &str) -> std::io::Result<()> { self.0.delete(name) }
-    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.0.list(prefix) }
-    fn free(&self) -> std::io::Result<u64> { self.0.free() }
-    fn space(&self) -> std::io::Result<(u64, u64)> { self.0.space() }
+    fn list(&self, prefix: &str) -> std::io::Result<Vec<String>> { self.asked().list(prefix) }
+    fn free(&self) -> std::io::Result<u64> { self.asked().free() }
+    fn space(&self) -> std::io::Result<(u64, u64)> { self.asked().space() }
     fn list_page(&self, prefix: &str, after: &str, limit: usize) -> std::io::Result<Vec<String>> {
         commonty_storage::boxes::page_of(self.list(prefix)?, after, limit)
     }
@@ -60,6 +68,31 @@ impl PieceStore for Held {
         Ok(true)
     }
     commonty_storage::no_retention!();
+}
+
+// The app takes an upload with the client held, which reads, saves and a lock
+// wait for: a box that answers slowly or not at all must not be asked there.
+// Its room is asked in `prepare`, with no client held
+#[test]
+fn taking_an_upload_asks_no_box() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let gate = Arc::new(Gate::default());
+    *gate.open.lock().unwrap() = true;
+    for i in 0..3 {
+        let held: Arc<dyn PieceStore> = Arc::new(Held(Arc::new(MemStore::new(1 << 40)), gate.clone()));
+        c.attach(100 + i, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), held);
+    }
+    c.upload_elsewhere = true;
+    c.put("notes.txt", b"kept").unwrap();
+    c.sync().unwrap();
+    let asked = || gate.asked.load(std::sync::atomic::Ordering::SeqCst);
+    let before = asked();
+    let job = c.take_upload().unwrap();
+    assert_eq!(asked(), before, "a box was asked while the upload was taken");
+    job.prepare().unwrap();
+    assert!(asked() > before, "prepare asks the boxes for their room");
 }
 
 // Uploads have nothing to do with reading or saving (the app's uploader):
@@ -478,11 +511,11 @@ fn no_stripe_is_recorded_before_every_piece_is_on_its_box() {
 
 // a box that stops answering when the test says: as every box is at an
 // app's start, before any is reached
-struct Away(Arc<MemStore>, Arc<std::sync::atomic::AtomicBool>);
+struct Away(Arc<MemStore>, Arc<std::sync::atomic::AtomicBool>, std::io::ErrorKind);
 impl Away {
     fn check(&self) -> std::io::Result<()> {
         if self.1.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(std::io::Error::other("not reached"));
+            return Err(std::io::Error::new(self.2, "not reached"));
         }
         Ok(())
     }
@@ -518,7 +551,7 @@ fn boxes_not_reached_are_away_not_full() {
     c.clock = Some(1_000_000);
     let away = Arc::new(std::sync::atomic::AtomicBool::new(false));
     for i in 0..3u64 {
-        let b: Arc<dyn PieceStore> = Arc::new(Away(Arc::new(MemStore::new(1 << 40)), away.clone()));
+        let b: Arc<dyn PieceStore> = Arc::new(Away(Arc::new(MemStore::new(1 << 40)), away.clone(), std::io::ErrorKind::Other));
         c.attach(100 + i, &format!("region{i}"), &format!("home{i}"), &format!("box{i}"), b);
     }
     c.upload_elsewhere = true;
@@ -529,6 +562,26 @@ fn boxes_not_reached_are_away_not_full() {
     let e = job.prepare().err().expect("nowhere to put it").to_string();
     assert!(!e.contains("no room"), "{e}");
     assert!(e.contains("none of the 3 boxes answered"), "{e}");
+}
+
+// A box that answers and refuses is not one that does not answer: a new
+// member's first upload was told "none of the 1 boxes answered" until the box
+// had read the account list naming their device
+#[test]
+fn boxes_that_refuse_are_not_said_to_be_silent() {
+    let dir = TempDir::new().unwrap();
+    let (mut c, _recovery) = Client::init(&dir.path().join("dev"), "laptop").unwrap();
+    c.clock = Some(1_000_000);
+    let refuses = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let b: Arc<dyn PieceStore> = Arc::new(Away(Arc::new(MemStore::new(1 << 40)), refuses.clone(), std::io::ErrorKind::PermissionDenied));
+    c.attach(100, "region", "home", "box", b);
+    c.upload_elsewhere = true;
+    c.put("notes.txt", &data(300_000, 3)).unwrap();
+    c.sync().unwrap();
+    let job = c.take_upload().expect("a sealed bundle");
+    refuses.store(true, std::sync::atomic::Ordering::SeqCst);
+    let e = job.prepare().err().expect("nowhere to put it").to_string();
+    assert!(e.contains("the boxes refused this device (1 asked)"), "{e}");
 }
 
 type Arrived = Arc<std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>>;
