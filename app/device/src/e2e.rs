@@ -488,6 +488,16 @@ fn the_s3_address_answers_only_while_unlocked() {
     let at: std::net::SocketAddr = view["address"].as_str().unwrap().strip_prefix("http://").unwrap().parse().unwrap();
     std::net::TcpStream::connect(at).unwrap();
 
+    // what else is served this sitting is stopped with it: git over HTTP
+    // (app/git keys.rs) is dropped from the device
+    struct Dropped(Arc<std::sync::atomic::AtomicBool>);
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    *device.git_address() = Some((at, Box::new(Dropped(gone.clone()))));
     device.lock(Why::Asked);
     // the listener is closed as its runtime goes, which is not waited for
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
@@ -499,6 +509,7 @@ fn the_s3_address_answers_only_while_unlocked() {
     assert!(start(&device, 0).is_err());
     assert!(device.s3.lock().unwrap().is_none());
     assert!(device.keys.lock().unwrap().is_none());
+    assert!(gone.load(std::sync::atomic::Ordering::SeqCst) && device.git_address().is_none());
 }
 
 // the buckets' state as it was when it held the keys too

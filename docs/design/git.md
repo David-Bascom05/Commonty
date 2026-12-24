@@ -515,15 +515,39 @@ A comment may be on a line of the change, or a reply in such a conversation.
 Lists narrow by title, label and author. A diff is of one's own repository.
 
 Not yet: waiting for a change without polling (the change feed), logs and
-re-runs of a job by these commands, and use without the app unlocked (Limited
-keys). Line conversations have no screen.
+re-runs of a job by these commands, and use without the app unlocked. Line
+conversations have no screen.
+
+#### Git over HTTP, on this computer
+
+A program that cannot go through `commonty` (a build server's own git, a tool
+that wants a password) uses stock git at
+`http://127.0.0.1:41732/<you>/<repo>.git`, with a limited key: its id is the
+user name and its secret the password. Keys are made, replaced and stopped
+under Settings, Programs (`core/git/keys`, `app/git` keys.rs), and the secret
+is shown once.
+
+- Loopback only, and only while the app is unlocked. No box serves it, so there
+  is no push from another computer and none while the app is closed, and no box
+  is ever given a key's secret.
+- This computer checks the key and writes with its own device key, as for the
+  `git` command: branch protection, the queue and CI apply as they do to it.
+- A key names its repositories, every branch of them, and reads. Pushing is a
+  choice; replacing history and deleting a branch are each one more. It makes no
+  repository, and one push is at most 2 GiB.
+- Git LFS does not go over this address yet.
+- Deleting or renaming a repository here stops every key that names it. Done on
+  another device it does not: the key would reach a later repository of the same
+  name.
 
 ### Limited keys: Git's side
 
 One kind of key serves all of Commonty (limited-keys.md, `core/accounts/limited`,
 built apart from this page). Its `Repository` service declares what a key can
-name: a repository and branch patterns, and these actions. Git does not serve
-them yet. Where each is checked:
+name: a repository and branch patterns, and these actions. Git serves `fetch`,
+`create-branch`, `push`, `force-push` and `delete-branch`, on this computer
+alone (above). A key that writes through a box needs every reader to check it,
+which is not built. Where each is then checked:
 
 | action | checked |
 | --- | --- |

@@ -17,6 +17,8 @@ commonty-ci-client = { path = "../../core/ci/client" }
 commonty-ci-workflow = { path = "../../core/ci/workflow" }
 commonty-control-worker = { path = "../../core/control/worker", features = ["library"] }
 commonty-git = { path = "../../core/git/remote" }
+commonty-git-keys = { path = "../../core/git/keys" }
+commonty-accounts-limited = { path = "../../core/accounts/limited" }
 commonty-storage = { path = "../../core/storage/store" }
 ed25519-dalek = "2"
 getrandom = "0.2"

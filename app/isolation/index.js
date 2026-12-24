@@ -38,6 +38,7 @@ const allowed = new Set([
   "computers",
   "crash",
   "buckets",
+  "git_keys",
   "passwords",
 ]);
 window.__TAURI_ISOLATION_HOOK__ = (payload) => {

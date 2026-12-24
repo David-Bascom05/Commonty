@@ -10,6 +10,7 @@ mod e2e_queue;
 mod e2e_restore;
 pub mod ci;
 pub mod git;
+pub mod keys;
 pub mod gitworld;
 pub mod local;
 pub mod shared;

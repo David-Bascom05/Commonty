@@ -72,6 +72,7 @@ members = [
     "core/mail/seal",
     "core/mail/box",
     "core/git/core",
+    "core/git/keys",
     "core/git/remote",
     "core/git/view",
     "core/git/box",
