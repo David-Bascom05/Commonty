@@ -39,21 +39,56 @@
 .ph-fact span:first-child { width: 80px; flex-shrink: 0; color: var(--ink-4); font-size: 13px; }
 .ph-caption { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; }
 .ph-caption textarea { font: 15px var(--sans); padding: 10px; border: 1px solid var(--edge); border-radius: var(--r); resize: none; }
-.ph-edit { display: flex; height: calc(100vh - var(--header)); background: var(--navy-deep); color: #fff; }
-.ph-edit-left { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 32px; overflow: hidden; }
-.ph-edit-stage { position: relative; max-width: 100%; max-height: 100%; }
-.ph-edit-img { display: block; }
-.ph-edit-img img { display: block; max-width: 100%; max-height: calc(100vh - var(--header) - 64px); }
-.ph-mark { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
-.ph-edit-panel { width: 300px; flex-shrink: 0; padding: 20px; display: flex; flex-direction: column; gap: 12px; border-left: 1px solid rgba(255, 255, 255, .1); overflow: auto; }
-.ph-edit-panel h2 { font-size: 15px; }
-.ph-edit-panel .ph-btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .25); }
-.ph-edit-panel .ph-btn.primary { background: var(--green); border: 0; }
-.ph-slider { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--head-ink); }
-.ph-slider input { accent-color: var(--green); }
+/* the editor: the photo over the window, one strip of controls under it */
+.ph-edit { display: flex; flex-direction: column; height: calc(100vh - var(--header)); background: var(--navy-deep); color: #fff; }
+.ph-ed-top { display: flex; align-items: center; gap: 6px; height: 60px; flex: none; padding: 0 12px; }
+.ph-edit .ph-act:disabled { opacity: .35; cursor: default; background: transparent; }
+.ph-edit .ph-act[aria-pressed="true"] { background: #fff; color: var(--navy); }
+.ph-ed-parts { display: flex; gap: 2px; padding: 3px; border-radius: var(--r); background: rgba(255, 255, 255, .08); }
+.ph-ed-parts button { height: 34px; padding: 0 16px; border: 0; border-radius: 7px; background: transparent; color: var(--head-ink); font: 600 14px var(--sans); cursor: pointer; }
+.ph-ed-parts button[aria-selected="true"] { background: rgba(255, 255, 255, .16); color: #fff; }
+.ph-ed-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+.ph-ed-stage.zoomed { cursor: grab; }
+.ph-ed-stage.marking { cursor: crosshair; }
+.ph-ed-stage.moving { cursor: grab; }
+.ph-ed-stage.panning { cursor: grabbing; }
+.ph-ed-stage.picking { cursor: crosshair !important; }
+.ph-ed-frame { position: absolute; overflow: hidden; }
+.ph-ed-src { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.ph-ed-src > img { width: 100%; height: 100%; display: block; }
+.ph-ed-src.pixels img { image-rendering: pixelated; }
+.ph-ed-grid { position: absolute; inset: 0; opacity: 0; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .8);
+  background: linear-gradient(90deg, rgba(255, 255, 255, .55) 1px, transparent 1px) -1px 0 / 12.5% 100%, linear-gradient(rgba(255, 255, 255, .55) 1px, transparent 1px) 0 -1px / 100% 12.5%; }
+.turning .ph-ed-grid { opacity: 1; }
+.ph-mark { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ph-ed-waits { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); padding: 6px 12px; border-radius: var(--r); background: rgba(15, 31, 51, .8); font-size: 13px; }
+.ph-ed-waits:empty { display: none; }
+.ph-edit { position: relative; }
+.ph-ed-strip { width: max-content; position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; max-width: calc(100% - 24px); padding: 6px 8px; border-radius: var(--r-lg); background: rgba(22, 48, 79, .96); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); }
+.ph-ed-strip:empty { display: none; }
+.ph-ed-line { width: 1px; height: 28px; margin: 0 6px; background: rgba(255, 255, 255, .18); flex: none; }
+.ph-slider { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 0 10px; font-size: 13px; color: var(--head-ink); }
+.ph-slider output { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ph-slider input { grid-column: 1 / -1; width: 150px; margin: 4px 0; accent-color: #7CCBA2; }
+.ph-angle { display: flex; align-items: center; gap: 12px; padding: 0 8px; font-size: 13px; color: var(--head-ink); }
+.ph-angle label { display: flex; align-items: center; color: #fff; }
+.ph-angle input { width: 52px; height: 34px; border: 0; border-radius: var(--r-sm); background: rgba(255, 255, 255, .1); color: #fff; font: 600 14px var(--sans); text-align: center; appearance: textfield; -moz-appearance: textfield; }
+.ph-angle input::-webkit-inner-spin-button { display: none; }
+/* its ticks pass under the needle: one a degree, a long one each five */
+.ph-dial { position: relative; width: 300px; height: 44px; overflow: hidden; cursor: ew-resize; touch-action: none; border-radius: var(--r-sm); --at: 0px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, .85) 1.5px, transparent 1.5px) calc(50% + var(--at) + 19.25px) 50% / 40px 20px repeat-x, linear-gradient(90deg, rgba(255, 255, 255, .4) 1px, transparent 1px) calc(50% + var(--at) + 3.5px) 50% / 8px 10px repeat-x;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent); mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent); }
+.ph-dial i { position: absolute; left: calc(50% - 1.5px); top: 6px; width: 3px; height: 32px; border-radius: 2px; background: var(--amber); }
+.ph-lens { position: absolute; z-index: 4; padding: 4px; border-radius: var(--r); background: #fff; color: var(--ink); box-shadow: 0 6px 24px rgba(0, 0, 0, .45); pointer-events: none; text-align: center; font: 600 13px var(--mono); }
+.ph-lens canvas { display: block; border-radius: 7px; }
+.ph-lens span { display: block; height: 26px; line-height: 28px; }
+.ph-mk { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
+.ph-mk .ph-btn { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .25); }
+.ph-mk .ph-btn[aria-pressed="true"] { background: #fff; color: var(--navy); }
+.ph-mk .ph-input { width: 150px; }
+.ph-mk > button[aria-label^="Colour"] { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .3); cursor: pointer; }
+.ph-mk > button[aria-label^="Colour"][aria-pressed="true"] { border-color: #fff; }
 .ph-tools { display: flex; gap: 8px; flex-wrap: wrap; }
-.ph-colours { display: flex; gap: 10px; }
-.ph-colours button { width: 30px; height: 30px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .3); cursor: pointer; }
 .ph-albums { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
 .ph-album { display: flex; flex-direction: column; gap: 8px; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; font: inherit; color: var(--ink); }
 .ph-cover { aspect-ratio: 1; border-radius: var(--r-md); overflow: hidden; background: var(--panel); }
@@ -88,8 +123,15 @@
   /* its content counts for nothing (contain: strict): flex would make it 0 high */
   .ph-timeline .ph-scroll { flex: none; height: calc(100vh - var(--header) - 90px); }
   .ph-timeline .ph-sizer { margin-right: 0; }
-  .ph-edit { flex-direction: column; }
-  .ph-edit-panel { width: auto; }
+  .ph-ed-top { flex-wrap: wrap; height: auto; padding: 8px; gap: 4px; }
+  .ph-ed-parts { order: 9; flex: 1 0 100%; }
+  .ph-ed-parts button { flex: 1; }
+  /* above Monty's corner, in as many rows as it takes */
+  .ph-ed-strip { width: auto; left: 8px; right: 8px; bottom: 80px; max-width: none; transform: none; flex-wrap: wrap; justify-content: center; }
+  .ph-ed-strip .ph-ed-line { display: none; }
+  .ph-dial { width: 140px; }
+  .ph-angle { gap: 8px; padding: 0 4px; }
+  .ph-angle > span { display: none; }
   .ph-info-in { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 16px; }
 }
 .ph-picked { flex: 2; color: var(--ink-4); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
