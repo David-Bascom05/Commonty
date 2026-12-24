@@ -3638,7 +3638,8 @@ pub(crate) mod tests {
         d.after_unlock();
         fs::rename(&away, &is).unwrap();
         let writes = d.with_client_mut(|c| Ok(c.writes())).unwrap();
-        assert!(d.send_round(&writes, &mut None).is_err());
+        let why = d.send_round(&writes, &mut None).unwrap_err();
+        assert!(why.starts_with("saved here, waiting for a box (box: "), "no reason said: {why}");
         assert_eq!(d.with_client_mut(|c| Ok(c.unsent())), Ok(true));
         assert!(!d.send_before_close(std::time::Duration::from_secs(1)));
         arrives_once_sending(&d, &mut b);
