@@ -294,6 +294,8 @@ def areas(files):
 
 
 def vm(base, head):
+    if os.environ.get("ONLY"):
+        return {"vm": json.dumps([{"check": os.environ["ONLY"], "base": ""}])}
     files, past, all_tests = asked(base, head), History("vm", head), tests()
     names = [n for n in all_tests if not n.startswith("ci-vm-windows")]
     if files is not None:
@@ -306,7 +308,7 @@ def vm(base, head):
         run, said = past.last(f"vm ({n})", VM_JOB)
         if said and not [f for f in between(run.sha, head) if not needs([f], NOTES + [".github"])]:
             continue
-        # its own job compares the test's derivation with that commit's (actions/vm-test)
+        # the build job compares the test's machines with that commit's (vm-plan.py)
         out.append({"check": n, "base": run.sha if said else ""})
     return {"vm": json.dumps(out)}
 
