@@ -730,6 +730,14 @@ fn a_copy_counts_only_under_a_head_the_names_key_signed_for_those_records() {
     fine.state().unwrap();
     assert_eq!(fine.count(), head.count);
 
+    // nor does it stop a good copy beside it from being read
+    let two = Users::new(Box::new(down.clone()), fleet(), admins());
+    two.set_names_key(Some(names));
+    two.set_copy(Arc::new(Copy(Mutex::new(Some((records.clone(), head.clone()))))));
+    two.set_copy(Arc::new(Copy(Mutex::new(Some((records.clone(), signed(78, &hash, head.at)))))));
+    two.state().unwrap();
+    assert_eq!(two.count(), head.count);
+
     // the Worker's own head has to be reached by what it sends too
     let t = Heads { inner: w.clone(), head: Default::default() };
     let other = Users::new(Box::new(t.clone()), fleet(), admins());
