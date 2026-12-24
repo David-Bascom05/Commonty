@@ -132,6 +132,44 @@ impl Ranker for Nearest {
 /// How long a caller keeps asking a busy box before giving up on this route.
 const BUSY_RETRY: Duration = Duration::from_secs(60);
 
+// What a refusal's two times say of this computer's clock: off by so much
+// when no request signed about then was accepted
+#[derive(Default)]
+struct Clock {
+    accepted: u64,
+    off: Option<i64>,
+}
+
+static CLOCK: Mutex<Clock> = Mutex::new(Clock { accepted: 0, off: None });
+
+/// Seconds the right time is ahead of this computer's, while boxes and the
+/// relay refuse what it signs for that
+pub fn clock_off() -> Option<i64> {
+    CLOCK.lock().unwrap_or_else(|e| e.into_inner()).off()
+}
+
+impl Clock {
+    // `why`: "stale request: signed S, the box's (or relay's) clock T"
+    fn refused(&mut self, why: &str) {
+        let Some(rest) = why.strip_prefix("stale request: signed ") else { return };
+        let number = |s: &str| s.trim().parse::<u64>().ok();
+        let Some((signed, theirs)) = rest.split_once(", ") else { return };
+        let (Some(signed), Some(theirs)) = (number(signed), theirs.rsplit(' ').next().and_then(number)) else { return };
+        if signed.abs_diff(theirs) > crate::server::SKEW && signed.abs_diff(self.accepted) > crate::server::SKEW {
+            self.off = Some(theirs as i64 - signed as i64);
+        }
+    }
+
+    fn accepted(&mut self, signed: u64) {
+        self.accepted = signed;
+        self.off = None;
+    }
+
+    fn off(&self) -> Option<i64> {
+        self.off
+    }
+}
+
 pub struct RemoteStore {
     pub key: Key,
     signer: Arc<dyn KeySigner>,
@@ -151,6 +189,7 @@ pub struct RemoteStore {
     // nobody), and how urgent its requests are (relay_budget.rs)
     budget: Option<Arc<RelayBudget>>,
     urgency: Urgency,
+    clock: &'static Mutex<Clock>,
     // when the routes before a preferred relay were last tried again
     probed: AtomicU64,
     // when the last of the routes but the relay failed to answer
@@ -201,6 +240,7 @@ impl RemoteStore {
             link: None,
             budget: None,
             urgency: crate::relay_budget::default_urgency(),
+            clock: &CLOCK,
             probed: AtomicU64::new(0),
             unreached: AtomicU64::new(0),
             box_backoff: crate::backoff::Backoff::new(),
@@ -380,6 +420,7 @@ impl RemoteStore {
             .read_to_vec()
             .map_err(other)?;
         if status != 200 {
+            self.clock.lock().unwrap_or_else(|e| e.into_inner()).refused(&String::from_utf8_lossy(&body));
             return Err(io::Error::new(
                 io::ErrorKind::NotConnected,
                 format!(
@@ -469,6 +510,12 @@ impl RemoteStore {
                 Ok((id, went, bytes)) => match Answer::open(&bytes, &self.key, &id) {
                     Ok(a) => {
                         self.preferred.store(at, Ordering::Relaxed);
+                        let mut clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
+                        match a.status {
+                            Status::Stale => clock.refused(&String::from_utf8_lossy(&a.body)),
+                            _ => clock.accepted(req.time),
+                        }
+                        drop(clock);
                         // only small exchanges say how far the box is
                         if let (true, true, Some((place, l))) =
                             (small, a.body.len() < 64 * 1024, &self.latency)
@@ -1065,5 +1112,46 @@ mod tests {
         s.ask_again();
         assert!(s.free().is_err());
         assert_eq!(dialed.load(Ordering::SeqCst), 3);
+    }
+
+    // A computer whose clock is wrong is refused everywhere; one box with a
+    // wrong clock of its own is not, and is nothing to say of the computer
+    #[test]
+    fn a_wrong_clock_is_told_from_a_refusals_two_times() {
+        let mut c = Clock::default();
+        let words = |signed: u64, clock: u64, whose: &str| format!("stale request: signed {signed}, the {whose}'s clock {clock}");
+        assert_eq!(c.off(), None);
+        c.refused("stale request: repeated");
+        c.refused(&words(1000, 1010, "box"));
+        assert_eq!(c.off(), None, "within what a box allows");
+        c.refused(&words(1000, 4600, "relay"));
+        assert_eq!(c.off(), Some(3600));
+        c.accepted(4605);
+        assert_eq!(c.off(), None, "set right");
+        c.refused(&words(4610, 1010, "box"));
+        assert_eq!(c.off(), None, "another took what was signed just now: that box's clock");
+        c.refused(&crate::server::stale_words(9000, 1800));
+        assert_eq!(c.off(), Some(-7200), "as a box says it");
+    }
+
+    // the relay's words reach the clock through a call
+    #[test]
+    fn a_stale_refusal_from_the_relay_is_noted() {
+        use std::io::{Read, Write};
+        let r = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay = Route::Relay(format!("http://{}", r.local_addr().unwrap()));
+        std::thread::spawn(move || {
+            for mut s in r.incoming().flatten() {
+                let _ = s.read(&mut [0; 65536]);
+                let body = format!("stale request: signed {}, the relay's clock {}", now(), now() + 3600);
+                let _ = write!(s, "HTTP/1.1 403 Forbidden\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let signer: Arc<dyn KeySigner> = Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
+        let clock: &'static Mutex<Clock> = Box::leak(Box::default());
+        let mut s = RemoteStore::new([0xaa; 32], signer, vec![relay]);
+        s.clock = clock;
+        assert!(s.free().is_err());
+        assert!(clock.lock().unwrap().off().is_some_and(|off| off.abs_diff(3600) <= 1));
     }
 }

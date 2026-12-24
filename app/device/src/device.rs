@@ -452,6 +452,7 @@ impl Device {
             mail_domain: self.cfg.domain.clone(),
             update_ready: update_ready(),
             offline: unlocked && self.online.offline(),
+            clock_wrong: unlocked && commonty_storage_net::remote::clock_off().is_some(),
             can_scan: cfg!(target_os = "android"),
             git_read_only: cfg!(target_os = "android"),
             organisations: crate::shared::ORGANISATIONS,

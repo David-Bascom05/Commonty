@@ -100,6 +100,9 @@ pub struct Status {
     pub update_ready: Option<String>,
     /// unlocked, and the users, storage or mail service does not answer
     pub offline: bool,
+    /// unlocked, and the boxes or the relay refuse what this device signs
+    /// because its clock is wrong
+    pub clock_wrong: bool,
     /// the add-a-device code can be read with this device's camera (`scan_code`)
     pub can_scan: bool,
     /// Git only reads here: phones have no git to push with
