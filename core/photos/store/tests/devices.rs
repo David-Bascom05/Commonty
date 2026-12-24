@@ -1,6 +1,7 @@
 // One library, two devices, each on its own storage client over one box: what
 // each changes apart is kept, on the photo and on the album.
 use commonty_photos_core::library::Library;
+use commonty_photos_store::colours::{self, Change};
 use commonty_photos_store::library::Upload;
 use commonty_photos_store::{joined, Added, Blobs, Given, Photos};
 use commonty_storage::boxes::MemStore;
@@ -180,5 +181,30 @@ fn a_saved_revert_gives_the_original_back_on_every_device() {
     for d in 0..2 {
         assert_eq!(edits(&w, d), None, "device {d}");
         assert_eq!(w.devices[d].1.get(&w.id, false).unwrap().caption.as_deref(), Some("the lake"));
+    }
+}
+
+// a colour saved, named or removed on one device is so on the other, and what
+// each did before it saw the other's is all kept
+#[test]
+fn saved_colours_are_on_every_device() {
+    let mut w = world();
+    let names = |w: &World, d: usize| { let mut n: Vec<String> = colours::read(&w.devices[d].0).saved.into_iter().map(|s| s.name).collect(); n.sort(); n };
+    let does = |w: &World, d: usize, c: Change| colours::change(&w.devices[d].0, &c).map(drop);
+    does(&w, 0, Change::Save { color: "#1d5c42ff", name: " Sea " }).unwrap();
+    does(&w, 0, Change::Save { color: "#FF0000FF", name: "Red" }).unwrap();
+    does(&w, 0, Change::Used("#FF0000FF")).unwrap();
+    w.sync();
+    assert_eq!((names(&w, 0), names(&w, 1)), (vec!["Red".to_string(), "Sea".into()], vec!["Red".into(), "Sea".into()]));
+    assert_eq!(colours::read(&w.devices[1].0).recent, ["#FF0000FF"]);
+    // one names, the other removes and saves, neither having seen the other's
+    does(&w, 0, Change::Save { color: "#1D5C42FF", name: "Lake" }).unwrap();
+    does(&w, 1, Change::Forget("#FF0000FF")).unwrap();
+    w.sync();
+    does(&w, 1, Change::Save { color: "#1D447080", name: "Sky" }).unwrap();
+    w.sync();
+    for d in 0..2 { assert_eq!(names(&w, d), ["Lake", "Sky"], "device {d}"); }
+    for (color, name) in [("red", "Red"), ("#1D5C42FF", " "), ("#1D5C42FF", &"x".repeat(61))] {
+        assert!(does(&w, 0, Change::Save { color, name }).is_err());
     }
 }

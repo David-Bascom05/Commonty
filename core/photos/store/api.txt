@@ -1,5 +1,6 @@
 # commonty-photos-store: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
 crate: pub mod album
+crate: pub mod colours
 crate: pub mod joined
 crate: pub mod library
 crate: pub mod pmtiles
@@ -50,6 +51,20 @@ crate::album: pub type SharedOf<'a> = &'a mut dyn FnMut(&str) -> Result<SharedFi
 crate::album: pub type Tiles<'a> = &'a dyn Fn(&[u8; 32]) -> Option<Vec<u8>>
 crate::album::hex32: pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 32], D::Error>
 crate::album::hex32: pub fn serialize<S: Serializer>(v: &[u8; 32], s: S) -> Result<S::Ok, S::Error>
+crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours
+crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours :: pub recent: Vec<String>
+crate::colours: #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)] pub struct Colours :: pub saved: Vec<Saved>
+crate::colours: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved
+crate::colours: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub color: String
+crate::colours: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Saved :: pub name: String
+crate::colours: pub const RECENT: usize
+crate::colours: pub const SAVED: usize
+crate::colours: pub enum Change<'a>
+crate::colours: pub enum Change<'a> :: Forget(&'a str)
+crate::colours: pub enum Change<'a> :: Save { color: &'a str, name: &'a str }
+crate::colours: pub enum Change<'a> :: Used(&'a str)
+crate::colours: pub fn change(b: &dyn Blobs, what: &Change) -> Result<Colours, String>
+crate::colours: pub fn read(b: &dyn Blobs) -> Colours
 crate::joined: pub fn album(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::joined: pub fn entry(base: Option<&[u8]>, a: &[u8], b: &[u8]) -> Option<Vec<u8>>
 crate::library: #[derive(Clone, Debug, Default, PartialEq)] pub struct Given
