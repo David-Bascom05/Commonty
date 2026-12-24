@@ -140,6 +140,9 @@ pub struct JoinedBox {
     pub seen: u64,
     pub release: u64,
     pub placed: u64,
+    /// it has a battery and no mains, and what the battery had left
+    pub on_battery: bool,
+    pub battery_percent: Option<u8>,
     /// "joined from your stick": a box added by a stick's ticket whose key
     /// nobody saw before; the member keeps it or retires it
     pub notice: Option<String>,
@@ -505,6 +508,8 @@ impl Device {
             seen: v["seen"].as_u64().unwrap_or(0),
             release: v["release"].as_u64().unwrap_or(0),
             placed: v["placed"].as_u64().unwrap_or(0),
+            on_battery: v["on_battery"].as_bool().unwrap_or(false),
+            battery_percent: v["battery_percent"].as_u64().and_then(|p| u8::try_from(p).ok()),
             notice: a.from_stick.then(|| format!("Joined from your stick: box {}… (its key). Retire it if it is not yours.", &a.box_key[..16])),
         })
     }
@@ -552,7 +557,7 @@ impl Device {
     pub fn joined_boxes(&self) -> Result<Vec<JoinedBox>, String> {
         let control = Control::from_fleet()?;
         Ok(self.added()?.iter().map(|a| self.joined_box(&control, a).unwrap_or(JoinedBox {
-            key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0, notice: None,
+            key: a.box_key.clone(), added: a.added, lifecycle: "unknown".into(), seen: 0, release: 0, placed: 0, on_battery: false, battery_percent: None, notice: None,
         })).collect())
     }
 

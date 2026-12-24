@@ -358,6 +358,12 @@ in
     else
       pkgs.writeText "fleet-keys" (builtins.concatStringsSep "\n" releases);
 
+  # a box says when it runs on its battery (os/base/alerts)
+  power-report = pkgs.runCommand "power-report" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    bash ${./alerts/power.sh} ${../os/base/alerts/report.sh}
+    touch $out
+  '';
+
   # what the box report says of the boxes storing with it: "ONE COPY ONLY"
   # only for a list that was read (commonty-storage-box peers checks each
   # entry), and a list that cannot be fetched as its own matter
@@ -954,7 +960,9 @@ in
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
         cp ${../app/web/screens/photos/added.js} screens/added.js
         cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs
+        cp ${../app/web/screens/settings/box-meta.js} screens/box-meta.js
+        cp ${../app/web/screens/settings/box-meta.test.mjs} screens/box-meta.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/box-meta.test.mjs
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation
