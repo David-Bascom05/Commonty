@@ -4,6 +4,7 @@
 # STILL_WRONG. Run: python3 -B .github/tests/test_layers.py
 import glob
 import os
+import re
 import sys
 import unittest
 
@@ -14,82 +15,7 @@ import units  # noqa: E402
 
 # Wrong today, and what takes each away. This list only gets shorter: never add
 # to it, and delete a line with the change that ends its dependency
-STILL_WRONG = {
-    # the boxes' and the Workers' programs
-    ("core/storage/net", "core/games/core", "ships"):
-        "access.rs, who may do what at a game server, moves down beside the guests",
-    ("core/network", "core/games/core", "ships"):
-        "the same access.rs",
-    ("core/storage/net", "core/movies/convert", "ships"):
-        "a film's order is read by the converter, not by the piece server",
-    ("core/compute/box", "core/games/core", "ships"):
-        "a game becomes a spec the box is handed, its catalogue and settings the app's",
-    ("core/control/agent", "core/ci/client", "ships"):
-        "the agent hands a CI job to the CI program, as it does a computer to compute",
-    ("core/control/agent", "core/ci/workflow", "ships"):
-        "with the CI program",
-    ("core/control/worker", "core/ci/core", "ships"):
-        "oidc's Facts and may_mint move to core/control/core",
-    ("core/accounts/worker", "core/git/core", "ships"):
-        "the visibility order and number_message move down (after #513)",
-    # the app's own core
-    ("app/agent", "core/git/core", "ships"):
-        "name and oid_ok checks move down; Git's requests become Git's",
-    ("app/core", "core/pages/core", "ships"):
-        "pages.rs and pages_sync.rs move to app/pages (batch 4, #462)",
-    ("app/core", "core/pages/engine", "ships"):
-        "with them (batch 4, #462)",
-    ("app/device", "core/git/remote", "ships"):
-        "control.rs's CI jobs and shared.rs's repositories move to app/git",
-    ("app/device", "core/ci/client", "ships"):
-        "with control.rs's CI jobs",
-    ("app/device", "core/ci/workflow", "ships"):
-        "with control.rs's CI jobs",
-    ("app/device", "core/mail/seal", "ships"):
-        "keys::mail_public moves to core/accounts/keys",
-    ("app/device", "core/mail/box", "ships"):
-        "its testing feature's mail round moves to app/mail",
-    ("app/device", "core/photos/store", "ships"):
-        "plans.rs writes out the one type it uses, cache::Safe",
-    # one app and another
-    ("app/games", "app/computers", "ships"):
-        "the pacing and the SSH key's text move down",
-    ("app/photos", "core/movies/convert", "ships"):
-        "a still from a film moves to a crate of its own, below both",
-    ("core/movies/store", "core/photos/core", "ships"):
-        "kept and fingerprint move down",
-    ("core/movies/store", "core/photos/store", "ships"):
-        "the picture cache and Blobs move down",
-    ("core/git/remote", "core/ci/core", "ships"):
-        "Git and its CI are one app, or CI tells Git through core",
-    ("core/git/remote", "core/ci/workflow", "ships"):
-        "the same",
-    ("core/monty/w5", "core/movies/core", "ships"):
-        "Movies' tools move to core/movies, as Git's are (batch 4, #376)",
-    ("core/monty/w5", "core/photos/core", "ships"):
-        "Photos' tools move to core/photos (batch 4, #376)",
-    # only tests
-    ("app/core", "core/mail/core", "tests"):
-        "the limit both keep is said once, below",
-    ("app/core", "core/mail/seal", "tests"):
-        "monty_marks.rs moves to app/mail (batch 4, #457)",
-    ("app/git", "core/ci/workflow", "tests"):
-        "as core/git/remote (batch 4, #458)",
-    ("app/photos", "app/movies", "tests"):
-        "the lock's test of both moves to app/tauri",
-    ("core/accounts/keys", "core/photos/core", "tests"):
-        "the album test moves to core/photos",
-    ("core/accounts/keys", "core/photos/store", "tests"):
-        "with it",
-    ("core/accounts/worker", "core/mail/core", "tests"):
-        "the address test moves to core/accounts/mailtest",
-    ("core/control/worker", "core/ci/workflow", "tests"):
-        "the images test moves to core/ci",
-    ("core/git/box", "core/ci/workflow", "tests"):
-        "as core/git/remote",
-    ("core/mail/seal", "core/monty", "tests"):
-        "Mail's tools are tested in tests/monty (batch 4, #457)",
-}
+STILL_WRONG = {}
 
 
 def said(edges):
@@ -102,7 +28,7 @@ class Layers(unittest.TestCase):
     def test_every_crate_has_a_layer(self):
         _, deps = units.graph()
         self.assertEqual([d for d in sorted(deps) if layers.layer(d) is None], [],
-                         "say in .github/layers.py whether it is core or an app")
+                         "say in .github/layers.py whether it is core or an app (docs/design/layers.md, Adding an app or a crate)")
 
     def test_no_crate_hides_outside_the_members(self):
         # cargo takes a path dependency as a member without its being listed
@@ -111,7 +37,7 @@ class Layers(unittest.TestCase):
                  for top in ("core", "app", "os", "workers", "fleet", "tests")
                  for f in glob.glob(os.path.join(units.ROOT, top, "**", "Cargo.toml"), recursive=True)
                  if not {"target", "node_modules"} & set(f.split(os.sep))}
-        self.assertEqual(sorted(found - set(deps)), [])
+        self.assertEqual(sorted(found - set(deps)), [], "add it to the members in Cargo.toml (docs/design/layers.md)")
 
     def test_no_new_wrong_dependency(self):
         self.assertEqual(said(e for e in layers.now() if e not in STILL_WRONG), [],
@@ -120,6 +46,22 @@ class Layers(unittest.TestCase):
     def test_the_list_only_gets_shorter(self):
         now = layers.now()
         self.assertEqual(said(e for e in STILL_WRONG if e not in now), [], "fixed: delete these from STILL_WRONG")
+
+
+class Page(unittest.TestCase):
+    PAGE = "docs/design/layers.md"
+
+    def read(self, path):
+        with open(os.path.join(units.ROOT, path), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_page_shows_the_example_that_runs(self):
+        code = "app/device/src/example_app.rs"
+        runs = self.read(code).split("// page: begin\n")[1].split("// page: end\n")[0]
+        self.assertIn(f"```rust\n{runs}```\n", self.read(self.PAGE), f"{self.PAGE} shows another example than {code}: copy it there")
+
+    def test_the_page_says_how_many_are_still_wrong(self):
+        self.assertIn(f" {len(STILL_WRONG)} dependencies\n", self.read(self.PAGE), f"say the number in {self.PAGE}")
 
 
 # Threads and tasks an app's crates, or the window, start other than by the
@@ -132,17 +74,17 @@ THREADS = {
     "app/tauri/src/background.rs": (2, "no: Lock and Quit in the tray"),
     "app/tauri/src/oslock.rs": (2, "no: they hear of the system's lock"),
     "core/passwords/src/api.rs": (1, "no: a timer, which only closes Passwords"),
-    "core/movies/convert/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
     # the lock itself ends them
     "app/photos/src/photos_fit.rs": (1, "no: the lock waits until none of them draws (`close`)"),
     "app/tauri/src/agent.rs": (1, "it may finish, and what it read is dropped: the list is kept only in its sitting"),
+    "core/storage/ffmpeg/src/sandbox.rs": (2, "no: they start ffmpeg and answer for its network, and see no film"),
     # told to stop, and a moment more: to be moved to `behind`
     "app/movies/src/movies_cast.rs": (1, "yes, a moment: a cast is told to stop, and ends at its next order"),
     "app/movies/src/movies_convert.rs": (3, "yes, a moment: the piece of a film being made when its ffmpeg is stopped"),
-    "core/movies/convert/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
-    "core/movies/convert/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
-    "core/photos/store/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     "core/git/remote/src/gitcli.rs": (1, "yes, a moment: object names, given to a git its caller waits for"),
+    "core/storage/ffmpeg/src/serve.rs": (2, "yes, a moment: the answer being sent when its session ends"),
+    "core/storage/ffmpeg/src/still.rs": (1, "yes, a moment: one picture of a file being imported"),
+    "core/storage/media/src/cache.rs": (1, "yes, a moment: what a read brought, until the disk has it, sealed"),
     # the device's own work, begun by the window
     "app/tauri/src/commands.rs": (5, "no: the unlock's own steps, and a sync, which has no client while locked"),
     "app/tauri/src/lib.rs": (8, "a picture's answer may finish; the loops ask the device each round, and get nothing while locked"),
@@ -167,9 +109,9 @@ KEEPS = {
     "core/git/remote/src/checks.rs": (["ASK", "PINS"], "no: the app's own functions and versions"),
     "core/git/remote/src/mirrors.rs": (["USE"], "no: a turn, and nothing in it"),
     "core/monty/w8/src/lib.rs": (["ALL"], "no: public data built into the app"),
-    "core/movies/convert/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
-    "core/movies/convert/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/movies/core/src/name.rs": (["R"], "no: patterns"),
+    "core/storage/ffmpeg/src/sandbox.rs": (["FAILED", "HANDED", "SPAWNER", "WORKS"], "no: addresses on this computer, for five seconds, and what starts ffmpeg"),
+    "core/storage/ffmpeg/src/still.rs": (["A"], "no: whether this computer has an ffmpeg that works"),
     "core/photos/store/src/library.rs": (["POOL"], "no: threads"),
     # emptied by the app's own `forget`
     "app/computers/src/computers.rs": (["LIST"], "a Held"),
@@ -177,7 +119,7 @@ KEEPS = {
     "app/games/src/games.rs": (["C", "G"], "C no: the catalogue; G: a Held inside"),
     "app/movies/src/movies_cast.rs": (["C", "P"], "the cast and the pairings"),
     "app/movies/src/movies_convert.rs": (["M"], "the numbers of the account's boxes"),
-    "core/git/remote/src/order.rs": (["ORDER"], "emptied by the device"),
+    "core/git/remote/src/order.rs": (["ORDER"], "the way to the users Worker"),
     # what stays after a lock
     "core/git/remote/src/app.rs": (["LISTED", "MIRRORED", "MOVED", "MOVED_TOLD", "PUSHES"],
                                    "yes: PUSHES and MOVED, the names of repositories pushed to; the others are emptied or hold no name"),
@@ -191,7 +133,7 @@ class Threads(unittest.TestCase):
     def test_an_app_starts_work_only_for_a_sitting(self):
         found = {f: n for f, n in layers.starts().items() if not any(x in f for x in NOT_THE_APP)}
         self.assertEqual({f: n for f, n in found.items() if n > THREADS.get(f, (0,))[0]}, {},
-                         "start it with the device's `behind` (app/device/src/sitting.rs), so that a lock ends it")
+                         "start it with the device's `behind` (app/device/src/sitting.rs), so that a lock ends it: docs/design/layers.md, The gate")
         self.assertEqual({f: n for f, (n, _) in THREADS.items() if found.get(f, 0) < n}, {}, "fewer now: say so in THREADS")
 
     def test_an_app_keeps_nothing_past_the_device(self):
@@ -199,9 +141,15 @@ class Threads(unittest.TestCase):
         found = {f: n for f, n in layers.keeps().items() if not any(x in f for x in (*NOT_THE_APP, "/gitworld.rs", "/testexit.rs"))}
         named = {f: n for f, (n, _) in KEEPS.items()}
         new = {f: left for f, n in found.items() if (left := [x for x in n if x not in named.get(f, [])])}
-        self.assertEqual(new, {}, "keep it in the device's memory (`Sitting::memory`, app/device/src/sitting.rs), so that a lock drops it")
+        self.assertEqual(new, {}, "keep it in the device's memory (`Sitting::memory`, app/device/src/sitting.rs), so that a lock drops it: docs/design/layers.md, The gate")
         gone = {f: left for f, n in named.items() if (left := [x for x in n if x not in found.get(f, [])])}
         self.assertEqual(gone, {}, "fewer now: say so in KEEPS")
+
+    def test_the_window_alone_ends_the_app(self):
+        # an app that called these would stop the sending of everybody's saves
+        shell_only = re.compile(r"\bhooks::(?:stop|on_unclean)\b|\bhooks::\{[^}]*\b(?:stop|on_unclean)\b")
+        seen = layers.sources(lambda text: shell_only.findall(text))
+        self.assertEqual(sorted(seen), ["app/tauri/src/testexit.rs"], f"only the window ends the app: {Page.PAGE}")
 
     def test_every_static_that_holds_something_is_seen(self):
         for line in ("static A: Mutex<u8> = x;", "    static M: std::sync::OnceLock<HashMap<u8, u8>> = x;", "pub(crate) static mut B: RefCell<u8> = x;",

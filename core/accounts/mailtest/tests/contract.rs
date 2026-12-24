@@ -48,7 +48,7 @@ fn ann() -> (Users, [u8; 32]) {
 fn a_published_mail_key_is_what_a_sender_seals_to() {
     let (u, ann) = ann();
     let gen = GenKeys::from_secret([1; 32], &[2; 32]);
-    let public = mail_public(&gen).unwrap();
+    let public = mail_public(&gen);
     assert!(u.publish_mail_key(&ann, &key(12), 3, &public).unwrap());
     let st = u.state().unwrap();
     assert_eq!(u.verified_mail_key(&st, &ann).unwrap(), (3, public));
@@ -57,7 +57,7 @@ fn a_published_mail_key_is_what_a_sender_seals_to() {
 #[test]
 fn only_a_members_device_publishes_its_mail_key() {
     let (u, ann) = ann();
-    let public = mail_public(&GenKeys::from_secret([1; 32], &[2; 32])).unwrap();
+    let public = mail_public(&GenKeys::from_secret([1; 32], &[2; 32]));
     assert!(u.publish_mail_key(&ann, &key(99), 1, &public).is_err());
     let st = u.state().unwrap();
     assert!(u.verified_mail_key(&st, &ann).is_err());
@@ -68,7 +68,7 @@ fn mail_sealed_to_a_generation_opens_with_its_secret_only() {
     let gen = GenKeys::from_secret([1; 32], &[2; 32]);
     let other = GenKeys::from_secret([1; 32], &[3; 32]);
     let raw = b"From: shop@example.net\r\nTo: ann@commonty.org\r\n\r\nhello\r\n";
-    let sealed = seal(&mail_public(&gen).unwrap(), 3, b"summary", raw).unwrap();
+    let sealed = seal(&mail_public(&gen), 3, b"summary", raw).unwrap();
     let (summary, opened) = open(&mail_secret(&gen), &sealed).unwrap();
     assert_eq!((summary.as_slice(), opened.as_slice()), (&b"summary"[..], &raw[..]));
     assert!(open(&mail_secret(&other), &sealed).is_err());
