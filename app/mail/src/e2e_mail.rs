@@ -333,7 +333,8 @@ fn outside_mail_member_mail_spam_search_and_aliases() {
     let lunch = Mail::Send { to: "bob@commonty.org".into(), subject: "lunch".into(), body: "thursday at noon?".into(), confirm: None, files: vec![], draft: None };
     let (sent, ..) = commonty_app_device::testing::with_a_sync_out(ann, || {
         let sent = ann.mail(&lunch).unwrap();
-        assert_eq!(list(ann, MailFilter { sent: true, ..MailFilter::default() })["entries"][0]["subject"], "lunch");
+        let filter = MailFilter { sent: true, ..MailFilter::default() };
+        assert_eq!(ann.mail(&Mail::List { filter }).unwrap()["entries"][0]["subject"], "lunch");
         sent
     });
     assert_eq!(sent, json!({ "ok": true }), "her copy is kept");
