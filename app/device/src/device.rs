@@ -1764,7 +1764,7 @@ pub(crate) mod tests {
     // is cheap here (the key store's own tests hold the real cost): at the
     // real 128 MiB, the unlocks of the tests side by side took 4 to 6 s on a
     // macos-15-intel runner, and the unlock timings measured that, not boxes
-    fn device(dir: &Path) -> Device {
+    pub(crate) fn device(dir: &Path) -> Device {
         let mut cfg = Config::from_fleet();
         cfg.storage_url = None;
         cfg.storage_key = None;
