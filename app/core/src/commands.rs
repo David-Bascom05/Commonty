@@ -61,6 +61,11 @@ pub const WHILE_LOCKED: &[&str] = &[
     "sign_in",
     "scan_code",
     "opened_code",
+    // no content: only whether the window still holds something typed, and
+    // the person's yes to closing. Refused, the flag would stay at what was
+    // said before the lock (lib.rs asks it at the close), and a question open
+    // when the idle lock came could not be answered
+    "leave",
 ];
 
 /// Where a signed-in device's QR code leads: the code is after the `#`, which
@@ -688,7 +693,7 @@ mod tests {
     // longer is a decision (docs/design/testing/device-core.md)
     #[test]
     fn what_a_locked_window_may_call_is_listed() {
-        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code"]);
+        assert_eq!(WHILE_LOCKED, ["status", "lock", "unlock", "sign_in", "scan_code", "opened_code", "leave"]);
         assert!(WHILE_LOCKED.iter().all(|c| COMMANDS.contains(c)));
     }
 
