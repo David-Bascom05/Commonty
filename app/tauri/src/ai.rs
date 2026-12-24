@@ -462,7 +462,7 @@ impl AiDevice for Device {
                         let tools = commonty_ai_agent::toolbox::Toolbox::default()
                             .with(Box::new(commonty_ai_agent::filetools::FileTools { folder }))
                             .with(Box::new(commonty_ai_agent::nettool::NetTools { fetch: SessionFetch }))
-                            .with(Box::new(commonty_ai_agent::runtool::RunTools { sandbox: commonty_ai_agent::sandbox::ProcessSandbox { folder: root, seconds: 120, memory: 2 << 30, network: commonty_ai_agent::sandbox::Network::Cut, path: "/usr/bin:/bin".into() } }));
+                            .with(Box::new(commonty_ai_agent::runtool::RunTools { sandbox: commonty_ai_agent::sandbox::ProcessSandbox { folder: root, seconds: 120, memory: 2 << 30, network: commonty_ai_agent::sandbox::Network::Cut, files: commonty_ai_agent::sandbox::Files::Confined, path: "/usr/bin:/bin".into() } }));
                         let made = commonty_ai_agent::host::Made { model: Box::new(ProviderModel { app: self.1.clone(), key, model }), tools: Box::new(tools), member: commonty_ai::rules::Rules::default(), program: None, mode: *mode, max_turns: 20 };
                         let id = ai.sessions.start(made, now(), |f| self.0.behind("ai", move |_| f())).map_err(|e| format!("{e:?}"))?;
                         Ok(json!({ "session": id }))

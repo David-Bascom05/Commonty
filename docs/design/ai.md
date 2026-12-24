@@ -1268,6 +1268,12 @@ their crates, tested, not yet wired into the app):
   judging, the Run and Net tools, tool sets as one toolbox.
 - `core/ai/sdk`: Python and JavaScript clients over the agent socket's
   frames, with no key to paste.
+- `core/ai/agent`, the Run tool's files on Linux: Landlock (the system and
+  the PATH's folders read, the session's folder and a private temporary one
+  written, a device folder read and written in place, nothing else) and a
+  seccomp filter (no tracer, mount, new namespace, kernel module, bpf, keys,
+  io_uring) through raw `libc` system calls, applied in the command's process
+  just before exec; a system without Landlock does not run the command.
 
 Not yet:
 

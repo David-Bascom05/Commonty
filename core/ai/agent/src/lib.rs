@@ -6,6 +6,8 @@
 pub mod asks;
 pub mod command;
 pub mod filetools;
+#[cfg(target_os = "linux")]
+pub mod files;
 pub mod folder;
 pub mod host;
 pub mod net;

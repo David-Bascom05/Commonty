@@ -1,4 +1,5 @@
 # commonty-ai-agent: its public API (.github/api.py writes this file; docs/design/ci.md, Units and their promises)
+crate: #[cfg(target_os = "linux")] pub mod files
 crate: #[cfg(unix)] pub mod sandbox
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer
 crate: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Answer :: Later
@@ -55,6 +56,16 @@ crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged
 crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged :: pub change: bool
 crate::command: #[derive(Debug, PartialEq, Eq)] pub struct Judged :: pub risky: bool
 crate::command: pub fn judge(cmd: &str) -> Judged
+crate::files: impl Confinement
+crate::files: impl Confinement :: pub fn apply(&self) -> std::io::Result<()>
+crate::files: impl Drop for Confinement
+crate::files: pub fn available() -> bool
+crate::files: pub fn confine(paths: &Paths) -> Result<Confinement, String>
+crate::files: pub struct Confinement
+crate::files: pub struct Paths<'a>
+crate::files: pub struct Paths<'a> :: pub devices: &'a[PathBuf]
+crate::files: pub struct Paths<'a> :: pub read: &'a[PathBuf]
+crate::files: pub struct Paths<'a> :: pub write: &'a[PathBuf]
 crate::filetools: impl Tools for FileTools
 crate::filetools: pub struct FileTools
 crate::filetools: pub struct FileTools :: pub folder: Folder
@@ -118,12 +129,19 @@ crate::runtool: pub struct RunTools<S: Sandbox>
 crate::runtool: pub struct RunTools<S: Sandbox> :: pub sandbox: S
 crate::runtool: pub trait Sandbox
 crate::runtool: pub trait Sandbox :: fn exec(&mut self, command: &str) -> Result<Outcome, String>
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Files
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Files :: Confined
+crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Files :: Open
 crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Network
 crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Network :: Cut
 crate::sandbox: #[derive(Debug, Clone, Copy, PartialEq, Eq)] pub enum Network :: Left
+crate::sandbox: impl Drop for PrivateTemp
+crate::sandbox: impl PrivateTemp
+crate::sandbox: impl ProcessSandbox
 crate::sandbox: impl Sandbox for ProcessSandbox
 crate::sandbox: pub fn can_cut_network() -> bool
 crate::sandbox: pub struct ProcessSandbox
+crate::sandbox: pub struct ProcessSandbox :: pub files: Files
 crate::sandbox: pub struct ProcessSandbox :: pub folder: PathBuf
 crate::sandbox: pub struct ProcessSandbox :: pub memory: u64
 crate::sandbox: pub struct ProcessSandbox :: pub network: Network

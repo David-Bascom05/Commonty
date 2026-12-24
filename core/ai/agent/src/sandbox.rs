@@ -5,9 +5,12 @@
 //! the time is up, and with no network: a new user and network namespace has
 //! no interface, so what leaves the machine leaves through the Net tool and
 //! the rules. When the namespaces cannot be made the command does not run:
-//! failing open would be a sandbox in name only. (Landlock and a seccomp
-//! filter for files outside the folder come with the OS parts; Seatbelt on
-//! macOS and a job object on Windows are the same trait's other makers.)
+//! failing open would be a sandbox in name only. Files are confined the same
+//! way (`files`: Landlock and a seccomp filter): the command reads the system
+//! and the programs' folders, writes the session's folder and a private
+//! temporary folder, and nothing else. (Seatbelt on macOS and a job object on
+//! Windows are the same trait's other makers.)
+use crate::files;
 use crate::runtool::{Outcome, Sandbox, MAX_OUTPUT};
 use std::io::Read;
 use std::os::unix::process::CommandExt;
@@ -23,13 +26,53 @@ pub enum Network {
     Left,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Files {
+    /// the command reads the system and writes its folder and a private temporary one, and
+    /// nothing else; it is refused if that cannot be arranged
+    Confined,
+    /// every file of the member's: only for a host that cannot confine, said aloud by whoever chooses it
+    Open,
+}
+
 pub struct ProcessSandbox {
     pub folder: PathBuf,
     pub seconds: u64,
     pub memory: u64,
     pub network: Network,
+    pub files: Files,
     /// where the command finds its programs; the app's own PATH is not the command's
     pub path: String,
+}
+
+/// A folder of the command's own for its temporary files: made new, private, and gone with the call
+struct PrivateTemp(PathBuf);
+
+impl PrivateTemp {
+    fn new() -> Result<PrivateTemp, String> {
+        use std::os::unix::fs::DirBuilderExt;
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("commonty-run-{}-{n}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&p).map_err(|e| format!("the sandbox could not be made, so the command did not run: {e}"))?;
+        Ok(PrivateTemp(p))
+    }
+}
+
+impl Drop for PrivateTemp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+impl ProcessSandbox {
+    /// What a command reads besides its folder: the system's programs, libraries and settings, and the
+    /// folders its PATH names
+    fn readable(&self) -> Vec<PathBuf> {
+        let mut v: Vec<PathBuf> = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/nix", "/proc", "/run/current-system"].iter().map(PathBuf::from).collect();
+        v.extend(self.path.split(':').filter(|p| p.starts_with('/')).map(PathBuf::from));
+        v
+    }
 }
 
 /// Whether this system lets an unprivileged process make a user and network namespace
@@ -70,6 +113,15 @@ impl Sandbox for ProcessSandbox {
         let (seconds, memory, cut) = (self.seconds, self.memory, self.network == Network::Cut);
         let mut c = Command::new("/bin/sh");
         c.arg("-c").arg(command).current_dir(&self.folder).env_clear().env("PATH", &self.path).env("HOME", &self.folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // the rules are made here, before the child: it only applies them
+        let temp = (self.files == Files::Confined).then(PrivateTemp::new).transpose()?;
+        let confinement = match &temp {
+            Some(t) => {
+                c.env("TMPDIR", &t.0);
+                Some(files::confine(&files::Paths { read: &self.readable(), devices: &[PathBuf::from("/dev")], write: &[self.folder.clone(), t.0.clone()] }).map_err(|e| format!("the sandbox could not be made, so the command did not run: {e}"))?)
+            }
+            None => None,
+        };
         // SAFETY: only async-signal-safe calls (setsid, unshare, setrlimit) between fork and exec
         unsafe {
             c.pre_exec(move || {
@@ -84,6 +136,10 @@ impl Sandbox for ProcessSandbox {
                 limit(libc::RLIMIT_AS, memory)?;
                 limit(libc::RLIMIT_NOFILE, 256)?;
                 limit(libc::RLIMIT_FSIZE, 256 << 20)?;
+                // last: nothing after the rules needs a file
+                if let Some(rules) = &confinement {
+                    rules.apply()?;
+                }
                 Ok(())
             });
         }
@@ -140,7 +196,7 @@ mod tests {
     }
     fn sbx(folder: PathBuf, network: Network) -> ProcessSandbox {
         // the programs of the machine running the test (a build sandbox has them elsewhere than /usr/bin)
-        ProcessSandbox { folder, seconds: 5, memory: 1 << 30, network, path: std::env::var("PATH").unwrap_or_default() }
+        ProcessSandbox { folder, seconds: 5, memory: 1 << 30, network, files: Files::Open, path: std::env::var("PATH").unwrap_or_default() }
     }
 
     #[test]
@@ -172,6 +228,81 @@ mod tests {
         let o = s.exec("head -c 5000000 /dev/zero | tr '\\0' x").unwrap();
         assert_eq!(o.code, 0);
         assert!(o.output.len() <= MAX_OUTPUT + 8192 + 1, "{}", o.output.len());
+    }
+
+    // docs/design/ai.md, Local sessions: the command reads the system, writes its folder and a private
+    // temporary one, and no other file of the member's is read or made; where the system cannot confine
+    // files the command does not run
+    #[test]
+    fn a_confined_command_touches_only_its_folder_and_its_own_temporary_one() {
+        let base = dir("files");
+        let (work, outside) = (base.join("work"), base.join("outside"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret"), "the member's secret").unwrap();
+        let mut s = ProcessSandbox { files: Files::Confined, ..sbx(work.clone(), Network::Left) };
+        let cmd = format!("cat {o}/secret 2>&1; echo mine > {o}/made 2>&1; echo ok > made.txt; echo temp > \"$TMPDIR/t\" && cat \"$TMPDIR/t\"; ls /usr | head -1; echo gone > /dev/null; ls {b} 2>&1", o = outside.display(), b = base.display());
+        match s.exec(&cmd) {
+            Ok(o) => {
+                assert!(!o.output.contains("the member's secret"), "{}", o.output);
+                assert!(o.output.contains("Permission denied"), "{}", o.output);
+                assert!(!outside.join("made").exists(), "a file was made outside the folder");
+                assert!(work.join("made.txt").exists(), "{}", o.output);
+                assert!(o.output.contains("temp"), "its own temporary folder is writable: {}", o.output);
+                assert!(o.output.contains("bin"), "the system is readable: {}", o.output);
+            }
+            Err(e) => {
+                assert!(!files::available(), "{e}");
+                assert!(e.contains("did not run"), "{e}");
+            }
+        }
+        // the private folder is gone with the call
+        assert!(!std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(&format!("commonty-run-{}-", std::process::id()))));
+        // and the app itself is not confined by it
+        assert_eq!(std::fs::read_to_string(outside.join("secret")).unwrap(), "the member's secret");
+    }
+
+    #[test]
+    fn an_open_command_reads_where_a_confined_one_cannot() {
+        let base = dir("open");
+        let (work, outside) = (base.join("work"), base.join("outside"));
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret"), "visible").unwrap();
+        let mut s = sbx(work, Network::Left);
+        assert!(s.exec(&format!("cat {}/secret", outside.display())).unwrap().output.contains("visible"));
+    }
+
+    // the filter refuses, with "not permitted", what would undo the file rules (a tracer, a mount, a new
+    // namespace): proved from inside a child that has the rules, before it execs
+    #[test]
+    fn the_filter_refuses_the_calls_that_would_undo_the_rules_and_lets_the_rest_through() {
+        if !files::available() {
+            return;
+        }
+        let read: Vec<PathBuf> = ["/usr", "/bin", "/lib", "/lib64", "/etc"].iter().map(PathBuf::from).collect();
+        let rules = files::confine(&files::Paths { read: &read, devices: &[], write: &[] }).unwrap();
+        let mut c = Command::new("/bin/sh");
+        c.arg("-c").arg("exit 0");
+        // SAFETY: system calls only between fork and exec (an error is made only on the way to failing)
+        unsafe {
+            c.pre_exec(move || {
+                rules.apply()?;
+                for call in [libc::SYS_ptrace, libc::SYS_unshare, libc::SYS_mount] {
+                    let got = libc::syscall(call, 0, 0, 0, 0);
+                    if got != -1 || *libc::__errno_location() != libc::EPERM {
+                        return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
+                    }
+                }
+                // an ordinary call still works
+                if libc::getpid() <= 0 {
+                    return Err(std::io::Error::from_raw_os_error(libc::EINVAL));
+                }
+                Ok(())
+            });
+        }
+        let status = c.status().expect("the filter refused a call it should, or let one through that it should not");
+        assert!(status.success());
     }
 
     #[test]
