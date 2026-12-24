@@ -449,12 +449,10 @@ impl MoviesExt for Device {
                 let store = action["store"].as_bool().unwrap_or(false);
                 // kept here at once; the person's own storage written with the
                 // library free, so pictures and the player never wait on it
-                let title = o.lib.write().unwrap_or_else(|e| e.into_inner()).place_here(v, Place::new(at, of, now, &this_device()), store)?;
-                if store {
-                    let (name, record) = o.lib.read().unwrap_or_else(|e| e.into_inner()).record_of(&title)?;
-                    Movies::store_record_as(&mine, &name, record)?;
-                    o.lib.write().unwrap_or_else(|e| e.into_inner()).sent(&title)?;
-                }
+                o.lib.write().unwrap_or_else(|e| e.into_inner()).place_here(v, Place::new(at, of, now, &this_device()), store)?;
+                // this title's, and any whose save failed before: one that
+                // fails stays marked, and nothing is said
+                if store { send_unsent(&o, &mine)?; }
                 // watched to the end, with auto-remove: its download goes, and
                 // the window asks for the next episodes
                 let want = if store && o.lib.read().unwrap_or_else(|e| e.into_inner()).prefs().auto_remove {
@@ -917,6 +915,12 @@ pub fn close_libraries(device: &Device) {
     mem(device, |m| m.open.clear());
 }
 
+/// The titles of `space` whose place has not reached storage.
+#[cfg(test)]
+pub(crate) fn unsent(device: &Device, space: &str) -> Vec<String> {
+    opened(device, space).unwrap().lib.read().unwrap_or_else(|e| e.into_inner()).unsent()
+}
+
 fn opened(device: &Device, space: &str) -> Result<Opened, String> {
     let s = device.this_sitting().ok_or("locked")?;
     let open = || s.memory(|m: &mut Mem| m.open.get(space).cloned()).ok_or("locked");
@@ -990,8 +994,8 @@ fn refresh(o: &Opened, b: &dyn Blobs, mine: &Mine) -> Result<(), String> {
     o.lib.write().unwrap_or_else(|e| e.into_inner()).refresh(b, mine)
 }
 
-// A place kept here whose save to the person's own storage failed is sent at
-// the next sync, with the library free as the save itself is
+// A place kept here whose save to the person's own storage failed is sent with
+// the next save or sync, with the library free
 fn send_unsent(o: &Opened, mine: &Mine) -> Result<(), String> {
     let titles = o.lib.read().unwrap_or_else(|e| e.into_inner()).unsent();
     for title in titles {

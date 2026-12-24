@@ -3,11 +3,21 @@
 //! starts, X11 is the only way out (Wayland would reach the real session
 //! whatever the X display), the X display must be an Xvfb, and every data
 //! folder (the app's, WebKit's storage and cache, the XDG folders, HOME) is
-//! a fresh one of their own. Otherwise the app refuses to start
+//! a fresh one of their own. Otherwise the app refuses to start.
+//!
+//! `--door-test` also runs on Windows and the Macs, on a GitHub-hosted runner
+//! alone: a machine made for the run, with a desktop and nobody's data. The
+//! app's folder there is `data` in the run's own
 #[allow(unused_imports)]
 use crate::services::prelude::*;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+
+/// Whether a test may open a window where there is no Xvfb: the door test,
+/// on a runner GitHub says it made for this job (never a self-hosted one)
+pub fn on_hosted_runner(test: &str, runner: Option<OsString>) -> bool {
+    test == "--door-test" && runner.is_some_and(|r| r == "github-hosted")
+}
 
 /// The test asked for, if any
 pub fn wanted(args: &[String]) -> Option<&'static str> {
@@ -124,7 +134,12 @@ pub fn isolate() -> Option<PathBuf> {
         std::process::exit(2);
     };
     if !cfg!(target_os = "linux") {
-        refuse("only on Linux, under Xvfb".into());
+        if !on_hosted_runner(test, std::env::var_os("RUNNER_ENVIRONMENT")) {
+            refuse("only on Linux, under Xvfb (--door-test also on a GitHub-hosted runner)".into());
+        }
+        let root = fresh_root().unwrap_or_else(|e| refuse(e));
+        eprintln!("{test}: on a hosted runner, data in {}", root.display());
+        return Some(root);
     }
     let display = std::env::var("DISPLAY").unwrap_or_default();
     let Some(n) = display_number(&display) else {
@@ -262,6 +277,17 @@ mod tests {
             assert!(within(dir, root));
             assert!(real.iter().all(|r| !within(dir, r) && !within(r, dir)), "{}", dir.display());
         }
+    }
+
+    #[test]
+    fn without_xvfb_only_the_door_test_on_a_hosted_runner() {
+        let hosted = || Some(OsString::from("github-hosted"));
+        assert!(on_hosted_runner("--door-test", hosted()));
+        for test in ["--walk", "--frame-test", "--agent-test", "--live-check"] {
+            assert!(!on_hosted_runner(test, hosted()), "{test}");
+        }
+        assert!(!on_hosted_runner("--door-test", None));
+        assert!(!on_hosted_runner("--door-test", Some("self-hosted".into())));
     }
 
     // the test account's folder is never the person's home or app data

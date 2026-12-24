@@ -118,3 +118,90 @@ fn an_edit_kept_under_a_hold_is_stored_by_the_next_sync() {
     assert!(!stored(&d, &id, 2), "stored already: the hold was none");
     synced(2);
 }
+
+// The disk takes nothing: the documents have the edit all the same. Once there
+// is room, leaving the page and a lock keep it
+#[test]
+fn an_edit_a_full_disk_refused_is_there_after_a_lock_with_room_again() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    let (id, block) = a_page(&d);
+    let full = Full::disk(tmp.path());
+    let why = d.pages(&json!({ "do": "edit", "page": id, "edits": [{ "do": "set_text", "block": block, "text": "on a full disk" }] })).unwrap_err();
+    assert!(why.contains("only in this window"), "{why}");
+    drop(full);
+    page(&d);
+    d.lock(Why::Asked);
+    d.unlock(Some(PIN)).unwrap();
+    assert_eq!(page(&d)["blocks"][0]["text"], "on a full disk");
+}
+
+// The window's own way (`each`): it hears that only writing is left, asks for
+// that alone, and a process that ends right after has it
+#[test]
+fn the_window_hears_that_only_writing_is_left_and_asks_for_that() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    let (id, block) = a_page(&d);
+    let send = |edits: Value| d.pages(&json!({ "do": "edit", "page": id, "each": true, "edits": edits })).unwrap();
+    let full = Full::disk(tmp.path());
+    let r = send(json!([{ "do": "set_text", "block": block, "was": "", "text": "typed" }]));
+    assert!(r["done"] == 1 && r["unwritten"].is_string(), "{r}");
+    assert!(send(json!([]))["unwritten"].is_string());
+    drop(full);
+    let r = send(json!([]));
+    assert!(r["done"] == 0 && r["unwritten"].is_null(), "{r}");
+    // the first is in, the second can never be, the third is not looked at
+    let r = send(json!([{ "do": "set_title", "title": "In" }, { "do": "set_type", "block": "nope", "type": "bullet" }, { "do": "set_title", "title": "Later" }]));
+    assert_eq!((&r["done"], &r["why"]), (&json!(1), &json!("NoSuchBlock")));
+    std::mem::forget(d);
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let r = page(&d);
+    assert_eq!((&r["title"], &r["blocks"][0]["text"]), (&json!("In"), &json!("typed")));
+}
+
+// Text is never such an edit: for a block the app does not know it is taken,
+// stands in the page, and a process that ends right after has it
+#[test]
+fn text_for_an_unknown_block_is_taken_and_stands_in_the_page() {
+    crate::register();
+    let tmp = tempfile::tempdir().unwrap();
+    let d = alone(tmp.path());
+    let (id, block) = a_page(&d);
+    let r = d.pages(&json!({ "do": "edit", "page": id, "each": true, "edits": [{ "do": "set_text", "block": block, "was": "", "text": "typed" }, { "do": "set_text", "block": "nope", "text": "typ" }, { "do": "set_title", "title": "Later" }] })).unwrap();
+    assert_eq!((&r["done"], &r["why"], &r["put"]), (&json!(3), &Value::Null, &json!(true)));
+    std::mem::forget(d);
+    let d = again(tmp.path());
+    d.unlock(Some(PIN)).unwrap();
+    let r = page(&d);
+    assert_eq!((&r["title"], &r["blocks"][0]["text"], &r["blocks"][1]["text"]), (&json!("Later"), &json!("typed"), &json!("typ")));
+}
+
+fn a_page(d: &Device) -> (Value, Value) {
+    d.unlock(Some(PIN)).unwrap();
+    let id = d.pages(&json!({ "do": "add_page", "section": "private" })).unwrap()["id"].clone();
+    (id, page(d)["blocks"][0]["id"].clone())
+}
+
+// neither of Pages' files can be written while this is held
+struct Full(Vec<std::path::PathBuf>);
+
+impl Full {
+    fn disk(dir: &Path) -> Full {
+        let mut dirs = vec![dir.to_path_buf()];
+        let mut at = None;
+        while let Some(d) = dirs.pop() {
+            if d.join("journal").is_file() { at = Some(d); break; }
+            dirs.extend(std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_dir()));
+        }
+        let at = at.expect("Pages' files");
+        Full(["journal.tmp", "state.tmp"].map(|n| { std::fs::create_dir(at.join(n)).unwrap(); at.join(n) }).to_vec())
+    }
+}
+
+impl Drop for Full {
+    fn drop(&mut self) { for d in &self.0 { std::fs::remove_dir(d).unwrap(); } }
+}

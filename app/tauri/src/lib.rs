@@ -9,6 +9,7 @@ mod commands;
 mod doortest;
 mod frametest;
 mod headless;
+mod leaving;
 mod livecheck;
 mod oslock;
 mod services;
@@ -70,6 +71,7 @@ fn handler() -> Handler {
         commands::open_thing,
         commands::unlock,
         commands::lock,
+        commands::leave,
         commands::activity,
         commands::sign_in,
         commands::manage,
@@ -102,11 +104,28 @@ fn handler() -> Handler {
         commands::buckets,
         commands::passwords,
     ]);
+    let real = gated(real);
     // the phone's walk begins once the app's context is there (setup)
     #[cfg(target_os = "android")]
     return Box::new(move |invoke| if walk::on() { walk::handle(invoke) } else { real(invoke) });
     #[cfg(not(target_os = "android"))]
     real
+}
+
+/// Locked, only `WHILE_LOCKED` runs: every call of the window passes here
+/// first, so no command has to remember to ask
+fn gated(real: Handler) -> Handler {
+    Box::new(move |invoke| {
+        let message = &invoke.message;
+        if !commonty_app_core::commands::WHILE_LOCKED.contains(&message.command())
+            && !doortest::report(message.command(), message.payload())
+            && message.webview_ref().state::<Device>().unlocked_here().is_err()
+        {
+            invoke.resolver.reject("locked");
+            return true;
+        }
+        real(invoke)
+    })
 }
 
 /// Phones: mail the boxes hold is taken in after each sync, and a
@@ -158,7 +177,10 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             #[cfg(desktop)]
             {
                 api.prevent_close();
-                let _ = window.hide();
+                // (not while a question is about to be asked in it)
+                if !leaving::LEAVING.holds() {
+                    let _ = window.hide();
+                }
             }
             #[cfg(not(desktop))]
             let _ = api;
@@ -170,7 +192,15 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             // off the main thread: a program's request under way may
             // hold the state
             std::thread::spawn(move || {
-                // the save is on disk before anything is let go
+                #[cfg(desktop)]
+                {
+                    if leaving::asks(&app, "close") {
+                        return;
+                    }
+                    let _ = window.hide();
+                }
+                // the save is on disk before anything is let go (on computers `asks` waits for it)
+                #[cfg(not(desktop))]
                 std::thread::sleep(std::time::Duration::from_millis(200));
                 let d = app.state::<Device>();
                 d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
@@ -217,9 +247,10 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    smoke::began();
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
-    commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE);
+    commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE_FOR_NOW);
     // the private networks' helper, run as root by pkexec once the person
     // approves an interface (privnet.rs): nothing else of the app starts
     #[cfg(target_os = "linux")]
@@ -238,7 +269,10 @@ pub fn run() {
     // --walk and --frame-test: an Xvfb and folders of their own, or no start
     // the services told what the device does, before anything opens it
     services::register();
-    headless::isolate();
+    let own = headless::isolate();
+    // where the environment cannot move the app's folder (Windows, the Macs),
+    // a test's app is given its own
+    let own = own.filter(|_| !cfg!(target_os = "linux")).map(|root| root.join("data"));
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     photos::decoders_first();
     let context = context();
@@ -352,9 +386,12 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(updater::plugin());
     builder
-        .setup(|app| {
+        .setup(move |app| {
             titlebar::buttons();
-            let dir = app.path().app_data_dir()?;
+            let dir = match own {
+                Some(d) => d,
+                None => app.path().app_data_dir()?,
+            };
             // one copy of the app at a time: a second start brings the first
             // one's window up and ends, before it opens anything
             #[cfg(desktop)]
@@ -473,6 +510,8 @@ pub fn run() {
             // the live change feed: a signal syncs what changed at once and
             // tells the window (feed.rs); nothing runs while nothing changes
             let handle = app.handle().clone();
+            let page = handle.clone();
+            let _ = handle.state::<Device>().page.set(Box::new(move |apps| tell::changed(&page, apps)));
             std::thread::spawn(move || loop {
                 let device = handle.state::<Device>();
                 let p = device.feed.wait(Duration::from_secs(3600));

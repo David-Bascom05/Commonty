@@ -302,16 +302,17 @@ impl Games {
         let from = a["from"].as_str().unwrap_or(id);
         let version = a["version"].as_str().ok_or("which world")?;
         let path = world_path(from);
-        let mut f = std::fs::File::create(to).map_err(|e| e.to_string())?;
-        let mut offset = 0u64;
-        loop {
-            let (bytes, total) = src.store_piece(&path, version, offset, PIECE as usize)?;
-            f.write_all(&bytes).map_err(|e| e.to_string())?;
-            offset += bytes.len() as u64;
-            if offset >= total || bytes.is_empty() {
-                return Ok(json!({ "saved": true, "bytes": offset }));
+        commonty_app_core::files::replace_file(to, |f| {
+            let mut offset = 0u64;
+            loop {
+                let (bytes, total) = src.store_piece(&path, version, offset, PIECE as usize)?;
+                f.write_all(&bytes).map_err(|e| e.to_string())?;
+                offset += bytes.len() as u64;
+                if offset >= total || bytes.is_empty() {
+                    return Ok(json!({ "saved": true, "bytes": offset }));
+                }
             }
-        }
+        })
     }
 }
 

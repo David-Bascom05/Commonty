@@ -145,7 +145,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<((Vec<MailEntry>, usize), bool),
             text: None,
         };
         let text = f.text.as_ref().map(|t| t.to_lowercase()).filter(|t| !t.is_empty());
-        let entries = index
+        let entries = index.0
             .list(&filter)
             .into_iter()
             .filter(|e| match &text {
@@ -161,7 +161,7 @@ fn listed(d: &Device, f: &MailFilter) -> Result<((Vec<MailEntry>, usize), bool),
             })
             .map(view)
             .collect();
-        Ok(((entries, index.unread()), behind))
+        Ok(((entries, index.0.unread()), behind))
     })
 }
 
@@ -397,7 +397,7 @@ impl MailExt for Device {
                 let new: Vec<Entry> = index.entries.iter().filter(|e| !had.contains(&e.id)).cloned().collect();
                 let count = new.len();
                 c.save().map_err(|e| e.to_string())?;
-                lists::hold(c, &last, new);
+                lists::hold_here(self, c, &last, new);
                 return Ok(count);
             };
             lists::write_index(c, &read, &index)?;
@@ -488,7 +488,7 @@ impl MailExt for Device {
                 // a message opens from this device's copy when the list
                 // cannot be written; it is marked read once it can
                 let (index, behind) = lists::here(self, &last_list(self, &account))?;
-                let mut e = index.entries.into_iter().find(|e| &e.id == id).ok_or("no such message")?;
+                let mut e = index.0.entries.iter().find(|e| &e.id == id).cloned().ok_or("no such message")?;
                 let raw = raw_of(self, &e)?;
                 if !e.read && !behind {
                     let read = lists::change(self, |index| index.get_mut(id).map(|e| e.read = true).ok_or_else(|| "no such message".into()));
@@ -517,7 +517,7 @@ impl MailExt for Device {
                 let raw = match spam {
                     Some(_) => {
                         let (index, _) = lists::here(self, &last_list(self, &account))?;
-                        index.entries.iter().find(|e| &e.id == id).and_then(|e| raw_of(self, e).ok()).unwrap_or_default()
+                        index.0.entries.iter().find(|e| &e.id == id).and_then(|e| raw_of(self, e).ok()).unwrap_or_default()
                     }
                     None => vec![],
                 };
@@ -778,7 +778,7 @@ impl MailExt for Device {
             // the list cannot be read yet: held here until it can
             eprintln!("mail: the sent message is listed later: {e}");
             self.with_client(|c| {
-                lists::hold(c, &last_list(self, account), [entry]);
+                lists::hold_here(self, c, &last_list(self, account), [entry]);
                 Ok(())
             })
         })
@@ -822,7 +822,7 @@ impl MailExt for Device {
     fn with_message<T>(&self, id: &str, f: impl FnOnce(&[u8]) -> Result<T, String>) -> Result<T, String> {
         let account = self.account_key()?;
         let index = lists::here(self, &last_list(self, &account))?.0;
-        let e = index.entries.iter().find(|e| e.id == id).ok_or("no such message")?;
+        let e = index.0.entries.iter().find(|e| e.id == id).ok_or("no such message")?;
         f(&raw_of(self, e)?)
     }
 
@@ -836,7 +836,7 @@ impl MailExt for Device {
     #[cfg(not(target_os = "android"))]
     fn save_attachment(&self, id: &str, index: usize, to: &Path) -> Result<(), String> {
         let (_, bytes) = self.attachment(id, index)?;
-        std::fs::write(to, bytes).map_err(|e| format!("{}: {e}", to.display()))
+        commonty_app_core::files::replace_file(to, |f| std::io::Write::write_all(f, &bytes).map_err(|e| format!("{}: {e}", to.display())))
     }
 
     /// One attachment's name and bytes, for a save dialog that takes them

@@ -83,7 +83,7 @@ pub enum Added {
     Failed(String),
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Packs {
     names: BTreeMap<String, Vec<String>>,
     at: BTreeMap<String, String>,
@@ -114,11 +114,39 @@ struct Local {
 }
 
 // What was changed since the whole library was last written here: a star
-// writes this, not every photo there is
+// writes this, not every photo there is, and so does what a sync brought.
+// None for what is gone
 #[derive(Default, Serialize, Deserialize)]
-struct Since { write: u64, items: BTreeMap<String, Item>, albums: BTreeMap<String, Option<core::Album>> }
-// so many changes, then the whole is written again
+struct Since {
+    write: u64,
+    items: BTreeMap<String, Option<Item>>,
+    albums: BTreeMap<String, Option<core::Album>>,
+    #[serde(default)]
+    stamps: BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    trash_days: Option<u32>,
+}
+// so many changes, or one in so many of the entries, then the whole is written
+// again: an older version, which knows only that, then has little to read again
 const MOST_SINCE: usize = 64;
+const PART_SINCE: usize = 8;
+
+impl Since {
+    fn put_in(&self, l: &mut Local) {
+        fn lay<V: Clone>(on: &mut BTreeMap<String, V>, new: &BTreeMap<String, Option<V>>) {
+            for (k, v) in new {
+                match v {
+                    Some(v) => drop(on.insert(k.clone(), v.clone())),
+                    None => drop(on.remove(k)),
+                }
+            }
+        }
+        lay(&mut l.lib.items, &self.items);
+        lay(&mut l.lib.albums, &self.albums);
+        lay(&mut l.stamps, &self.stamps);
+        if let Some(d) = self.trash_days { l.lib.trash_days = d; }
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 struct Settings { trash_days: u32 }
@@ -454,13 +482,7 @@ impl Photos {
         let mut local: Local = disk.get(STATE).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let since: Since = disk.get(SINCE).and_then(|b| serde_json::from_slice(&b).ok()).filter(|s: &Since| s.write == local.write)
             .unwrap_or(Since { write: local.write, ..Since::default() });
-        for i in since.items.values() { local.lib.take(i.clone()); }
-        for (id, a) in &since.albums {
-            match a {
-                Some(a) => local.lib.albums.insert(id.clone(), a.clone()),
-                None => local.lib.albums.remove(id),
-            };
-        }
+        since.put_in(&mut local);
         Ok(Photos { disk, recent: Recent::new(dir, key, recent, crate::cache::PHOTOS)?, fetching: Mutex::new(HashMap::new()), tiles: Memory::new(MOST_TILES), screens: Memory::new(MOST_SCREENS), heads: Memory::new(MOST_HEADS), fp_key, lib: local.lib, packs: local.packs, stamps: local.stamps, seen_marks: local.seen_marks, last_weekly: local.last_weekly, since, unread: 0 })
     }
 
@@ -510,7 +532,8 @@ impl Photos {
     // one entry or album changed
     fn save_since(&mut self, f: impl FnOnce(&mut Since)) -> Result<(), String> {
         f(&mut self.since);
-        if self.since.write == 0 || self.since.items.len() + self.since.albums.len() > MOST_SINCE { return self.save(); }
+        let noted = self.since.items.len() + self.since.albums.len() + self.since.stamps.len();
+        if self.since.write == 0 || noted > MOST_SINCE.min(self.lib.items.len() / PART_SINCE) { return self.save(); }
         self.disk.put(SINCE, &serde_json::to_vec(&self.since).map_err(|e| e.to_string())?)
     }
 
@@ -538,6 +561,8 @@ impl Photos {
     /// `unread`, and is tried again at the next refresh.
     pub fn refresh(&mut self, b: &dyn Blobs) -> Result<(), String> {
         let mut unread = 0;
+        // what this refresh changes, by name
+        let (mut items, mut stamps) = (BTreeSet::new(), BTreeSet::new());
         let listed = Self::folded(b, "photos/e/", joined::entry)?;
         let mut by_id: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (name, stamp) in &listed {
@@ -557,13 +582,14 @@ impl Photos {
                 };
                 if best.as_ref().is_none_or(|old| item.changed > old.changed) { best = Some(item); }
                 self.stamps.insert(name.clone(), stamp.clone());
+                stamps.insert(name.clone());
             }
-            if let Some(item) = best { self.lib.take(item); }
+            if let Some(item) = best { items.insert(hex::encode(item.id)); self.lib.take(item); }
         }
         // entries gone from storage (emptied from Trash on another device)
         let gone: Vec<[u8; 32]> = self.lib.items.values().filter(|i| !seen.contains(&hex::encode(i.id))).map(|i| i.id).collect();
-        for id in gone { self.lib.drop_entry(&id); }
-        self.stamps.retain(|n, _| listed.iter().any(|(m, _)| m == n));
+        for id in gone { items.insert(hex::encode(id)); self.lib.drop_entry(&id); }
+        stamps.extend(only_listed(&mut self.stamps, &listed));
         let mut albums = BTreeMap::new();
         for (name, _) in Self::folded(b, "photos/a/", joined::album)? {
             let id = name.trim_start_matches("photos/a/").to_string();
@@ -576,7 +602,9 @@ impl Photos {
                 }
             }
         }
-        self.lib.albums = albums;
+        let was = std::mem::replace(&mut self.lib.albums, albums);
+        let albums: BTreeSet<String> = was.keys().chain(self.lib.albums.keys()).filter(|id| was.get(*id) != self.lib.albums.get(*id)).cloned().collect();
+        let days = self.lib.trash_days;
         if let Ok(bytes) = b.get("photos/settings") {
             if let Ok(s) = serde_json::from_slice::<Settings>(&bytes) { self.lib.trash_days = s.trash_days; }
         }
@@ -615,9 +643,22 @@ impl Photos {
             }
             packs.stamps.insert(name.clone(), stamp.clone());
         }
+        let repacked = self.packs != packs;
         self.packs = packs;
         self.unread = unread;
-        self.save()
+        if repacked { return self.save(); }
+        // nothing new: the record says it already
+        if self.since.write != 0 && items.is_empty() && stamps.is_empty() && albums.is_empty() && days == self.lib.trash_days { return Ok(()); }
+        fn now<V: Clone>(names: BTreeSet<String>, of: &BTreeMap<String, V>) -> BTreeMap<String, Option<V>> {
+            names.into_iter().map(|n| (n.clone(), of.get(&n).cloned())).collect()
+        }
+        let (items, albums, stamps, days) = (now(items, &self.lib.items), now(albums, &self.lib.albums), now(stamps, &self.stamps), self.lib.trash_days);
+        self.save_since(|s| {
+            s.items.extend(items);
+            s.albums.extend(albums);
+            s.stamps.extend(stamps);
+            s.trash_days = Some(days);
+        })
     }
 
     // the entry ids a pack holds, read from its table
@@ -1137,7 +1178,7 @@ impl Photos {
             Err(e) => { self.lib.take(before); return Err(e); }
         }
         let now = self.lib.get(id).cloned();
-        self.save_since(|s| s.items.extend(now.map(|i| (hex::encode(id), i))))
+        self.save_since(|s| { s.items.insert(hex::encode(id), now); })
     }
 
     pub fn album(&mut self, b: &dyn Blobs, album: &str, f: impl FnOnce(&mut Library) -> Result<(), String>) -> Result<(), String> {
@@ -1283,6 +1324,14 @@ impl Photos {
     }
 
     pub fn is_empty(&self) -> bool { self.lib.items.is_empty() }
+}
+
+// what is noted of names no longer listed goes: those names
+fn only_listed<N: Ord + Clone, S>(noted: &mut BTreeMap<N, S>, listed: &[(N, S)]) -> Vec<N> {
+    let there: BTreeSet<&N> = listed.iter().map(|(n, _)| n).collect();
+    let gone: Vec<N> = noted.keys().filter(|n| !there.contains(n)).cloned().collect();
+    for n in &gone { noted.remove(n); }
+    gone
 }
 
 #[cfg(test)]

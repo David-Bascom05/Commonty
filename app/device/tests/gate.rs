@@ -358,3 +358,35 @@ fn an_app_is_told_what_another_changed_on_this_device() {
     assert!(own == 0 && n as u128 <= rounds, "{n} rounds for 200 changes");
     d.lock(Why::Asked);
 }
+
+// The page hears of what an app worked out behind it, a few times a second at
+// most however often it is told, and of nothing while locked
+#[test]
+fn an_app_tells_its_page_to_ask_again() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let d = alone(dir.path());
+    let heard = std::sync::Arc::new(AtomicUsize::new(0));
+    let h = heard.clone();
+    let hears = move |apps: &[&'static str]| {
+        assert_eq!(apps, ["pages"]);
+        h.fetch_add(1, Ordering::SeqCst);
+    };
+    assert!(d.page.set(Box::new(hears)).is_ok());
+    d.tell_page("pages");
+    d.unlock(Some(PIN)).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(heard.load(Ordering::SeqCst), 0, "told while locked");
+    let begun = Instant::now();
+    for _ in 0..100_000 {
+        d.tell_page("pages");
+    }
+    let rounds = begun.elapsed().as_millis() as usize / 250 + 2;
+    while heard.load(Ordering::SeqCst) == 0 {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    let n = heard.load(Ordering::SeqCst);
+    assert!(n <= rounds, "told {n} times, {rounds} expected at most");
+    d.lock(Why::Asked);
+}
