@@ -13,6 +13,7 @@ pub mod host;
 pub mod net;
 pub mod nettool;
 pub mod runtool;
+pub mod seatbelt;
 // Linux's: namespaces, Landlock and a seccomp filter; the other systems' come when they are built and tested
 #[cfg(target_os = "linux")]
 pub mod sandbox;

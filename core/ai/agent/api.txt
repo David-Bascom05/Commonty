@@ -19,6 +19,7 @@ crate: pub mod host
 crate: pub mod net
 crate: pub mod nettool
 crate: pub mod runtool
+crate: pub mod seatbelt
 crate: pub mod toolbox
 crate: pub struct Session<'a>
 crate: pub struct Session<'a> :: pub max_turns: usize
@@ -150,6 +151,8 @@ crate::sandbox: pub struct ProcessSandbox :: pub memory: u64
 crate::sandbox: pub struct ProcessSandbox :: pub network: Network
 crate::sandbox: pub struct ProcessSandbox :: pub path: String
 crate::sandbox: pub struct ProcessSandbox :: pub seconds: u64
+crate::seatbelt: pub fn profile(read: &[&Path], write: &[&Path]) -> Result<String, String>
+crate::seatbelt: pub fn quoted(p: &Path) -> Result<String, String>
 crate::toolbox: #[derive(Default)] pub struct Toolbox
 crate::toolbox: impl Toolbox
 crate::toolbox: impl Toolbox :: pub fn with(mut self, set: Box<dyn Tools + Send>) -> Toolbox
