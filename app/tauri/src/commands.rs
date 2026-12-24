@@ -242,11 +242,14 @@ pub fn mail(app: tauri::AppHandle, device: State<'_, Device>, action: Mail) -> R
 })}
 
 /// Settings, Hardware: the member's own boxes ("this box is mine"), each
-/// up or down as this device last reached it
+/// up or down as this device last reached it, then those taken off the
+/// account that still keep files
 #[tauri::command(async)]
 pub fn my_boxes(device: State<'_, Device>) -> Result<Vec<BoxView>, String> { device.in_one_sitting(|| {
     device.activity();
-    device.my_boxes()
+    let mut boxes = device.my_boxes()?;
+    boxes.extend(device.leaving_boxes()?);
+    Ok(boxes)
 })}
 
 /// The control Worker (control.rs): adding a box by the code its screen

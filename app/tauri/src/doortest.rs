@@ -421,6 +421,8 @@ const ANSWERS: &[(&str, &str, &str)] = &[("opened_code", "", "null")];
 /// reason of its own. A new reason is read and added by hand, so no row
 /// passes for one nobody saw. Every other command is refused with "locked"
 const OTHER_REFUSALS: &[&str] = &[
+    // the public users log is asked before the device key (which the lock
+    // holds); as a person reads it (account.rs, NO_ANSWER)
     "Commonty's servers cannot be reached",
     "this device is already signed in",
     "this device is not joining",
@@ -432,6 +434,19 @@ const OTHER_REFUSALS: &[&str] = &[
     "this system runs no passkeys",
     "no camera to read the code with",
 ];
+
+// a call's action: the action's `do`, or sign-in's way
+fn action(args: &Value) -> &str {
+    args["action"]["do"].as_str().or(args["way"]["way"].as_str()).unwrap_or("")
+}
+
+// an open call's whole answer while locked, where it is fixed
+fn answer(command: &str, what: &str) -> Option<String> {
+    if (command, what) == ("sign_in", "screenLock") {
+        return Some(serde_json::to_string(&commonty_app_core::commands::Step::default()).unwrap());
+    }
+    ANSWERS.iter().find(|a| a.0 == command && a.1 == what).map(|a| a.2.to_string())
+}
 
 /// A refusal that says the call itself was not understood, not that the app
 /// is locked
@@ -467,7 +482,7 @@ fn locked_round(window: &tauri::WebviewWindow, when: &str, n: &mut u64, bad: &mu
     for (command, args) in calls() {
         *n += 1;
         let before = bad.len();
-        let what = args["action"]["do"].as_str().or(args["way"]["way"].as_str()).unwrap_or("");
+        let what = action(&args);
         let row = format!("{when}: {command} {what}");
         let Some((ok, text)) = ask(window, *n, command, &args) else {
             bad.push(format!("{row}: no answer within {} s", CALL_MOST.as_secs()));
@@ -489,8 +504,7 @@ fn locked_round(window: &tauri::WebviewWindow, when: &str, n: &mut u64, bad: &mu
         } else if !ok && may_run && !text.contains("locked") && !OTHER_REFUSALS.iter().any(|r| text.contains(r)) {
             bad.push(format!("{row}: refused, but not for the lock: {text}"));
         }
-        let what = args["action"]["do"].as_str().unwrap_or("");
-        if ANSWERS.iter().any(|a| ok && a.0 == command && a.1 == what && a.2 != text) {
+        if ok && answer(command, what).is_some_and(|a| a != text) {
             bad.push(format!("{row}: answered {text} while locked"));
         }
         for b in &bad[before..] {
@@ -630,6 +644,15 @@ mod tests {
         assert!(missing.is_empty(), "no door-test row for the command(s) {missing:?}: add how the page calls each to `calls()` in doortest.rs, and have it refuse a locked app (`Device::unlocked_here`)");
         let gone: Vec<&&str> = called.difference(&commands).collect();
         assert!(gone.is_empty(), "door-test rows for {gone:?}, which app/core's COMMANDS does not have");
+    }
+
+    // of sign-in's ways only the screen lock's opens while locked
+    #[test]
+    fn only_the_screen_lock_way_of_sign_in_is_open() {
+        for way in variants::<SignIn>("way") {
+            assert_eq!(open("sign_in", &json!({ "way": { "way": way } })), way == "screenLock", "{way}");
+        }
+        assert!(!open("sign_in", &json!({})));
     }
 
     #[test]

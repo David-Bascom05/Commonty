@@ -1136,6 +1136,7 @@ crate::mine: pub fn check_box(name: &str) -> Result<(), Error>
 crate::mine: pub fn check_name(name: &str) -> Result<(), Error>
 crate::mine: pub fn contributed(c: &Client, boxes: &[MyBox]) -> u64
 crate::mine: pub fn known_hash(sealed: &[u8]) -> Key
+crate::mine: pub fn leaving(c: &Client, slots: &dyn Slots) -> Result<Vec<MyBox>, String>
 crate::mine: pub fn list_boxes(c: &Client, slots: &dyn Slots) -> Result<Vec<MyBox>, String>
 crate::mine: pub fn my_boxes(c: &mut Client, slots: &dyn Slots) -> Result<(Vec<MyBox>, Drain), String>
 crate::mine: pub fn newest(all: Vec<Opened>) -> (Vec<Opened>, Vec<Opened>)

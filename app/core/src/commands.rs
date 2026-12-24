@@ -377,6 +377,8 @@ pub struct BoxView {
     pub added: u64,
     /// answering this device now
     pub up: bool,
+    /// taken off the account, and still keeping files that have not moved
+    pub leaving: bool,
 }
 
 /// The account's storage, as one "X of Y" (docs/design/accounts.md, Storage

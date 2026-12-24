@@ -326,6 +326,7 @@ function hardware() {
     catch (e) { boxes.replaceChildren(el("div", { className: "empty", text: String(e) })); return; }
     if (!list.length) { boxes.replaceChildren(el("div", { className: "empty", text: "No boxes yet" })); return; }
     boxes.replaceChildren(...list.map((b) => {
+      if (b.leaving) return el("c-row", { icon: "box", title: b.name, meta: "Removed. Keep it on until its files have moved to a box with room." });
       const row = el("c-row", {
         icon: "box", title: b.name,
         badge: b.up ? undefined : "Away", badgeTone: "grey",
