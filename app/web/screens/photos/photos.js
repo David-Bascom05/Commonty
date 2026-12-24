@@ -10,7 +10,7 @@ import "../../kit/pin.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail, toast, when, status, take } from "../../app.js";
 import { ahead as videoAhead, hold as holdVideo, letGo as letVideosGo } from "./video.js";
-import { photoMap } from "./map.js";
+import { photoMap, readyMap, mapSoon, forgetMap } from "./map.js";
 import { addedText } from "./added.js";
 import { photo, playIn } from "./viewer.js";
 import { photoEdit } from "./editor.js";
@@ -27,7 +27,7 @@ export function ready() {
   session ??= invoke("photos", { action: { do: "session" } }).then((s) => { base = `${scheme}${s.token}/`; }, (e) => { session = null; throw e; });
   return session;
 }
-export function forgetSession() { letVideosGo(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
+export function forgetSession() { letVideosGo(); forgetMap(); session = null; base = null; warmedAt = -Infinity; ready_.clear(); months.clear(); views.clear(); viewBytes = 0; wanted = []; }
 const hi = devicePixelRatio > 1.5;
 // where the map's tiles are, under this opening's token (map.js)
 export const tileBase = () => base;
@@ -272,6 +272,7 @@ const SLOW_OPEN = 1500;
 // Home readies the timeline's first screen of tiles, decoded, so Photos
 // opens drawn from pictures already here (at most once a minute)
 let warmedAt = -Infinity;
+let mapIn = 0;
 export function warm() {
   if (performance.now() - warmedAt < 60_000) return;
   warmedAt = performance.now();
@@ -374,6 +375,9 @@ export function side(at) {
     if (v === "import") return go("photoImport");
     go("photos", { view: v });
   });
+  // a page with a grid gets the map ready once its photos are (photos.render)
+  if (["albums", "import", "settings"].includes(at)) { clearTimeout(mapIn); mapIn = setTimeout(readyMap, 1000); }
+  if (at !== "map") for (const on of ["pointerover", "focusin"]) nav.addEventListener(on, (e) => { if (e.target.closest("button")?.textContent.trim() === "Map") mapSoon(); });
   return nav;
 }
 
@@ -584,7 +588,9 @@ export const photos = {
     }
     const onScreen = () => {
       if (window.__photos.ahead < 0) window.__photos.ahead = performance.now() - began;
-      near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); window.__photos.aheadAt = performance.now(); });
+      near((ids, videos) => { fitAhead(ids); ahead(ids); readyVideos(videos); window.__photos.aheadAt = performance.now();
+        // then the map's own parts, once the photos are ready
+        clearTimeout(mapIn); mapIn = setTimeout(readyMap, 1000); });
     };
     scroller.addEventListener("scroll", () => {
       window.__photos.scrolledAt = performance.now();
@@ -688,7 +694,7 @@ export const photos = {
       watching = setTimeout(progress, running ? 2000 : 10000);
     }, () => { if (!left) watching = setTimeout(progress, 10000); });
     if (view === "timeline") watching = setTimeout(progress, 0);
-    photos.leave = () => { left = true; ro.disconnect(); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
+    photos.leave = () => { left = true; ro.disconnect(); clearTimeout(mapIn); clearTimeout(settle); clearTimeout(again); clearTimeout(watching); photos.lastScroll = scroller.scrollTop; leftHidden(); };
     return page;
   },
 };

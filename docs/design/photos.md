@@ -330,6 +330,19 @@ way.
   MapLibre's two scripts are held by the page audit (app/core/src/audit.rs,
   VENDORED, David 2026-12-10) to their pinned bytes and to the words their
   review found; the words that reach into a frame stay banned in them.
+- The map is on screen within 300 ms of the first click, when the pointer
+  or the keyboard came to its button before, and 100 ms of the next ones
+  (the walk holds both). Its library and style are loaded, and the planet
+  looked for, once the grid has readied what it shows. The map itself starts
+  out of sight as its button is come to. The land is drawn first and waits
+  for no names. The world built into the app always lies under the planet,
+  so a tile still on its way shows the world and never a gap; a planet found
+  late is laid over what is drawn. Left, the map is kept out of the page
+  with its view for five minutes, its stylesheet off; a lock lets it go and
+  forgets the view. The signed record last read is drawn from at once and a
+  newer one looked for behind it. A chunk's third piece is asked for when
+  a box of its first two has sent nothing within 150 ms, so a silent box
+  holds nothing up and one that is sending is waited for.
 - The map says "© OpenStreetMap" (ODbL) on it, drawn by the page, not by
   MapLibre's attribution control (which writes markup); a tap opens its
   copyright page, the one address the page can ask the app to open.
