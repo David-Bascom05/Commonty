@@ -81,9 +81,12 @@ pub fn dictate(
         return Err(Refused::NothingHeard);
     }
     let lang = segments.iter().find_map(|s| s.lang.clone());
+    // a cleaned sentence is about as long as the dictated one (the guard refuses twice as long): room for
+    // that and a little more, never a thousand tokens of a model that wanders
+    let room = ((raw.chars().count() / 2) as u32 + 48).min(1024);
     let mut cleaner = |messages: &[Message]| -> Option<String> {
         let brain = brain?;
-        let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: 1024, ..Limits::default() }, slot: None };
+        let job = Job::Generate { messages: messages.to_vec(), tools: vec![], limits: Limits { max_output: room, ..Limits::default() }, slot: None };
         let mut answer = String::new();
         brain
             .run(&job, &mut |e| {

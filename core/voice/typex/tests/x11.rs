@@ -21,20 +21,29 @@ impl Drop for Kill {
 fn display_number() -> u32 {
     // one per test, far from a real session's
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    1000 + (std::process::id() % 5000) * 4 + NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    1000 + (std::process::id() % 3000) * 16 + NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
 }
 
 /// A server and an xev window at 0,0; returns the display name and the xev's lines.
 fn rig() -> (String, Kill, Kill, mpsc::Receiver<String>) {
     let name = format!(":{}", display_number());
-    let server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
-    for _ in 0..100 {
+    let mut server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    // `-noreset`: by default the server resets itself when its last client goes (the probe below is one),
+    // and a client that comes in that moment is refused: a test that opened its display at once failed 1 in 60
+    // a server takes seconds to start when other tests start theirs, and more on a busy builder:
+    // wait for it as long as it is alive, and say so when it died
+    let end = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
         if Typer::open(Some(&name)).is_ok() {
             break;
         }
+        if let Ok(Some(status)) = server.0.try_wait() {
+            panic!("Xvfb {name} ended at once: {status}");
+        }
+        assert!(std::time::Instant::now() < end, "Xvfb {name} did not open in two minutes");
         std::thread::sleep(Duration::from_millis(50));
     }
-    let mut xev = Command::new("xev").args(["-display", &name, "-geometry", "300x300+0+0", "-event", "keyboard", "-event", "mouse"]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("xev on the path");
+    let mut xev = Command::new("stdbuf").args(["-oL", "xev", "-display", &name, "-geometry", "300x300+0+0", "-event", "keyboard", "-event", "mouse"]).env("LC_ALL", "C.UTF-8").stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("xev on the path");
     let out = xev.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -104,7 +113,7 @@ fn ascii_text_and_a_return_arrive_in_the_window_under_the_pointer() {
 fn the_app_with_the_keyboard_is_named_by_its_class_and_never_by_its_title() {
     // xeyes sets a class (xev sets none): "XEyes", under a pointer that is not focused anywhere
     let name = format!(":{}", display_number());
-    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
     let mut t = None;
     for _ in 0..100 {
         if let Ok(x) = Typer::open(Some(&name)) {
@@ -128,13 +137,39 @@ fn the_app_with_the_keyboard_is_named_by_its_class_and_never_by_its_title() {
 }
 
 #[test]
-fn what_has_no_key_is_refused_before_anything_is_typed() {
+fn characters_the_layout_has_no_key_for_are_typed_by_a_key_lent_for_a_moment() {
     let (name, _server, _xev, rx) = rig();
     let mut t = Typer::open(Some(&name)).unwrap();
     pointer_in(&mut t, &rx);
-    let p = vec![Action::Text("ab".into()), Action::Text("你好".into())];
-    assert_eq!(t.type_plan(&p), Err(Error::NoKey('你')));
-    assert!(rx.recv_timeout(Duration::from_millis(700)).map_or(true, |l| !l.starts_with("KeyPress")), "not even the first part was typed");
+    t.type_plan(&plan("é你😀a", Mode::Clean)).unwrap();
+    // one press for each character, on a key of its own for each that the layout lacks.
+    // (What xev says of a lent key's symbol is not asked: it reads the symbol when it gets round to the
+    // press, and tells "no symbol" for every other lent key whatever was lent. Real programs follow the
+    // mapping news; the lend and the give-back are checked on the server below.)
+    let mut keycodes = Vec::new();
+    let mut last_press = false;
+    while keycodes.len() < 4 {
+        let Ok(line) = rx.recv_timeout(Duration::from_secs(5)) else { break };
+        if line.starts_with("KeyPress") { last_press = true; continue; }
+        if line.starts_with("KeyRelease") { last_press = false; continue; }
+        if last_press && line.contains("keycode ") {
+            let rest = line.split("keycode ").nth(1).unwrap();
+            keycodes.push(rest.split_whitespace().next().unwrap().parse::<u32>().unwrap());
+            last_press = false;
+        }
+    }
+    assert_eq!(keycodes.len(), 4, "{keycodes:?}");
+    // 'a' is on the layout, the others each on their own lent key
+    assert_eq!(keycodes[3], 38);
+    let lent = &keycodes[..3];
+    assert!(lent[0] != lent[1] && lent[1] != lent[2] && lent[0] != lent[2], "{lent:?}");
+    // and every lent key is given back with no symbol
+    std::thread::sleep(Duration::from_millis(500));
+    for k in lent {
+        assert_eq!(t.symbol_of(*k), 0, "key {k} was not given back");
+    }
+    // a control character is never a key
+    assert_eq!(t.type_plan(&[Action::Text("\u{7}".into())]), Err(Error::NoKey('\u{7}')));
 }
 
 #[test]
@@ -146,7 +181,7 @@ fn no_display_is_told_so() {
 fn the_chord_is_grabbed_press_and_release_come_and_other_keys_do_not() {
     use commonty_voice_typex::hotkey::{Edge, Error as HkError, Hotkey};
     let name = format!(":{}", display_number());
-    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
+    let _server = Kill(Command::new("Xvfb").args([&name, "-screen", "0", "800x600x24", "-nolisten", "tcp", "-noreset"]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().expect("Xvfb on the path"));
     let mut typer = None;
     for _ in 0..100 {
         if let Ok(t) = Typer::open(Some(&name)) {

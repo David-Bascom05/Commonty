@@ -40,6 +40,15 @@ int ce_whisper_run(ce_whisper * w, const float * pcm, int n, const char * lang, 
     p.translate = false;
     p.no_context = true;
     p.n_threads = threads > 0 ? threads : 4;
+    // whisper looks at a 30 second window whatever it is given; for a dictation of a few seconds most of
+    // that is silence it computes anyway. Looking at the length of the speech and a little more is several
+    // times faster on a CPU and was measured to give the same words (tests/first_use).
+    {
+        const int ctx_max = whisper_n_audio_ctx(w->ctx);
+        int want = (int) ((double) n / 16000.0 * 50.0) + 100;
+        if (want < 500) want = 500;
+        p.audio_ctx = want < ctx_max ? want : 0;
+    }
     p.language = (lang && std::strcmp(lang, "auto") != 0) ? lang : "auto";
     p.detect_language = !(lang && std::strcmp(lang, "auto") != 0);
     return whisper_full(w->ctx, p, pcm, n);

@@ -41,6 +41,18 @@ export function dictationTab() {
     const saveVocab = () => ask({ do: "setVocabulary", vocabulary: v }).catch(fail);
     const now = () => Math.floor(Date.now() / 1000);
 
+    // is the shortcut held, and if not why (the page asks again while it is open)
+    const keyNote = el("p", { className: "dic-hint dic-problem", role: "status", hidden: true });
+    const tellKey = async () => {
+      try {
+        const { hotkey } = await ask({ do: "status" });
+        const text = hotkey && hotkey !== "on" ? hotkey : "";
+        keyNote.textContent = text;
+        keyNote.hidden = !text;
+      } catch { /* not shown now */ }
+    };
+    tellKey();
+    const keyTimer = setInterval(() => { if (!body.isConnected) clearInterval(keyTimer); else tellKey(); }, 3000);
     const words = el("div", { className: "card rows" });
     const drawWords = () => {
       words.replaceChildren(
@@ -75,7 +87,7 @@ export function dictationTab() {
           end: select("Keep dictations", KEEP, a.history, (x) => saveAccount({ history: x })) }),
         el("c-row", { icon: "film", title: "Subtitles for Movies", meta: "Made on your devices, only for videos without any",
           end: toggle("Subtitles for Movies", a.subtitles_for_movies, (on) => saveAccount({ subtitles_for_movies: on })) }))),
-      section("This device", el("div", { className: "card rows" },
+      section("This device", el("div", {}, keyNote, el("div", { className: "card rows" },
         el("c-row", { icon: "key", title: "Shortcut", meta: "Hold to talk, or tap to start and stop",
           end: el("input", { className: "dic-field", value: d.hotkey, ariaLabel: "Shortcut", maxLength: 60, onchange: (e) => saveDevice({ hotkey: e.target.value.trim() }) }) }),
         el("c-row", { icon: "key", title: "Command shortcut", meta: "Say what to do with the selected text",
@@ -83,7 +95,7 @@ export function dictationTab() {
         el("c-row", { icon: "globe", title: "Language",
           end: select("Language", LANGS, d.languages.length === 1 ? d.languages[0] : "", (x) => saveDevice({ languages: x ? [x] : [] })) }),
         el("c-row", { icon: "laptop", title: "Help my other devices", meta: "Lets a phone use this computer's models",
-          end: toggle("Help my other devices", d.helper, (on) => saveDevice({ helper: on })) }))),
+          end: toggle("Help my other devices", d.helper, (on) => saveDevice({ helper: on })) })))),
       section("Words and corrections", el("div", {}, words,
         el("div", { className: "card rows" },
           el("c-row", { icon: "plus", title: "Add a word", end: word, action: "Add", onclick: addWord }),

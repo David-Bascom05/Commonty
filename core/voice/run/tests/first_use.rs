@@ -1,0 +1,123 @@
+//! The first use of Dictation on a computer: nothing is downloaded yet, the person holds the
+//! shortcut, and then the models arrive and it works. The first test needs no network; the
+//! second downloads the built-in set from its pinned addresses with the app's own download code
+//! (about 1.9 GB) and is run by hand: `cargo test -p commonty-voice-run --test first_use -- --ignored --nocapture`.
+use commonty_ai_runtime::fetch::Https;
+use commonty_ai_runtime::store::Store;
+use commonty_voice::models;
+use commonty_voice::settings::{Account, Device};
+use commonty_voice::vocab::Vocabulary;
+use commonty_voice_run::{Capture, Context, Finished, Kind, Recorder, Sink, Source};
+use std::sync::Arc;
+use std::time::Instant;
+
+struct Heard(Vec<f32>);
+struct Open;
+impl Capture for Open {
+    fn level(&self) -> f32 {
+        0.5
+    }
+}
+impl Source for Heard {
+    fn open(&self, _: Option<&str>, mut sink: Sink) -> Result<Box<dyn Capture>, String> {
+        for chunk in self.0.chunks(1600) {
+            sink(chunk);
+        }
+        Ok(Box::new(Open))
+    }
+}
+
+fn jfk() -> Vec<f32> {
+    include_bytes!("data/jfk.wav")[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect()
+}
+
+fn ctx<'a>(a: &'a Account, d: &'a Device, v: &'a Vocabulary) -> Context<'a> {
+    Context { account: a, device: d, vocab: v, device_name: "first", app: Some("gedit"), id: "r1", title: "t", now: 7, notes: &[] }
+}
+
+#[test]
+fn before_the_models_are_downloaded_dictation_says_so_and_keeps_nothing() {
+    let dir = std::env::temp_dir().join(format!("first-use-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let r = Recorder::new(Arc::new(Heard(jfk())));
+    r.start(Kind::Dictation, None).unwrap();
+    let e = r.stop(&dir, &ctx(&Account::default(), &Device::default(), &Vocabulary::default())).err().expect("no model, no text");
+    assert!(e.contains("not downloaded yet"), "{e}");
+    assert!(r.recording().is_none(), "the microphone is closed all the same");
+    // and a second try, once the person has seen the message, is not stuck
+    r.start(Kind::Dictation, None).unwrap();
+}
+
+#[test]
+#[ignore = "downloads 1.9 GB"]
+fn from_nothing_to_typed_text_with_the_real_models() {
+    let dir = std::env::temp_dir().join(format!("first-use-real-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::new(&dir).unwrap();
+    assert_eq!(models::missing(&store).len(), 3, "a new computer has none");
+    for w in models::built_in() {
+        let started = Instant::now();
+        let mut last = 0;
+        let path = models::get(&store, w.role, &Https::default(), &mut |n| last = n).expect("the download");
+        assert_eq!(last, w.file.size, "every byte arrived");
+        println!("{:?}: {} bytes in {:.0?} -> {}", w.role, w.file.size, started.elapsed(), path.display());
+    }
+    assert!(models::missing(&store).is_empty());
+    let (account, device, vocab) = (Account::default(), Device { languages: vec!["en".into()], ..Device::default() }, Vocabulary::default());
+    assert!(account.clean_up, "clean-up is on by default");
+    let r = Recorder::new(Arc::new(Heard(jfk())));
+    for round in 1..=2 {
+        r.start(Kind::Dictation, None).unwrap();
+        let t = Instant::now();
+        let Finished::Dictation(done) = r.stop(&dir, &ctx(&account, &device, &vocab)).unwrap() else { panic!("not a dictation") };
+        println!("dictation {round}: {:.1?} for 11 s of speech (the first one loads the models): {:?} (raw {:?})", t.elapsed(), done.outcome.text, done.outcome.raw);
+        let lower = done.outcome.text.to_lowercase();
+        assert!(lower.contains("ask not what your country can do for you"), "{lower}");
+        println!("note: {:?}", done.outcome.note);
+    }
+}
+
+/// Where the time goes on this computer, with the models already in `COMMONTY_FIRST_USE_DIR`.
+#[test]
+#[ignore = "needs the models: COMMONTY_FIRST_USE_DIR"]
+fn where_the_time_goes() {
+    use commonty_ai_runtime::backend::{Backend, Event, Flow, Job};
+    let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
+    let t = Instant::now();
+    let engines = commonty_voice_run::Engines::from_store(&dir, true).expect("engines");
+    println!("load both models: {:.1?}", t.elapsed());
+    let pcm = jfk();
+    for round in 1..=2 {
+        let t = Instant::now();
+        let mut text = String::new();
+        engines.ears.run(&Job::Transcribe { pcm: pcm.clone(), languages: vec!["en".into()], context: vec![] }, &mut |e| {
+            if let Event::Segment { text: s, .. } = e {
+                text.push_str(&s);
+            }
+            Flow::Go
+        })
+        .unwrap();
+        println!("recognise {round}: {:.1?} -> {text:?}", t.elapsed());
+    }
+}
+
+#[test]
+#[ignore = "needs the models: COMMONTY_FIRST_USE_DIR"]
+fn what_the_clean_up_model_says() {
+    use commonty_ai_runtime::backend::{Backend, Event, Flow, Job, Limits};
+    let dir = std::path::PathBuf::from(std::env::var("COMMONTY_FIRST_USE_DIR").expect("the folder of the first_use test"));
+    let engines = commonty_voice_run::Engines::from_store(&dir, true).expect("engines");
+    let brain = engines.brain.as_ref().expect("the clean-up model");
+    let messages = commonty_voice::cleanup::messages("so um and so my fellow americans uh ask not what your country can do for you ask what you can do for your country", None, &[]);
+    let t = Instant::now();
+    let mut answer = String::new();
+    let job = Job::Generate { messages, tools: vec![], limits: Limits { max_output: 1024, ..Limits::default() }, slot: None };
+    brain.run(&job, &mut |e| {
+        if let Event::Text { text } = e {
+            answer.push_str(&text);
+        }
+        Flow::Go
+    })
+    .unwrap();
+    println!("clean-up: {:.1?}, {} bytes: {answer:?}", t.elapsed(), answer.len());
+}

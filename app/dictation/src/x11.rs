@@ -3,13 +3,14 @@
 //! (`XGrabKey`), starts the microphone on its press and, on its release,
 //! recognises, cleans up and types the text into the window that has the
 //! keyboard, if the account's rules allow dictating into that app. The thread
-//! ends with the sitting, and the grab with it. What cannot be typed (a
-//! character with no key) is kept in history and typed nowhere: the clipboard
-//! layer is not built yet. Wayland sessions have no X11 grab: the portal layer
-//! is its own.
+//! ends with the sitting, and the grab with it. A character the layout has
+//! no key for is typed by a key lent for a moment (typex). What goes wrong is
+//! told in the window (`status`), not only logged. Wayland sessions have no X11
+//! grab for native windows: the portal layer is its own (the next pull request).
 use super::*;
 use commonty_app_device::sitting::Sitting;
 use commonty_voice::pipeline::Mode;
+use commonty_voice::session::{Action, Delivery, Session, State};
 use commonty_voice::typing;
 use commonty_voice_typex::hotkey::{Edge, Hotkey};
 use commonty_voice_typex::Typer;
@@ -17,10 +18,11 @@ use std::time::Duration;
 
 /// Begins the hotkey for this sitting, once, if there is an X display.
 pub fn start_hotkey(device: &Device) {
+    let Ok(s) = sitting(device) else { return };
     if std::env::var_os("DISPLAY").is_none() {
+        hotkey_state(device, "This session has no X11 display, so the shortcut is not available");
         return;
     }
-    let Ok(s) = sitting(device) else { return };
     if s.memory(|l: &mut Live| std::mem::replace(&mut l.hotkey, true)) != Some(false) {
         return;
     }
@@ -34,6 +36,8 @@ fn run(sitting: &Sitting) {
     let mut typer: Option<Typer> = None;
     // the app the chord was pressed in, until it is released
     let mut target: Option<String> = None;
+    let mut session: Session<Option<String>> = Session::new(1);
+    let began = std::time::Instant::now();
     while sitting.now() {
         let own = Own::new(device);
         let api = Api { files: &own, now: now(), device: &id, phone: false, mac: false };
@@ -41,6 +45,7 @@ fn run(sitting: &Sitting) {
         if held.as_ref().map(|h| h.0.as_str()) != Some(settings.hotkey.as_str()) {
             held = Hotkey::grab(None, &settings.hotkey).ok().map(|h| (settings.hotkey.clone(), h));
             if held.is_none() {
+                hotkey_state(device, &format!("{} could not be taken: another program holds it, or it is not a shortcut. Choose another in Settings.", settings.hotkey));
                 std::thread::sleep(Duration::from_secs(5));
                 continue;
             }
@@ -48,44 +53,67 @@ fn run(sitting: &Sitting) {
         if typer.is_none() {
             typer = Typer::open(None).ok();
         }
+        hotkey_state(device, if typer.is_some() { "on" } else { "The shortcut is held, but this session does not let Dictation type (no XTEST)" });
         let Some((_, hk)) = held.as_mut() else { continue };
-        match hk.next(Duration::from_millis(500)) {
+        let edge = hk.next(Duration::from_millis(500));
+        let at = began.elapsed();
+        // hold to talk, or tap to start and tap again to stop (session.rs): the rule is its own, tested alone
+        let action = match edge {
             Some(Edge::Down) => {
                 // the app that has the keyboard now: a password manager is never dictated into
                 let now_in = typer.as_ref().and_then(|t| t.active_app());
-                if account.mode_for(now_in.as_deref()).is_none() {
+                if session.state() == &State::Idle && account.mode_for(now_in.as_deref()).is_none() {
                     continue;
                 }
-                let Ok(rec) = recorder(device) else { continue };
-                if let Err(e) = rec.start(Kind::Dictation, settings.microphone.as_deref()) {
-                    eprintln!("dictation: {e}");
-                    continue;
-                }
-                target = now_in;
+                session.press(at, now_in)
             }
-            Some(Edge::Up) => {
-                let Ok(rec) = recorder(device) else { continue };
-                if rec.recording().is_none() {
+            Some(Edge::Up) => session.release(at),
+            None => None,
+        };
+        match action {
+            Some(Action::Start) => {
+                let Ok(rec) = recorder(device) else {
+                    session.cancel();
+                    continue;
+                };
+                if let Err(e) = rec.start(Kind::Dictation, settings.microphone.as_deref()) {
+                    notice(device, format!("The microphone could not be opened: {e}"));
+                    session.cancel();
                     continue;
                 }
+                // the app the chord was pressed in is what the text is for
+                target = typer.as_ref().and_then(|t| t.active_app());
+            }
+            Some(Action::Finish) => {
+                let Ok(rec) = recorder(device) else { continue };
                 let app = target.take();
+                if rec.recording().is_none() {
+                    session.cancel();
+                    continue;
+                }
                 match stop_recording(device, &api, &id, app.as_deref()) {
                     Ok(done) => {
                         let text = done["text"].as_str().unwrap_or("");
                         let mode = account.mode_for(app.as_deref()).unwrap_or(Mode::Raw);
+                        let here = typer.as_ref().and_then(|t| t.active_app());
                         // focus moved while it was recognised: shown in history, not typed
-                        if let Some(t) = typer.as_mut() {
-                            if t.active_app() == app && !text.is_empty() {
+                        match (session.done(&here), typer.as_mut()) {
+                            (Delivery::Type, Some(t)) if !text.is_empty() => {
                                 if let Err(e) = t.type_plan(&typing::plan(text, mode)) {
-                                    eprintln!("dictation: not typed: {e}");
+                                    notice(device, format!("What you said is in your history, but could not be typed: {e}"));
                                 }
                             }
+                            (Delivery::Show, _) if !text.is_empty() => notice(device, "You moved to another app: what you said is in your Dictation history.".to_string()),
+                            _ => {}
                         }
                     }
-                    Err(e) => eprintln!("dictation: {e}"),
+                    Err(e) => {
+                        session.cancel();
+                        notice(device, plain(&e));
+                    }
                 }
             }
-            None => {}
+            Some(Action::Cancel) | Some(Action::Partial) | None => {}
         }
     }
     // the sitting ended: a recording in the air is thrown away with its audio

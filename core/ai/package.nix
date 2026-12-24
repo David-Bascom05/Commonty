@@ -78,6 +78,8 @@ pkgs.linkFarm "commonty-ai-tests" [
           pkgs.xvfb
           pkgs.xev
           pkgs.xeyes
+          # xev writes by lines when run under it (it writes in blocks to a pipe otherwise)
+          pkgs.coreutils
         ];
         testPreRun = old.testPreRun + "\nexport LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.libx11 pkgs.libxtst ]}";
       })).test;

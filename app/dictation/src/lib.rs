@@ -45,6 +45,10 @@ struct Live {
     /// the model being downloaded, and how far: (role, bytes so far, bytes in all)
     download: Option<(Role, u64, u64)>,
     hotkey: bool,
+    /// what the shortcut is doing, for Settings and the Record page: "on", or why it is not
+    hotkey_state: String,
+    /// the last thing that went wrong with a recording started by the shortcut, with when
+    notice: Option<(u64, String)>,
 }
 
 impl OfSitting for Live {
@@ -140,6 +144,25 @@ fn models_dir(device: &Device) -> PathBuf {
     device.dir.join("dictation-models")
 }
 
+/// Tells the person what went wrong with something the shortcut started: nowhere else would they hear of it
+fn notice(device: &Device, message: String) {
+    eprintln!("dictation: {message}");
+    let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.notice = Some((now(), message))));
+}
+
+/// What the person is told when a recording cannot be recognised for lack of a model, the common first-use case
+fn plain(error: &str) -> String {
+    if error.contains("not downloaded") {
+        "Dictation's speech model is not on this device yet. Open Dictation and download it.".into()
+    } else {
+        error.to_string()
+    }
+}
+
+fn hotkey_state(device: &Device, state: &str) {
+    let _ = sitting(device).map(|s| s.memory(|l: &mut Live| l.hotkey_state = state.to_string()));
+}
+
 fn sitting(device: &Device) -> Result<Sitting, String> {
     device.this_sitting().ok_or_else(|| "locked".to_string())
 }
@@ -157,6 +180,9 @@ fn model_state(device: &Device) -> Result<Value, String> {
     Ok(json!({ "models": models::built_in().iter().map(|w| json!({
         "role": role_name(w.role), "name": w.name, "licence": w.licence, "size": w.file.size,
         "ready": store.path(&w.file).is_some(),
+        // the speech model is the one thing dictation cannot do without; the others make it better
+        "required": w.role == Role::Ears,
+        "from": w.file.url.split('/').nth(2).unwrap_or(""),
         "got": busy.filter(|b| b.0 == w.role).map(|b| b.1),
     })).collect::<Vec<_>>() }))
 }
@@ -180,7 +206,7 @@ fn model_download(device: &Device, role: Role) -> Result<Value, String> {
         };
         let result = Store::new(&dir).map_err(|e| e.to_string()).and_then(|store| models::get(&store, role, &Https::default(), &mut |n| progress(n)).map(|_| ()).map_err(|e| e.to_string()));
         if let Err(e) = result {
-            eprintln!("dictation model download: {e}");
+            notice(sitting.device(), format!("The model could not be downloaded: {e}. It resumes where it stopped when you try again."));
         }
         let _ = sitting.memory(|l: &mut Live| l.download = None);
     });
@@ -356,6 +382,12 @@ impl DictationExt for Device {
                     own.put(LIVE_NOTES, &serde_json::to_vec(&notes).map_err(|e| e.to_string())?)?;
                 }
                 Ok(json!({ "ok": true }))
+            }
+            Some("status") => {
+                let (state, notice) = sitting(self)?.memory(|l: &mut Live| (l.hotkey_state.clone(), l.notice.clone())).unwrap_or_default();
+                // a notice is shown for a minute, then it is old news
+                let notice = notice.filter(|(at, _)| now().saturating_sub(*at) < 60).map(|(_, m)| m);
+                Ok(json!({ "hotkey": state, "notice": notice }))
             }
             Some("level") => {
                 let r = recorder(self)?;
