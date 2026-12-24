@@ -10,6 +10,7 @@ pub struct Leaving {
     // how often the window has said that all is handed over
     sent: AtomicU64,
     // the person said yes: closed without another question
+    #[cfg(desktop)]
     sure: AtomicBool,
 }
 
@@ -17,7 +18,7 @@ pub static LEAVING: Leaving = Leaving::new();
 
 impl Leaving {
     const fn new() -> Self {
-        Self { holds: AtomicBool::new(false), asked: AtomicBool::new(false), sent: AtomicU64::new(0), sure: AtomicBool::new(false) }
+        Self { holds: AtomicBool::new(false), asked: AtomicBool::new(false), sent: AtomicU64::new(0), #[cfg(desktop)] sure: AtomicBool::new(false) }
     }
 
     /// What the window says it holds, which also ends a question
@@ -33,10 +34,12 @@ impl Leaving {
     }
 
     /// The person's yes to closing without it
+    #[cfg(desktop)]
     pub fn yes(&self) {
         self.sure.store(true, SeqCst);
     }
 
+    #[cfg(desktop)]
     pub fn holds(&self) -> bool {
         self.holds.load(SeqCst)
     }

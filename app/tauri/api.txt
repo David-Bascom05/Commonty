@@ -123,10 +123,10 @@ crate::headless: pub fn wanted(args: &[String]) -> Option<&'static str>
 crate::headless: pub fn xvfb_serves(cmdlines: &[Vec<u8>], n: u32) -> bool
 crate::leaving: #[cfg(desktop)] pub fn asks(app: &tauri::AppHandle, what: &str) -> bool
 crate::leaving: impl Leaving
-crate::leaving: impl Leaving :: pub fn holds(&self) -> bool
+crate::leaving: impl Leaving :: #[cfg(desktop)] pub fn holds(&self) -> bool
+crate::leaving: impl Leaving :: #[cfg(desktop)] pub fn yes(&self)
 crate::leaving: impl Leaving :: pub fn said(&self, holds: bool)
 crate::leaving: impl Leaving :: pub fn sent(&self, holds: bool)
-crate::leaving: impl Leaving :: pub fn yes(&self)
 crate::leaving: pub static LEAVING: Leaving
 crate::leaving: pub struct Leaving
 crate::livecheck: impl T
