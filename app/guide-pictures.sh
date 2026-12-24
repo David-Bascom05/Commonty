@@ -14,6 +14,10 @@ picture() {
     Files) echo apps/files/list ;;
     FileViewer) echo apps/files/open ;;
     FilesBuckets) echo apps/files/buckets ;;
+    Mail) echo apps/mail/inbox ;;
+    MailRead) echo apps/mail/message ;;
+    MailCompose) echo apps/mail/write ;;
+    MailAddresses) echo apps/mail/addresses ;;
     Computers) echo apps/computers/list ;;
     ComputerNewPopup) echo apps/computers/new ;;
     ComputerRunning) echo apps/computers/one ;;
