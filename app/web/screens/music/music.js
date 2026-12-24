@@ -13,7 +13,12 @@ import { invoke, go, fail } from "../../app.js";
 const scheme = (() => {
   try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; }
 })();
-const ask = (action) => invoke("music", { action });
+const ask = (action) => {
+  const r = invoke("music", { action });
+  // how many answers had come when the first screen was drawn (the walk: only the library's own)
+  r.then(() => { window.__music.answered++; }, () => {});
+  return r;
+};
 
 // the last answer, drawn at once on the next visit; the session's token
 let lib = null;
@@ -21,7 +26,7 @@ let base = null;
 export function forgetSession() { lib = null; base = null; stopPolling(); }
 const art = (name) => (name && base ? `${base}mu/${name}` : null);
 // what timing the walk reads
-window.__music = { first: -1, play: -1 };
+window.__music = { first: -1, play: -1, answered: 0, before: -1 };
 
 const nothing = () => ({ songs: [], albums: [], artists: [], playlists: [], loose: [], trash: 0, import: { running: false, failed: [] }, player: null });
 const whole = (l) => ({ ...nothing(), ...l });
@@ -148,7 +153,7 @@ function draw(l) {
     drawMain(l);
     drawBar();
     const t = page.__t0;
-    if (t !== undefined && window.__music.first < 0 && !l.pending) requestAnimationFrame(() => { window.__music.first = performance.now() - t; });
+    if (t !== undefined && window.__music.first < 0 && !l.pending) window.__music.before = window.__music.answered, requestAnimationFrame(() => { window.__music.first = performance.now() - t; });
   } catch (e) {
     console.error(e);
     page.querySelector(".mu-main").replaceChildren(el("p", { className: "mu-empty", text: "Part of the library could not be shown." }));

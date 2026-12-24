@@ -47,7 +47,7 @@ function serverSection() {
       return;
     }
     const pin = el("c-pin", { id: "sub-pin", label: "Device PIN" });
-    const act = (op, then) => ask({ do: "subsonic", op }, take("sub-pin")).then(then, fail);
+    const act = (op, then) => invoke("music", { action: { do: "subsonic", op }, pin: take("sub-pin") }).then(then, fail);
     if (!st.on) {
       box.replaceChildren(
         el("p", { className: "sub-note", text: "Apps you connect can read your music and keep their own copies, outside Commonty's encryption. The server answers on this computer only." }),

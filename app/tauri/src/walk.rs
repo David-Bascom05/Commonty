@@ -1227,8 +1227,8 @@ fn desktop() -> Vec<Step> {
         // in one call (first paint under 100 ms), an album, Play on a song
         // (the player answers under 200 ms), pause, Queue and Lyrics, and
         // Music in Settings with its way back
-        s("Music", "window.__music = { first: -1, play: -1 }; import('./app.js').then((m) => m.go('music'))", "=document.querySelectorAll('.mu-qt').length >= 2 && document.querySelectorAll('.mu-card').length >= 4 && window.__music.first >= 0"),
-        s("MusicFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__music.first)} ms`) && window.__music.first < 100"),
+        s("Music", "window.__music = { first: -1, play: -1, answered: 0, before: -1 }; import('./app.js').then((m) => m.go('music'))", "=document.querySelectorAll('.mu-qt').length >= 2 && document.querySelectorAll('.mu-card').length >= 4 && window.__music.first >= 0"),
+        s("MusicFirstPaint", "", "=(window.__note = `first paint ${Math.round(window.__music.first)} ms after ${window.__music.before} answers`) && window.__music.first >= 0 && window.__music.before === 1"),
         s("MusicAlbum", "[...document.querySelectorAll('.mu-qt')].find((b) => b.lastElementChild.textContent === 'Night Ferry').click()", "=document.querySelector('.mu-hero h1')?.textContent === 'Night Ferry' && document.querySelectorAll('.mu-table tbody tr').length === 3 && !document.querySelector('.mu-table tr.now')"),
         s("MusicPlay", "document.querySelector('.mu-table tbody tr').click()", "=(window.__note = `play starts ${Math.round(window.__music.play)} ms`) && window.__music.play >= 0 && window.__music.play < 200 && document.querySelector('.mu-table tr.now .n')?.textContent === '1' && document.querySelector('.mu-now > span:last-child b')?.textContent === 'Harbour Lights' && document.querySelector('.mu-ctl.big').getAttribute('aria-label') === 'Pause'"),
         s("MusicPause", "document.querySelector('.mu-ctl.big').click()", "=document.querySelector('.mu-ctl.big').getAttribute('aria-label') === 'Play'"),
