@@ -8,7 +8,7 @@
 //! The window's blocks have ids of its own until the engine has given them
 //! real ones (a block it made while typing is `new-…`); `alias` maps one to
 //! the other for the page, so later edits find the block.
-use commonty_pages_engine::{Block, Doc, PageNode};
+use commonty_pages_engine::{Block, Doc, PageNode, Span};
 use commonty_pages_core::update::{DeviceKey, DocId, DocKind};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -843,12 +843,11 @@ impl Pages {
                 let d = self.page_doc(page)?;
                 let blocks = d.blocks();
                 let i = blocks.iter().position(|x| x.id == b).ok_or("no such block")?;
-                let text = plain(&blocks[i]);
-                let len = utf16(&text);
+                let len = utf16(&plain(&blocks[i]));
                 let at = at.min(len);
-                let tail: String = String::from_utf16_lossy(&text.encode_utf16().skip(at).collect::<Vec<_>>());
+                let tail = words::part(&blocks[i].text, at, len);
                 let new = d.add_block(None, i + 1, kind).map_err(err)?;
-                d.splice(&new, 0, 0, &tail).map_err(err)?;
+                words::put(d, &new, 0, &tail)?;
                 d.splice(&b, at, len - at, "").map_err(err)?;
                 self.alias.insert((id, s("new")?.to_string()), new);
             }
@@ -857,9 +856,9 @@ impl Pages {
                 let into = self.real(id, s("into")?);
                 let d = self.page_doc(page)?;
                 let blocks = d.blocks();
-                let text = blocks.iter().find(|x| x.id == b).map(plain).ok_or("no such block")?;
+                let text = blocks.iter().find(|x| x.id == b).map(|x| x.text.clone()).ok_or("no such block")?;
                 let end = blocks.iter().find(|x| x.id == into).map(|x| utf16(&plain(x))).ok_or("no such block")?;
-                d.splice(&into, end, 0, &text).map_err(err)?;
+                words::put(d, &into, end, &text)?;
                 d.delete_block(&b).map_err(err)?;
             }
             Some("delete_block") => {
@@ -907,6 +906,8 @@ fn has_page(nodes: &[PageNode], page: &str) -> bool {
 mod db;
 #[path = "pages_comments.rs"]
 mod comments;
+#[path = "pages_words.rs"]
+mod words;
 #[path = "pages_sync.rs"]
 mod sync_;
 pub use sync_::{Chain, Objects};
@@ -3047,6 +3048,25 @@ pub(crate) mod tests {
         }
         edit(&mut p, &a, json!([{ "do": "set_icon", "icon": "" }]));
         assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["icon"], "");
+    }
+
+    fn spans(p: &mut Pages, page: &str, i: usize) -> Value { p.handle(&json!({ "do": "read", "page": page })).unwrap()["blocks"][i]["spans"].clone() }
+
+    // Marked words are still that when Enter parts them from their line or
+    // Backspace joins it to another, and make nothing else bold
+    #[test]
+    fn a_line_parted_and_joined_keeps_its_marks() {
+        let mut p = pages();
+        let (page, b) = first(&mut p);
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a😀 bold plain" }, { "do": "mark", "block": b, "start": 4, "end": 8, "key": "bold" }]));
+        edit(&mut p, &page, json!([{ "do": "split", "block": b, "at": 6, "new": "n", "type": "text" }]));
+        let sp = |t: &str, bold: bool| json!({ "text": t, "marks": if bold { vec!["bold"] } else { vec![] } });
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bo", true)]));
+        assert_eq!(spans(&mut p, &page, 1), json!([sp("ld", true), sp(" plain", false)]));
+        edit(&mut p, &page, json!([{ "do": "merge", "block": "n", "into": b }]));
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp(" plain", false)]));
+        edit(&mut p, &page, json!([{ "do": "set_text", "block": b, "text": "a😀 bold" }, { "do": "add_block", "after": b, "new": "m", "type": "text" }, { "do": "set_text", "block": "m", "text": "no" }, { "do": "merge", "block": "m", "into": b }]));
+        assert_eq!(spans(&mut p, &page, 0), json!([sp("a😀 ", false), sp("bold", true), sp("no", false)]));
     }
 
     #[test]

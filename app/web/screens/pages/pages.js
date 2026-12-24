@@ -16,7 +16,7 @@ import { sender, unsaved } from "./edits.js";
 import { iconButton } from "./icons.js";
 import { KINDS, found, shortcut } from "./kinds.js";
 import { pageMenu } from "./menu.js";
-import { moved, turns } from "./take.js";
+import { moved, parted, turns } from "./take.js";
 
 const ask = (action) => invoke("pages", { action });
 
@@ -897,11 +897,15 @@ function onKey(e, b, text, mirror, focusAt) {
     const rest = (b.text ?? "").slice(at);
     const keep = (b.text ?? "").slice(0, at);
     const type = ["bullet", "number", "todo"].includes(b.type) ? b.type : "text";
-    const nb = { id: `new-${crypto.randomUUID()}`, type, text: rest };
+    const [left, right] = parted(b.spans, at);
+    const nb = { id: `new-${crypto.randomUUID()}`, type, text: rest, spans: right };
+    b.spans = left;
     b.text = keep;
     mirror.blocks.splice(i + 1, 0, nb);
     send({ do: "split", block: b.id, at, new: nb.id, type });
     redrawBlocks(mirror, nb.id, 0);
+    // marks the window forgot as the person typed
+    takeLater();
   } else if (back) {
     if (b.type !== "text") {
       e.preventDefault();
@@ -912,10 +916,13 @@ function onKey(e, b, text, mirror, focusAt) {
       e.preventDefault();
       const prev = mirror.blocks[i - 1];
       const at = (prev.text ?? "").length;
+      const runs = (x) => x.spans ?? [{ text: x.text ?? "", marks: [] }];
+      if (prev.spans || b.spans) prev.spans = [...runs(prev), ...runs(b)];
       prev.text = (prev.text ?? "") + (b.text ?? "");
       mirror.blocks.splice(i, 1);
       send({ do: "merge", block: b.id, into: prev.id });
       redrawBlocks(mirror, prev.id, at);
+      takeLater();
     }
   } else if (e.key === "ArrowUp" && i > 0 && !text.previousSibling && caretOnFirstLine(text)) {
     e.preventDefault();
