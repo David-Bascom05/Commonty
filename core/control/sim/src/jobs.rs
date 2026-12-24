@@ -315,7 +315,7 @@ impl World {
                     name: name.clone(),
                     endpoint: None,
                     origins: BTreeMap::new(),
-                    home: format!("home{id}"),
+                    legacy_home: Default::default(),
                     architecture: std::env::consts::ARCH.into(),
                     capabilities: vec![],
                     capacity: size(CAPACITY),
@@ -349,6 +349,7 @@ impl World {
                 service_origin: String::new(),
                 service_domain: String::new(),
                 storage_dir: String::new(),
+                copies_file: String::new(),
                 capacity: size(CAPACITY),
                 headroom: size(HEADROOM),
             };
