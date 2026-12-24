@@ -134,11 +134,11 @@ impl Blobs for Store<'_> {
         if bytes.len() <= commonty_app_device::reads::SAVE_FILE_MAX {
             return self.0.save_file(name, bytes);
         }
-        self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.with_client_mut_bg(|c| c.put(name, bytes).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
     fn delete(&self, name: &str) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut(|c| c.delete(name).map_err(|e| e.to_string()))
+        self.0.with_client_mut(|c| c.delete(name).map_err(|e| self.0.write_failed(e)))
     }
     // read, changed and written with the client held, so nothing arrives between
     fn update(&self, name: &str, join: merged::Join, change: &mut merged::Change) -> Result<Option<Vec<u8>>, String> {
@@ -151,7 +151,7 @@ impl Blobs for Store<'_> {
     }
     fn put_reader(&self, name: &str, r: &mut dyn std::io::Read) -> Result<(), String> {
         commonty_app_device::plans::changed(&self.0.dir, name);
-        self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| e.to_string()))
+        self.0.with_client_mut_bg(|c| c.put_reader(name, r).map(|_| ()).map_err(|e| self.0.write_failed(e)))
     }
 
     fn get_range(&self, name: &str, offset: u64, len: u64) -> Result<Vec<u8>, String> { commonty_app_device::plans::read(self.0, name, offset, len) }
@@ -163,10 +163,10 @@ impl Blobs for Store<'_> {
 
 // one bundle up through the upload steps, the client held only between them
 pub(crate) fn send(d: &Device, up: commonty_storage::client::Upload) -> Result<(), String> {
-    let p = up.prepare().map_err(|e| e.to_string())?;
-    if !d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| e.to_string()))? { return Err("the upload was taken meanwhile".into()); }
+    let p = up.prepare().map_err(|e| d.write_failed(e))?;
+    if !d.with_client_mut_bg(|c| c.start_upload(&p).map_err(|e| d.write_failed(e)))? { return Err("the upload was taken meanwhile".into()); }
     p.send().map_err(|e| e.to_string())?;
-    for w in d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| e.to_string()))? { eprintln!("upload: {w}"); }
+    for w in d.with_client_mut_bg(|c| c.finish_upload(p).map_err(|e| d.write_failed(e)))? { eprintln!("upload: {w}"); }
     Ok(())
 }
 
@@ -221,9 +221,9 @@ impl Blobs for Sending<'_> {
         if !self.d.with_client(|c| Ok(c.direct_possible()))? { return Store(self.d).put_reader(name, r); }
         commonty_app_device::plans::changed(&self.d.dir, name);
         let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| e.to_string())).map_err(|e| self.failed(e))?); }
+        if g.is_none() { *g = Some(self.d.with_client(|c| c.direct_begin().map_err(|e| self.d.write_failed(e))).map_err(|e| self.failed(e))?); }
         let Some(d) = g.as_mut() else { return Err("no save under way".into()) };
-        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| e.to_string()))?;
+        self.d.with_client(|c| c.direct_file(d, name, len).map_err(|e| self.d.write_failed(e)))?;
         let mut buf = vec![0u8; 4 << 20];
         let out = (|| loop {
             // a killed program, or a lock, stops it here
@@ -237,7 +237,7 @@ impl Blobs for Sending<'_> {
             if n == 0 { return Ok(()); }
             let mut at=0;
             while at<n {
-                let (used,up) = self.d.with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| e.to_string()))?;
+                let (used,up) = self.d.with_client_mut_bg(|c| c.direct_add_part(d, &buf[at..n]).map_err(|e| self.d.write_failed(e)))?;
                 at+=used;
                 if let Some(up) = up { self.send(up).inspect_err(|_| self.boxes_failed.store(true, std::sync::atomic::Ordering::SeqCst))?; }
             }
@@ -265,7 +265,7 @@ impl Blobs for Sending<'_> {
                 return Err(e);
             }
         }
-        self.d.with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| e.to_string()))
+        self.d.with_client_mut_bg(|c| c.direct_commit(d).map(|_| ()).map_err(|e| self.d.write_failed(e)))
     }
 }
 
@@ -276,9 +276,10 @@ static WRITERS: Mutex<()> = Mutex::new(());
 /// One writer of the library at a time (imports, the mending pass).
 pub fn writer() -> std::sync::MutexGuard<'static, ()> { WRITERS.lock().unwrap_or_else(|e| e.into_inner()) }
 
-/// What `photos_bring` did: each file's result with its original's hash,
-/// and whether a send to the boxes failed.
-pub type Brought = (Vec<(Added, Option<[u8; 32]>)>, bool);
+/// What `photos_bring` did: each file's result with its original's hash and
+/// whether this device lacked the room for it, and whether a send to the
+/// boxes failed.
+pub type Brought = (Vec<(Added, Option<[u8; 32]>, bool)>, bool);
 
 /// A file to bring into Photos: held whole, or too large to (read from its
 /// path in parts).
@@ -459,25 +460,28 @@ impl PhotosExt for Device {
         let _one = WRITERS.lock().unwrap_or_else(|e| e.into_inner());
         let b = Sending::new(self);
         let now = commonty_app_device::device::now() as i64;
-        let mut out: Vec<(Added, Option<[u8; 32]>)> = Vec::new();
+        let mut out: Vec<(Added, Option<[u8; 32]>, bool)> = Vec::new();
         let mut ready: Vec<(store::Ready, [u8; 32])> = Vec::new();
-        let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
+        let finish = |ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
             let (rs, hashes): (Vec<store::Ready>, Vec<[u8; 32]>) = std::mem::take(ready).into_iter().unzip();
+            let before = self.refused_for_room();
             let added = p.write().unwrap_or_else(|e| e.into_inner()).finish(&b, rs, now)?;
-            out.extend(added.into_iter().zip(hashes).map(|(a, h)| (a, Some(h))));
+            let full = self.refused_for_room() != before;
+            out.extend(added.into_iter().zip(hashes).map(|(a, h)| { let room = full && matches!(a, Added::Failed(_)); (a, Some(h), room) }));
             Ok(())
         };
         for f in files {
             // a killed program, or a lock, stops between files
             if let Err(e) = self.photos_unlocked() { finish(&mut ready, &mut out)?; return Err(e); }
-            let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>)>| -> Result<(), String> {
+            let step = |mut made: store::Made, ready: &mut Vec<(store::Ready, [u8; 32])>, out: &mut Vec<(Added, Option<[u8; 32]>, bool)>| -> Result<(), String> {
                 let hash = made.hash();
                 if ready.iter().any(|(r, _)| r.may_match(&made)) { finish(ready, out)?; }
                 let placed = p.read().unwrap_or_else(|e| e.into_inner()).place(&b, &mut made)?;
                 self.photos_unlocked()?;
+                let before = self.refused_for_room();
                 match store::store(&b, made, placed) {
                     Ok(r) => ready.push((r, hash)),
-                    Err(e) => { finish(ready, out)?; out.push((Added::Failed(e), Some(hash))); }
+                    Err(e) => { let room = self.refused_for_room() != before; finish(ready, out)?; out.push((Added::Failed(e), Some(hash), room)); }
                 }
                 Ok(())
             };
@@ -489,7 +493,7 @@ impl PhotosExt for Device {
                     let opener: Opener = &open;
                     match store::make_big(&fp_key, opener, up) {
                         Ok(made) => step(made, &mut ready, &mut out)?,
-                        Err(e) => { finish(&mut ready, &mut out)?; out.push((Added::Failed(format!("{name}: {e}")), None)); }
+                        Err(e) => { finish(&mut ready, &mut out)?; out.push((Added::Failed(format!("{name}: {e}")), None, false)); }
                     }
                 }
             }
@@ -539,7 +543,7 @@ impl PhotosExt for Device {
             // one that fails says so by its name, and the next is tried
             match prepared.and_then(|file|self.photos_bring(vec![file])) {
                 Err(error)=>results.push(not_added(&name,&error)),
-                Ok((added,_))=>results.extend(added.iter().map(|(a,_)|added_json(&name,a))),
+                Ok((added,_))=>results.extend(added.iter().map(|(a,..)|added_json(&name,a))),
             }
         }
         Ok(json!(results))
@@ -552,7 +556,7 @@ impl PhotosExt for Device {
         let names: Vec<String> = files.iter().map(|f| f.0.clone()).collect();
         let ups = files.into_iter().map(|(name, bytes, modified)| Bring::Whole(Upload { name, bytes, from: Some("added".into()), modified, given: Default::default() })).collect();
         let (added, _) = self.photos_bring(ups)?;
-        Ok(json!(added.iter().zip(&names).map(|((a, _), name)| added_json(name, a)).collect::<Vec<_>>()))
+        Ok(json!(added.iter().zip(&names).map(|((a, ..), name)| added_json(name, a)).collect::<Vec<_>>()))
     }
 
     /// The tiles of the month the window opened or asked for, fetched
