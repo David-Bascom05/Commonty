@@ -69,7 +69,7 @@ export function sender(ask, show, later = setTimeout) {
     push(page, edit, on, was) {
       made++;
       const last = queue.length > going ? queue.at(-1) : null;
-      const same = last?.page === page && last.on === on && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block;
+      const same = last?.page === page && last.on === on && edit.do === "set_text" && last.edit.do === "set_text" && last.edit.block === edit.block && last.edit.step === edit.step;
       // typing on at one place while nothing is taken: the newest text is enough. At
       // another place it is an edit of its own: as one, the text between was written anew
       if (same && goesOn(last, was, edit.text)) last.edit = edit;

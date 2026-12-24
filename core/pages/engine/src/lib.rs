@@ -7,11 +7,14 @@
 use commonty_pages_core::formula::Value;
 use commonty_pages_core::update::{peer_id, DeviceKey, DocId, MAX_UPDATE};
 use loro::{
-    Container, ExportMode, Frontiers, IdSpan, ID, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId, UndoManager,
+    Container, ExportMode, Frontiers, IdSpan, ID, LoroDoc, LoroMap, LoroText, LoroTree, LoroValue, TreeID, TreeParentId,
     ValueOrContainer, VersionVector,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+mod undo;
+pub use undo::{Tracked, Undone, MAX_STEPS};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -57,6 +60,17 @@ pub struct Block {
     pub children: Vec<Block>,
 }
 
+/// A page that was deleted: when (seconds), and how many pages were in it
+#[derive(Clone, Debug)]
+pub struct Gone {
+    pub page: String,
+    pub title: String,
+    pub icon: String,
+    pub kind: String,
+    pub at: i64,
+    pub inside: usize,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PageNode {
     pub id: String,
@@ -74,6 +88,11 @@ pub struct PageNode {
 pub struct Inspect {
     pub peers: Vec<u64>,
     pub changes: u32,
+}
+
+/// Up to where changes go, for each device that made them
+pub fn ends(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    Ok(LoroDoc::decode_import_blob_meta(bytes, true).map_err(corrupt)?.partial_end_vv.encode())
 }
 
 pub fn inspect(bytes: &[u8]) -> Result<Inspect, Error> {
@@ -106,7 +125,7 @@ pub struct Doc {
     peer: u64,
     // this device's own counter already handed out by `take`
     taken: i32,
-    undo: Option<UndoManager>,
+    steps: undo::Steps,
     waiting: bool,
 }
 
@@ -134,7 +153,7 @@ impl Doc {
     pub fn new(id: DocId, device: &DeviceKey) -> Result<Doc, Error> {
         let peer = peer_id(device, &id);
         let doc = new_loro(peer)?;
-        Ok(Doc { doc, id, peer, taken: 0, undo: None, waiting: false })
+        Ok(Doc { doc, id, peer, taken: 0, steps: Default::default(), waiting: false })
     }
 
     pub fn load(id: DocId, device: &DeviceKey, snapshot: &[u8]) -> Result<Doc, Error> {
@@ -151,7 +170,7 @@ impl Doc {
     pub fn branch(&self) -> Result<Doc, Error> {
         self.commit();
         let doc = settled(self.doc.fork(), self.peer)?;
-        Ok(Doc { doc, id: self.id, peer: self.peer, taken: self.taken, undo: None, waiting: false })
+        Ok(Doc { doc, id: self.id, peer: self.peer, taken: self.taken, steps: Default::default(), waiting: false })
     }
 
     /// Takes this device's own changes from the other of the two. Whether both
@@ -203,25 +222,35 @@ impl Doc {
     pub fn peek_since(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
         self.commit();
         let now = self.own_counter();
-        if now <= from {
-            return Ok(None);
-        }
-        let span = IdSpan::new(self.peer, from.max(0), now);
-        let bytes = self.doc.export(ExportMode::updates_in_range(vec![span])).map_err(corrupt)?;
-        Ok(Some((now, bytes)))
+        if now <= from { return Ok(None); }
+        Ok(Some((now, self.changes(self.peer, from.max(0), now)?)))
+    }
+    fn changes(&self, peer: u64, from: i32, to: i32) -> Result<Vec<u8>, Error> {
+        self.doc.export(ExportMode::updates_in_range(vec![IdSpan::new(peer, from, to)])).map_err(corrupt)
     }
 
     /// As `peek_since`, but no more than one object may hold: the rest is
     /// asked for from where this one ends
     pub fn peek_some(&self, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
-        let Some((mut to, mut bytes)) = self.peek_since(from)? else { return Ok(None) };
+        self.some_from(self.peer, from)
+    }
+
+    /// The same of what another device wrote here
+    pub fn some_of(&self, device: &DeviceKey, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
+        self.some_from(peer_id(device, &self.id), from)
+    }
+
+    fn some_from(&self, peer: u64, from: i32) -> Result<Option<(i32, Vec<u8>)>, Error> {
+        self.commit();
         let from = from.max(0);
+        let mut to = self.doc.oplog_vv().get(&peer).copied().unwrap_or(0);
+        if to <= from { return Ok(None); }
+        let mut bytes = self.changes(peer, from, to)?;
         while bytes.len() > MAX_UPDATE {
             let n = (to - from) as u64;
             if n <= 1 { return Err(Error::TooLarge); }
             to = from + (n * MAX_UPDATE as u64 * 9 / 10 / bytes.len() as u64).clamp(1, n - 1) as i32;
-            let span = IdSpan::new(self.peer, from, to);
-            bytes = self.doc.export(ExportMode::updates_in_range(vec![span])).map_err(corrupt)?;
+            bytes = self.changes(peer, from, to)?;
         }
         Ok(Some((to, bytes)))
     }
@@ -281,9 +310,13 @@ impl Doc {
 
     /// Whether every change an update carries is here already
     pub fn holds(&self, bytes: &[u8]) -> Result<bool, Error> {
-        let m = LoroDoc::decode_import_blob_meta(bytes, true).map_err(corrupt)?;
+        Ok(self.reaches(&ends(bytes)?))
+    }
+
+    /// The same, from what `ends` says of the changes
+    pub fn reaches(&self, ends: &[u8]) -> bool {
         let here = self.doc.oplog_vv();
-        Ok(m.partial_end_vv.iter().all(|(p, end)| here.get(p).is_some_and(|h| h >= end)))
+        VersionVector::decode(ends).is_ok_and(|e| e.iter().all(|(p, end)| here.get(p).is_some_and(|h| h >= end)))
     }
 
     pub fn version(&self) -> Vec<u8> {
@@ -324,7 +357,6 @@ impl Doc {
         canonical(&self.doc.get_deep_value())
     }
 
-    // undo and redo take back only this device's own edits
     /// Every change the document has, newest first
     pub fn history(&self) -> Result<Vec<Version>, Error> {
         self.commit();
@@ -344,33 +376,9 @@ impl Doc {
     pub fn blocks_at(&self, v: &Version) -> Result<Vec<Block>, Error> {
         self.commit();
         let past = self.doc.fork_at(&loro::Frontiers::from(loro::ID::new(v.peer, v.counter))).map_err(corrupt)?;
-        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, undo: None, waiting: false };
+        let d = Doc { doc: past, id: self.id, peer: self.peer, taken: 0, steps: Default::default(), waiting: false };
         Ok(d.blocks())
     }
-
-    pub fn undo(&mut self) -> Result<bool, Error> {
-        self.commit();
-        self.undo_manager().undo().map_err(corrupt)
-    }
-    pub fn redo(&mut self) -> Result<bool, Error> {
-        self.commit();
-        self.undo_manager().redo().map_err(corrupt)
-    }
-    // the undo manager starts with the first edit it is to group
-    pub fn track_undo(&mut self) {
-        self.undo_manager();
-    }
-    fn undo_manager(&mut self) -> &mut UndoManager {
-        if self.undo.is_none() {
-            let mut u = UndoManager::new(&self.doc);
-            u.set_merge_interval(500);
-            u.add_exclude_origin_prefix("remote");
-            self.undo = Some(u);
-        }
-        self.undo.as_mut().unwrap()
-    }
-
-    // ----- a page: a tree of blocks -----
 
     fn blocks_tree(&self) -> LoroTree {
         let t = self.doc.get_tree("blocks");
@@ -387,6 +395,7 @@ impl Doc {
         meta.insert("type", kind).map_err(corrupt)?;
         meta.insert_container("text", LoroText::new()).map_err(corrupt)?;
         self.commit();
+        self.did_add(&id.to_string());
         Ok(id.to_string())
     }
 
@@ -403,6 +412,7 @@ impl Doc {
     }
 
     pub fn delete_block(&mut self, id: &str) -> Result<(), Error> {
+        self.did_delete(id);
         self.blocks_tree().delete(tree_id(id)?).map_err(corrupt)?;
         self.commit();
         Ok(())
@@ -445,7 +455,7 @@ impl Doc {
             if gone {
                 if past.as_ref().is_none_or(|p| p.0 != last) { past = self.before(last).map(|d| (last, d)); }
                 let (parent, i) = past.as_ref().map_or((TreeParentId::Root, usize::MAX), |(_, d)| stood(&d.get_tree("blocks"), &t, top));
-                self.undelete(n)?;
+                self.undelete("blocks", n)?;
                 let max = t.children_num(parent).unwrap_or(0) - (t.parent(n) == Some(parent)) as usize;
                 t.mov_to(n, parent, i.min(max)).map_err(corrupt)?;
                 meta.insert("back", true).map_err(corrupt)?;
@@ -503,7 +513,7 @@ impl Doc {
 
     // The engine moves no deleted block, but takes such a move from others: so
     // it is written out as a change of this device and taken in
-    fn undelete(&self, block: TreeID) -> Result<(), Error> {
+    fn undelete(&self, tree: &str, node: TreeID) -> Result<(), Error> {
         self.commit();
         let tips: Vec<ID> = self.doc.oplog_frontiers().iter().collect();
         let after = |i: &ID| self.doc.get_change(*i).map(|c| c.lamport + (i.counter - c.id.counter) as u32 + 1);
@@ -514,15 +524,18 @@ impl Doc {
         let change = serde_json::json!({ "schema_version": 1, "start_version": {}, "peers": null, "changes": [{
             "id": format!("{n}@{}", self.peer), "timestamp": now, "msg": null,
             "deps": tips.iter().map(|i| i.to_string()).collect::<Vec<_>>(), "lamport": tips.iter().filter_map(after).max().unwrap_or(0),
-            "ops": [{ "container": "cid:root-blocks:Tree", "counter": n,
-                "content": { "type": "move", "target": block.to_string(), "parent": null, "fractional_index": "80" } }] }] });
+            "ops": [{ "container": format!("cid:root-{tree}:Tree"), "counter": n,
+                "content": { "type": "move", "target": node.to_string(), "parent": null, "fractional_index": "80" } }] }] });
         self.doc.import_json_updates(change.to_string()).map_err(corrupt)?;
         Ok(())
     }
 
     pub fn set_block_type(&mut self, id: &str, kind: &str) -> Result<(), Error> {
-        self.block_meta(id)?.insert("type", kind).map_err(corrupt)?;
+        let meta = self.block_meta(id)?;
+        let was = meta_str(&meta, "type");
+        meta.insert("type", kind).map_err(corrupt)?;
         self.commit();
+        self.did_kind(id, was, kind);
         Ok(())
     }
 
@@ -532,8 +545,10 @@ impl Doc {
             Some(ValueOrContainer::Container(Container::Map(m))) => m,
             _ => meta.insert_container("props", LoroMap::new()).map_err(corrupt)?,
         };
+        let was = props.get(key).map_or(serde_json::Value::Null, |v| loro_json(&v.get_deep_value()));
         props.insert(key, json_to_loro(value)).map_err(corrupt)?;
         self.commit();
+        self.did_prop(id, key, was, value);
         Ok(())
     }
 
@@ -577,8 +592,10 @@ impl Doc {
         let len = t.len_utf16();
         let pos = pos.min(len);
         let delete = delete.min(len - pos);
+        self.did_splice(id, &t, pos, delete);
         t.splice_utf16(pos, delete, insert).map_err(corrupt)?;
         self.commit();
+        self.did_write(id, &t, pos, insert);
         Ok(())
     }
 
@@ -592,6 +609,7 @@ impl Doc {
         if s >= e {
             return Ok(());
         }
+        self.did_mark(id, &t, s, e, key, value);
         if value.is_null() || value == &serde_json::Value::Bool(false) {
             t.unmark_utf16(s..e, key).map_err(corrupt)?;
         } else {
@@ -660,6 +678,78 @@ impl Doc {
         Ok(())
     }
 
+    /// The pages that were deleted themselves, each with how many go with it
+    pub fn deleted_pages(&self) -> Vec<Gone> {
+        self.commit();
+        let t = self.pages_tree();
+        let mut out: BTreeMap<TreeID, Gone> = BTreeMap::new();
+        for n in t.nodes() {
+            if !t.is_node_deleted(&n).unwrap_or(false) { continue; }
+            let mut top = n;
+            while let Some(TreeParentId::Node(p)) = t.parent(top) { top = p; }
+            let Ok(m) = t.get_meta(top) else { continue };
+            let at = || t.get_last_move_id(&top).and_then(|i| self.doc.get_change(i)).map_or(0, |c| c.timestamp);
+            let g = out.entry(top).or_insert_with(|| Gone { page: meta_str(&m, "page"), title: meta_str(&m, "title"), icon: meta_str(&m, "icon"), kind: meta_str(&m, "kind"), at: at(), inside: 0 });
+            if top != n { g.inside += 1; }
+        }
+        out.into_values().collect()
+    }
+
+    /// A deleted page where it stood, with all that is in it; at the top level
+    /// when the page it stood in is not there
+    pub fn put_back(&mut self, page: &str) -> Result<(), Error> {
+        self.commit();
+        let t = self.pages_tree();
+        let gone = |n: &TreeID| t.is_node_deleted(n).unwrap_or(false) && !matches!(t.parent(*n), Some(TreeParentId::Node(_)));
+        let n = t.nodes().into_iter().find(|n| gone(n) && t.get_meta(*n).is_ok_and(|m| meta_str(&m, "page") == page)).ok_or(Error::NoSuchBlock)?;
+        let (parent, i) = t.get_last_move_id(&n).and_then(|i| self.before(i)).map_or((TreeParentId::Root, usize::MAX), |d| stood(&d.get_tree("pages"), &t, n));
+        self.undelete("pages", n)?;
+        let max = t.children_num(parent).unwrap_or(0) - (t.parent(n) == Some(parent)) as usize;
+        t.mov_to(n, parent, i.min(max)).map_err(corrupt)?;
+        self.commit();
+        Ok(())
+    }
+
+    /// Every page this document has named, deleted ones too, and its kind
+    pub fn every_page(&self) -> Vec<(String, String)> {
+        self.commit();
+        let t = self.pages_tree();
+        t.nodes().into_iter().filter_map(|n| t.get_meta(n).ok()).map(|m| (meta_str(&m, "page"), meta_str(&m, "kind"))).collect()
+    }
+
+    /// Pages made in a deleted page, or moved there, that no deletion of it had
+    /// seen: they go to the top level with all that is in them. Worked out from
+    /// the document alone, as for blocks (`give_back`), so all devices make the
+    /// same of it. Whether anything was changed
+    pub fn free_pages(&mut self) -> Result<bool, Error> {
+        self.commit();
+        let t = self.pages_tree();
+        let mut seen: BTreeMap<TreeID, Option<VersionVector>> = BTreeMap::new();
+        let mut free = vec![];
+        for n in t.nodes() {
+            if !t.is_node_deleted(&n).unwrap_or(false) { continue; }
+            // from the page up to the one that was deleted itself
+            let mut line = vec![n];
+            while let Some(TreeParentId::Node(p)) = t.parent(line[line.len() - 1]) { line.push(p); }
+            let Some(top) = line.pop().filter(|_| !line.is_empty()) else { continue };
+            // (a shortened copy may not say: then it stays deleted)
+            let at = match seen.entry(top) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => e.insert(t.get_last_move_id(&top).and_then(|i| self.at(i).ok())),
+            };
+            let Some(at) = at else { continue };
+            let unseen = |n: &TreeID, at: &VersionVector| t.get_last_move_id(n).is_some_and(|i| !at.includes_id(i));
+            // the outermost: what is in it comes with it
+            if unseen(&n, at) && !line[1..].iter().any(|p| unseen(p, at)) { free.push((n, top, at.clone())); }
+        }
+        for (n, top, mut at) in free.iter().cloned() {
+            // another device may have deleted it too, and have seen the page
+            for d in self.deletions(top, &at)? { at.merge(&self.at(d)?); }
+            if t.get_last_move_id(&n).is_some_and(|i| !at.includes_id(i)) { self.undelete("pages", n)?; }
+        }
+        Ok(!free.is_empty())
+    }
+
     pub fn pages(&self) -> Vec<PageNode> {
         self.commit();
         let t = self.pages_tree();
@@ -700,16 +790,31 @@ impl Doc {
         Ok(())
     }
 
+    /// Takes a row off the table: its cells stay, so it can be put back
     pub fn delete_row(&mut self, row: &str) -> Result<(), Error> {
         let order = self.doc.get_movable_list("order");
-        let rows = self.doc.get_map("rows");
-        let ids = self.order();
-        if let Some(i) = ids.iter().position(|r| r == row) {
-            order.delete(i, 1).map_err(corrupt)?;
+        // (it is there twice where two devices put it back)
+        for i in (0..order.len()).rev() {
+            if self.order_at(&order, i).as_deref() == Some(row) { order.delete(i, 1).map_err(corrupt)?; }
         }
-        rows.delete(row).map_err(corrupt)?;
+        // marked too: moved on another device meanwhile, it would be in the order again
+        self.doc.get_map("gone_rows").insert(row, true).map_err(corrupt)?;
         self.commit();
         Ok(())
+    }
+
+    /// A deleted row at the end of the table, with its cells
+    pub fn put_back_row(&mut self, row: &str) -> Result<(), Error> {
+        if !self.gone_rows().contains_key(row) { return Err(Error::Refused("no such row".into())); }
+        self.doc.get_map("gone_rows").delete(row).map_err(corrupt)?;
+        let order = self.doc.get_movable_list("order");
+        if !(0..order.len()).any(|i| self.order_at(&order, i).as_deref() == Some(row)) { order.push(row).map_err(corrupt)?; }
+        self.commit();
+        Ok(())
+    }
+
+    fn order_at(&self, order: &loro::LoroMovableList, i: usize) -> Option<String> {
+        match order.get(i)? { ValueOrContainer::Value(LoroValue::String(s)) => Some(s.to_string()), _ => None }
     }
 
     pub fn set_cell(&mut self, row: &str, prop: &str, v: &Value) -> Result<(), Error> {
@@ -725,15 +830,25 @@ impl Doc {
     pub fn order(&self) -> Vec<String> {
         let LoroValue::List(l) = self.doc.get_movable_list("order").get_value() else { return vec![] };
         let mut seen = std::collections::BTreeSet::new();
-        // a row deleted on one device while moved on another is in the map no more
-        let rows = self.doc.get_map("rows");
+        let (rows, gone) = (self.doc.get_map("rows"), self.doc.get_map("gone_rows"));
         l.iter()
             .filter_map(|v| v.as_string().map(|s| s.to_string()))
-            .filter(|s| rows.get(s).is_some() && seen.insert(s.clone()))
+            .filter(|s| rows.get(s).is_some() && gone.get(s).is_none() && seen.insert(s.clone()))
             .collect()
     }
 
     pub fn rows(&self) -> BTreeMap<String, BTreeMap<String, Value>> {
+        let on: std::collections::BTreeSet<String> = self.order().into_iter().collect();
+        self.all_rows().into_iter().filter(|(k, _)| on.contains(k)).collect()
+    }
+
+    /// The deleted rows
+    pub fn gone_rows(&self) -> BTreeMap<String, BTreeMap<String, Value>> {
+        let on: std::collections::BTreeSet<String> = self.order().into_iter().collect();
+        self.all_rows().into_iter().filter(|(k, _)| !on.contains(k)).collect()
+    }
+
+    fn all_rows(&self) -> BTreeMap<String, BTreeMap<String, Value>> {
         self.commit();
         let LoroValue::Map(m) = self.doc.get_map("rows").get_deep_value() else { return BTreeMap::new() };
         m.iter()
@@ -752,11 +867,28 @@ impl Doc {
         self.commit();
         Ok(())
     }
+    /// Takes a column off the table: what it was and its cells stay
     pub fn remove_schema(&mut self, prop: &str) -> Result<(), Error> {
-        self.doc.get_map("schema").delete(prop).map_err(corrupt)?;
+        let schema = self.doc.get_map("schema");
+        if let Some(was) = schema.get(prop) {
+            self.doc.get_map("gone").insert(prop, was.get_deep_value()).map_err(corrupt)?;
+        }
+        schema.delete(prop).map_err(corrupt)?;
         self.commit();
         Ok(())
     }
+
+    /// The deleted columns
+    pub fn gone_schema(&self) -> BTreeMap<String, serde_json::Value> {
+        let here = self.schema();
+        map_json(&self.doc.get_map("gone").get_deep_value()).into_iter().filter(|(k, _)| !here.contains_key(k)).collect()
+    }
+
+    pub fn put_back_schema(&mut self, prop: &str) -> Result<(), Error> {
+        let was = self.gone_schema().remove(prop).ok_or_else(|| Error::Refused("no such column".into()))?;
+        self.set_schema(prop, &was)
+    }
+
     pub fn schema(&self) -> BTreeMap<String, serde_json::Value> {
         map_json(&self.doc.get_map("schema").get_deep_value())
     }
@@ -929,8 +1061,10 @@ fn children_pages(t: &LoroTree, p: TreeParentId) -> Vec<PageNode> {
 }
 
 fn spans(t: &LoroText) -> Vec<Span> {
-    t.to_delta()
-        .into_iter()
+    delta_spans(t.to_delta())
+}
+fn delta_spans(d: Vec<loro::TextDelta>) -> Vec<Span> {
+    d.into_iter()
         .filter_map(|d| match d {
             loro::TextDelta::Insert { insert, attributes } => Some(Span {
                 text: insert,

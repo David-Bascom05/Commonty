@@ -1,0 +1,130 @@
+// The page's own rules in app/web/app.js, cut from it and run on stand-ins:
+// which screen the device's state puts the person on, and a status read
+// against settings writes, in orders chosen here and not by a machine's speed.
+//   node --test tests/web/app.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const text = readFileSync(new URL("../../app/web/app.js", import.meta.url), "utf8");
+function cut(from, to) {
+  const a = text.indexOf(from);
+  const b = text.indexOf("\n}\n", text.indexOf(to, a)) + 3;
+  assert.ok(a > 0 && b > a, `${from} is where this test looks`);
+  return text.slice(a, b).replace(/^export /gm, "");
+}
+
+const FRAMES = { locked: "locked", welcome: "gate", login: "gate", approve: "gate", pickName: "gate", screenLock: "gate", typeCode: "gate",
+  home: "app", mail: "app", files: "app", settings: "app", closedAccount: "app" };
+
+const settleCode = cut("function settle() {", "function settle() {");
+// the page is told of a lock (Pages hands over what it holds): a window that takes the event
+const settle = new Function("status", "current", "go", "photosScreens", "moviesScreens", "window", `${settleCode}; settle(); return current;`);
+const page = { dispatchEvent: () => true };
+
+test("no state leaves what the app holds on a locked screen", () => {
+  const flags = ["needsLock", "setUp", "unlocked", "joining", "holding", "canScan", "closed"];
+  for (let bits = 0; bits < 1 << flags.length; bits++) {
+    const has = Object.fromEntries(flags.map((f, i) => [f, Boolean(bits & (1 << i))]));
+    const status = { ...has, holding: has.holding ? { name: "ann" } : null, account: { closed: has.closed } };
+    for (const [name, frame] of [[null, null], ...Object.entries(FRAMES)]) {
+      for (const again of [false, true]) {
+        const forgot = [];
+        let now = name && { name, screen: { frame }, params: { again } };
+        const current = new Proxy({}, { get: (_, k) => now?.[k] });
+        const go = (to, params = {}) => {
+          assert.ok(FRAMES[to], `a screen this test knows: ${to}`);
+          now = { name: to, screen: { frame: FRAMES[to] }, params };
+        };
+        const session = (app) => ({ forgetSession: () => forgot.push(app) });
+        settle(status, name ? current : undefined, go, session("photos"), session("movies"), page);
+        const what = `${JSON.stringify(has)} on ${name}${again ? " again" : ""}: ${now?.name}`;
+        if (has.needsLock) assert.equal(now.name, "screenLock", what);
+        else if (!has.setUp) assert.equal(now.screen.frame, "gate", what);
+        else if (!has.unlocked) {
+          assert.notEqual(now.screen.frame, "app", what);
+          // signing in once more, and approving a join, are left where they are
+          if (!(frame === "gate" && (again || (has.joining && name === "approve")))) {
+            assert.deepEqual(forgot, ["photos", "movies"], what);
+          }
+        } else if (has.closed) assert.equal(now.name, "closedAccount", what);
+        else assert.ok(now.screen.frame === "app" && now.name !== "closedAccount", what);
+      }
+    }
+  }
+});
+
+const writeCode = cut("let writeGen = 0;", "async function readStatus()");
+const writes = new Function("invoke", `${writeCode}; return { settingsWrite, readStatus };`);
+// every promise step that can run has run
+const settled = () => new Promise((ok) => setImmediate(ok));
+
+test("settings are written one at a time in order, and a status read carries them all", async () => {
+  let seed = 1;
+  const under = (n) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let round = 0; round < 500; round++) {
+    // the app's side: what was written, and the calls it has not answered
+    const applied = [];
+    const open = [];
+    const page = writes((command) => new Promise((ok, no) => open.push({ command, ok, no, seen: null })));
+    const made = [];
+    const reads = [];
+    const why = (more) => `round ${round}: ${more}`;
+    const answer = async () => {
+      const call = open.splice(under(open.length), 1)[0];
+      if (call.command === "status") call.ok(call.seen ?? [...applied]);
+      else if (under(8) === 0) call.no(new Error("refused"));
+      else { applied.push(Number(call.command)); call.ok(); }
+      await settled();
+    };
+    for (let step = 0; step < 40; step++) {
+      const choice = under(5);
+      if (choice === 0) {
+        const id = made.push(made.length) - 1;
+        page.settingsWrite(() => { const p = new Promise((ok, no) => open.push({ command: String(id), ok, no })); return p; }).catch(() => {});
+      } else if (choice === 1) {
+        const read = {};
+        reads.push(read);
+        page.readStatus().then((got) => { read.got = got; read.then = [...applied]; });
+      } else if (choice === 2) {
+        // a status read answered from the state as it is now, told later
+        const call = open.find((c) => c.command === "status" && !c.seen);
+        if (call) call.seen = [...applied];
+      } else if (open.length) await answer();
+      await settled();
+      assert.ok(open.filter((c) => c.command !== "status").length <= 1, why("two writes under way at once"));
+    }
+    while (open.length) await answer();
+    assert.deepEqual(applied, [...applied].sort((a, b) => a - b), why("writes landed out of order"));
+    for (const read of reads) assert.deepEqual(read.got, read.then, why("a status read from before a write"));
+  }
+});
+
+// the page told of another device's change (`commonty-changed`)
+const changedCode = text.slice(text.indexOf('window.addEventListener("commonty-changed"'), text.indexOf('window.addEventListener("commonty-reach"'));
+function hear(screen, services, focus = null) {
+  const did = { drawn: 0, own: null, bell: 0 };
+  let heard;
+  const window = { addEventListener: (_, f) => { heard = f; }, dispatchEvent: () => did.bell++ };
+  const view = { scrollTop: 40 };
+  const current = screen && { name: "x", params: {}, screen: { frame: "app", ...screen, ...(screen.own ? { changed: (s) => { did.own = s; } } : {}) } };
+  const go = () => { did.drawn++; view.scrollTop = 0; };
+  new Function("window", "CustomEvent", "current", "document", "$", "go", changedCode)(
+    window, class {}, current, { activeElement: focus }, () => view, go);
+  heard({ detail: { services } });
+  return { ...did, at: view.scrollTop };
+}
+
+test("another device's change redraws the screen that shows it, where it was, and no other", () => {
+  assert.deepEqual(hear({ service: "Pages" }, ["pages"]), { drawn: 1, own: null, bell: 0, at: 40 });
+  assert.equal(hear({ service: "Commonty" }, ["home"]).drawn, 1);
+  assert.equal(hear({ service: "Settings" }, ["pages"]).drawn, 0);
+  assert.equal(hear({ service: "Files" }, ["mail", "bell"]).drawn, 0);
+  assert.equal(hear({ service: "Files" }, ["mail", "bell"]).bell, 1);
+  // not under the person's typing
+  const typing = { matches: (s) => s.includes("contenteditable") };
+  assert.equal(hear({ service: "Pages" }, ["pages"], typing).drawn, 0);
+  // a screen with its own `changed` decides for itself
+  assert.deepEqual(hear({ service: "Passwords", own: true }, ["passwords"]), { drawn: 0, own: ["passwords"], bell: 0, at: 40 });
+  assert.equal(hear(null, ["files"]).drawn, 0);
+});

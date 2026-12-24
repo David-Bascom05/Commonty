@@ -383,14 +383,12 @@ Risks, and what meets them:
   them. Deleting covered objects with Write, rather than Owner, is a
   change to storage's delete tickets (shared-content.md, Who reads and
   writes, rule 6): a ticket class that deletes only objects a newer signed
-  snapshot covers. A page whose snapshot is over 4 MB, which is about 2 MB
-  of text, gets none: its update objects stay, and a new device reads them
-  all. Only when a device that wrote in it is removed, whose own objects
-  are refused from then on, is a copy without the history written (if that
-  fits), and nothing is deleted for its sake. Its limit: a device that
-  joins after that, and has read an older snapshot of the page, cannot take
-  that copy. It lacks the removed device's words and what was written after
-  them, and says so; the devices that had them keep them.
+  snapshot covers. Where the whole does not fit in one object (4 MB, about
+  2 MB of text), a device writes what it has added itself since its last
+  snapshot, in as many objects as that takes, so each change is stored
+  twice at most until the first copy goes. Once a device that wrote in the
+  page is removed, whose own objects are refused from then on, each device
+  that has its changes writes them into a snapshot in the same way.
 - A new device reads the newest snapshot and the updates after it. Phones
   read a snapshot without history (Loro's shallow snapshot) unless the
   person opens page history.
@@ -401,6 +399,17 @@ Risks, and what meets them:
   same block. Its limit: a device that has only a copy without the older
   history leaves the block deleted until one with the whole history has
   brought it back.
+- A page made in a page, or moved there, by a device that did not know it
+  was deleted stands at the top level of its section, with all that is in
+  it. What the deletion had seen in the page goes with it.
+- Deleting a page takes it off the list and deletes nothing in it. Each
+  section lists its deleted pages, and one put back stands where it stood
+  with all that was in it.
+- A deleted row or column of a table is in nothing that reads the table,
+  and keeps its cells: the table lists what was deleted, and it is put back
+  with them. A row deleted on one device and moved on another is deleted.
+  An app from before this list shows a deleted row at the bottom of its
+  table, and one deleted again there is gone with its cells.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,
@@ -536,8 +545,31 @@ the document model in JavaScript).
   `> `, three backticks).
 - Paste: HTML from the clipboard is parsed in an inert document
   (`DOMParser`) and walked into blocks; nothing pasted is inserted as HTML.
-- Undo is per device and undoes only that device's own edits (the
-  engine's undo manager with the local origin), grouped by 500 ms.
+- Undo (Ctrl+Z; Ctrl+Shift+Z or Ctrl+Y makes it again; on a phone in the
+  page's menu) is per device and takes back only that device's own edits,
+  over the whole page: its text, looks, blocks, title and icon, and a version
+  put back.
+  - One undo takes back one step: all that one key, click or menu choice did,
+    or words typed on in one place. A second's pause, another place, or ten
+    seconds of typing begins a new step. A Markdown shortcut is undone to the
+    characters as they were typed. The window numbers the steps (`steps.js`),
+    each edit carries its number (`step`), and edits without one are one step
+    for each command.
+  - What each edit did is kept by the letters and the block it was made on,
+    not by a place in the text (`core/pages/engine/src/undo.rs`), so it holds
+    whatever came in since. Loro's own undo manager is not used: it sees only
+    edits made in the very document it watches, and the window's are made on
+    the page as it was drawn, then joined.
+  - What others did stays: words they wrote in a block this device added keep
+    that block; a kind, a look or a title they changed since stays theirs. A
+    step of which nothing is left to take back is passed over.
+  - An undo is an ordinary edit for every other device and for older versions
+    of the app: a deleted block comes back as the same block.
+  - The steps are in memory only and gone with a lock or the end of the app: at
+    most 200 for each page, and 4 MiB of text.
+  - Its limits: tables have no undo yet. A key pressed in the moment between an
+    undo and the page being drawn again, when another device has written since,
+    is put in a line of its own.
 
 ## Comments, mentions and assigning
 
@@ -695,6 +727,14 @@ T20 A revoked or lowered device       a device's claimed access position never
                                        taken before the revoke
     test: whatever position and sequence number a revoked device claims,
     nothing new of it is taken (a property test)
+T21 Undo takes back or brings back     only this device's own edits, by letter;
+    what is another person's           theirs since stays
+    test: others' words, kinds and titles are there after any run of undos
+    and redos, and both devices have the same page (a property test)
+T22 Text undone or deleted stays       the steps are in memory only, dropped
+    readable after a lock              with the documents at the lock, never
+                                       written to disk or sent
+    test: Pages opened anew has no step to take back
 ```
 
 ## Build plan
