@@ -596,7 +596,8 @@ impl Device {
         // for waits for one step at most, never the whole of it (reads
         // never wait at all: reads.rs)
         let limit = self.declared().map(|d| d.storage);
-        let reached = self.with_client_away(|client| {
+        // waited for: a send under way does none of this
+        let reached = self.client_away(true, |client| {
             client.limit = limit;
             self.learn_boxes(client);
             self.net.connect(client);
@@ -620,7 +621,7 @@ impl Device {
             // order with its other changes; those from before, now
             crate::hooks::take_staged(self);
         }
-        let done = self.sync_steps();
+        let done = self.steps(true);
         if done.as_ref().is_some_and(|r| r.is_ok()) {
             self.with_client_away(|client| self.publish_mail_key(client));
         }
@@ -3565,6 +3566,80 @@ pub(crate) mod tests {
         let mut both: Vec<Vec<u8>> = b.list().into_iter().filter(|l| l.path == "mail/index.json").map(|l| b.get(&l.name).unwrap()).collect();
         both.sort();
         assert_eq!(both, [b"mine".to_vec(), b"v2".to_vec()]);
+    }
+
+    // a save this device still has to send, the app closed on it, and unlocked
+    // again with nothing done behind Home yet
+    fn unsent(dir: &Path) -> (Arc<Device>, Client, PathBuf) {
+        let box_dir = dir.join("box");
+        let keys = old_device_with(dir, Some(&box_dir));
+        let d = device(dir);
+        d.unlock(Some("654321")).unwrap();
+        let b = second(dir, keys, &box_dir);
+        d.with_client_mut(|c| {
+            c.upload_elsewhere = true;
+            c.put("new.txt", b"new").and_then(|_| c.sync()).map(|_| ()).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        d.lock(Why::Asked);
+        drop(d);
+        let d = Arc::new(device(dir));
+        d.sender.retry_ms.store(100, std::sync::atomic::Ordering::SeqCst);
+        d.unlock_now(Some("654321"), &|_| Ok(())).unwrap();
+        (d, b, box_dir)
+    }
+
+    fn arrives_once_sending(d: &Arc<Device>, b: &mut Client) {
+        let up = d.clone();
+        std::thread::spawn(move || up.upload_loop());
+        arrives(b, "new.txt", b"new");
+        assert_eq!(d.send_now(std::time::Duration::from_secs(15)), Ok(()));
+        assert_eq!(d.with_client_mut(|c| Ok((c.unsent(), c.take_in_first))), Ok((false, false)));
+        assert_eq!(d.status().uploads.error, None);
+    }
+
+    // the uploader has the client when the unlock's sync comes
+    #[test]
+    fn an_unlocks_sync_waits_for_a_send_under_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, mut b, _) = unsent(tmp.path());
+        let (has, had) = std::sync::mpsc::channel();
+        let (end, ends) = std::sync::mpsc::channel::<()>();
+        let send = d.clone();
+        let sending = std::thread::spawn(move || send.with_client_away(|c| {
+            has.send(()).unwrap();
+            ends.recv().unwrap();
+            c.flush().unwrap();
+            c.send_catalog(c.writes().now().count).unwrap()
+        }));
+        had.recv().unwrap();
+        let waiting = d.queued.load(std::sync::atomic::Ordering::SeqCst);
+        let behind = { let d = d.clone(); std::thread::spawn(move || d.after_unlock()) };
+        while !behind.is_finished() && d.queued.load(std::sync::atomic::Ordering::SeqCst) == waiting {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        end.send(()).unwrap();
+        assert_eq!(sending.join().unwrap(), Some(false), "nothing is told before the sync");
+        behind.join().unwrap();
+        assert_eq!(d.with_client_mut(|c| Ok(c.take_in_first)), Ok(false), "the sync was left out");
+        arrives_once_sending(&d, &mut b);
+    }
+
+    // no box takes the catalog at the unlock's sync, and one does a moment
+    // later: nothing is called sent until a sync has been made up for
+    #[test]
+    fn nothing_is_called_sent_before_an_unlocks_sync() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (d, mut b, box_dir) = unsent(tmp.path());
+        let (is, away) = (box_dir.join("commonty-box"), box_dir.join("away"));
+        fs::rename(&is, &away).unwrap();
+        d.after_unlock();
+        fs::rename(&away, &is).unwrap();
+        let writes = d.with_client_mut(|c| Ok(c.writes())).unwrap();
+        assert!(d.send_round(&writes, &mut None).is_err());
+        assert_eq!(d.with_client_mut(|c| Ok(c.unsent())), Ok(true));
+        assert!(!d.send_before_close(std::time::Duration::from_secs(1)));
+        arrives_once_sending(&d, &mut b);
     }
 
     // a large file and a folder, the app closed while they go up and opened

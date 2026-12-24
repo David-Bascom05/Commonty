@@ -2778,9 +2778,10 @@ impl Client {
     /// which signals the other devices (during a long upload too: what is not
     /// up yet reads as on its way there, arrival.rs). `count`:
     /// `Writes::now` when the send began. True when a place has it and what
-    /// was written by then is sent; false to try again
+    /// was written by then is sent; false to try again, and while a sync has
+    /// to take in the boxes' state first
     pub fn send_catalog(&mut self, count: u64) -> Result<bool, Error> {
-        if self.copy || self.reading_only {
+        if self.copy || self.reading_only || self.take_in_first {
             return Ok(false);
         }
         if self.unsaved {
