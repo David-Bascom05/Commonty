@@ -103,7 +103,6 @@ KEEPS = {
     "app/photos/src/photos_mend.rs": (["M"], "no: the device's own folder, while a pass runs"),
     "app/photos/src/map.rs": (["W"], "no: the world map built into the app"),
     "app/passwords/src/passwords.rs": (["BIOMETRIC", "SERVER"], "Passwords' server, made once; what it holds goes in its `locked`"),
-    "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
     "app/tauri/src/commands.rs": (["START"], "no: when the app started"),
     "app/tauri/src/monty.rs": (["LIVE"], "no: Monty's public pages"),
     "app/tauri/src/oslock.rs": (["WINDOWS_ON_LOCK"], "no: what to call at the system's lock"),
