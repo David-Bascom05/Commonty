@@ -41,7 +41,9 @@ with subtest("what happens without the mend: the pool stays suspended with its d
         "systemctl daemon-reload",
     )
     # nor a run that began before
-    box.wait_until_succeeds("! systemctl is-active commonty-disk-back.service | grep -qx activating")
+    # (not a pipe into grep: the test's shell has pipefail, and is-active fails for
+    # "activating", so that would pass at once)
+    box.wait_until_succeeds('test "$(systemctl is-active commonty-disk-back.service)" != activating')
     unplug(0)
     poke()
     plug(1)
