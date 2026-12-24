@@ -29,7 +29,11 @@ fn readable(path: &Path) {
 
 // the copy set aside beside `path`
 fn aside(path: &Path) -> Option<Vec<u8>> {
-    std::fs::read(format!("{}.unreadable-1", path.display())).ok()
+    match std::fs::read(format!("{}.unreadable-1", path.display())) {
+        Ok(b) => Some(b),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => panic!("{e}"),
+    }
 }
 
 fn save(d: &Device, id: &str, body: &str, on: Option<&str>, files: Vec<DraftFile>) -> Result<Value, String> {
