@@ -4043,3 +4043,62 @@ fn a_fleet_order_is_taken_only_whole_fresh_and_from_a_current_admins_device() {
     assert!(other.append(&records[2..]).unwrap_err().contains("persisted pin"));
     assert_eq!(other.count(), 2, "nothing of a refused page is kept");
 }
+
+#[test]
+fn a_closed_organisation_manages_no_guest() {
+    let (mut w, acme) = guests_world();
+    let rec = org_rec(&acme);
+    let game = commonty_accounts_guests::game_thing(&acme, "craft");
+    let now = w.now;
+    w.post("/v1/access", change(&w, &rec, 0, OWNER, 50, json!({"do": "create", "kind": "work", "whose": hex::encode(acme)}))).unwrap();
+    guest_step(&mut w, OWNER, 50, now, json!({ "do": "invite", "thing": game, "token": link_token() })).unwrap();
+    let l = ledger_of(guest_step(&mut w, 5, 71, now, accept()).unwrap());
+    assert_eq!(l["grants"].as_array().unwrap().len(), 1);
+    w.post("/v1/access", change(&w, &rec, 1, OWNER, 50, json!({"do": "close"}))).unwrap();
+    assert_eq!(ledger_of(guest_read(&mut w, OWNER, 50).unwrap())["grants"], json!([]));
+    assert!(guest_step(&mut w, OWNER, 50, now, json!({ "do": "invite", "thing": game, "token": "07".repeat(32) })).is_err());
+}
+
+#[test]
+fn only_what_is_taken_back_leaves_its_row_and_an_invite_runs_out() {
+    use commonty_accounts_guests::{game_thing, INVITE_LIFE};
+    let (mut w, _) = guests_world();
+    let (one, two) = (game_thing(&public(OWNER), "one"), game_thing(&public(OWNER), "two"));
+    let now = w.now;
+    let token = hex::encode(public(5));
+    for thing in [&one, &two] {
+        guest_step(&mut w, OWNER, 50, now, json!({ "do": "invite", "thing": thing, "token": link_token() })).unwrap();
+        guest_step(&mut w, 5, 71, now, accept()).unwrap();
+    }
+    let l = ledger_of(guest_step(&mut w, OWNER, 50, now, json!({ "do": "invite", "thing": one, "token": token })).unwrap());
+    let rows = |w: &World| w.store.0.keys().filter(|k| k.starts_with("~guests/")).cloned().collect::<Vec<_>>();
+    let before = rows(&w);
+    assert_eq!(before.len(), 3);
+    let after = ledger_of(guest_step(&mut w, OWNER, 50, now, json!({ "do": "revoke", "guest": hex::encode(public(5)), "thing": two })).unwrap());
+    assert_eq!(after["grants"].as_array().unwrap().iter().map(|g| g["thing"].clone()).collect::<Vec<_>>(), [json!(one)]);
+    let left = rows(&w);
+    assert!(left.len() == 2 && left.iter().all(|k| before.contains(k)), "{left:?}");
+    // the open invite runs out: its row goes, the signed ledger stays
+    w.now = now + INVITE_LIFE + 1;
+    let read = ledger_of(guest_read(&mut w, OWNER, 50).unwrap());
+    assert_eq!(read["version"], after["version"]);
+    assert!(rows(&w).len() == 1 && rows(&w)[0].starts_with("~guests/g"), "{:?}", rows(&w));
+    let stored = w.store.0.clone();
+    guest_read(&mut w, OWNER, 50).unwrap();
+    assert_eq!(w.store.0, stored);
+    assert!(l["version"].as_u64() < after["version"].as_u64());
+}
+
+#[test]
+fn a_read_of_the_ledger_is_signed_for_its_account_and_time() {
+    use commonty_accounts_worker::guestbook::read_bytes;
+    let (mut w, _) = guests_world();
+    let now = w.now;
+    let sig = hex::encode(signing(50).sign(&read_bytes(&fleet(), &public(OWNER), &public(50), now)).to_bytes());
+    let body = |account: u8, time: u64| json!({ "account": hex::encode(public(account)), "by": hex::encode(public(50)), "time": time, "signature": sig });
+    asked(&mut w, "/v1/guests/read", &body(OWNER, now)).unwrap();
+    for bad in [body(OWNER, now + 1), body(1, now)] {
+        let (status, why) = asked(&mut w, "/v1/guests/read", &bad).unwrap_err();
+        assert!(why.contains("ignature"), "{status} {why}");
+    }
+}
