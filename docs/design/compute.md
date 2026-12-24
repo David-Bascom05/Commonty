@@ -574,7 +574,10 @@ Built:
   wiped), delete to Trash, restore and purge. Each computer gets the lowest
   free user of the box's range, held while it is in Trash and freed only by
   purge (64 users by default, so at most 64 computers a box); its disk key
-  is root's, copied to its tmpfs only while it runs.
+  is root's, copied to its tmpfs only while it runs. An order cut short (a
+  power cut between the disks and the record) ends when it is asked again:
+  a step already done counts as done, and a rebuild starts from the system
+  disk it had set aside, whatever lies beside it, and so does a start.
 - One lock over the record, held only to check an order and to write down
   what it did; the work runs outside it, one order at a time per computer,
   so a slow or hostile guest holds up only its own computer. Every talk

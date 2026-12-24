@@ -226,6 +226,19 @@ fn command_line_client() {
     assert_eq!(std::fs::read(&out).unwrap(), b"attachment through the real client");
     cli.run(&["delete", "attachment", &att, "--itemid", &id], session);
     assert!(host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).is_none());
+    // a file over what was once the limit (50 MB), the same way: streamed up into the store and back
+    let big: Vec<u8> = (0..70 * 1024 * 1024u64 + 3).map(|i| (i % 251) as u8).collect();
+    let file = dir.path().join("big.bin");
+    std::fs::write(&file, &big).unwrap();
+    cli.run(&["create", "attachment", "--file", file.to_str().unwrap(), "--itemid", &id], session);
+    cli.run(&["sync"], session);
+    let with: Value = serde_json::from_str(&cli.run(&["get", "item", &id], session)).unwrap();
+    let att = with["attachments"][0]["id"].as_str().unwrap().to_string();
+    assert!(host.store.0.lock().unwrap().get(&format!("files/{id}/{att}")).is_some_and(|b| *b == big), "stored plain, whole");
+    let out = dir.path().join("big-back.bin");
+    cli.run(&["get", "attachment", &att, "--itemid", &id, "--output", out.to_str().unwrap()], session);
+    assert!(std::fs::read(&out).unwrap() == big, "read back whole");
+    cli.run(&["delete", "attachment", &att, "--itemid", &id], session);
     cli.run(&["delete", "item", &id], session);
     let trashed: Value = serde_json::from_str(&cli.run(&["list", "items", "--trash"], session)).unwrap();
     assert_eq!(trashed.as_array().unwrap().len(), 1);
