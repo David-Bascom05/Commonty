@@ -93,6 +93,7 @@ crate::photos_albums: impl PhotosAlbumsExt for Device
 crate::photos_albums: impl album::Space for Space<'_, '_>
 crate::photos_albums: pub trait PhotosAlbumsExt
 crate::photos_albums: pub trait PhotosAlbumsExt :: #[cfg(not(target_os = "android"))] fn shared_original(&self, album: &str, id: &str) -> Result<(String, Vec<u8>), String>
+crate::photos_albums: pub trait PhotosAlbumsExt :: fn after_change(&self, ns: &Namespace, before: u64, removed: &[Key]) -> Value
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn photo_shared_bytes(&self, rest: &str) -> Result<Vec<u8>, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn photos_shared(&self, action: &Value) -> Result<Value, String>
 crate::photos_albums: pub trait PhotosAlbumsExt :: fn shared_access(&self, ns: &Namespace) -> Result<(Access, Key, Key), String>
