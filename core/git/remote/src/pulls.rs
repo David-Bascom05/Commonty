@@ -253,6 +253,7 @@ pub fn queue(
             actions: Some(&lock),
             // a fork's jobs never hold a secret, and the box bundles the fork
             pull: Some(PullSource { number: p.number, fork: fork.as_ref().map(|(f, k)| (crate::record::hex(k), f.name.clone())) }),
+            once: None,
         };
         // the jobs that waited for this revision go: dispatched again below
         for old in queue.list() {
@@ -372,7 +373,7 @@ mod tests {
         let run = |approved: bool| {
             let d = Dispatch {
                 repo: &repo, settings: &settings, account_mode: SecretMode::Unrestricted,
-                who: commonty_ci_workflow::Who { writer: false, approved }, allowance_left: true, now: 1_000, actions: None, pull: None,
+                who: commonty_ci_workflow::Who { writer: false, approved }, allowance_left: true, now: 1_000, actions: None, pull: None, once: None,
             };
             let (specs, _) = dispatch(&d, &files, &event, &queue).unwrap();
             for s in &specs {

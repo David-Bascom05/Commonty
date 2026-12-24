@@ -98,11 +98,11 @@ fn jobs(c: &mut dyn Storage, local: &Local, repo: &str, pushed: &[(String, Strin
         let changed = crate::dispatch::changed_files(&bare, &on, commit);
         events.push(Event::merge_group(&r, dst, commit, &meta.default_branch, &on, &local.username, changed));
     }
-    raise_events(c, local, repo, &r, &bare, events, rerun)
+    raise_events(c, local, repo, &r, &bare, events, rerun, None)
 }
 
 /// The jobs `events` make, queued; how many are left to run (`jobs`)
-pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, bare: &std::path::Path, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>) -> Result<usize, String> {
+pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &commonty_ci_workflow::event::Repo, bare: &std::path::Path, events: Vec<commonty_ci_workflow::event::Event>, rerun: Option<bool>, once: Option<&str>) -> Result<usize, String> {
     let settings = commonty_ci_workflow::Settings { on_failure: crate::secrets::on_failure(c, repo), ..Default::default() };
     let queue = crate::dispatch::Queue::at(&local.dir);
     let public = repo::locate(c, repo).1;
@@ -118,6 +118,7 @@ pub(crate) fn raise_events(c: &mut dyn Storage, local: &Local, repo: &str, r: &c
         let files: Vec<(String, Vec<u8>)> = files.into_iter().filter(|(p, _)| !failed.iter().any(|(f, _)| f == p)).collect();
         let d = crate::dispatch::Dispatch {
             pull: None,
+            once,
             repo: r,
             settings: &settings,
             account_mode: commonty_ci_core::trigger::SecretMode::Broker,

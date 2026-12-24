@@ -321,6 +321,47 @@ fn a_schedule_runs_once_whichever_device_looks() {
     assert_eq!(look(&one, day + 4 * 86_400 + 5 * hour), 0);
 }
 
+// two devices that look at the same moment, neither seeing the other's
+// write, name the run and its jobs the same: the controller takes it once
+// (core/control/worker's tests), and the other device leaves it
+#[test]
+fn two_devices_looking_at_once_queue_the_same_jobs() {
+    use commonty_git::area::{Area, Private};
+    let tmp = tempfile::tempdir().unwrap();
+    let w = World::at(tmp.path(), "david").unwrap();
+    garden(&w);
+    w.push_file("garden", "main", ".commonty/workflows/nightly.yml", "on:\n  schedule:\n    - cron: '0 3 * * *'\njobs:\n  sweep:\n    runs-on: nixos\n    steps: [{run: make}]\n  count:\n    needs: sweep\n    runs-on: nixos\n    steps: [{run: make}]\n").unwrap();
+    let (one, two) = (tmp.path().join("git"), tmp.path().join("git-two"));
+    let look = |dir: &std::path::Path, now: u64| {
+        let local = commonty_git::app::Local::new(dir, "david");
+        commonty_git::schedules::tick(&mut Client::open(&w.storage()).unwrap(), &local, "garden", now).unwrap()
+    };
+    let day = 20_000 * 86_400;
+    assert_eq!(look(&one, day + 3600), 0);
+    let at = "ci-settings/schedule-at";
+    let before = Private::new(&mut Client::open(&w.storage()).unwrap(), "garden").get(at).unwrap();
+    assert_eq!(look(&one, day + 4 * 3600), 1);
+    // as if the second had looked before the first's write arrived
+    let mut c = Client::open(&w.storage()).unwrap();
+    Private::new(&mut c, "garden").put_all(None, &[(at.into(), before)]).unwrap();
+    c.sync().unwrap();
+    assert_eq!(look(&two, day + 4 * 3600 + 30), 1);
+    let queued = |dir: &std::path::Path| commonty_git::dispatch::Queue::at(dir).list();
+    let (a, b) = (queued(&one), queued(&two));
+    assert_eq!((a[0].job.clone(), a[0].run_key.clone(), a[0].once.clone()), (b[0].job.clone(), b[0].run_key.clone(), b[0].once.clone()));
+    assert!(a[0].once.is_some());
+    // the one the controller refused leaves the whole run
+    let queue = commonty_git::dispatch::Queue::at(&two);
+    queue.runs().leave(&b[0], &queue).unwrap();
+    assert!(queued(&two).is_empty() && queue.runs().live("garden").is_empty());
+    assert_eq!(queued(&one).len(), 1);
+    // the next night is another run
+    let q = commonty_git::dispatch::Queue::at(&one);
+    q.take(&a[0].job).unwrap();
+    assert_eq!(look(&one, day + 86_400 + 4 * 3600), 1);
+    assert_ne!(queued(&one)[0].job, a[0].job);
+}
+
 #[test]
 fn a_pull_requests_diff_and_line_conversations() {
     let tmp = tempfile::tempdir().unwrap();

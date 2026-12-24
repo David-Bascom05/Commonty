@@ -650,6 +650,7 @@ crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub 
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub box_key: String
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub delivery: ObjectRef
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub job: String
+crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub once: bool
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub sent: u64
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub source: ObjectRef
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct JobNotice :: pub space: String
@@ -685,6 +686,7 @@ crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub 
 crate::jobs: #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)] pub struct Source :: pub space: String
 crate::jobs: impl BoxMail
 crate::jobs: impl BoxMail :: pub fn expire(&mut self, now: u64)
+crate::jobs: impl BoxMail :: pub fn has(&self, job: &str) -> bool
 crate::jobs: impl BoxMail :: pub fn report(&mut self, mut report: JobReport, now: u64) -> Result<(), String>
 crate::jobs: impl BoxMail :: pub fn send(&mut self, mut notice: JobNotice, now: u64) -> Result<(), String>
 crate::jobs: impl BoxMail :: pub fn stop(&mut self, job: &str, now: u64) -> Result<(), String>

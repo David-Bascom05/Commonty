@@ -191,7 +191,11 @@ fn leg_spec(run: &Run, key: &str, ready: &Ready, now: u64) -> Result<JobSpec, St
     let mut spec = run.jobs.get(&ready.job).cloned().ok_or("a job the run does not have")?;
     if ready.leg > 0 {
         // '#' is in no job id, so no job's name is another's leg
-        spec.job = job_id(&spec.repo, &spec.commit, &spec.workflow, &format!("{}#{}", spec.job_name, ready.leg), &spec.event, spec.run_id);
+        let leg = format!("{}#{}", spec.job_name, ready.leg);
+        spec.job = match &spec.once {
+            Some(run) => job_id(run, "", &spec.workflow, &leg, "once", 0),
+            None => job_id(&spec.repo, &spec.commit, &spec.workflow, &leg, &spec.event, spec.run_id),
+        };
     }
     spec.runs_on = ready.runs_on.clone();
     spec.image = images::pick(&images::builtin(), &ready.runs_on).map(|i| i.name.clone());
@@ -384,7 +388,7 @@ impl Runs {
     /// them): the ones that need nothing are queued
     pub fn start(&self, source: &[u8], specs: Vec<JobSpec>, on_failure: OnFailure, queue: &Queue, now: u64) -> Result<Moved, String> {
         let first = specs.first().ok_or("a run of no job")?;
-        let key = job_id(&first.repo, &first.commit, &first.workflow, "", &first.event, first.run_id);
+        let key = first.once.clone().unwrap_or_else(|| job_id(&first.repo, &first.commit, &first.workflow, "", &first.event, first.run_id));
         let graph = Graph::parse(source)?;
         let run = Run {
             source: String::from_utf8(source.to_vec()).map_err(|_| "the workflow is not text")?,
@@ -612,6 +616,21 @@ impl Runs {
         self.advance(key, &graph, run, queue, now)
     }
 
+    /// Another device has this run (`JobSpec::once`): nothing of it goes on
+    /// here
+    pub fn leave(&self, spec: &JobSpec, queue: &Queue) -> Result<(), String> {
+        let Some(key) = &spec.run_key else { return queue.take(&spec.job).map(drop) };
+        for waiting in queue.list().into_iter().filter(|s| s.run_key.as_ref() == Some(key)) {
+            queue.take(&waiting.job)?;
+        }
+        let _ = std::fs::remove_dir_all(self.artifacts(key)?);
+        match std::fs::remove_file(self.path(key)?) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
     /// Whether a leg queued or sent is to be stopped now, and the failed job
     /// it is stopped for (none: its matrix's `fail-fast`)
     pub fn to_stop(&self, spec: &JobSpec) -> Option<Option<String>> {
@@ -776,7 +795,7 @@ jobs:
         let settings = Settings::default();
         let d = Dispatch {
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
-            allowance_left: false, now: 10, actions: None, pull: None,
+            allowance_left: false, now: 10, actions: None, pull: None, once: None,
         };
         let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), WORKFLOW.to_vec())], &event, &queue).unwrap();
         assert!(invalid.is_empty(), "{invalid:?}");
@@ -811,7 +830,7 @@ jobs:
         let settings = Settings::default();
         let d = Dispatch {
             repo: &repo, settings: &settings, account_mode: SecretMode::Broker, who: Who { writer: true, approved: false },
-            allowance_left: false, now: 10, actions: None, pull: None,
+            allowance_left: false, now: 10, actions: None, pull: None, once: None,
         };
         let (specs, invalid) = dispatch(&d, &[(".commonty/workflows/ci.yml".into(), workflow.as_bytes().to_vec())], &event_of, &queue).unwrap();
         assert!(invalid.is_empty(), "{invalid:?}");
