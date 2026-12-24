@@ -626,6 +626,18 @@ impl PhotosExt for Device {
             }
             return Ok(json!({ "width": width, "height": height }));
         }
+        if matches!(what, "colours" | "colourUsed" | "colourSave" | "colourForget") {
+            // the editor's, a record of its own: the library is not held for it
+            use commonty_photos_store::colours::{self, Change};
+            let color = || action["color"].as_str().ok_or("say which colour");
+            let c = match what {
+                "colours" => colours::read(&b),
+                "colourUsed" => colours::change(&b, &Change::Used(color()?))?,
+                "colourSave" => colours::change(&b, &Change::Save { color: color()?, name: action["name"].as_str().ok_or("say its name")? })?,
+                _ => colours::change(&b, &Change::Forget(color()?))?,
+            };
+            return Ok(json!({ "recent": c.recent, "saved": c.saved }));
+        }
         if what == "deepDone" {
             // left, or another photo shown: its memory is let go
             let i = id(action)?;
