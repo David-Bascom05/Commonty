@@ -269,6 +269,8 @@ impl Pages {
 
     // What was written in a block while another device deleted it comes back
     fn give_back(&mut self, id: &DocId) -> Result<(), String> {
+        // (no change of its own before its own objects are read: `read_own_first`)
+        if self.behind() { return Ok(()); }
         let Some(doc) = self.pages.get_mut(id).filter(|_| self.looked.get(id) != Some(&true)) else { return Ok(()) };
         if doc.give_back().map_err(err)? { self.touched.push(*id); }
         self.looked.insert(*id, true);
@@ -1530,6 +1532,52 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    // A device that lost its documents reads its own objects back first. Until
+    // it has them all it changes nothing, also not for what comes back in a page
+    // it shows: a change would take the number of one that is still to be read
+    #[test]
+    fn nothing_comes_back_before_a_device_has_read_its_own_objects() {
+        let (mut m, mut p, page, ids) = three();
+        writes(&mut p[1], &page, &ids[1], "twoXY");
+        p[1].push(&mut m[1]).unwrap();
+        takes_away(&mut p[2], &page, &ids, false);
+        p[2].push(&mut m[2]).unwrap();
+        let files = m[0].w.files.clone();
+        let table = p[0].handle(&json!({ "do": "add_page", "section": "private", "kind": "database" })).unwrap()["id"].clone();
+        p[0].push(&mut m[0]).unwrap();
+        let before: Vec<String> = files.borrow().keys().cloned().collect();
+        writes(&mut p[0], &page, &ids[0], "one, mine");
+        p[0].push(&mut m[0]).unwrap();
+        let last = files.borrow().keys().find(|k| !before.contains(k)).unwrap().clone();
+        let real = files.borrow()[&last].clone();
+        // the last one cannot be read for now
+        files.borrow_mut().insert(last.clone(), { let mut b = real.clone(); *b.last_mut().unwrap() ^= 1; b });
+        p[0] = Pages::new(m[0].device());
+        p[0].read_own_first(None);
+        p[0].pull(&m[0]).unwrap();
+        assert!(!p[0].caught_up(&m[0]));
+        let own = |p: &Pages| p.all_ids().iter().map(|id| (*id, p.doc_ref(id).unwrap().own_counter())).filter(|(_, n)| *n > 0).collect::<Vec<_>>();
+        let n = own(&p[0]);
+        let on = drawn(&mut p[0], &page, None).1;
+        // every action that is no edit
+        for a in [json!({ "do": "open" }), json!({ "do": "behind" }), json!({ "do": "read", "page": page }),
+            json!({ "do": "read", "page": page, "window": true, "on": on, "at": { "block": ids[0], "start": 1, "end": 2 } }),
+            json!({ "do": "export", "page": page }), json!({ "do": "history", "page": page }), json!({ "do": "comment_list", "page": page }),
+            json!({ "do": "db_read", "page": table }), json!({ "do": "search", "query": "one" }), json!({ "do": "prefs_read" })] {
+            p[0].handle(&a).unwrap_or_else(|e| panic!("{a}: {e}"));
+        }
+        let v = p[0].handle(&json!({ "do": "history", "page": page })).unwrap()["versions"][0].clone();
+        p[0].handle(&json!({ "do": "history_view", "page": page, "peer": v["peer"], "counter": v["counter"] })).unwrap();
+        p[0].push(&mut m[0]).unwrap();
+        assert_eq!(own(&p[0]), n, "it changed a document");
+        // then it can, and something else has come too
+        files.borrow_mut().insert(last, real);
+        edit(&mut p[1], &page, json!([{ "do": "set_title", "title": "Trip" }]));
+        p[1].push(&mut m[1]).unwrap();
+        for _ in 0..3 { for i in 0..3 { p[i].pull(&m[i]).unwrap(); drawn(&mut p[i], &page, None); p[i].push(&mut m[i]).unwrap(); } }
+        for (i, p) in p.iter_mut().enumerate() { assert_eq!(texts(p, &page), "one, mine|XY|three", "on {i}"); }
     }
 
     // Two devices delete it, neither knowing of the other, and it has come back

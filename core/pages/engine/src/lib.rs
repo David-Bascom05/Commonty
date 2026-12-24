@@ -541,19 +541,22 @@ impl Doc {
         t.get_meta(id).map_err(corrupt)
     }
 
+    // for a change of it: one that is missing is made
     fn block_text(&self, id: &str) -> Result<LoroText, Error> {
-        let meta = self.block_meta(id)?;
-        match meta.get("text") {
-            Some(ValueOrContainer::Container(Container::Text(t))) => Ok(t),
-            _ => meta.insert_container("text", LoroText::new()).map_err(corrupt),
+        match self.text_there(id) {
+            Some(t) => Ok(t),
+            None => self.block_meta(id)?.insert_container("text", LoroText::new()).map_err(corrupt),
         }
+    }
+    fn text_there(&self, id: &str) -> Option<LoroText> {
+        match self.block_meta(id).ok()?.get("text") { Some(ValueOrContainer::Container(Container::Text(t))) => Some(t), _ => None }
     }
 
     /// Where a place in a block's text as `was` has it (in UTF-16 units) is
     /// here. It keeps to the letter before it, or with `ahead` to the one behind
     /// it; to where that was when it is gone. None when that cannot be said
     pub fn place(&self, was: &Doc, id: &str, at: usize, ahead: bool) -> Option<usize> {
-        let (old, now) = (was.block_text(id).ok()?, self.block_text(id).ok()?);
+        let (old, now) = (was.text_there(id)?, self.text_there(id)?);
         let mut units = 0;
         let letters = old.to_string().chars().take_while(|c| { units += c.len_utf16(); units <= at }).count();
         if letters == 0 && !ahead { return Some(0); }
