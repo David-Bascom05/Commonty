@@ -37,6 +37,8 @@ if (ROWS) {
 }
 // frames sent through the relay since the start, by the machine that sent them
 const relayed = {};
+// the same frames one by one: when, by whom, to which box, and the answer
+const asks = [];
 const FAKE_CF = JSON.parse(process.env.FAKE_CF ?? '{}');
 
 const server = createServer(async (incoming, outgoing) => {
@@ -55,8 +57,14 @@ const server = createServer(async (incoming, outgoing) => {
     outgoing.end(JSON.stringify(relayed));
     return;
   }
+  if (incoming.method === 'GET' && incoming.url === '/test/asks') {
+    outgoing.writeHead(200);
+    outgoing.end(JSON.stringify(asks));
+    return;
+  }
+  const by = String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+  const at = Date.now() / 1000;
   if (incoming.url.startsWith('/relay/send/')) {
-    const by = String(incoming.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
     relayed[by] = (relayed[by] ?? 0) + 1;
   }
   // the caller's address as Cloudflare would name it
@@ -68,6 +76,7 @@ const server = createServer(async (incoming, outgoing) => {
   });
   const answer = await worker.fetch(request, env);
   if (!incoming.url.startsWith('/relay/send/') || answer.status !== 200) console.log(incoming.method, incoming.url.slice(0, 60), answer.status);
+  if (incoming.url.startsWith('/relay/send/')) asks.push({ at, by, to: incoming.url.split('/')[3], status: answer.status });
   outgoing.writeHead(answer.status);
   outgoing.end(Buffer.from(await answer.arrayBuffer()));
 });
