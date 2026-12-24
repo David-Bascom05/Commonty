@@ -294,10 +294,10 @@ impl Ordering {
 
 /// Issue and pull request numbers from the users Worker (docs/design/git.md,
 /// Numbers), asked with this device's key for its account
-struct Counter {
-    users: std::sync::Arc<commonty_accounts::Users>,
-    account: [u8; 32],
-    device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
+pub(crate) struct Counter {
+    pub(crate) users: std::sync::Arc<commonty_accounts::Users>,
+    pub(crate) account: [u8; 32],
+    pub(crate) device: std::sync::Arc<dyn commonty_storage::keys::DeviceKey>,
 }
 
 struct Way<'a>(&'a dyn commonty_storage::keys::DeviceKey);

@@ -2,6 +2,10 @@
 crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May
 crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub delete: bool
 crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub force: bool
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub packages: bool
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub pulls: bool
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub releases: bool
+crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub workflows: bool
 crate: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct May :: pub write: bool
 crate: impl May
 crate: pub const MOST_PUSH: u64
@@ -12,11 +16,14 @@ crate: pub fn id_of(c: &mut dyn Storage, repo: &str) -> Option<[u8; 16]>
 crate: pub fn may(keys: &Store, id: &str, thing: [u8; 32], action: Repository, part: &str, adds: u64, time: u64) -> Option<Permit<Repository>>
 crate: pub fn part(refname: &str) -> &str
 crate: pub fn thing(rid: &[u8; 16]) -> [u8; 32]
+crate: pub fn workflows_kept(dir: &Path, tip: &str, tips: &[String], new_ref: bool) -> Result<bool, String>
 crate: pub mod server
 crate::server: impl Call
 crate::server: impl Drop for Running
 crate::server: impl Drop for Scratch
 crate::server: impl From<String> for No
+crate::server: impl Scratch
+crate::server: impl Served
 crate::server: pub const PORT: u16
 crate::server: pub fn serve(keys: Arc<Store>, owner: Arc<dyn Owner>, port: u16) -> Result<Running, String>
 crate::server: pub struct Running

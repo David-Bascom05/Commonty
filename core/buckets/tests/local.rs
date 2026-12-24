@@ -158,7 +158,7 @@ async fn it_starts_and_stops_inside_a_runtime() {
 #[test]
 fn a_page_in_a_browser_gets_nothing_without_a_signature() {
     use std::io::{Read, Write};
-    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
+    let local = open(Arc::new(Memory::default()), &Held::default(), &Held::default());
     local.add_bucket("docs", [1; 32]).unwrap();
     let key = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 1 << 20, NOW).unwrap();
     assert_eq!(status(&local, &key, "PUT", "/docs/secret.txt", b"only for the key"), 200);
@@ -211,7 +211,7 @@ fn no_cross_origin(headers: &[(String, String)]) -> bool {
 #[test]
 fn an_upload_cut_off_by_a_stop_leaves_no_object() {
     use std::io::{Read, Write};
-    let local = Local::open(Arc::new(Memory::default()), Box::new(Held::default())).unwrap();
+    let local = open(Arc::new(Memory::default()), &Held::default(), &Held::default());
     local.add_bucket("docs", [1; 32]).unwrap();
     let key = local.make_key("all", "docs", "", May::Everything, DEFAULT_LIFE, 8 << 20, NOW).unwrap();
     let running = local.serve(0).unwrap();

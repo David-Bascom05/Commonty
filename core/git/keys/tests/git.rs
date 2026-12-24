@@ -145,8 +145,8 @@ impl World {
     }
 }
 
-const WRITE: May = May { write: true, force: false, delete: false };
-const ALL: May = May { write: true, force: true, delete: true };
+const WRITE: May = May { write: true, force: false, delete: false, pulls: false, releases: false, packages: false, workflows: false };
+const ALL: May = May { write: true, force: true, delete: true, pulls: false, releases: false, packages: false, workflows: false };
 
 #[test]
 fn a_key_clones_and_pushes_what_the_owner_then_sees() {

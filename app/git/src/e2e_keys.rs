@@ -51,7 +51,7 @@ fn ask(device: &Device, j: Value) {
 
 // a new key for `repo` that may push, as the address its git uses
 fn key_url(device: &Arc<Device>, repo: &str) -> String {
-    let key = Action::Key { name: "ci".into(), repos: vec![repo.into()], write: true, force: false, delete: false, ends: None };
+    let key = Action::Key { name: "ci".into(), repos: vec![repo.into()], write: true, force: false, delete: false, pulls: false, releases: false, packages: false, workflows: true, ends: None };
     let view = act(device, 0, key).unwrap();
     let address = view["address"].as_str().unwrap().strip_prefix("http://").unwrap();
     let (id, secret) = (view["made"]["id"].as_str().unwrap(), view["made"]["secret"].as_str().unwrap());
@@ -138,7 +138,7 @@ fn a_key_ends_when_chosen_and_is_stopped_at_once() {
     let (w, a, _b, _service) = signed_in();
     ask(&a, json!({ "do": "create", "repo": "garden" }));
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let key = |ends| Action::Key { name: "deploy".into(), repos: vec!["garden".into()], write: false, force: false, delete: false, ends };
+    let key = |ends| Action::Key { name: "deploy".into(), repos: vec!["garden".into()], write: false, force: false, delete: false, pulls: false, releases: false, packages: false, workflows: false, ends };
     // neither in the past nor past a year
     assert!(act(&a, 0, key(Some(now - 1))).unwrap_err().contains("in the future"));
     assert!(act(&a, 0, key(Some(now + 400 * 86400))).unwrap_err().contains("at most a year"));
@@ -162,3 +162,71 @@ fn a_key_ends_when_chosen_and_is_stopped_at_once() {
     refused(&work, &["ls-remote", &url], "Authentication failed");
 }
 
+// a key with these rights: its address, id and secret
+fn key_of(device: &Arc<Device>, rights: Value) -> (String, String, String) {
+    let mut j = json!({ "do": "key", "name": "bot", "repos": ["garden"], "write": false, "force": false, "delete": false });
+    j.as_object_mut().unwrap().extend(rights.as_object().unwrap().clone());
+    let view = act(device, 0, serde_json::from_value(j).unwrap()).unwrap();
+    let address = view["address"].as_str().unwrap();
+    let address = address[..address.match_indices('/').nth(2).unwrap().0].to_string();
+    (address, view["made"]["id"].as_str().unwrap().into(), view["made"]["secret"].as_str().unwrap().into())
+}
+
+#[test]
+fn a_keys_rights_beyond_git_are_each_asked_for() {
+    use commonty_agent::client::Client;
+    use commonty_agent::proto::Request;
+    let (w, a, _b, _service) = signed_in();
+    ask(&a, json!({ "do": "create", "repo": "garden" }));
+    let work = w.tmp.path().join("work");
+    std::fs::create_dir_all(work.join(".commonty/workflows")).unwrap();
+    ok(&work, &["init", "-q", "-b", "main"]);
+    std::fs::write(work.join("README.md"), "# Garden\n").unwrap();
+    ok(&work, &["add", "-A"]);
+    ok(&work, &["commit", "-qm", "first"]);
+
+    let (address, id, secret) = key_of(&a, json!({ "write": true }));
+    let url = |id: &str, secret: &str| format!("http://{id}:{secret}@{}/ann/garden.git", address.strip_prefix("http://").unwrap());
+    ok(&work, &["push", "-q", &url(&id, &secret), "main"]);
+    // a workflow runs with the secrets: `write` alone does not put one there
+    std::fs::write(work.join(".commonty/workflows/ci.yml"), "on: push\njobs: {}\n").unwrap();
+    ok(&work, &["add", "-A"]);
+    ok(&work, &["commit", "-qm", "a workflow"]);
+    refused(&work, &["push", &url(&id, &secret), "main"], "may not change workflow files");
+    refused(&work, &["push", &url(&id, &secret), "main:side"], "may not change workflow files");
+    let (_, flows, flows_secret) = key_of(&a, json!({ "write": true, "workflows": true }));
+    ok(&work, &["push", "-q", &url(&flows, &flows_secret), "main"]);
+    // with the workflows a branch already has, any writer goes on
+    std::fs::write(work.join("README.md"), "# Garden, more\n").unwrap();
+    ok(&work, &["commit", "-qam", "more"]);
+    ok(&work, &["push", "-q", &url(&id, &secret), "main", "main:other"]);
+
+    // the command, by a key
+    let cli = |id: &str, secret: &str| Client::keyed(address.clone(), format!("{id}:{secret}"));
+    let talk = |action: Value| Request::GitTalk { action };
+    let issue = talk(json!({ "do": "newIssue", "repo": "garden", "title": "Weeds", "body": "" }));
+    let said = cli(&id, &secret).call(&issue).unwrap_err();
+    assert!(said.contains("may not: Comment"), "{said}");
+    let (_, talks, talks_secret) = key_of(&a, json!({ "pulls": true }));
+    cli(&talks, &talks_secret).call(&issue).unwrap();
+    // listed through the key, and written: numbers are signed by this test's
+    // names service, not the fleet's, so it is read back with that key
+    cli(&talks, &talks_secret).call(&talk(json!({ "do": "issues", "repo": "garden" }))).unwrap();
+    let mut checked = crate::local::local(&a, &a.dir.join("git"), "ann");
+    checked.names_key = Some(ed25519_dalek::SigningKey::from_bytes(&[50; 32]).verifying_key().to_bytes());
+    let listing = action(json!({ "do": "issues", "repo": "garden" })).unwrap();
+    let listed = a.with_client_mut(|c| checked.run(c, listing)).unwrap();
+    assert!(listed.to_string().contains("Weeds"), "{listed}");
+    for never in [talk(json!({ "do": "merge", "repo": "garden", "number": 1, "method": "merge" })), Request::GitDelete { repo: "garden".into() }] {
+        assert_eq!(cli(&talks, &talks_secret).call(&never).unwrap_err(), "a key cannot do this");
+    }
+    // a package's file follows its request
+    let publish = Request::GitPackagePublish { repo: "garden".into(), kind: "npm".into(), file: "x.tgz".into(), size: 3, name: None, tag: None };
+    let said = cli(&talks, &talks_secret).call_with(&publish, &mut &b"abc"[..]).unwrap_err();
+    assert!(said.contains("may not: Publish and delete packages"), "{said}");
+    let (_, packs, packs_secret) = key_of(&a, json!({ "packages": true }));
+    let said = cli(&packs, &packs_secret).call_with(&publish, &mut &b"abc"[..]).unwrap_err();
+    assert!(!said.contains("may not"), "read as a package, which these bytes are not: {said}");
+    // and a wrong secret is told nothing
+    assert!(cli(&talks, "x").call(&issue).unwrap_err().contains("id and secret"));
+}

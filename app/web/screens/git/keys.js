@@ -16,8 +16,9 @@ const date = (seconds) => new Date(seconds * 1000).toLocaleDateString(undefined,
 // what a key may do, in the words the switches use
 export function may(actions) {
   const has = (a) => actions.includes(a);
-  if (!has("repo.push")) return "Read";
-  return ["Read and write", has("repo.force-push") && "replace history", has("repo.delete-branch") && "delete branches"]
+  return [has("repo.push") ? "Read and write" : "Read", has("repo.force-push") && "replace history",
+    has("repo.delete-branch") && "delete branches", has("repo.open-pull") && "issues and pull requests",
+    has("repo.release") && "releases", has("repo.package") && "packages", has("repo.workflow") && "workflows"]
     .filter(Boolean).join(", ");
 }
 
@@ -40,6 +41,7 @@ function made(view) {
     el("h2", { text: "Your new key" }),
     el("p", { className: "note", text: "Copy the secret now: it is not shown again. Git asks for it as the password." }),
     line("Secret", view.made.secret),
+    line("For the commonty command", `export COMMONTY_KEY=${view.made.id}:${view.made.secret} COMMONTY_ADDRESS=${new URL(view.address).origin}`),
     url ? line("Clone", `git clone ${url}`) : null,
     url ? line("In a copy you already have", `git remote add commonty ${url}`) : null,
     key?.repos.length > 1 ? el("p", { className: "note", text: `The same for ${key.repos.slice(1).join(", ")}, with its name.` }) : null);
@@ -71,6 +73,12 @@ function form(repos, only, act) {
   const [write, writeLine] = choose("Write", "Push commits and make branches. Without it the key only reads.");
   const [force, forceLine] = choose("Replace history", "Force-push");
   const [remove, removeLine] = choose("Delete branches");
+  const extras = [
+    ["pulls", "Issues and pull requests", "Open, edit and comment. Never merge or approve."],
+    ["releases", "Releases", "Publish and delete releases and their files."],
+    ["packages", "Packages", "Publish and delete packages."],
+    ["workflows", "Workflows", "Push changes to their files. They run with the repository's secrets."],
+  ].map(([field, label, hint]) => [field, ...choose(label, hint)]);
   forceLine.hidden = removeLine.hidden = true;
   write.addEventListener("change", () => { forceLine.hidden = removeLine.hidden = !write.checked; });
   const ends = el("c-field", { label: "Ends", type: "date", required: true });
@@ -81,18 +89,19 @@ function form(repos, only, act) {
     make.disabled = true;
     const picked = only ? [only] : chosen.filter(([, t]) => t.checked).map(([r]) => r);
     await act({ do: "key", name: name.value.trim(), repos: picked, write: write.checked,
-      force: write.checked && force.checked, delete: write.checked && remove.checked, ends: endOf(ends.value) });
+      force: write.checked && force.checked, delete: write.checked && remove.checked, ends: endOf(ends.value),
+      ...Object.fromEntries(extras.map(([field, t]) => [field, t.checked])) });
     make.disabled = false;
   } }, name,
   only ? null : el("div", { className: "key-repos" }, el("span", { className: "label", text: "Repositories" }), ...chosen.map(([, , line]) => line)),
-  writeLine, forceLine, removeLine, ends, el("div", { className: "buttons" }, make));
+  writeLine, forceLine, removeLine, ...extras.map(([, , line]) => line), ends, el("div", { className: "buttons" }, make));
 }
 
 // the whole account's keys
 export function keysPage(host, root) {
   const main = el("main", { className: "git-page narrow keys" });
   const top = el("div", { className: "keys-top" }, el("h1", { text: "Keys" }),
-    el("p", { className: "note", text: "For programs on this computer that use git, such as a build server or an editor. They work while Commonty is unlocked." }));
+    el("p", { className: "note", text: "For programs on this computer that use git or the commonty command, such as a build server or an editor. They work while Commonty is unlocked." }));
   const body = el("div", { className: "keys-body" });
   main.append(top, body);
   root.append(main);

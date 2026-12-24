@@ -29,6 +29,15 @@ pub enum Action {
         write: bool,
         force: bool,
         delete: bool,
+        /// the rights beyond git's own, none unless said
+        #[serde(default)]
+        pulls: bool,
+        #[serde(default)]
+        releases: bool,
+        #[serde(default)]
+        packages: bool,
+        #[serde(default)]
+        workflows: bool,
         /// when it ends, in seconds since 1970; a month from now if not said
         #[serde(default)]
         ends: Option<u64>,
@@ -55,6 +64,12 @@ impl<H: Holds> Owner for Own<H> {
     fn handle(&self, req: Request, input: Option<&Path>, confirm: &mut dyn FnMut(Risk) -> Result<bool, String>) -> Result<Reply, String> {
         let device = self.0.device();
         device.unlocked_here()?;
+        // issues and pull requests as the window does them: numbered, and
+        // their authors checked
+        if let Request::GitTalk { action } = req {
+            let action = crate::git::action(action).map_err(|e| format!("not an action: {e}"))?;
+            return device.git(action).map(Reply::Json);
+        }
         let local = self.local()?;
         device.order_ready();
         let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
@@ -122,7 +137,7 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
     let mut made: Option<Made> = None;
     match action {
         Action::List {} => {}
-        Action::Key { name, repos: chosen, write, force, delete, ends } => {
+        Action::Key { name, repos: chosen, write, force, delete, pulls, releases, packages, workflows, ends } => {
             let mine = listed()?;
             if chosen.is_empty() || !chosen.iter().all(|r| mine.iter().any(|(n, _)| n == r)) {
                 return Err("choose repositories of yours for the key".into());
@@ -137,7 +152,7 @@ pub fn act<H: Holds>(held: &H, port: u16, action: Action) -> Result<Value, Strin
                 Some(at) if at > now => return Err("a key lasts at most a year".into()),
                 Some(_) => return Err("choose an end date in the future".into()),
             };
-            made = Some(keys.make(grant(&name, &ids, May { write, force, delete }, life, now), now)?);
+            made = Some(keys.make(grant(&name, &ids, May { write, force, delete, pulls, releases, packages, workflows }, life, now), now)?);
         }
         Action::Replace { id } => made = Some(keys.replace(&id, now)?),
         Action::Stop { id } => keys.stop(&id, now)?,

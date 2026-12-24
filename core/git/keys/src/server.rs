@@ -1,7 +1,7 @@
 //! The HTTP front, bound to loopback: git's smart protocol, its version 0.
 //! A key's id is the user name and its secret the password.
 
-use crate::{may, part, thing, MOST_PUSH};
+use crate::{may, part, thing, workflows_kept, MOST_PUSH};
 use axum::body::Body;
 use axum::extract::{Request as Http, State};
 use axum::http::{header, StatusCode};
@@ -40,13 +40,41 @@ pub trait Owner: Send + Sync + 'static {
     fn scratch(&self) -> Result<PathBuf, String>;
 }
 
-struct Served {
+pub(crate) struct Served {
     keys: Arc<Store>,
     owner: Arc<dyn Owner>,
 }
 
 // a file or folder that is gone with what names it
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(PathBuf);
+
+impl Scratch {
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// `file`, this one, sent a piece at a time and gone when it has been
+    pub(crate) fn sent(self, file: std::fs::File) -> Body {
+        let pieces = futures_util::stream::unfold((file, self), |(mut file, out)| async move {
+            let mut buf = vec![0; 64 << 10];
+            match file.read(&mut buf) {
+                Ok(0) => None,
+                Ok(n) => {
+                    buf.truncate(n);
+                    Some((Ok(buf), (file, out)))
+                }
+                Err(e) => Some((Err(e), (file, out))),
+            }
+        });
+        Body::from_stream(pieces)
+    }
+}
+
+impl Served {
+    pub(crate) fn owner(&self) -> &Arc<dyn Owner> {
+        &self.owner
+    }
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -55,17 +83,17 @@ impl Drop for Scratch {
     }
 }
 
-fn scratch(owner: &dyn Owner) -> Result<Scratch, String> {
+pub(crate) fn scratch(owner: &dyn Owner) -> Result<Scratch, String> {
     static N: AtomicU64 = AtomicU64::new(0);
     let n = N.fetch_add(1, Ordering::SeqCst);
     Ok(Scratch(owner.scratch()?.join(format!("http-{}-{n}", std::process::id()))))
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-struct No(StatusCode, String);
+pub(crate) struct No(StatusCode, String);
 
 impl From<String> for No {
     fn from(e: String) -> No {
@@ -73,11 +101,11 @@ impl From<String> for No {
     }
 }
 
-fn said(status: StatusCode, e: &str) -> No {
+pub(crate) fn said(status: StatusCode, e: &str) -> No {
     No(status, e.to_string())
 }
 
-fn answer(kind: &str, body: Body) -> Response {
+pub(crate) fn answer(kind: &str, body: Body) -> Response {
     let mut r = Response::new(body);
     if let Ok(v) = kind.parse() {
         r.headers_mut().insert(header::CONTENT_TYPE, v);
@@ -148,7 +176,7 @@ fn refs(owner: &dyn Owner, repo: &str) -> Result<Refs, No> {
 }
 
 // One request of a key to the repository that has a name now
-struct Call {
+pub(crate) struct Call {
     served: Arc<Served>,
     id: String,
     repo: String,
@@ -158,12 +186,12 @@ struct Call {
 impl Call {
     // a name no key was given, or that another repository has since, is
     // refused alike: nothing is said of what is there
-    fn new(served: Arc<Served>, id: String, repo: String) -> Result<Call, No> {
+    pub(crate) fn new(served: Arc<Served>, id: String, repo: String) -> Result<Call, No> {
         let rid = served.owner.id(&repo)?.ok_or_else(|| said(StatusCode::FORBIDDEN, "this key may not reach it"))?;
         Ok(Call { served, id, repo, thing: thing(&rid) })
     }
 
-    fn may(&self, action: Action, part: &str, adds: u64) -> bool {
+    pub(crate) fn may(&self, action: Action, part: &str, adds: u64) -> bool {
         may(&self.served.keys, &self.id, self.thing, action, part, adds, now()).is_some()
     }
 
@@ -247,7 +275,7 @@ fn advertise(call: &Call, service: &str) -> Result<Response, No> {
 }
 
 // the body as sent, in a file
-async fn taken(body: Body, to: &Path) -> Result<(), No> {
+pub(crate) async fn taken(body: Body, to: &Path) -> Result<(), No> {
     let mut file = std::fs::File::create(to).map_err(|e| e.to_string())?;
     let mut stream = body.into_data_stream();
     let mut size = 0u64;
@@ -287,20 +315,8 @@ fn upload(call: &Call, body: &Path, gzip: bool) -> Result<Response, No> {
     if !ran.success() || !matches!(fed, Some(Ok(_))) {
         return Err(said(StatusCode::INTERNAL_SERVER_ERROR, "git could not answer"));
     }
-    // sent a piece at a time, the file gone when the answer is
-    let file = std::fs::File::open(&out.0).map_err(e)?;
-    let pieces = futures_util::stream::unfold((file, out), |(mut file, out)| async move {
-        let mut buf = vec![0; 64 << 10];
-        match file.read(&mut buf) {
-            Ok(0) => None,
-            Ok(n) => {
-                buf.truncate(n);
-                Some((Ok(buf), (file, out)))
-            }
-            Err(e) => Some((Err(e), (file, out))),
-        }
-    });
-    Ok(answer("application/x-git-upload-pack-result", Body::from_stream(pieces)))
+    let file = std::fs::File::open(out.path()).map_err(e)?;
+    Ok(answer("application/x-git-upload-pack-result", out.sent(file)))
 }
 
 struct Pushed {
@@ -381,6 +397,32 @@ fn receive(call: &Call, body: &Path, gzip: bool) -> Result<Response, No> {
             }),
         }
     }
+    // a push that changes workflow files needs that right: they run with the
+    // repository's secrets
+    if !call.may(Action::Workflow, "", size) && updates.iter().any(|u| u.src.is_some()) {
+        let dir = view(owner, repo)?;
+        if size > 0 {
+            let out = git().arg("--git-dir").arg(&dir.0).args(["index-pack", "--stdin", "--fix-thin"])
+                .stdin(Stdio::from(std::fs::File::open(&pack.0).map_err(|e| e.to_string())?))
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Err(said(StatusCode::BAD_REQUEST, "not a whole pack"));
+            }
+        }
+        let tips: Vec<String> = listed.refs.values().cloned().collect();
+        let mut kept = Vec::new();
+        for u in updates {
+            let new = !listed.refs.contains_key(&u.dst);
+            match &u.src {
+                Some(tip) if !workflows_kept(&dir.0, tip, &tips, new)? => {
+                    answers.insert(u.dst.clone(), Some("this key may not change workflow files".into()));
+                }
+                _ => kept.push(u),
+            }
+        }
+        updates = kept;
+    }
     if !updates.is_empty() {
         // what the person is asked for the `git` command, the key answers
         let mut confirm = |risk: Risk| {
@@ -421,32 +463,37 @@ async fn one(served: Arc<Served>, request: Http) -> Result<Response, No> {
     served.keys.keep_fresh(now());
     // before anything is read or looked up
     let id = caller(&served.keys, &head.headers)?;
+    if head.method.as_str() == "POST" && head.uri.path() == commonty_agent::keyed::PATH {
+        return crate::api::asked(served, id, body).await;
+    }
     let me = served.owner.username()?;
     let (repo, what) = route(head.uri.path(), &me).ok_or_else(|| said(StatusCode::NOT_FOUND, "no such repository"))?;
     let (repo, what) = (repo.to_string(), what.to_string());
     let gzip = head.headers.get(header::CONTENT_ENCODING).is_some_and(|v| v == "gzip");
     let service = head.uri.query().and_then(|q| q.strip_prefix("service=")).unwrap_or("").to_string();
-    let failed = |_| said(StatusCode::INTERNAL_SERVER_ERROR, "the request failed");
     match (head.method.as_str(), what.as_str()) {
-        ("GET", "info/refs") => tokio::task::spawn_blocking(move || advertise(&Call::new(served, id, repo)?, &service)).await.map_err(failed)?,
+        ("GET", "info/refs") => aside(move || advertise(&Call::new(served, id, repo)?, &service)).await,
         ("POST", "git-upload-pack" | "git-receive-pack") => {
             // a body is taken only from a key that may do this to it
             let reading = what == "git-upload-pack";
-            let call = tokio::task::spawn_blocking(move || {
+            let call = aside(move || {
                 let call = Call::new(served, id, repo)?;
                 if reading { call.reads()? } else { call.writes()? }
-                Ok::<_, No>(call)
+                Ok(call)
             })
-            .await
-            .map_err(failed)??;
+            .await?;
             let sent = scratch(call.owner())?;
             taken(body, &sent.0).await?;
-            tokio::task::spawn_blocking(move || if reading { upload(&call, &sent.0, gzip) } else { receive(&call, &sent.0, gzip) })
-                .await
-                .map_err(failed)?
+            aside(move || if reading { upload(&call, &sent.0, gzip) } else { receive(&call, &sent.0, gzip) }).await
         }
         _ => Err(said(StatusCode::NOT_FOUND, "only git's smart protocol")),
     }
+}
+
+/// Work that waits on storage or git, off the server's own thread: ended with
+/// the server, after a moment
+pub(crate) async fn aside<T: Send + 'static>(work: impl FnOnce() -> Result<T, No> + Send + 'static) -> Result<T, No> {
+    tokio::task::spawn_blocking(work).await.map_err(|_| said(StatusCode::INTERNAL_SERVER_ERROR, "the request failed"))?
 }
 
 /// The address being served; dropping it stops.

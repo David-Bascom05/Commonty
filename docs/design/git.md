@@ -520,6 +520,16 @@ conversations have no screen.
 
 #### Git over HTTP, on this computer
 
+A key also answers the `commonty` command: with `COMMONTY_KEY=<id>:<secret>`
+and `COMMONTY_ADDRESS` set, `commonty git` sends each request, framed as to
+the app, to the same loopback address. It sends the secret nowhere else.
+Beyond reading and pushing, a key holds only the rights it was given: issues
+and pull requests (never approving, merging or the merge queue), releases,
+packages, and workflows (pushing a change to `.commonty/workflows` or
+`.github/workflows`: they run with the repository's secrets, so writing alone
+does not reach them). A request no right names is refused: secrets, deleting, visibility,
+another member's repositories.
+
 A program that cannot go through `commonty` (a build server's own git, a tool
 that wants a password) uses stock git at
 `http://127.0.0.1:41732/<you>/<repo>.git`, with a limited key: its id is the
