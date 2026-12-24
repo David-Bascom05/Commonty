@@ -21,12 +21,13 @@ let
       );
     };
   members =
-    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" "commonty-voice-net" "commonty-voice-typex" ]
+    lib.getAttrs [ "commonty-ai-runtime" "commonty-voice" "commonty-ai-engine" "commonty-voice-mic" "commonty-voice-run" "commonty-voice-net" "commonty-voice-typex" "commonty-voice-portal" ]
       (rust.workspace {
         commonty-ai-runtime = crate ./runtime [ ];
         commonty-voice = crate ../voice [ ];
         commonty-voice-mic = crate ../voice/mic [ ];
         commonty-voice-net = crate ../voice/net [ ../voice/net/tests ];
+        commonty-voice-portal = crate ../voice/portal [ ../voice/portal/tests ];
         commonty-voice-typex = crate ../voice/typex [ ../voice/typex/tests ];
         commonty-voice-run = crate ../voice/run [ ../voice/run/tests ];
         commonty-ai-engine = crate ./engine [
@@ -80,6 +81,14 @@ pkgs.linkFarm "commonty-ai-tests" [
           pkgs.xeyes
         ];
         testPreRun = old.testPreRun + "\nexport LD_LIBRARY_PATH=${lib.makeLibraryPath [ pkgs.libx11 pkgs.libxtst ]}";
+      })).test;
+  }
+  # the portals against a stand-in desktop on a private D-Bus daemon
+  {
+    name = "voice-portal";
+    path =
+      ((rust.tested members.commonty-voice-portal).override (old: {
+        testInputs = [ pkgs.dbus ];
       })).test;
   }
   { name = "voice-run"; path = tested (withCmake members.commonty-voice-run); }

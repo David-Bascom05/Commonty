@@ -18,4 +18,6 @@ crate::mic: impl Microphone :: pub fn new(device: Device) -> Microphone
 crate::mic: impl Source for Microphone
 crate::mic: pub struct Microphone
 crate::prelude: pub use crate::DictationExt
+crate::wayland: pub fn start_hotkey(device: &Device)
+crate::wayland: pub fn trigger(chord: &str) -> String
 crate::x11: pub fn start_hotkey(device: &Device)

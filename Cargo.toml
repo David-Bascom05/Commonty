@@ -26,6 +26,7 @@ members = [
     "core/voice/run",
     "core/voice/net",
     "core/voice/typex",
+    "core/voice/portal",
     "core/monty/api",
     "core/monty/all",
 

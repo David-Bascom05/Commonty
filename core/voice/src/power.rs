@@ -43,11 +43,7 @@ pub fn read(root: &Path) -> Power {
                     charging_status = true;
                 }
             }
-            Some("Mains" | "USB" | "USB_C" | "USB_PD") => {
-                if get("online").as_deref() == Some("1") {
-                    mains = true;
-                }
-            }
+            Some("Mains" | "USB" | "USB_C" | "USB_PD") if get("online").as_deref() == Some("1") => mains = true,
             _ => {}
         }
     }

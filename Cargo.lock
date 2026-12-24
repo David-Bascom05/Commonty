@@ -1643,6 +1643,7 @@ dependencies = [
  "commonty-app-device",
  "commonty-voice",
  "commonty-voice-mic",
+ "commonty-voice-portal",
  "commonty-voice-run",
  "commonty-voice-typex",
  "hex",
@@ -2774,6 +2775,14 @@ dependencies = [
  "serde_json",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "commonty-voice-portal"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "zbus",
 ]
 
 [[package]]

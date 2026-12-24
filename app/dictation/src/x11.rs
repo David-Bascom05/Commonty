@@ -17,7 +17,8 @@ use std::time::Duration;
 
 /// Begins the hotkey for this sitting, once, if there is an X display.
 pub fn start_hotkey(device: &Device) {
-    if std::env::var_os("DISPLAY").is_none() {
+    // a Wayland session has the portal layer (wayland.rs); a grab on Xwayland would only see X windows
+    if std::env::var_os("DISPLAY").is_none() || std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland") {
         return;
     }
     let Ok(s) = sitting(device) else { return };
@@ -69,7 +70,7 @@ fn run(sitting: &Sitting) {
                     continue;
                 }
                 let app = target.take();
-                match stop_recording(device, &api, &id, app.as_deref()) {
+                match stop_recording(device, &api, &id, app.as_deref(), false) {
                     Ok(done) => {
                         let text = done["text"].as_str().unwrap_or("");
                         let mode = account.mode_for(app.as_deref()).unwrap_or(Mode::Raw);

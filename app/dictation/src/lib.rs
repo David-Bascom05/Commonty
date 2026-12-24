@@ -24,6 +24,8 @@ use std::sync::Arc;
 
 mod mic;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod wayland;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod x11;
 
 pub(crate) const APP: &str = "dictation";
@@ -45,6 +47,9 @@ struct Live {
     /// the model being downloaded, and how far: (role, bytes so far, bytes in all)
     download: Option<(Role, u64, u64)>,
     hotkey: bool,
+    /// open portal connections: dropped with the sitting, which ends what waits on them
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    closers: Vec<Box<dyn std::any::Any + Send>>,
 }
 
 impl OfSitting for Live {
@@ -192,8 +197,12 @@ fn live_notes(own: &Own) -> Vec<(f32, String)> {
     own.get(LIVE_NOTES).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-fn stop_recording(device: &Device, api: &Api, id: &str, app: Option<&str>) -> Result<Value, String> {
-    let (account, settings, vocab) = api.current();
+/// `as_heard`: no model touches the text (a session that cannot say which app has the keyboard)
+fn stop_recording(device: &Device, api: &Api, id: &str, app: Option<&str>, as_heard: bool) -> Result<Value, String> {
+    let (mut account, settings, vocab) = api.current();
+    if as_heard {
+        account.clean_up = false;
+    }
     let title = format!("Meeting {}", commonty_voice::history::year_month(now()).1);
     let own = Own::new(device);
     let notes = live_notes(&own);
@@ -305,7 +314,10 @@ impl hooks::Service for Dictation {
         let decode = self.decode;
         device.behind(APP, move |sitting| auto_pass(sitting, decode));
         #[cfg(all(target_os = "linux", not(target_os = "android")))]
-        x11::start_hotkey(device);
+        {
+            x11::start_hotkey(device);
+            wayland::start_hotkey(device);
+        }
     }
 }
 
@@ -337,7 +349,7 @@ impl DictationExt for Device {
                 recorder(self)?.start(kind, mic.as_deref())?;
                 Ok(json!({ "recording": true }))
             }
-            Some("stop") => stop_recording(self, &api, &id, None),
+            Some("stop") => stop_recording(self, &api, &id, None, false),
             Some("transcribe") => {
                 let path = action["path"].as_str().ok_or("which recording")?;
                 let s = sitting(self)?;

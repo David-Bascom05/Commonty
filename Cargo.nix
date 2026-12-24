@@ -903,6 +903,16 @@ rec {
       # File a bug if you depend on any for non-debug work!
       debug = internal.debugCrate { inherit packageId; };
     };
+    "commonty-voice-portal" = rec {
+      packageId = "commonty-voice-portal";
+      build = internal.buildRustCrateWithFeatures {
+        packageId = "commonty-voice-portal";
+      };
+
+      # Debug support which might change between releases.
+      # File a bug if you depend on any for non-debug work!
+      debug = internal.debugCrate { inherit packageId; };
+    };
     "commonty-voice-run" = rec {
       packageId = "commonty-voice-run";
       build = internal.buildRustCrateWithFeatures {
@@ -6350,6 +6360,11 @@ rec {
             packageId = "commonty-voice-mic";
           }
           {
+            name = "commonty-voice-portal";
+            packageId = "commonty-voice-portal";
+            target = { target, features }: (("linux" == target."os" or null) && (!("android" == target."os" or null)));
+          }
+          {
             name = "commonty-voice-run";
             packageId = "commonty-voice-run";
           }
@@ -10522,6 +10537,34 @@ rec {
             name = "tokio";
             packageId = "tokio";
             features = [ "rt-multi-thread" "macros" "time" "io-util" "sync" ];
+          }
+        ];
+
+      };
+      "commonty-voice-portal" = rec {
+        crateName = "commonty-voice-portal";
+        version = "0.1.0";
+        edition = "2021";
+        src = lib.cleanSourceWith { filter = sourceFilter;  src = ./core/voice/portal; };
+        libName = "commonty_voice_portal";
+        dependencies = [
+          {
+            name = "serde";
+            packageId = "serde";
+          }
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            features = [ "blocking-api" "async-io" ];
+          }
+        ];
+        devDependencies = [
+          {
+            name = "zbus";
+            packageId = "zbus";
+            usesDefaultFeatures = false;
+            features = [ "blocking-api" "async-io" ];
           }
         ];
 
