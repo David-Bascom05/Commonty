@@ -335,6 +335,8 @@ const SECTIONS = [["private", "Private"], ["space", null], ["shared", "Shared wi
 let tree = [];
 // kept files this build could not read, set aside by the app: said under the tree
 let unreadable = [];
+// the pages deleted and not yet deleted for good (each with what is under it): they can come back
+let trash = [];
 // what the app could not take from another device's objects, said under the tree
 let problems = [];
 let shortcuts = true;
@@ -407,6 +409,20 @@ function sidebar(page, spaces) {
             ...(top.length ? top.flatMap((n) => sideRow(n, 0, page, draw)) : [el("span", { className: "none", text: inSpace ? "Pages in a shared space are not available yet" : "No pages yet" })]))));
       }
     }
+    // deleted pages: back where they were, or deleted for good
+    const bin = trash.length ? [el("details", { className: "ptrash" },
+      el("summary", { text: `Trash (${trash.length})` }),
+      ...trash.map((t) => el("div", { className: "ptrashrow" },
+        el("span", { className: "label", text: t.title || "Untitled", title: t.title || "Untitled" }),
+        el("button", { type: "button", className: "plain-btn", ariaLabel: `Restore ${t.title || "Untitled"}`, onclick: async () => {
+          try { await ask({ do: "restore_page", page: t.id }); go("pages", { page: t.id }); } catch (e) { fail(e); }
+        } }, "Restore"),
+        el("button", { type: "button", className: "plain-btn", ariaLabel: `Delete ${t.title || "Untitled"} for good`, onclick: () => confirmPopup({
+          title: "Delete for good", text: `Delete "${t.title || "Untitled"}" and the pages inside it for good? This cannot be undone.`, yes: "Delete for good",
+          onyes: async () => { try { await ask({ do: "purge_page", page: t.id }); } catch (e) { fail(e); throw e; } go("pages", { page }); } }) }, "Delete for good"))),
+      el("button", { type: "button", className: "plain-btn", onclick: () => confirmPopup({
+        title: "Empty the trash", text: "Delete everything in the trash for good? This cannot be undone.", yes: "Empty the trash",
+        onyes: async () => { try { await ask({ do: "empty_trash" }); } catch (e) { fail(e); throw e; } go("pages", { page }); } }) }, "Empty the trash"))] : [];
     const lost = unreadable.length ? [el("div", { className: "plost", role: "alert" },
       el("b", { text: "Something kept on this device could not be read" }),
       el("p", { text: "Pages started without it. It is kept aside, not deleted, and nothing was written over it." }),
@@ -414,7 +430,7 @@ function sidebar(page, spaces) {
     const said = problems.length ? [el("details", { className: "psaid" },
       el("summary", { text: `${problems.length} change${problems.length === 1 ? "" : "s"} from another device could not be taken` }),
       ...problems.map((t) => el("p", { text: t })))] : [];
-    nav.replaceChildren(...parts, ...(inSpace ? [] : [importer(PRIVATE_SECTION)]), ...lost, ...said);
+    nav.replaceChildren(...parts, ...(inSpace ? [] : [importer(PRIVATE_SECTION)]), ...bin, ...lost, ...said);
   };
   draw();
   return nav;
@@ -519,7 +535,7 @@ async function commentsPanel(page) {
 // a page and what is under it, after asking
 function deletePage(page) {
   const n = tree.find((x) => x.id === page);
-  confirmPopup({ title: "Delete page", text: `Delete "${n?.title || "Untitled"}" and the pages inside it?`, yes: "Delete",
+  confirmPopup({ title: "Delete page", text: `Move "${n?.title || "Untitled"}" and the pages inside it to the trash? It can be brought back from there.`, yes: "Move to trash",
     onyes: async () => {
       try { await ask({ do: "delete_page", page }); } catch (e) { fail(e); throw e; }
       go("pages", { page: n?.parent ?? undefined });
@@ -1044,6 +1060,7 @@ async function refreshTree(page) {
   const next = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
   if (JSON.stringify(next) === JSON.stringify(tree)) return;
   tree = next;
+  trash = (o.trash ?? []).filter((t) => !inSpace || t.section === currentSpace().id);
   document.querySelector(".pages-screen > .pages-side")?.replaceWith(sidebar(page, o.spaces ?? []));
 }
 
@@ -1140,6 +1157,7 @@ export const pages = {
       tree = inSpace ? o.tree.filter((n) => n.section === currentSpace().id) : o.tree;
       problems = o.problems ?? [];
       unreadable = o.unreadable ?? [];
+      trash = (o.trash ?? []).filter((t) => !inSpace || t.section === currentSpace().id);
       shortcuts = o.prefs?.shortcuts !== false;
       const spaces = o.spaces ?? [];
       if (p.query) {

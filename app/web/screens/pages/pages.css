@@ -269,3 +269,7 @@
 .pages-screen .ptocitem.h3 { padding-left: 42px; }
 .pages-screen .blk.callout { padding: 10px 14px; border-radius: var(--r-sm); background: var(--panel); border-left: 4px solid var(--green); }
 .pages-screen .blk.callout .txt { color: var(--ink); }
+.pages-screen .ptrash { margin: 14px 4px 0; font-size: 13px; color: var(--ink-3); }
+.pages-screen .ptrash summary { cursor: pointer; padding: 4px 8px; font-weight: 600; }
+.pages-screen .ptrashrow { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 2px 8px; }
+.pages-screen .ptrashrow .label { flex: 1 1 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }

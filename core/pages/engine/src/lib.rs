@@ -65,6 +65,9 @@ pub struct PageNode {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub icon: String,
     pub kind: String,
+    /// Not empty: in the trash (with what is under it), where it can be restored
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub trashed: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<PageNode>,
 }
@@ -484,7 +487,7 @@ impl Doc {
     }
 
     pub fn set_page(&mut self, id: &str, key: &str, value: &str) -> Result<(), Error> {
-        if !["title", "icon"].contains(&key) {
+        if !["title", "icon", "trashed"].contains(&key) {
             return Err(Error::Refused(key.into()));
         }
         let t = self.pages_tree();
@@ -749,6 +752,7 @@ fn children_pages(t: &LoroTree, p: TreeParentId) -> Vec<PageNode> {
                 title: meta_str(&m, "title"),
                 icon: meta_str(&m, "icon"),
                 kind: meta_str(&m, "kind"),
+                trashed: meta_str(&m, "trashed"),
                 children: children_pages(t, TreeParentId::Node(k)),
             }
         })

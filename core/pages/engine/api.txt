@@ -19,6 +19,7 @@ crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Pag
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub kind: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub page: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub title: String
+crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct PageNode :: pub trashed: String
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Span
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Span :: pub marks: BTreeMap<String, serde_json::Value>
 crate: #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)] pub struct Span :: pub text: String

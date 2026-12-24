@@ -148,6 +148,20 @@ impl Pages {
         out
     }
 
+    /// The pages in the trash, and every page under one: out of the list, the search and the links
+    fn hidden(&self) -> std::collections::HashSet<String> {
+        fn walk(nodes: &[PageNode], under: bool, out: &mut std::collections::HashSet<String>) {
+            for n in nodes {
+                let gone = under || !n.trashed.is_empty();
+                if gone { out.insert(n.page.clone()); }
+                walk(&n.children, gone, out);
+            }
+        }
+        let mut out = std::collections::HashSet::new();
+        for d in self.sidebars.values() { walk(&d.pages(), false, &mut out); }
+        out
+    }
+
     fn find(&self, page: &str) -> Option<(String, PageNode)> {
         self.all_nodes().into_iter().find(|(_, n, _)| n.page == page).map(|(s, n, _)| (s, n))
     }
@@ -191,6 +205,13 @@ impl Pages {
             Some("search") => self.search(action["query"].as_str().ok_or("no query")?),
             Some("move_page") => self.move_page(action),
             Some("delete_page") => self.delete_page(action["page"].as_str().ok_or("no page")?),
+            Some("restore_page") => self.restore_page(action["page"].as_str().ok_or("no page")?),
+            Some("purge_page") => self.purge_page(action["page"].as_str().ok_or("no page")?),
+            Some("empty_trash") => {
+                let tops: Vec<String> = self.open()["trash"].as_array().into_iter().flatten().filter_map(|t| t["id"].as_str().map(str::to_string)).collect();
+                for t in tops { self.purge_page(&t)?; }
+                Ok(json!({ "ok": true }))
+            }
             Some("prefs_read") => Ok(json!({ "resume": self.prefs.resume.unwrap_or(true), "shortcuts": self.prefs.shortcuts.unwrap_or(true) })),
             Some("prefs") => {
                 if let Some(b) = action["resume"].as_bool() { self.prefs.resume = Some(b); }
@@ -202,11 +223,17 @@ impl Pages {
     }
 
     fn open(&mut self) -> Value {
-        let tree: Vec<Value> = self.all_nodes().into_iter()
+        let hidden = self.hidden();
+        let tree: Vec<Value> = self.all_nodes().into_iter().filter(|(_, n, _)| !hidden.contains(&n.page))
             .map(|(section, n, parent)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "parent": parent, "section": section }))
             .collect();
+        // what was deleted and can come back: the pages put in the trash (each with what is under it)
+        let trash: Vec<Value> = self.all_nodes().into_iter().filter(|(_, n, _)| !n.trashed.is_empty() && hidden.contains(&n.page))
+            .filter(|(_, _, parent)| parent.as_ref().is_none_or(|p| !hidden.contains(p)))
+            .map(|(section, n, _)| json!({ "id": n.page, "title": n.title, "icon": n.icon, "kind": n.kind, "section": section }))
+            .collect();
         let last = if self.prefs.resume.unwrap_or(true) { self.last.clone().filter(|l| tree.iter().any(|n| n["id"] == *l)) } else { None };
-        json!({ "tree": tree, "last": last,
+        json!({ "tree": tree, "trash": trash, "last": last,
             "spaces": self.spaces.iter().map(|(id, title)| json!({ "id": id, "title": title })).collect::<Vec<_>>(),
             "problems": self.problems(),
             "unreadable": self.unreadable(),
@@ -214,7 +241,7 @@ impl Pages {
     }
 
     fn read(&mut self, page: &str, since: Option<&str>) -> Result<Value, String> {
-        let (_, node) = self.find(page).ok_or("no such page")?;
+        let (_, node) = self.find(page).filter(|_| !self.hidden().contains(page)).ok_or("no such page")?;
         let id = unhex(page).ok_or("not a page")?;
         let blocks: Vec<Value> = self.page_doc(page)?.blocks().iter().map(block_json).collect();
         // the window's own ids stay what it knows them by
@@ -224,8 +251,9 @@ impl Pages {
             b
         }).collect::<Vec<_>>();
         // a link to a page says that page's title (as text, so an export reads it too), or that it is gone
+        let hidden = self.hidden();
         for b in blocks.iter_mut().filter(|b| b["type"] == "pagelink") {
-            let title = b["page"].as_str().and_then(|p| self.find(p)).map(|(_, n)| n.title.clone());
+            let title = b["page"].as_str().filter(|p| !hidden.contains(*p)).and_then(|p| self.find(p)).map(|(_, n)| n.title.clone());
             b["gone"] = json!(title.is_none());
             b["text"] = json!(title.unwrap_or_default());
         }
@@ -503,7 +531,9 @@ impl Pages {
         let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
         if words.is_empty() { return Ok(json!({ "hits": [] })); }
         let mut hits: Vec<(bool, Value)> = vec![];
+        let hidden = self.hidden();
         for (section, n, _) in self.all_nodes() {
+            if hidden.contains(&n.page) { continue; }
             let in_title = { let t = n.title.to_lowercase(); words.iter().all(|w| t.contains(w)) };
             let body: Vec<String> = match unhex(&n.page).and_then(|id| self.pages.get(&id)) {
                 Some(d) => d.blocks().iter().map(plain).collect(),
@@ -542,8 +572,30 @@ impl Pages {
         Ok(json!({ "ok": true }))
     }
 
+    /// A page into the trash, with what is under it: out of the list, the search and the links, kept, and back
+    /// with `restore_page` until it is deleted for good
     fn delete_page(&mut self, page: &str) -> Result<Value, String> {
-        let (section, node) = self.find(page).ok_or("no such page")?;
+        let (section, node) = self.find(page).filter(|_| !self.hidden().contains(page)).ok_or("no such page")?;
+        let sb = self.sidebar(&section)?;
+        sb.set_page(&node.id, "trashed", "1").map_err(err)?;
+        let sid = sb.id();
+        self.touched.push(sid);
+        Ok(json!({ "ok": true }))
+    }
+
+    /// A page out of the trash, where it was
+    fn restore_page(&mut self, page: &str) -> Result<Value, String> {
+        let (section, node) = self.find(page).filter(|(_, n)| !n.trashed.is_empty()).ok_or("not in the trash")?;
+        let sb = self.sidebar(&section)?;
+        sb.set_page(&node.id, "trashed", "").map_err(err)?;
+        let sid = sb.id();
+        self.touched.push(sid);
+        Ok(json!({ "ok": true }))
+    }
+
+    /// A page in the trash deleted for good, with what is under it
+    fn purge_page(&mut self, page: &str) -> Result<Value, String> {
+        let (section, node) = self.find(page).filter(|(_, n)| !n.trashed.is_empty()).ok_or("not in the trash")?;
         let sb = self.sidebar(&section)?;
         sb.delete_page(&node.id).map_err(err)?;
         let sid = sb.id();
@@ -553,6 +605,7 @@ impl Pages {
 
     fn edit(&mut self, a: &Value) -> Result<Value, String> {
         let page = a["page"].as_str().ok_or("no page")?.to_string();
+        if self.hidden().contains(&page) { return Err("no such page".into()); }
         let edits = a["edits"].as_array().ok_or("no edits")?;
         if edits.len() > MAX_EDITS { return Err("too many edits".into()); }
         let id = unhex(&page).ok_or("not a page")?;
@@ -1237,6 +1290,64 @@ pub(crate) mod tests {
         for bad in [json!({ "do": "move_block", "block": "nope" }), json!({ "do": "move_block", "block": b0, "after": "nope" })] {
             assert!(p.handle(&json!({ "do": "edit", "page": page, "edits": [bad] })).is_err());
         }
+    }
+
+    #[test]
+    fn a_deleted_page_waits_in_the_trash_and_comes_back_whole() {
+        let mut p = pages();
+        let (a, ab) = first(&mut p);
+        let child = p.handle(&json!({ "do": "add_page", "section": "private", "parent": a })).unwrap()["id"].as_str().unwrap().to_string();
+        edit(&mut p, &a, json!([{ "do": "set_title", "title": "Reno" }, { "do": "set_text", "block": ab, "text": "tiles" }]));
+        edit(&mut p, &child, json!([{ "do": "set_title", "title": "Kitchen" }]));
+        let ids = |p: &mut Pages, k: &str| p.handle(&json!({ "do": "open" })).unwrap()[k].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        p.handle(&json!({ "do": "delete_page", "page": a })).unwrap();
+        // out of the list, the search, the reads and the links; in the trash once, its child under it
+        assert!(ids(&mut p, "tree").is_empty());
+        assert_eq!(ids(&mut p, "trash"), vec![a.clone()]);
+        assert!(p.handle(&json!({ "do": "read", "page": child })).is_err());
+        assert!(p.handle(&json!({ "do": "edit", "page": a, "edits": [] })).is_err());
+        assert!(p.handle(&json!({ "do": "search", "query": "tiles" })).unwrap()["hits"].as_array().unwrap().is_empty());
+        assert!(p.handle(&json!({ "do": "delete_page", "page": a })).is_err(), "not twice");
+        // back, with its page and its child
+        p.handle(&json!({ "do": "restore_page", "page": a })).unwrap();
+        assert_eq!(ids(&mut p, "tree"), vec![a.clone(), child.clone()]);
+        assert!(ids(&mut p, "trash").is_empty());
+        assert_eq!(p.handle(&json!({ "do": "read", "page": a })).unwrap()["blocks"][0]["text"], "tiles");
+        assert!(p.handle(&json!({ "do": "restore_page", "page": a })).is_err(), "not in the trash");
+        // for good: gone, and what is under it
+        p.handle(&json!({ "do": "delete_page", "page": a })).unwrap();
+        p.handle(&json!({ "do": "purge_page", "page": a })).unwrap();
+        assert!(ids(&mut p, "tree").is_empty() && ids(&mut p, "trash").is_empty());
+        assert!(p.handle(&json!({ "do": "restore_page", "page": a })).is_err());
+        // a live page cannot be purged
+        let (b, _) = first(&mut p);
+        assert!(p.handle(&json!({ "do": "purge_page", "page": b })).is_err());
+        // emptying the trash takes only what is in it
+        p.handle(&json!({ "do": "delete_page", "page": b })).unwrap();
+        let (c, _) = first(&mut p);
+        p.handle(&json!({ "do": "empty_trash" })).unwrap();
+        assert_eq!(ids(&mut p, "tree"), vec![c]);
+        assert!(ids(&mut p, "trash").is_empty());
+    }
+
+    #[test]
+    fn the_trash_goes_to_the_other_device_and_so_does_the_restore() {
+        let (mut ma, mb, _) = two();
+        let mut a = Pages::new(ma.device());
+        let (page, _) = first(&mut a);
+        a.push(&mut ma).unwrap();
+        let mut b = Pages::new(mb.device());
+        b.pull(&mb).unwrap();
+        let shown = |p: &mut Pages| p.handle(&json!({ "do": "open" })).unwrap()["tree"].as_array().unwrap().len();
+        assert_eq!(shown(&mut b), 1);
+        a.handle(&json!({ "do": "delete_page", "page": page })).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        assert_eq!(shown(&mut b), 0);
+        a.handle(&json!({ "do": "restore_page", "page": page })).unwrap();
+        a.push(&mut ma).unwrap();
+        b.pull(&mb).unwrap();
+        assert_eq!(shown(&mut b), 1);
     }
 
     #[test]
