@@ -92,11 +92,10 @@ fn the_short_code_is_16_letters_and_digits_and_catches_a_typo() {
     assert_eq!(code.len(), 19, "{code}");
     assert!(adding::is_short_code(&code));
     assert!(adding::is_short_code(&code.to_lowercase().replace('-', " ")));
+    let mut wrong: Vec<char> = code.chars().collect();
+    wrong[0] = if wrong[0] == '7' { '8' } else { '7' };
+    assert!(!adding::is_short_code(&wrong.iter().collect::<String>()));
     assert!(!adding::is_short_code(&code[..14]));
-    // the check is one byte, so about one typo in 256 passes it: a fixed code
-    // and typo, not a random one
-    assert!(adding::is_short_code("M9EA-VF94-0ZNR-6Q7M"));
-    assert!(!adding::is_short_code("79EA-VF94-0ZNR-6Q7M"));
 }
 
 #[test]

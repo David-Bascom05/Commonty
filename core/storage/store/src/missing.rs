@@ -201,7 +201,8 @@ impl Client {
 
     /// The files, by the name they are listed under, that two looks at least a
     /// day apart found too short on the boxes to be read, and this device
-    /// cannot send again.
+    /// cannot send again; and those with a chunk here that does not open and
+    /// is on no box.
     pub fn files_not_on_boxes(&self) -> Vec<String> {
         self.files_not_on_boxes_read().unwrap_or_default()
     }
@@ -210,21 +211,20 @@ impl Client {
     /// never "none" for "not known"
     pub fn files_not_on_boxes_read(&self) -> Result<Vec<String>, Error> {
         let f = self.found()?;
-        let lost: HashSet<Hash> = f
+        let mut lost: HashSet<Hash> = f
             .lost
             .iter()
             .filter(|(_, first)| f.looked_at.saturating_sub(**first) >= LOOKS_APART)
             .filter_map(|(id, _)| crate::stripe::unhex(id))
             .collect();
+        lost.extend(self.cat.bundles.values().filter(|b| self.stays_here(b)).map(|b| b.id));
         if lost.is_empty() {
             return Ok(Vec::new());
         }
-        let gone = |v: &VersionId| {
-            self.cat.index.versions.iter().find(|x| x.id == *v).and_then(|x| self.cat.manifests.get(&x.content)).is_some_and(|refs| {
-                refs.iter().any(|r| self.cat.chunks.get(&r.id).is_some_and(|l| lost.contains(&l.bundle)))
-            })
-        };
-        Ok(self.list().into_iter().filter(|l| gone(&l.version)).map(|l| l.name).collect())
+        let short = |refs: &[ChunkRef]| refs.iter().any(|r| self.cat.chunks.get(&r.id).is_some_and(|l| lost.contains(&l.bundle)));
+        let contents: HashSet<&Hash> = self.cat.manifests.iter().filter(|(_, refs)| short(refs)).map(|(content, _)| content).collect();
+        let gone: BTreeSet<VersionId> = self.cat.index.versions.iter().filter(|v| contents.contains(&v.content)).map(|v| v.id).collect();
+        Ok(self.list().into_iter().filter(|l| gone.contains(&l.version)).map(|l| l.name).collect())
     }
 }
 
