@@ -2,7 +2,9 @@
 // ones in one grid, one album's page, and picking photos for it
 "use strict";
 
+import "../../kit/button.js";
 import "../../kit/tabs.js";
+import "./parts.js";
 import { el, icon } from "../../kit/dom.js";
 import { invoke, go, fail } from "../../app.js";
 import { ready, side, tileUrl, decoded, month, sharedTile } from "./photos.js";
@@ -25,8 +27,14 @@ const counted = (n) => `${n.toLocaleString()} ${n === 1 ? "photo" : "photos"}`;
 function picture(box, url) {
   decoded(url).then((img) => { if (img) box.prepend(img.isConnected ? img.cloneNode() : img); });
 }
-const button = (label, name, onclick, className = "ph-btn") =>
-  el("button", { type: "button", className, ariaLabel: label, title: label, onclick }, icon(name, 18), el("span", { className: "label", text: label }));
+const button = (label, onclick, more = {}) => el("c-button", { label, size: "small", onclick, ...more });
+const act = (label, name, onclick, more = {}) => el("c-icon-button", { label, icon: name, onclick, ...more });
+function menu(label, options, picked, more = {}) {
+  const m = el("c-menu", { label, options, value: picked, ...more });
+  m.addEventListener("change", (e) => more.pick(e.detail));
+  return m;
+}
+const empty = (text) => el("div", { className: "empty", text });
 
 export const photoAlbums = {
   frame: "app",
@@ -55,14 +63,13 @@ export const photoAlbums = {
     const draw = () => {
       const list = [...(show === "shared" ? [] : mine), ...(show === "mine" ? [] : shared)];
       list.sort(sort === "name" ? (a, b) => a.name.localeCompare(b.name) : (a, b) => (b.to ?? 0) - (a.to ?? 0));
-      grid.replaceChildren(...list.map(card));
+      grid.replaceChildren(...(list.length ? list.map(card) : [empty(show === "shared" ? "No shared albums" : "No albums")]));
     };
     const tabs = el("c-tabs", {});
     tabs.tabs = [{ key: "all", label: "All" }, { key: "mine", label: "Mine" }, { key: "shared", label: "Shared" }];
     tabs.active = "all";
     tabs.addEventListener("change", (e) => { show = e.detail; draw(); });
-    const order = el("select", { className: "ph-select", ariaLabel: "Sort", onchange: () => { sort = order.value; draw(); } },
-      el("option", { value: "recent", text: "Recent" }), el("option", { value: "name", text: "Name" }));
+    const order = menu("Sort", [{ value: "recent", label: "Recent" }, { value: "name", label: "Name" }], "recent", { pick: (v) => { sort = v; draw(); } });
     ready().then(async () => {
       ask({ do: "albums" }).then((l) => { mine = l; draw(); }, fail);
       const theirs = (l) => { shared = l.map((a) => ({ ...a, shared: true })); draw(); };
@@ -70,8 +77,8 @@ export const photoAlbums = {
       ask({ do: "sharedRefresh" }).then(theirs, () => {});
     }).catch(fail);
     return el("div", { className: "ph-page" }, side("albums"), el("main", { className: "ph-main" },
-      el("div", { className: "ph-head" }, el("h1", { text: "Albums" }), tabs, el("span", { className: "grow" }), order,
-        el("button", { type: "button", className: "ph-btn primary ph-plus", ariaLabel: "New album", title: "New album", onclick: make }, icon("plus", 20))),
+      el("div", { className: "ph-head" }, el("h1", { text: "Albums" }), el("span", { className: "grow" }), order, act("New album", "plus", make, { variant: "primary" })),
+      tabs,
       grid));
   },
 };
@@ -134,7 +141,7 @@ function picking(grid, changed) {
     const head = e.target.closest(".ph-day-head");
     if (head) {
       const on = head.ariaPressed !== "true";
-      for (const t of head.parentElement.querySelectorAll(".ph-pick")) set(t.dataset.id, on);
+      for (const t of head.closest(".ph-day").querySelectorAll(".ph-pick")) set(t.dataset.id, on);
       show();
       return;
     }
@@ -170,48 +177,47 @@ export const photoAlbum = {
 
     function drawAlbum(selecting = false) {
       const entries = a.entries;
-      const title = el("input", { className: "ph-title", ariaLabel: "Album title", value: a.name, maxLength: 200,
-        onchange: () => { const name = title.value.trim(); if (name) edit({ name }); else title.value = a.name; },
-        onkeydown: (e) => { if (e.key === "Enter") title.blur(); } });
-      const about = el("input", { className: "ph-about", ariaLabel: "Description", placeholder: "Add a description", value: a.about ?? "", maxLength: 500,
-        onchange: () => edit({ about: about.value.trim() }) });
+      const title = el("c-inline-field", { label: "Album title", value: a.name });
+      title.addEventListener("change", () => { const name = title.value.trim(); if (name) edit({ name }); else title.value = a.name; });
+      const about = el("c-inline-field", { label: "Description", placeholder: "Add a description", value: a.about ?? "" });
+      about.addEventListener("change", () => edit({ about: about.value.trim() }));
       const dates = entries.length ? span(Math.min(...entries.map((e) => e.taken)), Math.max(...entries.map((e) => e.taken))) : "";
       const cover = el("div", { className: "ph-album-cover" });
       const first = a.cover ?? entries[0]?.id;
       if (first) picture(cover, tileUrl(first));
       const head = el("div", { className: "ph-album-head" }, first ? cover : null,
-        el("div", { className: "ph-album-words" }, title,
+        el("div", { className: "ph-album-words" }, el("h1", {}, title),
           el("span", { className: "ph-count", text: [dates, entries.length ? counted(entries.length) : ""].filter(Boolean).join(" · ") }), about));
-      const back = el("button", { type: "button", className: "ph-btn icon-only", ariaLabel: "Albums", onclick: () => go("photoAlbums") }, icon("back", 20));
+      const back = act("Albums", "back", () => go("photoAlbums"));
       if (!entries.length) {
         main.replaceChildren(el("div", { className: "ph-head" }, back), head,
-          button("Add photos", "plus", drawPick, "ph-btn primary ph-add-first"));
+          el("c-button", { label: "Add photos", icon: "plus", className: "ph-add-first", onclick: drawPick }));
         return;
       }
-      const sort = el("select", { className: "ph-select", ariaLabel: "Order", onchange: async () => { await edit({ manual: sort.value === "hand" }); drawAlbum(); } },
-        el("option", { value: "date", text: "By date" }), el("option", { value: "hand", text: "By hand" }));
-      sort.value = a.manual ? "hand" : "date";
+      const sort = menu("Order", [{ value: "date", label: "By date" }, { value: "hand", label: "By hand" }], a.manual ? "hand" : "date",
+        { pick: async (v) => { await edit({ manual: v === "hand" }); drawAlbum(); } });
       const grid = el("div", { className: "ph-sq-grid" });
       let tools;
       if (selecting) {
         const n = el("h2", { text: "0 selected" });
-        const act = [
-          button("Set as cover", "photos", async () => { await edit({ cover: [...pick.chosen][0] }); drawAlbum(); }),
-          button("Download", "down", () => ask({ do: "download", ids: [...pick.chosen] }).catch(fail)),
-          button("Remove", "x", async () => {
-            try { await ask({ do: "albumRemove", album: id, ids: [...pick.chosen] }); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
-          }),
-        ];
+        const items = [{ value: "cover", label: "Set as cover" }, { value: "download", label: "Download" }];
+        const remove = button("Remove", async () => {
+          try { await ask({ do: "albumRemove", album: id, ids: [...pick.chosen] }); a.entries = entries.filter((e) => !pick.chosen.has(e.id)); drawAlbum(); } catch (e) { fail(e); }
+        }, { variant: "secondary" });
+        const more = menu("More", items, null, { icon: "more", pick: async (v) => {
+          if (v === "download") ask({ do: "download", ids: [...pick.chosen] }).catch(fail);
+          else { await edit({ cover: [...pick.chosen][0] }); drawAlbum(); }
+        } });
         const pick = picking(grid, (size) => {
           n.textContent = `${size} selected`;
-          for (const b of act) b.disabled = !size;
-          act[0].disabled = size !== 1;
+          remove.disabled = !size;
+          items[0].disabled = size !== 1;
+          items[1].disabled = !size;
         });
         grid.append(...entries.map(pickTile));
         pick.ordered(entries.map((e) => e.id));
         pick.show();
-        tools = el("div", { className: "ph-head ph-pick-bar" }, el("button", { type: "button", className: "ph-btn icon-only", ariaLabel: "Done", onclick: () => drawAlbum() }, icon("x", 18)),
-          n, el("span", { className: "grow" }), ...act);
+        tools = el("div", { className: "ph-head ph-pick-bar" }, act("Done", "x", () => drawAlbum()), n, el("span", { className: "grow" }), remove, more);
         main.replaceChildren(tools, grid);
         return;
       }
@@ -222,26 +228,25 @@ export const photoAlbum = {
         grid.append(b);
       }
       tools = el("div", { className: "ph-head ph-album-bar" }, back, el("span", { className: "grow" }),
-        button("Add photos", "plus", drawPick, "ph-btn primary"),
-        button("Select", "check", () => drawAlbum(true)),
-        button("Slideshow", "play", () => {}),
-        button("Share", "invite", () => {}),
-        button("Download", "down", () => {}),
-        button("Delete album", "trash", () => {}));
+        button("Add photos", drawPick, { icon: "plus" }),
+        act("Select", "check", () => drawAlbum(true)),
+        act("Share", "invite", () => {}),
+        menu("More", [{ value: "slideshow", label: "Slideshow" }, { value: "download", label: "Download" }, { value: "delete", label: "Delete album" }], null, { icon: "more", pick: () => {} }));
       main.replaceChildren(tools, head, el("div", { className: "ph-order" }, sort), grid);
     }
 
     async function drawPick() {
       const n = el("h2", { text: "0 selected" });
-      const done = el("button", { type: "button", className: "ph-btn primary", text: "Add", disabled: true, onclick: async () => {
+      const done = button("Add", async () => {
         done.disabled = true;
         const ids = [...pick.chosen];
         try { await ask({ do: "albumAdd", album: id, ids }); a = await ask({ do: "album", album: id }); drawAlbum(); } catch (e) { fail(e); done.disabled = false; }
-      } });
+      });
+      done.disabled = true;
       const days = el("div", { className: "ph-days" });
       const pick = picking(days, (size) => { n.textContent = `${size} selected`; done.disabled = !size; });
       main.replaceChildren(el("div", { className: "ph-head ph-pick-bar" },
-        el("button", { type: "button", className: "ph-btn icon-only", ariaLabel: "Cancel", onclick: () => drawAlbum() }, icon("x", 18)),
+        act("Cancel", "x", () => drawAlbum()),
         n, el("span", { className: "grow" }), done), days);
       const there = new Set(a.entries.map((e) => e.id));
       const o = await ask({ do: "open", view: "timeline", dpr: devicePixelRatio });
@@ -260,7 +265,7 @@ export const photoAlbum = {
             was = d;
             box = el("div", { className: "ph-sq-grid" });
             days.append(el("section", { className: "ph-day" },
-              el("button", { type: "button", className: "ph-day-head", ariaPressed: "false" }, el("span", { className: "ph-check" }, icon("check", 14)), el("span", { text: d })), box));
+              el("h3", {}, el("button", { type: "button", className: "ph-day-head", ariaPressed: "false" }, el("span", { className: "ph-check" }, icon("check", 14)), el("span", { text: d }))), box));
           }
           box.append(pickTile(e));
           order.push(e.id);
@@ -285,7 +290,7 @@ export const photoAlbum = {
       a = await ask({ do: "album", album: id });
       if (left) return;
       drawAlbum();
-      if (p.fresh) { const t = main.querySelector(".ph-title"); t.focus(); t.select(); }
+      if (p.fresh) { const t = main.querySelector("c-inline-field"); t.focus(); t.select(); }
     }).catch(fail);
     // an album made by the plus and left as it was made goes away again
     photoAlbum.leave = () => {
