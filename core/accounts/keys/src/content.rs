@@ -1029,6 +1029,19 @@ impl Content<'_> {
     }
 }
 
+#[path="content_recovery.rs"]
+mod recovery;
+
+pub use recovery::export_shared as export_recovery;
+
+pub use recovery::export_shared_streaming as export_recovery_streaming;
+
+pub use recovery::{ScrubProgress,ScrubStep,PlainProgress,PlainStep};
+
+#[path = "content_stream.rs"]
+mod stream;
+pub use stream::StreamingEdit;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1097,16 +1110,3 @@ mod tests {
         assert!(!commonty_accounts_core::content::reaches(&links, &id(1).name(&n), &id(3).name(&n)));
     }
 }
-
-#[path="content_recovery.rs"]
-mod recovery;
-
-pub use recovery::export_shared as export_recovery;
-
-pub use recovery::export_shared_streaming as export_recovery_streaming;
-
-pub use recovery::{ScrubProgress,ScrubStep,PlainProgress,PlainStep};
-
-#[path = "content_stream.rs"]
-mod stream;
-pub use stream::StreamingEdit;

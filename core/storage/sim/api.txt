@@ -67,12 +67,17 @@ crate::durable: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Step :: Re
 crate::durable: impl Default for Durable
 crate::durable: impl Model for Durable
 crate::durable: impl World
+crate::real: impl Account
+crate::real: impl Account :: pub fn device(&mut self, n: u64) -> Real
+crate::real: impl Account :: pub fn new(whole: bool) -> Account
 crate::real: impl Default for Real
 crate::real: impl Files for Real
 crate::real: impl Real
 crate::real: impl Real :: pub fn new() -> Real
 crate::real: impl Real :: pub fn of(whole: bool) -> Real
 crate::real: impl<S: DriveStore> DriveStore for Kept<'_, S>
+crate::real: pub struct Account
+crate::real: pub struct Account :: pub boxes: Vec<Arc<MemStore>>
 crate::real: pub struct Real
 crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble
 crate::remote: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Trouble :: Down(u32)
@@ -109,6 +114,7 @@ crate::remote: pub trait Files :: fn listing(&self) -> Listing
 crate::remote: pub trait Files :: fn read(&self, path: &str) -> Option<Content>
 crate::remote: pub trait Files :: fn replica(&mut self) -> Option<&mut Replica>
 crate::remote: pub trait Files :: fn set_time(&mut self, now: u64)
+crate::remote: pub trait Files :: fn sync(&mut self)
 crate::remote: pub trait Files :: fn trash(&self) -> Vec<(String, VersionId, Content)>
 crate::remote: pub trait Files :: fn with_store(&mut self, staged: &HashMap<StageId, Content>, f: &mut dyn FnMut(&mut dyn DriveStore))
 crate::script: #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub struct Faults
@@ -239,6 +245,7 @@ crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub c
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub keep_all: bool
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub real: bool
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub shape: Option<Shape>
+crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub together: bool
 crate::world: #[derive(Clone, Copy, Debug, Default)] pub struct Storage :: pub whole: bool
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind
 crate::world: #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum Kind :: Differs

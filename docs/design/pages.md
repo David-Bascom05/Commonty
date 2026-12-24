@@ -383,10 +383,24 @@ Risks, and what meets them:
   them. Deleting covered objects with Write, rather than Owner, is a
   change to storage's delete tickets (shared-content.md, Who reads and
   writes, rule 6): a ticket class that deletes only objects a newer signed
-  snapshot covers.
+  snapshot covers. A page whose snapshot is over 4 MB, which is about 2 MB
+  of text, gets none: its update objects stay, and a new device reads them
+  all. Only when a device that wrote in it is removed, whose own objects
+  are refused from then on, is a copy without the history written (if that
+  fits), and nothing is deleted for its sake. Its limit: a device that
+  joins after that, and has read an older snapshot of the page, cannot take
+  that copy. It lacks the removed device's words and what was written after
+  them, and says so; the devices that had them keep them.
 - A new device reads the newest snapshot and the updates after it. Phones
   read a snapshot without history (Loro's shallow snapshot) unless the
   person opens page history.
+- Words written in a block that another device deleted, or joined to
+  another, before it had seen them come back: the block with only those
+  words, where it was. Each device works that out from the document when the
+  page is first read after a start, an unlock or a join, and all come to the
+  same block. Its limit: a device that has only a copy without the older
+  history leaves the block deleted until one with the whole history has
+  brought it back.
 - Page history is engine-independent: at the end of each editing session
   (10 minutes with no edit) a device stores a version, the page's state as
   a snapshot, kept by storage's history policy (every version for 30 days,
@@ -503,6 +517,20 @@ the document model in JavaScript).
 - Positions go to Rust in UTF-16 units, which the engine takes directly
   (Loro's `splice_utf16`). Other people's cursors are the engine's stable
   cursors, sent in `live` frames.
+- Edits wait in the window, in their order, until the app has answered for
+  each: an error is tried again after 3 s, a refused one is shown with its
+  text. Before a lock or a close the window hands over what it holds, for 2 s
+  at most. Two limits: an edit whose answer never comes holds up those after
+  it until a lock (sent twice, a split would double text), and after a lock
+  the app made by itself, what is typed before the first answer that says so
+  is not kept.
+- Pages are read one at a time, and a read is waited for however long it
+  takes. One that never answers holds up every read after it until a lock:
+  the open page shows nothing new from other devices and another page does
+  not open, while what is typed still goes to the app.
+- A table cell that could not be saved shows the saved value again, and the
+  error names what was typed. Its limit: with a full disk the app has the new
+  value in memory, so the table can show it before the disk has it.
 - Slash commands, drag handles (a tree move), selection across blocks,
   keyboard moves of blocks, Markdown shortcuts as typed (`# `, `- `, `[] `,
   `> `, three backticks).

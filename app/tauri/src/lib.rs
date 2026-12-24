@@ -9,6 +9,7 @@ mod commands;
 mod doortest;
 mod frametest;
 mod headless;
+mod leaving;
 mod livecheck;
 mod oslock;
 mod services;
@@ -71,6 +72,7 @@ fn handler() -> Handler {
         commands::open_thing,
         commands::unlock,
         commands::lock,
+        commands::leave,
         commands::activity,
         commands::sign_in,
         commands::manage,
@@ -159,7 +161,10 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             #[cfg(desktop)]
             {
                 api.prevent_close();
-                let _ = window.hide();
+                // (not while a question is about to be asked in it)
+                if !leaving::LEAVING.holds() {
+                    let _ = window.hide();
+                }
             }
             #[cfg(not(desktop))]
             let _ = api;
@@ -167,6 +172,13 @@ fn window_event(window: &tauri::Window, event: &WindowEvent) {
             // off the main thread: a program's request under way may
             // hold the state
             std::thread::spawn(move || {
+                #[cfg(desktop)]
+                {
+                    if leaving::asks(&app, "close") {
+                        return;
+                    }
+                    let _ = window.hide();
+                }
                 let d = app.state::<Device>();
                 d.send_before_close(commonty_app_device::send::BEFORE_CLOSE);
                 d.locking.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -214,7 +226,7 @@ fn context<R: tauri::Runtime>() -> tauri::Context<R> {
 pub fn run() {
     // a device's caps on the Cloudflare relay, before any request
     // (docs/internal/cloudflare-budget.md, Per path caps)
-    commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE);
+    commonty_storage_net::relay_budget::init(commonty_storage_net::relay_budget::DEVICE_FOR_NOW);
     // the private networks' helper, run as root by pkexec once the person
     // approves an interface (privnet.rs): nothing else of the app starts
     #[cfg(target_os = "linux")]

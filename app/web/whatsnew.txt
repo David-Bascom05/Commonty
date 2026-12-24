@@ -1,2 +1,6 @@
-0.13.0
-The notes for each release are on commonty.org, with its download. This list is bundled with the app and names the version it is for.
+0.14.0
+New: Pages, for notes and tables on all your devices.
+New: Git, with your repositories, issues and reviews.
+New: Passwords.
+Games has a new screen for your game servers.
+Fixed: files that could go missing when something was uploaded during a sync.

@@ -612,6 +612,7 @@ crate::relay_budget: pub const BOOK: Caps
 crate::relay_budget: pub const BOX: Caps
 crate::relay_budget: pub const CHECKS: u32
 crate::relay_budget: pub const DEVICE: Caps
+crate::relay_budget: pub const DEVICE_FOR_NOW: Caps
 crate::relay_budget: pub const HEADER: &str
 crate::relay_budget: pub const QUIET: Caps
 crate::relay_budget: pub const SPENT_HEADER: &str

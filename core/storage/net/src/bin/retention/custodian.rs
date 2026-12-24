@@ -872,6 +872,166 @@ fn migrate_namespaces(root:&Path,cfg:&BoxConfig)->io::Result<()> {
     Ok(())
 }
 
+pub fn publish_usage(cfg:&BoxConfig)->io::Result<()> {
+    let mut report=std::collections::BTreeMap::<PathBuf,std::collections::BTreeMap<String,u64>>::new();
+    for root in std::iter::once(&cfg.data).chain(cfg.disks.iter()) {
+        if !root.exists(){continue;}
+        let root=fs::canonicalize(root)?;let state=journal(&root);
+        // a root the custodian has not journaled yet holds no custody bytes
+        if !state.is_dir(){continue;}
+        let mut rows=commonty_storage::retention_rpc::custody_usage(&state)?;
+        if let Ok(metadata)=fs::metadata(custody_dir().join(id(&root))){*rows.entry("system".into()).or_default()+=metadata.len();}
+        report.insert(root,rows);
+    }
+    let path=Path::new("/var/lib/commonty-retention-snapshots");
+    fs::create_dir_all(path)?;fs::set_permissions(path,fs::Permissions::from_mode(0o755))?;
+    let bytes=serde_json::to_vec(&report).map_err(bad)?;
+    if read_bounded(path.join("custody-usage.json")).is_ok_and(|old|old==bytes){return Ok(());}
+    atomic_write(path,"custody-usage.json",&bytes,None)?;
+    fs::set_permissions(path.join("custody-usage.json"),fs::Permissions::from_mode(0o644))?;
+    fs::File::open(path)?.sync_all()
+}
+
+fn set_latch(root:&Path,namespace:&str)->io::Result<()> {
+    let namespace=namespace.trim_end_matches('/');
+    if !(namespace.starts_with("o/") || namespace.starts_with("s/")) {return Err(bad("root latch requires explicit namespace"));}
+    let namespace=format!("{namespace}/");let state=journal(root);
+    let path=format!("namespaces/{}",blake3::hash(namespace.as_bytes()).to_hex());
+    let mut value=match read_bounded(state.join(&path)) {
+        Ok(bytes)=>serde_json::from_slice::<NamespaceState>(&bytes).map_err(bad)?,
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>NamespaceState{namespace:namespace.clone(),protected:true,established:true,signer:None,epoch:0,generation:0,sequence:0,anchors:vec![],account:None,keyset:None,last_commit:String::new()},Err(e)=>return Err(e),
+    };
+    if value.namespace!=namespace{return Err(bad("root latch namespace mismatch"));}value.protected=true;value.established=true;
+    atomic_write(&state,&path,&serde_json::to_vec(&value).map_err(bad)?,None)?;fs::File::open(state.join("namespaces"))?.sync_all()
+}
+fn latch_receipt(root:&Path,namespace:&str,key:&SigningKey)->io::Result<Vec<u8>> {
+    let namespace=namespace.trim_end_matches('/');let state=journal(root);
+    let value:NamespaceState=serde_json::from_slice(&read_bounded(state.join(format!("namespaces/{}",blake3::hash(format!("{namespace}/").as_bytes()).to_hex())))?).map_err(bad)?;
+    if value.namespace!=format!("{namespace}/") || !value.established {return Err(bad("root protection not established"));}
+    let proof=commonty_storage::recovery_certificate::ProtectionLatchReceipt::issue(namespace,key).map_err(bad)?;
+    let bytes=serde_json::to_vec(&proof).map_err(bad)?;
+    let file=blake3::hash(namespace.as_bytes()).to_hex();
+    if rootfs::read(root,&format!(".retained-v1/protection-proofs/{file}")).is_ok_and(|old|old==bytes){return Ok(bytes);}
+    rootfs::publish(root,".retained-v1/protection-proofs",&file,&bytes,Some(0o755),0o644)?;
+    Ok(bytes)
+}
+
+fn envelope_anchors(bytes:&[u8])->io::Result<Vec<commonty_storage::recovery_certificate::Binding>> {
+    let value:serde_json::Value=serde_json::from_slice(bytes).map_err(bad)?;
+    match value.get("bootstrap_anchors") {Some(value)=>serde_json::from_value(value.clone()).map_err(bad),None=>Ok(vec![])}
+}
+
+fn complete_inventory(cfg:&BoxConfig,root:&Path,snapshot:&Path,namespace:&str)->io::Result<bool> {
+    let namespace=namespace.trim_end_matches('/');
+    let prefix=format!("{namespace}/recovery/commits/");
+    let entries=match fs::read_dir(journal(root).join("commits")){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(true),Err(e)=>return Err(e)};
+    let coverage=commonty_storage::retention::protection_coverage(snapshot,namespace)?;
+    for entry in entries {
+        let commitment=load(&entry?.path())?.record;
+        if commitment.name.starts_with(&prefix) && !retired(cfg,root,&commitment.name)? && !coverage.covers(&commitment.envelope){return Ok(false);}
+    }
+    Ok(true)
+}
+
+/// Immutable view identity and publication generations covered by a private
+/// verification checkpoint. Neither the daemon nor a wall clock can forge it.
+#[derive(Clone,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
+pub struct MemoBinding {pub view:PathBuf,pub dataset_guid:u64,pub snapshot_guid:u64,pub ledger_generation:Vec<u8>,pub capture_generation:Vec<u8>}
+pub fn root_generation(root:&Path)->io::Result<Vec<u8>>{generation(&journal(root))}
+#[derive(serde::Serialize,serde::Deserialize)]
+struct PinCheckpointBody {binding:MemoBinding,names:[u8;32],progress:commonty_storage::retention::PinAuditCheckpoint}
+#[derive(serde::Serialize,serde::Deserialize)]
+struct PinCheckpoint {body:PinCheckpointBody,mac:[u8;32]}
+fn pin_checkpoint_mac(secret:&[u8;32],body:&PinCheckpointBody)->io::Result<[u8;32]>{
+    checkpoint_hash(&("commonty immutable source pin audit v1",body),Some(secret))
+}
+struct RootMemo {state:PathBuf,key:[u8;32],bindings:Vec<MemoBinding>,pending:Vec<(String,String,String)>,verified_bytes:u64}
+impl RootMemo {
+    fn context(&self,path:&Path,digest:&str)->io::Result<(String,Vec<u8>)>{
+        let binding=self.bindings.iter().find(|b|path.starts_with(&b.view)).ok_or_else(||bad("verification path outside held views"))?;
+        let relative=path.strip_prefix(&binding.view).map_err(bad)?;
+        let name=relative.to_str().ok_or_else(||bad("non-UTF8 verification name"))?;
+        let owner=commonty_storage::retention_rpc::namespace(name);
+        Ok((owner,serde_json::to_vec(&("commonty immutable snapshot verification v1",binding,name,digest)).map_err(bad)?))
+    }
+}
+impl commonty_storage::retention_lifecycle::SnapshotMemo for RootMemo {
+    fn audit_pins(&mut self,root:&Path,names:&std::collections::BTreeSet<String>,pace:&mut dyn FnMut(usize))->io::Result<Option<commonty_storage::retention::PinEvidence>> {
+        let binding=self.bindings.iter().find(|b|b.view==root).ok_or_else(||bad("pin audit is outside held immutable view"))?.clone();
+        let names_hash=checkpoint_hash(names,None)?;
+        let view_key=blake3::hash(root.as_os_str().as_encoded_bytes()).to_hex();
+        let slot=format!("pin-audits/{view_key}/{}",hex::encode(names_hash));
+        let previous=match read_bounded(self.state.join(&slot)) {
+            Ok(bytes)=>match serde_json::from_slice::<PinCheckpoint>(&bytes) {
+                Ok(checkpoint) if pin_checkpoint_mac(&self.key,&checkpoint.body)?==checkpoint.mac && checkpoint.body.binding==binding && checkpoint.body.names==names_hash=>Some(checkpoint.body.progress),
+                _=>{eprintln!("discarding unauthenticated or stale immutable pin checkpoint; source audit restarts");None},
+            },Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e),
+        };
+        let mut audit=match previous {Some(progress)=>commonty_storage::retention::PinAudit::resume_authenticated(root,names,progress).or_else(|_|commonty_storage::retention::PinAudit::begin(root,names.clone()))?,None=>commonty_storage::retention::PinAudit::begin(root,names.clone())?};
+        let complete=audit.advance(root,pace)?;
+        let body=PinCheckpointBody{binding,names:names_hash,progress:audit.checkpoint()?};let mac=pin_checkpoint_mac(&self.key,&body)?;
+        atomic_write(&self.state,&slot,&checkpoint_json(&PinCheckpoint{body,mac})?,None)?;
+        fs::File::open(self.state.join(format!("pin-audits/{view_key}")))?.sync_all()?;
+        register_checkpoint(&self.state,"pins",view_key.as_str(),&hex::encode(names_hash),&[root])?;
+        if !complete{return Err(io::Error::new(io::ErrorKind::WouldBlock,"immutable pin source audit checkpointed; more bounded slices required"));}
+        Ok(Some(audit.finish()?))
+    }
+    fn get(&mut self,path:&Path)->io::Result<Option<String>>{
+        let name=path.to_str().ok_or_else(||bad("non-UTF8 verification path"))?;
+        let index=match commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&self.state),false){Ok(index)=>index,Err(_)=>return Ok(None)};
+        // the first memo whose MAC checks, read one ledger at a time
+        let mut found=None;let mut failed=None;
+        if index.each_reference(name,&mut |row|{
+            let fields:Vec<_>=row.split('/').collect();if fields.len()!=3 || fields[0]!="memo" || fields[1].len()!=64{return Ok(true);}
+            let message=match self.context(path,fields[1]){Ok((_,message))=>message,Err(e)=>{failed=Some(e);return Ok(false);}};
+            let expected=blake3::keyed_hash(&self.key,&message).to_hex().to_string();
+            if expected.as_bytes().iter().zip(fields[2].as_bytes()).fold(expected.len()^fields[2].len(),|diff,(a,b)|diff|usize::from(a^b))==0{found=Some(fields[1].to_string());return Ok(false);}
+            Ok(true)
+        }).is_err(){return Ok(None);}
+        if let Some(e)=failed{return Err(e);}
+        Ok(found)
+    }
+    fn remember(&mut self,path:&Path,digest:&str)->io::Result<()>{
+        let (owner,message)=self.context(path,digest)?;let mac=blake3::keyed_hash(&self.key,&message).to_hex();
+        let ledger=format!("memo/{digest}/{mac}");let name=path.to_str().ok_or_else(||bad("non-UTF8 verification path"))?.to_string();
+        self.pending.push((ledger,owner,name));self.verified_bytes=self.verified_bytes.saturating_add(fs::metadata(path)?.len());
+        if self.pending.len()>=64 || self.verified_bytes>=128*1024*1024{self.flush()?;}Ok(())
+    }
+    fn flush(&mut self)->io::Result<()>{
+        if self.pending.is_empty(){return Ok(());}
+        let mut index=commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&self.state),true)?;index.begin_batch()?;
+        for (ledger,owner,name) in &self.pending{index.replace(ledger,owner,std::slice::from_ref(name))?;}
+        index.commit_batch()?;self.pending.clear();self.verified_bytes=0;Ok(())
+    }
+}
+pub fn snapshot_verifier(root:&Path,bindings:Vec<MemoBinding>)->io::Result<commonty_storage::retention_lifecycle::SnapshotVerifier>{
+    let key=blake3::derive_key("commonty private immutable snapshot checkpoint key v1",key(root)?.as_bytes());
+    Ok(commonty_storage::retention_lifecycle::SnapshotVerifier::with_memo(Box::new(RootMemo{state:journal(root),key,bindings,pending:vec![],verified_bytes:0})))
+}
+
+pub fn queue_checkpoint_gc(root:&Path,view:&Path)->io::Result<()> {
+    let state=journal(root);let name=format!("verification-gc/{}",blake3::hash(view.as_os_str().as_encoded_bytes()).to_hex());
+    atomic_write(&state,&name,&serde_json::to_vec(view).map_err(bad)?,None)?;fs::File::open(state.join("verification-gc"))?.sync_all()
+}
+pub fn drain_checkpoint_gc(cfg:&BoxConfig)->io::Result<()> {
+    let mut budget=2048usize;
+    for root in std::iter::once(&cfg.data).chain(cfg.disks.iter()) {
+        if budget==0{break;}
+        if !root.exists(){continue;}let root=fs::canonicalize(root)?;let state=journal(&root);
+        let entries=match fs::read_dir(state.join("verification-gc")){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>continue,Err(e)=>return Err(e)};
+        for entry in entries.take(8){
+            if budget==0{break;}let entry=entry?;let view:PathBuf=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;
+            if view.exists(){continue;}
+            remove_view_checkpoints(&state,&view,&mut budget)?;
+            let prefix=format!("{}/",view.to_str().ok_or_else(||bad("non-UTF8 checkpoint scope"))?.trim_end_matches('/'));
+            let mut index=commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&state),true)?;
+            while budget>0 {let count=index.remove_memos(&prefix,budget.min(128))?;budget-=count;
+                if count==0{if index.referenced(&checkpoint_view(&view))?{break;}commonty_storage::nofollow::remove_file(entry.path())?;fs::File::open(state.join("verification-gc"))?.sync_all()?;break;}
+            }
+        }
+    }Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1192,55 +1352,6 @@ mod tests {
 
 }
 
-pub fn publish_usage(cfg:&BoxConfig)->io::Result<()> {
-    let mut report=std::collections::BTreeMap::<PathBuf,std::collections::BTreeMap<String,u64>>::new();
-    for root in std::iter::once(&cfg.data).chain(cfg.disks.iter()) {
-        if !root.exists(){continue;}
-        let root=fs::canonicalize(root)?;let state=journal(&root);
-        // a root the custodian has not journaled yet holds no custody bytes
-        if !state.is_dir(){continue;}
-        let mut rows=commonty_storage::retention_rpc::custody_usage(&state)?;
-        if let Ok(metadata)=fs::metadata(custody_dir().join(id(&root))){*rows.entry("system".into()).or_default()+=metadata.len();}
-        report.insert(root,rows);
-    }
-    let path=Path::new("/var/lib/commonty-retention-snapshots");
-    fs::create_dir_all(path)?;fs::set_permissions(path,fs::Permissions::from_mode(0o755))?;
-    let bytes=serde_json::to_vec(&report).map_err(bad)?;
-    if read_bounded(path.join("custody-usage.json")).is_ok_and(|old|old==bytes){return Ok(());}
-    atomic_write(path,"custody-usage.json",&bytes,None)?;
-    fs::set_permissions(path.join("custody-usage.json"),fs::Permissions::from_mode(0o644))?;
-    fs::File::open(path)?.sync_all()
-}
-
-fn set_latch(root:&Path,namespace:&str)->io::Result<()> {
-    let namespace=namespace.trim_end_matches('/');
-    if !(namespace.starts_with("o/") || namespace.starts_with("s/")) {return Err(bad("root latch requires explicit namespace"));}
-    let namespace=format!("{namespace}/");let state=journal(root);
-    let path=format!("namespaces/{}",blake3::hash(namespace.as_bytes()).to_hex());
-    let mut value=match read_bounded(state.join(&path)) {
-        Ok(bytes)=>serde_json::from_slice::<NamespaceState>(&bytes).map_err(bad)?,
-        Err(e) if e.kind()==io::ErrorKind::NotFound=>NamespaceState{namespace:namespace.clone(),protected:true,established:true,signer:None,epoch:0,generation:0,sequence:0,anchors:vec![],account:None,keyset:None,last_commit:String::new()},Err(e)=>return Err(e),
-    };
-    if value.namespace!=namespace{return Err(bad("root latch namespace mismatch"));}value.protected=true;value.established=true;
-    atomic_write(&state,&path,&serde_json::to_vec(&value).map_err(bad)?,None)?;fs::File::open(state.join("namespaces"))?.sync_all()
-}
-fn latch_receipt(root:&Path,namespace:&str,key:&SigningKey)->io::Result<Vec<u8>> {
-    let namespace=namespace.trim_end_matches('/');let state=journal(root);
-    let value:NamespaceState=serde_json::from_slice(&read_bounded(state.join(format!("namespaces/{}",blake3::hash(format!("{namespace}/").as_bytes()).to_hex())))?).map_err(bad)?;
-    if value.namespace!=format!("{namespace}/") || !value.established {return Err(bad("root protection not established"));}
-    let proof=commonty_storage::recovery_certificate::ProtectionLatchReceipt::issue(namespace,key).map_err(bad)?;
-    let bytes=serde_json::to_vec(&proof).map_err(bad)?;
-    let file=blake3::hash(namespace.as_bytes()).to_hex();
-    if rootfs::read(root,&format!(".retained-v1/protection-proofs/{file}")).is_ok_and(|old|old==bytes){return Ok(bytes);}
-    rootfs::publish(root,".retained-v1/protection-proofs",&file,&bytes,Some(0o755),0o644)?;
-    Ok(bytes)
-}
-
-fn envelope_anchors(bytes:&[u8])->io::Result<Vec<commonty_storage::recovery_certificate::Binding>> {
-    let value:serde_json::Value=serde_json::from_slice(bytes).map_err(bad)?;
-    match value.get("bootstrap_anchors") {Some(value)=>serde_json::from_value(value.clone()).map_err(bad),None=>Ok(vec![])}
-}
-
 #[cfg(test)]
 mod time_tests {
     use super::*;
@@ -1286,115 +1397,4 @@ mod time_tests {
         assert!(elapsed_with(&cfg,root.path(),&record,&offline).unwrap().is_some());
         assert!(elapsed_with(&cfg,root.path(),b"different obligation",&offline).is_err());
     }
-}
-
-fn complete_inventory(cfg:&BoxConfig,root:&Path,snapshot:&Path,namespace:&str)->io::Result<bool> {
-    let namespace=namespace.trim_end_matches('/');
-    let prefix=format!("{namespace}/recovery/commits/");
-    let entries=match fs::read_dir(journal(root).join("commits")){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>return Ok(true),Err(e)=>return Err(e)};
-    let coverage=commonty_storage::retention::protection_coverage(snapshot,namespace)?;
-    for entry in entries {
-        let commitment=load(&entry?.path())?.record;
-        if commitment.name.starts_with(&prefix) && !retired(cfg,root,&commitment.name)? && !coverage.covers(&commitment.envelope){return Ok(false);}
-    }
-    Ok(true)
-}
-
-/// Immutable view identity and publication generations covered by a private
-/// verification checkpoint. Neither the daemon nor a wall clock can forge it.
-#[derive(Clone,PartialEq,Eq,serde::Serialize,serde::Deserialize)]
-pub struct MemoBinding {pub view:PathBuf,pub dataset_guid:u64,pub snapshot_guid:u64,pub ledger_generation:Vec<u8>,pub capture_generation:Vec<u8>}
-pub fn root_generation(root:&Path)->io::Result<Vec<u8>>{generation(&journal(root))}
-#[derive(serde::Serialize,serde::Deserialize)]
-struct PinCheckpointBody {binding:MemoBinding,names:[u8;32],progress:commonty_storage::retention::PinAuditCheckpoint}
-#[derive(serde::Serialize,serde::Deserialize)]
-struct PinCheckpoint {body:PinCheckpointBody,mac:[u8;32]}
-fn pin_checkpoint_mac(secret:&[u8;32],body:&PinCheckpointBody)->io::Result<[u8;32]>{
-    checkpoint_hash(&("commonty immutable source pin audit v1",body),Some(secret))
-}
-struct RootMemo {state:PathBuf,key:[u8;32],bindings:Vec<MemoBinding>,pending:Vec<(String,String,String)>,verified_bytes:u64}
-impl RootMemo {
-    fn context(&self,path:&Path,digest:&str)->io::Result<(String,Vec<u8>)>{
-        let binding=self.bindings.iter().find(|b|path.starts_with(&b.view)).ok_or_else(||bad("verification path outside held views"))?;
-        let relative=path.strip_prefix(&binding.view).map_err(bad)?;
-        let name=relative.to_str().ok_or_else(||bad("non-UTF8 verification name"))?;
-        let owner=commonty_storage::retention_rpc::namespace(name);
-        Ok((owner,serde_json::to_vec(&("commonty immutable snapshot verification v1",binding,name,digest)).map_err(bad)?))
-    }
-}
-impl commonty_storage::retention_lifecycle::SnapshotMemo for RootMemo {
-    fn audit_pins(&mut self,root:&Path,names:&std::collections::BTreeSet<String>,pace:&mut dyn FnMut(usize))->io::Result<Option<commonty_storage::retention::PinEvidence>> {
-        let binding=self.bindings.iter().find(|b|b.view==root).ok_or_else(||bad("pin audit is outside held immutable view"))?.clone();
-        let names_hash=checkpoint_hash(names,None)?;
-        let view_key=blake3::hash(root.as_os_str().as_encoded_bytes()).to_hex();
-        let slot=format!("pin-audits/{view_key}/{}",hex::encode(names_hash));
-        let previous=match read_bounded(self.state.join(&slot)) {
-            Ok(bytes)=>match serde_json::from_slice::<PinCheckpoint>(&bytes) {
-                Ok(checkpoint) if pin_checkpoint_mac(&self.key,&checkpoint.body)?==checkpoint.mac && checkpoint.body.binding==binding && checkpoint.body.names==names_hash=>Some(checkpoint.body.progress),
-                _=>{eprintln!("discarding unauthenticated or stale immutable pin checkpoint; source audit restarts");None},
-            },Err(e) if e.kind()==io::ErrorKind::NotFound=>None,Err(e)=>return Err(e),
-        };
-        let mut audit=match previous {Some(progress)=>commonty_storage::retention::PinAudit::resume_authenticated(root,names,progress).or_else(|_|commonty_storage::retention::PinAudit::begin(root,names.clone()))?,None=>commonty_storage::retention::PinAudit::begin(root,names.clone())?};
-        let complete=audit.advance(root,pace)?;
-        let body=PinCheckpointBody{binding,names:names_hash,progress:audit.checkpoint()?};let mac=pin_checkpoint_mac(&self.key,&body)?;
-        atomic_write(&self.state,&slot,&checkpoint_json(&PinCheckpoint{body,mac})?,None)?;
-        fs::File::open(self.state.join(format!("pin-audits/{view_key}")))?.sync_all()?;
-        register_checkpoint(&self.state,"pins",view_key.as_str(),&hex::encode(names_hash),&[root])?;
-        if !complete{return Err(io::Error::new(io::ErrorKind::WouldBlock,"immutable pin source audit checkpointed; more bounded slices required"));}
-        Ok(Some(audit.finish()?))
-    }
-    fn get(&mut self,path:&Path)->io::Result<Option<String>>{
-        let name=path.to_str().ok_or_else(||bad("non-UTF8 verification path"))?;
-        let index=match commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&self.state),false){Ok(index)=>index,Err(_)=>return Ok(None)};
-        // the first memo whose MAC checks, read one ledger at a time
-        let mut found=None;let mut failed=None;
-        if index.each_reference(name,&mut |row|{
-            let fields:Vec<_>=row.split('/').collect();if fields.len()!=3 || fields[0]!="memo" || fields[1].len()!=64{return Ok(true);}
-            let message=match self.context(path,fields[1]){Ok((_,message))=>message,Err(e)=>{failed=Some(e);return Ok(false);}};
-            let expected=blake3::keyed_hash(&self.key,&message).to_hex().to_string();
-            if expected.as_bytes().iter().zip(fields[2].as_bytes()).fold(expected.len()^fields[2].len(),|diff,(a,b)|diff|usize::from(a^b))==0{found=Some(fields[1].to_string());return Ok(false);}
-            Ok(true)
-        }).is_err(){return Ok(None);}
-        if let Some(e)=failed{return Err(e);}
-        Ok(found)
-    }
-    fn remember(&mut self,path:&Path,digest:&str)->io::Result<()>{
-        let (owner,message)=self.context(path,digest)?;let mac=blake3::keyed_hash(&self.key,&message).to_hex();
-        let ledger=format!("memo/{digest}/{mac}");let name=path.to_str().ok_or_else(||bad("non-UTF8 verification path"))?.to_string();
-        self.pending.push((ledger,owner,name));self.verified_bytes=self.verified_bytes.saturating_add(fs::metadata(path)?.len());
-        if self.pending.len()>=64 || self.verified_bytes>=128*1024*1024{self.flush()?;}Ok(())
-    }
-    fn flush(&mut self)->io::Result<()>{
-        if self.pending.is_empty(){return Ok(());}
-        let mut index=commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&self.state),true)?;index.begin_batch()?;
-        for (ledger,owner,name) in &self.pending{index.replace(ledger,owner,std::slice::from_ref(name))?;}
-        index.commit_batch()?;self.pending.clear();self.verified_bytes=0;Ok(())
-    }
-}
-pub fn snapshot_verifier(root:&Path,bindings:Vec<MemoBinding>)->io::Result<commonty_storage::retention_lifecycle::SnapshotVerifier>{
-    let key=blake3::derive_key("commonty private immutable snapshot checkpoint key v1",key(root)?.as_bytes());
-    Ok(commonty_storage::retention_lifecycle::SnapshotVerifier::with_memo(Box::new(RootMemo{state:journal(root),key,bindings,pending:vec![],verified_bytes:0})))
-}
-
-pub fn queue_checkpoint_gc(root:&Path,view:&Path)->io::Result<()> {
-    let state=journal(root);let name=format!("verification-gc/{}",blake3::hash(view.as_os_str().as_encoded_bytes()).to_hex());
-    atomic_write(&state,&name,&serde_json::to_vec(view).map_err(bad)?,None)?;fs::File::open(state.join("verification-gc"))?.sync_all()
-}
-pub fn drain_checkpoint_gc(cfg:&BoxConfig)->io::Result<()> {
-    let mut budget=2048usize;
-    for root in std::iter::once(&cfg.data).chain(cfg.disks.iter()) {
-        if budget==0{break;}
-        if !root.exists(){continue;}let root=fs::canonicalize(root)?;let state=journal(&root);
-        let entries=match fs::read_dir(state.join("verification-gc")){Ok(entries)=>entries,Err(e) if e.kind()==io::ErrorKind::NotFound=>continue,Err(e)=>return Err(e)};
-        for entry in entries.take(8){
-            if budget==0{break;}let entry=entry?;let view:PathBuf=serde_json::from_slice(&read_bounded(entry.path())?).map_err(bad)?;
-            if view.exists(){continue;}
-            remove_view_checkpoints(&state,&view,&mut budget)?;
-            let prefix=format!("{}/",view.to_str().ok_or_else(||bad("non-UTF8 checkpoint scope"))?.trim_end_matches('/'));
-            let mut index=commonty_storage::reference_index::ReferenceIndex::open(&commonty_storage::reference_index::path(&state),true)?;
-            while budget>0 {let count=index.remove_memos(&prefix,budget.min(128))?;budget-=count;
-                if count==0{if index.referenced(&checkpoint_view(&view))?{break;}commonty_storage::nofollow::remove_file(entry.path())?;fs::File::open(state.join("verification-gc"))?.sync_all()?;break;}
-            }
-        }
-    }Ok(())
 }

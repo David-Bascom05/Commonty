@@ -401,8 +401,8 @@ in
         ];
       }
       ''
-        # queue.py beside the rule it shares with the release gates (release/gate.py)
-        bash ${./ci/queue.sh} ${../.github}/queue.py ${./ci/queue-github.py} ${../.github}/proven.py > log
+        # queue.py beside gate.py, whose no-machine rule it uses
+        bash ${./ci/queue.sh} ${../.github}/queue.py ${./ci/queue-github.py} > log
         cat log
         mv log $out
       '';
@@ -956,7 +956,15 @@ in
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
         cp ${../app/web/screens/photos/added.js} screens/added.js
         cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs
+        cp ${../app/web/screens/pages/edits.js} screens/edits.js
+        cp ${../app/web/screens/pages/edits.test.mjs} screens/edits.test.mjs
+        cp ${../app/web/screens/pages/take.js} screens/take.js
+        cp ${../app/web/screens/pages/take.test.mjs} screens/take.test.mjs
+        cp ${../app/web/screens/pages/cell.js} screens/cell.js
+        cp ${../app/web/screens/pages/cell.test.mjs} screens/cell.test.mjs
+        cp ${../app/web/kit/within.js} screens/within.js
+        cp ${../app/web/kit/within.test.mjs} screens/within.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs screens/edits.test.mjs screens/take.test.mjs screens/cell.test.mjs screens/within.test.mjs
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation

@@ -568,6 +568,7 @@ crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub resume: Option<bool>
 crate::pages: #[derive(Default, Clone, Debug, PartialEq)] pub struct Prefs :: pub shortcuts: Option<bool>
 crate::pages: impl Pages
+crate::pages: impl Pages :: pub fn edited_elsewhere(&mut self, page: &str, device: DeviceKey, edits: &Value) -> Result<(), String>
 crate::pages: impl Pages :: pub fn handle(&mut self, action: &Value) -> Result<Value, String>
 crate::pages: impl Pages :: pub fn new(device: DeviceKey) -> Pages
 crate::pages: impl Pages :: pub fn set_spaces(&mut self, spaces: Vec<(String, String)>)

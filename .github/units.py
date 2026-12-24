@@ -6,13 +6,9 @@
 # touches, and the walk's sections of those units; when a unit's promises
 # change, every unit that depends on it (the cargo graph, dev-dependencies
 # included, followed all the way up) runs too. Otherwise dependents are
-# skipped. Main runs everything on every push (changes.py).
-#   units.py <base-rev> <head-rev>   print the plan, as JSON
+# skipped, and run in the release's run (changes.py).
 # Tests: .github/tests/test_units.py
-import json
 import os
-import subprocess
-import sys
 import tomllib
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -84,9 +80,21 @@ READ_BY = {
     "app/tauri/Cargo.toml": ["app/device", "app/updater"],
 }
 
-# a change here may change what every unit builds or how CI runs them
-EVERYTHING = ["Cargo.toml", "Cargo.lock", ".github/changes.py", ".github/units.py", ".github/api.py",
-              ".github/workflows/app.yml", ".github/tests", "rust-toolchain.toml"]
+# what else a unit's tests read, for whether an earlier pass still stands
+# (reads, below); a change here alone does not start them in the queue
+ALSO_READ = {
+    "core/monty/docs": ["docs"],
+    "core/monty/w5": ["app/web"],
+    "core/monty/w8": ["tests/monty"],
+    "core/monty/w9": ["app/web", "app/tauri/tauri.conf.json"],
+    "core/accounts/mailtest": ["workers/mail"],
+    "app/core": ["app/web"],
+    "app/tauri": ["app"],
+    "core/cli": ["tests/updates/sim", "os/base"],
+}
+# a change here may change what every unit builds or how its tests are run
+EVERYTHING = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".github/workflows/app.yml",
+              ".github/app-build.sh", ".github/test-run.py"]
 # notes and files no unit builds from
 NOTHING = ["*.md"]
 
@@ -150,6 +158,19 @@ def up(start, rev):
                 seen.add(x)
                 todo.append(x)
     return seen
+
+
+def reads(d, deps):
+    """Every path unit d's tests are built from or read"""
+    all_of, todo = set(), [d]
+    while todo:
+        x = todo.pop()
+        if x not in all_of:
+            all_of.add(x)
+            todo += deps.get(x, ())
+    more = [p for x in all_of for p in ALSO_READ.get(x, [])]
+    more += [p for p, ds in READ_BY.items() if all_of & set(ds)]
+    return sorted(all_of) + more + EVERYTHING
 
 
 def unit_of(f, dirs):
@@ -217,21 +238,26 @@ def plan(files, names, deps):
     }
 
 
-def changed(base, head):
-    if not base or set(base) == {"0"}:
-        return None
-    r = subprocess.run(["git", "diff", "--name-only", "--no-renames", f"{base}...{head}"],
-                       capture_output=True, text=True, cwd=ROOT)
-    if r.returncode != 0:
-        return None
-    return [line for line in r.stdout.splitlines() if line]
+# The walk over up to SHARDS machines side by side: seconds each section took
+# in one whole walk, to share them out evenly; only the balance depends on these
+SHARDS = 3
+SECONDS = {"mail": 16, "photos": 119, "movies": 177, "files": 10, "git": 192, "settings": 213, "games": 40,
+           "computers": 59, "org": 92, "passwords": 15, "pages": 60}
+# organisations' steps start from Settings (walk.rs, NEEDS)
+TOGETHER = {"org": "settings"}
 
 
-def main():
-    base, head = sys.argv[1], sys.argv[2]
-    names, deps = graph()
-    print(json.dumps(plan(changed(base, head), names, deps), indent=1))
-
-
-if __name__ == "__main__":
-    main()
+def shards(sections, n=SHARDS):
+    """The walk job's matrix: every section on one machine, the shell on each"""
+    groups = {}
+    for s in SECONDS:
+        if s in sections:
+            groups.setdefault(TOGETHER.get(s, s), []).append(s)
+    bins = [[0, []] for _ in range(n)]
+    for group in sorted(groups.values(), key=lambda g: (-sum(SECONDS[s] for s in g), g[0])):
+        least = min(bins, key=lambda b: b[0])
+        least[0] += sum(SECONDS[s] for s in group)
+        least[1] += group
+    used = [b[1] for b in bins if b[1]] or ([["shell"]] if sections else [])
+    # the agent, locked-app and mail-frame tests run on the first
+    return [{"shard": i + 1, "sections": ",".join(s), "agent": i == 0} for i, s in enumerate(used)]
