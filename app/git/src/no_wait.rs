@@ -115,7 +115,7 @@ fn a_repository_is_made_while_a_sync_waits_for_a_box() {
     }
     let began = Instant::now();
     ask(&d, json!({ "do": "create", "repo": "garden", "description": "Beans" })).unwrap();
-    assert!(began.elapsed() < Duration::from_secs(4), "waited {:?}", began.elapsed());
+    assert!(began.elapsed() < Duration::from_secs(4), "asked more than once: waited {:?}", began.elapsed());
     assert!(slow.waiting() > 0, "the box had not answered yet");
     let named = |d: &Device| ask(d, json!({ "do": "repos" })).unwrap().to_string().contains("\"garden\"");
     assert!(named(&d), "not on the screen at once");
@@ -188,4 +188,38 @@ fn only_a_sync_of_its_own_is_a_whole_view() {
     assert_eq!(d.git_now(|c| Ok(c.current())), Ok(true));
     slow.refuse(Some("index/"));
     assert!(d.git_now(|_| Ok(())).is_err());
+}
+
+/// Each page asks a box that says nothing once, and shows what the device has
+#[test]
+fn a_page_opens_beside_a_box_that_says_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = device(tmp.path());
+    ask(&d, json!({ "do": "create", "repo": "garden", "description": "Beans" })).unwrap();
+    until_whole(&d);
+    let pages = || [json!({ "do": "repo", "repo": "garden" }), json!({ "do": "issues", "repo": "garden" }), json!({ "do": "repos" })];
+    let before = pages().map(|p| ask(&d, p));
+    slow.hold();
+    for (p, was) in pages().into_iter().zip(before) {
+        let began = Instant::now();
+        assert_eq!(ask(&d, p.clone()), was, "{p}");
+        assert!(began.elapsed() < Duration::from_secs(4), "{p}: waited {:?}", began.elapsed());
+    }
+    slow.release();
+}
+
+/// A public repository only a box that says nothing holds is not made again
+#[test]
+fn a_name_a_silent_box_may_hold_is_not_taken_twice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (d, slow) = device(&tmp.path().join("phone"));
+    let mut laptop = second(&d, &tmp.path().join("laptop"), &slow);
+    let fresh = commonty_git::repo::Fresh::sync(&mut laptop, 0);
+    commonty_git::repo::create(&mut laptop, "tool", "maria", "The first", true, &fresh).unwrap();
+    slow.hold();
+    let e = ask(&d, json!({ "do": "create", "repo": "tool", "description": "Another", "public": true })).unwrap_err();
+    slow.release();
+    assert!(e.contains("is there already"), "{e}");
+    let shown = ask(&d, json!({ "do": "repo", "repo": "tool" })).unwrap().to_string();
+    assert!(shown.contains("The first") && !shown.contains("Another"), "{shown}");
 }

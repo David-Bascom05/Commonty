@@ -294,6 +294,11 @@ impl Backend for AppBackend {
                     Request::GitTalk { action } => serde_json::from_value(action.clone()).is_ok_and(|a| writes(&a)) && whole_for(&device, &local)?,
                     _ => device.sync_whole()?,
                 };
+                match &req {
+                    Request::GitPush { repo, .. } => device.git_ahead(repo, false),
+                    Request::GitPublic { repo } | Request::GitPrivate { repo, .. } => device.git_ahead(repo, true),
+                    _ => {}
+                }
                 let with = |f: &mut dyn FnMut(&mut dyn commonty_git::storage::Storage)| {
                     device.git_held(whole, |c| {
                         f(c);

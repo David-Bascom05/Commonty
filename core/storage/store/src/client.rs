@@ -166,8 +166,9 @@ pub struct SyncReport {
     // the account was taken back with the recovery key: records were signed
     // again (nothing is re-encrypted)
     pub resynced: bool,
-    // every box this client is attached to gave its list, and every other
-    // device's catalog listed there was read or already known
+    // every box of the account, known before or learned in this sync, gave its
+    // list, and every other device's catalog listed there was read or already
+    // known
     pub whole: bool,
 }
 
@@ -5841,7 +5842,11 @@ impl Client {
                     whole = false;
                     continue;
                 };
-                let Some(c) = self.open_catalog(name, &sealed) else { continue };
+                let Some(c) = self.open_catalog(name, &sealed) else {
+                    // a device's of the account: what it says is not known
+                    whole &= id.is_none_or(|d| self.cat.retired.contains(&d) || !self.account.devices().iter().any(|m| m.id == d));
+                    continue;
+                };
                 // moving a chunk or marking a bundle is a save of the catalog
                 // that numbers no version
                 let old = theirs.get(&c.device);
@@ -5909,7 +5914,9 @@ impl Client {
         self.find_coming();
         self.attach_known_boxes();
         report.devices = theirs.len();
-        report.whole = whole;
+        // every box this device knows by now, those just learned included; one
+        // taken off the account does not count
+        report.whole = whole && self.cat.boxes.iter().all(|b| listed.contains_key(&b.place) || self.drained.contains_key(&b.place));
         let me = self.cat.device;
         let name = self.cat.device_name.clone();
         self.cat.devices.insert(me, name);

@@ -177,16 +177,16 @@ fn lanes() -> std::sync::MutexGuard<'static, Lanes> {
 }
 
 std::thread_local! {
-    // the devices whose client this thread has
-    static CLIENT_OUT: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    // the devices whose client this thread has, each with the sitting it is of
+    static CLIENT_OUT: std::cell::RefCell<Vec<(usize, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// While it lives, this thread has the client: no service is waited for
 pub(crate) struct ClientOut(());
 
 impl ClientOut {
-    pub(crate) fn begin(device: usize) -> ClientOut {
-        CLIENT_OUT.with(|c| c.borrow_mut().push(device));
+    pub(crate) fn begin(device: usize, sitting: u64) -> ClientOut {
+        CLIENT_OUT.with(|c| c.borrow_mut().push((device, sitting)));
         ClientOut(())
     }
 }
@@ -197,9 +197,10 @@ impl Drop for ClientOut {
     }
 }
 
-/// Whether this thread has the client
-pub(crate) fn has_client(device: usize) -> bool {
-    CLIENT_OUT.with(|c| c.borrow().contains(&device))
+/// Whether this thread has the client of this sitting: one of a sitting that
+/// ended comes back to nobody
+pub(crate) fn has_client(device: usize, sitting: u64) -> bool {
+    CLIENT_OUT.with(|c| c.borrow().contains(&(device, sitting)))
 }
 
 // `f` as this thread would run it, on another: the program it answers, and

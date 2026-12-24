@@ -74,6 +74,33 @@ pub fn gave_way(e: &io::Error) -> bool {
     e.get_ref().is_some_and(|i| i.is::<GaveWay>())
 }
 
+/// How the calls to boxes made on a thread are to be treated, for the
+/// threads it starts to ask several side by side: the app's calls give way to
+/// a change, or are not waited for long (app/device, net.rs)
+pub trait Carry: Send + Sync {
+    fn within(&self, f: &mut dyn FnMut());
+}
+
+type Carried = Option<std::sync::Arc<dyn Carry>>;
+static CARRY: std::sync::OnceLock<fn() -> Carried> = std::sync::OnceLock::new();
+
+/// Said once by who treats them
+pub fn carry_with(f: fn() -> Carried) {
+    let _ = CARRY.set(f);
+}
+
+/// This thread's way, to give to `carry_on` on another
+pub fn carried() -> Carried {
+    CARRY.get().and_then(|f| f())
+}
+
+pub fn carry_on<T>(way: &Carried, f: impl FnOnce() -> T) -> T {
+    let Some(way) = way else { return f() };
+    let (mut f, mut out) = (Some(f), None);
+    way.within(&mut || out = f.take().map(|f| f()));
+    out.expect("run once")
+}
+
 /// The answers of a store that keeps no retention: every question about
 /// commits, pins, grants and receipts is "no". For stores that really are
 /// none (a directory of join mail, a test's memory); a store that wraps
