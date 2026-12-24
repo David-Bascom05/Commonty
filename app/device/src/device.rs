@@ -146,9 +146,9 @@ pub struct Parts {
     pub views: crate::reads::Views,
     /// services whose files a sync changed, for the window (lib.rs tells it)
     pub changed: Mutex<std::collections::BTreeSet<&'static str>>,
-    // whose files changed on this device and the other apps are not told of
-    // yet, and whether a thread is at it (`changed_here`)
-    telling: Mutex<(std::collections::BTreeSet<&'static str>, bool)>,
+    // whose files changed on this device, and which app changed them, that the
+    // apps are not told of yet; and whether a thread is at it (`changed_here`)
+    telling: Mutex<(crate::hooks::ChangedBy, bool)>,
     /// the account may save new content, as last checked (an unlock, a
     /// sync): what the inbox is taken in by when the client comes back
     content_ok: std::sync::atomic::AtomicBool,
@@ -176,15 +176,41 @@ pub struct Parts {
 // The client out of the device's state: back on every way out, a panic
 // included, unless the app locked meanwhile (then it is dropped, with its keys)
 struct Lent<'a> {
+    // the app it is lent to, if it said so
+    by: Option<&'static str>,
     device: &'a Device,
     // there until `drop`
     client: Option<Client>,
     _out: crate::hooks::ClientOut,
 }
 
+/// The changing calls of one app (`Device::by`), each as the `Device`'s own
+pub struct By<'a> {
+    device: &'a Device,
+    app: &'static str,
+}
+
+impl By<'_> {
+    pub fn with_client_mut<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        self.device.client_change(Some(crate::reads::WRITE_WAIT), Some(self.app), f)
+    }
+
+    pub fn with_client_mut_bg<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        self.device.client_change(None, Some(self.app), f)
+    }
+
+    pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        self.device.lend(Some(self.app), f)
+    }
+
+    pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.device.save_file_by(Some(self.app), name, bytes)
+    }
+}
+
 impl Lent<'_> {
-    fn to<T>(device: &Device, client: Client, f: impl FnOnce(&mut Client) -> T) -> T {
-        let mut lent = Lent { device, client: Some(client), _out: crate::hooks::ClientOut::begin() };
+    fn to<T>(device: &Device, client: Client, by: Option<&'static str>, f: impl FnOnce(&mut Client) -> T) -> T {
+        let mut lent = Lent { device, client: Some(client), by, _out: crate::hooks::ClientOut::begin() };
         match lent.client.as_mut() {
             Some(c) => f(c),
             None => unreachable!("lent just now"),
@@ -206,7 +232,7 @@ impl Drop for Lent<'_> {
         }
         drop(inner);
         self.device.back.notify_all();
-        self.device.changed_here(changed.iter());
+        self.device.changed_here(self.by, changed.iter());
     }
 }
 
@@ -680,7 +706,7 @@ impl Device {
             inner.away = true;
             c
         };
-        Some(Lent::to(self, client, f))
+        Some(Lent::to(self, client, None, f))
     }
 
     // The client back from the network, the state held: what was saved into
@@ -692,6 +718,8 @@ impl Device {
                 Err(e) => eprintln!("saved while syncing, not taken in yet: {e}"),
             }
             self.note_unread();
+            // told of when it was saved
+            client.changed_in.clear();
         }
         self.views.changed(client, epoch);
     }
@@ -716,6 +744,10 @@ impl Device {
     /// device's state not held while `f` runs (it may wait on the boxes); a
     /// lock meanwhile keeps it from coming back
     pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
+        self.lend(None, f)
+    }
+
+    fn lend<T>(&self, by: Option<&'static str>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         let began = std::time::Instant::now();
         let client = {
             let mut inner = self.client_inner(Some(crate::reads::WRITE_WAIT))?;
@@ -732,7 +764,7 @@ impl Device {
         if waited >= 50 {
             eprintln!("the client waited for {waited} ms");
         }
-        Lent::to(self, client, f)
+        Lent::to(self, client, by, f)
     }
 
     // what status() says of files not on the boxes, read where it changes
@@ -796,16 +828,24 @@ impl Device {
         out
     }
 
-    /// Files under these names changed on this device: the other apps are told
-    /// (`Service::synced`) behind it, by one thread at a time and at most every
-    /// TELL_PACE, so the call that changed them waits for nobody
-    pub(crate) fn changed_here(&self, names: impl Iterator<Item = impl AsRef<str>>) {
+    /// The calls that change files, said to come from `app`: every app but
+    /// that one is then told of the change (`Service::synced`). An app makes
+    /// its changes through this; one made without is told to all
+    pub fn by(&self, app: &'static str) -> By<'_> {
+        By { device: self, app }
+    }
+
+    /// Files under these names changed on this device, by `by` if it is known:
+    /// the other apps are told (`Service::synced`) behind it, by one thread at
+    /// a time and at most every TELL_PACE, so the call that changed them waits
+    /// for nobody
+    pub(crate) fn changed_here(&self, by: Option<&'static str>, names: impl Iterator<Item = impl AsRef<str>>) {
         const TELL_PACE: std::time::Duration = std::time::Duration::from_millis(250);
-        let apps: Vec<_> = names.flat_map(|n| crate::reads::apps_of(n.as_ref())).collect();
+        let apps: Vec<_> = names.flat_map(|n| crate::reads::apps_of(n.as_ref())).map(|a| (a, by)).collect();
         if apps.is_empty() || self.sitting().is_none() {
             return;
         }
-        fn telling(d: &Device) -> std::sync::MutexGuard<'_, (std::collections::BTreeSet<&'static str>, bool)> {
+        fn telling(d: &Device) -> std::sync::MutexGuard<'_, (crate::hooks::ChangedBy, bool)> {
             d.telling.lock().unwrap_or_else(|e| e.into_inner())
         }
         let mut t = telling(self);
@@ -1387,6 +1427,10 @@ impl Device {
     /// account (it survives the app quitting, and the next unlock takes it
     /// in), read back from memory and taken in when the client is back
     pub fn save_file(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.save_file_by(None, name, bytes)
+    }
+
+    fn save_file_by(&self, by: Option<&'static str>, name: &str, bytes: &[u8]) -> Result<(), String> {
         use std::sync::atomic::Ordering;
         if self.locking.load(Ordering::SeqCst) > 0 {
             return Err("locked".into());
@@ -1404,7 +1448,7 @@ impl Device {
             c.changed_in.clear();
             self.views.changed(c, epoch);
             drop(inner);
-            self.changed_here([name].iter());
+            self.changed_here(by, [name].iter());
             return Ok(());
         }
         if !inner.away {
@@ -1415,14 +1459,14 @@ impl Device {
         // the client, waited for one step at most
         if !crate::reads::deferrable(name) {
             drop(inner);
-            return self.with_client_mut(|c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()));
+            return self.client_change(Some(crate::reads::WRITE_WAIT), by, |c| c.put(name, bytes).map(|_| ()).map_err(|e| e.to_string()));
         }
         let saved = inbox::save_locked(&self.storage_dir(), name, bytes, now()).map_err(|e| e.to_string());
         self.note_unread();
         saved?;
         self.views.wrote(name, bytes.to_vec());
         drop(inner);
-        self.changed_here([name].iter());
+        self.changed_here(by, [name].iter());
         Ok(())
     }
 
@@ -1535,7 +1579,7 @@ impl Device {
                 c.changed_in.clear();
                 self.views.changed(c, epoch);
                 drop(inner);
-                self.changed_here([path].iter());
+                self.changed_here(None, [path].iter());
                 return Ok(());
             }
         }

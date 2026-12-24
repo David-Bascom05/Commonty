@@ -55,10 +55,10 @@ use commonty_storage_core::durable::Holder;
 use commonty_storage_core::gc::{bundle_fate, BundleFate};
 use commonty_storage_core::history::{default_policy, thin, Policy};
 use commonty_storage_core::index::{
-    conflict_name, contains_id, forget, listing, Version, VersionId,
+    conflict_name, contains_id, Version, VersionId,
 };
 use commonty_storage_core::nearest::{by_distance, nearest};
-use commonty_storage_core::order::{compare_bytes, Hash};
+use commonty_storage_core::order::Hash;
 use commonty_storage_core::place::{
     choose, local_first, may_take_local, roomy_disks, spread, up_boxes, up_disks, up_regions,
     Place, Spread, LOCAL_FILE,
@@ -67,7 +67,7 @@ use commonty_storage_core::ratio::{
     self, effective_ratio, in_folder, ratio_for, valid_ratio, Step,
 };
 use rayon::prelude::*;
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -1288,10 +1288,11 @@ impl Client {
         }
         // a bundle whose file is longer than its record is closed at the
         // length on record, and the file left as it is
-        for b in c.cat.bundles.values_mut().filter(|b| b.state == BundleState::Open) {
+        let open: Vec<BundleRec> = c.cat.bundles.values().filter(|b| b.state == BundleState::Open).cloned().collect();
+        for b in open {
             if fs::metadata(dir.join("cache").join(hex(&b.id))).is_ok_and(|m| m.len() > b.len) {
                 if b.len > 0 {
-                    b.state = BundleState::Sealed;
+                    c.cat.bundles.insert(b.id, BundleRec { state: BundleState::Sealed, ..b });
                     c.unsaved = true;
                 } else {
                     OpenOptions::new().write(true).open(dir.join("cache").join(hex(&b.id)))?.set_len(0)?;
@@ -1299,7 +1300,6 @@ impl Client {
             }
         }
         c.throttle = Arc::new(repair::Throttle::new(c.cat.repair_rate));
-        c.rebuild_parents();
         Ok(c)
     }
 
@@ -1871,11 +1871,7 @@ impl Client {
         // sealed again under the new generation at the next sync, everywhere
         self.told.clear();
         // the open bundle is closed: what is written next starts a new one
-        for b in self.cat.bundles.values_mut() {
-            if b.state == BundleState::Open && b.len > 0 {
-                b.state = BundleState::Sealed;
-            }
-        }
+        self.cat.close_open();
         let resigned = self.resign_records();
         if let Err(e) = self.resign_home_pins(&[]) {
             eprintln!("storage: home pins not signed again: {e}");
@@ -2030,11 +2026,7 @@ impl Client {
             atomic_write(&self.dir, "resync", b"hand-over", self.faults.as_deref())?;
         }
         self.save_keys()?;
-        for b in self.cat.bundles.values_mut() {
-            if b.state == BundleState::Open && b.len > 0 {
-                b.state = BundleState::Sealed;
-            }
-        }
+        self.cat.close_open();
         if later {
             self.save()?;
             return Ok(HandOverReport {
@@ -2232,11 +2224,7 @@ impl Client {
             self.cat.retired.insert(d.id);
         }
         self.push_account();
-        for b in self.cat.bundles.values_mut() {
-            if b.state == BundleState::Open && b.len > 0 {
-                b.state = BundleState::Sealed;
-            }
-        }
+        self.cat.close_open();
         self.resign_records();
         // pins a device taken out signed are not carried over
         if let Err(e) = self.resign_home_pins(&[]) {
@@ -2614,7 +2602,7 @@ impl Client {
         self.pending.clear();
         // until all of it is on the disk
         self.unsaved = true;
-        self.cat.next_snapshot();
+        self.cat.snapshot += 1;
         let plain = self.cat.encode(false);
         let bytes = match &self.local {
             Some(k) => [&LOCAL_MAGIC[..], &seal(k, CATALOG_AAD, &plain)?].concat(),
@@ -2742,13 +2730,7 @@ impl Client {
     /// The first step of a send (the app's sender): what was saved goes into
     /// bundles closed for upload
     pub fn seal_open(&mut self) -> Result<(), Error> {
-        let open: Vec<Hash> = self.cat.bundles.values().filter(|b| b.state == BundleState::Open && b.len > 0).map(|b| b.id).collect();
-        for id in &open {
-            if let Some(b) = self.cat.bundle_mut(id) {
-                b.state = BundleState::Sealed;
-            }
-        }
-        if !open.is_empty() {
+        if self.cat.close_open() {
             self.save()?;
         }
         Ok(())
@@ -2790,10 +2772,6 @@ impl Client {
         Ok(true)
     }
 
-    fn rebuild_parents(&mut self) {
-        self.cat.rebuild_parents();
-    }
-
     /// An upload that failed: where a box holds other content under one of its
     /// piece names, the bundle goes under a new name, to be sent again.
     pub fn upload_failed(&mut self, p: &upload::Prepared, why: &Error) -> Result<(), Error> {
@@ -2819,9 +2797,7 @@ impl Client {
         rec.state = BundleState::Sealed;
         rec.stripe = None;
         rec.old = None;
-        for loc in self.cat.chunks.values_mut().filter(|l| l.bundle == *id) {
-            loc.bundle = rec.id;
-        }
+        self.cat.chunks.change(|l| l.bundle == *id, |l| l.bundle = rec.id);
         self.cat.bundles.remove(id);
         self.cat.bundles.insert(rec.id, rec);
         self.cat.strays.retain(|x| x.bundle != *id);
@@ -3457,13 +3433,13 @@ impl Client {
     pub fn pin(&mut self, ids: &[Hash]) {
         let until = self.now() + PIN_FOR;
         for id in ids {
-            self.cat.pin(*id, Some(until));
+            self.cat.pins.insert(*id, until);
         }
     }
 
     pub fn unpin(&mut self, ids: &[Hash]) {
         for id in ids {
-            self.cat.pin(*id, None);
+            self.cat.pins.remove(id);
         }
     }
 
@@ -3489,13 +3465,14 @@ impl Client {
             }
             // one with nothing in it has no bytes to store: it goes
             if len == 0 {
-                self.cat.remove_bundle(&id);
-            } else if let Some(b) = self.cat.bundle_mut(&id) {
+                self.cat.bundles.remove(&id);
+            } else if let Some(b) = self.cat.bundles.get_mut(&id) {
                 b.state = BundleState::Sealed;
             }
         }
         let id: Hash = random_bytes()?;
-        self.cat.put_bundle(
+        self.cat.bundles.insert(
+            id,
             BundleRec {
                 id,
                 len: 0,
@@ -3526,9 +3503,7 @@ impl Client {
                 None => eprintln!("storage: chunk {} went with the damaged record", hex(&id[..6])),
             }
         }
-        for b in self.cat.bundles.values_mut().filter(|b| b.state == BundleState::Open && b.len > 0) {
-            b.state = BundleState::Sealed;
-        }
+        self.cat.close_open();
         self.append_chunks(again).map(|_| ())
     }
 
@@ -3601,7 +3576,7 @@ impl Client {
             let Some(sealed) = p.sealed else { continue };
             let mut bundle = self.open_bundle()?;
             while files.last().map(|f| f.0) != Some(bundle) {
-                let rec = self.cat.bundle_mut(&bundle).ok_or(Error::Corrupt("open bundle"))?;
+                let rec = self.cat.bundles.get_mut(&bundle).ok_or(Error::Corrupt("open bundle"))?;
                 bundles.push(rec.clone());
                 let f = match OpenOptions::new().create(rec.len == 0).append(true).open(self.dir.join("cache").join(hex(&bundle))) {
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound && rec.len > 0 => None,
@@ -3615,7 +3590,7 @@ impl Client {
                     if rec.len > 0 {
                         rec.state = BundleState::Sealed;
                     } else {
-                        self.cat.remove_bundle(&bundle);
+                        self.cat.bundles.remove(&bundle);
                         let _ = fs::remove_file(self.cache_path(&bundle));
                     }
                     self.unsaved = true;
@@ -3633,8 +3608,8 @@ impl Client {
                 plain: p.len as u32,
                 key: p.key,
             };
-            chunks.push((p.id, self.cat.put_chunk(p.id, loc)));
-            let rec = self.cat.bundle_mut(&bundle).ok_or(Error::Corrupt("open bundle"))?;
+            chunks.push((p.id, self.cat.chunks.insert(p.id, loc)));
+            let rec = self.cat.bundles.get_mut(&bundle).ok_or(Error::Corrupt("open bundle"))?;
             rec.len += sealed.len() as u64;
             rec.chunks.push(ChunkRef {
                 id: p.id,
@@ -3662,26 +3637,18 @@ impl Client {
     fn manifest_hash(&self, refs: &[ChunkRef]) -> Hash {
         let mut w = Writer::default();
         w.raw(b"manifest");
-        for r in refs {
+        for r in refs.iter() {
             w.raw(&r.id);
             w.u64(r.len);
         }
         chunk_id(self.ring.naming(), &w.buf)
     }
 
-    fn path_range(&self, path: &str) -> std::ops::Range<usize> {
-        let v = &self.cat.index.versions;
-        let p = path.as_bytes();
-        let start = v.partition_point(|x| compare_bytes(&x.path, p) == Ordering::Less);
-        let end = v.partition_point(|x| compare_bytes(&x.path, p) != Ordering::Greater);
-        start..end
-    }
-
     // the version holding the name at `path`, deleted ones last
     fn head_of(&self, path: &str) -> Option<&Version> {
         let mut best: Option<&Version> = None;
-        for v in &self.cat.index.versions[self.path_range(path)] {
-            let replaced = self.cat.parents().contains(&v.id) && !self.coming.still_newest.contains(&v.id);
+        for v in self.cat.index.versions.of_path(path.as_bytes()) {
+            let replaced = self.cat.index.versions.is_replaced(&v.id) && !self.coming.still_newest.contains(&v.id);
             if replaced || self.coming.unread.contains(&v.id) || contains_id(&self.cat.index.forgotten, &v.id) {
                 continue;
             }
@@ -3724,7 +3691,7 @@ impl Client {
             return Ok(v);
         }
         self.pending.push(Entry::Manifest(content, refs.clone()));
-        self.cat.put_manifest(content, refs);
+        self.cat.manifests.insert(content, refs.into());
         let id = self.cat.next_id();
         let v = Version {
             id,
@@ -3745,7 +3712,7 @@ impl Client {
     fn insert_version(&mut self, v: Version) {
         let parent = v.parent;
         let folder = String::from_utf8_lossy(&v.path[..v.path.iter().position(|b| *b == b'/').map_or(0, |i| i + 1)]).into_owned();
-        if !self.cat.insert_version(v) {
+        if !self.cat.index.versions.insert(v) {
             return;
         }
         self.changed_in.insert(folder);
@@ -3779,7 +3746,7 @@ impl Client {
         let time = self.now();
         let content = self.manifest_hash(&refs);
         self.pending.push(Entry::Manifest(content, refs.clone()));
-        self.cat.put_manifest(content, refs);
+        self.cat.manifests.insert(content, refs.into());
         let id = self.cat.next_id();
         let mut new = vec![Version {
             id,
@@ -3793,7 +3760,7 @@ impl Client {
         let empty = self.manifest_hash(&[]);
         if !over.is_empty() {
             self.pending.push(Entry::Manifest(empty, vec![]));
-            self.cat.put_manifest(empty, vec![]);
+            self.cat.manifests.insert(empty, vec![].into());
         }
         for o in over {
             new.push(Version {
@@ -3820,10 +3787,8 @@ impl Client {
     /// first, then its conflict copies
     pub fn heads_of(&self, path: &str) -> Vec<Version> {
         let idx = &self.cat.index;
-        let mut heads: Vec<&Version> = idx.versions[self.path_range(path)]
-            .iter()
-            .filter(|v| !v.deleted && !self.cat.parents().contains(&v.id) && !contains_id(&idx.forgotten, &v.id))
-            .collect();
+        let mut heads = idx.versions.of_path(path.as_bytes());
+        heads.retain(|v| !v.deleted && !self.cat.index.versions.is_replaced(&v.id) && !contains_id(&idx.forgotten, &v.id));
         heads.sort_by_key(|v| Reverse((v.time, v.id.device, v.id.seq)));
         heads.into_iter().cloned().collect()
     }
@@ -3831,7 +3796,7 @@ impl Client {
     /// Every version ever saved at exactly `path`, deletes and versions the
     /// history rules have since let go included: what was made from what
     pub fn versions_of(&self, path: &str) -> Vec<Version> {
-        self.cat.index.versions[self.path_range(path)].to_vec()
+        self.cat.index.versions.of_path(path.as_bytes()).into_iter().cloned().collect()
     }
 
     /// Whether the history rules have let a version go: its content may be gone
@@ -3849,7 +3814,7 @@ impl Client {
             }
             if v.deleted {
                 deleted.insert(v.path.as_slice());
-            } else if !self.cat.parents().contains(&v.id) && !contains_id(&self.cat.index.forgotten, &v.id) {
+            } else if !self.cat.index.versions.is_replaced(&v.id) && !contains_id(&self.cat.index.forgotten, &v.id) {
                 live.insert(v.path.as_slice());
             }
         }
@@ -3879,7 +3844,7 @@ impl Client {
         let refs = vec![];
         let content = self.manifest_hash(&refs);
         self.pending.push(Entry::Manifest(content, refs.clone()));
-        self.cat.put_manifest(content, refs);
+        self.cat.manifests.insert(content, refs.into());
         let id = self.cat.next_id();
         let gone = Version {
             id,
@@ -3914,32 +3879,25 @@ impl Client {
             .get(&old.content)
             .cloned()
             .ok_or(Error::Corrupt("manifest"))?;
-        self.commit(&path, refs, old.size, false)
+        self.commit(&path, refs.to_vec(), old.size, false)
     }
 
     // Reading
 
     pub fn list(&self) -> Vec<Listed> {
-        if self.coming.unread.is_empty() {
-            return self.list_in(&self.cat.index);
-        }
-        let mut seen = self.cat.index.clone();
-        seen.versions.retain(|v| !self.coming.unread.contains(&v.id));
-        self.list_in(&seen)
+        self.list_without(&self.coming.unread)
     }
 
     // every row under a name of its own: a second conflict copy from the same
     // device (or from another of the same name) has its version's number too,
     // else only the first could be opened or deleted
-    fn list_in(&self, idx: &commonty_storage_core::index::Index) -> Vec<Listed> {
-        let rows = listing(idx);
-        let mut taken: HashSet<String> =
-            rows.iter().filter(|e| !e.conflict).map(|e| String::from_utf8_lossy(&idx.versions[e.at as usize].path).into_owned()).collect();
+    fn list_without(&self, unread: &BTreeSet<VersionId>) -> Vec<Listed> {
+        let rows = self.cat.index.listing(unread);
+        let mut taken: HashSet<String> = rows.iter().filter(|(_, conflict)| !conflict).map(|(v, _)| String::from_utf8_lossy(&v.path).into_owned()).collect();
         rows.into_iter()
-            .map(|e| {
-                let v = &idx.versions[e.at as usize];
+            .map(|(v, conflict)| {
                 let path = String::from_utf8_lossy(&v.path).into_owned();
-                let name = if e.conflict {
+                let name = if conflict {
                     let device = self
                         .cat
                         .devices
@@ -3962,7 +3920,7 @@ impl Client {
                     version: v.id,
                     size: v.size,
                     time: v.time,
-                    conflict: e.conflict,
+                    conflict,
                 }
             })
             .collect()
@@ -3973,7 +3931,7 @@ impl Client {
     pub fn on_boxes(&self, prefix: &str) -> bool {
         let versions: BTreeMap<VersionId, &Version> = self.cat.index.versions.iter().map(|v| (v.id, v)).collect();
         // the whole catalog: a version on its way counts, and is not there
-        self.list_in(&self.cat.index).iter().filter(|l| l.path.starts_with(prefix)).all(|l| {
+        self.list_without(&BTreeSet::new()).iter().filter(|l| l.path.starts_with(prefix)).all(|l| {
             let Some(refs) = versions.get(&l.version).and_then(|v| self.manifest(v).ok()) else { return false };
             refs.iter().all(|r| {
                 self.cat.chunks.get(&r.id).and_then(|c| self.cat.bundles.get(&c.bundle)).is_some_and(|b| b.state == BundleState::Stored && b.stripe.is_some())
@@ -4023,7 +3981,7 @@ impl Client {
         let mut out = vec![0u8; total as usize];
         let mut slots: Vec<&mut [u8]> = Vec::with_capacity(refs.len());
         let mut rest: &mut [u8] = &mut out;
-        for r in refs {
+        for r in refs.iter() {
             let (slot, tail) = rest.split_at_mut(r.len as usize);
             slots.push(slot);
             rest = tail;
@@ -4228,7 +4186,7 @@ impl Client {
         self.cat
             .manifests
             .get(&v.content)
-            .map(|m| m.as_slice())
+            .map(|m| &m[..])
             .ok_or(Error::Corrupt("manifest"))
     }
 
@@ -4629,8 +4587,8 @@ impl Client {
     /// One of a path's versions, as its history names it, opened for reading
     pub fn reader_of(&self, name: &str, version: VersionId) -> Result<crate::reader::FileReader<'_>, Error> {
         let path = clean_path(name)?;
-        let v = self.cat.index.versions[self.path_range(&path)]
-            .iter()
+        let v = self.cat.index.versions.of_path(path.as_bytes())
+            .into_iter()
             .find(|v| v.id == version && !v.deleted && !contains_id(&self.cat.index.forgotten, &v.id))
             .ok_or_else(|| Error::NotFound(format!("{name} at {}", show_version(&version))))?;
         crate::reader::FileReader::new(self, v)
@@ -4640,8 +4598,8 @@ impl Client {
 
     pub fn history(&self, name: &str) -> Result<Vec<HistoryEntry>, Error> {
         let path = clean_path(name)?;
-        let mut out: Vec<HistoryEntry> = self.cat.index.versions[self.path_range(&path)]
-            .iter()
+        let mut out: Vec<HistoryEntry> = self.cat.index.versions.of_path(path.as_bytes())
+            .into_iter()
             .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
             .map(|v| HistoryEntry {
                 version: v.id,
@@ -4706,33 +4664,28 @@ impl Client {
     // forgets the versions the history rules no longer keep; returns how many
     pub fn thin_history(&mut self) -> Result<usize, Error> {
         let now = self.now();
-        let vs = &self.cat.index.versions;
         let mut gone = Vec::new();
-        let mut start = 0;
-        while start < vs.len() {
-            let mut end = start + 1;
-            while end < vs.len() && vs[end].path == vs[start].path {
-                end += 1;
+        let mut all = self.cat.index.versions.iter().peekable();
+        while let Some(first) = all.next() {
+            let mut live = vec![first];
+            while let Some(v) = all.next_if(|v| v.path == first.path) {
+                live.push(v);
             }
-            let live: Vec<&Version> = vs[start..end]
-                .iter()
-                .filter(|v| !contains_id(&self.cat.index.forgotten, &v.id))
-                .collect();
+            live.retain(|v| !contains_id(&self.cat.index.forgotten, &v.id));
             let largest = live.iter().map(|v| v.size).max().unwrap_or(0);
             let times: Vec<u64> = live.iter().map(|v| v.time).collect();
-            let policy = self.policy_for(&vs[start].path, largest, &times, now);
-            let heads: Vec<bool> = live.iter().map(|v| !self.cat.parents().contains(&v.id)).collect();
+            let policy = self.policy_for(&first.path, largest, &times, now);
+            let heads: Vec<bool> = live.iter().map(|v| !self.cat.index.versions.is_replaced(&v.id)).collect();
             let keep = thin(&times, &heads, now, &policy);
             for (v, k) in live.iter().zip(keep) {
                 if !k {
                     gone.push(v.id);
                 }
             }
-            start = end;
         }
         let n = gone.len();
         if n > 0 {
-            self.cat.index = forget(&self.cat.index, &gone);
+            self.cat.index.forget(&gone);
             self.save()?;
         }
         Ok(n)
@@ -4748,14 +4701,14 @@ impl Client {
                 "purging needs the path typed again to confirm".into(),
             ));
         }
-        let ids: Vec<VersionId> = self.cat.index.versions[self.path_range(&path)]
-            .iter()
+        let ids: Vec<VersionId> = self.cat.index.versions.of_path(path.as_bytes())
+            .into_iter()
             .map(|v| v.id)
             .collect();
         if ids.is_empty() {
             return Err(Error::NotFound(name.to_string()));
         }
-        self.cat.index = forget(&self.cat.index, &ids);
+        self.cat.index.forget(&ids);
         self.save()?;
         Ok(ids.len())
     }
@@ -4820,7 +4773,7 @@ impl Client {
             }
             let r = ratio_for(&rules, &v.path);
             if let Some(refs) = self.cat.manifests.get(&v.content) {
-                for c in refs {
+                for c in refs.iter() {
                     if let Some(loc) = self.cat.chunks.get(&c.id) {
                         by_bundle_default(loc.bundle, r);
                     }
@@ -4860,11 +4813,7 @@ impl Client {
                 .push("this device has not reached a box yet: nothing uploaded".into());
             return Ok(false);
         }
-        for b in self.cat.bundles.values_mut() {
-            if b.state == BundleState::Open && b.len > 0 {
-                b.state = BundleState::Sealed;
-            }
-        }
+        self.cat.close_open();
         let wanted = self.wanted_ratios();
         let default = ratio_for(&self.cat.rules(), b"");
         let places = self.without_drained(self.places());
@@ -5539,11 +5488,7 @@ impl Client {
             if let Err(e) = self.resign_home_pins(&[]) {
                 eprintln!("storage: home pins not signed again: {e}");
             }
-            for b in self.cat.bundles.values_mut() {
-                if b.state == BundleState::Open && b.len > 0 {
-                    b.state = BundleState::Sealed;
-                }
-            }
+            self.cat.close_open();
             report.resynced = true;
             self.resync = false;
             self.told.clear();
@@ -5669,7 +5614,6 @@ impl Client {
             self.reached = reached;
         }
         if !last.is_empty() {
-            self.rebuild_parents();
             for (c, place) in last {
                 if self.add_from_removed(&c) {
                     left.push((c.device, place));
@@ -5693,7 +5637,6 @@ impl Client {
         for place in answered {
             self.cat.seen.insert(place, now);
         }
-        self.rebuild_parents();
         self.sign_changed_keeps();
         if !(self.pending.is_empty() && self.log_len > 0 && self.saved == Some(quiet_hash(&self.cat))) {
             self.unsaved = true;
@@ -5818,13 +5761,15 @@ impl Client {
                 missing += lack;
             }
         }
-        let idx = &self.cat.index;
-        let under = listing(idx)
+        let under = self
+            .cat
+            .index
+            .listing(&BTreeSet::new())
             .iter()
-            .filter(|e| {
+            .filter(|(v, _)| {
                 self.cat
                     .manifests
-                    .get(&idx.versions[e.at as usize].content)
+                    .get(&v.content)
                     .is_some_and(|refs| {
                         refs.iter().any(|r| {
                             self.cat
@@ -5999,7 +5944,7 @@ impl Client {
                         }
                         self.cat.bundles.remove(&b.id);
                         self.cat.condemned.remove(&b.id);
-                        self.cat.gone.insert(b.id);
+                        self.cat.gone.insert(b.id, ());
                         self.cat.chunks.retain(|_, l| l.bundle != b.id);
                         let _ = fs::remove_file(self.cache_path(&b.id));
                         report.deleted += 1;
@@ -6022,10 +5967,7 @@ impl Client {
 
     pub fn history_use(&self) -> HistoryUse {
         let idx = &self.cat.index;
-        let listed: BTreeSet<VersionId> = listing(idx)
-            .iter()
-            .map(|e| idx.versions[e.at as usize].id)
-            .collect();
+        let listed: BTreeSet<VersionId> = idx.listing(&BTreeSet::new()).iter().map(|(v, _)| v.id).collect();
         let mut current: HashMap<Hash, u64> = HashMap::new();
         let mut old: HashMap<Hash, u64> = HashMap::new();
         let mut old_versions = 0;
@@ -6040,7 +5982,7 @@ impl Client {
                 &mut old
             };
             if let Some(refs) = self.cat.manifests.get(&v.content) {
-                for r in refs {
+                for r in refs.iter() {
                     into.insert(r.id, r.len);
                 }
             }
@@ -6404,7 +6346,7 @@ impl Client {
             history,
             ratios,
             boxes,
-            files: listing(&self.cat.index).len(),
+            files: self.cat.index.listing(&BTreeSet::new()).len(),
             stored_bundles: stored,
             pending_bundles: pending,
             worst,

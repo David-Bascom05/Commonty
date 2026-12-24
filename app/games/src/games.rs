@@ -1366,7 +1366,7 @@ impl Source for Live {
     }
 
     fn store_write(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
-        self.on()?.with_client_lent(|c| {
+        self.on()?.by("games").with_client_lent(|c| {
             c.put(path, bytes).map_err(|e| e.to_string())?;
             c.save().map_err(|e| e.to_string())
         })
@@ -1374,7 +1374,7 @@ impl Source for Live {
 
     fn store_put(&self, path: &str, file: &std::path::Path) -> Result<String, String> {
         let f = std::fs::File::open(file).map_err(|e| e.to_string())?;
-        self.on()?.with_client_lent(|c| {
+        self.on()?.by("games").with_client_lent(|c| {
             let v = c.put_reader(path, std::io::BufReader::new(f)).map_err(|e| e.to_string())?;
             c.save().map_err(|e| e.to_string())?;
             Ok(commonty_storage::client::show_version(&v))

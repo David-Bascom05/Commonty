@@ -195,7 +195,7 @@ impl GitExt for Device {
         let names = users.clone().map(|u| std::sync::Arc::new(NamesLog { users: u, state: std::sync::OnceLock::new() }));
         // the client lent out while it works, so the device's state is not
         // held meanwhile: what reads only the device answers at once
-        self.with_client_lent(|c| {
+        self.by("git").with_client_lent(|c| {
             if sync {
                 if let Err(e) = c.sync() {
                     eprintln!("git: not synced first: {e}");

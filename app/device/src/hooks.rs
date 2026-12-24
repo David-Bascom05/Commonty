@@ -64,8 +64,7 @@ pub trait Service: Sync + Send {
         None
     }
     /// Files of these services (by name) came from another device, or were
-    /// changed on this one by another app (never told of its own): what the
-    /// service keeps of its own beside the storage is read again, before the
+    /// changed on this one by another app: what the service keeps of its own beside the storage is read again, before the
     /// window is told
     fn synced(&self, _device: &Device, _services: &std::collections::BTreeSet<&'static str>) {}
     /// A sync pass ended, or the member's own space changed (a feed signal):
@@ -604,13 +603,17 @@ pub fn synced(device: &Device, changed: &std::collections::BTreeSet<&'static str
     tell_sitting(device, SYNC, &what, WAIT_BEHIND, move |s, d| s.synced(d, &changed));
 }
 
-/// Files of these apps changed on this device: every other app is told, by the
-/// same call. Not the app whose files they are: it is taken to have changed them
-pub(crate) fn changed_here(device: &Device, changed: &std::collections::BTreeSet<&'static str>) {
+/// The apps whose files changed, each with the app that changed them, if known
+pub(crate) type ChangedBy = std::collections::BTreeSet<(&'static str, Option<&'static str>)>;
+
+/// Files of these apps changed on this device: each app is told of what
+/// another changed, or nobody known, by the call a sync makes; never of what it
+/// changed itself
+pub(crate) fn changed_here(device: &Device, changed: &ChangedBy) {
     let Some(sitting) = device.sitting() else { return };
     let end = Instant::now() + WAIT_BEHIND;
     for (name, s) in services() {
-        let others: std::collections::BTreeSet<_> = changed.iter().copied().filter(|c| *c != name).collect();
+        let others: std::collections::BTreeSet<_> = changed.iter().filter(|(_, by)| *by != Some(name)).map(|(of, _)| *of).collect();
         if others.is_empty() {
             continue;
         }

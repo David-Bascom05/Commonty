@@ -82,7 +82,7 @@ impl Client {
     pub fn on_its_way(&self, path: &str) -> bool {
         let Ok(path) = clean_path(path) else { return false };
         !self.coming.unread.is_empty()
-            && self.cat.index.versions[self.path_range(&path)].iter().any(|v| self.coming.unread.contains(&v.id) && !self.cat.parents().contains(&v.id))
+            && self.cat.index.versions.of_path(path.as_bytes()).iter().any(|v| self.coming.unread.contains(&v.id) && !self.cat.index.versions.is_replaced(&v.id))
     }
 
     /// The file's last version this device can read, and whether a newer one

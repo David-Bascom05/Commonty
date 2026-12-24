@@ -677,7 +677,12 @@ impl Device {
         if f.heads(|all| all.values().all(|k| k.kind == Kind::Done)) {
             return;
         }
-        let _ = self.with_client_mut_bg(|c| Ok(f.give(c, false)));
+        let _ = self.with_client_mut_bg(|c| {
+            let given = f.give(c, false);
+            // told of when they were saved
+            c.changed_in.clear();
+            Ok(given)
+        });
     }
 }
 
@@ -697,7 +702,7 @@ impl Saves {
     // the other apps told of it, behind it
     fn told<T>(&self, name: &str, done: Result<T, NotSaved>) -> Result<T, NotSaved> {
         if done.is_ok() {
-            self.device.changed_here([name].iter());
+            self.device.changed_here(Some(self.app), [name].iter());
         }
         done
     }

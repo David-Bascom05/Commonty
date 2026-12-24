@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 fn before_chunk_keys(c: &mut Client, cache: &Path) {
     let gen = c.ring().current().1.data;
     let naming = *c.ring().naming();
-    for (b, rec) in c.cat.bundles.clone() {
+    for (&b, rec) in &c.cat.bundles.clone() {
         let (old, mut new) = (std::fs::read(cache.join(hex(&b))).unwrap(), Vec::new());
         for (n, r) in rec.chunks.iter().enumerate() {
             let mut loc = c.cat.chunks[&r.id];

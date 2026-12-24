@@ -95,9 +95,9 @@ What is in bold is not as it should be. `app/device/tests/gate.rs` measures each
 call beside the same work done directly, with 1 and 8 apps, idle and during a
 sync, and holds the bytes read, written and copied. `--nocapture` prints the
 times. A small save copies nothing of the list of files, however many there are:
-the device keeps the list twice and changes them in turn. The first save after a
-sync copies it once, and a name early in a long list still moves the rest aside
-(about 2 ms at 100,000 files).
+there is one list, in pieces (`core/storage/store/src/pieces.rs`), and a change
+copies the few pieces on its way that a reader still holds. `tests/memory.rs`
+holds the memory of each call at 100,000 files against that at 1,000.
 
 An app that is a library of `core/`, used by boxes too, holds what it keeps
 of a sitting in a `Held` (`core/held`), and empties it in its `forget`.
@@ -270,13 +270,13 @@ does all three with a draft of Mail's:
 - **Link.** Give the page a screen and its parameters; it calls
   `go(screen, params)` (`app/web/app.js`). An app turned off shows Home.
 - **React.** `Service::synced(device, apps)` names the apps whose files
-  changed: brought by a sync, or changed on this device by another app. Every
-  call that changes a file (`save`, `remove`, `save_file`, `with_client_mut`,
-  `with_client_lent`) tells the others behind it, at most four times a second,
-  and waits for none of them. An app is not told of its own folder: it is taken
-  to have made the change. So Files or a program changing one of Photos' files
-  is told to the others, but to Photos only by its next read. On the page,
-  `changed(services)` comes after a sync only.
+  changed: brought by a sync, or changed on this device. An app makes its
+  changes through `device.by(app)` (`save_file`, `with_client_mut`,
+  `with_client_lent`) or `saves(app)`, which say who it is: every app but that
+  one is told, so Photos hears of its own folder when Files changes a photo and
+  not after its own change. Called on the device itself, they tell everybody.
+  It happens behind the call, at most four times a second, and the call waits
+  for none of them. On the page, `changed(services)` comes after a sync only.
 
 One thing is awkward today: what parameters a screen takes is written nowhere.
 The smallest call that would end it is `link(name)`, one function a screen
