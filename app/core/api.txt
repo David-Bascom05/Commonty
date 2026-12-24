@@ -105,6 +105,7 @@ crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub stru
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub damaged: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub error: Option<String>
+crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub missing: usize
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub unstored: bool
 crate::commands: #[derive(Debug, Clone, Default, Serialize, PartialEq)] pub struct Uploads :: pub waiting: usize
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum Admin
@@ -172,6 +173,7 @@ crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Poll { pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Prepare
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Recovery { name: String, key: Zeroizing<String>, pin: Option<Zeroizing<String>> }
+crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: ScreenLock
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: SecurityKey { name: String, pin: Option<Zeroizing<String>>, key_pin: Option<Zeroizing<String>> }
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub enum SignIn :: Stop
 crate::commands: #[derive(Debug, Clone, Deserialize, PartialEq)] pub struct DraftRef
@@ -204,6 +206,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Accoun
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub added: u64
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub id: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub leaving: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub name: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct BoxView :: pub up: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct ClosedView
@@ -295,6 +298,7 @@ crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub key_store: String
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub lock_previews: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub mail_domain: String
+crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub needs_lock: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub needs_pin: bool
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes: Vec<String>
 crate::commands: #[derive(Debug, Clone, Serialize, PartialEq)] pub struct Status :: pub not_on_boxes_unknown: bool
@@ -625,6 +629,7 @@ crate::pages::sync_: impl Pages :: pub fn push(&mut self, o: &mut dyn Objects) -
 crate::pages::sync_: impl Pages :: pub fn refused(&self) -> usize
 crate::pages::sync_: impl Pages :: pub fn restore(&mut self, o: &dyn Objects) -> Result<bool, String>
 crate::pages::sync_: impl Pages :: pub fn save(&mut self, o: &mut dyn Objects, full: bool) -> Result<(), String>
+crate::pages::sync_: impl Pages :: pub fn unread(&self, o: &dyn Objects) -> Vec<String>
 crate::pages::sync_: impl Record for Chain
 crate::pages::sync_: pub const ROOT: &str
 crate::pages::sync_: pub trait Objects
@@ -640,6 +645,7 @@ crate::pages::sync_: pub trait Objects :: fn put(&mut self, path: &str, bytes: &
 crate::pages::sync_: pub trait Objects :: fn sign(&self, message: &[u8]) -> [u8; 64]
 crate::pages_boxes: impl Objects for Boxes<'_>
 crate::pages_boxes: impl Objects for Disk<'_>
+crate::pages_boxes: impl Objects for Fetched<'_>
 crate::pages_boxes: pub fn keep_file(dir: &Path, seal: &Key, name: &str, bytes: &[u8]) -> Result<(), String>
 crate::pages_boxes: pub struct Boxes<'a>
 crate::pages_boxes: pub struct Boxes<'a> :: pub client: &'a mut Client
@@ -649,6 +655,9 @@ crate::pages_boxes: pub struct Disk<'a>
 crate::pages_boxes: pub struct Disk<'a> :: pub device: [u8; 32]
 crate::pages_boxes: pub struct Disk<'a> :: pub dir: &'a Path
 crate::pages_boxes: pub struct Disk<'a> :: pub seal: Key
+crate::pages_boxes: pub struct Fetched<'a>
+crate::pages_boxes: pub struct Fetched<'a> :: pub boxes: Boxes<'a>
+crate::pages_boxes: pub struct Fetched<'a> :: pub got: BTreeMap<String, Result<Vec<u8>, String>>
 crate::pages_md: pub const MAX_LINE: usize
 crate::pages_md: pub const MAX_LINES: usize
 crate::pages_md: pub const MAX_NOTES: usize

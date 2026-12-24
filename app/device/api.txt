@@ -54,6 +54,7 @@ crate::account: impl Device :: pub fn require_closed(&self) -> Result<(), String
 crate::account: impl Device :: pub fn root_anchor_seen(&self) -> Option<Key>
 crate::account: impl Device :: pub fn send_root_step(&self) -> Result<(), String>
 crate::account: impl Device :: pub fn send_users_pending(&self)
+crate::account: impl Device :: pub fn set_sign_in_wait(&self, total: Duration)
 crate::account: impl Device :: pub fn sign_in(&self, way: &SignIn) -> Result<Step, String>
 crate::account: impl Device :: pub fn test_add_box(&self, path: &Path) -> Result<(), String>
 crate::account: impl Device :: pub fn test_box_fetch(&self, dir: &Path) -> usize
@@ -98,6 +99,7 @@ crate::android: pub fn files_dir() -> Option<std::path::PathBuf>
 crate::android: pub fn in_front() -> bool
 crate::android: pub fn keystore_test()
 crate::android: pub fn leave()
+crate::android: pub fn lock_settings() -> Result<(), String>
 crate::android: pub fn model() -> Result<String, String>
 crate::android: pub fn new_mail(take_in: impl FnOnce() -> Result<usize, String>)
 crate::android: pub fn notify_keep(json: &str) -> Result<(), String>
@@ -121,6 +123,7 @@ crate::apps: impl Device :: pub fn apps(&self, action: &Value) -> Result<Value, 
 crate::apps: impl Device :: pub fn sync_apps(&self, client: &mut Client)
 crate::boxes: impl Device
 crate::boxes: impl Device :: pub fn add_box(&self, id: &str) -> Result<BoxView, String>
+crate::boxes: impl Device :: pub fn leaving_boxes(&self) -> Result<Vec<BoxView>, String>
 crate::boxes: impl Device :: pub fn my_boxes(&self) -> Result<Vec<BoxView>, String>
 crate::boxes: impl Device :: pub fn remove_box(&self, id: &str) -> Result<(), String>
 crate::boxes: impl Device :: pub fn rename_box(&self, id: &str, name: &str) -> Result<BoxView, String>
@@ -232,7 +235,9 @@ crate::device: impl Device :: pub fn unlocked_now(&self) -> Result<(), String>
 crate::device: impl Device :: pub fn view(&self, name: &str) -> Result<View, String>
 crate::device: impl Device :: pub fn with_client<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_client_away<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T>
+crate::device: impl Device :: pub fn with_client_away_soon<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Result<Option<T>, String>
 crate::device: impl Device :: pub fn with_client_home<T>(&self, f: impl FnOnce(&Client) -> Result<T, String>) -> Result<T, String>
+crate::device: impl Device :: pub fn with_client_if_home<T>(&self, f: impl FnOnce(&mut Client) -> T) -> Option<T>
 crate::device: impl Device :: pub fn with_client_lent<T>(&self, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String>
 crate::device: impl Device :: pub fn with_parts(dir: &Path, store: Box<dyn KeyStore>, cfg: Config, security: Option<Box<dyn Authenticator>>, passkey: Option<Box<dyn Authenticator>>) -> Device
 crate::device: impl Device :: pub fn with_store(dir: &Path, store: Box<dyn KeyStore>) -> Device
@@ -560,6 +565,7 @@ crate::saves: impl Folder :: pub fn give(&self, c: &mut Client, all: bool) -> us
 crate::saves: impl Folder :: pub fn read(&self, c: &Client, app: &str, name: &str) -> Result<Option<Text>, String>
 crate::saves: impl Folder :: pub fn remove(&self, app: &str, name: &str, upto: Stamp) -> Result<(), NotSaved>
 crate::saves: impl Folder :: pub fn save(&self, app: &str, name: &str, bytes: &[u8], on: Option<Stamp>, now: bool) -> Result<Stamp, NotSaved>
+crate::saves: impl Folder :: pub fn set_aside_damaged(&self, ring: Option<&Ring>) -> (usize, Option<String>)
 crate::saves: impl Folder :: pub fn settle(&self, most: Duration) -> bool
 crate::saves: impl Folder :: pub fn waiting(&self, ring: Option<&Ring>) -> Vec<Waiting>
 crate::saves: impl Kept
@@ -569,6 +575,7 @@ crate::saves: impl Saves :: pub fn read_other(&self, name: &str, stamp: Stamp) -
 crate::saves: impl Saves :: pub fn remove(&self, name: &str, upto: Stamp) -> Result<(), NotSaved>
 crate::saves: impl Saves :: pub fn save(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
 crate::saves: impl Saves :: pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved>
+crate::saves: impl Saves :: pub fn set_aside_damaged(&self) -> (usize, Option<String>)
 crate::saves: impl Saves :: pub fn waiting(&self) -> Vec<Waiting>
 crate::saves: impl std::fmt::Display for NotSaved
 crate::saves: impl std::fmt::Display for Stamp
@@ -676,6 +683,7 @@ crate::testing: impl World :: pub fn device(&self, name: &str) -> Device
 crate::testing: impl World :: pub fn device_over(&self, name: &str, transport: Arc<dyn Transport>) -> Device
 crate::testing: impl commonty_storage_net::disks::Handle for OldBox
 crate::testing: pub const PIN: &str
+crate::testing: pub fn again(dir: &Path) -> Device
 crate::testing: pub fn alone(dir: &Path) -> Device
 crate::testing: pub fn box_gate(me: Key, owner: Key, names_key: Key, users_url: &str) -> commonty_storage_net::shared::SharedGate
 crate::testing: pub fn cli() -> PathBuf

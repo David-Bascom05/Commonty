@@ -17,6 +17,14 @@ def report():
     box.succeed("sleep 1.1", "systemctl start commonty-report.service")
 
 
+def settled():
+    # a mailed check is said to be mended only once it stayed well for SETTLE
+    # (alerts.nix): one report that sees it well, then another past that
+    report()
+    box.succeed("sleep 16")
+    report()
+
+
 def count(subject):
     return sum(subject in json.loads(line)["subject"] for line in mail().splitlines())
 
@@ -45,6 +53,8 @@ with subtest("a failed service is mailed once, and its mending once"):
     assert "broken-thing.service" in mail(), mail()
     box.succeed("systemctl reset-failed")
     report()
+    assert count("box is well again") == 0, mail()
+    settled()
     assert count("box is well again") == 1, mail()
 
 with subtest("a unit that keeps restarting is mailed, and when it stops"):
@@ -58,6 +68,8 @@ with subtest("a unit that keeps restarting is mailed, and when it stops"):
     assert "keeps restarting: flappy.service" in mail(), mail()
     box.succeed("systemctl stop flappy")
     report()
+    assert "well again: restarting" not in mail(), mail()
+    settled()
     assert "well again: restarting" in mail(), mail()
 
 with subtest("waiting at boot to unlock is mailed as that, not as silence"):
@@ -72,7 +84,7 @@ with subtest("waiting at boot to unlock is mailed as that, not as silence"):
     box.connect()
     box.wait_for_unit("multi-user.target")
     box.wait_until_succeeds("systemctl start commonty-enrol.service", timeout=120)
-    report()
+    settled()
     assert "well again: unlock-wait" in mail(), mail()
 
 with subtest("a box that goes quiet is mailed as silent, and as back"):

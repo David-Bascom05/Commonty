@@ -114,7 +114,7 @@ export const mail = {
 
 // a draft left open by a lock, a restart or another screen: back to it
 async function resume(mine) {
-  const at = await mailDo({ do: "draftLastOpen" }).catch(() => null);
+  const at = await mailDo({ do: "draftLastOpen" }).catch((e) => { toast(String(e)); return null; });
   if (at?.id && screen === mine) go("compose", { draft: at.id, at });
 }
 
@@ -172,9 +172,13 @@ async function read() {
 }
 
 async function readDrafts(mine) {
-  const drafts = await mailDo({ do: "drafts" }).catch(() => []);
+  const read = await mailDo({ do: "drafts" }).catch((e) => [{ problem: String(e) }]);
   if (screen !== mine) return;
-  mine.drafts = Array.isArray(drafts) ? drafts : [];
+  const rows = Array.isArray(read) ? read : [];
+  mine.drafts = rows.filter((d) => !d.problem);
+  mine.problems = rows.flatMap((d) => d.problem ?? []);
+  // a damaged one is said by one look only: not left to the Drafts list
+  if (view.folder !== "drafts") mine.problems.forEach((p) => toast(p));
   drawFolders();
   if (view.folder === "drafts") drawList();
 }
@@ -223,11 +227,12 @@ function drawList() {
 }
 
 function drawDrafts() {
-  if (!screen.drafts.length) {
+  const problems = (screen.problems ?? []).map((p) => el("c-notice", { tone: "warn", text: p }));
+  if (!screen.drafts.length && !problems.length) {
     screen.items.replaceChildren(el("div", { className: "nothing" }, icon("file", 40), el("b", { text: "No drafts" })));
     return;
   }
-  screen.items.replaceChildren(...screen.drafts.map((d) => {
+  screen.items.replaceChildren(...problems, ...screen.drafts.map((d) => {
     const row = el("button", { type: "button", className: "msg draft", onclick: () => go("compose", { draft: d.id }) },
       el("span", { className: "top" }, el("span", { className: "who", text: d.to ? `To ${d.to}` : "To no one yet" }),
         el("span", { className: "time" }, d.files ? icon("clip", 14) : null, when(d.at))),
@@ -474,6 +479,7 @@ export const compose = {
         stamp = r.stamp;
         mine.failed = false;
         unsaved(null);
+        if (r.warning) say(r.warning);
         await mailDo({ do: "draftKeepOpen", open: at });
       } catch (e) {
         mine.failed = true;
@@ -525,7 +531,7 @@ export const compose = {
     // the draft as it is now: what another device did with it
     const reload = async () => {
       if (keeper.waiting || mine.closed) return;
-      const d = await mailDo({ do: "draftOpen", id }).catch(() => undefined);
+      const d = await mailDo({ do: "draftOpen", id }).catch((e) => { say(String(e)); return undefined; });
       if (d === undefined || keeper.waiting || mine.closed) return;
       if (d === null) {
         if (!stamp) return;
@@ -612,6 +618,7 @@ export const compose = {
         drawOthers(d.others ?? []);
         // sent with no answer heard: the person decides, nothing is lost
         if (d.maybeSent) say("This may already have been sent: no answer was heard. Look in Sent before sending it again.");
+        if (d.problem) say(d.problem);
         const at = p.at?.id === id ? p.at : null;
         const field = { "compose-to": to, "compose-subject": subject }[at?.field] ?? body;
         field.focus();

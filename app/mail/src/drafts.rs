@@ -9,6 +9,8 @@ use commonty_app_core::message::{self, Attached};
 use commonty_app_device::device::Device;
 use commonty_app_device::saves::{NotSaved, Saves, Stamp};
 use commonty_storage::boxes::atomic_write;
+use commonty_storage::kept;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -19,8 +21,30 @@ const NAMES: &str = "mail/drafts/";
 const STORED: &str = "mail/drafts-files/";
 // the draft the window has open, in the app's folder
 const OPEN: &str = "mail-open.json";
+const WHICH: &str = "which draft was open";
 // a file a draft being sent, by its id
 const SENDING: &str = "mail-sending";
+// said once something saved here was found damaged
+const SET_ASIDE: &str = "Something saved on this device is damaged and does not open. It is set aside, not deleted.";
+
+// a file Mail keeps here that gave no answer. A draft may be the only copy of
+// what a person wrote, and what is kept of one is read the same way: no file
+// is nothing, one that cannot be read now (`now`) is said and left alone, one
+// that does not open is set aside, never deleted, and said
+struct Unread {
+    now: bool,
+    say: String,
+}
+
+fn note_at<T: DeserializeOwned>(path: &Path, what: &str) -> Result<Option<T>, Unread> {
+    let now = |e: std::io::Error| Unread { now: true, say: format!("{what} cannot be read now: {e}") };
+    let Some(bytes) = kept::read(path).map_err(now)? else { return Ok(None) };
+    if let Ok(v) = serde_json::from_slice(&bytes) {
+        return Ok(Some(v));
+    }
+    kept::set_aside(path, &bytes).and_then(|_| std::fs::remove_file(path)).map_err(now)?;
+    Err(Unread { now: false, say: format!("{what} is damaged. It is set aside, not deleted.") })
+}
 
 /// A draft as it is saved
 #[derive(Serialize, Deserialize)]
@@ -72,8 +96,11 @@ pub(crate) fn save(d: &Device, id: &str, text: &DraftText, on: Option<&str>, now
     }
     let (name, bytes, on) = (name_of(id)?, encode(text)?, on.map(stamp_of).transpose()?);
     let s = saves(d);
+    // before anything is written over one that does not open
+    let (damaged, _) = s.set_aside_damaged();
     let saved = if now { s.save_now(&name, &bytes, on) } else { s.save(&name, &bytes, on) };
     match saved {
+        Ok(stamp) if damaged > 0 => Ok(json!({ "stamp": stamp.to_string(), "warning": SET_ASIDE })),
         Ok(stamp) => Ok(json!({ "stamp": stamp.to_string() })),
         // the window keeps its text as a draft of its own
         Err(NotSaved::Changed) => Ok(json!({ "changed": true })),
@@ -90,25 +117,50 @@ fn names(d: &Device) -> Result<BTreeSet<String>, String> {
     Ok(names)
 }
 
-// every text of a draft, the one that is the draft first; one that cannot be
-// read now is left for a later look
-fn texts(s: &Saves, name: &str) -> Vec<(Draft, Stamp, u64)> {
-    let Ok(Some(read)) = s.read(name) else { return vec![] };
-    let first = decode(&read.bytes).map(|t| {
-        let at = t.at;
-        (t, read.stamp, at)
-    });
-    let others = read.others.iter().filter_map(|o| Some((decode(&s.read_other(name, o.stamp).ok()?)?, o.stamp, o.at)));
-    first.into_iter().chain(others).collect()
+// every text of a draft, the one that is the draft first; none when there is
+// no such draft, an error when one of them cannot be read
+fn texts(s: &Saves, name: &str) -> Result<Vec<(Draft, Stamp, u64)>, String> {
+    let not_now = |e: String| format!("a draft cannot be read now: {e}");
+    let Some(read) = s.read(name).map_err(not_now)? else { return Ok(vec![]) };
+    let unread = || "a draft cannot be read by this version".to_string();
+    let first = decode(&read.bytes).ok_or_else(unread)?;
+    let mut all = vec![(first, read.stamp, 0)];
+    all[0].2 = all[0].0.at;
+    for o in &read.others {
+        let bytes = s.read_other(name, o.stamp).map_err(not_now)?;
+        all.push((decode(&bytes).ok_or_else(unread)?, o.stamp, o.at));
+    }
+    Ok(all)
+}
+
+// the files a draft names
+fn files_of(s: &Saves, name: &str) -> Result<Vec<String>, String> {
+    Ok(texts(s, name)?.into_iter().flat_map(|t| t.0.text.files).map(|f| f.hash).collect())
+}
+
+// sends that were cut off finished, and what does not open set aside; what
+// there is to say of either
+fn tidy(d: &Device) -> Vec<String> {
+    let mut problems = finish_sends(d);
+    let (damaged, why) = saves(d).set_aside_damaged();
+    problems.extend((damaged > 0).then(|| SET_ASIDE.to_string()));
+    problems.extend(why);
+    problems
 }
 
 /// Every draft, the newest first
 pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
-    finish_sends(d);
+    let mut problems = tidy(d);
     let s = saves(d);
     let mut rows = Vec::new();
     for name in names(d)? {
-        let all = texts(&s, &name);
+        let all = match texts(&s, &name) {
+            Ok(all) => all,
+            Err(e) => {
+                problems.push(e);
+                continue;
+            }
+        };
         let Some((t, _, _)) = all.first() else { continue };
         if empty(&t.text) && all.len() == 1 {
             continue;
@@ -120,7 +172,8 @@ pub(crate) fn list(d: &Device) -> Result<Vec<Value>, String> {
         })));
     }
     rows.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
-    Ok(rows.into_iter().map(|r| r.1).collect())
+    problems.dedup();
+    Ok(rows.into_iter().map(|r| r.1).chain(problems.into_iter().map(|p| json!({ "problem": p }))).collect())
 }
 
 // a text as the window shows it
@@ -132,21 +185,28 @@ fn shown(t: &DraftText, stamp: Stamp) -> Value {
 /// once it was sent or discarded
 pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
     let name = name_of(id)?;
-    finish_sends(d);
+    let mut problems = tidy(d);
     let s = saves(d);
     // its files back where a removal that did not see this draft took them
-    for hash in texts(&s, &name).into_iter().flat_map(|t| t.0.text.files).map(|f| f.hash) {
+    for hash in files_of(&s, &name)? {
         if hex_of(&hash, 64).is_ok() && !d.file_exists(&format!("{STORED}{hash}"))? {
             if let Err(e) = bring_back(d, &hash) {
                 eprintln!("mail: an attached file not brought back: {e}");
             }
         }
     }
-    let Some(read) = s.read(&name)? else { return Ok(Value::Null) };
+    let Some(read) = s.read(&name)? else {
+        // not to be taken for sent or discarded while something is wrong
+        return if problems.is_empty() { Ok(Value::Null) } else { Err(problems.join(" ")) };
+    };
     let unread = || "this draft cannot be read by this version".to_string();
     let mut out = shown(&decode(&read.bytes).ok_or_else(unread)?.text, read.stamp);
     out["id"] = id.into();
     out["maybeSent"] = maybe_sent(d, id).into();
+    problems.dedup();
+    if !problems.is_empty() {
+        out["problem"] = problems.join(" ").into();
+    }
     out["others"] = read
         .others
         .iter()
@@ -165,8 +225,7 @@ pub(crate) fn open(d: &Device, id: &str) -> Result<Value, String> {
 pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
     let name = name_of(id)?;
     let s = saves(d);
-    let files = |n: &str| texts(&s, n).into_iter().flat_map(|t| t.0.text.files).map(|f| f.hash);
-    let had: BTreeSet<String> = files(&name).collect();
+    let had: BTreeSet<String> = files_of(&s, &name)?.into_iter().collect();
     s.remove(&name, stamp_of(stamp)?).map_err(|e| e.to_string())?;
     // nothing is left of a send of it to finish
     if s.read(&name).is_ok_and(|r| r.is_none()) {
@@ -175,9 +234,17 @@ pub(crate) fn remove(d: &Device, id: &str, stamp: &str) -> Result<(), String> {
     if had.is_empty() {
         return Ok(());
     }
-    // its files go too, unless a draft still names them
-    let kept: BTreeSet<String> = names(d)?.iter().flat_map(|n| files(n)).collect();
-    for hash in had.difference(&kept).filter(|h| hex_of(h, 64).is_ok()) {
+    // its files go too, unless a draft still names them, or one cannot be
+    // read to say
+    if s.set_aside_damaged().1.is_some() {
+        return Ok(());
+    }
+    let mut still = BTreeSet::new();
+    for n in names(d)? {
+        let Ok(files) = files_of(&s, &n) else { return Ok(()) };
+        still.extend(files);
+    }
+    for hash in had.difference(&still).filter(|h| hex_of(h, 64).is_ok()) {
         let stored = format!("{STORED}{hash}");
         if d.file_exists(&stored)? {
             d.with_client_mut(|c| c.delete(&stored).map(drop).map_err(|e| e.to_string()))?;
@@ -240,8 +307,9 @@ fn sending_file(id: &str) -> Result<String, String> {
     Ok(format!("{SENDING}/{}", hex_of(id, 32)?))
 }
 
-fn sending_of(d: &Device, id: &str) -> Option<Sending> {
-    serde_json::from_slice(&std::fs::read(d.dir.join(sending_file(id).ok()?)).ok()?).ok()
+fn sending_of(d: &Device, id: &str) -> Result<Option<Sending>, Unread> {
+    let Ok(file) = sending_file(id) else { return Ok(None) };
+    note_at(&d.dir.join(file), "whether a draft was sent")
 }
 
 fn note(d: &Device, draft: &DraftRef, delivered: bool) -> Result<(), String> {
@@ -251,12 +319,16 @@ fn note(d: &Device, draft: &DraftRef, delivered: bool) -> Result<(), String> {
 
 /// The message of this draft is about to go
 pub(crate) fn sending(d: &Device, draft: &DraftRef) -> Result<(), String> {
-    note(d, draft, false)
+    match sending_of(d, &draft.id) {
+        Err(u) if u.now => Err(u.say),
+        _ => note(d, draft, false),
+    }
 }
 
 /// The mail service did not take it
 pub(crate) fn not_sent(d: &Device, id: &str) {
-    if let Ok(file) = sending_file(id) {
+    // one that cannot be read is left
+    if let (Ok(file), Ok(Some(_))) = (sending_file(id), sending_of(d, id)) {
         let _ = std::fs::remove_file(d.dir.join(file));
     }
 }
@@ -278,18 +350,39 @@ fn finish(d: &Device, id: &str, stamp: &str) {
     }
 }
 
-fn finish_sends(d: &Device) {
-    let Ok(all) = std::fs::read_dir(d.dir.join(SENDING)) else { return };
-    for id in all.flatten().filter_map(|e| e.file_name().into_string().ok()) {
-        if let Some(s) = sending_of(d, &id).filter(|s| s.delivered) {
-            finish(d, &id, &s.stamp);
+fn finish_sends(d: &Device) -> Vec<String> {
+    let not_now = |e: std::io::Error| format!("what was being sent cannot be read now: {e}");
+    let all = match std::fs::read_dir(d.dir.join(SENDING)) {
+        Ok(all) => all,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return vec![],
+        Err(e) => return vec![not_now(e)],
+    };
+    let mut problems = Vec::new();
+    for entry in all {
+        let id = match entry {
+            Ok(entry) => entry.file_name().to_string_lossy().into_owned(),
+            Err(e) => {
+                problems.push(not_now(e));
+                continue;
+            }
+        };
+        match sending_of(d, &id) {
+            Ok(Some(s)) if s.delivered => finish(d, &id, &s.stamp),
+            Ok(_) => {}
+            Err(u) => problems.push(u.say),
         }
     }
+    problems
 }
 
 // sent, and no answer heard: it may have arrived
 fn maybe_sent(d: &Device, id: &str) -> bool {
-    sending_of(d, id).is_some_and(|s| !s.delivered)
+    match sending_of(d, id) {
+        Ok(Some(s)) => !s.delivered,
+        // a note set aside as damaged cannot say it was not sent
+        Ok(None) => sending_file(id).is_ok_and(|f| d.dir.join(format!("{f}.unreadable-1")).exists()),
+        Err(_) => true,
+    }
 }
 
 /// A draft's files as they go into a message
@@ -306,6 +399,12 @@ pub(crate) fn attached(d: &Device, files: &[DraftFile]) -> Result<Vec<Attached>,
 /// The draft the window has open, and where in it: opened again after a lock
 /// or a restart. None once the person leaves it
 pub(crate) fn keep_open(app: &Path, open: Option<&Value>) -> Result<(), String> {
+    // read first: one that cannot be read now is not written over
+    if let Err(u) = note_at::<Value>(&app.join(OPEN), WHICH) {
+        if u.now {
+            return Err(u.say);
+        }
+    }
     match open {
         Some(v) => atomic_write(app, OPEN, v.to_string().as_bytes(), None).map_err(|e| e.to_string()),
         None => match std::fs::remove_file(app.join(OPEN)) {
@@ -315,8 +414,8 @@ pub(crate) fn keep_open(app: &Path, open: Option<&Value>) -> Result<(), String> 
     }
 }
 
-pub(crate) fn last_open(app: &Path) -> Value {
-    std::fs::read(app.join(OPEN)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+pub(crate) fn last_open(app: &Path) -> Result<Value, String> {
+    note_at(&app.join(OPEN), WHICH).map(|v| v.unwrap_or(Value::Null)).map_err(|u| u.say)
 }
 
 #[cfg(test)]

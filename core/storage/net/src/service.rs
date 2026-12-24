@@ -1,15 +1,17 @@
 use crate::arbiter::Worker;
 use crate::config::{place_for, place_id, BoxConfig};
+use crate::relay_budget::{sent_here, set_work, working, RelayBudget, Work};
 use crate::remote::{RemoteStore, Route};
+use crate::resource::{DiskSaid, Said};
 use crate::removed::{Removed, UsersLog};
 use crate::wire::{hex, now, Key, MOST_FRAME};
 use commonty_storage::account::{Account, ACCOUNT, ACCOUNT_HEAD};
-use commonty_storage::boxes::PieceStore;
-use commonty_storage::boxes::Scoped;
+use commonty_storage::boxes::{says_absent, PieceStore, Scoped};
 use commonty_storage::keys::Signers;
 use commonty_storage::locate::{locate_with, UNKNOWN};
-use commonty_storage::repair::{run_box_batch, Arbiter, Fleet, FullCheck, Helpers, LocalArbiter, Report, Throttle, WEEK};
-use commonty_storage_core::disks::{disk_place, MAX_DISKS};
+use commonty_storage::repair::{deliver, missing, run_box_batch, run_box_names, Arbiter, Asked, Fleet, Frames, FullCheck, Helpers, LocalArbiter, Report, Throttle, WEEK};
+use commonty_storage_core::repair::URGENT_AFTER;
+use commonty_storage_core::disks::{box_of_place, disk_of, disk_place, MAX_DISKS};
 use commonty_storage_core::place::Place;
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
@@ -18,9 +20,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
 
-// one disk as a box tells of it: its number, free and total bytes, and whether it is up
-use crate::resource::{DiskSaid, Said};
-use commonty_storage::repair::{Asked, Silences};
 
 pub const RELAY_CONTEXT: &str = "commonty relay connect v1\n";
 
@@ -211,10 +210,14 @@ pub struct Repairer {
     told: Mutex<Option<Told>>,
     // the relay this box offers, when it runs one (relay_check)
     pub relay: std::sync::OnceLock<Arc<crate::relay_check::RelayRole>>,
-    // how long each place has been silent, and what each peer last said of
-    // its free space and disks: what stands while the relay budget is spent
-    silences: Mutex<Silences>,
-    last_said: Mutex<HashMap<Key, (u64, Vec<DiskSaid>)>>,
+    // the stripes missing a piece, as this box's own records tell
+    behind: Mutex<Behind>,
+    // boxes that may have lost all they held
+    searches: Mutex<Searches>,
+    // the stripes the last round went through: one of so many is looked after
+    went_through: std::sync::atomic::AtomicUsize,
+    // boxes that did not take a record they were to have (repair::deliver)
+    again: Mutex<commonty_storage::repair::Again>,
     // how long each holder has not served its piece (repair::Quiet)
     quiet: commonty_storage::repair::Quiet,
     // each place's box name, and where the Worker last said each box is
@@ -246,6 +249,104 @@ pub struct Repairer {
     // the Cloudflare relay's budget the stores made from the list count
     // against: this process's (relay_budget::global) unless given
     relay_budget: Option<Arc<crate::relay_budget::RelayBudget>>,
+}
+
+// What this box's own records say is missing, read a part each round while a
+// box is gone, with no box asked: every piece lost with it, and the stripes
+// whose rebuild falls to this box, which go before anything else
+#[derive(Default)]
+struct Behind {
+    after: (Key, String),
+    counting: usize,
+    // as of the last whole reading of the records
+    pieces: usize,
+    todo: std::collections::BTreeSet<(Key, String)>,
+}
+
+// A box that answered without a piece it was to hold may have lost them all, as
+// one with a new disk has: what else it is to hold, of the stripes whose
+// rebuild falls to this box, is asked for before anything is looked after
+#[derive(Default)]
+struct Search {
+    after: (Key, String),
+    read: bool,
+    todo: std::collections::BTreeSet<(Key, String)>,
+    // pieces it had after all, one after another
+    held: u32,
+}
+#[derive(Default)]
+struct Searches {
+    on: std::collections::BTreeMap<u64, Search>,
+    // a place whose search is over: not begun again on another box's word
+    // before this time
+    rest: HashMap<u64, u64>,
+}
+// so many pieces found in a row, and the box has not lost them all
+const HELD_ENOUGH: u32 = 4;
+const SEARCH_REST: u64 = 86_400;
+const BEHIND_PAGE: usize = 512;
+const BEHIND_A_ROUND: usize = 4096;
+const MOST_TODO: usize = 8192;
+// how long a round goes on beginning rebuilds, waiting out the relay's minutes
+const REBUILD_FOR: u64 = 200;
+// what a search leaves for the rebuild it may lead to
+const SEARCH_FRAMES: u32 = 20;
+// how long one may wait for its frames, a few minutes' caps in all
+const REBUILD_WAIT: u64 = 300;
+
+// The relay's frames shared out over a round (relay_budget.rs): stripes lost
+// first; then one stripe looked after, at random among the round's, when the
+// day's share of checks has room and nothing lost waits for frames
+struct Shared {
+    budget: Arc<RelayBudget>,
+    // the stripe of the round to look after, if any
+    pick: Option<usize>,
+    // every stripe is asked after, for as long as there are frames to mend it
+    search: bool,
+    // what each box said of its pieces
+    said: std::cell::RefCell<Vec<(u64, bool)>>,
+    // the boxes that got an owner's account
+    accounts: std::cell::RefCell<std::collections::BTreeSet<(Key, u64)>>,
+    at: std::cell::Cell<usize>,
+    // this thread's frames when the stripe's turn came
+    sent: std::cell::Cell<u64>,
+    until: u64,
+}
+impl Frames for Shared {
+    fn look(&self) {
+        let at = self.at.replace(self.at.get() + 1);
+        let check = self.pick == Some(at) && self.budget.may_check(now());
+        self.sent.set(sent_here());
+        if self.search {
+            let there = self.budget.left(now()) >= SEARCH_FRAMES && now() < self.until;
+            set_work(if there { Work::Rebuild(now() + REBUILD_WAIT) } else { Work::NoRelay });
+            return;
+        }
+        set_work(if check { Work::Check } else { Work::NoRelay });
+    }
+    fn looked(&self) -> bool {
+        sent_here() != self.sent.get()
+    }
+    fn notes(&self) -> bool {
+        true
+    }
+    fn said(&self, place: u64, holds: bool) {
+        self.said.borrow_mut().push((place, holds));
+    }
+    fn owes_account(&self, owner: &Key, place: u64) -> bool {
+        self.accounts.borrow_mut().insert((*owner, place))
+    }
+    fn rebuild(&self, frames: u32) -> bool {
+        let there = self.budget.left(now()) >= frames && now() < self.until;
+        if there {
+            // one begun is finished: cut short between a piece and its record,
+            // the piece is on no list, and the next round sends it again
+            set_work(Work::Rebuild(now() + REBUILD_WAIT));
+        } else {
+            set_work(Work::NoRelay);
+        }
+        there
+    }
 }
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -357,8 +458,10 @@ impl Repairer {
             binding: None,
             bound: std::sync::atomic::AtomicBool::new(false),
             told: Mutex::new(None),
-            silences: Mutex::new(Silences::new(now())),
-            last_said: Mutex::new(HashMap::new()),
+            behind: Mutex::default(),
+            searches: Mutex::default(),
+            went_through: std::sync::atomic::AtomicUsize::new(32),
+            again: Mutex::default(),
             quiet: commonty_storage::repair::Quiet::open(cfg.state(), "repair-quiet.json", cfg.time_scale),
             names,
             located: Mutex::new(HashMap::new()),
@@ -559,7 +662,7 @@ impl Repairer {
 
     // how long a place has been silent at `t`, as of the last `fleet`
     pub fn silence(&self, place: u64, t: u64) -> u64 {
-        self.silences.lock().unwrap_or_else(|e| e.into_inner()).of(place, t).saturating_mul(self.cfg.time_scale.max(1))
+        self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).of(place, t).saturating_mul(self.cfg.time_scale.max(1))
     }
 
     // which boxes answer, and with how much room, asked all at once
@@ -572,21 +675,13 @@ impl Repairer {
             if *i == 0 { return (Said::of(st.free()), Said::Silent); }
             let (key, routes) = &members.ways[*i - 1];
             let route_id = *blake3::hash(format!("{routes:?}").as_bytes()).as_bytes();
-            self.peers.observe((*key, route_id), hold, || {
-                let free = Said::of(st.free());
-                let disks = match free {
-                    Said::Is(_) => Said::of(st.disks()),
-                    Said::Silent => Said::Silent,
-                    Said::NotAsked => Said::NotAsked,
-                };
-                (free, disks)
-            })
+            self.peers.observe((*key, route_id), hold, || self.peers.ask(key, st.as_ref(), members.ways.len(), self.cfg.time_scale))
         });
         let free: Vec<_> = observed.iter().map(|(free, _)| *free).collect();
         let t = now();
-        let mut silences = self.silences.lock().unwrap_or_else(|e| e.into_inner());
+        let mut silences = self.peers.silences.lock().unwrap_or_else(|e| e.into_inner());
         silences.begin();
-        let mut last_said = self.last_said.lock().unwrap_or_else(|e| e.into_inner());
+        let mut told = self.peers.told.lock().unwrap_or_else(|e| e.into_inner());
         let mut note = |place: u64, said: &Said<u64>| {
             let asked = match said {
                 Said::Is(_) => Asked::Answered,
@@ -613,14 +708,14 @@ impl Repairer {
             let peer = i.checked_sub(1).map(|i| members.ways[i].0);
             (p.up, p.free) = match f {
                 Said::Is(n) => {
-                    if let Some(k) = peer { last_said.entry(k).or_default().0 = *n; }
+                    if let Some(k) = peer { told.entry(k).or_default().free = *n; }
                     (true, *n)
                 }
                 Said::Silent => (false, 0),
                 Said::NotAsked if quiet => (false, 0),
                 // as it last said; one that never did may have room: the
                 // write itself says
-                Said::NotAsked => (true, peer.and_then(|k| last_said.get(&k)).map_or(u64::MAX, |l| l.0)),
+                Said::NotAsked => (true, peer.and_then(|k| told.get(&k)).map_or(u64::MAX, |l| l.free)),
             };
         }
         let mut stores: Vec<Option<Arc<dyn PieceStore>>> = members.stores.iter().cloned().map(Some).collect();
@@ -641,15 +736,25 @@ impl Repairer {
         for (i, said) in (1..members.stores.len()).zip(said) {
             let (pk, routes) = &members.ways[i - 1];
             let asked = said != Said::NotAsked;
+            // disks it does not name and never did, as one pulled before this
+            // box started: silent for the time between two such answers. The
+            // time before the first and after the last says nothing: a new
+            // disk is on no list until the box is asked again
+            if let Said::Is(v) = &said {
+                for d in (1..MAX_DISKS).filter(|d| v.iter().all(|x| x.0 != *d) && !known.contains_key(&(*pk, *d))) {
+                    note(disk_place(base[i].id, d), &Said::NotAsked);
+                    note(disk_place(base[i].id, d), &Said::Silent);
+                }
+            }
             // not asked now: its disks as it last said them, and no word
             // against one it never named
             let said = match said {
                 Said::Is(v) => {
-                    last_said.entry(*pk).or_default().1 = v.clone();
+                    told.entry(*pk).or_default().disks = v.clone();
                     Some(v)
                 }
                 Said::Silent => None,
-                Said::NotAsked => last_said.get(pk).map(|l| l.1.clone()),
+                Said::NotAsked => told.get(pk).map(|l| l.disks.clone()),
             };
             if !asked {
                 let named: Vec<u64> = said.iter().flatten().map(|x| x.0).collect();
@@ -881,6 +986,40 @@ impl Repairer {
             Err(e) => { eprintln!("repair owner inventory pending: {e}"); return Report { waiting: 1, scrub_pending: true, ..Report::default() }; }
         };
         owners.sort();
+        let frames = |pick: Option<usize>| Shared {
+            budget: self.relay_budget.clone().unwrap_or_else(crate::relay_budget::global),
+            pick,
+            search: false,
+            said: Default::default(),
+            accounts: Default::default(),
+            at: Default::default(),
+            sent: Default::default(),
+            until: t + REBUILD_FOR,
+        };
+        // a piece sent whose record did not arrive is of no use there: before
+        // anything new is begun
+        let before = frames(None);
+        let gone = self.gone();
+        let mut again = self.again.lock().unwrap_or_else(|e| e.into_inner());
+        let first = again.first(&owners);
+        for owner in owners[first..].iter().chain(&owners[..first]) {
+            // with no account to go by, no record can be judged: the notes stay
+            let read = signers_read(&Scoped::new(self.stores[0].clone(), owner), owner);
+            let Some(signers) = read.ok().filter(|s| s.root.is_some() || !s.devices.is_empty()) else { continue };
+            let over = || asks.over() || now() >= before.until;
+            r.add(&working(Work::Any, || deliver(&scoped(&fleet, owner), &signers, &silence, &gone, &before, &mut again, t, &over)));
+            if again.at.is_some() {
+                break;
+            }
+        }
+        drop(again);
+        self.rebuild_first(&fleet, &owners, &silence, t, &frames(None), &asks, &mut r);
+        let searching = r.put_off > 0 || self.search(&fleet, &owners, &silence, t, &Shared { search: true, ..frames(None) }, &asks, &mut r);
+        // the regular scan, a stripe of it asked after over the relay
+        let mut pick = [0u8; 1];
+        let _ = getrandom::getrandom(&mut pick);
+        let of = self.went_through.load(std::sync::atomic::Ordering::Relaxed).clamp(1, 32);
+        let frames = frames((!searching && r.put_off == 0).then_some(pick[0] as usize % of));
         let mut left = 32usize;
         let mut read_left = 512u64 << 20;
         let mut complete_cycle = true;
@@ -895,21 +1034,12 @@ impl Repairer {
                 now: t,
                 full,
                 quiet: &self.quiet,
+                frames: &frames,
             };
-            let space = Fleet {
-                places: fleet.places.clone(),
-                stores: fleet
-                    .stores
-                    .iter()
-                    .map(|s| {
-                        s.clone()
-                            .map(|s| Arc::new(Scoped::new(s, owner)) as Arc<dyn PieceStore>)
-                    })
-                    .collect(),
-            };
+            let space = scoped(&fleet, owner);
             let local = Scoped::new(self.stores[0].clone(), owner);
             let signers = signers_in(&local, owner);
-            match run_box_batch(&space, 0, &signers, &silence, &helpers, &scan.after, left, read_left) {
+            match working(Work::Any, || run_box_batch(&space, 0, &signers, &silence, &helpers, &scan.after, left, read_left)) {
                 Ok((part, next, done, bytes, visited)) => {
                     left = left.saturating_sub(visited.max(1));
                     read_left = read_left.saturating_sub(bytes);
@@ -925,6 +1055,8 @@ impl Repairer {
                 let _ = w.account(&a);
             }
         }
+        self.went_through.store(frames.at.get(), std::sync::atomic::Ordering::Relaxed);
+        self.lost(&frames.said.take());
         let cycle_failed = scan.failed;
         if complete_cycle {
             scan.owner.clear(); scan.after.clear();
@@ -937,6 +1069,13 @@ impl Repairer {
             scan.failed = false;
         } else { r.waiting += 1; }
         r.scrub_pending |= cycle_failed || !complete_cycle || self.startup_cycles.load(std::sync::atomic::Ordering::Relaxed) > 0;
+        let behind = self.behind.lock().unwrap_or_else(|e| e.into_inner()).pieces;
+        if r.put_off > 0 || behind > 0 {
+            r.behind = behind.max(r.put_off);
+            // the word every storage Worker knows, and mails after two days
+            r.waiting = r.waiting.max(r.behind);
+            r.relay_only = self.relay_only(&fleet);
+        }
         if let Err(e) = self.quiet.save(t) {
             eprintln!("repair holder clocks not durable: {e}"); r.waiting += 1;
         }
@@ -953,6 +1092,238 @@ impl Repairer {
         self.erase_removed();
         self.erase_closed();
         r
+    }
+}
+
+impl Repairer {
+    // Whether a place is no box's any more, by a list that counts now. A disk
+    // is its box's though the box has not named it since this one started
+    fn gone(&self) -> impl Fn(u64) -> bool {
+        let list = self.listed.as_ref().map(|l| l.boxes());
+        let current = list.as_ref().is_none_or(|l| !l.is_empty());
+        let own = self.places.iter().map(|p| p.id).chain(self.own_disks.iter().map(|(id, _)| *id));
+        let bases: Vec<u64> = own.chain(list.iter().flatten().map(|b| place_id(&b.key))).collect();
+        move |place| current && box_of_place(&bases, place).is_none()
+    }
+
+    // The stripes that miss a piece since a box went, by this box's records,
+    // and as many of those it is to rebuild as there is time and frames for
+    #[allow(clippy::too_many_arguments)]
+    fn rebuild_first(&self, fleet: &Fleet, owners: &[Key], silence: &dyn Fn(u64) -> u64, t: u64, frames: &Shared, asks: &commonty_storage::round::Round, r: &mut Report) {
+        let me = fleet.places[0].id;
+        let places: Vec<u64> = self.peers.silences.lock().unwrap_or_else(|e| e.into_inner()).places().collect();
+        // a number no disk ever had is no loss; one that had is in the records,
+        // and the scan finds it there
+        let never = |p: u64| fleet.places.iter().all(|x| x.id != p) && fleet.places.iter().any(|x| disk_of(x.id, p).is_some_and(|d| d > 0));
+        let any = places.into_iter().any(|p| p != me && silence(p) >= URGENT_AFTER && !never(p));
+        let mut behind = self.behind.lock().unwrap_or_else(|e| e.into_inner());
+        if !any && behind.pieces == 0 {
+            *behind = Behind::default();
+            return;
+        }
+        let mut read = 0;
+        let mut whole = true;
+        for owner in owners.iter().filter(|o| **o >= behind.after.0).copied().collect::<Vec<_>>() {
+            if owner != behind.after.0 {
+                behind.after = (owner, String::new());
+            }
+            let local = Scoped::new(self.stores[0].clone(), &owner);
+            let signers = signers_in(&local, &owner);
+            loop {
+                if read >= BEHIND_A_ROUND {
+                    whole = false;
+                    break;
+                }
+                match missing(&local, me, &signers, silence, &behind.after.1, BEHIND_PAGE) {
+                    Ok(m) => {
+                        read += BEHIND_PAGE;
+                        behind.counting += m.pieces;
+                        for name in m.mine {
+                            if behind.todo.len() < MOST_TODO {
+                                behind.todo.insert((owner, name));
+                            }
+                        }
+                        match m.next {
+                            Some(next) => behind.after.1 = next,
+                            None => break,
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("repair: records not read: {e}");
+                        whole = false;
+                        break;
+                    }
+                }
+            }
+            if !whole {
+                break;
+            }
+        }
+        if whole {
+            behind.pieces = std::mem::take(&mut behind.counting);
+            behind.after = Default::default();
+        }
+        let helpers = Helpers {
+            spots: 0,
+            arbiter: self.arbiter.as_ref(),
+            throttle: &self.throttle,
+            now: t,
+            // read in full on the scan's turn, not here
+            full: FullCheck { since: t, every: WEEK },
+            quiet: &self.quiet,
+            frames,
+        };
+        let mut refused = 0;
+        while let Some((owner, name)) = behind.todo.pop_first() {
+            let space = scoped(fleet, &owner);
+            let signers = signers_in(&Scoped::new(self.stores[0].clone(), &owner), &owner);
+            let (mut part, _) = working(Work::Any, || run_box_names(&space, 0, &signers, silence, &helpers, std::slice::from_ref(&name)));
+            // not looked at, the round is over: the next begins with it
+            if part.stripes == 0 && asks.over() {
+                behind.todo.insert((owner, name));
+                break;
+            }
+            part.stripes = 0;
+            refused += part.lease_refused;
+            r.add(&part);
+            behind.pieces = behind.pieces.saturating_sub(part.rebuilt);
+            // no frames today, no time in this round, repair's own rate spent,
+            // or a Worker that grants nothing
+            if part.put_off + part.throttled > 0 {
+                behind.todo.insert((owner, name));
+            }
+            if part.put_off + part.throttled > 0 || refused >= 8 || now() >= frames.until {
+                break;
+            }
+        }
+    }
+
+    // a box's own word that a piece it was to hold is not there
+    fn lost(&self, said: &[(u64, bool)]) {
+        let mut all = self.searches.lock().unwrap_or_else(|e| e.into_inner());
+        for (place, _) in said.iter().filter(|(p, holds)| !holds && !self.own_disks.iter().any(|(id, _)| id == p)) {
+            all.on.entry(*place).or_default();
+        }
+    }
+
+    // What a box that lost a piece is to hold besides, asked for and rebuilt at
+    // once: whether any is left for the next round
+    #[allow(clippy::too_many_arguments)]
+    fn search(&self, fleet: &Fleet, owners: &[Key], silence: &dyn Fn(u64) -> u64, t: u64, frames: &Shared, asks: &commonty_storage::round::Round, r: &mut Report) -> bool {
+        use commonty_storage::repair::EMPTIED;
+        let me = fleet.places[0].id;
+        let mut all = self.searches.lock().unwrap_or_else(|e| e.into_inner());
+        all.rest.retain(|_, until| *until > t);
+        // found by others (server.rs, put_from_box)
+        for owner in owners {
+            let local = Scoped::new(self.stores[0].clone(), owner);
+            for name in local.list(EMPTIED).unwrap_or_default() {
+                let place = name.strip_prefix(EMPTIED).and_then(|p| p.parse::<u64>().ok());
+                if let Some(p) = place.filter(|p| *p != me && !all.rest.contains_key(p) && !self.own_disks.iter().any(|(id, _)| id == p)) {
+                    all.on.entry(p).or_default();
+                }
+                let _ = local.delete(&name);
+            }
+        }
+        // one that fell silent is behind's (rebuild_first)
+        all.on.retain(|p, _| silence(*p) < URGENT_AFTER);
+        let helpers = Helpers {
+            spots: 0,
+            arbiter: self.arbiter.as_ref(),
+            throttle: &self.throttle,
+            now: t,
+            full: FullCheck { since: t, every: WEEK },
+            quiet: &self.quiet,
+            frames,
+        };
+        let mut over = false;
+        let places: Vec<u64> = all.on.keys().copied().collect();
+        for place in places {
+            let Some(s) = all.on.get_mut(&place) else { continue };
+            if !s.read {
+                self.read_for(s, owners, me, &|p| if p == place { u64::MAX } else { silence(p) });
+            }
+            while let Some((owner, name)) = (!over).then(|| s.todo.pop_first()).flatten() {
+                let space = scoped(fleet, &owner);
+                let signers = signers_in(&Scoped::new(self.stores[0].clone(), &owner), &owner);
+                let (mut part, _) = working(Work::Any, || run_box_names(&space, 0, &signers, silence, &helpers, std::slice::from_ref(&name)));
+                part.stripes = 0;
+                let said = frames.said.take();
+                let holds = said.iter().find(|(p, _)| *p == place).map(|x| x.1);
+                match holds {
+                    Some(true) => s.held += 1,
+                    Some(false) => s.held = 0,
+                    None => {}
+                }
+                let later = part.put_off + part.throttled + part.lease_refused > 0;
+                // no word of it: no frames left, or the round is over
+                let spent = holds.is_none() && frames.budget.left(now()) < SEARCH_FRAMES;
+                if later || spent || holds.is_none() && (asks.over() || now() >= frames.until) {
+                    s.todo.insert((owner, name));
+                    over = true;
+                }
+                r.add(&part);
+                // likely lost, and left for want of frames: the box says so
+                if spent && s.held == 0 {
+                    r.put_off += s.todo.len();
+                }
+                if s.held >= HELD_ENOUGH {
+                    s.todo.clear();
+                    s.read = true;
+                }
+                over |= now() >= frames.until || asks.over();
+            }
+            if s.read && s.todo.is_empty() {
+                all.on.remove(&place);
+                all.rest.insert(place, t + SEARCH_REST);
+            }
+        }
+        !all.on.is_empty()
+    }
+
+    // a part of this box's records, for the stripes a search is to ask after
+    fn read_for(&self, s: &mut Search, owners: &[Key], me: u64, silence: &dyn Fn(u64) -> u64) {
+        let mut read = 0;
+        for owner in owners.iter().filter(|o| **o >= s.after.0).copied().collect::<Vec<_>>() {
+            if owner != s.after.0 {
+                s.after = (owner, String::new());
+            }
+            let local = Scoped::new(self.stores[0].clone(), &owner);
+            let signers = signers_in(&local, &owner);
+            loop {
+                if read >= BEHIND_A_ROUND || s.todo.len() >= MOST_TODO {
+                    return;
+                }
+                let Ok(m) = missing(&local, me, &signers, silence, &s.after.1, BEHIND_PAGE) else { return };
+                read += BEHIND_PAGE;
+                s.todo.extend(m.mine.into_iter().map(|name| (owner, name)));
+                match m.next {
+                    Some(next) => s.after.1 = next,
+                    None => break,
+                }
+            }
+        }
+        s.read = true;
+    }
+
+    // the boxes that only the Cloudflare relay reaches now, by name
+    fn relay_only(&self, fleet: &Fleet) -> Vec<String> {
+        let told = self.peers.told.lock().unwrap_or_else(|e| e.into_inner());
+        let members = self.members();
+        let mut out: Vec<String> = members.ways.iter().zip(members.names.iter().skip(1))
+            .filter(|((k, _), _)| told.get(k).is_some_and(|x| x.relay) && fleet.places.iter().any(|p| p.id == place_id(k) && p.up))
+            .map(|(_, n)| n.clone())
+            .collect();
+        out.sort();
+        out
+    }
+}
+
+// the fleet as one owner's space on every box
+fn scoped(fleet: &Fleet, owner: &Key) -> Fleet {
+    Fleet {
+        places: fleet.places.clone(),
+        stores: fleet.stores.iter().map(|s| s.clone().map(|s| Arc::new(Scoped::new(s, owner)) as Arc<dyn PieceStore>)).collect(),
     }
 }
 
@@ -982,27 +1353,34 @@ fn spaces_checked(store: &dyn PieceStore) -> std::io::Result<Vec<Key>> {
 // head is kept) but has no valid chain now takes nobody: never the first
 // root back, which may be a replaced recovery key
 pub fn signers_in(store: &dyn PieceStore, owner: &Key) -> Signers {
-    let held = store
-        .get(ACCOUNT)
-        .ok()
-        .and_then(|b| Account::decode(&b).ok())
-        .filter(|a| a.owner == *owner && a.valid());
-    match held {
+    signers_read(store, owner).unwrap_or(Signers { owner: *owner, root: None, devices: vec![] })
+}
+
+// the same, or an error when the store could not be read
+pub fn signers_read(store: &dyn PieceStore, owner: &Key) -> std::io::Result<Signers> {
+    let held = match store.get(ACCOUNT) {
+        Ok(b) => Account::decode(&b).ok().filter(|a| a.owner == *owner && a.valid()),
+        Err(e) if says_absent(&e) => None,
+        Err(e) => return Err(e),
+    };
+    Ok(match held {
         Some(a) => a.signers(),
-        None if store.exists(ACCOUNT_HEAD).unwrap_or(true) => Signers {
-            owner: *owner,
-            root: None,
-            devices: vec![],
-        },
+        None if store.exists(ACCOUNT_HEAD)? => Signers { owner: *owner, root: None, devices: vec![] },
         None => Signers::root(*owner),
-    }
+    })
 }
 
 pub fn describe(r: &Report) -> String {
-    format!(
+    let mut s = format!(
         "{} stripe(s): rebuilt {}, removed {}, retained {}, bad {}, waiting {}, stuck {}, no room {}, lease refused {}",
         r.stripes, r.rebuilt, r.removed, r.retained, r.bad_pieces, r.waiting, r.stuck, r.no_room, r.lease_refused
-    )
+    );
+    // read by the box's alerts (os/base/alerts/report.sh)
+    if r.behind > 0 {
+        let by: Vec<&str> = r.relay_only.iter().map(String::as_str).collect();
+        s.push_str(&format!(", behind: {}", crate::status::behind_words(r.behind, &by)));
+    }
+    s
 }
 
 pub fn my_place(key: &SigningKey) -> u64 {

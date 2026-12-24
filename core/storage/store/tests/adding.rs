@@ -92,10 +92,23 @@ fn the_short_code_is_16_letters_and_digits_and_catches_a_typo() {
     assert_eq!(code.len(), 19, "{code}");
     assert!(adding::is_short_code(&code));
     assert!(adding::is_short_code(&code.to_lowercase().replace('-', " ")));
-    let mut wrong: Vec<char> = code.chars().collect();
-    wrong[0] = if wrong[0] == '7' { '8' } else { '7' };
-    assert!(!adding::is_short_code(&wrong.iter().collect::<String>()));
     assert!(!adding::is_short_code(&code[..14]));
+    // The check is one byte: of any 256 mistypes one passes it, so one
+    // mistype says nothing (it failed one run in 256). Every one-letter
+    // mistype of the first place, over 64 codes, about 2,000: about 8 pass,
+    // and more than 40 is beyond chance (and what a check that caught
+    // nothing would let through by the hundred)
+    const ALPHABET: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let (mut tried, mut passed) = (0, 0);
+    for _ in 0..64 {
+        let code = adding::new_short_code().unwrap();
+        for c in ALPHABET.chars().filter(|c| !code.starts_with(*c)) {
+            tried += 1;
+            passed += adding::is_short_code(&format!("{c}{}", &code[1..])) as usize;
+        }
+    }
+    assert_eq!(tried, 64 * 31);
+    assert!(passed <= 40, "{passed} of {tried} mistypes passed the check");
 }
 
 #[test]

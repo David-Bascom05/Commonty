@@ -35,6 +35,7 @@ let
     "disks/data-disks-2" = "shutdown within 60 s";
     "disks/data-disks-3" = "shutdown within 60 s";
     "disks/dead-disk" = "shutdown within 60 s";
+    "disks/disk-back" = "shutdown within 60 s";
     "storage/disks" = "shutdown within 60 s";
     # security tests whose proof is who is refused, or what stays sealed or
     # isolated: run against the code exactly as it ships
@@ -125,7 +126,12 @@ let
         defaults.hardware.cpu.intel.updateMicrocode = pkgs.lib.mkForce false;
         defaults.documentation.enable = pkgs.lib.mkDefault false;
         testScript =
-          "nix = ${builtins.toJSON ((config.passthru.scriptEnv or { }) // env)}\n"
+          "nix = ${
+            builtins.toJSON (
+              # whether these machines have home-loss protection: "yes" or ""
+              { protects = if protects then "yes" else ""; } // (config.passthru.scriptEnv or { }) // env
+            )
+          }\n"
           + pkgs.lib.concatMapStrings builtins.readFile helpers
           + builtins.readFile ./${area}/${script}.py;
         # a VM's QEMU network reaches nothing outside (a container, a box as
@@ -885,7 +891,7 @@ in
       }
       ''
         bash ${./android/walk.sh} ${android.check}/commonty.apk ${android.emulatorSdk} \
-          ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} > $out
+          ${android.testDistributor}/distributor.apk ${../workers} ${./android/push.mjs} ${./android/feed-note.mjs} ${./android/signin.sh} > $out
       '';
   # clippy over the app's crates for the phone, as CI runs it for the others
   android-clippy = android.rustLib "arm64-v8a" { lint = true; };
@@ -946,7 +952,9 @@ in
         cp ${../app/web/screens/monty-w9.test.mjs} screens/monty-w9.test.mjs
         cp ${../app/web/screens/settings/about-text.js} screens/about-text.js
         cp ${../app/web/screens/settings/about-text.test.mjs} screens/about-text.test.mjs
-        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs
+        cp ${../app/web/screens/photos/added.js} screens/added.js
+        cp ${../app/web/screens/photos/added.test.mjs} screens/added.test.mjs
+        HOME=$TMPDIR node --test screens/monty-w9.test.mjs screens/about-text.test.mjs screens/added.test.mjs
         touch $out
       '';
   # Monty's docs knowledge: the help bundle, chunks, the on-device index, docs.search, its evaluation

@@ -8,6 +8,7 @@
 //! locked are (storage's inbox.rs), so it needs no secret to write and a lock
 //! never makes it unreadable. Each text knows the version it was typed on:
 //! one typed beside another device's is kept beside it (`Client::put_on`).
+use commonty_storage::kept;
 use crate::device::Device;
 use commonty_storage::boxes::atomic_write;
 use commonty_storage::client::Client;
@@ -302,6 +303,8 @@ impl Folder {
         };
         let mut out: Vec<(String, Kept)> = rd
             .flatten()
+            // one set aside as damaged is kept, and no save any more
+            .filter(|e| !e.file_name().to_string_lossy().contains(".unreadable-"))
             .filter_map(|e| {
                 let file = format!("{FOLDER}/{}", e.file_name().to_str()?);
                 match std::fs::read(e.path()).map_err(Error::from).and_then(|b| Kept::decode(&b)) {
@@ -315,6 +318,43 @@ impl Folder {
             .collect();
         out.sort_by_key(|(_, k)| k.at);
         out
+    }
+
+    /// Every save here that does not open (damaged, not merely unreadable
+    /// now) is set aside beside itself, never deleted, so that its name can
+    /// be saved again. How many were, and why one could not be looked at.
+    /// Without a ring (locked) only the part in the clear is checked
+    pub fn set_aside_damaged(&self, ring: Option<&Ring>) -> (usize, Option<String>) {
+        let _files = guard(&self.files);
+        let (mut moved, mut why) = (0, None);
+        let not_now = |e: std::io::Error| format!("something saved on this device cannot be read now: {e}");
+        let rd = match std::fs::read_dir(self.dir.join(FOLDER)) {
+            Ok(rd) => rd,
+            Err(e) => return (0, (e.kind() != std::io::ErrorKind::NotFound).then(|| not_now(e))),
+        };
+        for entry in rd {
+            let one = entry.and_then(|e| {
+                // a save's own name (`file_of`), no leftover of a write
+                if e.file_name().to_string_lossy().bytes().filter(u8::is_ascii_hexdigit).count() != 32 || e.file_name().len() != 32 {
+                    return Ok(false);
+                }
+                let Some(bytes) = kept::read(&e.path())? else { return Ok(false) };
+                let damaged = match Kept::decode(&bytes) {
+                    Err(_) => true,
+                    Ok(k) => k.kind != Kind::Done && ring.is_some_and(|r| r.gen(k.gen).is_ok() && k.open(r).is_err()),
+                };
+                if damaged {
+                    kept::set_aside(&e.path(), &bytes)?;
+                    std::fs::remove_file(e.path())?;
+                }
+                Ok(damaged)
+            });
+            match one {
+                Ok(damaged) => moved += usize::from(damaged),
+                Err(e) => why = Some(not_now(e)),
+            }
+        }
+        (moved, why)
     }
 
     fn write(&self, file: &str, k: &Kept) -> Result<(), NotSaved> {
@@ -631,6 +671,15 @@ impl Saves {
     /// The same at once: the screen is left, the app hides, locks or quits
     pub fn save_now(&self, name: &str, bytes: &[u8], on: Option<Stamp>) -> Result<Stamp, NotSaved> {
         self.folder().save(self.app, name, bytes, on, true)
+    }
+
+    /// Saves here that do not open, set aside (`Folder::set_aside_damaged`);
+    /// any app's: a damaged one no longer says whose it is
+    pub fn set_aside_damaged(&self) -> (usize, Option<String>) {
+        match self.device.read_copy() {
+            Ok(c) => self.folder().set_aside_damaged(Some(c.ring())),
+            Err(_) => self.folder().set_aside_damaged(None),
+        }
     }
 
     pub fn read(&self, name: &str) -> Result<Option<Text>, String> {

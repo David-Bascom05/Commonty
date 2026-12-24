@@ -38,6 +38,8 @@ use zeroize::Zeroizing;
 
 // a send cut off at each step
 mod sending;
+// what is kept here and cannot be read, or does not open
+mod unread;
 
 struct Node(Child);
 
