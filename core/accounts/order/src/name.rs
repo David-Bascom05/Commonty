@@ -6,11 +6,11 @@ pub const MOST_REF: usize = 255;
 pub const MOST_TOPIC: usize = 50;
 
 fn lower_alnum(b: u8) -> bool {
-    (b >= b'a' && b <= b'z') || (b >= b'0' && b <= b'9')
+    (b'a'..=b'z').contains(&b) || b.is_ascii_digit()
 }
 
 fn alnum(b: u8) -> bool {
-    lower_alnum(b) || (b >= b'A' && b <= b'Z')
+    lower_alnum(b) || b.is_ascii_uppercase()
 }
 
 // A repository, as GitHub has them: 1 to 100 of A-Z, a-z, 0-9, '.', '_'
@@ -201,7 +201,7 @@ pub fn branch_ok(s: &[u8]) -> bool {
 }
 
 fn hex_lower(b: u8) -> bool {
-    (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f')
+    b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
 }
 
 // a large file's name (git-lfs): 64 lowercase hex
