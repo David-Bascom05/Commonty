@@ -1512,13 +1512,16 @@ fn desktop() -> Vec<Step> {
         s("FilesUploads", "window.dispatchEvent(new CustomEvent('commonty-drop', { detail: 'dropped' }))", "=document.querySelector('[data-id=\"birthday.mp4\"] .fs-bar')?.ariaValueNow === '50' && [...document.querySelectorAll('[data-id=\"bread.jpg\"] .fs-small')].map((b) => b.textContent).join() === 'Keep both,New version,Skip' && document.querySelector('.fs-sending b')?.textContent === '0 of 3'"),
         s("FilesUploadsStop", "document.querySelector('.fs-sending .fs-act[aria-label=Stop]').click()", "=document.querySelector('.fs-sending').hidden && !document.querySelector('[data-id=\"birthday.mp4\"]')"),
         s("FilesMenu", "import('./screens/files/files.js').then((m) => m.files.pick(['Lake house plan.md', 'bread.jpg', 'dock at dawn.jpg'])); setTimeout(() => document.querySelector('[data-id=\"bread.jpg\"]').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 700, clientY: 380 })), 200)", "=[...document.querySelectorAll('.c-menu button')].map((b) => b.textContent).join() === 'Move,Delete'"),
-        s("FilesGrid", "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); })", ".fs-grid .pic"),
+        s("FilesGrid", "document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); import('./screens/files/files.js').then((m) => { m.files.pick([]); m.files.look({ grid: true }); })", "=document.querySelector('.fs-grid .pic img')?.naturalWidth > 100 && !document.querySelector('.fs-grid .pic img').parentNode.querySelector('.icon')"),
         s("FilesTrash", "import('./screens/files/files.js').then((m) => m.files.look({ grid: false })); __w.click('.fs c-sidebar button', 'Trash')", "=document.querySelector('.fs-row .t')?.textContent === 'old list.txt' && document.querySelector('.fs-row .fs-small')?.textContent === 'Put back'"),
         s("FilesPutBack", "__w.click('.fs-row .fs-small', 'Put back')", "=document.querySelector('.fs-none b')?.textContent === 'Trash is empty'"),
         s("FilesSettings", "__w.click('.fs c-sidebar button', 'My files'); setTimeout(() => { document.querySelector('.fs-act[aria-label=\"Files settings\"]').click(); setTimeout(() => document.querySelector('.fs-set c-toggle button').click(), 200); }, 400)", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('old list.txt') && ![...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).includes('photos') && [...document.querySelectorAll('.fs c-sidebar button')].some((b) => b.textContent === \"Apps' folders\")"),
         s("FilesApps", "__w.click('.fs c-sidebar button', \"Apps' folders\")", "=[...document.querySelectorAll('.fs-body [data-id]')].map((r) => r.dataset.id).join() === 'git,movies,photos' && document.querySelector('.fs-row .of')?.textContent === 'Git'"),
         s("FileMarkdown", "document.querySelector('.fs-set c-toggle button').click(); setTimeout(() => { import('./screens/files/files.js').then((m) => m.files.look({ set: false })); setTimeout(() => document.querySelector('[data-id=\"Lake house plan.md\"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })), 300); }, 500)", "=document.querySelector('.fv-page.md h1')?.textContent === 'Lake house plan'"),
         s("FileCode", "import('./app.js').then((a) => a.go('file', { name: 'backup.py' }))", "=document.querySelectorAll('c-code.fv-page .line').length > 10"),
+        s("FilePicture", "import('./app.js').then((a) => a.go('file', { name: 'lake.jpg' }))", "=document.querySelector('.fv-pic')?.naturalWidth > 1000"),
+        s("FileVideo", "import('./app.js').then((a) => a.go('file', { name: 'swim race.mp4' }))", "=document.querySelector('.fv-video')?.videoWidth > 0 && document.querySelector('.fv-video').currentTime > 0"),
+        s("FileSound", "import('./app.js').then((a) => a.go('file', { name: 'lullaby.m4a' }))", "=document.querySelector('.fv-box audio')?.currentTime > 0"),
         s("FileOther", "import('./app.js').then((a) => a.go('file', { name: 'model.blend' }))", "=document.querySelector('.fv-other b')?.textContent === 'model.blend'"),
         // Files looks through its own names from the header, as Git does
         s("FilesSearch", "__w.type('c-header .search input', 'lake'); document.querySelector('c-header .search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))", "=!!document.querySelector('.fs-body [data-id]') && [...document.querySelectorAll('.fs-body [data-id]')].every((r) => r.dataset.id.toLowerCase().includes('lake')) && !document.querySelector('.results')"),
@@ -2536,7 +2539,7 @@ pub fn video(path: &str, start: u64, len: u64) -> Result<commonty_app_photos::ph
     static HEVC: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     // the library's, a movie's, or a shared album's ("/walk/a/<album>/m/<id>")
     let shared = path.strip_prefix("/walk/a/").and_then(|r| r.split_once('/')).is_some_and(|(_, r)| r.starts_with("m/"));
-    if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") && !shared { return Err("no such video".into()); }
+    if !path.starts_with("/walk/m/") && !path.starts_with("/walk/mv/") && !path.starts_with("/walk/fv/") && !shared { return Err("no such video".into()); }
     // a video no window can play: bytes that are not one
     if path.ends_with("ffff") {
         let junk = vec![7u8; 64 << 10];
@@ -2618,7 +2621,7 @@ fn walk_pictures() {
 pub fn photo(path: &str) -> Result<(Vec<u8>, &'static str, bool), String> {
     let mut parts = path.trim_start_matches('/').splitn(3, '/');
     if !parts.next().is_some_and(|t| t.starts_with("walk")) { return Err("no such picture".into()); }
-    let size = parts.next().unwrap_or("");
+    let size = match parts.next().unwrap_or("") { "ft" => "g2", "fp" => "s", s => s }; // Files' own
     let rest = parts.next().unwrap_or("");
     let id = rest.rsplit('/').next().unwrap_or("");
     let n = id.bytes().fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));

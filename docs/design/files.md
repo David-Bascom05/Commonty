@@ -102,3 +102,24 @@ behind the window, each step by step (storage.md, Taking in a large file).
 | a dropped folder called `photos` lands among an app's files | it is kept at the person's place | the same |
 | a file is written over | it asks first; a new version keeps the one before | `a_name_that_is_taken_asks_and_holds_up_nothing` |
 | names stay in memory after a lock | the queue is the sitting's | `uploads_wait_for_a_sync_and_end_at_a_lock` |
+
+## Opening
+
+A file's bytes come by address from the window's `photo:` scheme, a part at a
+time (`app/device/src/files_open.rs`). An address carries this sitting's token
+and the file's time and size, so a changed file has a new one.
+
+- **Pictures** are drawn on the device at the size they are shown
+  (`app/tauri/src/files_pictures.rs`, with Photos' renderer): the grid's and
+  the list's small ones, and the screen's. JPEG, PNG, GIF, WebP and camera raw.
+- **Video** plays as Photos plays it, by parts: MP4 and MOV. **Sound** is read
+  whole, then played, up to 300 MB.
+- What no viewer takes shows its name and kind.
+- In a shared space only text, code and Markdown open.
+
+| What could go wrong | What holds it | Test |
+|---|---|---|
+| an address outlives a lock | the token is the sitting's | `a_file_is_opened_by_this_sittings_address_a_part_at_a_time` |
+| an app's own file is opened by its address | only the person's names are looked up | the same |
+| a crafted picture asks for all the memory | the renderer's bound on pixels, 100 MB a file, two at once | `no_more_are_drawn_at_once_than_there_are_places` |
+| kept pictures fill the memory | 64 MB, the oldest go first, none after a lock | `the_oldest_pictures_go_first_and_the_bound_holds` |

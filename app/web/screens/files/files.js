@@ -10,7 +10,7 @@ import { rows as longList } from "../../kit/rows.js";
 import { menu } from "../../kit/menu.js";
 import "../../kit/sidebar.js";
 import { invoke, go, fail, size, when, status, settingsWrite } from "../../app.js";
-import { kindOf, iconOf } from "./kinds.js";
+import { kindOf, iconOf, isDrawn } from "./kinds.js";
 import { catalog } from "../../apps.js";
 import { spaceList, currentSpace, pickSpace } from "../../space.js";
 import * as store from "./store.js";
@@ -182,10 +182,21 @@ export const files = {
       if (items.length) menu({ x: e.clientX, y: e.clientY }, items[0] === "-" ? items.slice(1) : items);
     };
 
+    const pictures = new Map();
     const face = (t, big) => {
       const i = icon(t.folder ? "folder" : iconOf(t.name), big ? 40 : 20);
       i.classList.add(t.folder ? "dir" : `k-${kindOf(t.name)}`);
-      return big ? el("span", { className: "pic" }, i) : i;
+      const src = !t.folder && isDrawn(t.name) ? store.tileOf(t) : null;
+      const box = big ? el("span", { className: "pic" }, i) : src ? el("span", { className: "thumb" }, i) : i;
+      // its small picture takes the sign's place once it is there
+      if (src) {
+        const at = `${big} ${src}`; // kept over a redraw: it does not blink
+        let img = pictures.get(at);
+        if (!img) pictures.set(at, img = el("img", { src, alt: "", loading: "lazy", draggable: false, onerror: () => { img.bad = true; img.remove(); } }));
+        if (img.naturalWidth) i.remove(); else img.onload = () => i.remove();
+        if (!img.bad) box.append(img);
+      }
+      return box;
     };
     const small = (label, f) => el("button", { type: "button", className: "fs-small", text: label, onclick: (e) => { e.stopPropagation(); f(); } });
     const nameField = (t) => {

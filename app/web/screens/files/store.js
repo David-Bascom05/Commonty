@@ -12,12 +12,25 @@ let gone = null; // Trash, read last
 let undone = null; // the last delete: { count, name, was, answer }
 let line = Promise.resolve();
 let reads = 0;
+// where a file's bytes are, for this sitting (files_open.rs)
+const scheme = (() => { try { return window.__TAURI__.core.convertFileSrc("", "photo"); } catch { return "photo://localhost/"; } })();
+let token = null;
+const address = (kind, t) => (token && !spaceKey() && !t.app && !t.fresh && !t.version ? `${scheme}${token}/${kind}/${t.time}-${t.size}/${hex(t.name)}` : null);
+const hex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
+// a file opened by its name alone (from Home, Monty): as the list has it
+export async function known(t) {
+  if (!token) await read();
+  return t.time === undefined ? list()?.things.find((x) => x.name === t.name) ?? t : t;
+}
+export const tileOf = (t) => address("ft", t);
+export const pictureOf = (t) => address("fp", t);
+export const bytesOf = (t) => address("fv", t);
 let sending = null; // files on their way in, read last
 let looking = false;
 const watchers = new Set();
 
 // nothing of the account's is kept over a lock
-addEventListener("commonty-locked", () => { seen.clear(); asked.clear(); gone = undone = sending = null; reads++; });
+addEventListener("commonty-locked", () => { seen.clear(); asked.clear(); gone = undone = sending = token = null; reads++; });
 
 export const base = (path) => path.slice(path.lastIndexOf("/") + 1);
 export const parent = (path) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
@@ -51,6 +64,7 @@ export async function read() {
     const r = await ask({ do: "list" });
     // an older answer, or one of another space or sitting
     if (mine !== reads || key !== spaceKey()) return;
+    token = r.token ?? token;
     let l = { things: r.things, folders: r.folders.map((f) => f.slice(0, -1)), apps: r.apps ?? [] };
     if (!key) for (const a of asked) l = after(l, a);
     seen.set(key, l);

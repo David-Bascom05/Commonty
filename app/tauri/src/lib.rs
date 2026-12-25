@@ -6,6 +6,7 @@ mod agent_kept;
 mod agenttest;
 mod background;
 mod commands;
+mod files_pictures;
 mod doortest;
 mod frametest;
 mod headless;
@@ -309,7 +310,7 @@ pub fn run() {
                 let kind = path.split('/').nth(2).unwrap_or_default().to_string();
                 // a shared album's video: "/<token>/a/<album>/m/<id>"
                 let shared = kind == "a" && path.split('/').nth(4) == Some("m");
-                if kind == "m" || kind == "mv" || kind == "mc" || shared {
+                if kind == "m" || kind == "mv" || kind == "mc" || kind == "fv" || shared {
                     let cors = |b: tauri::http::response::Builder| match &origin {
                         Some(o) => b.header("access-control-allow-origin", o.as_str()).header("access-control-allow-headers", "range")
                             .header("access-control-expose-headers", "content-range").header("vary", "origin"),
@@ -334,7 +335,8 @@ pub fn run() {
                     }
                     let (start, len) = photos::range(asked.as_deref());
                     let found = if walk::on() { walk::video(&path, start, len) }
-                        else if kind == "mv" { device.movie_bytes(&path, start, len) } else { device.video_bytes(&path, start, len) };
+                        else if kind == "mv" { device.movie_bytes(&path, start, len) }
+                        else if kind == "fv" { device.files_address(&path).and_then(|(_, name)| device.file_part(&name, start, len)) } else { device.video_bytes(&path, start, len) };
                     let answer = match found {
                         Ok(p) => cors(tauri::http::Response::builder())
                             .status(206)
@@ -353,6 +355,7 @@ pub fn run() {
                 // Games' covers, fetched from Steam here (games_covers.rs)
                 let found = if kind == "gc" { if walk::on() { crate::walk_games::cover(&path) } else { crate::games_covers::cover(&device, &path) } }
                     else if walk::on() { walk::photo(&path) }
+                    else if kind == "ft" || kind == "fp" { files_pictures::picture(&device, &path).map(|b| (b, "image/jpeg", true)) }
                     else if kind == "ma" { device.movie_art(&path).map(|b| (b, "image/jpeg", true)) }
                     else { device.photo_bytes(&path) };
                 // the map's tiles and glyphs are read with fetch, by the page

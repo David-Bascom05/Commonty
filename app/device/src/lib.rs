@@ -18,6 +18,7 @@ pub mod device;
 pub mod devkey;
 pub mod feed;
 pub mod files;
+pub mod files_open;
 pub mod guest_words;
 pub mod hooks;
 #[cfg(not(target_os = "android"))]
